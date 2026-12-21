@@ -2001,6 +2001,228 @@ async fn postgres_typed_sequence_checks_output_and_renders_successor_after_reope
     assert_typed_sequence(|| Store::open_postgres(&dsn, BOOTSTRAP).unwrap()).await;
 }
 
+const ALL_SKIPPED: &str = "
+name: deploy
+on: manual.run
+steps:
+  - id: only
+    environment: runner
+    agent: default
+    if: 'false'
+    prompt: Must not run
+";
+
+const CONDITIONAL_FLOW: &str = r#"
+name: deploy
+on: manual.run
+steps:
+  - id: before
+    environment: runner
+    agent: default
+    if: 'false'
+    prompt: Must not run before
+    output:
+      schema:
+        type: object
+        additionalProperties: false
+        required: [flag]
+        properties:
+          flag: {type: boolean}
+  - id: prepare
+    environment: runner
+    agent: default
+    if: 'true || steps.before.outputs.flag == true'
+    prompt: Check the fixture
+    output:
+      schema:
+        type: object
+        additionalProperties: false
+        required: [detail, note]
+        properties:
+          detail:
+            type: object
+            additionalProperties: false
+            required: [count]
+            properties:
+              count: {type: integer}
+          note: {type: string}
+  - id: middle
+    environment: runner
+    agent: default
+    if: 'steps.prepare.outputs.detail.count != 8'
+    prompt: Must not run in the middle
+    output:
+      schema:
+        type: object
+        additionalProperties: false
+        required: [flag]
+        properties:
+          flag: {type: boolean}
+  - id: review
+    environment: runner
+    agent: default
+    if: 'steps.prepare.outputs.detail.count == 8'
+    prompt: Review the fixture
+  - id: after
+    environment: runner
+    agent: default
+    if: 'false && steps.middle.outputs.flag == true'
+    prompt: Must not run after
+"#;
+
+async fn assert_conditional_manual_workflows(open: impl Fn() -> Store) {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("grants.json");
+    let org = format!("conditional-sequence-{}", uuid::Uuid::new_v4().simple());
+    let store = open();
+    store.create_org(&org, &org).unwrap();
+    let configure = store
+        .issue_key(&org, vec!["configure".into()])
+        .unwrap()
+        .token;
+    let dispatch = store
+        .issue_key(&org, vec!["runs:dispatch".into()])
+        .unwrap()
+        .token;
+    let worker = store
+        .enroll(&org, "primary", [WORKSPACE.into()].into())
+        .unwrap();
+    let mut app = application(store.clone(), &path, &org, WORKSPACE);
+    let caps = &[PROJECT_BINDING, "x-pilsner-step-output"];
+    assert!(claim_json(&app, &worker, caps).await.is_null());
+
+    let both_skipped = format!(
+        "{ALL_SKIPPED}  - id: second\n    environment: runner\n    agent: default\n    if: 'false'\n    prompt: Neither should run\n"
+    );
+    for (index, flow, delivery) in [
+        (1, ALL_SKIPPED, "single-skipped"),
+        (2, both_skipped.as_str(), "all-skipped"),
+    ] {
+        let revision = install_reply(
+            request(&app, INSTALL, &configure, Some(bundle(HUB, flow))).await,
+            index,
+        );
+        let input = manual(&revision["versionId"], delivery);
+        let first = request(&app, MANUAL, &dispatch, Some(input.clone())).await;
+        assert_eq!(first.0, StatusCode::OK, "{:?}", first.1);
+        assert_eq!(first.1["workflowStatus"], "succeeded");
+        uuid::Uuid::parse_str(first.1["triggerRunId"].as_str().unwrap()).unwrap();
+        uuid::Uuid::parse_str(first.1["providerEventReceiptId"].as_str().unwrap()).unwrap();
+        assert!(claim_json(&app, &worker, caps).await.is_null());
+        assert_eq!(request(&app, MANUAL, &dispatch, Some(input)).await, first);
+    }
+
+    for invalid in [
+        CONDITIONAL_FLOW.replace(
+            "steps.before.outputs.flag",
+            "steps.before.outputs.undeclared",
+        ),
+        CONDITIONAL_FLOW.replace("steps.before.outputs.flag", "steps.prepare.outputs.note"),
+        CONDITIONAL_FLOW.replace("steps.before.outputs.flag", "steps.middle.outputs.flag"),
+    ] {
+        assert_eq!(
+            request(&app, INSTALL, &configure, Some(bundle(HUB, &invalid)))
+                .await
+                .0,
+            StatusCode::UNPROCESSABLE_ENTITY,
+        );
+    }
+
+    let missing = CONDITIONAL_FLOW.replace(
+        "prompt: Review the fixture",
+        "prompt: 'Review ${{ steps.middle.outputs.flag }}'",
+    );
+    let sensitive = "private-condition-output-fixture";
+    for (index, flow, key) in [
+        (3, CONDITIONAL_FLOW, "ordered-conditionals"),
+        (4, missing.as_str(), "skipped-output-reference"),
+    ] {
+        let revision = install_reply(
+            request(&app, INSTALL, &configure, Some(bundle(HUB, flow))).await,
+            index,
+        );
+        let input = manual(&revision["versionId"], key);
+        let first = request(&app, MANUAL, &dispatch, Some(input.clone())).await;
+        assert_eq!(first.0, StatusCode::OK, "{:?}", first.1);
+        assert_eq!(first.1["workflowStatus"], "running");
+
+        let request_job = claim_json(&app, &worker, caps).await;
+        assert_eq!(request_job["prompt"], "Check the fixture");
+        assert_eq!(
+            request_job["output_schema"]["properties"]["note"]["type"],
+            "string"
+        );
+        assert!(claim_json(&app, &worker, caps).await.is_null());
+        let job_id = request_job["run_id"].as_str().unwrap();
+        let report = json!({"lease_token":request_job["lease_token"], "status":"succeeded",
+                            "output":{"detail":{"count":8},"note":sensitive}});
+        assert_eq!(
+            worker_report(&app, &worker, job_id, report.clone()).await,
+            StatusCode::NO_CONTENT
+        );
+        drop(app);
+        app = application(open(), &path, &org, WORKSPACE);
+        assert_eq!(
+            worker_report(&app, &worker, job_id, report.clone()).await,
+            StatusCode::NO_CONTENT
+        );
+
+        let next = claim_json(&app, &worker, caps).await;
+        let final_status = if index == 3 {
+            assert_ne!(next["run_id"], request_job["run_id"]);
+            assert_eq!(next["prompt"], "Review the fixture");
+            assert!(next.get("output_schema").is_none_or(Value::is_null));
+            assert!(claim_json(&app, &worker, caps).await.is_null());
+            assert_eq!(
+                worker_report(
+                    &app,
+                    &worker,
+                    next["run_id"].as_str().unwrap(),
+                    json!({"lease_token":next["lease_token"], "status":"succeeded"}),
+                )
+                .await,
+                StatusCode::NO_CONTENT
+            );
+            "succeeded"
+        } else {
+            assert!(next.is_null(), "Missing output must not release a job");
+            "failed"
+        };
+        let completed = request(&app, MANUAL, &dispatch, Some(input.clone())).await;
+        assert_eq!(completed.0, StatusCode::OK, "{:?}", completed.1);
+        same_sequence_receipt(&completed.1, &first.1);
+        assert_eq!(completed.1["workflowStatus"], final_status);
+        assert!(!completed.1.to_string().contains(sensitive));
+        assert_eq!(
+            worker_report(&app, &worker, job_id, report).await,
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            request(&app, MANUAL, &dispatch, Some(input)).await,
+            completed
+        );
+        assert!(claim_json(&app, &worker, caps).await.is_null());
+    }
+
+    let history = serde_json::to_string(&open().activity(&org, 10, 0, None).unwrap()).unwrap();
+    assert!(!history.contains(sensitive));
+}
+
+#[tokio::test]
+async fn sqlite_manual_workflow_conditions_skip_jobs_and_preserve_receipts() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("conditional-sequence.sqlite");
+    assert_conditional_manual_workflows(|| Store::open(&path, BOOTSTRAP).unwrap()).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
+async fn postgres_manual_workflow_conditions_skip_jobs_and_preserve_receipts() {
+    let dsn =
+        std::env::var("PILSNER_TEST_POSTGRES_URL").expect("set an isolated test database URL");
+    assert_conditional_manual_workflows(|| Store::open_postgres(&dsn, BOOTSTRAP).unwrap()).await;
+}
+
 #[tokio::test]
 async fn sqlite_project_install_and_manual_dispatch() {
     let temp = tempfile::tempdir().unwrap();
