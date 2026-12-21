@@ -38,6 +38,104 @@ fn ids(page: &HistoryPage) -> Vec<&str> {
 }
 
 #[test]
+fn legacy_inclusive_discovery_keeps_workspace_background_only_across_read_paths() -> Result<()> {
+    let f = Fixture::new()?;
+    f.agents(&[
+        ("a_foreground", "w", "Audit", "idle"),
+        ("b_explicit", "w", "Audit", "idle"),
+        ("c_workspace", "bg", "Audit", "idle"),
+        ("d_both", "bg", "Audit", "idle"),
+        ("e_internal", "bg", "Audit", "idle"),
+        ("f_archived", "bg", "Audit", "idle"),
+        ("g_archived_workspace", "hidden", "Audit", "idle"),
+    ])?;
+    f.sql.execute_batch(
+        "UPDATE agents SET background=1 WHERE id IN ('b_explicit','d_both');
+         UPDATE agents SET internal=1 WHERE id='e_internal';
+         UPDATE agents SET archived=1,archived_at='2026-01-01' WHERE id='f_archived';",
+    )?;
+    let top = json!({"includeBackground":true});
+    let filter = json!({"filter":{"includeBackground":true}});
+    let default = json!({});
+    assert_eq!(
+        ids(&f.store.agent_directory_for(&default, &[], false)?),
+        ["a_foreground"]
+    );
+    assert_eq!(
+        ids(&f.store.agent_directory_for(&default, &[], true)?),
+        ["a_foreground"]
+    );
+    for input in [&top, &filter] {
+        assert_eq!(
+            ids(&f.store.agent_directory_for(input, &[], false)?),
+            ["a_foreground", "c_workspace"]
+        );
+        assert_eq!(
+            ids(&f.store.agent_directory_for(input, &[], true)?),
+            ["a_foreground", "b_explicit", "c_workspace", "d_both"]
+        );
+        for id in [
+            "a_foreground",
+            "b_explicit",
+            "c_workspace",
+            "d_both",
+            "e_internal",
+            "f_archived",
+            "g_archived_workspace",
+        ] {
+            assert_eq!(
+                f.store
+                    .agent_directory_member_for(id, input, false, false)?
+                    .is_some(),
+                matches!(id, "a_foreground" | "c_workspace")
+            );
+        }
+        assert!(
+            f.store
+                .agent_directory_member("d_both", input, false)?
+                .is_some()
+        );
+    }
+    assert!(
+        f.store
+            .agent_directory_member_for("c_workspace", &default, false, false)?
+            .is_none()
+    );
+    assert!(f.store.agent("d_both").is_ok());
+    for (background, capability, expected) in [
+        (false, false, vec!["a_foreground"]),
+        (true, false, vec!["a_foreground", "c_workspace"]),
+        (
+            true,
+            true,
+            vec!["a_foreground", "b_explicit", "c_workspace", "d_both"],
+        ),
+    ] {
+        let mut sync = f
+            .store
+            .agent_sync_rows_for(background, capability)?
+            .into_iter()
+            .map(|row| row.agent.id)
+            .collect::<Vec<_>>();
+        sync.sort_unstable();
+        assert_eq!(sync, expected);
+    }
+
+    let mut request =
+        json!({"includeBackground":true,"filter":{"query":"audit"},"page":{"limit":1}});
+    let page = f.store.agent_directory_for(&request, &[], false)?;
+    assert_eq!(ids(&page), ["a_foreground"]);
+    request["page"]["cursor"] = json!(page.next.unwrap());
+    assert!(f.store.agent_directory_for(&request, &[], true).is_err());
+    request.as_object_mut().unwrap().remove("includeBackground");
+    request["filter"]["includeBackground"] = json!(true);
+    let page = f.store.agent_directory_for(&request, &[], false)?;
+    assert_eq!(ids(&page), ["c_workspace"]);
+    assert!(page.next.is_none());
+    Ok(())
+}
+
+#[test]
 fn directory_and_membership_share_visibility_and_requested_filters() -> Result<()> {
     let f = Fixture::new()?;
     f.agents(&[

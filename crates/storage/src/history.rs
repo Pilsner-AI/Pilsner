@@ -27,6 +27,31 @@ const DIRECTORY_COLUMNS: &str = "a.*,
 const DIRECTORY_FROM: &str = "FROM agents a JOIN workspaces w ON w.id=a.workspace_id
     JOIN projects p ON p.id=w.project_id";
 
+#[derive(Clone, Copy)]
+enum BackgroundVisibility {
+    Foreground,
+    Workspaces,
+    All,
+}
+
+impl BackgroundVisibility {
+    fn new(requested: bool, supports_background_agents: bool) -> Self {
+        match (requested, supports_background_agents) {
+            (false, _) => Self::Foreground,
+            (true, false) => Self::Workspaces,
+            (true, true) => Self::All,
+        }
+    }
+
+    fn condition(self) -> &'static str {
+        match self {
+            Self::Foreground => "a.background=0 AND w.background=0",
+            Self::Workspaces => "a.background=0",
+            Self::All => "1",
+        }
+    }
+}
+
 fn history_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<HistoryRow> {
     let agent = records::agent(row)?;
     let project = Project {
@@ -96,11 +121,27 @@ fn ordering(
 
 impl Store {
     pub fn history(&self, request: &Value) -> Result<HistoryPage> {
-        self.directory_query(request, &[], false, None, None)
+        self.directory_query(request, &[], false, None, None, true)
     }
 
     pub fn agent_directory(&self, request: &Value, attention: &[String]) -> Result<HistoryPage> {
-        self.directory_query(request, attention, true, None, None)
+        self.agent_directory_for(request, attention, true)
+    }
+
+    pub fn agent_directory_for(
+        &self,
+        request: &Value,
+        attention: &[String],
+        supports_background_agents: bool,
+    ) -> Result<HistoryPage> {
+        self.directory_query(
+            request,
+            attention,
+            true,
+            None,
+            None,
+            supports_background_agents,
+        )
     }
 
     pub(super) fn counted_agent_directory(
@@ -109,7 +150,7 @@ impl Store {
         attention: &[String],
     ) -> Result<(HistoryPage, usize)> {
         let mut total = 0;
-        let page = self.directory_query(request, attention, true, None, Some(&mut total))?;
+        let page = self.directory_query(request, attention, true, None, Some(&mut total), true)?;
         Ok((page, total))
     }
 
@@ -119,26 +160,50 @@ impl Store {
         request: &Value,
         attention: bool,
     ) -> Result<Option<HistoryRow>> {
+        self.agent_directory_member_for(id, request, attention, true)
+    }
+
+    pub fn agent_directory_member_for(
+        &self,
+        id: &str,
+        request: &Value,
+        attention: bool,
+        supports_background_agents: bool,
+    ) -> Result<Option<HistoryRow>> {
         let attention = attention.then(|| id.to_owned());
         Ok(self
-            .directory_query(request, attention.as_slice(), true, Some(id), None)?
+            .directory_query(
+                request,
+                attention.as_slice(),
+                true,
+                Some(id),
+                None,
+                supports_background_agents,
+            )?
             .entries
             .pop())
     }
 
     /// Complete active directory for a caller holding a read snapshot.
     pub fn agent_sync_rows(&self, background: bool) -> Result<Vec<HistoryRow>> {
+        self.agent_sync_rows_for(background, true)
+    }
+
+    pub fn agent_sync_rows_for(
+        &self,
+        background: bool,
+        supports_background_agents: bool,
+    ) -> Result<Vec<HistoryRow>> {
+        let visibility =
+            BackgroundVisibility::new(background, supports_background_agents).condition();
         let sql = format!(
             "SELECT {DIRECTORY_COLUMNS} {DIRECTORY_FROM}
              WHERE a.internal=0 AND a.archived=0 AND w.archived=0
-               AND (?1 OR (a.background=0 AND w.background=0))
-             LIMIT ?2"
+               AND {visibility}
+             LIMIT ?1"
         );
         let mut stmt = self.0.prepare_cached(&sql)?;
-        let mut rows = stmt.query(params![
-            background,
-            (crate::directory::SYNC_ROW_LIMIT + 1) as i64
-        ])?;
+        let mut rows = stmt.query([(crate::directory::SYNC_ROW_LIMIT + 1) as i64])?;
         let mut entries = Vec::new();
         let mut bytes = 0;
         while let Some(record) = rows.next()? {
@@ -155,6 +220,7 @@ impl Store {
         directory: bool,
         member: Option<&str>,
         total: Option<&mut usize>,
+        supports_background_agents: bool,
     ) -> Result<HistoryPage> {
         let mut filter = request["filter"].clone();
         if directory {
@@ -182,7 +248,21 @@ impl Store {
         let ranked = search && sort.as_array().is_none_or(Vec::is_empty);
         let order = ordering(sort, directory, attention_order, ranked)?;
         let active = directory && request["scope"] == "active";
-        let scope_input = if directory {
+        let visibility = BackgroundVisibility::new(
+            filter["includeBackground"] == true,
+            supports_background_agents,
+        );
+        let scope_input = if directory && matches!(visibility, BackgroundVisibility::Workspaces) {
+            json!([
+                filter,
+                query,
+                sort,
+                "directory",
+                active,
+                attention_order,
+                "backgroundWorkspacesOnly"
+            ])
+        } else if directory {
             json!([filter, query, sort, "directory", active, attention_order])
         } else {
             json!([filter, query, sort])
@@ -276,9 +356,7 @@ impl Store {
                 );
             }
         }
-        if filter["includeBackground"] != true {
-            filters.push("a.background=0 AND w.background=0".into());
-        }
+        filters.push(visibility.condition().into());
         if filter.get("thinkingOptionId").is_some() {
             filters.push(if directory { "nullif(trim(a.thinking_option_id),'') IS nullif(trim(json_extract(?1,'$.thinkingOptionId')),'')" } else { "a.thinking_option_id IS json_extract(?1,'$.thinkingOptionId')" }.into());
         }
