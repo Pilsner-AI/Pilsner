@@ -5,6 +5,38 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+At c759a21 in 50756552182, core and Community passed. The browser run
+reached an outdated assertion that forbade a cleanup list on the supervised
+owner connection. Reproduced in ci-host-contract-81-01.log. The corrected
+contract requires an empty list with and without provider discovery; the
+entire host contract passed in ci-host-contract-81-02.log. Unsupervised
+status still omits that field.
+
+The Rust daemon now takes the terminal publication lock and persists the
+intent through the same directory handle. It validates the descriptor,
+socket and marker again after saving. Replacing even an identical
+registration during preparation cancelled the reservation with zero
+commits, no outstanding receipt and the original daemon still serving.
+The subsequent lost-reply and explicit recovery scenarios also passed.
+See terminal-race-integrated-80-01.log: 251 Rust tests (21 ignored),
+the real service and shell, both pinned SDKs, Chromium restart,
+usage CLI, and strict Clippy across all six changed crates.
+
+Hub accepts a custom start, IANA time zone and one RRULE in the calendar
+builder. In 48754ba7, Chromium exercised invalid rules, exhausted schedules,
+a 90-minute interval, preserving an edited draft, saving and reloading,
+and refusal to overwrite an existing schedule at 1100 and 390 pixels.
+The Codex subscription usage transport accepts an explicitly configured
+bearer environment variable. The fixed endpoint, quota projections, rejected
+requests, and omission of account and credential fields passed synthetic
+tests in codex-native-usage-{rust,cli}-80.log. No live subscription was used.
+
+The unpacked c759a21 Linux desktop passed CLI targeting, identity,
+reload and draft recovery in desktop-78-package-01.log. With 20 synthetic
+streams, keydown to matching DOM text took 34.3 ms p95 in Electron and
+33.6 ms in Chrome. See [performance](performance.md) for the complete
+matched comparison, next-frame timing, and remaining display qualification.
+
 Terminal Find now discards cached results when a replay replaces the buffer.
 PR 73's search add-on requires xterm 6.1.0-beta.340; aligning the app
 removed the duplicate runtime under the app. The two browser suites first

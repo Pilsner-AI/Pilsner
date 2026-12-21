@@ -18,6 +18,13 @@ streaming, history or rewinds.
 
 ## Running contract checks
 
+The supervised local host contract requires an explicit empty cleanup
+list both with and without provider discovery. The unsupervised Rust
+fixture checks omission. The recovery journey replaces the registration
+while a worker holds a reservation, then verifies lost acknowledgement
+and a later explicit retry. Native Codex quota transport is covered with
+synthetic HTTP responses only; login discovery and live accounts remain open.
+
 With the pinned source checkouts and installed workspace dependencies,
 run these against the Rust CLI. The fixture verifies each checkout revision.
 

@@ -229,6 +229,7 @@
     "status": "implemented",
     "test": "First-party path with plugin loading disabled",
     "evidence": [
+      "crates/usage/src/transport.rs",
       "crates/usage/src/normalize.rs",
       "crates/usage/tests/usage.rs",
       "tests/usage_cli_journey.py"

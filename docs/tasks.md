@@ -7,6 +7,15 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
+| M2.17 Terminal flags | In progress | Lifecycle and journey workers | Exercise explicit preservation on stop, authorized close on restart, ambiguous responses and retained host identity. |
+| M2.17 Onboarding listener | In progress | CLI onboarding worker | Verify explicit loopback port and address, running and saved listener conflicts and dynamic defaults. |
+| M0.08 Local status contract | Fixed locally | Coordinator | Run 50756552182 passed core and Community but failed the owner status contract. Reproduced and fixed in f5601d55; see ci-host-contract-81-02.log. Verify on runner. |
+| M9.10 Community export 78 | Investigating | Coordinator | The three bridge readiness waits expired in community-78-c759a21.log. An unchanged focused retry passed. Check the entire export again and surface any early worker error. |
+| M3.11, M9.02 Packaged terminal | Measured | Coordinator and benchmark workers | Verified 600 keys, all 83 web files, bundle hashes and 4,140 deltas (terminal-paired-79-01.log). Raw control in terminal-raw-repro-80.json. Physical display qualification remains. |
+| M1.05 Terminal reservation | Verified locally | Coordinator | Changed registration, lost confirmation, shell and service shutdown, both SDKs and Chromium passed in terminal-race-integrated-80-01.log. |
+| M2.17 Bulk agent removal | In progress | CLI worker | Freeze an exact selection for --cwd and --all; verify replay after new agents arrive, active-agent refusal and partial errors. |
+| M2.16 Codex usage | Verified with fixtures | Usage worker and coordinator | 43 Rust tests and CLI journey. See codex-native-usage-rust-80.log. Explicit token only. Live deployment pending. |
+| M5.14 Custom calendar | Verified locally | Hub worker | 79 Rust tests and real Chromium at 1100 and 390 pixels (48754ba7). PostgreSQL and live operations remain. |
 | M1.05, M3.18 Graphical restart | Verified locally | Coordinator and lifecycle workers | Background owner only. Both SDKs, fresh credential, lock and invalid-config refusal, retained shell and Chromium reconnect passed in restart-integrated-75-01.log and inline-web-75-01.log. |
 | M3.05, M3.06 Streaming Markdown | Verified locally | Coordinator and client workers | 273 timeline/Markdown tests, Node-API/Wasm, mid-turn and completed Chromium reloads, ACP turns and code fences passed in inline-unit-75-01.log, inline-web-75-01.log and inline-reload-75-01.log. Native device and scroll targets remain open. |
 | M0.08 Hub CI | Verified on runner | Coordinator | Reproduced all 10 failures in 50748164686 with umask 022. Fixed in a128928. Core and Community both passed at 317d3f0 in 50750733993. |

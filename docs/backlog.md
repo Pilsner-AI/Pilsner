@@ -45,8 +45,8 @@ routes cover local Git and approved HTTPS change requests. Qualify live forge
 access, other remotes, naming assistance and safe explicit removal. Verify real provider
 handles and supported resume settings; unknown sessions require import.
 Three medium alerts remain: callback-based glob 6/7, GLib and RSA.
-PR 74 replaced the incompatible group in 70 and passed focused local checks.
-Qualify the terminal search add-on together with its minimum supported core.
+PRs 73 and 74 are merged. The terminal search add-on and matching core
+passed the Linux browser tests. Verify the new native application builds.
 Expo sharing, clipboard and localization require coordinated Expo 58 native
 qualification. PR 72's module scripts change failed the matcher check
 (glob 13.0.7 instead of 14.0.9). Verify parent packages before integration.
@@ -166,7 +166,7 @@ explicit connection replacement and recovery after a lost remote grant reply.
 Local add uses only an authenticated invitation. Inspect, update, disable,
 enable and removal operate on existing registrations.
 
-Usage: qualify the native Copilot and Cursor requests against dedicated
+Usage: qualify the native Codex, Copilot and Cursor requests against dedicated
 vendor test accounts. These adapters accept explicit host token variables;
 profile discovery and token renewal are not implemented.
 
