@@ -13,7 +13,41 @@ struct Routed {
     args: Value,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct QueueRequest {
+    server_id: String,
+    agent_id: String,
+    prompt: String,
+    active_turn_behavior: String,
+}
+
 impl Host {
+    fn check_host_route(&self, actor: &access::Principal, server: &str) -> Result<()> {
+        ensure!(
+            wire::can_read_paired_hosts(self, actor),
+            "local owner required"
+        );
+        let scope = json!({"serverId":server});
+        for name in ["hosts.route.open.request", "hosts.route.frame.request"] {
+            actor.check(self.policy.as_ref(), name, &scope)?;
+        }
+        Ok(())
+    }
+
+    async fn resolve_registration(&self, server: &str) -> Result<(Registry, String)> {
+        let root = self.home.join("identities/links");
+        let target = server.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let entry = Registry::summaries(&root)?
+                .into_iter()
+                .find(|item| item.enabled && item.server_id == target)
+                .context("unavailable host")?;
+            Ok((Registry::open(&root)?, entry.registration_id))
+        })
+        .await?
+    }
+
     pub(super) async fn paired_tool_read(
         &self,
         actor: &access::Principal,
@@ -145,15 +179,8 @@ impl Host {
             "invalid destination host"
         );
         let op = Operation::tool_read(&method, args.clone())?;
-        let scope = json!({"serverId":server_id});
         let authorize = || -> Result<()> {
-            ensure!(
-                wire::can_read_paired_hosts(self, actor),
-                "local owner required"
-            );
-            for name in ["hosts.route.open.request", "hosts.route.frame.request"] {
-                actor.check(self.policy.as_ref(), name, &scope)?;
-            }
+            self.check_host_route(actor, &server_id)?;
             actor.check(self.policy.as_ref(), "mcp.host.read", &request)?;
             actor.check(self.policy.as_ref(), &method, &args)
         };
@@ -164,17 +191,8 @@ impl Host {
             let _slot = OUTBOUND
                 .try_acquire()
                 .context("paired read capacity reached")?;
-            let root = self.home.join("identities/links");
-            let target = server_id.clone();
             let result = tokio::time::timeout(Duration::from_secs(10), async {
-                let (registry, registration) = tokio::task::spawn_blocking(move || {
-                    let entry = Registry::summaries(&root)?
-                        .into_iter()
-                        .find(|item| item.enabled && item.server_id == target)
-                        .context("unavailable host")?;
-                    Ok::<_, anyhow::Error>((Registry::open(&root)?, entry.registration_id))
-                })
-                .await??;
+                let (registry, registration) = self.resolve_registration(&server_id).await?;
                 authorize()?;
                 let mut link = registry.connect_registration(&registration).await?;
                 ensure!(link.host().id == server_id, "host changed");
@@ -193,6 +211,95 @@ impl Host {
         ensure!(reply.is_object(), "expected a host response");
         reply["serverId"] = json!(server_id);
         Ok(reply)
+    }
+
+    pub(super) async fn mcp_host_queue(
+        &self,
+        actor: &access::Principal,
+        request: Value,
+        key: String,
+    ) -> Result<Value> {
+        let QueueRequest {
+            server_id,
+            agent_id,
+            prompt,
+            active_turn_behavior,
+        } = serde_json::from_value(request.clone())?;
+        ensure!(
+            server_id != self.server_id
+                && active_turn_behavior == "queue"
+                && key
+                    .strip_prefix("mcp-v1-")
+                    .is_some_and(|hash| hash.len() == 64
+                        && hash
+                            .bytes()
+                            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))),
+            "explicit paired queue request required"
+        );
+        let lookup = Operation::tool_read("agent.status", json!({"agentId":agent_id}))?;
+        let scope = json!({"serverId":server_id,"agentId":agent_id,"activeTurnBehavior":"queue"});
+        let authorize = || -> Result<()> {
+            self.check_host_route(actor, &server_id)?;
+            actor.check(self.policy.as_ref(), "hosts.route.queue", &scope)?;
+            actor.check(self.policy.as_ref(), "mcp.host.queue", &request)?;
+            actor.check(self.policy.as_ref(), "agent.send", &request)
+        };
+        authorize()?;
+        let _slot = OUTBOUND
+            .try_acquire()
+            .context("paired queue capacity reached")?;
+        let (registry, registration) = self.resolve_registration(&server_id).await?;
+        authorize()?;
+        let mut link = registry.connect_registration(&registration).await?;
+        ensure!(
+            link.host().id == server_id && link.host().scope == pilsner_host_links::Scope::Interact,
+            "paired Interact grant required"
+        );
+        let status = link.request(Operation::Status).await?;
+        ensure!(
+            status["serverId"] == server_id && status["pairedQueuePrompt"] == true,
+            "queue not supported"
+        );
+        authorize()?;
+        let target = link.request(lookup).await?;
+        ensure!(
+            target["serverId"] == server_id && target["snapshot"]["id"] == agent_id,
+            "target unavailable"
+        );
+        authorize()?;
+        // Pin the request to the current registration before any mutation.
+        // A lost acknowledgement can only replay this ID on this grant.
+        let intent = (
+            key.clone(),
+            server_id.clone(),
+            agent_id.clone(),
+            prompt.clone(),
+        );
+        let message = self
+            .db
+            .call(move |db| {
+                db.reserve_paired_prompt(&intent.0, &intent.1, &registration, &intent.2, &intent.3)
+            })
+            .await?;
+        authorize()?;
+        let operation = Operation::queue_prompt(agent_id.clone(), prompt, message.clone())?;
+        let expected = json!({"accepted":true, "agentId":agent_id,"messageId":message,
+            "activeTurnBehavior":"queue"});
+        ensure!(
+            link.request(operation).await? == expected,
+            "queue not confirmed"
+        );
+        authorize()?;
+        let saved = message.clone();
+        self.db
+            .call(move |db| db.confirm_paired_prompt(&key, &saved))
+            .await?;
+        authorize()?;
+        Ok(
+            json!({"success":true,"serverId":server_id,"agentId":agent_id,"messageId":message,
+            "activeTurnBehavior":"queue","deliveryStatus":"queued",
+            "guidance":"The paired host accepted the message. Use get_agent_status to check progress."}),
+        )
     }
 
     pub(super) async fn host_directory(

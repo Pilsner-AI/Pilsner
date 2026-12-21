@@ -90,6 +90,15 @@ and turn settlement. A hold is read from the live queue so promotion and
 recovery do not conflict. Previously accepted messages without an outcome
 are never backfilled as successful. Imported prompts remain inactive.
 
+A manager reserves a `paired_prompt` operation before requesting remote
+queue admission. Its digest binds the destination, registration ID,
+exact agent, queue intent and original UTF-8 prompt. The manager stores
+the digest and an opaque message ID, not the prompt or the device grant.
+An exact retry recovers that ID even after an unconfirmed reply. The
+destination owns the independent device-scoped queue receipt. Only a
+matching acknowledgement can mark the manager's operation completed;
+a replay still checks current authorization and the remote receipt.
+
 Project registration keeps the original name and lexical root. A rename
 sets only `custom_name`; a reset clears that column. Fresh Paseo imports
 retain both displayName and customName. Where an older import stored only

@@ -239,6 +239,15 @@ worker no longer exists, keep the receipt and inspect the old host before
 further cleanup. A different worker or an empty listing cannot confirm
 the previous operation. Do not move a runtime directory between machines.
 
+## Unconfirmed paired prompts
+
+If MCP cannot confirm queue admission, inspect the destination agent and
+pending prompts. Retry only the original request with its original key
+and registration. It may have reached the host before the connection
+closed. The same key cannot follow a replacement registration. After
+re-pairing, check the destination before deliberately submitting new
+work. A new key is a new operation, even if the text is unchanged.
+
 ## Unconfirmed Hub changes
 
 Check Devices or run `pilsner hub status` using the original private home.

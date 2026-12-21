@@ -2038,6 +2038,8 @@ pub(super) async fn session(
                                 catalog_error(policy_method,&m["requestId"],"forbidden","Provider catalog access is not allowed.")
                             } else if rpc && method == "mcp.host.read" {
                                 protocol_error(&m["requestId"], "paired host read unavailable")
+                            } else if rpc && method == "mcp.host.queue" {
+                                protocol_error(&m["requestId"], "paired queue admission not confirmed")
                             } else {protocol_error(&m["requestId"],&e.to_string())};
                             if send(&mut ws,frame).await.is_err(){break;}
                             continue;

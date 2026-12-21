@@ -188,7 +188,7 @@ def exercise(binary, root):
                 ("steer", {"activeTurnBehavior": "steer"}),
                 ("interrupt", {"activeTurnBehavior": "interrupt"}),
                 ("mode override", {"sessionMode": "review"}),
-                ("notification flag", {"notifyOnFinish": False}),
+                ("notification request", {"notifyOnFinish": True}),
                 ("sender override", {"sourceAgentId": local_agent}),
                 ("attachments", {"images": []}),
                 ("workspace override", {"workspaceId": remote_workspace}),
@@ -206,7 +206,7 @@ def exercise(binary, root):
             assert not queue(target), "A refused request altered the destination queue"
 
             receipt = send(request, case="first queue admission")
-            assert send(request, case="immediate replay") == receipt
+            assert send({**request, "notifyOnFinish": False}, case="immediate replay") == receipt
             send({**request, "prompt": PROMPT + " changed"}, case="changed prompt", refused=True)
             send({**request, "agentId": other}, case="changed target", refused=True)
             pending = queue(target)

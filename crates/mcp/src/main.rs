@@ -219,6 +219,10 @@ impl Server {
                     .and_then(|result| call.render(result, self.structured));
                 match reply {
                     Ok(value) => value,
+                    Err(_) if call.method == "mcp.host.queue" => json!({
+                        "content":[{"type":"text","text":"Queue admission could not be confirmed. Check the paired agent. Retry only with the same request, key and pairing."}],
+                        "isError":true
+                    }),
                     Err(err) => {
                         json!({"content":[{"type":"text","text":err.to_string()}],"isError":true})
                     }

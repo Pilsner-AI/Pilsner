@@ -329,6 +329,14 @@ impl Host {
                 .mcp_host_read(&principal, args, key)
                 .await
                 .map_err(|_| anyhow::anyhow!("paired host read unavailable")),
+            "mcp.host.queue" => tokio::time::timeout(
+                std::time::Duration::from_secs(9),
+                self.mcp_host_queue(&principal, args, key),
+            )
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .context("paired queue admission not confirmed"),
             "script.list" => {
                 self.script_inventory(&principal, string(&args, "workspaceId")?)
                     .await
