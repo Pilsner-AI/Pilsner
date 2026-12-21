@@ -1,5 +1,6 @@
 //! Manage the selected daemon using its runtime lock and authenticated identity.
 pub(super) mod onboard;
+mod terminal_options;
 
 use crate::{
     agent_lifecycle::Format,
@@ -44,15 +45,27 @@ pub(super) struct Start {
 
 #[derive(Args)]
 pub(super) struct Stop {
+    /// Keep the terminals running after the daemon shuts down.
+    #[arg(long)]
+    keep_terminals: bool,
     /// Graceful shutdown deadline in seconds (default: 15).
     #[arg(long, value_parser = deadline)]
     timeout: Option<Duration>,
 }
 
+#[derive(Args)]
+pub(super) struct Restart {
+    #[command(flatten)]
+    start: Start,
+    /// Close terminals and restart at the same address through the local supervisor.
+    #[arg(long)]
+    kill_terminals: bool,
+}
+
 pub(super) enum Operation {
     Start(Start),
     Stop(Stop),
-    Restart(Start),
+    Restart(Restart),
 }
 
 fn deadline(raw: &str) -> std::result::Result<Duration, &'static str> {
@@ -242,6 +255,36 @@ pub(super) async fn execute(
             "DAEMON_LIFECYCLE_SCOPE",
             "Manage the daemon outside an agent or workspace launch.",
         ))
+    } else if let Some(mode) = match &op {
+        Operation::Stop(stop) if stop.keep_terminals => Some(terminal_options::Mode::Stop),
+        Operation::Restart(restart) if restart.kill_terminals => {
+            Some(terminal_options::Mode::Restart)
+        }
+        _ => None,
+    } {
+        if host.is_some() {
+            Err(Failure(
+                "DAEMON_LIFECYCLE_LOCAL_ONLY",
+                "Explicit terminal options require a local Pilsner home.",
+            ))
+        } else if key.is_some()
+            || matches!(&op, Operation::Restart(restart)
+            if restart.start.launch.listen.is_some() || restart.start.launch.web.is_some())
+        {
+            Err(Failure(
+                "DAEMON_INVALID_OPTIONS",
+                "Explicit terminal options cannot be combined with --key, --listen or --web.",
+            ))
+        } else {
+            let timeout = match op {
+                Operation::Stop(stop) => stop.timeout.unwrap_or(Duration::from_secs(15)),
+                Operation::Restart(restart) => {
+                    restart.start.timeout.unwrap_or(Duration::from_secs(45))
+                }
+                Operation::Start(_) => unreachable!(),
+            };
+            terminal_options::execute(home, mode, Instant::now() + timeout).await
+        }
     } else {
         match (op, host) {
             (Operation::Stop(stop), Some(host)) => remote_stop(home, host, key, stop).await,
@@ -430,7 +473,7 @@ async fn local(home: &Path, key: Option<&str>, op: Operation) -> Outcome<Report>
                 ),
             })
         }
-        Operation::Restart(start) => {
+        Operation::Restart(Restart { start, .. }) => {
             let end = Instant::now() + start.timeout.unwrap_or(Duration::from_secs(45));
             if !exists || !owned(home)? {
                 return Err(Failure(

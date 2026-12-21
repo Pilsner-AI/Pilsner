@@ -214,7 +214,7 @@ enum Daemon {
     /// Request graceful daemon shutdown.
     Stop(daemon_lifecycle::Stop),
     /// Stop and start the local daemon.
-    Restart(daemon_lifecycle::Start),
+    Restart(daemon_lifecycle::Restart),
     Status,
     /// Show aggregate queue, recovery, storage and process statistics.
     Diagnostics,
@@ -878,12 +878,12 @@ async fn execute(mut cli: Cli) -> Result<()> {
             )
             .await;
         }
-        Command::Daemon(Daemon::Restart(start)) => {
+        Command::Daemon(Daemon::Restart(restart)) => {
             return daemon_lifecycle::execute(
                 &home,
                 cli.host.as_deref(),
                 cli.key.as_deref(),
-                daemon_lifecycle::Operation::Restart(start),
+                daemon_lifecycle::Operation::Restart(restart),
                 lifecycle_format,
             )
             .await;
