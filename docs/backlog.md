@@ -45,6 +45,10 @@ RSA. PR 69 supersedes 68; verify overlapping native and protocol
 changes in compatible groups. Expo clipboard and localization PRs 41 and
 40 pass their CI runs but still need coordinated native Expo qualification.
 
+Hub registration: graphical status and normal revocation require a local owner.
+Complete graphical enrollment and workspace-specific permission editing, preserving
+the separate operator approval needed for execution. Qualify live infrastructure.
+
 Background work: qualify provider-native shell and monitor jobs in addition
 to the observed local heartbeats and forge watches. Check distributed
 permissions, long-lived updates and native devices. Test the separate
@@ -149,8 +153,8 @@ reference hardware. Verify native clients and very large paginated fallbacks.
 Daemon configuration: check non-Unix edits and native installer sandboxing.
 Script tunnels: qualify real Cloudflare Tunnel and Tailscale Funnel hosts,
 across Linux kernels and through service restart. The target-scoped picker passed with two live
-services and synthetic forwarding. General exposure lifecycle and non-Linux
-ownership checks remain open. The inventory now includes the nine dedicated
+services and synthetic forwarding. The graphical exposure wire supports a single trusted workspace per profile.
+Verify real forwarders and non-Linux ownership enforcement. The inventory now includes the nine dedicated
 tunnel messages in the frozen protocol module.
 
 The Unix password command uses a private terminal and Pilsner verifier;

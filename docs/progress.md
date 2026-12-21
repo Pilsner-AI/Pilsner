@@ -5,6 +5,21 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The owner Hub settings check passed both pinned SDKs and Chromium. The
+owner reviewed the exact origin, declined a disconnect, then exercised
+lost and failed responses before a 204 removed the record. A stale,
+cross-socket or superseded observation cannot remove a replacement worker.
+The separate CLI journey used the real Hub and connector. The UI used a
+loopback stand-in. See hub-disconnect-integrated-64-01.log, hub-ui-64-01.log
+and hub-disconnect-managed-64-01.log. All 45 translation checks passed.
+
+Both frozen codecs validated the seven general exposure frames in the
+Linux release and integrated debug hosts. The synthetic launcher exercised
+one trusted target, profile contention, same-profile replacement, reload,
+explicit subscription release, and isolation from CLI and script sessions.
+The policy checks, five tunnel lifecycle tests and Clippy passed. See
+exposure-integrated-64-01.log and exposure-managed-64-01.log.
+
 The schema 27 host at a7430c6 passed both frozen clients for graphical
 creation progress, subscription release and replay. A disconnected creator
 and an in-flight duplicate produced one initial turn. Killing the host

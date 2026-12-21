@@ -22,10 +22,13 @@ run these against the Rust CLI. The fixture verifies each checkout revision.
     node tests/provider_catalog_codec.mjs target/debug/pilsner apps/workspace PASEO_0201 PASEO_0213
     python3 -B tests/password_management_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
     python3 -B tests/pairing_offer_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
+    python3 -B tests/hub_status_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
+    node apps/workspace/scripts/smoke-hub-registration.mjs target/debug/pilsner
     python3 -B tests/creation_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
     python3 -B tests/creation_disconnect_journey.py target/debug/pilsner
     python3 -B tests/creation_upgrade.py PREVIOUS_SCHEMA_26_CLI target/debug/pilsner
     python3 -B tests/script_tunnel_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
+    python3 -B tests/tunnel_exposure_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
     python3 -B tests/editor_bridge_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
     python3 -B tests/background_work_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
     python3 -B tests/provider_children_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213

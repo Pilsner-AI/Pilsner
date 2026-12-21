@@ -348,6 +348,20 @@ service. Omit both for the legacy list of eligible services. The picker
 does not accept a host or port. An empty list means no approved profile
 matches the live listener and the caller's current permissions.
 
+With `tunnelExposures`, a Linux loopback owner can open a configured
+profile using `tunnel.exposure.open.request`. The numeric loopback IP and
+port must match the profile exactly. The profile must name a single
+registered, trusted, active workspace. The host assigns a fresh exposure ID;
+the connecting response precedes launch. Labels and slugs are display data.
+Close with that host-assigned ID. A stale ID cannot stop a replacement.
+
+`tunnel.exposures.list.request` lists active general exposures only. Its
+`observe:true` replaces this socket's previous observation. Apply
+`tunnel.exposure.changed` for that subscription ID until release, socket
+loss or configuration reload. After reconnect or reload, list and observe
+again. Releasing the subscription does not close a tunnel. Script and CLI
+sessions compete for the same profile but keep separate lifecycle controls.
+
 On hosts with `creationLifecycle`, send an `idempotencyKey` on
 `workspace.create.request` or `agent.create.request`. A caller can select
 a workspace ID (`wks_` followed by 16 lowercase hex digits) or an agent ID
@@ -1015,6 +1029,26 @@ include a fresh `enrollmentToken` from the same organization; omit it for
 an empty set. A stale revision returns 409 before consuming the token.
 Success returns the updated worker. Only actual changes increment the
 revision. The saved connector pauses while a change is unconfirmed.
+
+## Hub status and disconnection
+
+On Unix, an authorized loopback owner can explicitly check the saved Hub
+registration with `hub.management.daemon.get_status.request`. The host
+advertises `hubRelationship` for the pinned SDK and `pilsnerHubStatus` for
+the native flow. A connected response confirms the registered worker ID,
+name, exact workspace grant and revision. It does not mean the connector
+is currently polling. Pending changes or an unverifiable grant report
+`reconnecting` with no permissions; no registration reports `not_connected`.
+
+With `pilsnerHubDisconnectAfterStatus`, review the origin and reuse that
+status response's request ID on `hub.management.daemon.disconnect.request`
+on the same socket within 30 seconds. A new status check supersedes the
+previous observation. A disconnect attempt consumes it. Another attempt
+requires a new status check with a fresh ID. An unchanged registration
+and HTTP 204 from Hub are required for normal removal. A lost response
+does not clear local state. Explicit `force:true` forgets the local record
+without contacting Hub and returns a warning. Devices uses normal removal
+only. Connect and grant changes still use the local CLI.
 
 ## Worker idle observations
 

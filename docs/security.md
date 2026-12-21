@@ -128,5 +128,13 @@ choices. It also checks the stored agent's provider settings before sending
 a continuation. Implicit defaults remain the responsibility of the local
 provider profile. The upstream trigger catalog itself grants no permission.
 
+The Devices screen sends no Hub request until the local owner checks the
+registration. The daemon contacts only its saved origin, without redirects,
+automatic retries or ambient HTTP proxies. A checked registration can be
+disconnected once on the same socket; the daemon compares file identity,
+contents and active authority again under the registration lock. Managed
+hosts require policy-change access for revocation. Unverified status does
+not grant execution. The renderer sees no worker token or workspace list.
+
 Use a new empty home for import and inspect the dry-run exclusions first. Do not
 put source homes, runtime data, logs, pairing links or installation credentials in Git.

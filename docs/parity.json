@@ -11362,9 +11362,13 @@
     "capability": "tunnel.exposure.open.response",
     "source": "paseo/packages/protocol/src/tunnels.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/tunnel_exposure_journey.py",
+      "tests/tunnel_exposure_codec.mjs",
+      "crates/tunnels/tests/lifecycle.rs"
+    ]
   },
   {
     "id": "WIRE-0A7D50FBD42E",
@@ -11450,9 +11454,13 @@
     "capability": "tunnel.exposures.list.response",
     "source": "paseo/packages/protocol/src/tunnels.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/tunnel_exposure_journey.py",
+      "tests/tunnel_exposure_codec.mjs",
+      "crates/tunnels/tests/lifecycle.rs"
+    ]
   },
   {
     "id": "WIRE-0F255DDC164D",
@@ -12924,9 +12932,13 @@
     "capability": "hub.management.daemon.disconnect.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/hub_status_journey.py",
+      "tests/hub_status_codec.mjs",
+      "apps/workspace/scripts/smoke-hub-registration.mjs"
+    ]
   },
   {
     "id": "WIRE-5846FE741F2F",
@@ -13476,9 +13488,13 @@
     "capability": "hub.management.daemon.get_status.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/hub_status_journey.py",
+      "tests/hub_status_codec.mjs",
+      "apps/workspace/scripts/smoke-hub-registration.mjs"
+    ]
   },
   {
     "id": "WIRE-6D00F6146D7E",
@@ -13846,9 +13862,13 @@
     "capability": "hub.management.daemon.get_status.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/hub_status_journey.py",
+      "tests/hub_status_codec.mjs",
+      "apps/workspace/scripts/smoke-hub-registration.mjs"
+    ]
   },
   {
     "id": "WIRE-7C7FA908C7E5",
@@ -13868,9 +13888,13 @@
     "capability": "tunnel.exposure.close.request",
     "source": "paseo/packages/protocol/src/tunnels.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/tunnel_exposure_journey.py",
+      "tests/tunnel_exposure_codec.mjs",
+      "crates/tunnels/tests/lifecycle.rs"
+    ]
   },
   {
     "id": "WIRE-7E53442257DE",
@@ -14089,9 +14113,13 @@
     "capability": "tunnel.exposure.open.request",
     "source": "paseo/packages/protocol/src/tunnels.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/tunnel_exposure_journey.py",
+      "tests/tunnel_exposure_codec.mjs",
+      "crates/tunnels/tests/lifecycle.rs"
+    ]
   },
   {
     "id": "WIRE-87582C39682E",
@@ -14727,9 +14755,13 @@
     "capability": "hub.management.daemon.disconnect.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/hub_status_journey.py",
+      "tests/hub_status_codec.mjs",
+      "apps/workspace/scripts/smoke-hub-registration.mjs"
+    ]
   },
   {
     "id": "WIRE-9FBF58080358",
@@ -14769,9 +14801,13 @@
     "capability": "tunnel.exposures.list.request",
     "source": "paseo/packages/protocol/src/tunnels.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/tunnel_exposure_journey.py",
+      "tests/tunnel_exposure_codec.mjs",
+      "crates/tunnels/tests/lifecycle.rs"
+    ]
   },
   {
     "id": "WIRE-A1FA0F0F8DA5",
@@ -15191,9 +15227,13 @@
     "capability": "tunnel.exposure.close.response",
     "source": "paseo/packages/protocol/src/tunnels.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/tunnel_exposure_journey.py",
+      "tests/tunnel_exposure_codec.mjs",
+      "crates/tunnels/tests/lifecycle.rs"
+    ]
   },
   {
     "id": "WIRE-B0802D33F02C",
@@ -15924,9 +15964,13 @@
     "capability": "tunnel.exposure.changed",
     "source": "paseo/packages/protocol/src/tunnels.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/tunnel_exposure_journey.py",
+      "tests/tunnel_exposure_codec.mjs",
+      "crates/tunnels/tests/lifecycle.rs"
+    ]
   },
   {
     "id": "WIRE-CB05851B8FDC",

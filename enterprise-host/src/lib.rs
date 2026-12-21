@@ -521,10 +521,16 @@ fn classify(method: &str) -> Option<Action> {
         | "schedule/run-once"
         | "agent.background_work.stop.request" => Action::ScheduleDispatch,
         "schedule/list" | "schedule/inspect" | "schedule/logs" => Action::WorkspaceOpen,
-        "tunnel.list" | "tunnel.status" | "tunnel.providers.list.request" => Action::WorkspaceOpen,
+        "tunnel.list"
+        | "tunnel.status"
+        | "tunnel.providers.list.request"
+        | "tunnel.exposures.list.request"
+        | "tunnel.exposure.changed" => Action::WorkspaceOpen,
         "open_in_editor_request"
         | "tunnel.open"
         | "tunnel.close"
+        | "tunnel.exposure.open.request"
+        | "tunnel.exposure.close.request"
         | "workspace.script.tunnel.open.request"
         | "workspace.script.tunnel.close.request"
         | "mcp.change_request.subscribe"
@@ -684,6 +690,8 @@ mod tests {
             "list_available_editors_request",
             "creation.subscribe.request",
             "tunnel.providers.list.request",
+            "tunnel.exposures.list.request",
+            "tunnel.exposure.changed",
             "workspace.github.search_repositories.request",
             "provider.diagnostic",
             "provider_diagnostic_request",
@@ -758,6 +766,8 @@ mod tests {
             "mcp.change_request.unsubscribe",
             "workspace.script.tunnel.open.request",
             "workspace.script.tunnel.close.request",
+            "tunnel.exposure.open.request",
+            "tunnel.exposure.close.request",
             "open_in_editor_request",
         ] {
             assert_eq!(classify(method), Some(Action::ToolRequest), "{method}");
