@@ -2,6 +2,7 @@
 mod endpoint;
 mod metadata;
 mod protocol;
+pub mod route_frame;
 mod service;
 mod state;
 
