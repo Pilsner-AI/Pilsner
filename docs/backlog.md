@@ -30,6 +30,13 @@ Qualify the 128 MiB content guard for both operations on the runner
 and native Linux filesystems. The last digest check cannot prevent an
 external process from continuing to write through an open descriptor.
 
+Worktrees and resume: qualify native installation paths. The legacy worktree
+routes support local Git and preserve directories. Add remote change-request
+sources, naming assistance and safe explicit removal. Verify real provider
+handles and supported resume settings; unknown sessions require import.
+At 707cb7e five medium alerts remain. Check newer Expo matcher parents and
+the callback-based glob 6/7 consumers separately.
+
 Git: qualify cached checkout facts on native clients, shallow histories
 and unusual remote layouts. Status refuses indirect configuration and
 unsupported checkout filters. Qualify selected discard on installed clients and other platforms.

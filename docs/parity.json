@@ -11356,9 +11356,13 @@
     "capability": "cancel_agent_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/agent_resume_journey.py",
+      "tests/agent_resume_codec.mjs",
+      "crates/daemon/tests/agent_resume_policy.rs"
+    ]
   },
   {
     "id": "WIRE-0B6A7570087B",
@@ -11834,9 +11838,13 @@
     "capability": "paseo_worktree_archive_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/legacy_worktrees_journey.py",
+      "tests/legacy_worktrees_codec.mjs",
+      "crates/daemon/tests/legacy_worktree_policy.rs"
+    ]
   },
   {
     "id": "WIRE-2A68631DCC01",
@@ -12021,9 +12029,13 @@
     "capability": "create_paseo_worktree_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/legacy_worktrees_journey.py",
+      "tests/legacy_worktrees_codec.mjs",
+      "crates/daemon/tests/legacy_worktree_policy.rs"
+    ]
   },
   {
     "id": "WIRE-31C7D2C0B509",
@@ -12948,9 +12960,13 @@
     "capability": "paseo_worktree_list_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/legacy_worktrees_journey.py",
+      "tests/legacy_worktrees_codec.mjs",
+      "crates/daemon/tests/legacy_worktree_policy.rs"
+    ]
   },
   {
     "id": "WIRE-5E5ADE816E39",
@@ -14619,9 +14635,13 @@
     "capability": "paseo_worktree_list_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/legacy_worktrees_journey.py",
+      "tests/legacy_worktrees_codec.mjs",
+      "crates/daemon/tests/legacy_worktree_policy.rs"
+    ]
   },
   {
     "id": "WIRE-A1FA0F0F8DA5",
@@ -15410,9 +15430,13 @@
     "capability": "paseo_worktree_archive_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/legacy_worktrees_journey.py",
+      "tests/legacy_worktrees_codec.mjs",
+      "crates/daemon/tests/legacy_worktree_policy.rs"
+    ]
   },
   {
     "id": "WIRE-BE70E54082A3",
@@ -16042,9 +16066,13 @@
     "capability": "cancel_agent_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/agent_resume_journey.py",
+      "tests/agent_resume_codec.mjs",
+      "crates/daemon/tests/agent_resume_policy.rs"
+    ]
   },
   {
     "id": "WIRE-D7B0478847B6",
@@ -16192,9 +16220,13 @@
     "capability": "create_paseo_worktree_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/legacy_worktrees_journey.py",
+      "tests/legacy_worktrees_codec.mjs",
+      "crates/daemon/tests/legacy_worktree_policy.rs"
+    ]
   },
   {
     "id": "WIRE-DFFD3E75B378",
@@ -16452,9 +16484,13 @@
     "capability": "resume_agent_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/agent_resume_journey.py",
+      "tests/agent_resume_codec.mjs",
+      "crates/daemon/tests/agent_resume_policy.rs"
+    ]
   },
   {
     "id": "WIRE-ED232AC160EF",

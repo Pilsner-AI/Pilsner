@@ -5,6 +5,20 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Both pinned SDKs created, listed and archived local Git worktrees,
+resumed an existing provider session and cancelled an idle agent
+(legacy-pinned-51-06.log). The raw journeys also verified dirty checkout
+preservation, replay after host restart, unknown handles, archive restore,
+active interruption and held queues. Resolved policy denials, CLI reload,
+graphical host contract, formatting and strict daemon Clippy passed
+(legacy-combined-51-04.log). Six managed-host tests and strict Clippy
+passed (legacy-managed-51-02.log). The 0.20.1 schema drops branch and
+baseBranch from workspace replies while the newer schema retains them.
+
+Graph 707cb7e brought the GitHub count to five medium alerts (two glob,
+ts-deepmerge, GLib and RSA). Core, browser, Community and Enterprise jobs
+passed on 106bacf before the superseding push cancelled the remaining jobs.
+
 GitHub at 106bacf reported eight medium Dependabot alerts, zero high or
 critical, down from 32. The next scoped glob and minimatch changes at
 18e6424 (integrated as b0549a0) passed real Expo, Sucrase, Electron ASAR,

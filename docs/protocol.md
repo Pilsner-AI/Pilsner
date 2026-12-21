@@ -678,6 +678,25 @@ for binary, directory and relay contracts. The Hub HTTP API is documented in
 crates/hub/README.md. The compatibility ledger records individual frame tests;
 passing one codec case does not qualify every client or the entire workflow.
 
+## Legacy worktree and session requests
+
+For a registered Git project, `create_paseo_worktree_request` takes
+`cwd`, optional `projectId`, `worktreeSlug`, `refName` and a local
+`branch-off` or `checkout` action. Naming hints do not invoke agents.
+This route runs no setup scripts. `paseo_worktree_list_request` returns
+the registered live worktrees for a matching `cwd` or `repoRoot`.
+`paseo_worktree_archive_request` archives one managed workspace and
+retains the Git directory and files. It rejects forced or destructive
+options. Retry a lost write response with the original request ID.
+
+`resume_agent_request` accepts a saved provider and session ID in
+`handle`. It requires a unique current binding, access to the agent and
+history, and a restore grant for an archived agent. Overrides must match
+the saved setup. It returns `status: agent_resumed` without starting a
+provider or dispatching prompts. `cancel_agent_request` targets the
+observed active turn and holds queued work. Idle cancellation is a no-op.
+A request ID selects a typed cancellation reply. Legacy success is silent.
+
 ## Checkout history
 
 Hosts advertising `checkoutRefresh` accept `checkout.refresh.request`

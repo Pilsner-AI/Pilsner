@@ -27,6 +27,15 @@ This rehearsal does not establish 24-hour stability or rendered latency.
 Evidence: host-soak-49-release-20-01.jsonl. See the
 [workload instructions](../benchmarks/README.md).
 
+The ten-minute repeat at b0549a0 used the same pacing, 20 workers and two
+restarts. It verified 7,746 ordered turns, 7,786 authenticated connections,
+1,928 in-epoch replays and 40 after a restart. SQLite integrity passed.
+The 127 daemon samples showed 28,972 to 39,748 KiB RSS and 14 to 110
+file descriptors. Ping p95 was at most 1 ms and reconnect at most 4 ms.
+Turn p95 was still at most 5,000 ms and the maximum was 19,629 ms. A
+same-epoch replay reached 18,144 ms. These results include concurrent
+build activity (host-stability-51-ten-minute-01.jsonl).
+
 ## Native session lookup
 
 An isolated SQLite 3.46.1 experiment on December 16 used an in-memory
