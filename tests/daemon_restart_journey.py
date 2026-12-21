@@ -296,11 +296,13 @@ def exercise(binary, root, sdk):
         assert proc_identity(refuse_pid) == unbound_identity
         assert live_processes(terminal) == processes
         assert terminal_processes() == inventory
-        unbound_marker = "fixture-unbound-" + uuid4().hex
-        cli("terminal", "input", unbound, "printf '\\n%s\\n' " + unbound_marker, "--enter")
+        unbound_suffix = uuid4().hex
+        # The legacy capture includes ANSI and echo. Only shell output joins these strings.
+        cli("terminal", "input", unbound, r"printf '\n%s%s\n' fixture-unbound- " + unbound_suffix,
+            "--enter")
         eventually("the refused drain leaves the unbound shell responsive",
-                   lambda: cli("terminal", "capture", unbound)["text"].splitlines(),
-                   lambda lines: unbound_marker in lines)
+                   lambda: cli("terminal", "capture", unbound)["text"],
+                   lambda text: "fixture-unbound-" + unbound_suffix in text)
         cli("terminal", "close", unbound)
 
         original_daemon = proc_identity(endpoint["pid"])
