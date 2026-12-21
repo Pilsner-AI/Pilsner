@@ -1,24 +1,73 @@
 // End-to-end input to xterm's DOM renderer on a real, isolated Rust host.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 const require = createRequire(new URL("../apps/workspace/package.json", import.meta.url));
-const { chromium } = require(process.env.PILSNER_PLAYWRIGHT_MODULE ?? "playwright");
+const { chromium, _electron } = require(process.env.PILSNER_PLAYWRIGHT_MODULE ?? "playwright");
 const [root, count, streams] = process.argv.slice(2);
-const { listen } = JSON.parse(readFileSync(join(root, "home/runtime/endpoint.json"), "utf8"));
-assert.match(listen, /^127\.0\.0\.1:\d+$/);
+const home = join(root, "home");
+const { listen, serverId } = JSON.parse(readFileSync(join(home, "runtime/endpoint.json"), "utf8"));
+assert.match(listen, /^127\.0\.0\.1:[1-9]\d*$/);
 const base = "http://" + listen;
-const browser = await chromium.launch({
-  executablePath: process.env.PILSNER_BROWSER_PATH ?? "/usr/bin/google-chrome",
-  args: ["--disable-webgl", "--disable-crash-reporter"],
-  headless: true,
-});
+const websocket = "ws://" + listen + "/ws";
+const packaged = process.env.PILSNER_TEST_DESKTOP;
+const appUrl = "pilsner-app://workspace/";
+const displayArgs = ["--disable-webgl", "--disable-crash-reporter"];
+let application;
+let browser;
 const errors = [];
 try {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  let page;
+  let chromiumVersion;
+  let electronVersion = null;
+  if (packaged) {
+    assert.ok(isAbsolute(packaged), "Packaged desktop executable path must be absolute");
+    assert.ok(/^srv_[a-f0-9]{32}$/.test(serverId), "Invalid fixture server identity");
+    const env = {
+      ...process.env,
+      PILSNER_DESKTOP_LOCAL: "1",
+      PILSNER_HOME: home,
+      TMPDIR: root,
+    };
+    delete env.PILSNER_DESKTOP_RENDERER;
+    delete env.PILSNER_DESKTOP_CLI;
+    for (const name of ["HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME",
+      "XDG_STATE_HOME", "XDG_RUNTIME_DIR"]) {
+      env[name] = join(root, "electron-" + name.toLowerCase());
+      mkdirSync(env[name], { mode: 0o700 });
+    }
+    application = await _electron.launch({
+      executablePath: packaged,
+      env,
+      args: [
+        ...displayArgs, "--disable-background-networking", "--no-proxy-server",
+        ...(process.env.PILSNER_TEST_DESKTOP_NO_SANDBOX === "1" ? ["--no-sandbox"] : []),
+      ],
+      timeout: 45000,
+    });
+    page = await application.firstWindow();
+    const versions = await application.evaluate(({ app }) => ({
+      packaged: app.isPackaged,
+      electron: process.versions.electron,
+      chromium: process.versions.chrome,
+    }));
+    assert.ok(versions.packaged && versions.electron && versions.chromium,
+      "Expected the packaged Electron runtime");
+    electronVersion = versions.electron;
+    chromiumVersion = versions.chromium;
+  } else {
+    browser = await chromium.launch({
+      executablePath: process.env.PILSNER_BROWSER_PATH ?? "/usr/bin/google-chrome",
+      args: displayArgs,
+      headless: true,
+    });
+    page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    chromiumVersion = browser.version();
+  }
+  page.setDefaultTimeout(30000);
   await page.addInitScript(() => {
     // Observe the controlled terminal socket before the app's message handler.
     // Match the actual channel and sequence, since agent updates use this socket too.
@@ -55,22 +104,47 @@ try {
     };
   });
   let streamFrames = 0;
+  let verifiedServer = false;
+  let wrongServer = false;
   page.on("websocket", socket => socket.on("framereceived", ({ payload }) => {
-    if (typeof payload === "string" && payload.includes('"agent_stream"')) streamFrames++;
+    if (typeof payload !== "string") return;
+    if (payload.includes('"agent_stream"')) streamFrames++;
+    if (!packaged || socket.url() !== websocket || !payload.includes('"server_info"')) return;
+    const frame = JSON.parse(payload);
+    if (frame.type !== "session" || frame.message?.type !== "status" ||
+        frame.message.payload?.status !== "server_info") return;
+    if (frame.message.payload.serverId === serverId) verifiedServer = true;
+    else wrongServer = true;
   }));
-  page.setDefaultTimeout(30000);
   page.on("pageerror", () => errors.push("uncaught page error"));
-  await page.route("**/*", route =>
-    route.request().url().startsWith(base + "/") ? route.continue() : route.abort());
-  await page.goto(base);
-  await page.getByText("Direct connection", { exact: true }).first().click();
-  await page.locator('input[type="url"]').fill("127.0.0.1");
-  await page.getByPlaceholder("7878").fill(listen.split(":")[1]);
-  await page.locator('input[type="password"]').first().fill(readFileSync(join(root, "home/pw"), "utf8"));
-  await page.getByText("Connect", { exact: true }).last().click();
+  await page.route("**/*", route => {
+    const url = route.request().url();
+    return url.startsWith(base + "/") || (packaged && url.startsWith(appUrl))
+      ? route.continue() : route.abort();
+  });
+  if (packaged) {
+    await page.routeWebSocket(url => url.href !== websocket, route => route.close());
+    await page.waitForURL(url => url.href.startsWith(appUrl));
+    // The first window may already have loaded; reload it with the socket probe installed.
+    await page.reload();
+    const localConnection = await page.evaluate(target =>
+      window.__PASEO_INITIAL_DAEMON_CONNECTION__?.listen === target &&
+      window.pilsnerLocalHost?.current() === target, listen);
+    assert.ok(localConnection, "Desktop preload is not connected to the fixture listener");
+  } else {
+    await page.goto(base);
+    await page.getByText("Direct connection", { exact: true }).first().click();
+    await page.locator('input[type="url"]').fill("127.0.0.1");
+    await page.getByPlaceholder("7878").fill(listen.split(":")[1]);
+    await page.locator('input[type="password"]').first().fill(readFileSync(join(home, "pw"), "utf8"));
+    await page.getByText("Connect", { exact: true }).last().click();
+  }
   const sidebar = page.locator('[data-testid^="sidebar-workspace-row-"]')
     .filter({ hasText: "Timing session", visible: true });
   await sidebar.first().click();
+  if (packaged) {
+    assert.ok(verifiedServer && !wrongServer, "Desktop socket did not identify the fixture host");
+  }
   await page.getByTestId("workspace-new-tab-button").filter({ visible: true }).first().click();
   await page.getByTestId("workspace-new-tab-menu-terminal").filter({ visible: true }).first().click();
   const surface = page.getByTestId("terminal-surface").filter({ visible: true }).first();
@@ -114,7 +188,7 @@ try {
             reject(new Error("Missing or unordered terminal socket events for " + expected));
             return;
           }
-          // The DOM update and the next frame opportunity are separate observations.
+          // DOM mutation and the next frame opportunity do not measure presentation.
           requestAnimationFrame(() => {
             clearTimeout(timer);
             resolve({
@@ -150,10 +224,14 @@ try {
     writeFileSync(join(root, "end"), "", { flag: "wx" });
   }
   assert.deepEqual(errors, []);
+  if (packaged) assert.ok(!wrongServer, "Desktop socket changed host identity");
+  const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
   console.log(JSON.stringify({
-    browser: browser.version(), renderer: "xterm-dom", viewport: page.viewportSize(),
-    warmups, streams: Number(streams), streamFrames, measuredFrames, samples,
+    client: packaged ? "electron" : "chromium", browser: chromiumVersion, electron: electronVersion,
+    renderer: "xterm-dom", viewport, warmups, streams: Number(streams),
+    streamFrames, measuredFrames, samples,
   }));
 } finally {
-  await browser.close();
+  if (application) await application.close();
+  if (browser) await browser.close();
 }
