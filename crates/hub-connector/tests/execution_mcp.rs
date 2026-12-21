@@ -23,8 +23,8 @@ use uuid::Uuid;
 const WORKSPACE: &str = "wsp_11111111111111111111111111111111";
 const WORKER_TOKEN: &str = "synthetic-execution-worker-token";
 const LEASE_TOKEN: &str = "synthetic-execution-lease-token";
-const TOKEN: &str = "synthetic-execution-mcp-token-for-fixture";
-const BAD_TOKEN: &str = "synthetic-rejected-mcp-token-for-fixture";
+const TOKEN: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const BAD_TOKEN: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const LABEL: &str = "fixture-private-selected-output";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -319,6 +319,7 @@ async fn exercise(case: Case) {
         }
         Case::WrongPath => {
             assert!(observed.methods.is_empty());
+            assert!(!log.exists(), "invalid path reached local agent creation");
             assert!(terminal.iter().all(|status| status.as_str() != "succeeded"));
         }
     }
