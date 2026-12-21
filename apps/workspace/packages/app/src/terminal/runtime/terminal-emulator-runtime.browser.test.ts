@@ -6,6 +6,7 @@ import {
   encodeTerminalOutput,
   TerminalEmulatorRuntime,
   type TerminalClipboard,
+  type TerminalFindResult,
 } from "./terminal-emulator-runtime";
 
 vi.mock("@xterm/addon-webgl", () => ({
@@ -892,6 +893,61 @@ describe("incremental replay lifecycle", () => {
       expect(getBrowserTerminal().cols).toBeLessThan(60);
     },
   );
+
+  it("finds matches in scrollback restored by replay", async () => {
+    const mounted = createTerminalHost({ width: 720, height: 360 });
+    const { runtime } = mounted;
+    const results: TerminalFindResult[] = [];
+    runtime.setCallbacks({
+      callbacks: {
+        onFindResult: (result) => results.push(result),
+      },
+    });
+
+    await waitFor({ predicate: () => mounted.sizes.length > 0 });
+    const terminal = window.__paseoTerminal!;
+    const stale = "stale output";
+    await writeLines(mounted, [stale]);
+    runtime.find.search(stale);
+    expect(results.at(-1)).toMatchObject({ resultCount: 1, resultIndex: 0 });
+
+    const query = "replayed 界";
+    const lastMatch = "REPLAYED 界";
+    runtime.replay({ type: "begin", rows: terminal.rows, cols: terminal.cols });
+    runtime.replay({
+      type: "data",
+      data: terminalOutput(`\x1b[32m${query}\x1b[0m\r\n` + "padding\r\n".repeat(60)),
+    });
+    runtime.replay({ type: "data", data: terminalOutput(lastMatch + "\r\n") });
+    runtime.replay({ type: "end" });
+    await writeLines(mounted, ["live output"]);
+
+    const baseY = terminal.buffer.active.baseY;
+    expect(baseY).toBeGreaterThan(0);
+    runtime.find.search(stale);
+    expect(results.at(-1)).toMatchObject({ resultCount: 0, resultIndex: -1 });
+
+    runtime.find.search(query);
+    expect(results.at(-1)).toMatchObject({ resultCount: 2, resultIndex: 1 });
+    expect(terminal.getSelection()).toBe(lastMatch);
+
+    runtime.find.search(query, "previous");
+    expect(results.at(-1)).toMatchObject({ resultCount: 2, resultIndex: 0 });
+    expect(terminal.getSelection()).toBe(query);
+    expect(terminal.getSelectionPosition()?.start.y).toBe(0);
+    expect(terminal.buffer.active.viewportY).toBeLessThan(baseY);
+
+    runtime.find.search(query, "next");
+    expect(results.at(-1)).toMatchObject({ resultCount: 2, resultIndex: 1 });
+    expect(terminal.getSelection()).toBe(lastMatch);
+
+    runtime.find.clear();
+    expect(results.at(-1)).toMatchObject({ resultCount: 0, resultIndex: -1 });
+    expect(terminal.getSelection()).toBe(lastMatch);
+
+    runtime.find.search(query);
+    expect(results.at(-1)).toMatchObject({ resultCount: 2 });
+  });
 
   it("suppresses generated replies until queued replay chunks commit after end", async () => {
     const mounted = createTerminalHost({ width: 720, height: 360 });
