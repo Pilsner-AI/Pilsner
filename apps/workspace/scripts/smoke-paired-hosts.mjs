@@ -1,4 +1,4 @@
-// Exercise the owner-only saved pairing directory against a real daemon and loopback relay.
+// Exercise pairing and explicit remote reads through a real daemon and loopback relay.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
@@ -17,6 +17,12 @@ assert.ok(existsSync(join(web, "index.html")), "Build the production workspace a
 const root = mkdtempSync(join(tmpdir(), "pilsner-paired-hosts-ui-"));
 const peer = join(root, "peer");
 const viewer = join(root, "viewer");
+const checkout = join(root, "paired-checkout");
+const agentTitle = "Remote read-only fixture";
+const prompt = "fixture **paired transcript**";
+const answer = "Fixture reply: " + prompt;
+const agentFixture = fileURLToPath(new URL("../../../tests/sdk_agents_journey.py", import.meta.url));
+assert.ok(existsSync(agentFixture));
 const env = { PATH: "/usr/bin:/bin", HOME: root, TMPDIR: root, LANG: "C.UTF-8",
   TOKIO_WORKER_THREADS: "2", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
 const options = { cwd: root, encoding: "utf8", env, timeout: 45000 };
@@ -38,13 +44,24 @@ try {
   const [line] = await once(relay.stderr, "data", { signal: AbortSignal.timeout(15000) });
   const address = line.toString().trim().split(/\s+/).at(-1);
   assert.match(address, /^127\.0\.0\.1:[1-9]\d*$/);
+  for (const home of [peer, viewer, checkout]) mkdirSync(home, { mode: 0o700 });
   for (const home of [peer, viewer]) {
-    mkdirSync(home, { mode: 0o700 });
-    writeFileSync(join(home, "config.json"), JSON.stringify({
-      listen: "127.0.0.1:0", providers, ...(home === peer ? { relayUrl: "ws://" + address } : {}),
-    }), { mode: 0o600 });
+    const config = { listen: "127.0.0.1:0", providers };
+    if (home === peer) {
+      config.relayUrl = "ws://" + address;
+      config.providers = {
+        ...providers,
+        codex: { command: "/usr/bin/python3", probe: false, args: ["-B", agentFixture, "--provider"],
+          models: [{ id: "fixture-model", label: "Fixture", isDefault: true }], defaultModel: "fixture-model" },
+      };
+    }
+    writeFileSync(join(home, "config.json"), JSON.stringify(config), { mode: 0o600 });
   }
   remote("daemon", "start");
+  const fixtureWorkspace = remote("workspace", "create", checkout)["id"];
+  const remoteAgent = remote("run", "--workspace", fixtureWorkspace, "--provider", "codex",
+    "--model", "fixture-model", "--title", agentTitle, prompt);
+  assert.equal(remoteAgent.status, "idle");
   const invitation = remote("daemon", "pair", "--scope", "observe").invitation;
   assert.ok(invitation.startsWith("pilsner-invite-v1."));
   const added = invoke(viewer, ["host", "add", "-", "--name", "fixture", "--label", "Assembly fixture"],
@@ -61,12 +78,15 @@ try {
   const { page, ticketCount } = await desktopOwner(context, endpoint, () => snapshot(viewer), view);
   let leaked = false;
   let routeRequests = 0;
+  const routeOpens = [];
+  const routeCloses = [];
   const probeRequests = [];
   const mutations = [];
   const joins = [];
   let observed = 0;
   let advertised;
   let registrationId;
+  let joinedRegistrationId;
   let joinInvitation;
   const sockets = new Set();
   const errors = [];
@@ -106,13 +126,17 @@ try {
       if (message?.type?.startsWith("hosts.route.") || message?.type?.startsWith("hosts.link.")) {
         routeRequests++;
       }
+      if (message?.type === "hosts.route.open.request") routeOpens.push(message.requestId);
+      if (message?.type === "hosts.route.close.request") routeCloses.push(message.routeId);
     });
     ws.on("framereceived", ({ payload }) => {
       if (typeof payload !== "string" || !payload.startsWith("{")) return;
       scan(payload);
       const { message } = JSON.parse(payload);
-      if (message?.type === "hosts.list.response") {
-        registrationId = message.payload.directory.hosts.find(host => host.serverId === added.id)?.registrationId;
+      if (message?.type === "hosts.list.response" || message?.type === "hosts.changed") {
+        const hosts = message.payload.directory.hosts;
+        registrationId ??= hosts.find(host => host.serverId === added.id)?.registrationId;
+        joinedRegistrationId ??= hosts.find(host => host.label === "Joined from Devices")?.registrationId;
       }
       if (message?.type === "status" && message.payload?.status === "server_info") {
         const features = message.payload.features;
@@ -120,6 +144,7 @@ try {
           paired: features?.pilsnerPairedHosts === true,
           probe: features?.pilsnerPairedHostProbe === true,
           join: features?.pilsnerPairedHostJoin === true,
+          routes: features?.pilsnerPairedHostRoutes === true,
           full: features?.connectedHosts === true,
         };
       }
@@ -134,7 +159,7 @@ try {
   const row = card.getByTestId("devices-outbound-host-" + registrationId);
   await expect(row).toContainText("Assembly fixture", { timeout: 20000 });
   await expect(row).toContainText("Paired host (on demand)");
-  assert.deepEqual(advertised, { paired: true, probe: true, join: true, full: false });
+  assert.deepEqual(advertised, { paired: true, probe: true, join: true, routes: true, full: false });
   assert.ok(ticketCount() > 0 && observed > 0);
   // Merely opening the Devices view or expanding the row must not contact the peer.
   assert.equal(routeRequests, 0);
@@ -148,6 +173,31 @@ try {
   await expect(page.getByText("Reachable", { exact: true })).toBeVisible({ timeout: 25000 });
   assert.deepEqual(probeRequests, [registrationId]);
   await expect(row).toContainText("Paired host (on demand)");
+
+  const reader = page.getByTestId("devices-paired-agent-reader");
+  const transcript = page.getByTestId("devices-paired-agent-transcript");
+  const agentButton = reader.getByRole("button", { name: agentTitle, exact: true });
+  async function readRemote(hostRow) {
+    const openCount = routeOpens.length;
+    await expect(agentButton).toHaveCount(0);
+    await expect(transcript).toHaveCount(0);
+    await hostRow.getByRole("button", { name: "View agents", exact: true }).click();
+    await expect(agentButton).toBeVisible({ timeout: 25000 });
+    assert.equal(routeOpens.length, openCount + 1);
+    await expect(transcript).toHaveCount(0);
+    await agentButton.click();
+    await expect(transcript).toContainText(answer, { timeout: 20000 });
+    assert.equal(routeOpens.length, openCount + 1, "Selecting an agent must reuse the open route");
+    await expect(reader.getByRole("textbox")).toHaveCount(0);
+  }
+
+  assert.equal(routeRequests, 0, "Probing must never open a read route");
+  await readRemote(row);
+  const closeCount = routeCloses.length;
+  await reader.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(reader).toHaveCount(0);
+  await expect.poll(() => routeCloses.length).toBe(closeCount + 1);
+  await expect(page.getByText(answer, { exact: true })).toHaveCount(0);
 
   remote("daemon", "stop");
   await check.click();
@@ -172,15 +222,22 @@ try {
   await expect(button("Clear label")).toHaveCount(0);
   assert.equal(view("host", "inspect", added.id).label, null);
 
+  remote("daemon", "start");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await readRemote(row);
   await button("Disable pairing").click();
   await expect(button("Enable pairing")).toBeVisible();
   await expect(check).toHaveCount(0);
+  await expect(reader).toHaveCount(0);
+  await expect(page.getByText(answer, { exact: true })).toHaveCount(0);
   assert.equal(view("host", "inspect", added.id).enabled, false);
-  await page.setViewportSize({ width: 390, height: 844 });
+  const opensBeforeEnabling = routeOpens.length;
   await button("Enable pairing").click();
   await expect(check).toBeVisible();
   assert.equal(view("host", "inspect", added.id).enabled, true);
   assert.deepEqual(probeRequests, [registrationId, registrationId], "Re-enabling must not probe");
+  assert.equal(routeOpens.length, opensBeforeEnabling, "Enabling must not resume prior route");
+  await expect(reader).toHaveCount(0);
 
   async function forget(accept) {
     const confirmation = page.waitForEvent("dialog").then(async dialog => {
@@ -206,7 +263,6 @@ try {
     { type: "hosts.remove.request", registrationId },
   ]);
 
-  remote("daemon", "start");
   const otherServer = snapshot(peer).serverId;
   joinInvitation = remote("daemon", "pair", "--scope", "observe").invitation;
   secrets.push(joinInvitation);
@@ -241,14 +297,32 @@ try {
     { type: "hosts.add.request", fields: { deviceName: "Browser fixture", label: "Joined from Devices" } },
   ]);
 
-  const storage = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]));
+  const paired = view("host", "inspect", otherServer);
+  await expect.poll(() => joinedRegistrationId, { timeout: 15000 }).toMatch(/^reg_/);
+  assert.notEqual(joinedRegistrationId, registrationId);
+  const joinedRowId = "devices-outbound-host-" + joinedRegistrationId;
+  const newRow = card.getByTestId(joinedRowId);
+  await newRow.getByTestId(joinedRowId + "-toggle").click();
+  const beforeReopen = routeOpens.length;
+  await expect(newRow.getByRole("button", { name: "View agents", exact: true })).toBeVisible();
+  assert.equal(routeOpens.length, beforeReopen, "Adding a pairing must not fetch agents");
+  await readRemote(newRow);
+  assert.ok(paired.device_id);
+  assert.equal(remote("host", "revoke", paired.device_id).revoked, true);
+  await expect(transcript).toHaveCount(0, { timeout: 25000 });
+  await expect(agentButton).toHaveCount(0);
+  await expect(page.getByText(answer, { exact: true })).toHaveCount(0);
+  assert.equal(routeOpens.length, beforeReopen + 1, "A revoked reader must not automatically reopen");
+
+  const storage = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage, history.state]));
   scan(storage);
+  assert.ok(!storage.includes(agentTitle) && !storage.includes(prompt), "Remote agent data was persisted");
   scan(await page.locator("body").innerText());
   assert.equal(leaked, false, "A saved pairing credential reached browser output or storage");
-  assert.equal(routeRequests, 0);
+  assert.equal(routeOpens.length, 3);
   assert.deepEqual([...sockets], ["ws://" + endpoint.listen + "/ws"]);
   assert.deepEqual(errors, []);
-  console.log("PASS: Chromium Devices checked, managed and added paired hosts without routing.");
+  console.log("PASS: Chromium Devices managed pairings and opened remote read-only agent history on demand at desktop and phone widths.");
 } finally {
   try {
     await browser?.close();
