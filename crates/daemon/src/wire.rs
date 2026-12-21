@@ -417,7 +417,7 @@ async fn authenticate(
         origin,
         identity: session,
         desktop_issuer,
-        editor_owner: loopback && local && origin == Origin::Local,
+        editor_owner: loopback && local,
         password_lease,
     })
 }

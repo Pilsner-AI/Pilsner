@@ -48,7 +48,16 @@ pub(super) async fn reply(
         return failure(m, INVALID);
     };
     // The session grant was derived from a runtime credential or an owner-bound desktop ticket.
-    if !local_owner || !host.listen.ip().is_loopback() || principal.origin != Origin::Local {
+    if !local_owner
+        || !host.listen.ip().is_loopback()
+        || !matches!(
+            principal.origin,
+            Origin::Local | Origin::ManagedLocal | Origin::RecoveryLocal
+        )
+        || principal
+            .check(host.policy.as_ref(), "connect", &Value::Null)
+            .is_err()
+    {
         return failure(m, DENIED);
     }
     if m["type"] == LIST {
@@ -189,7 +198,10 @@ mod platform {
         let scope = json!({"workspaceId":workspace.id,"projectId":workspace.project_id,
             "cwd":cwd,"path":relative});
         let authorized = || {
-            principal.check(host.policy.as_ref(), OPEN, &scope).is_ok()
+            principal
+                .check(host.policy.as_ref(), "workspace.get", &scope)
+                .is_ok()
+                && principal.check(host.policy.as_ref(), OPEN, &scope).is_ok()
                 && principal
                     .check(host.policy.as_ref(), "file.read", &scope)
                     .is_ok()

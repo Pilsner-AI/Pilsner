@@ -20,11 +20,11 @@ pub(crate) fn tunnel_reply(request: &Value, outcome: Result<Value>) -> Value {
     } else {
         "workspace.script.tunnel.close.response"
     };
-    let mut payload = outcome.unwrap_or_else(|error| {
+    let mut payload = outcome.unwrap_or_else(|_| {
         json!({
             "workspaceId":request["workspaceId"].as_str().unwrap_or_default(),
             "scriptName":request["scriptName"].as_str().unwrap_or_default(),
-            "script":null,"error":error.to_string()
+            "script":null,"error":"Could not change the service tunnel. Check the running script, approved profile and access."
         })
     });
     payload["requestId"] = request["requestId"].clone();
