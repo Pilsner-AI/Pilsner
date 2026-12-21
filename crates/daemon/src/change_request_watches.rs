@@ -1065,7 +1065,7 @@ mod background_tests {
 
         let watches = Watches::open(dir.path());
         let expected = active.background().unwrap();
-        assert_eq!(watches.background().await?, [expected.clone()]);
+        assert_eq!(watches.background().await?, std::slice::from_ref(&expected));
         assert!(!format!("{expected:?}").contains("private"));
         assert_eq!(expected.started_at, 170_000);
         let mut wrong = expected.clone();
