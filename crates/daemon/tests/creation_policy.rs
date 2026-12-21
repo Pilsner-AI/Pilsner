@@ -92,3 +92,160 @@ async fn creation_subscription_and_replay_need_current_workspace_and_agent_acces
     }
     daemon.stop(&mut client).await
 }
+
+#[tokio::test]
+async fn background_creation_keeps_independent_workspace_and_agent_visibility() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let home = temp.path().join("host");
+    let project = temp.path().join("project");
+    fs::create_dir(&project)?;
+    init_home(&home)?;
+    let providers = ["claude", "codex", "copilot", "omp", "opencode", "pi"]
+        .into_iter()
+        .map(|name| (name.to_owned(), json!({"disabled":true,"probe":false})))
+        .collect::<serde_json::Map<_, _>>();
+    fs::write(
+        home.join("config.json"),
+        serde_json::to_vec(&json!({"listen":"127.0.0.1:0","providers":providers}))?,
+    )?;
+    let daemon = DaemonFixture::start(
+        &home,
+        serve_with_policy(home.clone(), None, None, Arc::new(Policy::default())),
+    )
+    .await?;
+    let mut client = Client::connect(
+        &format!("ws://{}/ws", daemon.endpoint.listen),
+        Auth::Local(fs::read_to_string(home.join("runtime/local-credential"))?),
+    )
+    .await?;
+    assert_eq!(client.info["features"]["backgroundWorkspaces"], true);
+    assert_eq!(client.info["features"]["backgroundAgents"], true);
+
+    let workspace = |key: &str, background: bool| {
+        json!({"type":"workspace.create.request","idempotencyKey":key,
+            "source":{"kind":"directory","path":project},"subscribe":false,"background":background,
+            "agent":{"config":{"provider":"codex"}}})
+    };
+    let hidden_request = workspace("hidden", true);
+    let hidden = request(&mut client, hidden_request.clone()).await?;
+    assert!(hidden["error"].is_null(), "{hidden}");
+    assert_eq!(hidden["workspace"]["background"], true);
+    assert_eq!(hidden["agent"]["background"], false);
+    assert_eq!(hidden["workspace"]["id"], hidden["agent"]["workspaceId"]);
+    assert_eq!(
+        request(&mut client, hidden_request).await?["creation"],
+        hidden["creation"]
+    );
+    let shown = request(&mut client, workspace("shown", false)).await?;
+    assert!(shown["error"].is_null(), "{shown}");
+    assert_eq!(shown["workspace"]["background"], false);
+    assert_eq!(shown["agent"]["background"], false);
+    let quiet = request(
+        &mut client,
+        json!({"type":"agent.create.request","idempotencyKey":"quiet","subscribe":false,
+            "workspaceId":shown["workspace"]["id"],"background":true,
+            "config":{"provider":"codex"}}),
+    )
+    .await?;
+    assert!(quiet["error"].is_null(), "{quiet}");
+    assert_eq!(quiet["agent"]["background"], true);
+    assert_eq!(quiet["agent"]["workspaceId"], shown["workspace"]["id"]);
+
+    let automatic = request(
+        &mut client,
+        json!({"type":"agent.create.request","idempotencyKey":"automatic","subscribe":false,
+            "background":true,"config":{"provider":"codex","cwd":project}}),
+    )
+    .await?;
+    assert!(automatic["error"].is_null(), "{automatic}");
+    assert_eq!(automatic["agent"]["background"], true);
+    assert_ne!(
+        automatic["agent"]["workspaceId"],
+        quiet["agent"]["workspaceId"]
+    );
+
+    let mut invalid = workspace("invalid", true);
+    invalid["agent"]["background"] = json!(false);
+    let mut malformed = workspace("malformed", true);
+    malformed["background"] = json!("true");
+    let mut caller = workspace("caller", true);
+    caller["callerAgentId"] = hidden["agent"]["id"].clone();
+    let mut nested_caller = workspace("nested-caller", false);
+    nested_caller["agent"]["callerAgentId"] = quiet["agent"]["id"].clone();
+    let caller_only = json!({"type":"agent.create.request","idempotencyKey":"caller-only",
+        "callerAgentId":hidden["agent"]["id"],"config":{"provider":"codex","cwd":project}});
+    let mut legacy_invalid = invalid.clone();
+    legacy_invalid
+        .as_object_mut()
+        .unwrap()
+        .remove("idempotencyKey");
+    for bad in [
+        invalid,
+        malformed,
+        caller,
+        nested_caller,
+        caller_only,
+        legacy_invalid,
+    ] {
+        assert!(request(&mut client, bad).await?["error"].is_string());
+    }
+
+    for (kind, resource, expected) in [
+        (
+            "fetch_workspaces_request",
+            "workspace",
+            vec![
+                &shown["workspace"]["id"],
+                &hidden["workspace"]["id"],
+                &automatic["agent"]["workspaceId"],
+            ],
+        ),
+        (
+            "fetch_agents_request",
+            "agent",
+            vec![
+                &shown["agent"]["id"],
+                &hidden["agent"]["id"],
+                &quiet["agent"]["id"],
+                &automatic["agent"]["id"],
+            ],
+        ),
+    ] {
+        for visible in [false, true] {
+            let mut query = json!({"type":kind});
+            if kind == "fetch_agents_request" {
+                query["scope"] = json!("active");
+            }
+            if visible {
+                query["filter"] = json!({"includeBackground":true});
+            }
+            let listed = request(&mut client, query).await?;
+            let entries = listed["entries"].as_array().unwrap();
+            let ids = entries
+                .iter()
+                .map(|item| {
+                    if resource == "agent" {
+                        &item["agent"]["id"]
+                    } else {
+                        &item["id"]
+                    }
+                })
+                .collect::<Vec<_>>();
+            let expected = if visible {
+                expected.as_slice()
+            } else {
+                &expected[..1]
+            };
+            assert_eq!(ids.len(), expected.len(), "{listed}");
+            assert!(expected.iter().all(|id| ids.contains(id)), "{listed}");
+        }
+    }
+    let exact = request(
+        &mut client,
+        json!({"type":"fetch_workspace_request",
+        "workspaceId":hidden["workspace"]["id"]}),
+    )
+    .await?;
+    assert_eq!(exact["workspace"]["id"], hidden["workspace"]["id"]);
+    daemon.stop(&mut client).await
+}

@@ -127,7 +127,25 @@ pub(super) async fn create(
     timeline::snapshot_for(h, string(&result, "id")?).await
 }
 
+pub(super) fn validate_creation_visibility(request: &Value, workspace: bool) -> Result<()> {
+    ensure!(
+        request.get("background").is_none_or(Value::is_boolean),
+        "background must be a boolean"
+    );
+    ensure!(
+        request.get("callerAgentId").is_none()
+            && (!workspace || request["agent"].get("callerAgentId").is_none()),
+        "callerAgentId requires an authenticated agent binding"
+    );
+    ensure!(
+        !workspace || request["agent"].get("background").is_none(),
+        "Configure background on the workspace, not its initial agent"
+    );
+    Ok(())
+}
+
 pub(super) fn creation_args(req: &Value, workspace: Option<&str>) -> Result<Value> {
+    validate_creation_visibility(req, false)?;
     let c = &req["config"];
     ensure!(
         !req["internal"].as_bool().unwrap_or_default(),

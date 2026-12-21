@@ -398,6 +398,8 @@ async fn authenticate(
         "workspaceSetupRun",
         "explicitEventSubscriptions",
         "agentMessageQueue",
+        "backgroundWorkspaces",
+        "backgroundAgents",
         "agentBackgroundWork",
         "agentBackgroundWorkStop",
         "pilsnerHeartbeatSummaries",

@@ -94,6 +94,9 @@ impl Worker {
         let h = &self.host;
         let is_workspace = self.kind == "workspace";
         let invalid = "Invalid creation request";
+        if directory::validate_creation_visibility(&request, is_workspace).is_err() {
+            return Err(invalid);
+        }
         let has_agent = !is_workspace || request["agent"].is_object();
         if request["internal"] == true
             || (is_workspace
@@ -289,6 +292,7 @@ pub(in crate::wire) async fn provision(
     m: &Value,
     key: &str,
 ) -> Result<Value> {
+    directory::validate_creation_visibility(m, true)?;
     if m["source"]["kind"] == "worktree" {
         return managed::create(h, actor, m, key, true).await;
     }
