@@ -139,7 +139,8 @@
       "ws": "$ws",
       "node-forge": "1.4.4",
       "tar": "8.1.10",
-      "diff": "8.0.4"
+      "diff": "8.0.4",
+      "ts-deepmerge": "8.0.0"
     },
     "expo": "57.0.30",
     "expo-module-scripts@5.0.8": {
