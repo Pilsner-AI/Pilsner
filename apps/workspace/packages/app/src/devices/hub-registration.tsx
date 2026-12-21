@@ -8,10 +8,11 @@ import { Button } from "@/components/ui/button";
 import { Field, FormTextInput } from "@/components/ui/form-field";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { confirmDialog } from "@/utils/confirm-dialog";
+import { HubWorkspaceGrantForm, type WorkspaceGrant } from "./hub-workspace-grant-form";
 
 type Status = Awaited<ReturnType<DaemonClient["getHubStatus"]>>["status"];
 type Review = { requestId: string; expiresAt: number };
-type Action = "check" | "disconnect" | "revoke" | "enroll";
+type Action = "check" | "disconnect" | "revoke" | "enroll" | "grant";
 type Enrollment = { origin: string; token: string };
 const REVIEW_TTL_MS = 30_000;
 
@@ -81,11 +82,12 @@ function HubEnrollmentForm({ onCancel, onSubmit }: {
   );
 }
 
-export function HubRegistration({ serverId, canDisconnect, canRevokeExecution, canEnroll }: {
+export function HubRegistration({ serverId, canDisconnect, canRevokeExecution, canEnroll, canGrantWorkspaces }: {
   serverId: string;
   canDisconnect: boolean;
   canRevokeExecution: boolean;
   canEnroll: boolean;
+  canGrantWorkspaces: boolean;
 }) {
   const client = useHostRuntimeClient(serverId);
   const { t } = useTranslation();
@@ -93,8 +95,9 @@ export function HubRegistration({ serverId, canDisconnect, canRevokeExecution, c
   const [review, setReview] = useState<Review | null>(null);
   const [pending, setPending] = useState<Action | null>(null);
   const [failed, setFailed] = useState(false);
-  const [completed, setCompleted] = useState<"revoke" | "enroll" | null>(null);
+  const [completed, setCompleted] = useState<"revoke" | "enroll" | "grant" | null>(null);
   const [formReviewId, setFormReviewId] = useState<string | null>(null);
+  const [grantReviewId, setGrantReviewId] = useState<string | null>(null);
   const generation = useRef(0);
   const busy = useRef(false);
   const origin = status?.hubOrigin;
@@ -102,6 +105,8 @@ export function HubRegistration({ serverId, canDisconnect, canRevokeExecution, c
   const canExecute = registered && status.permissions.includes("hub.execute");
   const absent = status?.state === "not_connected";
   const enrollmentFormOpen = canEnroll && absent && !!review && formReviewId === review.requestId;
+  const canGrant = canGrantWorkspaces && registered && status.permissions.length === 0;
+  const grantFormOpen = canGrant && !!review && grantReviewId === review.requestId;
 
   useEffect(() => {
     setStatus(null);
@@ -110,9 +115,10 @@ export function HubRegistration({ serverId, canDisconnect, canRevokeExecution, c
     setFailed(false);
     setCompleted(null);
     setFormReviewId(null);
+    setGrantReviewId(null);
     busy.current = false;
     return () => { generation.current++; };
-  }, [client, canDisconnect, canRevokeExecution, canEnroll]);
+  }, [client, canDisconnect, canRevokeExecution, canEnroll, canGrantWorkspaces]);
 
   useEffect(() => {
     if (!review) return;
@@ -123,11 +129,14 @@ export function HubRegistration({ serverId, canDisconnect, canRevokeExecution, c
     return () => clearTimeout(timer);
   }, [review]);
 
-  async function run(action: Action, enrollment?: Enrollment) {
+  async function run(action: Action, input?: Enrollment | WorkspaceGrant) {
     if (!client || busy.current) return;
+    const enrollment = input && "origin" in input ? input : undefined;
+    const grant = input && "workspaces" in input ? input : undefined;
     if (action !== "check" && (
       !review || Date.now() >= review.expiresAt ||
-      (action === "enroll" ? !enrollmentFormOpen || !enrollment : !registered ||
+      (action === "enroll" ? !enrollmentFormOpen || !enrollment :
+        action === "grant" ? !grantFormOpen || !grant : !registered ||
         (action === "disconnect" ? !canDisconnect : !canRevokeExecution || !canExecute))
     )) return;
     const current = ++generation.current;
@@ -135,6 +144,7 @@ export function HubRegistration({ serverId, canDisconnect, canRevokeExecution, c
     setPending(action);
     setFailed(false);
     setFormReviewId(null);
+    setGrantReviewId(null);
     try {
       if (action === "check") {
         setReview(null);
@@ -166,6 +176,31 @@ export function HubRegistration({ serverId, canDisconnect, canRevokeExecution, c
             result.status.permissions.length !== 0) throw new Error("Unexpected Hub enrollment receipt");
         setStatus(result.status);
         setCompleted("enroll");
+      } else if (action === "grant" && grant && review) {
+        const scopes = grant.workspaces.map(({ id, project, name, path }) => {
+          const label = project === name ? name : `${project} / ${name}`;
+          return `- ${label} (${path}) [${id}]`.replace(/[\u0000-\u001f\u007f]/g, " ");
+        }).join("\n");
+        const accepted = await confirmDialog({
+          title: t("devices.hub.workspaceGrant.confirmTitle"),
+          message: t("devices.hub.workspaceGrant.confirmMessage", { origin, scopes }),
+          cancelLabel: t("common.actions.cancel"),
+          confirmLabel: t("devices.hub.workspaceGrant.approve"),
+        });
+        if (!accepted || current !== generation.current) return;
+        setReview(null);
+        if (Date.now() >= review.expiresAt) return;
+        const result = await client.grantHubWorkspaces(
+          grant.workspaces.map(({ id }) => id), grant.enrollmentToken, review.requestId,
+        );
+        if (current !== generation.current) return;
+        if (result.status.state !== "connected" || result.status.hubOrigin !== origin ||
+            result.status.daemonId !== status?.daemonId ||
+            result.status.permissions.length !== 1 || result.status.permissions[0] !== "hub.execute") {
+          throw new Error("Unexpected Hub workspace approval receipt");
+        }
+        setStatus(result.status);
+        setCompleted("grant");
       } else if (review) {
         const revoke = action === "revoke";
         const accepted = await confirmDialog({
@@ -258,10 +293,31 @@ export function HubRegistration({ serverId, canDisconnect, canRevokeExecution, c
             <SettingsRow
               label={canExecute ? t("devices.hub.execution") : t("devices.hub.presence")}
               hint={completed === "revoke" ? t("devices.hub.executionRemoved") :
-                completed === "enroll" ? t("devices.hub.enrollment.connected") : undefined}
+                completed === "enroll" ? t("devices.hub.enrollment.connected") :
+                completed === "grant" ? t("devices.hub.workspaceGrant.approved") : undefined}
             />
-            {!review && (canDisconnect || (canRevokeExecution && canExecute)) ? (
+            {!review && (canDisconnect || canGrant || (canRevokeExecution && canExecute)) ? (
               <SettingsRow hint={t("devices.hub.reviewRequired")} />
+            ) : null}
+            {grantFormOpen && client ? (
+              <HubWorkspaceGrantForm
+                client={client}
+                onCancel={() => setGrantReviewId(null)}
+                onSubmit={(grant) => void run("grant", grant)}
+              />
+            ) : canGrant ? (
+              <SettingsRow>
+                <Button
+                  disabled={!client || !!pending || !review}
+                  loading={pending === "grant"}
+                  onPress={() => {
+                    if (review && Date.now() < review.expiresAt) setGrantReviewId(review.requestId);
+                  }}
+                  testID="hub-registration-grant"
+                >
+                  {t("devices.hub.workspaceGrant.approve")}
+                </Button>
+              </SettingsRow>
             ) : null}
             {canRevokeExecution && canExecute ? (
               <SettingsRow>
