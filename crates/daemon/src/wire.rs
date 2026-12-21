@@ -553,13 +553,19 @@ async fn authenticate(
         password_lease,
     })
 }
+#[derive(Clone, Copy, Default)]
+struct RequestCapabilities {
+    agent_behaviors: bool,
+    provider_switches: bool,
+    background_agents: bool,
+}
+
 async fn handle(
     h: &Arc<Host>,
     principal: &access::Principal,
     m: &Value,
     watch: &mut HashSet<String>,
-    agent_behaviors: bool,
-    provider_switches: bool,
+    capabilities: RequestCapabilities,
 ) -> Result<Value> {
     if let Some(frame) = h.index_wire(m).await? {
         return Ok(frame);
@@ -732,7 +738,7 @@ async fn handle(
         }
         "fetch_agent_timeline_request" => Ok(frame(
             "fetch_agent_timeline_response",
-            timeline::history(h, m, provider_switches).await,
+            timeline::history(h, m, capabilities.provider_switches).await,
         )),
         "provider.installation.inspect.request"
         | "provider.installation.check_updates.request"
@@ -1038,7 +1044,11 @@ async fn handle(
         }
         "send_agent_message_request" => {
             let source = m.get("sourceAgentId").is_some();
-            let behavior = match (source, agent_behaviors, m.get("activeTurnBehavior")) {
+            let behavior = match (
+                source,
+                capabilities.agent_behaviors,
+                m.get("activeTurnBehavior"),
+            ) {
                 (true, false, Some(request)) if request == "steer" => json!("queue"),
                 (_, _, Some(request)) => request.clone(),
                 (true, true, None) => json!("steer"),
@@ -1118,7 +1128,7 @@ async fn handle(
             Ok(frame("project.rename.response", payload))
         }
         "fetch_workspace_request" | "fetch_workspaces_request" | "fetch_agents_request" => {
-            let payload = directory::fetch(h, m).await;
+            let payload = directory::fetch_for(h, m, capabilities.background_agents).await;
             principal.check(h.policy.as_ref(), kind, m)?;
             Ok(match payload {
                 Ok(data) => frame(&kind.replace("request", "response"), data),
@@ -1205,12 +1215,18 @@ pub(super) async fn session(
     let mut usage = tokio::task::JoinSet::<Vec<Value>>::new();
     let mut watches = HashSet::new();
     let presence = h.presence.connect();
+    let request_caps = RequestCapabilities {
+        agent_behaviors: capabilities["agent_active_turn_behaviors"] == true,
+        provider_switches: capabilities["timeline_provider_switches"] == true,
+        background_agents: capabilities["background_agents"] == true,
+    };
     let mut subs = subscriptions::Subscriptions {
         owned: capabilities["owned_subscriptions"] == true,
         selective: capabilities["selective_agent_timeline"] == true,
         explicit_events: capabilities["explicit_event_subscriptions"] == true,
         rewind: capabilities["timeline_rewind_operations"] == true,
-        provider_switches: capabilities["timeline_provider_switches"] == true,
+        provider_switches: request_caps.provider_switches,
+        background_agents: request_caps.background_agents,
         setup_observation: capabilities["workspace_setup_observation"] == true,
         setup_blocked: capabilities["workspace_setup_blocked"] == true,
         ..Default::default()
@@ -2074,7 +2090,7 @@ pub(super) async fn session(
                                 let principal = principal.clone();
                                 let request = m.clone();
                                 reloads.spawn(async move {
-                                    handle(&h,&principal,&request,&mut HashSet::new(),false,false).await
+                                    handle(&h,&principal,&request,&mut HashSet::new(),request_caps).await
                                         .unwrap_or_else(|e|protocol_error(&request["requestId"], &e.to_string()))
                                 });
                             }
@@ -2268,7 +2284,7 @@ pub(super) async fn session(
                             continue;
                         }
                         if m.get("sync").is_some() && matches!(kind,"fetch_workspaces_request"|"fetch_agents_request") {
-                            let reply = match directory_sync::read(&h,m).await {
+                            let reply = match directory_sync::read_for(&h,m,subs.background_agents).await {
                                 Ok((mut data,seed)) => {
                                     if authorized(kind,m).is_err() { break; }
                                     if m["subscribe"].is_object() {
@@ -2281,7 +2297,7 @@ pub(super) async fn session(
                             if send(&mut ws,reply).await.is_err(){break;}
                             continue;
                         }
-                        let mut reply=match handle(&h,&principal,m,&mut watches,capabilities["agent_active_turn_behaviors"]==true,subs.provider_switches).await{
+                        let mut reply=match handle(&h,&principal,m,&mut watches,request_caps).await{
                             Ok(v)=>v,
                             Err(e)=>protocol_error(&m["requestId"],&e.to_string())
                         };

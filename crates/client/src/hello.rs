@@ -122,7 +122,7 @@ pub(crate) async fn connect(
     let mut hello = json!({"type":"hello","clientId":client_id,"clientType":"cli","protocolVersion":VERSION,
         "appVersion":env!("CARGO_PKG_VERSION"),"clientInfo":{"name":"Pilsner CLI","platform":platform()},
         "capabilities":{"hello_rejection":true,"evolvable_hello_rejection":true,
-            "binary_chunking_v1":true,"frame_codecs":[DEFLATE_RAW]}});
+            "binary_chunking_v1":true,"frame_codecs":[DEFLATE_RAW],"background_agents":true}});
     let (credentials, secret) = match &auth {
         Auth::None => (None, None),
         Auth::Local(token) => (

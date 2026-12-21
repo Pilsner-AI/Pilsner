@@ -557,9 +557,17 @@
     "capability": "background_agents",
     "source": "paseo/packages/protocol/src/client-capabilities.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Old and new handshake",
-    "evidence": []
+    "evidence": [
+      "crates/storage/src/history.rs",
+      "crates/storage/tests/directory_agents.rs",
+      "crates/daemon/src/wire/directory_sync.rs",
+      "crates/daemon/src/wire/directory_live.rs",
+      "tests/background_visibility_journey.py",
+      "tests/sdk_background_journey.py",
+      "tests/agent_list_cli_journey.py"
+    ]
   },
   {
     "id": "CAP-EF2799FAAFB3",

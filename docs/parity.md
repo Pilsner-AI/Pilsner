@@ -51,6 +51,11 @@ directions. For exact envelope compatibility build the host-links
 `node tests/host_route_codec.mjs BINARY PASEO_0201 PASEO_0213`.
 Tests with the frozen packages are separate from these direct SDK checks.
 
+`tests/background_visibility_journey.py` compares a legacy and modern
+physical connection with the same logical client ID. It exercises both
+inclusive scopes, default and exact-ID reads, one-row pages, sync resets,
+live membership and release. The storage tests also check cursor binding.
+
 Run `tests/frame_transport.mjs` with Node, the CLI and the two pinned checkout
 paths (0.20.1 first). Set PILSNER_ESBUILD_MODULE to the installed application
 esbuild module. Each pin uses its own protocol implementation against an

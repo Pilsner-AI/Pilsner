@@ -7,7 +7,8 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M4.10 Background visibility 125 | Running | Storage, wire, fixture workers and coordinator | Preserve legacy inclusive discovery and modern background agents across pages, sync, live reads and the CLI. |
+| M4.10 Workspace status 127 | Running | Journey, pinned schema workers and coordinator | Preserve waiting for modern clients and map to running for earlier ones on snapshots, exact reads and updates. |
+| M4.10 Background visibility 125 | Verified locally | Storage, wire, fixture workers and coordinator | Reproduced on baseline; corrected paging, sync and ownership across two sockets. Four Rust tests, five journeys and strict Clippy passed (visibility-integrated-125-01.log). |
 | M0.08 Integration 123 | Running | Coordinator | 8b5e9140: GitHub run 50825149908, graph submission 50825150018. |
 | M9.03 Admission timing 126 | Running | Storage and harness workers, coordinator | Measure queue admission SQL, commit and post-commit independently on long writes, without logging user data. |
 | M1.09, M4.10 Frame transport 124 | Verified locally | Rust codec and SDK workers, pinned journey worker, coordinator | Both pins in both directions, rejection, fallback, 184 Rust passes, six journeys, formatting and strict Clippy. See frame-integrated-124-01.log and frame-frozen-124-01.log. |

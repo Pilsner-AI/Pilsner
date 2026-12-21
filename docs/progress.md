@@ -5,6 +5,13 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The old daemon exposed individually backgrounded agents in a legacy
+inclusive view. Two sockets sharing a client ID now see the correct
+pages, sync generations and live updates independently, including after
+an attempt to release the other socket's subscription. Four storage
+tests, the two-socket fixture, SDK, CLI listing and deletion, SSH, strict
+Clippy and formatting passed. See visibility-integrated-125-01.log.
+
 Direct WebSocket framing passed 184 Rust tests, strict workspace Clippy,
 formatting and six journeys (files, restart, shutdown, SSH, host and
 paired MCP send). Both frozen client codecs sent and received multipart

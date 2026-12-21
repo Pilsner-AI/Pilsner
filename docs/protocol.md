@@ -360,6 +360,14 @@ pages. Filtered live updates insert matching rows and remove rows previously
 visible to that subscription. The host tracks up to 65,536 IDs per view.
 Workspace and agent IDs, not directory paths, distinguish shared checkouts.
 
+An inclusive agent list (`includeBackground: true`) includes foreground
+agents in background workspaces. Individually backgrounded agents require
+the socket to have advertised `background_agents: true`, even when they
+also belong to a background workspace. This affects discovery, not
+authorized exact-ID reads. The two inclusive views have separate paging
+cursors, sync generations and live membership. Without the inclusive flag
+both exclude background workspaces and background agents.
+
 An outstanding permission moves an agent into requiresAttention and an
 active workspace into needs_input. Internal helpers remain hidden.
 Workspace status uses stored activity and live permissions, without probing
