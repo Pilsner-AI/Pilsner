@@ -2194,6 +2194,17 @@ export const en = {
       routedCount: "{{count}} routed",
       routedSession: "Routed session",
       probe: "Check connection",
+      controls: {
+        rename: "Rename",
+        label: "Host label",
+        clearLabel: "Clear label",
+        disable: "Disable pairing",
+        enable: "Enable pairing",
+        forget: "Forget pairing",
+        forgetTitle: "Forget this paired host?",
+        forgetMessage: "This removes only the pairing saved on this machine. It does not revoke access on the other host.",
+        failure: "Could not update the pairing.",
+      },
       probeStatus: {
         checking: "Checking…",
         reachable: "Reachable",

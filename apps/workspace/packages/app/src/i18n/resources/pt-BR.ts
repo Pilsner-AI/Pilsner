@@ -2201,6 +2201,17 @@ export const ptBR: TranslationResources = {
       routedCount: "{{count}} roteadas",
       routedSession: "Sessão roteada",
       probe: "Verificar conexão",
+      controls: {
+        rename: "Renomear",
+        label: "Rótulo do host",
+        clearLabel: "Limpar rótulo",
+        disable: "Desativar pareamento",
+        enable: "Ativar pareamento",
+        forget: "Esquecer pareamento",
+        forgetTitle: "Esquecer este host pareado?",
+        forgetMessage: "Isso remove apenas o pareamento salvo neste dispositivo. O acesso no outro host não será revogado.",
+        failure: "Não foi possível atualizar o pareamento.",
+      },
       probeStatus: {
         checking: "Verificando…",
         reachable: "Acessível",

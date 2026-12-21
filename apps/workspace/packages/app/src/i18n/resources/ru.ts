@@ -2206,6 +2206,17 @@ export const ru: TranslationResources = {
       routedCount: "{{count}} маршр.",
       routedSession: "Маршрутизируемая сессия",
       probe: "Проверить подключение",
+      controls: {
+        rename: "Переименовать",
+        label: "Метка хоста",
+        clearLabel: "Очистить метку",
+        disable: "Отключить сопряжение",
+        enable: "Включить сопряжение",
+        forget: "Забыть сопряжение",
+        forgetTitle: "Забыть этот сопряжённый хост?",
+        forgetMessage: "Будет удалено только сопряжение, сохранённое на этом устройстве. Доступ на другом хосте не будет отозван.",
+        failure: "Не удалось обновить сопряжение.",
+      },
       probeStatus: {
         checking: "Проверка…",
         reachable: "Доступен",

@@ -2189,6 +2189,17 @@ export const ko: TranslationResources = {
       routedCount: "라우팅 {{count}}개",
       routedSession: "라우팅된 세션",
       probe: "연결 확인",
+      controls: {
+        rename: "이름 바꾸기",
+        label: "호스트 라벨",
+        clearLabel: "라벨 지우기",
+        disable: "페어링 비활성화",
+        enable: "페어링 활성화",
+        forget: "페어링 삭제",
+        forgetTitle: "이 호스트의 페어링을 삭제할까요?",
+        forgetMessage: "이 기기에 저장된 페어링만 삭제합니다. 상대 호스트의 접근 권한은 취소되지 않습니다.",
+        failure: "페어링을 업데이트할 수 없습니다.",
+      },
       probeStatus: {
         checking: "확인 중…",
         reachable: "연결 가능",

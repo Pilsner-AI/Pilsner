@@ -1,5 +1,5 @@
 // Modified for Pilsner: host password access and owner Hub registration.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
@@ -19,7 +19,6 @@ import {
   SettingsSection,
 } from "@/components/settings";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { Button } from "@/components/ui/button";
 import { useHostRuntimeClient, useHostRuntimeSnapshot } from "@/runtime/host-runtime";
 import { useSessionStore, type DaemonServerInfo } from "@/stores/session-store";
 import {
@@ -33,6 +32,7 @@ import {
 import { formatConnectedDuration, summarizePermissions } from "./scope-summary";
 import { DaemonPasswordSheet } from "./daemon-password-sheet";
 import { HubRegistration } from "./hub-registration";
+import { PairedHostControls } from "./paired-host-controls";
 
 const UPDATES_DOCS_URL = "https://paseo.sh/docs/updates";
 const RELATIVE_TIME_REFRESH_MS = 60_000;
@@ -285,56 +285,16 @@ function outboundHostStatusLabel(status: HostSummary["status"], t: TFunction): s
   }
 }
 
-function PairedHostCheck({ client, registrationId }: { client: DaemonClient; registrationId: string }) {
-  const { t } = useTranslation();
-  const [status, setStatus] = useState<"checking" | "reachable" | "failed" | null>(null);
-  const request = useRef<AbortController | null>(null);
-  useEffect(() => {
-    setStatus(null);
-    return () => {
-      request.current?.abort();
-      request.current = null;
-    };
-  }, [client, registrationId]);
-
-  const check = async () => {
-    if (request.current) return;
-    const controller = new AbortController();
-    request.current = controller;
-    setStatus("checking");
-    try {
-      const result = await client.probePairedHost(registrationId, controller.signal);
-      if (!controller.signal.aborted) setStatus(result.reachable ? "reachable" : "failed");
-    } catch {
-      if (!controller.signal.aborted) setStatus("failed");
-    } finally {
-      if (request.current === controller) request.current = null;
-    }
-  };
-  return (
-    <SettingsRow>
-      <View>
-        <Button variant="secondary" disabled={status === "checking"} onPress={() => void check()}>
-          {t("devices.hosts.probe")}
-        </Button>
-        {status ? (
-          <Text style={styles.nestedValue} accessibilityLiveRegion="polite">
-            {t(`devices.hosts.probeStatus.${status}`)}
-          </Text>
-        ) : null}
-      </View>
-    </SettingsRow>
-  );
-}
-
 function OutboundHostRow({
   host,
   nowMs,
-  probeClient,
+  ownerClient,
+  canProbe,
 }: {
   host: HostSummary;
   nowMs: number;
-  probeClient: DaemonClient | null;
+  ownerClient: DaemonClient | null;
+  canProbe: boolean;
 }) {
   const { t } = useTranslation();
   const tone = outboundHostTone(host.status);
@@ -360,8 +320,8 @@ function OutboundHostRow({
       trailing={trailing}
       testID={`devices-outbound-host-${host.registrationId}`}
     >
-      {probeClient && host.enabled && host.source.id === "local-owner" ? (
-        <PairedHostCheck client={probeClient} registrationId={host.registrationId} />
+      {ownerClient && host.source.id === "local-owner" ? (
+        <PairedHostControls client={ownerClient} host={host} canProbe={canProbe} />
       ) : null}
       {host.permissions ? <AccessDetailRow permissions={host.permissions} t={t} /> : null}
       {host.error ? (
@@ -669,8 +629,8 @@ export function ConnectedDevicesView({ serverId }: { serverId: string }) {
   }, [sessions]);
 
   const outboundHosts = outboundDirectory?.hosts ?? [];
-  const probeClient =
-    isOnline && canViewClients && serverInfo?.features?.pilsnerPairedHostProbe === true ? client : null;
+  const ownerClient =
+    isOnline && canViewClients && serverInfo?.features?.pilsnerPairedHosts === true ? client : null;
   const hasConnectedHosts = inboundDaemons.length > 0 || outboundHosts.length > 0;
 
   return (
@@ -718,7 +678,8 @@ export function ConnectedDevicesView({ serverId }: { serverId: string }) {
                 key={host.registrationId}
                 host={host}
                 nowMs={nowMs}
-                probeClient={probeClient}
+                ownerClient={ownerClient}
+                canProbe={serverInfo?.features?.pilsnerPairedHostProbe === true}
               />
             ))}
           </SettingsCard>

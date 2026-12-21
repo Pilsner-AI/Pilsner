@@ -2139,6 +2139,17 @@ export const zhCN: TranslationResources = {
       routedCount: "{{count}} 个路由",
       routedSession: "路由会话",
       probe: "检查连接",
+      controls: {
+        rename: "重命名",
+        label: "主机标签",
+        clearLabel: "清除标签",
+        disable: "停用配对",
+        enable: "启用配对",
+        forget: "忘记配对",
+        forgetTitle: "忘记此已配对的主机？",
+        forgetMessage: "这只会删除此设备上保存的配对，不会撤销另一台主机上的访问权限。",
+        failure: "无法更新配对。",
+      },
       probeStatus: {
         checking: "正在检查…",
         reachable: "可连接",

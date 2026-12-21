@@ -62,6 +62,7 @@ try {
   let leaked = false;
   let routeRequests = 0;
   const probeRequests = [];
+  const mutations = [];
   let observed = 0;
   let advertised;
   let registrationId;
@@ -79,6 +80,10 @@ try {
       const { message } = JSON.parse(payload);
       if (message?.type === "hosts.list.request" && message.observe === true) observed++;
       if (message?.type === "hosts.probe.request") probeRequests.push(message.registrationId);
+      if (message?.type === "hosts.update.request" || message?.type === "hosts.remove.request") {
+        mutations.push({ type: message.type, registrationId: message.registrationId,
+          ...(message.patch ? { patch: message.patch } : {}) });
+      }
       if (message?.type?.startsWith("hosts.route.") || message?.type?.startsWith("hosts.link.")) {
         routeRequests++;
       }
@@ -118,6 +123,7 @@ try {
   const check = page.getByRole("button", { name: "Check connection", exact: true });
   await expect(check).toBeVisible();
   assert.deepEqual(probeRequests, []);
+  assert.deepEqual(mutations, []);
   await check.click();
   await expect(page.getByText("Reachable", { exact: true })).toBeVisible({ timeout: 25000 });
   assert.deepEqual(probeRequests, [registrationId]);
@@ -132,8 +138,53 @@ try {
   view("host", "update", added.id, "--label", "Renamed fixture");
   await expect(row).toContainText("Renamed fixture", { timeout: 15000 });
   await expect(row).not.toContainText("Assembly fixture");
-  view("host", "remove", added.id);
+
+  const button = name => row.getByRole("button", { name, exact: true });
+  await button("Rename").click();
+  const label = row.getByRole("textbox", { name: "Host label" });
+  await expect(label).toHaveValue("Renamed fixture");
+  await label.fill("Label from Devices");
+  await button("Save").click();
+  await expect(row).toContainText("Label from Devices", { timeout: 15000 });
+  assert.equal(view("host", "inspect", added.id).label, "Label from Devices");
+  await button("Clear label").click();
+  await expect(row).not.toContainText("Label from Devices");
+  await expect(button("Clear label")).toHaveCount(0);
+  assert.equal(view("host", "inspect", added.id).label, null);
+
+  await button("Disable pairing").click();
+  await expect(button("Enable pairing")).toBeVisible();
+  await expect(check).toHaveCount(0);
+  assert.equal(view("host", "inspect", added.id).enabled, false);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button("Enable pairing").click();
+  await expect(check).toBeVisible();
+  assert.equal(view("host", "inspect", added.id).enabled, true);
+  assert.deepEqual(probeRequests, [registrationId, registrationId], "Re-enabling must not probe");
+
+  async function forget(accept) {
+    const confirmation = page.waitForEvent("dialog").then(async dialog => {
+      assert.match(dialog.message(), /only the pairing saved on this machine/i);
+      assert.match(dialog.message(), /does not revoke access on the other host/i);
+      await (accept ? dialog.accept() : dialog.dismiss());
+    });
+    await button("Forget pairing").click();
+    await confirmation;
+  }
+  await forget(false);
+  await expect(button("Forget pairing")).toBeEnabled();
+  assert.ok(view("host", "list").some(host => host.id === added.id));
+  assert.equal(mutations.length, 4, "Cancel must not mutate the saved pairing");
+  await forget(true);
   await expect(row).toHaveCount(0, { timeout: 15000 });
+  assert.ok(!view("host", "list").some(host => host.id === added.id));
+  assert.deepEqual(mutations, [
+    { type: "hosts.update.request", registrationId, patch: { label: "Label from Devices" } },
+    { type: "hosts.update.request", registrationId, patch: { label: null } },
+    { type: "hosts.update.request", registrationId, patch: { enabled: false } },
+    { type: "hosts.update.request", registrationId, patch: { enabled: true } },
+    { type: "hosts.remove.request", registrationId },
+  ]);
 
   const storage = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]));
   scan(storage);
@@ -142,7 +193,7 @@ try {
   assert.equal(routeRequests, 0);
   assert.deepEqual([...sockets], ["ws://" + endpoint.listen + "/ws"]);
   assert.deepEqual(errors, []);
-  console.log("PASS: Chromium Devices checked a private saved pairing on demand, then observed rename and removal without routing.");
+  console.log("PASS: Chromium Devices checked and managed a saved pairing without routing.");
 } finally {
   try {
     await browser?.close();

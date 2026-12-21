@@ -2178,6 +2178,17 @@ export const ar: TranslationResources = {
       routedCount: "{{count}} موجّهة",
       routedSession: "جلسة موجّهة",
       probe: "تحقق من الاتصال",
+      controls: {
+        rename: "إعادة التسمية",
+        label: "تسمية المضيف",
+        clearLabel: "مسح التسمية",
+        disable: "تعطيل الاقتران",
+        enable: "تفعيل الاقتران",
+        forget: "نسيان الاقتران",
+        forgetTitle: "هل تريد نسيان هذا المضيف المقترن؟",
+        forgetMessage: "يؤدي هذا إلى إزالة الاقتران المحفوظ على هذا الجهاز فقط. ولا يؤدي إلى إلغاء الوصول على المضيف الآخر.",
+        failure: "تعذر تحديث الاقتران.",
+      },
       probeStatus: {
         checking: "جارٍ التحقق…",
         reachable: "يمكن الوصول إليه",

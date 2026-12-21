@@ -2215,6 +2215,17 @@ export const fr: TranslationResources = {
       routedCount: "{{count}} routées",
       routedSession: "Session routée",
       probe: "Vérifier la connexion",
+      controls: {
+        rename: "Renommer",
+        label: "Libellé de l’hôte",
+        clearLabel: "Effacer le libellé",
+        disable: "Désactiver l’association",
+        enable: "Activer l’association",
+        forget: "Oublier l’association",
+        forgetTitle: "Oublier cet hôte associé ?",
+        forgetMessage: "Seule l’association enregistrée sur cet appareil sera supprimée. L’accès sur l’autre hôte ne sera pas révoqué.",
+        failure: "Impossible de mettre à jour l’association.",
+      },
       probeStatus: {
         checking: "Vérification…",
         reachable: "Accessible",

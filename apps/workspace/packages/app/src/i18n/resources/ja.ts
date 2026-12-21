@@ -2182,6 +2182,17 @@ export const ja: TranslationResources = {
       routedCount: "{{count}} 件のルート",
       routedSession: "ルーティング済みセッション",
       probe: "接続を確認",
+      controls: {
+        rename: "名前を変更",
+        label: "ホストのラベル",
+        clearLabel: "ラベルを消去",
+        disable: "ペアリングを無効にする",
+        enable: "ペアリングを有効にする",
+        forget: "ペアリングを削除",
+        forgetTitle: "このホストのペアリングを削除しますか？",
+        forgetMessage: "この端末に保存されたペアリングのみが削除されます。相手側ホストでのアクセスは取り消されません。",
+        failure: "ペアリングを更新できませんでした。",
+      },
       probeStatus: {
         checking: "確認中…",
         reachable: "接続可能",

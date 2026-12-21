@@ -2219,6 +2219,17 @@ export const es: TranslationResources = {
       routedCount: "{{count}} enrutadas",
       routedSession: "Sesión enrutada",
       probe: "Comprobar conexión",
+      controls: {
+        rename: "Cambiar nombre",
+        label: "Etiqueta del host",
+        clearLabel: "Borrar etiqueta",
+        disable: "Desactivar emparejamiento",
+        enable: "Activar emparejamiento",
+        forget: "Olvidar emparejamiento",
+        forgetTitle: "¿Olvidar este host emparejado?",
+        forgetMessage: "Esto solo elimina el emparejamiento guardado en este equipo. No revoca el acceso en el otro host.",
+        failure: "No se pudo actualizar el emparejamiento.",
+      },
       probeStatus: {
         checking: "Comprobando…",
         reachable: "Accesible",
