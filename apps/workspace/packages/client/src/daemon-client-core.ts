@@ -7158,6 +7158,22 @@ export class DaemonClientCore {
     });
   }
 
+  async grantHubWorkspaces(workspaceIds: readonly string[], enrollmentToken: string, requestId: string) {
+    this.requireHubRelationshipSupport();
+    if (!requestId || !this.lastServerInfoMessage?.features?.pilsnerHubGrantWorkspacesAfterStatus) {
+      throw new Error("Review the current Hub registration before granting workspace access.");
+    }
+    return this.sendCorrelatedSessionRequest({
+      requestId,
+      message: {
+        type: "hub.management.daemon.permissions.update.request",
+        grant: ["hub.execute"], revoke: [],
+        pilsnerWorkspaceGrant: { workspaceIds: [...workspaceIds], enrollmentToken },
+      },
+      responseType: "hub.management.daemon.permissions.update.response",
+    });
+  }
+
   async getHubStatus(requestId?: string) {
     this.requireHubRelationshipSupport();
     return this.sendCorrelatedSessionRequest({

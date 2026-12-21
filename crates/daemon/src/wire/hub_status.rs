@@ -1,4 +1,5 @@
 //! Hub registration changes require a recent observation on the same owner socket.
+mod grants;
 use super::{Host, session_frame};
 use crate::access::{Origin, Principal};
 #[cfg(unix)]
@@ -80,19 +81,29 @@ pub(super) fn advertise_enroll(host: &Host, actor: &Principal, local_owner: bool
     may_change(host, actor, local_owner, CONNECT, &json!({"type":CONNECT}))
 }
 
-struct Enrollment {
-    origin: String,
-    token: String,
+pub(super) fn advertise_grant(host: &Host, actor: &Principal, local_owner: bool) -> bool {
+    may_change(
+        host,
+        actor,
+        local_owner,
+        PERMISSIONS,
+        &json!({"type":PERMISSIONS,"grant":["hub.execute"],"revoke":[]}),
+    )
 }
 
-fn enrollment(input: &Value) -> Option<Enrollment> {
+enum Approval {
+    Enroll { origin: String, token: String },
+    Workspaces(grants::Grant),
+}
+
+fn enrollment(input: &Value) -> Option<Approval> {
     let raw = input["hubUrl"].as_str()?;
     let origin = pilsner_hub_connector::origin(raw).ok()?;
     if raw.strip_suffix('/').unwrap_or(raw) != origin {
         return None;
     }
     let token = input["token"].as_str()?;
-    (token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit())).then(|| Enrollment {
+    (token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit())).then(|| Approval::Enroll {
         origin,
         token: token.to_owned(),
     })
@@ -159,6 +170,9 @@ impl Requests {
         }
         let allowed = match kind {
             DISCONNECT => may_change(host, actor, local_owner, DISCONNECT, request),
+            PERMISSIONS if request.get("pilsnerWorkspaceGrant").is_some() => {
+                advertise_grant(host, actor, local_owner)
+            }
             PERMISSIONS => advertise_revoke(host, actor, local_owner),
             CONNECT => advertise_enroll(host, actor, local_owner),
             _ => authorized(host, actor, local_owner),
@@ -170,7 +184,8 @@ impl Requests {
             fields.keys().all(|key| {
                 matches!(key.as_str(), "type" | "requestId")
                     || (kind == DISCONNECT && key == "force")
-                    || (kind == PERMISSIONS && matches!(key.as_str(), "grant" | "revoke"))
+                    || (kind == PERMISSIONS
+                        && matches!(key.as_str(), "grant" | "revoke" | "pilsnerWorkspaceGrant"))
                     || (kind == CONNECT
                         && matches!(key.as_str(), "hubUrl" | "token" | "permissions"))
             })
@@ -192,6 +207,7 @@ impl Requests {
             ));
         }
         if kind == PERMISSIONS
+            && request.get("pilsnerWorkspaceGrant").is_none()
             && (request.get("grant").is_some_and(|v| v != &json!([]))
                 || request["revoke"] != json!(["hub.execute"]))
         {
@@ -199,14 +215,37 @@ impl Requests {
                 kind,
                 id,
                 "unsupported",
-                "Only removal of Hub execution is supported. Use the local CLI to approve workspace grants.",
+                "Hub execution requires a separate approval and an exact workspace selection.",
             ));
         }
         if !self.jobs.is_empty() {
             return Some(error(kind, id, "busy", "Hub management is busy."));
         }
         // Only the effect task needs the one-use credential. Never forward it to policy or the reply queue.
-        let (request, enrollment) = if kind == CONNECT {
+        let (request, approval) = if let Some(input) = request.get("pilsnerWorkspaceGrant") {
+            let Some(grant) = grants::Grant::parse(input) else {
+                return Some(error(
+                    kind,
+                    id,
+                    "invalid_request",
+                    "Invalid Hub workspace selection or approval.",
+                ));
+            };
+            if request["grant"] != json!(["hub.execute"])
+                || request.get("revoke").is_some_and(|v| v != &json!([]))
+            {
+                return Some(error(
+                    kind,
+                    id,
+                    "unsupported",
+                    "Only an initial Hub execution grant is supported.",
+                ));
+            }
+            (
+                json!({"type":PERMISSIONS,"requestId":id,"grant":["hub.execute"],"revoke":[]}),
+                Some(Approval::Workspaces(grant)),
+            )
+        } else if kind == CONNECT {
             let Some(grant) = enrollment(request) else {
                 return Some(error(
                     CONNECT,
@@ -273,7 +312,7 @@ impl Requests {
                     local_owner,
                     &effect_request,
                     selected,
-                    enrollment,
+                    approval,
                 )
                 .await
             });
@@ -409,7 +448,7 @@ async fn change(
     local_owner: bool,
     request: &Value,
     selected: Observation,
-    enrollment: Option<Enrollment>,
+    approval: Option<Approval>,
 ) -> Value {
     let id = &request["requestId"];
     let kind = request["type"]
@@ -438,7 +477,7 @@ async fn change(
     if !may_change(&host, &actor, local_owner, kind, request) {
         return forbidden(kind, id);
     }
-    if let Some(Enrollment { origin, token }) = enrollment {
+    if let Some(Approval::Enroll { origin, token }) = approval {
         if current.is_some() {
             return fail(
                 "hub_status_required",
@@ -465,6 +504,10 @@ async fn change(
             );
         };
         let expires = selected.expires_at;
+        if let Some(Approval::Workspaces(grant)) = approval {
+            return grants::apply(host, (actor, local_owner), guard, saved, grant, expires, id)
+                .await;
+        }
         let allowed =
             move || Instant::now() < expires && advertise_revoke(&host, &actor, local_owner);
         return match status::revoke_execution(guard, saved, allowed).await {
@@ -529,7 +572,7 @@ async fn change(
     _: bool,
     request: &Value,
     _: Observation,
-    _: Option<Enrollment>,
+    _: Option<Approval>,
 ) -> Value {
     forbidden(
         request["type"].as_str().unwrap_or_default(),

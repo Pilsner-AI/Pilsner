@@ -1,4 +1,4 @@
-//! Remove execution access without re-enrolling or deleting the worker.
+//! Change execution access without re-enrolling or deleting the worker.
 use super::{MAX_BYTES, transport};
 use crate::{Record, Registration, RegistrationGuard, Snapshot};
 use anyhow::{Result, ensure};
@@ -78,11 +78,12 @@ async fn recheck(
 }
 
 fn check(guard: &RegistrationGuard, selected: &Snapshot, allowed: &Allowed) -> Result<()> {
-    ensure!(allowed(), "{DENIED}");
     ensure!(
         matches!(guard.snapshot(), Ok(Some(current)) if &current == selected),
         "{CHANGED}"
     );
+    // Workspace authorization may inspect local storage. Always run it on the blocking pool.
+    ensure!(allowed(), "{DENIED}");
     Ok(())
 }
 
@@ -156,7 +157,6 @@ async fn update(
 ) -> Result<Registration> {
     let guard = Arc::new(guard);
     let selected = Arc::new(selected);
-    recheck(guard.clone(), selected.clone(), allowed.clone()).await?;
     let Record::Registered(current) = &selected.record else {
         anyhow::bail!("{CHANGED}");
     };
@@ -186,7 +186,7 @@ async fn update(
             .ok_or_else(|| anyhow::anyhow!("{UNCERTAIN}"))?;
     }
     let client = transport().map_err(|_| anyhow::anyhow!("{UNCERTAIN}"))?;
-    ensure!(allowed(), "{DENIED}");
+    recheck(guard.clone(), selected.clone(), allowed.clone()).await?;
     let remote = inspect(&client, current).await?;
     if current.pending_workspaces.is_some() {
         ensure!(remote.matches(&next), "{UNCERTAIN}");
@@ -207,7 +207,6 @@ async fn update(
     pending.pending_workspaces = Some(desired);
     let staged = save(guard.clone(), selected.clone(), pending, allowed.clone()).await?;
     recheck(guard.clone(), staged.clone(), allowed.clone()).await?;
-    ensure!(allowed(), "{DENIED}");
     let response = client
         .put(format!(
             "{}/v1/workers/{}/permissions",

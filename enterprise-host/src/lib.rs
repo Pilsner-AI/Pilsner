@@ -504,6 +504,7 @@ fn classify(method: &str) -> Option<Action> {
         | "agent.skills.reconcile.request"
         | "agent.skills.uninstall.request"
         | "hub.management.daemon.connect.request"
+        | "hub.workspace.grant"
         | "hub.management.daemon.permissions.update.request"
         | "hub.management.daemon.disconnect.request" => Action::PolicyChange,
         "file.upload.request"
@@ -745,6 +746,7 @@ mod tests {
             "hub.management.daemon.disconnect.request",
             "hub.management.daemon.permissions.update.request",
             "hub.management.daemon.connect.request",
+            "hub.workspace.grant",
             "set_daemon_config_request",
             "agent.skills.save_selection.request",
             "agent.skills.import_legacy_selection.request",

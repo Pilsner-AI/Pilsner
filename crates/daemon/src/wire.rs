@@ -462,6 +462,9 @@ async fn authenticate(
     if hub_status::advertise_enroll(host, &actor, local_owner) {
         info["features"]["pilsnerHubEnrollAfterStatus"] = json!(true);
     }
+    if hub_status::advertise_grant(host, &actor, local_owner) {
+        info["features"]["pilsnerHubGrantWorkspacesAfterStatus"] = json!(true);
+    }
     password_management::update_info(host, &actor, &mut info).await;
     send(ws, session_frame("status", info.clone())).await?;
     Ok(Admission {

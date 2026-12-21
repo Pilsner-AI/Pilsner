@@ -1800,6 +1800,10 @@ export const HubManagementDaemonPermissionsUpdateRequestSchema = z.object({
   requestId: z.string(),
   grant: z.array(DaemonPermissionSchema).default([]),
   revoke: z.array(DaemonPermissionSchema).default([]),
+  pilsnerWorkspaceGrant: z.object({
+    workspaceIds: z.array(z.string().min(1).max(128)).min(1).max(16),
+    enrollmentToken: z.string().regex(/^[0-9a-f]{64}$/i),
+  }).strict().optional(),
 });
 
 export const DiagnosticsRequestSchema = z.object({
@@ -4658,6 +4662,7 @@ export const ServerInfoStatusPayloadSchema = z
         pilsnerHubDisconnectAfterStatus: z.boolean().optional(),
         pilsnerHubRevokeExecutionAfterStatus: z.boolean().optional(),
         pilsnerHubEnrollAfterStatus: z.boolean().optional(),
+        pilsnerHubGrantWorkspacesAfterStatus: z.boolean().optional(),
         // COMPAT(relayProtectedSecurity): added in v0.13.0. A capable daemon always advertises
         // it; relay clients that negotiated legacy security reject the connection on seeing it.
         relayProtectedSecurity: z.boolean().optional(),
