@@ -20,12 +20,13 @@ import { setTimeout as pause } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
 const [, sdk, binary, local, destination, listen, localId, remoteId, relay, phase,
-  localAgentId, remoteAgentId, remoteWorkspaceId] = process.argv;
+  localAgentId, remoteAgentId, remoteWorkspaceId, directoryFixture] = process.argv;
+const fixtures = JSON.parse(directoryFixture);
 const { createPaseoClient } = await import(pathToFileURL(sdk).href);
-// Record only route IDs and closure from the real outer transport. A disconnected
-// SDK request may wait for its reconnect deadline, even after the route is closed.
+// Observe the real outer transport without retaining frame payloads.
 const openedRoutes = [];
 const closedRoutes = new Set();
+const workspaceRequests = new Map();
 const NativeWebSocket = globalThis.WebSocket;
 globalThis.WebSocket = class extends NativeWebSocket {
   constructor(...args) {
@@ -40,6 +41,20 @@ globalThis.WebSocket = class extends NativeWebSocket {
       }
       if (type === "hosts.route.closed") closedRoutes.add(payload.subscriptionId);
     });
+  }
+  send(data) {
+    if (typeof data === "string") {
+      const frame = JSON.parse(data);
+      const request = frame.type === "session" ? frame.message : null;
+      if (request?.type === "hosts.route.frame.request" && request.binary === false) {
+        const inner = JSON.parse(request.data);
+        if (inner.type === "session" && inner.message.type === "fetch_workspaces_request") {
+          const count = workspaceRequests.get(request.routeId) ?? 0;
+          workspaceRequests.set(request.routeId, count + 1);
+        }
+      }
+    }
+    return super.send(data);
   }
 };
 const options = { url: "ws://" + listen + "/ws", reconnect: { enabled: false }, connectTimeoutMs: 3000 };
@@ -141,16 +156,70 @@ async function checkPages(route) {
   assert.deepEqual(pastEnd.startCursor, tail.endCursor);
   publicOnly(pages);
 }
+async function checkDirectoryPages(route) {
+  async function readPages(label, list, key, expected) {
+    const ids = new Set();
+    const cursors = new Set();
+    let firstCursor;
+    let cursor;
+    for (let page = 0; page < expected.length; page++) {
+      const result = await deadline(`${label} page stalled`, list({ limit: 1, ...(cursor ? { cursor } : {}) }));
+      publicOnly(result);
+      assert.equal(result.entries.length, 1, label);
+      const id = key(result.entries[0]);
+      assert.equal(typeof id, "string", `${label} omitted its ID`);
+      assert.ok(!ids.has(id), `${label} repeated ${id}`);
+      ids.add(id);
+      const info = result.pageInfo;
+      assert.equal(info.hasMore, page + 1 < expected.length, label);
+      if (info.hasMore) {
+        assert.equal(typeof info.nextCursor, "string", label);
+        assert.ok(info.nextCursor && !cursors.has(info.nextCursor), label);
+        cursors.add(info.nextCursor);
+        cursor = info.nextCursor;
+        firstCursor ??= cursor;
+      } else {
+        assert.equal(info.nextCursor, null, label);
+      }
+    }
+    assert.deepEqual([...ids].sort(), [...expected].sort(), label);
+    return firstCursor;
+  }
+
+  const agents = page => route.agents.list({ scope: "active", page });
+  const workspaceSort = [{ key: "name", direction: "asc" }];
+  const workspaces = page => route.workspaces.list({ page, sort: workspaceSort });
+  const agentCursor = await readPages("agents", agents, row => row.agent.id, fixtures.agents);
+  const routeId = routes.get(route);
+  const previousWorkspaceRequests = workspaceRequests.get(routeId) ?? 0;
+  const workspaceCursor = await readPages("workspaces", workspaces, row => row.id, fixtures.workspaces);
+  assert.equal(workspaceRequests.get(routeId), previousWorkspaceRequests + fixtures.workspaces.length,
+    "workspace pages must use the workspace directory request over the paired route");
+  const filtered = await route.agents.list({ filter: { workspaceId: fixtures.workspaces[1] }, page: { limit: 2 } });
+  assert.deepEqual(filtered.entries.map(row => row.agent.title).sort(), ["SDK page remote B", "SDK page remote C"]);
+  for (const [label, operation] of [
+    ["invalid agent cursor", () => agents({ limit: 1, cursor: "not-a-cursor" })],
+    ["invalid workspace cursor", () => workspaces({ limit: 1, cursor: "not-a-cursor" })],
+    ["agent cursor with a changed filter", () => route.agents.list({
+      scope: "active", filter: { workspaceId: remoteWorkspaceId }, page: { limit: 1, cursor: agentCursor },
+    })],
+    ["workspace cursor with a changed filter", () => route.workspaces.list({
+      filter: { query: "remote" }, page: { limit: 1, cursor: workspaceCursor }, sort: workspaceSort,
+    })],
+  ]) await refuse(label, operation());
+  return { agentCursor, workspaceCursor };
+}
 async function checkLocal() {
   const listing = await owner.agents.list({ scope: "active" });
   assert.ok(listing.entries.some(row => row.agent.id === localAgentId));
   assert.ok(!listing.entries.some(row => row.agent.id === remoteAgentId));
   return listing;
 }
-async function routeEnded(route) {
+async function routeEnded(route, checkClosed) {
   await until("expected the exact paired route to close", () => closedRoutes.has(routes.get(route)));
   await until("child must release its old grant", () => route.routeSignal.aborted);
   await refuse("read after grant loss", route.agents.list({ scope: "active" }));
+  await checkClosed?.();
   await route.dispose();
   routes.delete(route);
 }
@@ -246,6 +315,7 @@ try {
     const independent = await routed();
     await Promise.all([checkRemote(primary), checkRemote(independent)]);
     await checkPages(primary);
+    const directoryPages = await checkDirectoryPages(primary);
     await refuse("mutate over paired route", primary.agents.ref(remoteAgentId).archive());
     await refuse("nested paired route", primary.hosts.client(localId));
     await checkRemote(independent);
@@ -301,8 +371,21 @@ try {
     await assert.rejects(other.hosts.probePairedHost(first.registrationId));
     const afterReplacement = await routed();
     await checkRemote(afterReplacement);
+    const resumeAgents = () => afterReplacement.agents.list({
+      scope: "active", page: { limit: 1, cursor: directoryPages.agentCursor },
+    });
+    const resumeWorkspaces = () => afterReplacement.workspaces.list({
+      page: { limit: 1, cursor: directoryPages.workspaceCursor }, sort: [{ key: "name", direction: "asc" }],
+    });
+    assert.equal((await deadline("agent cursor stalled", resumeAgents())).entries.length, 1);
+    assert.equal((await deadline("workspace cursor stalled", resumeWorkspaces())).entries.length, 1);
     assert.equal(cli(destination, ["host", "revoke", replacementDevice]).revoked, true);
-    await routeEnded(afterReplacement);
+    await routeEnded(afterReplacement, async () => {
+      await Promise.all([
+        refuse("agent directory cursor after revocation", resumeAgents()),
+        refuse("workspace directory cursor after revocation", resumeWorkspaces()),
+      ]);
+    });
     await refuse("new route to revoked device", owner.hosts.client(remoteId));
     await checkLocal();
     assert.deepEqual(await other.hosts.probePairedHost(replacement.registrationId), {
@@ -410,6 +493,7 @@ def exercise(binary, sdk, root, baseline):
         self_ep = start(local, **fixture_config)
         remote_ep = start(destination, relayUrl=relay_url, **fixture_config)
         local_agent = remote_agent = remote_workspace = ""
+        directory_fixture = {}
         if not baseline:
             def cli(home, *args):
                 proc = subprocess.run([binary, "--home", home, "--json", *args],
@@ -428,13 +512,34 @@ def exercise(binary, sdk, root, baseline):
                           "--model", "fixture-model", "paired SDK history")
             assert created["status"] == "idle", created["status"]
             remote_agent = created["id"]
+            extra_checkout = root / "second-remote-checkout"
+            archived_checkout = root / "archived-remote-checkout"
+            for checkout in (extra_checkout, archived_checkout):
+                checkout.mkdir(mode=0o700)
+            extra_workspace = cli(destination, "workspace", "create", extra_checkout)["id"]
+            archived_workspace = cli(destination, "workspace", "create", archived_checkout)["id"]
+
+            def idle_agent(workspace, title):
+                return cli(destination, "rpc", "agent.create", json.dumps({
+                    "workspaceId": workspace, "provider": "codex", "title": title,
+                }))["id"]
+
+            active_agents = [remote_agent,
+                             idle_agent(remote_workspace, "SDK page remote A"),
+                             idle_agent(extra_workspace, "SDK page remote B"),
+                             idle_agent(extra_workspace, "SDK page remote C")]
+            archived_agent = idle_agent(remote_workspace, "SDK archived agent")
+            cli(destination, "rpc", "agent.archive", json.dumps({"id": archived_agent}))
+            cli(destination, "rpc", "workspace.archive", json.dumps({"id": archived_workspace}))
+            directory_fixture = {"agents": active_agents, "workspaces": [remote_workspace, extra_workspace]}
         token = (local / "runtime/local-credential").read_text().strip()
         with Wire(self_ep["listen"], token, "sdk-paired-route-feature") as wire:
             assert (wire.server_info.get("features", {}).get("pilsnerPairedHostRoutes") is True) == (not baseline)
         run = subprocess.run(
             ["node", "--input-type=module", "-e", PROBE, sdk, binary, local, destination,
              self_ep["listen"], self_ep["serverId"], remote_ep["serverId"], relay_url,
-             "baseline" if baseline else "registered", local_agent, remote_agent, remote_workspace],
+             "baseline" if baseline else "registered", local_agent, remote_agent, remote_workspace,
+             json.dumps(directory_fixture)],
             cwd=root, stdin=subprocess.DEVNULL, capture_output=True, timeout=90,
             env={**env, "SDK_LOCAL_OWNER": token, "SDK_FIXTURE_PASSWORD": password},
         )
