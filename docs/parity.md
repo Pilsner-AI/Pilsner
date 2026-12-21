@@ -20,6 +20,9 @@ run these against the Rust CLI. The fixture verifies each checkout revision.
     node tests/file_transfer_codec.mjs target/debug/pilsner apps/workspace PASEO_0201 PASEO_0213
     node tests/diff_codec.mjs target/debug/pilsner apps/workspace PASEO_0201 PASEO_0213 --require-modern --require-history --require-stash --require-branches --require-base
     node tests/provider_catalog_codec.mjs target/debug/pilsner apps/workspace PASEO_0201 PASEO_0213
+    python3 -B tests/provider_jobs_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
+    python3 -B tests/close_items_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
+    python3 -B tests/daemon_shutdown_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
     python3 -B tests/daemon_settings_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
     python3 -B tests/daemon_catalog_race_journey.py target/debug/pilsner
     python3 -B tests/password_management_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213

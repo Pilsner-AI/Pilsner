@@ -38,6 +38,20 @@ to `status.daemon_config_changed` for owner updates and
 `providers_snapshot_update` for cached catalogs. If a provider edit overtakes
 an active inventory read, retry that read against the new catalog.
 
+A loopback owner advertising `pilsnerShutdownKeepTerminals` accepts
+`shutdown_server_request` only with explicit `keepTerminals:true`.
+The correlated `shutdown_requested` status includes the authenticated
+hello's client ID. Acknowledgement is not verification of process exit.
+Graphical restart and closing all terminals are not available.
+
+`close_items_request` accepts up to 64 total agent and terminal IDs,
+one outstanding selection per socket. One attempt per unique ID yields
+results in input order. Only successfully archived agents appear; each
+requested terminal has a success flag. Missing or disallowed agents,
+active turns and unresolved rewinds are not archived. Terminal identity
+must resolve to the active workspace. Refresh the directory after partial
+failure or a lost acknowledgement before attempting another close.
+
 Desktop main launches `pilsner daemon desktop-bridge` with piped stdin/stdout.
 The ready frame identifies the server, numeric listener, daemon PID and whether
 the helper started it. The only request is a JSON line with `type: "ticket"`
@@ -1180,6 +1194,13 @@ when the last item disappears. Inventory reads use local schedule and
 watch state; they do not run agents or contact a forge. A heartbeat
 counts in the workspace sidebar without making the workspace active.
 Background, archived and internal agents do not contribute to that count.
+
+Claude background task snapshots and Oh My Pi v1 status rosters also
+contribute to the current turn's inventory. Native rows have no stop
+capability. Their public IDs and first-observed timestamps survive a
+description change but not removal or a different turn. Their native
+keys and command arguments are not part of the projection. Session
+loss clears the in-memory roster. No provider is started by a list read.
 
 The local automation owner may receive `canStop` and a `stopToken`.
 Send the agent ID, item ID, current token and request ID to

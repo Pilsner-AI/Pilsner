@@ -5,6 +5,30 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The Rust daemon now accepts mixed graphical close selections. Both frozen
+clients received the expected results for missing, duplicated, unloaded and
+live resources. Chromium declined, then confirmed, one mixed batch. Two
+agents were archived and a terminal retired; the other tab survived restart.
+An in-process Rust host and terminal worker enforced all six resource policy
+checks, including mixed denial and approval, without returning policy details.
+See bulk-close-integrated-68-02.log, bulk-managed-68-02.log and
+bulk-policy-68-01.log.
+
+Both SDKs and Chromium displayed read-only Claude and Oh My Pi jobs using
+synthetic peers. Repeated and foreign rosters were ignored. A process lost
+without a terminal event cleared its own jobs, not the other agent's jobs.
+Neither timeline projection, saved database nor logs retained the test job
+identifiers or private command text. Existing heartbeat controls passed.
+The first integration attempt caught a Python fixture error and the initial
+unit test exposed a task event incorrectly binding a session. See
+native-journey-67-03.log, native-browser-67-01.log and bulk-policy-68-01.log.
+
+Both SDKs received a shutdown acknowledgement before a local owner daemon
+exited, and the workspace and server ID survived fresh startup. The host
+refused password access, restart and implicit terminal teardown. The CLI
+lifecycle checks passed. See shutdown-integrated-67-01.log for the protocol
+checks and bulk-close-integrated-68-02.log for the corrected Rust suite.
+
 The Rust host now applies loopback owner edits to agent profiles, idle
 runtime cleanup and provider visibility/model preferences. Both SDKs and
 two Chromium windows passed. The older SDK supplies defaults on replies
@@ -47,7 +71,9 @@ The reply-correlated run passed explicit install, canceled and confirmed
 removal, uninstall, reload and Linux file access monitoring of two synthetic
 legacy files (skills-browser-64-02.log). No real provider files were used.
 
-PR 69 failed npm ci on mismatched Metro and missing Hermes versions.
+PRs 69 and 70 failed npm ci on mismatched Metro and missing Hermes versions.
+PR 70 was based on the version before the private skills fixture fix.
+Run 50740239423 passed core, Community, browser and managed host at 739ad11.
 The six package patches in 21417c4 independently passed a strict offline
 install, browser export, native desktop bridge, Wasm comparison, both owner
 settings flows and all 476 client tests (patches-integrated-64-01.log).
@@ -102,8 +128,9 @@ one of each in either order. Both orders passed in background-order-62-01.log.
 The second matched checkpoint comparison retained the current high-water
 policy. See performance.md for timing and limits. The 24-hour release
 workload at 5af5ee4 timed out (host-63-24h-01.jsonl). A fresh run with
-the same binary, unchanged deadlines and bounded failure diagnostics began
-at 06:02 UTC (host-67-24h-01.jsonl). No native or live account qualification
+the same binary, unchanged deadlines and bounded failure diagnostics also
+timed out. The longest writer wait was 28.965 s (host-67-24h-01.jsonl).
+No native or live account qualification
 is implied by these synthetic workloads.
 
 Both pinned SDKs changed and cleared a local password and received scoped

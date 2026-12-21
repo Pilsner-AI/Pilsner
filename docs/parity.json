@@ -11221,7 +11221,10 @@
       "tests/background_work_journey.py",
       "tests/background_work_codec.mjs",
       "tests/mcp_watches_journey.py",
-      "apps/workspace/scripts/smoke-background-work.mjs"
+      "apps/workspace/scripts/smoke-background-work.mjs",
+      "tests/provider_jobs_journey.py",
+      "tests/provider_jobs_codec.mjs",
+      "apps/workspace/scripts/smoke-provider-jobs.mjs"
     ]
   },
   {
@@ -11853,9 +11856,12 @@
     "capability": "shutdown_server_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/daemon_shutdown_journey.py",
+      "tests/daemon_shutdown_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-26A851F71D14",
@@ -13242,9 +13248,13 @@
     "capability": "close_items_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/close_items_journey.py",
+      "tests/close_items_codec.mjs",
+      "apps/workspace/scripts/smoke-close-items.mjs"
+    ]
   },
   {
     "id": "WIRE-624EB47D44B2",
@@ -14235,9 +14245,13 @@
     "capability": "close_items_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/close_items_journey.py",
+      "tests/close_items_codec.mjs",
+      "apps/workspace/scripts/smoke-close-items.mjs"
+    ]
   },
   {
     "id": "WIRE-87CE31F81B4E",
@@ -17179,7 +17193,10 @@
       "tests/background_work_journey.py",
       "tests/background_work_codec.mjs",
       "tests/mcp_watches_journey.py",
-      "apps/workspace/scripts/smoke-background-work.mjs"
+      "apps/workspace/scripts/smoke-background-work.mjs",
+      "tests/provider_jobs_journey.py",
+      "tests/provider_jobs_codec.mjs",
+      "apps/workspace/scripts/smoke-provider-jobs.mjs"
     ]
   },
   {
@@ -17346,7 +17363,10 @@
       "tests/background_work_journey.py",
       "tests/background_work_codec.mjs",
       "tests/mcp_watches_journey.py",
-      "apps/workspace/scripts/smoke-background-work.mjs"
+      "apps/workspace/scripts/smoke-background-work.mjs",
+      "tests/provider_jobs_journey.py",
+      "tests/provider_jobs_codec.mjs",
+      "apps/workspace/scripts/smoke-provider-jobs.mjs"
     ]
   },
   {

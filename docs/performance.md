@@ -119,6 +119,17 @@ on it and unrelated work on the same host. Evidence:
 wal-bound-56-matched-{diagnostics,reuse}-01.jsonl and
 wal-bound-56-matched-supervision-01.log.
 
+The same-binary repeat (host-67-24h-01.jsonl) failed before restart
+at 10,643 turns and 2,652 replays. Ten CLI operations timed out. Of the
+ten direct operations in progress at the first failure, nine were waiting
+for acceptance and one for completion. The longest measured writer queue
+delay was 28.965 s, longer than the 25 s deadline. Writer work reached
+22.336 s; background PASSIVE reached 24.133 s; the longest completed
+foreground trim was 33.851 ms. The maxima need not describe the same
+operation. The run did not reach final integrity or delivery validation.
+Compare 5af5ee4 and 2a9550d with identical fixtures before attributing a
+difference to the checkpoint policy.
+
 ## Native session lookup
 
 An isolated SQLite 3.46.1 experiment on December 16 used an in-memory

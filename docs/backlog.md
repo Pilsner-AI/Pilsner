@@ -45,7 +45,7 @@ routes cover local Git and approved HTTPS change requests. Qualify live forge
 access, other remotes, naming assistance and safe explicit removal. Verify real provider
 handles and supported resume settings; unknown sessions require import.
 At bacdde0 three medium alerts remain: callback-based glob 6/7, GLib and
-RSA. PR 69 supersedes 68; verify overlapping native and protocol
+RSA. PR 70 supersedes 69 and still mixes incompatible Metro and Hermes versions. Verify native and protocol
 changes in compatible groups. Expo clipboard and localization PRs 41 and
 40 pass their CI runs but still need coordinated native Expo qualification.
 
@@ -58,10 +58,16 @@ Hub registration: graphical status and normal revocation require a local owner.
 Complete graphical enrollment and workspace-specific permission editing, preserving
 the separate operator approval needed for execution. Qualify live infrastructure.
 
-Background work: qualify provider-native shell and monitor jobs in addition
-to the observed local heartbeats and forge watches. Check distributed
-permissions, long-lived updates and native devices. Test the separate
-management screen on mobile and desktop.
+Background work: Claude and Oh My Pi rosters are read-only within a live
+turn. Qualify the real extension and provider versions. Add authenticated
+per-job controls only with confirmed native targeting. Codex needs a
+retained app-server connection and an inventory after verified root turn
+settlement. OpenCode needs the v2 shell events and a session-owned list.
+Check distributed permissions, long-lived updates and native devices.
+
+Graphical lifecycle: support a supervisor-backed restart and explicit
+terminal teardown. Batch close currently archives idle agents only.
+Qualify active agents, larger selections and native desktop windows.
 
 Git: qualify cached checkout facts on native clients, shallow histories
 and unusual remote layouts. Status refuses indirect configuration and
