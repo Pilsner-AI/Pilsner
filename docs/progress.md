@@ -5,6 +5,19 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The integrated paired queue passed 26 Rust cases (one child-process
+helper ignored), three SDK and raw wire journeys and strict Clippy.
+The first pass caught formatting in the optimized grant lookup. After
+formatting, the full pass succeeded. An Interact pairing admitted one
+prompt behind an active synthetic turn. Restarting both daemons and
+replaying it left the provider journal unchanged. Observe, unsupported
+controls, retired grants and changed bodies were refused. The CLI and
+SDK confirmed that device IDs are absent from published queue and history
+data. Chromium checked one exact mobile send, the reply after refresh,
+no Observe composer, and no draft resubmission on desktop reopen.
+See paired-queue-110-02.log, paired-queue-cli-111-01.log and
+paired-browser-111-01.log.
+
 The Devices reader passed real Chromium at desktop and 390 px widths.
 It contacted the peer only on demand, displayed plain text, cleared on
 disable or remote revocation and kept history out of browser storage.

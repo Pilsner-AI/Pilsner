@@ -899,7 +899,8 @@
       "crates/cli/src/links.rs",
       "tests/pairing.py",
       "crates/host-links/src/state.rs",
-      "crates/host-links/tests/links.rs"
+      "crates/host-links/tests/links.rs",
+      "crates/daemon/src/wire/paired_queue.rs"
     ]
   },
   {
@@ -6829,7 +6830,16 @@
       "crates/daemon/tests/paired_hosts.rs",
       "tests/sdk_hosts_journey.py",
       "apps/workspace/scripts/smoke-paired-hosts.mjs",
-      "crates/daemon/src/wire/paired_hosts/join.rs"
+      "crates/daemon/src/wire/paired_hosts/join.rs",
+      "tests/paired_route_wire_journey.py",
+      "crates/daemon/tests/paired_read.rs",
+      "apps/workspace/packages/app/src/devices/paired-agent-reader.tsx",
+      "crates/daemon/src/wire/paired_hosts/routes.rs",
+      "crates/daemon/src/wire/paired_queue.rs",
+      "crates/daemon/tests/paired_queue.rs",
+      "crates/host-links/tests/queue_prompt.rs",
+      "tests/sdk_paired_send_journey.py",
+      "apps/workspace/packages/app/src/devices/paired-agent-queue.tsx"
     ]
   },
   {
@@ -11328,7 +11338,11 @@
       "crates/daemon/tests/paired_hosts.rs",
       "apps/workspace/packages/client/src/hosts/index.ts",
       "apps/workspace/packages/client/src/daemon-client.test.ts",
-      "tests/sdk_hosts_journey.py"
+      "tests/sdk_hosts_journey.py",
+      "tests/paired_route_wire_journey.py",
+      "crates/daemon/tests/paired_read.rs",
+      "apps/workspace/packages/app/src/devices/paired-agent-reader.tsx",
+      "apps/workspace/scripts/smoke-paired-hosts.mjs"
     ]
   },
   {
@@ -12466,7 +12480,11 @@
       "crates/daemon/tests/paired_hosts.rs",
       "apps/workspace/packages/client/src/hosts/index.ts",
       "apps/workspace/packages/client/src/daemon-client.test.ts",
-      "tests/sdk_hosts_journey.py"
+      "tests/sdk_hosts_journey.py",
+      "tests/paired_route_wire_journey.py",
+      "crates/daemon/tests/paired_read.rs",
+      "apps/workspace/packages/app/src/devices/paired-agent-reader.tsx",
+      "apps/workspace/scripts/smoke-paired-hosts.mjs"
     ]
   },
   {
@@ -12549,7 +12567,11 @@
       "crates/daemon/tests/paired_hosts.rs",
       "apps/workspace/packages/client/src/hosts/index.ts",
       "apps/workspace/packages/client/src/daemon-client.test.ts",
-      "tests/sdk_hosts_journey.py"
+      "tests/sdk_hosts_journey.py",
+      "tests/paired_route_wire_journey.py",
+      "crates/daemon/tests/paired_read.rs",
+      "apps/workspace/packages/app/src/devices/paired-agent-reader.tsx",
+      "apps/workspace/scripts/smoke-paired-hosts.mjs"
     ]
   },
   {
@@ -12574,7 +12596,12 @@
     "evidence": [
       "apps/workspace/scripts/contract-host.mjs",
       "apps/workspace/scripts/contract-attachments.mjs",
-      "apps/workspace/scripts/contract-senders.mjs"
+      "apps/workspace/scripts/contract-senders.mjs",
+      "crates/daemon/src/wire/paired_hosts/routes.rs",
+      "crates/daemon/src/wire/paired_queue.rs",
+      "crates/daemon/tests/paired_queue.rs",
+      "crates/host-links/tests/queue_prompt.rs",
+      "tests/sdk_paired_send_journey.py"
     ]
   },
   {
@@ -15515,7 +15542,11 @@
       "crates/daemon/tests/paired_hosts.rs",
       "apps/workspace/packages/client/src/hosts/index.ts",
       "apps/workspace/packages/client/src/daemon-client.test.ts",
-      "tests/sdk_hosts_journey.py"
+      "tests/sdk_hosts_journey.py",
+      "tests/paired_route_wire_journey.py",
+      "crates/daemon/tests/paired_read.rs",
+      "apps/workspace/packages/app/src/devices/paired-agent-reader.tsx",
+      "apps/workspace/scripts/smoke-paired-hosts.mjs"
     ]
   },
   {
@@ -15883,7 +15914,12 @@
     "evidence": [
       "apps/workspace/scripts/contract-host.mjs",
       "apps/workspace/scripts/contract-attachments.mjs",
-      "apps/workspace/scripts/contract-senders.mjs"
+      "apps/workspace/scripts/contract-senders.mjs",
+      "crates/daemon/src/wire/paired_hosts/routes.rs",
+      "crates/daemon/src/wire/paired_queue.rs",
+      "crates/daemon/tests/paired_queue.rs",
+      "crates/host-links/tests/queue_prompt.rs",
+      "tests/sdk_paired_send_journey.py"
     ]
   },
   {
@@ -16717,7 +16753,11 @@
       "crates/daemon/tests/paired_hosts.rs",
       "apps/workspace/packages/client/src/hosts/index.ts",
       "apps/workspace/packages/client/src/daemon-client.test.ts",
-      "tests/sdk_hosts_journey.py"
+      "tests/sdk_hosts_journey.py",
+      "tests/paired_route_wire_journey.py",
+      "crates/daemon/tests/paired_read.rs",
+      "apps/workspace/packages/app/src/devices/paired-agent-reader.tsx",
+      "apps/workspace/scripts/smoke-paired-hosts.mjs"
     ]
   },
   {
@@ -17166,7 +17206,11 @@
       "crates/daemon/tests/paired_hosts.rs",
       "apps/workspace/packages/client/src/hosts/index.ts",
       "apps/workspace/packages/client/src/daemon-client.test.ts",
-      "tests/sdk_hosts_journey.py"
+      "tests/sdk_hosts_journey.py",
+      "tests/paired_route_wire_journey.py",
+      "crates/daemon/tests/paired_read.rs",
+      "apps/workspace/packages/app/src/devices/paired-agent-reader.tsx",
+      "apps/workspace/scripts/smoke-paired-hosts.mjs"
     ]
   },
   {

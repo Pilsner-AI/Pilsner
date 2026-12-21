@@ -7,8 +7,10 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M4.04, M4.07 Paired prompt queue | In progress | Coordinator, device and SDK workers | Explicit queue requests on Interact grants. Check active work, durable receipt replay after restart, wrong scope and changed body. |
-| M1.08, M4.04 Route socket ownership | In integration | Wire worker and coordinator | Two owner sockets, cancellation, binary refusal and bounded channel admission (paired-route-wire-110-02.log). |
+| M9.10 Community export 111 | Running | Coordinator | 3d8b2fc6: repeat independent build with the socket fixture and check the full source set (community-111-3d8b2fc6.log). |
+| M0.08 Integration 109 | Running | Coordinator | ed81af4f: workflow 50805413663 and dependency graph 50805413713. |
+| M4.04, M4.07 Paired prompt queue | Verified locally | Coordinator, device, UI and SDK workers | Interact queue, no interruption, device isolation, exact replay after both daemons restart, Observe refusal, CLI and Chromium passed (paired-queue-110-02.log, paired-queue-cli-111-01.log and paired-browser-111-01.log). |
+| M1.08, M4.04 Route socket ownership | Verified locally | Wire worker and coordinator | Two owner sockets, cancellation, binary refusal and bounded channel admission (paired-route-wire-110-02.log and paired-queue-110-02.log). |
 | M3.15, M4.04 Paired agent view | Verified in Chromium | Coordinator, UI and Chromium workers | Explicit open, select and clear remote history at desktop and 390 px widths, including grant loss (paired-browser-109-01.log). |
 | M4.04, M4.07 Paired SDK reads | Verified locally | Coordinator, SDK, destination and fixture workers | Two real daemons and relay, synthetic provider. Lists, refresh, history, isolation, disable, re-pair, revoke, archived workspace refusal and no stale reuse passed (paired-destination-109-01.log and paired-sdk-release-108-01.log). |
 | M5.05, M5.07 Inline prompt expressions | Verified locally | Coordinator, workflow and fixture workers | SQLite, 29 PostgreSQL cases, CLI replay and Chromium passed (hub-inline-106-01.log, hub-inline-postgres-106-01.log, hub-and-frames-107-01.log). |
