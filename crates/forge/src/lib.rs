@@ -10,7 +10,8 @@ mod watch;
 pub use watch::{WatchAddress, WatchCheckState, WatchSnapshot, WatchStatus};
 
 pub use bridge::{
-    ForgeAccess, ForgeBridge, ForgeConfig, ForgeHostConfig, MergeOutcomeUnknown, PreparedMerge,
+    CreateOutcomeUnknown, CreatedPull, ForgeAccess, ForgeBridge, ForgeConfig, ForgeHostConfig,
+    MergeOutcomeUnknown, PreparedCreate, PreparedMerge,
 };
 pub use model::{
     AuthState, ChangeRequest, Check, CheckStatus, ChecksStatus, Mergeable, MetadataEdit,
