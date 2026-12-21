@@ -10,7 +10,7 @@ RUN apt-get update && apt-get install --yes --no-install-recommends build-essent
     && rm -rf /var/lib/apt/lists/*
 COPY Cargo.toml Cargo.lock rust-toolchain.toml LICENSE LICENSE-APACHE NOTICE ./
 COPY crates/ crates/
-RUN cargo build --locked --release -p pilsner-cli -p pilsner-terminal-worker -p pilsner-hub -p pilsner-relay
+RUN CARGO_NET_RETRY=5 cargo build --locked --release -p pilsner-cli -p pilsner-terminal-worker -p pilsner-hub -p pilsner-relay
 
 FROM ${DEBIAN_IMAGE} AS common
 RUN apt-get update && apt-get install --yes --no-install-recommends ca-certificates curl libssl3 tini \

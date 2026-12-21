@@ -9,7 +9,9 @@ case "$mode" in
   prepare)
     mkdir -p /work/apps
     cp -a /source/apps/workspace /work/apps/
-    npm --prefix apps/workspace ci --no-audit --no-fund
+    # Retry transient registry fetches without rerunning installation scripts.
+    npm --prefix apps/workspace ci --no-audit --no-fund \
+        --fetch-retries=4 --fetch-retry-mintimeout=2000 --fetch-retry-maxtimeout=15000 --fetch-timeout=120000
     if [[ "$CHECK_WEB" == true ]]; then
         cp -a /source/apps/desktop /work/apps/
         cp -a /source/{Cargo.toml,Cargo.lock,LICENSE,LICENSE-APACHE,NOTICE,crates,tests} /work/

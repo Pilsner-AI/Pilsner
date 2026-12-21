@@ -10,7 +10,7 @@ RUN apt-get update && apt-get install --yes --no-install-recommends build-essent
     && rm -rf /var/lib/apt/lists/*
 COPY rust-toolchain.toml LICENSE LICENSE-APACHE NOTICE ./
 COPY enterprise/ enterprise/
-RUN cargo build --locked --release --manifest-path enterprise/Cargo.toml --features managed-hooks
+RUN CARGO_NET_RETRY=5 cargo build --locked --release --manifest-path enterprise/Cargo.toml --features managed-hooks
 
 FROM ${DEBIAN_IMAGE} AS management
 RUN apt-get update && apt-get install --yes --no-install-recommends ca-certificates curl libssl3 socat tini \
