@@ -171,10 +171,11 @@ impl Sequence {
             .then(|| serde_json::to_string(&self.values))
             .transpose()?;
         let resolved_inputs = (value_sources.is_some()
-            || self
-                .steps
-                .iter()
-                .any(|step| step.condition.is_some() || step.routing.depends_on_outputs()))
+            || self.steps.iter().any(|step| {
+                step.condition.is_some()
+                    || step.routing.computed()
+                    || step.routing.depends_on_outputs()
+            }))
         .then(|| serde_json::to_string(&inputs))
         .transpose()?;
         let mut steps = Vec::with_capacity(self.steps.len());
@@ -182,7 +183,10 @@ impl Sequence {
         let mut renderer = trigger.clone();
         // Freeze all bindings and invocation input before reserving the receipt.
         for step in self.steps {
-            let routed = step.routing.depends_on_outputs();
+            let routed = step
+                .routing
+                .depends_on_outputs_with_values(&self.values)
+                .map_err(|_| Fault::Internal)?;
             if routed && steps.is_empty() {
                 return Err(Fault::Internal);
             }
@@ -190,7 +194,11 @@ impl Sequence {
             let pairs = if routed {
                 step.routing.pairs().collect::<Vec<_>>()
             } else {
-                vec![step.routing.resolve(&inputs).ok_or(Fault::Internal)?]
+                vec![
+                    step.routing
+                        .resolve_with_values(&inputs, &BTreeMap::new(), &self.values)
+                        .ok_or(Fault::Internal)?,
+                ]
             };
             let &(env, agent) = pairs.first().ok_or(Fault::Internal)?;
             for &(environment, name) in &pairs {
@@ -551,12 +559,17 @@ fn advance(
                 spec,
             },
             StoredSpec::Routed { routing, mut spec } => {
-                if !routing.depends_on_outputs() {
+                if !routing
+                    .depends_on_outputs_with_values(&definitions)
+                    .map_err(|_| Fault::Internal)?
+                {
                     return Err(Fault::Internal);
                 }
-                let Some((env, agent)) =
-                    routing.resolve_with_outputs(inputs.as_ref().ok_or(Fault::Internal)?, &outputs)
-                else {
+                let Some((env, agent)) = routing.resolve_with_values(
+                    inputs.as_ref().ok_or(Fault::Internal)?,
+                    &outputs,
+                    &definitions,
+                ) else {
                     transition(tx, run, position, "failed")?;
                     return fail_resolution(tx, org, run, now, "step route could not be resolved");
                 };

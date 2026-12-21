@@ -1,4 +1,5 @@
 //! Bounded, data-only subset of the upstream Hub workflow expression language.
+pub(crate) mod authority;
 use super::{Event, InputRule, valid_slug};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};

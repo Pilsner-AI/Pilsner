@@ -8,7 +8,10 @@ use crate::{
         Fault,
         projects::{
             Bundle as ProjectBundle, Install, Sequence, StepSpec,
-            routing::{Destination, Routing, Selector, compile_pairs, compile_pairs_with_outputs},
+            routing::{
+                Destination, Routing, Selector, compile_pairs, compile_pairs_with_outputs,
+                compile_pairs_with_values,
+            },
         },
     },
 };
@@ -427,6 +430,7 @@ fn install_spec(hub: &Hub, workflow: &Workflow, project: &Project) -> Result<Ins
     };
     let first = spec(steps.next().expect("compiler requires at least one step"))?;
     let sequence = if workflow.steps.len() == 1
+        && !first.routing.computed()
         && workflow.values.is_empty()
         && first.output_schema.is_none()
         && first.condition.is_none()
@@ -707,12 +711,23 @@ fn step_routing(
     step: &Step<String, Selector>,
 ) -> Result<Routing, Issue> {
     let prior = step.environment.depends_on_outputs() || step.agent.depends_on_outputs();
-    let pairs = if prior {
+    let computed = step.environment.computed() || step.agent.computed();
+    let pairs = if prior || computed {
         let schemas = workflow.steps[..index]
             .iter()
             .filter_map(|step| Some((step.id.clone(), step.output.as_ref()?.schema.clone())))
             .collect();
-        compile_pairs_with_outputs(&step.environment, &step.agent, &workflow.inputs, &schemas)
+        if computed {
+            compile_pairs_with_values(
+                &step.environment,
+                &step.agent,
+                &workflow.inputs,
+                &schemas,
+                &workflow.values,
+            )
+        } else {
+            compile_pairs_with_outputs(&step.environment, &step.agent, &workflow.inputs, &schemas)
+        }
     } else {
         compile_pairs(&step.environment, &step.agent, &workflow.inputs)
     }
@@ -769,7 +784,7 @@ fn step_routing(
             "An agent provider is not granted for an environment the step can select.",
         ));
     }
-    if prior || step.environment.composed() || step.agent.composed() {
+    if prior || computed || step.environment.composed() || step.agent.composed() {
         routing.reachable = Some(pairs);
     }
     Ok(routing)

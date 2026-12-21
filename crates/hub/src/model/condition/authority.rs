@@ -101,6 +101,7 @@ pub(crate) fn dependencies(
     Ok(Compiled::new(source, values)?.dependencies)
 }
 
+#[cfg(test)]
 pub(crate) fn render(
     source: &str,
     inputs: &BTreeMap<&str, Value>,
