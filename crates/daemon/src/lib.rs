@@ -164,6 +164,7 @@ struct Host {
     creation_slots: Arc<tokio::sync::Semaphore>,
     creation_starts: wire::creation::Starts,
     project_clones: tokio::sync::Semaphore,
+    pairing_issuer: Option<wire::pairing::Issuer>,
     setup_runs: workspace_setup::Runs,
     watches: change_request_watches::Watches,
     background: wire::background_work::Inventory,
@@ -268,6 +269,11 @@ pub async fn serve_with_policy(
             None
         }
     };
+    let pairing_issuer = config
+        .relay_url
+        .as_deref()
+        .map(|relay| wire::pairing::Issuer::open(&home, &server_id, relay))
+        .transpose()?;
     let host = Arc::new(Host {
         started: std::time::Instant::now(),
         started_at: chrono::Utc::now(),
@@ -310,6 +316,7 @@ pub async fn serve_with_policy(
         creation_slots: Arc::new(tokio::sync::Semaphore::new(wire::creation::LIMIT as usize)),
         creation_starts: Default::default(),
         project_clones: tokio::sync::Semaphore::new(project_clone::LIMIT as usize),
+        pairing_issuer,
         setup_runs: Default::default(),
         health: Default::default(),
         files: Default::default(),
@@ -318,10 +325,8 @@ pub async fn serve_with_policy(
     if let Ok(Some(client)) = host.existing_worker().await {
         let _ = host.observe_terminals(&client).await;
     }
-    let relay = if let Some(url) = host.config.read().await.relay_url.as_deref() {
-        use pilsner_host_links::{Owner, RelayEndpoint, RelayHost};
-        let owner = Owner::open(&host.home.join("identities/links"), &host.server_id)?;
-        let relay = RelayHost::new(owner, RelayEndpoint::parse(url)?);
+    let relay = if let Some(issuer) = &host.pairing_issuer {
+        let relay = issuer.relay_host();
         let mut stop = host.stop.subscribe();
         let linked = host.clone();
         Some(tokio::spawn(async move {

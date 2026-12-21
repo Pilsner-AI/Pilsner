@@ -24,6 +24,7 @@ mod legacy_worktrees;
 mod local_merge;
 pub(super) mod managed;
 mod onboarding;
+pub(super) mod pairing;
 mod password_management;
 mod project_clone;
 mod project_config;
@@ -196,7 +197,7 @@ struct Admission {
     origin: Origin,
     identity: Option<String>,
     desktop_issuer: bool,
-    editor_owner: bool,
+    local_owner: bool,
     password_lease: Option<password::Lease>,
 }
 
@@ -223,6 +224,7 @@ async fn authenticate(
         None
     };
     let local = runtime_owner || grant.is_some();
+    let local_owner = local && loopback;
     let configured = host.config.read().await.password_configured();
     let password_lease = if auth["kind"] == "password"
         && let Some(input) = auth["password"].as_str()
@@ -412,6 +414,9 @@ async fn authenticate(
         origin,
         session: session.as_deref().map(Into::into),
     };
+    if pairing::authorized(host, &actor, local_owner) {
+        info["features"]["pilsnerPairingInvitations"] = json!(true);
+    }
     password_management::update_info(host, &actor, &mut info).await;
     send(ws, session_frame("status", info.clone())).await?;
     Ok(Admission {
@@ -421,7 +426,7 @@ async fn authenticate(
         origin,
         identity: session,
         desktop_issuer,
-        editor_owner: loopback && local,
+        local_owner,
         password_lease,
     })
 }
@@ -1025,7 +1030,7 @@ pub(super) async fn session(
         origin,
         identity,
         desktop_issuer,
-        editor_owner,
+        local_owner,
         mut password_lease,
     }) = authenticate(&mut ws, &h, upgrade).await
     else {
@@ -1523,6 +1528,15 @@ pub(super) async fn session(
                                     && send(&mut ws,session_frame("set_voice_mode_response",response)).await.is_err(){break;}
                                 continue;
                             }
+                            Some(pairing::REQUEST) => {
+                                let reply = if text.len() > 4096 || !pairing::valid_id(&m["requestId"]) {
+                                    protocol_error(&Value::Null, "Invalid pairing invitation request")
+                                } else {
+                                    pairing::reply(&h, &principal, local_owner, m).await
+                                };
+                                if send(&mut ws,reply).await.is_err(){break;}
+                                continue;
+                            }
                             Some("pilsner.request") if m["action"]=="desktop.ticket" => {
                                 let req = &m["requestId"];
                                 let ticket = if desktop_issuer && req.as_str().is_some_and(|s| !s.is_empty() && s.len() <= 512)
@@ -1595,7 +1609,7 @@ pub(super) async fn session(
                                     let principal = principal.clone();
                                     let request = m.clone();
                                     project_requests.spawn(async move {
-                                        editors::reply(&host, &principal, editor_owner, &request).await
+                                        editors::reply(&host, &principal, local_owner, &request).await
                                     });
                                 }
                                 continue;
