@@ -10,6 +10,7 @@ pub(super) struct Subscriptions {
     pub(super) notification_owners: HashSet<String>,
     pub rewind: bool,
     pub provider_switches: bool,
+    pub background_agents: bool,
     pub setup_observation: bool,
     pub setup_blocked: bool,
     pub(super) setups: HashMap<String, SetupSubscription>,
@@ -533,7 +534,8 @@ impl Subscriptions {
                 }
             }
             "fetch_agents_request" | "fetch_workspaces_request" => {
-                self.directories.register(m, reply, self.owned)?;
+                self.directories
+                    .register(m, reply, self.owned, self.background_agents)?;
             }
             "provider.installation.update.subscribe.request" if payload["error"].is_null() => {
                 if self.owned {

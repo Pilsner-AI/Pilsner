@@ -43,6 +43,14 @@ pub(super) async fn refresh_workspace_heartbeats(h: &Host) {
 }
 
 pub(super) async fn fetch(h: &Host, m: &Value) -> Result<Value> {
+    fetch_for(h, m, true).await
+}
+
+pub(super) async fn fetch_for(
+    h: &Host,
+    m: &Value,
+    supports_background_agents: bool,
+) -> Result<Value> {
     ensure!(
         serde_json::to_vec(m)?.len() <= 128 * 1024,
         "directory request exceeds size limit"
@@ -101,8 +109,10 @@ pub(super) async fn fetch(h: &Host, m: &Value) -> Result<Value> {
         Some("fetch_agents_request") => {
             let waiting = attention(h).await;
             let result =
-                h.db.call(move |db| db.agent_directory(&request, &waiting))
-                    .await?;
+                h.db.call(move |db| {
+                    db.agent_directory_for(&request, &waiting, supports_background_agents)
+                })
+                .await?;
             let mut entries = Vec::with_capacity(result.entries.len());
             for row in result.entries {
                 entries.push(agent_item(h, row).await);

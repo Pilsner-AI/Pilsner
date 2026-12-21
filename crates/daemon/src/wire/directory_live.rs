@@ -8,6 +8,7 @@ pub(super) struct Directories(HashMap<String, Directory>);
 
 struct Directory {
     agents: bool,
+    supports_background_agents: bool,
     criteria: Value,
     scope: Option<Scope>,
     head: u64,
@@ -52,6 +53,7 @@ impl Directory {
             None
         };
         let request = self.criteria.clone();
+        let supports_background_agents = self.supports_background_agents;
         let key = id.to_owned();
         let item = if self.agents {
             let attention = h
@@ -61,8 +63,15 @@ impl Directory {
                 .get(id)
                 .is_some_and(|w| w.pending.count() > 0);
             let row =
-                h.db.call(move |db| db.agent_directory_member(&key, &request, attention))
-                    .await?;
+                h.db.call(move |db| {
+                    db.agent_directory_member_for(
+                        &key,
+                        &request,
+                        attention,
+                        supports_background_agents,
+                    )
+                })
+                .await?;
             if let Some(row) = row {
                 Some(directory::agent_item(h, row).await)
             } else {
@@ -127,7 +136,8 @@ impl Directory {
             "fetch_workspaces_request"
         });
         request["sync"] = json!({"generation":scope.generation(h),"afterSeq":self.head});
-        let (mut page, seed) = directory_sync::read(h, &request).await?;
+        let (mut page, seed) =
+            directory_sync::read_for(h, &request, self.supports_background_agents).await?;
         ensure!(
             page["sync"]["mode"] == "changes",
             "directory cursor expired during live delivery"
@@ -199,6 +209,7 @@ impl Directories {
         // On a delta reconnect the client still holds unchanged rows.
         let view = Directory {
             agents,
+            supports_background_agents: seed.supports_background_agents,
             criteria: criteria(m),
             visible: seed.visible,
             scope: Some(seed.scope),
@@ -225,7 +236,13 @@ impl Directories {
     pub fn watches(&self, agents: bool) -> bool {
         self.0.values().any(|v| v.agents == agents)
     }
-    pub fn register(&mut self, m: &Value, reply: &mut Value, owned: bool) -> Result<()> {
+    pub fn register(
+        &mut self,
+        m: &Value,
+        reply: &mut Value,
+        owned: bool,
+        supports_background_agents: bool,
+    ) -> Result<()> {
         let agents = m["type"] == "fetch_agents_request";
         let criteria = criteria(m);
         let payload = &mut reply["message"]["payload"];
@@ -235,6 +252,7 @@ impl Directories {
         if m["subscribe"].is_object() {
             let mut view = Directory {
                 agents,
+                supports_background_agents,
                 criteria,
                 visible: HashMap::new(),
                 scope: None,

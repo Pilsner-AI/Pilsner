@@ -9,11 +9,28 @@ const SNAPSHOT_BYTES: usize = 48 * 1024 * 1024;
 pub(super) enum Scope {
     Projects,
     Workspaces(bool),
-    Agents(bool),
+    Agents(AgentVisibility),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum AgentVisibility {
+    Foreground,
+    BackgroundWorkspaces,
+    All,
+}
+
+impl AgentVisibility {
+    fn from_request(include_background: bool, supports_background_agents: bool) -> Self {
+        match (include_background, supports_background_agents) {
+            (false, _) => Self::Foreground,
+            (true, false) => Self::BackgroundWorkspaces,
+            (true, true) => Self::All,
+        }
+    }
 }
 
 impl Scope {
-    fn parse(m: &Value) -> Result<Self> {
+    fn parse(m: &Value, supports_background_agents: bool) -> Result<Self> {
         let sync = &m["sync"];
         ensure!(
             sync.is_object()
@@ -42,7 +59,10 @@ impl Scope {
                     m["scope"] == "active",
                     "Sequenced agent directory reads require scope=active"
                 );
-                Ok(Self::Agents(background))
+                Ok(Self::Agents(AgentVisibility::from_request(
+                    background,
+                    supports_background_agents,
+                )))
             }
             Some("fetch_workspaces_request") => Ok(Self::Workspaces(background)),
             Some("project.list.request") => Ok(Self::Projects),
@@ -52,7 +72,12 @@ impl Scope {
 
     pub(super) fn generation(self, h: &Host) -> &str {
         match self {
-            Self::Agents(true) | Self::Workspaces(true) => &h.directories.background,
+            Self::Agents(AgentVisibility::All) | Self::Workspaces(true) => {
+                &h.directories.background
+            }
+            Self::Agents(AgentVisibility::BackgroundWorkspaces) => {
+                &h.directories.background_workspaces
+            }
             _ => &h.directories.generation,
         }
     }
@@ -62,7 +87,7 @@ impl Scope {
     pub(super) async fn lock(self, h: &Host) -> OwnedMutexGuard<Versions> {
         match self {
             Self::Projects => &h.directories.projects,
-            Self::Agents(bg) => &h.directories.agents[usize::from(bg)],
+            Self::Agents(visibility) => &h.directories.agents[visibility as usize],
             Self::Workspaces(bg) => &h.directories.workspaces[usize::from(bg)],
         }
         .clone()
@@ -74,9 +99,10 @@ impl Scope {
 pub(crate) struct Indexes {
     generation: String,
     background: String,
+    background_workspaces: String,
     projects: Arc<Mutex<Versions>>,
     workspaces: [Arc<Mutex<Versions>>; 2],
-    agents: [Arc<Mutex<Versions>>; 2],
+    agents: [Arc<Mutex<Versions>>; 3],
 }
 
 impl Default for Indexes {
@@ -84,6 +110,7 @@ impl Default for Indexes {
         let generation = pilsner_domain::id("directories");
         Self {
             background: format!("{generation}:background"),
+            background_workspaces: format!("{generation}:background-workspaces"),
             generation,
             projects: Default::default(),
             agents: Default::default(),
@@ -94,6 +121,7 @@ impl Default for Indexes {
 
 pub(super) struct Seed {
     pub scope: Scope,
+    pub supports_background_agents: bool,
     pub head: u64,
     pub visible: HashMap<String, String>,
 }
@@ -147,9 +175,14 @@ async fn project_rows(h: &Host, scope: Scope) -> Result<Projection> {
                 )?;
             }
         }
-        Scope::Agents(bg) => {
+        Scope::Agents(visibility) => {
             let rows = tokio::task::spawn_blocking(move || {
-                Store::read_snapshot(&path, |db| db.agent_sync_rows(bg))
+                Store::read_snapshot(&path, |db| {
+                    db.agent_sync_rows_for(
+                        visibility != AgentVisibility::Foreground,
+                        visibility == AgentVisibility::All,
+                    )
+                })
             })
             .await??;
             for row in rows {
@@ -169,7 +202,10 @@ pub(super) fn validate_project_request(m: &Value) -> Result<()> {
         serde_json::to_vec(m)?.len() <= 128 * 1024,
         "Directory request too large"
     );
-    ensure!(Scope::parse(m)? == Scope::Projects, "Not a project list");
+    ensure!(
+        Scope::parse(m, false)? == Scope::Projects,
+        "Not a project list"
+    );
     Ok(())
 }
 
@@ -184,12 +220,16 @@ pub(super) async fn project_list(
     tokio::task::spawn_blocking(move || index.sync(&generation, &cursor, rows)).await?
 }
 
-pub(super) async fn read(h: &Host, m: &Value) -> Result<(Value, Seed)> {
+pub(super) async fn read_for(
+    h: &Host,
+    m: &Value,
+    supports_background_agents: bool,
+) -> Result<(Value, Seed)> {
     ensure!(
         serde_json::to_vec(m)?.len() <= 128 * 1024,
         "Directory request too large"
     );
-    let scope = Scope::parse(m)?;
+    let scope = Scope::parse(m, supports_background_agents)?;
     let generation = scope.generation(h).to_owned();
     let cursor = m["sync"].clone();
     let mut index = scope.lock(h).await;
@@ -210,6 +250,7 @@ pub(super) async fn read(h: &Host, m: &Value) -> Result<(Value, Seed)> {
         payload,
         Seed {
             scope,
+            supports_background_agents,
             head,
             visible,
         },
