@@ -128,9 +128,51 @@ struct Watch {
     status: WatchStatus,
     seen: Vec<(String, i64)>,
     activity_floor: i64,
+    #[serde(default)]
+    started_at: i64,
     notices: Vec<Notice>,
     #[serde(default)]
     sample: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct BackgroundWatch {
+    pub agent: String,
+    pub workspace: String,
+    pub url: String,
+    pub started_at: i64,
+    pub generation: String,
+}
+
+impl Watch {
+    fn background(&self) -> Option<BackgroundWatch> {
+        (self.status.state == State::Open
+            && self.url.starts_with("https://")
+            && !self.url.contains(['?', '#', '@'])
+            && WatchAddress::parse(&self.url).is_ok()
+            && valid_id(&self.id)
+            && valid_id(&self.scope.agent)
+            && valid_id(&self.scope.workspace))
+        .then(|| BackgroundWatch {
+            agent: self.scope.agent.clone(),
+            workspace: self.scope.workspace.clone(),
+            url: self.url.clone(),
+            started_at: self.started_at,
+            generation: self.id.clone(),
+        })
+    }
+}
+
+fn exact_background(rows: &[Watch], expected: &BackgroundWatch) -> Result<Watch> {
+    let mut matches = rows.iter().filter(|watch| watch.id == expected.generation);
+    let watch = matches
+        .next()
+        .context("Background watch is no longer active")?;
+    ensure!(
+        matches.next().is_none() && watch.background().as_ref() == Some(expected),
+        "Background watch changed"
+    );
+    Ok(watch.clone())
 }
 
 type WatchRows = Result<Vec<Watch>>;
@@ -163,6 +205,14 @@ impl Watches {
         }
     }
 
+    pub(super) async fn background(&self) -> Result<Vec<BackgroundWatch>> {
+        let state = self.rows.lock().await;
+        let rows = state
+            .as_ref()
+            .map_err(|_| anyhow::anyhow!("change request watches could not recover"))?;
+        Ok(rows.iter().filter_map(Watch::background).collect())
+    }
+
     fn sample(&self) -> u64 {
         self.samples
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
@@ -180,11 +230,16 @@ impl Watches {
             bytes.len() as u64 <= MAX_FILE,
             "watch state exceeds its size limit"
         );
-        let rows: Vec<Watch> = serde_json::from_slice(&bytes)?;
+        let mut rows: Vec<Watch> = serde_json::from_slice(&bytes)?;
         ensure!(
             rows.len() <= MAX_WATCHES,
             "watch state exceeds its record limit"
         );
+        for row in &mut rows {
+            if row.started_at == 0 {
+                row.started_at = row.activity_floor;
+            }
+        }
         Ok(rows)
     }
 
@@ -361,7 +416,7 @@ impl Host {
                 .find(|watch| watch.scope == scope && address.matches(&watch.url))
                 .cloned()
             {
-                self.withdraw_watch(&watch).await?;
+                self.withdraw_watch(&watch, None).await?;
                 let mut next = rows.clone();
                 next.retain(|entry| entry.id != watch.id);
                 drop(self.watches.save(state, next, None).await?);
@@ -424,6 +479,8 @@ impl Host {
                         return status(&url, &watch.status, false);
                     }
                     if watch.status.state != State::Open && snapshot.status.state == State::Open {
+                        watch.id = uuid::Uuid::new_v4().simple().to_string();
+                        watch.started_at = registered_at;
                         watch.activity_floor = registered_at;
                         watch.seen = snapshot
                             .activity
@@ -457,6 +514,7 @@ impl Host {
                             .map(|row| (row.id, row.at))
                             .collect(),
                         activity_floor: registered_at,
+                        started_at: registered_at,
                         notices: vec![],
                         sample,
                     };
@@ -695,27 +753,78 @@ impl Host {
         Ok(agent)
     }
 
-    async fn withdraw_watch(&self, watch: &Watch) -> Result<()> {
+    pub(super) async fn can_stop_background_watch(
+        &self,
+        actor: &Principal,
+        expected: &BackgroundWatch,
+    ) -> bool {
+        let state = self.watches.rows.lock().await;
+        let Ok(rows) = state.as_ref() else {
+            return false;
+        };
+        let Ok(watch) = exact_background(rows, expected) else {
+            return false;
+        };
+        if *self.stop.borrow() {
+            return false;
+        }
+        let actor = actor.clone();
+        let policy = self.policy.clone();
+        self.db
+            .call(move |db| {
+                authorize_background_stop(&actor, policy.as_ref(), &watch)?;
+                watch.scope.active(db)?;
+                pending_notice_ids(db, &watch, Some((&actor, policy.as_ref())))?;
+                Ok(())
+            })
+            .await
+            .is_ok()
+    }
+
+    pub(super) async fn stop_background_watch(
+        self: &Arc<Self>,
+        actor: &Principal,
+        expected: &BackgroundWatch,
+    ) -> Result<()> {
+        let mut state = self.watches.rows.clone().lock_owned().await;
+        let rows = available(&mut state)?;
+        let watch = exact_background(rows, expected)?;
+        ensure!(!*self.stop.borrow(), "Host is stopping");
+        self.withdraw_watch(&watch, Some(actor)).await?;
+        let mut next = rows.clone();
+        next.retain(|row| row.id != watch.id);
+        drop(self.watches.save(state, next, None).await?);
+        Ok(())
+    }
+
+    async fn withdraw_watch(&self, watch: &Watch, actor: Option<&Principal>) -> Result<()> {
         let _worker = self.lock_worker(&watch.scope.agent).await;
         let watch = watch.clone();
         let agent = watch.scope.agent.clone();
         let grants = self.grants.clone();
+        let policy = self.policy.clone();
+        let actor = actor.cloned();
+        let stopping = self.stop.subscribe();
         let updates = self.attention_updates();
         let changed = self
             .db
             .call(move |db| {
                 watch.scope.active(db)?;
+                if let Some(actor) = &actor {
+                    ensure!(!*stopping.borrow(), "Host is stopping");
+                    authorize_background_stop(actor, policy.as_ref(), &watch)?;
+                }
+                // Authorize all selected notices before withdrawing any, and
+                // leave dispatching turns to their existing delivery owner.
+                let ids = pending_notice_ids(
+                    db,
+                    &watch,
+                    actor.as_ref().map(|actor| (actor, policy.as_ref())),
+                )?;
                 let mut changed = false;
-                for notice in &watch.notices {
-                    if let Some(id) = db.resolve_queue_id(&watch.scope.agent, &notice.id)?
-                        && db
-                            .pending(&watch.scope.agent)?
-                            .iter()
-                            .any(|item| item.id == id && !item.dispatching)
-                    {
-                        if db.update_pending(&watch.scope.agent, &id, "remove", None)? {
-                            updates.settled(db, &watch.scope.agent);
-                        }
+                for id in ids {
+                    if db.update_pending(&watch.scope.agent, &id, "remove", None)? {
+                        updates.settled(db, &watch.scope.agent);
                         grants.take(&watch.scope.agent, &id);
                         changed = true;
                     }
@@ -728,6 +837,53 @@ impl Host {
         }
         Ok(())
     }
+}
+
+fn authorize_background_stop(
+    actor: &Principal,
+    policy: &dyn access::AccessPolicy,
+    watch: &Watch,
+) -> Result<()> {
+    ensure!(
+        watch.owner == LocalAuthority::from_principal(actor)?,
+        "Background watch authority changed"
+    );
+    watch.owner.bind(policy)?;
+    actor.check(policy, "connect", &Value::Null)?;
+    watch.scope.authorize(actor, policy, UNSUBSCRIBE)?;
+    let address = WatchAddress::parse(&watch.url)?;
+    actor.check(
+        policy,
+        "forge.inspect",
+        &scope_for_forge(&watch.scope, Some(&watch.url), address.number),
+    )?;
+    actor.check(policy, "queue.remove", &watch.scope.policy())
+}
+
+fn pending_notice_ids(
+    db: &Store,
+    watch: &Watch,
+    authorization: Option<(&Principal, &dyn access::AccessPolicy)>,
+) -> Result<Vec<String>> {
+    let pending = db.pending(&watch.scope.agent)?;
+    let mut ids = Vec::new();
+    for notice in &watch.notices {
+        if let Some(id) = db.resolve_queue_id(&watch.scope.agent, &notice.id)?
+            && pending
+                .iter()
+                .any(|item| item.id == id && !item.dispatching)
+        {
+            if let Some((actor, policy)) = authorization {
+                let mut binding = watch.scope.policy();
+                binding["messageId"] = json!(id);
+                actor.check(policy, "queue.remove", &binding)?;
+            }
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    Ok(ids)
 }
 
 fn observe(watch: &mut Watch, snapshot: WatchSnapshot) -> bool {
@@ -854,4 +1010,148 @@ fn abandoned_checkpoint_still_owns_publication_until_the_write_finishes() -> Res
         assert_eq!(fs::read(&watches.path)?, b"[]");
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod background_tests {
+    use super::*;
+
+    fn fixture_watch(id: &str, agent: &str, workspace: &str) -> Watch {
+        Watch {
+            id: id.into(),
+            owner: LocalAuthority::Owner,
+            scope: Scope {
+                agent: agent.into(),
+                workspace: workspace.into(),
+            },
+            url: "https://github.com/fixture/example/pull/9".into(),
+            status: WatchStatus {
+                state: State::Open,
+                head_sha: "a".repeat(40),
+                checks_state: WatchCheckState::Passed,
+                checks: vec![],
+                review_decision: None,
+            },
+            seen: vec![],
+            activity_floor: 170_000,
+            started_at: 170_000,
+            notices: vec![Notice {
+                id: "forge-watch-private".into(),
+                text: "private notice body".into(),
+                due: 180_000,
+                admitted: false,
+            }],
+            sample: 1,
+        }
+    }
+
+    #[tokio::test]
+    async fn projection_is_minimal_persistent_and_only_matches_one_exact_generation() -> Result<()>
+    {
+        let dir = tempfile::tempdir()?;
+        fs::create_dir(dir.path().join("data"))?;
+        let path = dir.path().join("data/change-request-watches.json");
+        let active = fixture_watch("original", "agent", "workspace");
+        let mut closed = fixture_watch("closed", "agent", "workspace");
+        closed.status.state = State::Closed;
+        let mut unsafe_url = fixture_watch("unsafe", "agent", "workspace");
+        unsafe_url.url.push_str("?private=not-for-clients");
+        let mut legacy = serde_json::to_value(&active)?;
+        legacy.as_object_mut().unwrap().remove("started_at");
+        fs::write(
+            &path,
+            serde_json::to_vec(&json!([legacy, closed, unsafe_url]))?,
+        )?;
+
+        let watches = Watches::open(dir.path());
+        let expected = active.background().unwrap();
+        assert_eq!(watches.background().await?, [expected.clone()]);
+        assert!(!format!("{expected:?}").contains("private"));
+        assert_eq!(expected.started_at, 170_000);
+        let mut wrong = expected.clone();
+        wrong.workspace = "other-workspace".into();
+        assert!(exact_background(std::slice::from_ref(&active), &wrong).is_err());
+
+        let replacement = fixture_watch("replacement", "agent", "workspace");
+        assert!(exact_background(std::slice::from_ref(&replacement), &expected).is_err());
+        let guard = watches.rows.clone().lock_owned().await;
+        drop(watches.save(guard, vec![replacement.clone()], None).await?);
+        assert_eq!(
+            watches.background().await?,
+            [replacement.background().unwrap()]
+        );
+        assert_eq!(
+            Watches::open(dir.path()).background().await?,
+            watches.background().await?
+        );
+        Ok(())
+    }
+
+    #[derive(Default)]
+    struct ScopePolicy {
+        calls: std::sync::Mutex<Vec<(String, Value)>>,
+        deny: Option<&'static str>,
+    }
+
+    impl access::AccessPolicy for ScopePolicy {
+        fn authorize(&self, _: Origin, _: Option<&str>, action: &str, input: &Value) -> Result<()> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push((action.into(), input.clone()));
+            ensure!(self.deny != Some(action), "denied");
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn stop_revalidates_owner_and_all_exact_scope_grants() -> Result<()> {
+        let watch = fixture_watch("original", "agent", "workspace");
+        let actor = Principal {
+            origin: Origin::Local,
+            session: None,
+        };
+        let policy = ScopePolicy::default();
+        authorize_background_stop(&actor, &policy, &watch)?;
+        let calls = policy.calls.lock().unwrap().clone();
+        for action in [UNSUBSCRIBE, "agent.get", "queue.remove"] {
+            assert!(calls.iter().any(|(method, input)| {
+                method == action
+                    && input["agentId"] == "agent"
+                    && input["workspaceId"] == "workspace"
+            }));
+        }
+        assert!(calls.iter().any(|(method, input)| {
+            method == "forge.inspect" && input["url"] == watch.url && input["number"] == 9
+        }));
+        assert!(calls.iter().any(|(method, input)| {
+            method == "workspace.get" && input["workspaceId"] == "workspace"
+        }));
+        for deny in [
+            "connect",
+            UNSUBSCRIBE,
+            "agent.get",
+            "workspace.get",
+            "forge.inspect",
+            "queue.remove",
+        ] {
+            assert!(
+                authorize_background_stop(
+                    &actor,
+                    &ScopePolicy {
+                        deny: Some(deny),
+                        ..Default::default()
+                    },
+                    &watch
+                )
+                .is_err()
+            );
+        }
+        let other = Principal {
+            origin: Origin::ManagedLocal,
+            session: None,
+        };
+        assert!(authorize_background_stop(&other, &policy, &watch).is_err());
+        Ok(())
+    }
 }
