@@ -321,6 +321,37 @@ def failure_stopped_state(evidence, root, sequence):
 
 CHECKPOINT_BUCKETS_US = (250, 1000, 4000, 16000, 64000, 256000, 1000000, 5000000)
 CHECKPOINT_LOG_TAIL = 32768
+SLOW_WRITER_PREFIX = b"sqlite_slow_writer "
+
+
+def slow_writer_summary(lines):
+    matches = [line[len(SLOW_WRITER_PREFIX):] for line in lines if line.startswith(SLOW_WRITER_PREFIX)]
+    if not matches:
+        return None  # Older hosts emit aggregate histograms only.
+    invalid = "invalid_slow_writer_diagnostics"
+    require(len(matches) == 1, invalid)
+    try:
+        row = json.loads(matches[0])
+    except (ValueError, RecursionError):
+        raise Failure(invalid) from None
+    require(isinstance(row, dict) and set(row) == {"event", "format", "thresholdUs", "capacity", "records"}
+            and row["event"] == "sqlite_slow_writer" and type(row["format"]) is int and row["format"] == 1
+            and row["thresholdUs"] == 16000 and row["capacity"] == 64
+            and isinstance(row["records"], list) and len(row["records"]) <= 64, invalid)
+    names = {p.name for p in (HERE.parent / "crates/daemon/src").rglob("*.rs")}
+    last = 0
+    for record in row["records"]:
+        require(isinstance(record, dict) and set(record) == {"finishedAtUs", "queueUs", "workUs", "source"}
+                and all(type(record[k]) is int and 0 <= record[k] < 2**64
+                        for k in ("finishedAtUs", "queueUs", "workUs"))
+                and record["finishedAtUs"] >= last
+                and max(record["queueUs"], record["workUs"]) >= 16000, invalid)
+        last = record["finishedAtUs"]
+        source = record["source"]
+        require(isinstance(source, dict) and set(source) == {"file", "line"}
+                and isinstance(source["file"], str) and source["file"] in names
+                and type(source["line"]) is int and 0 < source["line"] < 2**32, invalid)
+    return row["records"]
 
 
 def checkpoint_summary(log, offset):
@@ -369,7 +400,11 @@ def checkpoint_summary(log, offset):
         latency(metrics[name])
     require(metrics["writerQueue"]["count"] == metrics["writerWork"]["count"],
             "invalid_checkpoint_diagnostics_writer_count")
-    return {"bucketUpperUs": row["bucketUpperUs"], "metrics": metrics}
+    summary = {"bucketUpperUs": row["bucketUpperUs"], "metrics": metrics}
+    recent = slow_writer_summary(lines)
+    if recent is not None:
+        summary["recentSlowWriter"] = recent
+    return summary
 
 
 class SoakHost(FixtureHost):

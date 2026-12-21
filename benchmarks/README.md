@@ -35,6 +35,21 @@ does not change the retention policy. A failed workload still records those
 histograms if its daemon stops cleanly. If the stop or histogram validation
 fails, `checkpoint_diagnostics_unavailable` records the fixed reason.
 
+With a supporting daemon the same record contains `recentSlowWriter`:
+the last 64 writer jobs whose queue or work time reached 16 ms. Each
+entry names the submitting Rust file and line, the two durations and
+the completion time in microseconds since the daemon's diagnostics
+started. Times restart at each epoch. A source location identifies
+the caller; it cannot by itself distinguish SQLite time from scheduling.
+Older releases omit this field.
+
+A failed run attempts a read-only check after the host has stopped.
+`stopped_state` reports integrity and aggregate agent, queue and synthetic
+provider counts. If a scan hits its budget, missing or extra turns are
+reported only for fully scanned workers. An extra provider turn may be
+an unacknowledged operation. Neither reconciliation nor a clean database
+changes the outcome of a timeout.
+
 The first worker failure adds one `worker_failure` record before the worker
 pool drains. It shows the failure phase, operation (turn or either replay),
 aggregate phase counts, and the exception class. When Linux proc data is
