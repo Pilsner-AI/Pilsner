@@ -53,21 +53,27 @@ async function until(read, label) {
 }
 try {
   await client.connect();
-  const deadline = new AbortController();
-  try {
-    await assert.rejects(Promise.race([
-      client.providers.snapshot({ cwd: unregistered, requestId: "fixture-unregistered" }),
-      delay(3000, null, { signal: deadline.signal }).then(() => assert.fail("provider rejection timed out")),
-    ]), error => {
-      assert.ok(error instanceof DaemonRpcError);
-      assert.equal(error.requestType, "get_providers_snapshot_request");
-      assert.equal(error.requestId, "fixture-unregistered");
-      assert.equal(error.code, "provider_catalog_unavailable");
-      assert.ok(!error.message.includes(unregistered), "provider rejection disclosed the directory");
-      return true;
-    });
-  } finally {
-    deadline.abort();
+  for (const [kind, request] of [
+    ["get_providers_snapshot_request", options => client.providers.snapshot(options)],
+    ["refresh_providers_snapshot_request", options => client.providers.refresh(options)],
+  ]) {
+    const requestId = "fixture-unregistered-" + kind;
+    const deadline = new AbortController();
+    try {
+      await assert.rejects(Promise.race([
+        request({ cwd: unregistered, requestId }),
+        delay(3000, null, { signal: deadline.signal }).then(() => assert.fail("provider rejection timed out")),
+      ]), error => {
+        assert.ok(error instanceof DaemonRpcError);
+        assert.equal(error.requestType, kind);
+        assert.equal(error.requestId, requestId);
+        assert.equal(error.code, "provider_catalog_unavailable");
+        assert.ok(!error.message.includes(unregistered), "provider rejection disclosed the directory");
+        return true;
+      });
+    } finally {
+      deadline.abort();
+    }
   }
   const initial = await client.providers.snapshot({ cwd, requestId: "fixture-snapshot" });
   correlated(initial, "fixture-snapshot");

@@ -5,6 +5,8 @@ use pilsner_storage::{
 use pilsner_terminal::{CreateTerminal, TerminalClient};
 use std::path::Path;
 
+pub(super) type ProviderRefresh = (pilsner_catalog::DiscoveryContext, Option<Vec<String>>);
+
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Discovery {
     Cached,
@@ -179,6 +181,32 @@ impl Host {
         } else {
             Ok(discovery_context(self.home.clone()))
         }
+    }
+
+    pub(super) async fn prepare_provider_refresh(&self, args: &Value) -> Result<ProviderRefresh> {
+        ensure!(
+            args.get("cwd")
+                .is_none_or(|cwd| cwd.as_str().is_some_and(|p| !p.is_empty()))
+                && args.get("workspaceId").is_none(),
+            "invalid provider refresh scope"
+        );
+        let mut context = self.provider_context(args).await?;
+        if let Some(cwd) = args["cwd"].as_str() {
+            ensure!(
+                tokio::fs::metadata(cwd)
+                    .await
+                    .is_ok_and(|metadata| metadata.is_dir()),
+                "provider directory unavailable"
+            );
+        }
+        context.max_age = Duration::ZERO;
+        let selected = args
+            .get("providers")
+            .cloned()
+            .map(serde_json::from_value::<Vec<String>>)
+            .transpose()?
+            .filter(|providers| !providers.is_empty());
+        Ok((context, selected))
     }
 
     pub(super) async fn provider_snapshot(

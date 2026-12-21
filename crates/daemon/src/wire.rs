@@ -79,6 +79,21 @@ pub(super) async fn commit_project_deletion(
 }
 
 const CATALOG_GET: &str = "get_providers_snapshot_request";
+const CATALOG_REFRESH: &str = "refresh_providers_snapshot_request";
+
+fn refresh_catalog_error(id: &Value, code: &str, message: &str) -> Value {
+    session_frame(
+        "rpc_error",
+        json!({"requestId":id,"requestType":CATALOG_REFRESH,"code":code,"error":message}),
+    )
+}
+
+fn refresh_catalog_ack(id: &Value, admitted: bool) -> Value {
+    session_frame(
+        "refresh_providers_snapshot_response",
+        json!({"requestId":id,"acknowledged":admitted}),
+    )
+}
 
 fn catalog_error(id: &Value, code: &str, message: &str) -> Value {
     session_frame(
@@ -1146,6 +1161,8 @@ pub(super) async fn session(
     let mut tunnel_exposures = tunnel_exposures::Socket::default();
     let mut speech = tokio::task::JoinSet::<Value>::new();
     let mut probes = tokio::task::JoinSet::<(Arc<()>, Value)>::new();
+    let mut refresh_admissions =
+        tokio::task::JoinSet::<(Value, Result<dispatch::ProviderRefresh>)>::new();
     let mut catalog_dirty = false;
     let mut project_requests = tokio::task::JoinSet::<Value>::new();
     let mut close_requests = tokio::task::JoinSet::<Value>::new();
@@ -1291,6 +1308,29 @@ pub(super) async fn session(
                         (revision,frame)
                     });
                 }
+            },
+            admission=refresh_admissions.join_next(),if !refresh_admissions.is_empty()=>{
+                let Some(Ok((request, admission)))=admission else{break};
+                let id=&request["requestId"];
+                if authorized("connect",&Value::Null).is_err(){break;}
+                if authorized(CATALOG_REFRESH,&request).is_err(){
+                    if send(&mut ws,refresh_catalog_error(id,"forbidden","Provider refresh is not allowed.")).await.is_err(){break;}
+                    continue;
+                }
+                let Ok((context, selected))=admission else{
+                    if send(&mut ws,refresh_catalog_error(id,"provider_catalog_unavailable","Provider catalog unavailable for this request.")).await.is_err(){break;}
+                    continue;
+                };
+                let (revision,catalog)={
+                    let settings=h.config.read().await;
+                    (settings.launch_revision.clone(),settings.catalog.clone())
+                };
+                // Acknowledge admitted discovery before launching a provider or publishing its result.
+                if send(&mut ws,refresh_catalog_ack(id,true)).await.is_err(){break;}
+                probes.spawn(async move {
+                    let snapshot=catalog.refresh_selected(&context,request["requestId"].as_str().unwrap_or_default().to_owned(),selected.as_deref()).await;
+                    (revision,catalog_frame("providers_snapshot_update",&request,snapshot,catalog_caps))
+                });
             },
             result=probes.join_next(),if !probes.is_empty()=>{
                 let Some(Ok((revision,frame)))=result else{break};
@@ -1924,7 +1964,10 @@ pub(super) async fn session(
                         let policy_method = if rpc { schedules::mcp_kind(method).unwrap_or(method) } else { method };
                         let resolved_on_wire = !rpc && matches!(method, "agent.detach.request" | "workspace.setup.run.request" | "refresh_agent_request" | "resume_agent_request" | "cancel_agent_request" | "import_agent_request" | "fetch_recent_provider_sessions_request" | "delete_agent_request" | "project.remove.request");
                         if !resolves_resource && !resolved_on_wire && let Err(e)=authorized(policy_method,input){
-                            if send(&mut ws,protocol_error(&m["requestId"],&e.to_string())).await.is_err(){break;}
+                            let frame=if policy_method==CATALOG_REFRESH {
+                                refresh_catalog_error(&m["requestId"],"forbidden","Provider refresh is not allowed.")
+                            } else {protocol_error(&m["requestId"],&e.to_string())};
+                            if send(&mut ws,frame).await.is_err(){break;}
                             continue;
                         }
                         let kind=m["type"].as_str().unwrap_or("");
@@ -2022,21 +2065,17 @@ pub(super) async fn session(
                             });
                             continue;
                         }
-                        if kind=="refresh_providers_snapshot_request" {
-                            let admitted=probes.len()<2;
-                            if admitted {
+                        if kind==CATALOG_REFRESH {
+                            if probes.len()+refresh_admissions.len()>=2 {
+                                if send(&mut ws,refresh_catalog_ack(&m["requestId"],false)).await.is_err(){break;}
+                            } else {
                                 let host=h.clone();
-                                let msg=m.clone();
-                                probes.spawn(async move {
-                                    let revision=host.config.read().await.launch_revision.clone();
-                                    let frame=match host.provider_snapshot(&msg,Discovery::Refresh).await {
-                                        Ok(snapshot)=>catalog_frame("providers_snapshot_update",&msg,snapshot,catalog_caps),
-                                        Err(e)=>protocol_error(&msg["requestId"],&e.to_string()),
-                                    };
-                                    (revision,frame)
+                                let request=m.clone();
+                                refresh_admissions.spawn(async move {
+                                    let admission=host.prepare_provider_refresh(&request).await;
+                                    (request,admission)
                                 });
                             }
-                            if send(&mut ws,session_frame("refresh_providers_snapshot_response",json!({"requestId":m["requestId"],"acknowledged":admitted}))).await.is_err(){break;}
                             continue;
                         }
                         if archive::Archives::handles(kind) {

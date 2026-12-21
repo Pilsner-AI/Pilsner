@@ -14,6 +14,7 @@ from mcp_provider_journey import PRIVATE, PROBE
 from mcp_voice_journey import Wire
 
 GET = "get_providers_snapshot_request"
+REFRESH = "refresh_providers_snapshot_request"
 UPDATE = "providers_snapshot_update"
 SETTING = "set_daemon_config_request"
 STALE = "Provider configuration changed; retry the request"
@@ -84,6 +85,8 @@ def exercise(binary, root):
 
     with FixtureHost(binary, home, env) as daemon:
         listen = daemon.start()["listen"]
+        unregistered = root / "unregistered"
+        unregistered.mkdir()
         credential = (home / "runtime/local-credential").read_text().strip()
         with AuditedWire(listen, credential, (PRIVATE, str(root))) as getter, \
                 AuditedWire(listen, credential, (PRIVATE, str(root))) as editor:
@@ -91,6 +94,11 @@ def exercise(binary, root):
             subscription = request(editor, "session.events.set_subscription.request", events=[UPDATE])
             assert subscription.get("subscriptionId"), "Owner did not obtain a catalog subscription"
             assert probes() == 0, "Daemon started an unsolicited probe"
+            for fields in ({"cwd": str(unregistered)}, {"cwd": 17}, {"providers": "codex"}):
+                failure = request(getter, REFRESH, response="rpc_error", **fields)
+                assert failure["requestType"] == REFRESH
+                assert failure["code"] == "provider_catalog_unavailable"
+            assert probes() == 0, "An invalid refresh started a provider"
             waiting = str(uuid4())
             getter.send(GET, requestId=waiting)
             try:
@@ -114,6 +122,25 @@ def exercise(binary, root):
             assert failure["requestType"] == GET and failure["code"] == "provider_catalog_changed"
             assert failure["error"] == STALE, "Older discovery did not return a retry error"
 
+            release.unlink()
+            started.unlink()
+            enabled = request(editor, SETTING, config={"providers": {"codex": {"enabled": True}}})
+            assert enabled["config"]["providers"]["codex"]["enabled"] is True
+            got_ack = request(getter, REFRESH, providers=["codex"])
+            assert got_ack["acknowledged"] is True
+            try:
+                deadline = time.monotonic() + 5
+                while not started.exists():
+                    assert time.monotonic() < deadline, "Valid refresh did not start a provider"
+                    time.sleep(.01)
+                request(getter, "ping", response="pong")
+                assert not release.exists(), "Acknowledgement or ping waited for the blocked provider"
+                edited = request(editor, SETTING, config={"providers": {"codex": {"enabled": False}}})
+                assert edited["config"]["providers"]["codex"]["enabled"] is False
+                editor.updates.clear()
+            finally:
+                release.touch()
+
             disabled(request(getter, GET))
             request(editor, "ping", response="pong")
             try:
@@ -123,7 +150,7 @@ def exercise(binary, root):
             for payload in editor.updates:
                 disabled(payload)
             assert not getter.updates, "Unsubscribed owner received a catalog update"
-            assert probes() == 1, "Disabled provider was probed again"
+            assert probes() == 2, "Disabled provider was probed again"
     print("PASS: concurrent provider disable publishes cached inventory and rejects stale discovery")
 
 
