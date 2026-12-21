@@ -239,6 +239,9 @@ pub struct ProviderChildObservation {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ProviderChildUpdate {
     Started,
+    TurnStarted {
+        turn_id: String,
+    },
     Status {
         status: ProviderChildStatus,
     },

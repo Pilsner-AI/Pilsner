@@ -126,6 +126,7 @@ def exercise(binary, root, sdk):
             catalog = children(observer, parent)
             assert len(catalog) == 2 and all(row["status"] == "completed" for row in catalog), catalog
             assert catalog[0]["id"] != catalog[1]["id"]
+            assert [row["title"] for row in catalog] == ["Codex subagent 1", "Codex subagent 2"]
             child, other = (row["id"] for row in catalog)
             assert texts(history(observer, parent, other)["rows"]) == ["Other-child-only"]
 
@@ -176,7 +177,9 @@ def exercise(binary, root, sdk):
         with actor("child-after-restart", endpoint) as restarted:
             after = history(restarted, parent, child)
             assert after["epoch"] == final["epoch"] and after["rows"] == final["rows"], after
-            assert [row["id"] for row in children(restarted, parent)] == [child, other]
+            reopened = children(restarted, parent)
+            assert [row["id"] for row in reopened] == [child, other]
+            assert [row["title"] for row in reopened] == [row["title"] for row in catalog]
             assert history(restarted, foreign, child)["error"]
             ping(restarted, reject=(UPDATE,))
         if sdk:

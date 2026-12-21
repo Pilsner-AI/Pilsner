@@ -29,7 +29,9 @@ struct Observation<'a> {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum Update<'a> {
     Started,
-    TurnStarted,
+    TurnStarted {
+        turn_id: &'a str,
+    },
     Status {
         status: Status,
     },
@@ -97,9 +99,10 @@ struct Child {
     next: i64,
     created: String,
     updated: String,
+    position: i64,
 }
 
-const FIELDS: &str = "id,parent_agent_id,parent_subagent_id,root_key,call_id,epoch,status,depth,next_seq,created_at,updated_at";
+const FIELDS: &str = "id,parent_agent_id,parent_subagent_id,root_key,call_id,epoch,status,depth,next_seq,created_at,updated_at,position";
 
 impl Child {
     fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
@@ -115,13 +118,14 @@ impl Child {
             next: row.get(8)?,
             created: row.get(9)?,
             updated: row.get(10)?,
+            position: row.get(11)?,
         })
     }
 
     fn descriptor(&self) -> Value {
         json!({
             "id":self.id,"parentAgentId":self.owner,"parentSubagentId":self.parent,
-            "provider":"codex","title":null,"description":null,"status":self.status,
+            "provider":"codex","title":format!("Codex subagent {}",self.position),"description":null,"status":self.status,
             "createdAt":self.created,"updatedAt":self.updated,"toolCallId":self.call,
         })
     }
@@ -202,9 +206,9 @@ impl Store {
                     "Provider child count exceeds the limit"
                 );
                 tx.execute(
-                    "INSERT INTO provider_children(id,parent_agent_id,parent_subagent_id,thread_key,root_key,call_id,epoch,status,depth)
-                     VALUES(?1,?2,?3,?4,?5,?6,?7,'running',?8)",
-                    params![id("child"), parent_agent_id, parent_child, &thread[..], &root[..], event.call_id, id("child_epoch"), depth],
+                    "INSERT INTO provider_children(id,parent_agent_id,parent_subagent_id,thread_key,root_key,call_id,epoch,status,depth,position)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,'running',?8,?9)",
+                    params![id("child"), parent_agent_id, parent_child, &thread[..], &root[..], event.call_id, id("child_epoch"), depth, count+1],
                 )?;
                 let child = by_thread(&tx, &thread)?.context("Provider child was not stored")?;
                 updates.push(json!({"kind":"upsert","subagent":child.descriptor()}));
@@ -219,7 +223,7 @@ impl Store {
         ensure_parent(&tx, parent_agent_id)?;
         let rows = {
             let mut stmt = tx.prepare(&format!(
-                "SELECT {FIELDS} FROM provider_children WHERE parent_agent_id=?1 ORDER BY created_at,rowid LIMIT ?2"
+                "SELECT {FIELDS} FROM provider_children WHERE parent_agent_id=?1 ORDER BY position LIMIT ?2"
             ))?;
             stmt.query_map(params![parent_agent_id, MAX_CHILDREN], Child::read)?
                 .map(|row| Ok(row?.descriptor()))
@@ -362,11 +366,29 @@ fn apply(
     updates: &mut Vec<Value>,
 ) -> Result<()> {
     match update {
-        Update::TurnStarted if child.status == "completed" => {
-            update_status(tx, child, "running", updates)?;
+        Update::TurnStarted { turn_id }
+            if matches!(child.status.as_str(), "completed" | "running") =>
+        {
+            ensure!(token(turn_id), "Invalid child turn");
+            let fresh = tx.execute(
+                "INSERT INTO provider_child_turns(subagent_id,turn_key) VALUES(?1,?2)
+                 ON CONFLICT(subagent_id,turn_key) DO NOTHING",
+                params![child.id, &thread_key(turn_id)[..]],
+            )?;
+            if fresh != 0 {
+                tx.execute(
+                    "DELETE FROM provider_child_turns WHERE subagent_id=?1 AND ordinal <=
+                     (SELECT ordinal FROM provider_child_turns WHERE subagent_id=?1
+                      ORDER BY ordinal DESC LIMIT 1 OFFSET ?2)",
+                    params![child.id, RETAINED],
+                )?;
+                if child.status == "completed" {
+                    update_status(tx, child, "running", updates)?;
+                }
+            }
         }
         _ if child.status != "running" => {}
-        Update::Started | Update::TurnStarted => {}
+        Update::Started | Update::TurnStarted { .. } => {}
         Update::Status { status } => {
             if status.wire() != child.status {
                 update_status(tx, child, status.wire(), updates)?;

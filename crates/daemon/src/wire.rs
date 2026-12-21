@@ -25,6 +25,7 @@ mod project_clone;
 mod project_config;
 mod project_icons;
 mod project_suggestions;
+mod provider_children;
 mod queue;
 mod repository_picker;
 mod schedules;
@@ -324,6 +325,8 @@ async fn authenticate(
         "agentForkContext",
         "agentForkContextCursor",
         "providerSwitching",
+        "providerSubagents",
+        "projectedSubagentTimeline",
         "pilsnerFinishRecord",
         "agentActiveTurnBehaviors",
         "providerOptionControls",
@@ -1167,6 +1170,10 @@ pub(super) async fn session(
             },
             next=updates.recv()=>{
                 let Ok(ev)=next else{break};
+                if ev.get("providerChild").is_some() {
+                    if subs.provider_child(&h,&principal,password_lease.as_ref(),&mut ws,&ev,&capabilities).await.is_err(){break;}
+                    continue;
+                }
                 if ev.get("checkoutChanged").is_some(){
                     if files.is_idle() && managed_files.is_idle()
                         && subs.listeners("checkout_status_update").next().is_none(){continue;}
@@ -1334,6 +1341,19 @@ pub(super) async fn session(
                                     if send(&mut ws,protocol_error(id,"Forge request too large or busy")).await.is_err(){break;}
                                 } else {
                                     forge_reads.spawn(forge::read(h.clone(),principal.clone(),password_lease.clone(),m.clone()));
+                                }
+                                continue;
+                            }
+                            Some(provider_children::LIST | provider_children::HISTORY) => {
+                                let id=&m["requestId"];
+                                if !id.as_str().is_some_and(|s| !s.is_empty() && s.len()<=256) || text.len()>8192 {
+                                    if send(&mut ws,protocol_error(&Value::Null,"Invalid child request")).await.is_err(){break;}
+                                } else if m["type"]==provider_children::HISTORY && capabilities["projected_subagent_timeline"]!=true {
+                                    if send(&mut ws,provider_children::refused(m,"Update the client to read child conversations")).await.is_err(){break;}
+                                } else if project_requests.len()>=4 {
+                                    if send(&mut ws,provider_children::refused(m,"Child requests busy")).await.is_err(){break;}
+                                } else {
+                                    project_requests.spawn(provider_children::reply(h.clone(),principal.clone(),password_lease.clone(),m.clone()));
                                 }
                                 continue;
                             }

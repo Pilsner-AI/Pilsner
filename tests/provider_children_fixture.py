@@ -48,7 +48,13 @@ for line in sys.stdin:
                       itemId=f"{turn_id}-message", delta="Other-child-only")
                 event("turn/completed", related[1], turn={"id": turn_id, "status": "completed"})
         elif prompt == "Child after release":
-            assert child
+            # A resumed app-server is a new process. Replay the original spawn
+            # binding before delivering another turn for this child.
+            child = f"{root}-child"
+            event("item/completed", root, turnId=turn, item={
+                "type": "collabAgentToolCall", "tool": "spawnAgent", "id": f"{root}-tool",
+                "receiverThreadIds": [child], "senderThreadId": root,
+            })
         else:
             raise AssertionError("unknown scenario")
         for idx, text in enumerate(

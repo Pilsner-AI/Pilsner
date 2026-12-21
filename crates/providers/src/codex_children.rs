@@ -133,7 +133,14 @@ impl Children {
             {
                 child.turn = Some(turn.into());
                 child.streamed.clear();
-                child.set_status(thread, ProviderChildStatus::Running, events);
+                child.status = ProviderChildStatus::Running;
+                child.emit(
+                    thread,
+                    ProviderChildUpdate::TurnStarted {
+                        turn_id: turn.into(),
+                    },
+                    events,
+                );
             }
             return true;
         }

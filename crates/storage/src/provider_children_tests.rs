@@ -411,6 +411,13 @@ fn only_a_proven_new_turn_reopens_a_completed_child() -> Result<()> {
     let spawned = started(THREAD, ROOT, "call-spawn");
     let created = store.observe_child(OWNER, &spawned)?;
     let child = created[0]["subagent"]["id"].as_str().unwrap();
+    let original = obs(
+        THREAD,
+        ROOT,
+        "call-spawn",
+        json!({"type":"turn_started","turn_id":"one"}),
+    );
+    store.observe_child(OWNER, &original)?;
     let first = store.observe_child(OWNER, &delta("first turn"))?;
     assert_eq!(
         store.observe_child(OWNER, &status("completed"))?[0]["subagent"]["status"],
@@ -421,8 +428,16 @@ fn only_a_proven_new_turn_reopens_a_completed_child() -> Result<()> {
     let mut store = Store::open(&directory.path().join("host.db"))?;
     assert!(store.observe_child(OWNER, &spawned)?.is_empty());
     assert!(store.observe_child(OWNER, &status("running"))?.is_empty());
+    assert!(store.observe_child(OWNER, &original)?.is_empty());
     assert!(store.observe_child(OWNER, &delta("late text"))?.is_empty());
-    let turn = |thread, parent, call| obs(thread, parent, call, json!({"type":"turn_started"}));
+    let turn = |thread, parent, call| {
+        obs(
+            thread,
+            parent,
+            call,
+            json!({"type":"turn_started","turn_id":"two"}),
+        )
+    };
     assert!(
         store
             .observe_child(OWNER, &turn("unknown", ROOT, "call-spawn"))

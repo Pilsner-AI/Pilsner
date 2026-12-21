@@ -438,6 +438,26 @@ impl Host {
                 }
                 let sample = event.usage().as_ref().and_then(crate::usage::agent_usage);
                 let kind = match &event {
+                    ProviderEvent::ChildObserved { observation } => {
+                        let agent = id.to_owned();
+                        let observation = serde_json::to_value(observation)?;
+                        let changes = self
+                            .db
+                            .call(move |db| db.observe_child(&agent, &observation))
+                            .await;
+                        match changes {
+                            Ok(changes) => {
+                                for change in changes {
+                                    let _ = self
+                                        .events
+                                        .send(json!({"providerChild":change,"owner":id}));
+                                }
+                            }
+                            // A refused foreign child must not interrupt its parent's turn.
+                            Err(_) => tracing::warn!(agent_id = id, "child observation rejected"),
+                        }
+                        continue;
+                    }
                     ProviderEvent::SessionStarted { .. } => "session_started",
                     ProviderEvent::TextDelta { .. } => "text_delta",
                     ProviderEvent::ReasoningDelta { .. } => "reasoning_delta",

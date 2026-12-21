@@ -870,26 +870,33 @@ async fn codex_routes_only_proven_children_and_never_targets_them_with_parent_co
         }
         assert!(parent_tool && guided);
         assert_eq!(text, "child-observation");
-        assert_eq!(observations.len(), 7, "{observations:?}");
+        assert_eq!(observations.len(), 8, "{observations:?}");
         assert_eq!(observations[0].parent_thread_id, "synthetic-thread");
         assert_eq!(observations[0].thread_id, "child");
         assert_eq!(observations[0].call_id, "spawn-call");
         assert_eq!(observations[0].update, ProviderChildUpdate::Started);
-        assert_eq!(observations[1].parent_thread_id, "child");
-        assert_eq!(observations[1].thread_id, "grandchild");
-        assert_eq!(observations[1].call_id, "nested-call");
-        assert_eq!(observations[1].update, ProviderChildUpdate::Started);
+        assert_eq!(observations[1].thread_id, "child");
+        assert_eq!(
+            observations[1].update,
+            ProviderChildUpdate::TurnStarted {
+                turn_id: "child-turn".into()
+            }
+        );
+        assert_eq!(observations[2].parent_thread_id, "child");
+        assert_eq!(observations[2].thread_id, "grandchild");
+        assert_eq!(observations[2].call_id, "nested-call");
+        assert_eq!(observations[2].update, ProviderChildUpdate::Started);
         for (index, (thread, text)) in [("child", "child-only"), ("grandchild", "nested-only")]
             .into_iter()
             .enumerate()
         {
-            assert_eq!(observations[index + 2].thread_id, thread);
+            assert_eq!(observations[index + 3].thread_id, thread);
             assert_eq!(
-                observations[index + 2].update,
+                observations[index + 3].update,
                 ProviderChildUpdate::TextDelta { text: text.into() }
             );
         }
-        for (index, completed) in [(4, false), (5, true)] {
+        for (index, completed) in [(5, false), (6, true)] {
             assert_eq!(observations[index].thread_id, "child");
             assert_eq!(
                 observations[index].update,

@@ -183,6 +183,7 @@ fn migrate_with(
         "../../storage/src/024-session-attachments.sql"
     ))?;
     tx.execute_batch(include_str!("../../storage/src/025-forge-operations.sql"))?;
+    tx.execute_batch(include_str!("../../storage/src/026-provider-children.sql"))?;
     ensure!(
         !tx.prepare("PRAGMA foreign_key_check")?.exists([])?,
         "foreign key verification failed"
