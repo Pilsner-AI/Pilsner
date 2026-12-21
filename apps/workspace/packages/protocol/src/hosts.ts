@@ -7,6 +7,7 @@ export const HostAddSchema = z.object({
   label: z.string().max(256).optional(),
   metadata: HostMetadataSchema.optional(),
   sourceKey: z.string().min(1).max(256).optional(),
+  deviceName: z.string().optional(),
 });
 export const HostUpdateSchema = z.object({
   label: z.string().max(256).nullable().optional(),
@@ -50,6 +51,16 @@ export const HostsProbeRequestSchema = z.object({
   type: z.literal("hosts.probe.request"),
   requestId: z.string(),
   registrationId: z.string(),
+});
+export const HostsInvitationReviewRequestSchema = z.object({
+  type: z.literal("hosts.invitation.review.request"),
+  requestId: z.string(),
+  invitation: z.string().min(1).max(16384),
+});
+export const HostsInvitationDismissRequestSchema = z.object({
+  type: z.literal("hosts.invitation.dismiss.request"),
+  requestId: z.string(),
+  reviewId: z.string(),
 });
 export const HostsAddRequestSchema = z.object({
   type: z.literal("hosts.add.request"),
@@ -100,6 +111,21 @@ export type HostProbeResult = z.infer<typeof HostProbeResultSchema>;
 export const HostsProbeResponseSchema = z.object({
   type: z.literal("hosts.probe.response"),
   payload: HostProbeResultSchema.extend({ requestId: z.string() }),
+});
+export const PairedHostInvitationReviewSchema = z.object({
+  reviewId: z.string(),
+  serverId: z.string(),
+  relayOrigin: z.string(),
+  expiresAt: z.number().int().nonnegative(),
+});
+export type PairedHostInvitationReview = z.infer<typeof PairedHostInvitationReviewSchema>;
+export const HostsInvitationReviewResponseSchema = z.object({
+  type: z.literal("hosts.invitation.review.response"),
+  payload: PairedHostInvitationReviewSchema.extend({ requestId: z.string() }),
+});
+export const HostsInvitationDismissResponseSchema = z.object({
+  type: z.literal("hosts.invitation.dismiss.response"),
+  payload: z.object({ requestId: z.string() }),
 });
 export const HostsChangedSchema = z.object({
   type: z.literal("hosts.changed"),

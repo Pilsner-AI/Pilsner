@@ -12307,6 +12307,171 @@ test("paired host checks correlate both identities and send no route request", a
   await api.dispose();
 });
 
+test("reviewed paired host joins send only the invitation, review ID, and chosen details", async () => {
+  const mock = createMockTransport();
+  const { trace, records } = createTraceRecorder();
+  const client = new DaemonClient({
+    url: "ws://origin",
+    clientId: "paired-host-join",
+    trace,
+    transportFactory: () => mock.transport,
+    reconnect: { enabled: false },
+    logger: createMockLogger(),
+  });
+  clients.push(client);
+  const connecting = client.connect();
+  mock.triggerOpen({ features: { pilsnerPairedHosts: true, pilsnerPairedHostJoin: true } });
+  await connecting;
+
+  const api = createPaseoApi(client);
+  const invitation = "synthetic bearer invitation";
+  const reviewing = api.hosts.reviewPairedHostInvitation(invitation);
+  const reviewRequest = parseSentFrame(mock.sent.at(-1));
+  expect(reviewRequest).toEqual({
+    type: "hosts.invitation.review.request",
+    requestId: expect.any(String),
+    invitation,
+  });
+  expect(JSON.stringify(records)).not.toContain(invitation);
+  const review = {
+    reviewId: "review_123",
+    serverId: "srv_remote",
+    relayOrigin: "wss://relay.example",
+    expiresAt: 1778000000000,
+  };
+  mock.triggerMessage(wrapSessionMessage({
+    type: "hosts.invitation.review.response",
+    payload: { requestId: reviewRequest.requestId, ...review },
+  }));
+  await expect(reviewing).resolves.toEqual(review);
+
+  const adding = api.hosts.addReviewedHost(review.reviewId, "My device", "Work host");
+  const addRequest = parseSentFrame(mock.sent.at(-1));
+  expect(addRequest).toEqual({
+    type: "hosts.add.request",
+    requestId: expect.any(String),
+    input: { connection: review.reviewId, deviceName: "My device", label: "Work host" },
+  });
+  const host = {
+    registrationId: "reg_remote",
+    serverId: review.serverId,
+    label: "Work host",
+    source: { id: "fixture", key: "remote" },
+    metadata: {},
+    enabled: true,
+    status: "offline",
+    targetDescription: "Paired host",
+    lastOnlineAt: null,
+    nextRetryAt: null,
+    error: null,
+  };
+  mock.triggerMessage(wrapSessionMessage({
+    type: "hosts.add.response",
+    payload: { requestId: addRequest.requestId, host },
+  }));
+  await expect(adding).resolves.toEqual(host);
+
+  const dismissing = api.hosts.dismissPairedHostReview("review_456");
+  const dismissRequest = parseSentFrame(mock.sent.at(-1));
+  expect(dismissRequest).toEqual({
+    type: "hosts.invitation.dismiss.request",
+    requestId: expect.any(String),
+    reviewId: "review_456",
+  });
+  mock.triggerMessage(wrapSessionMessage({
+    type: "hosts.invitation.dismiss.response",
+    payload: { requestId: dismissRequest.requestId },
+  }));
+  await expect(dismissing).resolves.toBeUndefined();
+  await expect(api.hosts.add({ connection: "direct" })).rejects.toMatchObject({
+    code: "unsupported_capability",
+  });
+  expect(mock.sent).toHaveLength(3);
+  await api.dispose();
+});
+
+test("paired host joins reject unsupported state, redact errors, and never replay requests", async () => {
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://origin",
+    clientId: "paired-host-join-failures",
+    transportFactory: () => mock.transport,
+    reconnect: { enabled: false },
+    logger: createMockLogger(),
+  });
+  clients.push(client);
+  const invitation = "synthetic bearer invitation";
+  const connecting = client.connect();
+  await expect(client.reviewPairedHostInvitation(invitation)).rejects.toMatchObject({
+    code: "host_offline",
+  });
+  mock.triggerOpen({ features: { connectedHosts: true, pilsnerPairedHosts: true } });
+  await connecting;
+  await expect(client.reviewPairedHostInvitation(invitation)).rejects.toMatchObject({
+    code: "unsupported_capability",
+  });
+  await expect(client.addReviewedHost("review_123", "My device")).rejects.toMatchObject({
+    code: "unsupported_capability",
+  });
+  await expect(client.dismissPairedHostReview("review_123")).rejects.toMatchObject({
+    code: "unsupported_capability",
+  });
+  expect(mock.sent).toHaveLength(0);
+
+  mock.triggerClose();
+  const reconnecting = client.connect();
+  mock.triggerOpen({ features: { pilsnerPairedHostJoin: true } });
+  await reconnecting;
+  const api = createPaseoApi(client);
+  const aborted = new AbortController();
+  aborted.abort(invitation);
+  await expect(api.hosts.reviewPairedHostInvitation(invitation, aborted.signal)).rejects.toMatchObject({
+    name: "AbortError",
+    message: "Paired host invitation review canceled",
+  });
+  expect(mock.sent).toHaveLength(0);
+
+  for (const [request, message] of [
+    [() => api.hosts.reviewPairedHostInvitation(invitation), "Could not review the paired host invitation"],
+    [() => api.hosts.addReviewedHost("review_123", "My device"), "Could not add the paired host"],
+    [() => api.hosts.dismissPairedHostReview("review_123"), "Could not dismiss the paired host invitation review"],
+  ] as const) {
+    const pending = request();
+    const { requestId, type } = parseSentFrame(mock.sent.at(-1));
+    mock.triggerMessage(wrapSessionMessage({
+      type: "rpc_error",
+      payload: { requestId, requestType: type, code: "fixture", error: invitation },
+    }));
+    await expect(pending).rejects.toMatchObject({ message });
+    await expect(pending).rejects.not.toHaveProperty("cause");
+  }
+
+  const cancel = new AbortController();
+  const cancelable = api.hosts.reviewPairedHostInvitation(invitation, cancel.signal);
+  cancel.abort(invitation);
+  await expect(cancelable).rejects.toMatchObject({ name: "AbortError" });
+
+  const ownedReview = expect(
+    api.hosts.reviewPairedHostInvitation(invitation, new AbortController().signal),
+  ).rejects.toMatchObject({ name: "AbortError" });
+  await api.dispose();
+  await ownedReview;
+
+  const pendingReview = client.reviewPairedHostInvitation(invitation);
+  const pendingAdd = client.addReviewedHost("review_123", "My device");
+  const pendingDismiss = client.dismissPairedHostReview("review_123");
+  mock.triggerClose();
+  await Promise.all([
+    expect(pendingReview).rejects.toThrow("Could not review the paired host invitation"),
+    expect(pendingAdd).rejects.toThrow("Could not add the paired host"),
+    expect(pendingDismiss).rejects.toThrow("Could not dismiss the paired host invitation review"),
+  ]);
+  const reconnected = client.connect();
+  mock.triggerOpen({ features: { pilsnerPairedHostJoin: true } });
+  await reconnected;
+  expect(mock.sent).toHaveLength(0);
+});
+
 test("full connected hosts can still replace identity and open a remote route", async () => {
   const mock = createMockTransport();
   const client = new DaemonClient({

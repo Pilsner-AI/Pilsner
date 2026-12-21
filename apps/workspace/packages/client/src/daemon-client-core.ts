@@ -19,7 +19,13 @@ import {
   type HostRouteFrame,
 } from "@getpaseo/protocol/binary-frames/host-route";
 import { messageTooLargeError } from "./daemon-client-transport-utils.js";
-import type { HostAdd, HostUpdate, HostDirectory } from "@getpaseo/protocol/hosts";
+import type {
+  HostAdd,
+  HostDirectory,
+  HostSummary,
+  HostUpdate,
+  PairedHostInvitationReview,
+} from "@getpaseo/protocol/hosts";
 import type { DaemonClientsSnapshot, HelloClientInfo } from "@getpaseo/protocol/daemon-clients";
 import type { PluginListingDetail, PluginListingIndex } from "@getpaseo/protocol/plugin-registry";
 import { legacyUsageIcon } from "./legacy-usage-icons.js";
@@ -2391,6 +2397,68 @@ export class DaemonClientCore {
       throw new Error("Could not check the paired host connection");
     }
   }
+  private requirePairedHostJoin(): void {
+    if (!this.isConnected || this.lastServerInfoMessage?.features?.pilsnerPairedHostJoin !== true) {
+      throw Object.assign(new Error("Paired host setup is unavailable"), {
+        code: this.isConnected ? "unsupported_capability" : "host_offline",
+      });
+    }
+  }
+  async reviewPairedHostInvitation(
+    invitation: string,
+    signal?: AbortSignal,
+  ): Promise<PairedHostInvitationReview> {
+    this.requirePairedHostJoin();
+    try {
+      return await this.sendCorrelatedSessionRequest({
+        message: { type: "hosts.invitation.review.request", invitation },
+        responseType: "hosts.invitation.review.response",
+        signal,
+        connectedOnly: true,
+        selectPayload: ({ reviewId, serverId, relayOrigin, expiresAt }) => ({
+          reviewId,
+          serverId,
+          relayOrigin,
+          expiresAt,
+        }),
+      });
+    } catch {
+      if (signal?.aborted) {
+        throw Object.assign(new Error("Paired host invitation review canceled"), {
+          name: "AbortError",
+        });
+      }
+      throw new Error("Could not review the paired host invitation");
+    }
+  }
+  async addReviewedHost(reviewId: string, deviceName: string, label?: string): Promise<HostSummary> {
+    this.requirePairedHostJoin();
+    try {
+      const { host } = await this.sendCorrelatedSessionRequest({
+        message: {
+          type: "hosts.add.request",
+          input: { connection: reviewId, deviceName, ...(label === undefined ? {} : { label }) },
+        },
+        responseType: "hosts.add.response",
+        connectedOnly: true,
+      });
+      return host;
+    } catch {
+      throw new Error("Could not add the paired host");
+    }
+  }
+  async dismissPairedHostReview(reviewId: string): Promise<void> {
+    this.requirePairedHostJoin();
+    try {
+      await this.sendCorrelatedSessionRequest({
+        message: { type: "hosts.invitation.dismiss.request", reviewId },
+        responseType: "hosts.invitation.dismiss.response",
+        connectedOnly: true,
+      });
+    } catch {
+      throw new Error("Could not dismiss the paired host invitation review");
+    }
+  }
   observeHosts(): OwnedSubscription<HostDirectory> {
     this.requireConnectedHosts({ pairedDirectory: true });
     return this.owned.observe(async (accept) => {
@@ -2990,6 +3058,7 @@ export class DaemonClientCore {
     responseType: TResponseType;
     timeout?: number;
     signal?: AbortSignal;
+    connectedOnly?: boolean;
     selectPayload?: (payload: CorrelatedResponsePayload<TResponseType>) => TResult | null;
   }): Promise<TResult> {
     const resolvedRequestId = this.createRequestId(params.requestId);
@@ -3004,6 +3073,7 @@ export class DaemonClientCore {
       timeout: params.timeout,
       signal: params.signal,
       options: { skipQueue: true },
+      ...(params.connectedOnly ? { transmit: () => this.sendSessionMessageStrict(message) } : {}),
       ...(params.selectPayload ? { selectPayload: params.selectPayload } : {}),
     });
   }

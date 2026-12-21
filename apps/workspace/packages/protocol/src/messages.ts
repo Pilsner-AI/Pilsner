@@ -20,6 +20,8 @@ export * from "./daemon-clients.js";
 import {
   HostsListRequestSchema,
   HostsProbeRequestSchema,
+  HostsInvitationReviewRequestSchema,
+  HostsInvitationDismissRequestSchema,
   HostsAddRequestSchema,
   HostsUpdateRequestSchema,
   HostsRemoveRequestSchema,
@@ -30,6 +32,8 @@ import {
   HostsRouteCloseRequestSchema,
   HostsListResponseSchema,
   HostsProbeResponseSchema,
+  HostsInvitationReviewResponseSchema,
+  HostsInvitationDismissResponseSchema,
   HostsChangedSchema,
   HostsAddResponseSchema,
   HostsUpdateResponseSchema,
@@ -4008,6 +4012,8 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   DaemonClientsListRequestSchema,
   HostsListRequestSchema,
   HostsProbeRequestSchema,
+  HostsInvitationReviewRequestSchema,
+  HostsInvitationDismissRequestSchema,
   HostsAddRequestSchema,
   HostsUpdateRequestSchema,
   HostsRemoveRequestSchema,
@@ -4465,6 +4471,7 @@ export const ServerInfoStatusPayloadSchema = z
         connectedHosts: z.boolean().optional(),
         /** Saved pairing directory and metadata only; no host routing. */
         pilsnerPairedHosts: z.boolean().optional(),
+        pilsnerPairedHostJoin: z.boolean().optional(),
         pilsnerPairedHostProbe: z.boolean().optional(),
         hostMultiplexing: z.boolean().optional(),
         // COMPAT(usageSetting): added in v0.14, remove after 2027-05-01.
@@ -8791,6 +8798,8 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   DaemonUpdateProgressMessageSchema,
   DaemonUpdateResponseSchema,
   HostsProbeResponseSchema,
+  HostsInvitationReviewResponseSchema,
+  HostsInvitationDismissResponseSchema,
 ]);
 
 export type SessionOutboundMessage = z.infer<typeof SessionOutboundMessageSchema>;

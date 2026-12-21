@@ -4,12 +4,25 @@ import { DaemonClient } from "../daemon-client.js";
 import type { DaemonTransportFactory } from "../daemon-client-transport-types.js";
 import type { OwnedSubscription } from "../connection/index.js";
 import type { PaseoApi, createPaseoApi } from "../index.js";
-import type { HostAdd, HostUpdate, HostSummary, HostDirectory, HostProbeResult } from "@getpaseo/protocol/hosts";
+import type {
+  HostAdd,
+  HostDirectory,
+  HostProbeResult,
+  HostSummary,
+  HostUpdate,
+  PairedHostInvitationReview,
+} from "@getpaseo/protocol/hosts";
 
 export interface PaseoHostActions {
   list(): Promise<HostDirectory>;
   observe(): OwnedSubscription<HostDirectory>;
   probePairedHost(registrationId: string): Promise<HostProbeResult>;
+  reviewPairedHostInvitation(
+    invitation: string,
+    signal?: AbortSignal,
+  ): Promise<PairedHostInvitationReview>;
+  addReviewedHost(reviewId: string, deviceName: string, label?: string): Promise<HostSummary>;
+  dismissPairedHostReview(reviewId: string): Promise<void>;
   add(input: HostAdd): Promise<HostSummary>;
   update(registrationId: string, patch: HostUpdate): Promise<HostSummary>;
   remove(registrationId: string): Promise<void>;
@@ -171,6 +184,29 @@ export function createHostActions(
     probePairedHost: async (registrationId) => {
       assertActive();
       return origin.probePairedHost(registrationId, owner.signal);
+    },
+    reviewPairedHostInvitation: async (invitation, signal) => {
+      assertActive();
+      if (!signal) return origin.reviewPairedHostInvitation(invitation, owner.signal);
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      if (signal.aborted) cancel();
+      signal.addEventListener("abort", cancel, { once: true });
+      owner.signal.addEventListener("abort", cancel, { once: true });
+      try {
+        return await origin.reviewPairedHostInvitation(invitation, controller.signal);
+      } finally {
+        signal.removeEventListener("abort", cancel);
+        owner.signal.removeEventListener("abort", cancel);
+      }
+    },
+    addReviewedHost: async (reviewId, deviceName, label) => {
+      assertActive();
+      return origin.addReviewedHost(reviewId, deviceName, label);
+    },
+    dismissPairedHostReview: async (reviewId) => {
+      assertActive();
+      return origin.dismissPairedHostReview(reviewId);
     },
     add: (input) => {
       assertActive();
