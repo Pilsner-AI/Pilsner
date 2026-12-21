@@ -17,6 +17,8 @@ PINS = {
 ROOT = Path(__file__).resolve().parents[1]
 LEDGER = ROOT / "docs/parity.json"
 STATES = {"inventoried", "designed", "implemented", "verified", "blocked", "excluded"}
+# Both pinned servers require a plugin session and accept only plugin timeline items.
+PLUGIN_ONLY_WIRE = {"agent.timeline.append.request", "agent.timeline.append.response"}
 
 
 def discover(base, previous):
@@ -59,7 +61,8 @@ def discover(base, previous):
         ("RELAY", base/"relay/README.md", r'^## (.+)', "relay", "Two-node interoperability"),
     ]:
         for name in re.findall(pattern, file.read_text(), re.M):
-            add(kind, name, file, test, target, "plugin" in name.lower())
+            add(kind, name, file, test, target,
+                "plugin" in name.lower() or (kind == "WIRE" and name in PLUGIN_ONLY_WIRE))
     for kind, directory, glob, target, test in [
         ("UI", "packages/app/src/screens", "*.tsx", "workspace", "Interactive screen, keyboard, theme and viewport"),
         ("DESKTOP", "packages/desktop/src", "*.ts", "desktop", "Packaged desktop integration"),

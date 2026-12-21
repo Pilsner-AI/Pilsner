@@ -11,6 +11,11 @@ of product completion. A message, flag, provider page, or browser scenario has
 different weight and may reference the same workflow. Third-party plugin surfaces
 are out of scope; stock capabilities remain required.
 
+The two `agent.timeline.append` messages are plugin-only: both pinned
+`session.ts` handlers require a plugin session and the input schema accepts
+only a plugin item. This exclusion does not apply to ordinary timeline reads,
+streaming, history or rewinds.
+
 ## Running contract checks
 
 With the pinned source checkouts and installed workspace dependencies,
@@ -27,6 +32,9 @@ run these against the Rust CLI. The fixture verifies each checkout revision.
     python3 -B tests/daemon_catalog_race_journey.py target/debug/pilsner
     python3 -B tests/password_management_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
     python3 -B tests/pairing_offer_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
+    python3 -B tests/hub_enrollment_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
+    python3 -B tests/hub_permissions_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
+    python3 -B tests/hub_workspace_grant_journey.py target/debug/pilsner
     python3 -B tests/hub_status_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
     node apps/workspace/scripts/smoke-hub-registration.mjs target/debug/pilsner
     python3 -B tests/creation_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213

@@ -130,6 +130,26 @@ operation. The run did not reach final integrity or delivery validation.
 Compare 5af5ee4 and 2a9550d with identical fixtures before attributing a
 difference to the checkpoint policy.
 
+The worker-only comparison used identical 540-second release workloads,
+20 mixed workers, one restart, replay every fourth turn, 900 ms pauses
+and three-second sampling. Both passed exact delivery, 20 restart replays
+and SQLite integrity. The candidate disabled the writer's automatic
+checkpoint while a healthy background worker ran, retaining the same
+synchronous setting and high-water trim. It is not integrated.
+
+| Metric | 5af5ee4 | 2a9550d |
+| --- | ---: | ---: |
+| Turns / same-epoch replays | 9,452 / 2,354 | 9,253 / 2,306 |
+| Turn p95 upper bound / maximum, ms | 1,000 / 9,166 | 2,000 / 8,574 |
+| Writer queue maximum, ms | 9,082 | 8,494 |
+| Completed foreground trims | 3 | 25 |
+| Peak sampled WAL, bytes | 40,742,712 | 49,159,872 |
+
+A shorter maximum queue delay did not establish a consistent improvement.
+The candidate completed 2.1% fewer turns and triggered more foreground
+trims in this sequential pair. Keep the current defaults. Evidence:
+wal-68-{base,candidate}-01.jsonl and wal-68-comparison-01.log.
+
 ## Native session lookup
 
 An isolated SQLite 3.46.1 experiment on December 16 used an in-memory

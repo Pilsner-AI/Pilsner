@@ -1091,7 +1091,27 @@ requires a new status check with a fresh ID. An unchanged registration
 and HTTP 204 from Hub are required for normal removal. A lost response
 does not clear local state. Explicit `force:true` forgets the local record
 without contacting Hub and returns a warning. Devices uses normal removal
-only. Connect and grant changes still use the local CLI.
+only. Enrollment, grant and disconnect share this same one-use review.
+A receipt alone never authorizes another action.
+
+With `pilsnerHubEnrollAfterStatus`, a local owner can use an absent status
+review for `hub.management.daemon.connect.request`. Pass a canonical
+`hubUrl`, a one-use Hub enrollment `token` and `permissions:[]`.
+The resulting worker has no workspace access. The host reserves a new
+name, redeems once, checks the exact ID, name, empty grant and revision
+zero, then publishes its private registration.
+
+With `pilsnerHubGrantWorkspacesAfterStatus`, send
+`hub.management.daemon.permissions.update.request` with `grant:["hub.execute"]`,
+`revoke:[]` and `pilsnerWorkspaceGrant:{workspaceIds,enrollmentToken}` after
+a fresh status review. The separate operator token must authorize the same
+organization. Choose 1 to 16 distinct, active, non-background workspace
+IDs. This path sets the first grant only. It does not extend an existing
+allowlist or imply connector-level provider or workspace permission.
+With `pilsnerHubRevokeExecutionAfterStatus`, send the same method with
+`grant:[]`, `revoke:["hub.execute"]` and no extension to remove execution
+while keeping the worker. A change that cannot be confirmed leaves the
+connector paused. See [recovery](recovery.md).
 
 ## Worker idle observations
 

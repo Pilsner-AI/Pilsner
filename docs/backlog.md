@@ -54,9 +54,11 @@ other native filesystems. Linux does not install automatically, replace
 locally edited files, or migrate an old application's skill directories.
 Confirm recovery of hidden staging data after machine loss on native hosts.
 
-Hub registration: graphical status and normal revocation require a local owner.
-Complete graphical enrollment and workspace-specific permission editing, preserving
-the separate operator approval needed for execution. Qualify live infrastructure.
+Hub registration: qualify the Unix owner flow in installed clients and live
+infrastructure. The picker supports an initial set of up to 16 active
+workspaces. To expand access, use the CLI with an exact allowlist and fresh
+operator authority. Verify larger selections, revisions of existing grants
+and Windows private registration storage.
 
 Background work: Claude and Oh My Pi rosters are read-only within a live
 turn. Qualify the real extension and provider versions. Add authenticated

@@ -5,6 +5,29 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+At 739ad11, Community export 72 passed 788 Rust tests (24 ignored), 115
+offline journeys and all 6,952 source checksums. The first run timed out
+during a Hub HTTP exchange. The unchanged journey and full suite both
+passed on the same export. See community-72-recheck-739ad11.log.
+
+Graphical Hub enrollment and execution revocation passed both SDKs,
+Chromium and the managed host. The owner can register for presence only,
+then separately approve up to 16 active workspaces with a new one-use token.
+A real disposable Hub verified exactly the selected IDs and revision, refused
+an invalid operator grant, and retained the authorized scope across restart.
+A connector configured for a different workspace was refused before polling.
+An archive during a delayed successful PUT left local execution paused and
+no extra PUT was made. Browser tests covered cancellation, expiry while
+confirming, narrow layouts, privacy, one selected workspace and a mandatory
+new review. All 476 client tests passed. See hub-revoke-integrated-69-02.log,
+hub-enroll-integrated-70-01.log, hub-grant-{integrated,managed,browser,archive,ui}-71-01.log.
+No live deployment or customer account was used.
+
+The worker-only checkpoint candidate at 2a9550d did not improve the
+matched workload. See performance.md for the measurements and limits.
+The stock policy remains in use. The new release test is recorded in
+host-72-24h-01.log and host-72-24h-01.jsonl.
+
 The Rust daemon now accepts mixed graphical close selections. Both frozen
 clients received the expected results for missing, duplicated, unloaded and
 live resources. Chromium declined, then confirmed, one mixed batch. Two

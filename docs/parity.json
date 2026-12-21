@@ -11606,9 +11606,13 @@
     "capability": "hub.management.daemon.connect.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/hub_enrollment_codec.mjs",
+      "tests/hub_enrollment_journey.py",
+      "apps/workspace/scripts/smoke-hub-enrollment.mjs"
+    ]
   },
   {
     "id": "WIRE-16D087854525",
@@ -11707,7 +11711,7 @@
     "capability": "agent.timeline.append.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Cross-version codec roundtrip",
     "evidence": []
   },
@@ -14625,7 +14629,7 @@
     "capability": "agent.timeline.append.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Cross-version codec roundtrip",
     "evidence": []
   },
@@ -14993,9 +14997,13 @@
     "capability": "hub.management.daemon.permissions.update.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/hub_permissions_codec.mjs",
+      "tests/hub_permissions_journey.py",
+      "apps/workspace/scripts/smoke-hub-registration.mjs"
+    ]
   },
   {
     "id": "WIRE-A3F3198178EE",
@@ -15399,9 +15407,13 @@
     "capability": "hub.management.daemon.connect.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/hub_enrollment_codec.mjs",
+      "tests/hub_enrollment_journey.py",
+      "apps/workspace/scripts/smoke-hub-enrollment.mjs"
+    ]
   },
   {
     "id": "WIRE-B109B3D5B6F7",
@@ -15929,9 +15941,13 @@
     "capability": "hub.management.daemon.permissions.update.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/hub_permissions_codec.mjs",
+      "tests/hub_permissions_journey.py",
+      "apps/workspace/scripts/smoke-hub-registration.mjs"
+    ]
   },
   {
     "id": "WIRE-C3195C70F743",

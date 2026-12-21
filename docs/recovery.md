@@ -221,6 +221,27 @@ Run import paseo --report to inspect exclusions. With the destination host stopp
 import paseo --rollback parks a marked imported database without deleting it.
 An unrecognized database or remaining sidecar blocks parking.
 
+## Unconfirmed Hub changes
+
+Check Devices or run `pilsner hub status` using the original private home.
+Do not launch a second registration or edit the worker file by hand.
+
+- Enrollment: if the connection failed after submission, check Hub for the
+  reserved worker name. Revoke an abandoned registration on Hub before
+  using `pilsner hub disconnect --force` to forget the local reservation.
+  Enroll again with a fresh one-use grant.
+- Permission change: the saved connector stops while the target is
+  pending. Verify the worker identity, revision and scope on Hub. The
+  CLI can reconcile by repeating the same `hub permissions revoke hub.execute`
+  or `hub permissions grant hub.execute --allow-workspace ID` operation
+  with the complete original set. If Hub still has the prior revision,
+  this can apply the intended change, so verify the selection first.
+  Never substitute another workspace to resolve an interrupted grant.
+- If a workspace was archived during a grant, leave the connector stopped.
+  Resolve or revoke the remote worker before starting with a different set.
+  Verify the exact saved allowlist and local provider restrictions before
+  restarting the connector. A connected status alone is not permission to run.
+
 ## Interrupted skill changes
 
 The private host file `skills.json` contains the saved selection and any

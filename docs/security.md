@@ -145,12 +145,16 @@ a continuation. Implicit defaults remain the responsibility of the local
 provider profile. The upstream trigger catalog itself grants no permission.
 
 The Devices screen sends no Hub request until the local owner checks the
-registration. The daemon contacts only its saved origin, without redirects,
-automatic retries or ambient HTTP proxies. A checked registration can be
-disconnected once on the same socket; the daemon compares file identity,
-contents and active authority again under the registration lock. Managed
-hosts require policy-change access for revocation. Unverified status does
-not grant execution. The renderer sees no worker token or workspace list.
+registration. Enrollment uses the explicitly confirmed HTTPS origin
+(HTTP only for loopback); later operations use the saved origin. Hub
+requests disable redirects, automatic retries and ambient HTTP proxies.
+A fresh observation authorizes one change on the same owner socket. The
+daemon compares file identity, contents and authority under the registration
+lock. Managed hosts require policy-change access. The workspace picker
+uses the local directory, not a remote grant list. The daemon rechecks
+each registration and workspace permission before publishing the initial
+grant. A one-use operator token authorizes enrollment or an initial grant,
+never both. The renderer never receives the saved worker credential.
 
 Use a new empty home for import and inspect the dry-run exclusions first. Do not
 put source homes, runtime data, logs, pairing links or installation credentials in Git.
