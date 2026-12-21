@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise one two-step manual Hub run through real connector processes."""
+"""Exercise plain and structured manual Hub steps through real connector processes."""
 import json
 import os
 from pathlib import Path
@@ -17,6 +17,11 @@ from mcp_fixture import FixtureHost
 PROMPTS = ("Prepare the fixture for prod. Keep line one exactly.",
            "Review the fixture for prod. Use this prompt only.")
 MODELS = ("fixture-prepare", "fixture-review")
+SCHEMA = {"type": "object", "properties": {"repo": {"type": "string"}},
+          "required": ["repo"], "additionalProperties": False}
+PREPARE = "Choose the fixture repository for ${{ paseo.inputs.stage }}."
+REVIEW = "Review the selected repository: ${{ steps.prepare.outputs.repo }}."
+REPO = "fixtures/example-repository"
 
 
 def request(origin, path, token, body):
@@ -29,7 +34,7 @@ def request(origin, path, token, body):
         return json.loads(payload) if payload else None
 
 
-def configure(cwd, count):
+def configure(cwd, count, *, structured=False):
     workflows = cwd / ".paseo/workflows"
     workflows.mkdir(parents=True, exist_ok=True)
     (cwd / ".paseo/hub.yml").write_text(json.dumps({
@@ -38,17 +43,21 @@ def configure(cwd, count):
                    for name, model in zip(("prepare", "review"), MODELS)},
         "environments": {"local": {"kind": "daemon", "daemon": "worker", "cwd": str(cwd)}},
     }), encoding="utf-8")
+    steps = [
+        {"id": "prepare", "environment": "local", "agent": "prepare",
+         "prompt": "Prepare the fixture for ${{ paseo.inputs.stage }}. Keep line one exactly.",
+         "max_runtime": "2m"},
+        {"id": "review", "environment": "local", "agent": "review",
+         "prompt": "Review the fixture for ${{ paseo.inputs.stage }}. Use this prompt only.",
+         "max_runtime": "2m"},
+    ][:count]
+    if structured:
+        steps[0].update(prompt=PREPARE, output={"schema": SCHEMA})
+        steps[1]["prompt"] = REVIEW
     (workflows / "sequence.yml").write_text(json.dumps({
         "name": "sequence", "on": "manual.run",
         "inputs": {"stage": {"type": "string", "required": True, "choices": ["test", "prod"]}},
-        "steps": [
-            {"id": "prepare", "environment": "local", "agent": "prepare",
-             "prompt": "Prepare the fixture for ${{ paseo.inputs.stage }}. Keep line one exactly.",
-             "max_runtime": "2m"},
-            {"id": "review", "environment": "local", "agent": "review",
-             "prompt": "Review the fixture for ${{ paseo.inputs.stage }}. Use this prompt only.",
-             "max_runtime": "2m"},
-        ][:count],
+        "steps": steps,
     }), encoding="utf-8")
 
 
@@ -61,6 +70,9 @@ def exercise(binary, root):
     cwd.mkdir()
     state.mkdir(mode=0o700)
     trace = root / "provider.jsonl"
+    prepared = "Choose the fixture repository for prod."
+    malformed = "Choose the fixture repository for test."
+    reviewed = f"Review the selected repository: {REPO}."
     env = {"HOME": str(root), "PATH": os.defpath, "TMPDIR": str(root), "LANG": "C.UTF-8",
            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
     (home / "config.json").write_text(json.dumps({
@@ -69,7 +81,13 @@ def exercise(binary, root):
             **{name: {"disabled": True, "probe": False}
                for name in ("claude", "copilot", "omp", "opencode", "pi")},
             "codex": {"command": sys.executable, "args": ["-B", str(provider), "codex"],
-                      "probe": False, "env": {"CODEX_CONTROLS_LOG": str(trace)}},
+                      "probe": False, "env": {
+                          "CODEX_CONTROLS_LOG": str(trace),
+                          "CODEX_STRUCTURED_FIXTURE": json.dumps({
+                              prepared: json.dumps({"repo": REPO}),
+                              malformed: "This fixture does not return JSON.",
+                          }),
+                      }},
         },
     }))
     configure(cwd, 1)
@@ -82,12 +100,14 @@ def exercise(binary, root):
         assert result.returncode == 0, f"{context} failed: {result.stderr.strip()}"
         return json.loads(result.stdout)
 
-    def delivered():
+    def turns():
         if not trace.exists():
             return []
         frames = [json.loads(line) for line in trace.read_text().splitlines()]
-        return [frame["params"]["input"][0]["text"]
-                for frame in frames if frame["method"] == "turn/start"]
+        return [frame["params"] for frame in frames if frame["method"] == "turn/start"]
+
+    def delivered():
+        return [turn["input"][0]["text"] for turn in turns()]
 
     def journals():
         found = {}
@@ -194,6 +214,67 @@ def exercise(binary, root):
             assert journals() == second and delivered() == list(PROMPTS)
             assert {row["id"] for row in cli("agent", "list")} == {first_agent, second_agent}
             print("PASS: sequential Hub steps, distinct execution jobs and agents, one public run and replay")
+
+            configure(cwd, 2, structured=True)
+            assert cli(*deploy_args, "--dry-run", extra=config_env, context="structured validation") == valid
+            deployed = cli(*deploy_args, extra=config_env, context="structured deploy")
+            assert deployed["active"] and deployed["version"] == 2 and deployed["workflows"] == 1, deployed
+            assert deployed["versionId"] != version
+
+            def structured_args(delivery, stage):
+                return ("hub", "run", "sequence", "--project", "atlas", "--actor", "fixture",
+                        "--delivery-key", delivery, "--expected-version-id", deployed["versionId"],
+                        "--input", f"stage={stage}")
+
+            poll()
+            assert journals() == second and delivered() == list(PROMPTS)
+            structured = structured_args("structured-once", "prod")
+            admitted_structured = cli(*structured, extra=config_env, context="structured delivery")
+            assert admitted_structured["workflowStatus"] == "running"
+            structured_run = str(UUID(admitted_structured["triggerRunId"]))
+            assert structured_run != public_run
+            assert admitted_structured["providerEventReceiptId"] != admitted["providerEventReceiptId"]
+
+            poll()
+            prepared_jobs = journals()
+            prepare_job, = prepared_jobs.keys() - second.keys()
+            assert prepare_job != structured_run
+            producer_agent = verify_agent(prepared_jobs[prepare_job], prepared, MODELS[0])
+            assert turns()[-1]["outputSchema"] == SCHEMA
+            assert delivered() == [*PROMPTS, prepared]
+            assert cli(*structured, extra=config_env) == admitted_structured
+
+            poll()
+            reviewed_jobs = journals()
+            review_job, = reviewed_jobs.keys() - prepared_jobs.keys()
+            assert review_job != structured_run
+            consumer_agent = verify_agent(reviewed_jobs[review_job], reviewed, MODELS[1])
+            assert producer_agent != consumer_agent and "outputSchema" not in turns()[-1]
+            assert delivered() == [*PROMPTS, prepared, reviewed]
+            completed_structured = {**admitted_structured, "workflowStatus": "succeeded"}
+            assert cli(*structured, extra=config_env) == completed_structured
+            poll()
+            assert cli(*run_args, extra=config_env) == completed
+            assert cli(*structured, extra=config_env) == completed_structured
+            assert journals() == reviewed_jobs and delivered() == [*PROMPTS, prepared, reviewed]
+
+            broken = structured_args("structured-malformed", "test")
+            admitted_broken = cli(*broken, extra=config_env, context="malformed output delivery")
+            assert admitted_broken["workflowStatus"] == "running"
+            poll()
+            malformed_jobs = journals()
+            malformed_job, = malformed_jobs.keys() - reviewed_jobs.keys()
+            malformed_agent = verify_agent(malformed_jobs[malformed_job], malformed, MODELS[0])
+            assert turns()[-1]["outputSchema"] == SCHEMA
+            failed = {**admitted_broken, "workflowStatus": "failed"}
+            for _ in range(2):
+                assert cli(*broken, extra=config_env) == failed
+                poll()
+            assert journals() == malformed_jobs and delivered() == [*PROMPTS, prepared, reviewed, malformed]
+            assert {row["id"] for row in cli("agent", "list")} == {
+                first_agent, second_agent, producer_agent, consumer_agent, malformed_agent,
+            }
+            print("PASS: structured output reaches only the exact next step; malformed output stops the run")
         finally:
             if server.poll() is None:
                 server.terminate()

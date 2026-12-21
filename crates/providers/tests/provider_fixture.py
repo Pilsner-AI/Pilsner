@@ -48,7 +48,12 @@ if provider == "codex":
     response(req, {"turn": {"id": "t1"}})
     notice("turn/started", {"threadId": "synthetic-thread", "turn": {"id": "t1"}})
     notice("item/agentMessage/delta", {"threadId": "someone-else", "delta": "wrong-thread"})
-    notice("item/agentMessage/delta", {"threadId": "synthetic-thread", "delta": prompt})
+    if "outputSchema" in req["params"] and "CODEX_STRUCTURED_FIXTURE" in os.environ:
+        text = json.loads(os.environ["CODEX_STRUCTURED_FIXTURE"])[prompt]
+        notice("item/completed", {"threadId": "synthetic-thread", "turnId": "t1",
+                                  "item": {"type": "agentMessage", "id": "structured", "text": text}})
+    else:
+        notice("item/agentMessage/delta", {"threadId": "synthetic-thread", "delta": prompt})
     if prompt == "child-observation":
         def stage(method, thread, **params):
             notice(method, {"threadId": thread, **params})
