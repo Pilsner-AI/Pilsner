@@ -1275,6 +1275,268 @@ async fn postgres_project_composed_routes_validate_exact_pairs_and_replay() {
     assert_composed_project_routing(|| Store::open_postgres(&dsn, BOOTSTRAP).unwrap()).await;
 }
 
+const SEQUENCE_FLOW: &str = r#"
+name: deploy
+on: manual.run
+inputs:
+  stage: {type: string, required: true, choices: [test, prod]}
+steps:
+  - id: prepare
+    environment: runner
+    agent: default
+    prompt: 'prepare ${{ paseo.inputs.stage }}'
+  - id: review
+    environment: archive
+    agent: reviewer
+    prompt: 'review ${{ paseo.inputs.stage }}'
+"#;
+
+fn same_sequence_receipt(actual: &Value, initial: &Value) {
+    for key in [
+        "triggerRunId",
+        "providerEventReceiptId",
+        "configuredTriggerName",
+    ] {
+        assert_eq!(actual[key], initial[key]);
+    }
+}
+
+async fn assert_manual_sequence(open: impl Fn() -> Store, counts: impl Fn(&str) -> (i64, i64)) {
+    const ARCHIVE: &str = "ws_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let temp = tempfile::tempdir().unwrap();
+    let org = format!("project-sequence-{}", uuid::Uuid::new_v4().simple());
+    let store = open();
+    store.create_org(&org, &org).unwrap();
+    let configure = store
+        .issue_key(&org, vec!["configure".into()])
+        .unwrap()
+        .token;
+    let dispatch = store
+        .issue_key(&org, vec!["runs:dispatch".into()])
+        .unwrap()
+        .token;
+    let primary = store
+        .enroll(&org, "primary", [WORKSPACE.into(), ARCHIVE.into()].into())
+        .unwrap();
+    let secondary = store
+        .enroll(&org, "secondary", [WORKSPACE.into(), ARCHIVE.into()].into())
+        .unwrap();
+    let app = |store, allowed: bool| {
+        let path = temp.path().join(if allowed {
+            "grants.json"
+        } else {
+            "limited.json"
+        });
+        std::fs::write(&path, json!({"version":1,"projects":[{
+            "organization":org,"projectSlug":PROJECT,"environments":{
+                "runner":{"daemon":"primary","cwd":"/workspace/payments","workspaceId":WORKSPACE,"providers":["codex"]},
+                "archive":{"daemon":"secondary","cwd":"/workspace/archive","workspaceId":ARCHIVE,
+                    "providers":[if allowed {"claude"} else {"codex"}]},
+            },
+        }]}).to_string()).unwrap();
+        router_with_project_grants(
+            AppState {
+                store,
+                integration: None,
+            },
+            NativeIngress::default(),
+            ProjectGrants::open(&path).unwrap(),
+        )
+    };
+    let hub = app(store.clone(), true);
+    let denied = app(store.clone(), false);
+    let initial_counts = counts(&org);
+    for invalid in [
+        SEQUENCE_FLOW.replace("id: review", "id: prepare"),
+        SEQUENCE_FLOW.replace(
+            "- id: review\n    environment: archive",
+            "- environment: archive",
+        ),
+        SEQUENCE_FLOW.replace("environment: archive", "environment: missing"),
+    ] {
+        assert_eq!(
+            request(
+                &hub,
+                INSTALL,
+                &configure,
+                Some(bundle(ROUTED_HUB, &invalid)),
+            )
+            .await
+            .0,
+            StatusCode::UNPROCESSABLE_ENTITY,
+        );
+    }
+    let revision = install_reply(
+        request(
+            &hub,
+            INSTALL,
+            &configure,
+            Some(bundle(ROUTED_HUB, SEQUENCE_FLOW)),
+        )
+        .await,
+        1,
+    );
+    assert!(claim(&hub, &primary).await.is_none());
+    assert!(claim(&hub, &secondary).await.is_none());
+    let mut delivery = manual(&revision["versionId"], "sequence");
+    delivery["input"] = json!({"stage":"test"});
+    expect_error(
+        request(&denied, MANUAL, &dispatch, Some(delivery.clone())).await,
+        StatusCode::FORBIDDEN,
+        "project_grant_changed",
+    );
+    assert_eq!(counts(&org), initial_counts);
+
+    let accepted = request(&hub, MANUAL, &dispatch, Some(delivery.clone())).await;
+    assert_eq!(accepted.0, StatusCode::OK, "{:?}", accepted.1);
+    assert_eq!(counts(&org).0, initial_counts.0 + 1);
+    for key in ["triggerRunId", "providerEventReceiptId"] {
+        uuid::Uuid::parse_str(accepted.1[key].as_str().unwrap()).unwrap();
+    }
+    assert_eq!(
+        request(&hub, MANUAL, &dispatch, Some(delivery.clone())).await,
+        accepted
+    );
+    let mut changed = delivery.clone();
+    changed["input"]["stage"] = json!("prod");
+    expect_error(
+        request(&hub, MANUAL, &dispatch, Some(changed)).await,
+        StatusCode::CONFLICT,
+        "dispatch_conflict",
+    );
+    assert!(claim(&hub, &secondary).await.is_none());
+    let prepare = claim(&hub, &primary).await.unwrap();
+    uuid::Uuid::parse_str(&prepare.run_id).unwrap();
+    assert_ne!(prepare.run_id, accepted.1["triggerRunId"]);
+    assert_eq!(prepare.workspace, WORKSPACE);
+    assert_eq!(prepare.expected_cwd.as_deref(), Some("/workspace/payments"));
+    assert_eq!(prepare.agent.provider, "codex");
+    assert_eq!(prepare.agent.model.as_deref(), Some("fixture-v1"));
+    assert_eq!(prepare.prompt, "prepare test");
+    assert_eq!(
+        report(&hub, &primary, &prepare, "running").await,
+        StatusCode::NO_CONTENT
+    );
+    assert!(claim(&hub, &primary).await.is_none());
+    assert!(claim(&hub, &secondary).await.is_none());
+
+    let next_flow = SEQUENCE_FLOW
+        .replace("environment: archive", "environment: runner")
+        .replace("agent: reviewer", "agent: default")
+        .replace("review ${{", "changed ${{");
+    let latest = install_reply(
+        request(
+            &hub,
+            INSTALL,
+            &configure,
+            Some(bundle(ROUTED_HUB, &next_flow)),
+        )
+        .await,
+        2,
+    );
+    drop(hub);
+    drop(denied);
+    drop(store);
+    let hub = app(open(), true);
+    let replay = request(&hub, MANUAL, &dispatch, Some(delivery.clone())).await;
+    assert_eq!(replay.0, StatusCode::OK);
+    same_sequence_receipt(&replay.1, &accepted.1);
+    assert!(claim(&hub, &secondary).await.is_none());
+    assert_eq!(
+        report(&hub, &primary, &prepare, "succeeded").await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        report(&hub, &primary, &prepare, "succeeded").await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        report(&hub, &primary, &prepare, "failed").await,
+        StatusCode::CONFLICT
+    );
+    let review = claim(&hub, &secondary).await.unwrap();
+    uuid::Uuid::parse_str(&review.run_id).unwrap();
+    assert_ne!(review.run_id, prepare.run_id);
+    assert_ne!(review.run_id, accepted.1["triggerRunId"]);
+    assert_eq!(review.workspace, ARCHIVE);
+    assert_eq!(review.expected_cwd.as_deref(), Some("/workspace/archive"));
+    assert_eq!(review.agent.provider, "claude");
+    assert_eq!(review.agent.mode.as_deref(), Some("review"));
+    assert_eq!(review.prompt, "review test");
+    assert_eq!(
+        report(&hub, &secondary, &review, "succeeded").await,
+        StatusCode::NO_CONTENT
+    );
+    let finished = request(&hub, MANUAL, &dispatch, Some(delivery)).await;
+    assert_eq!(finished.0, StatusCode::OK);
+    same_sequence_receipt(&finished.1, &accepted.1);
+    assert_eq!(finished.1["workflowStatus"], "succeeded");
+    assert_eq!(counts(&org).0, initial_counts.0 + 1);
+    assert!(claim(&hub, &primary).await.is_none());
+    assert!(claim(&hub, &secondary).await.is_none());
+
+    let mut failure = manual(&latest["versionId"], "failed-sequence");
+    failure["input"] = json!({"stage":"prod"});
+    let accepted = request(&hub, MANUAL, &dispatch, Some(failure.clone())).await;
+    assert_eq!(accepted.0, StatusCode::OK, "{:?}", accepted.1);
+    let prepare = claim(&hub, &primary).await.unwrap();
+    assert_eq!(prepare.prompt, "prepare prod");
+    assert_eq!(
+        report(&hub, &primary, &prepare, "failed").await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        report(&hub, &primary, &prepare, "failed").await,
+        StatusCode::NO_CONTENT
+    );
+    assert!(claim(&hub, &primary).await.is_none());
+    assert!(claim(&hub, &secondary).await.is_none());
+    let finished = request(&hub, MANUAL, &dispatch, Some(failure)).await;
+    assert_eq!(finished.0, StatusCode::OK);
+    same_sequence_receipt(&finished.1, &accepted.1);
+    assert_eq!(finished.1["workflowStatus"], "failed");
+    assert_eq!(counts(&org).0, initial_counts.0 + 2);
+}
+
+#[tokio::test]
+async fn sqlite_manual_sequence_preserves_receipt_and_runs_steps_in_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("manual-sequence.sqlite");
+    assert_manual_sequence(
+        || Store::open(&path, BOOTSTRAP).unwrap(),
+        |org| {
+            rusqlite::Connection::open(&path)
+                .unwrap()
+                .query_row(DELIVERY_COUNTS, [org], |row| Ok((row.get(0)?, row.get(1)?)))
+                .unwrap()
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
+async fn postgres_manual_sequence_preserves_receipt_and_runs_steps_in_order() {
+    let dsn =
+        std::env::var("PILSNER_TEST_POSTGRES_URL").expect("set an isolated test database URL");
+    assert_manual_sequence(
+        || Store::open_postgres(&dsn, BOOTSTRAP).unwrap(),
+        |org| {
+            std::thread::scope(|scope| {
+                scope
+                    .spawn(|| {
+                        let mut db = postgres::Client::connect(&dsn, postgres::NoTls).unwrap();
+                        let row = db.query_one(DELIVERY_COUNTS, &[&org]).unwrap();
+                        (row.get(0), row.get(1))
+                    })
+                    .join()
+                    .unwrap()
+            })
+        },
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn sqlite_project_install_and_manual_dispatch() {
     let temp = tempfile::tempdir().unwrap();
@@ -1283,11 +1545,14 @@ async fn sqlite_project_install_and_manual_dispatch() {
         || Store::open(&path, BOOTSTRAP).unwrap(),
         || {
             // This temporary fixture now has a queued single-workflow delivery.
-            // Remove the v12 and v13 additions to recreate the previous layout.
+            // Remove the v12 through v14 additions to recreate the previous layout.
             rusqlite::Connection::open(&path)
                 .unwrap()
                 .execute_batch(
-                    "DROP TABLE project_run_routing;
+                    "DROP TABLE IF EXISTS project_run_steps;
+                 DROP TABLE IF EXISTS project_run_sequences;
+                 DROP TABLE IF EXISTS project_sequences;
+                 DROP TABLE project_run_routing;
                  DROP TABLE project_workflow_routing;
                  DROP TABLE project_run_workflows;
                  DROP TABLE project_workflows;
