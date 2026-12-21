@@ -137,7 +137,7 @@ impl ManagementFixture {
         assert_eq!(identity.public_key, proof.public_key);
     }
 
-    async fn install_policy(&self, id: usize, revision: u64, keys: &Keys) {
+    fn signed_policy(id: usize, revision: u64, keys: &Keys) -> String {
         let (issued_at, expires_at, effect) = if revision == 1 {
             (NOW, LEASE_END, Effect::Allow)
         } else {
@@ -160,14 +160,132 @@ impl ManagementFixture {
             }],
             restrictions: vec![],
         };
+        envelope(Domain::PolicyLease, &keys.policy, &lease)
+    }
+
+    async fn install_policy(&self, id: usize, revision: u64, keys: &Keys) {
         self.send(
             &format!("{ROOT}/machines/{}/policy", machine(id)),
             Method::PUT,
-            json!({"signed": envelope(Domain::PolicyLease, &keys.policy, &lease)}),
+            json!({"signed": Self::signed_policy(id, revision, keys)}),
             true,
             StatusCode::OK,
         )
         .await;
+    }
+
+    async fn rollout(&self, ids: &[usize], keys: &Keys, preview: bool, changed: bool) {
+        assert!((1..=100).contains(&ids.len()));
+        let route = if preview {
+            "/policy-rollouts/preview"
+        } else {
+            "/policy-rollouts"
+        };
+        let policies = ids
+            .iter()
+            .rev()
+            .map(|&id| {
+                json!({
+                    "machine_id":machine(id), "signed":Self::signed_policy(id, 2, keys),
+                })
+            })
+            .collect::<Vec<_>>();
+        let result = self
+            .send(
+                &format!("{ROOT}{route}"),
+                Method::POST,
+                json!({"license_revision":2,"policies":policies}),
+                true,
+                StatusCode::OK,
+            )
+            .await;
+        let mut expected = ids.iter().map(|&id| machine(id)).collect::<Vec<_>>();
+        expected.sort_unstable();
+        assert_eq!(
+            result,
+            json!({"organization_id":ORG,"license_revision":2,"preview":preview,
+                "machines":expected.into_iter().map(|id| json!({
+                    "machine_id":id,"revision":2,"changed":changed,
+                })).collect::<Vec<_>>(),
+            })
+        );
+    }
+
+    async fn assert_inventory(&self, license: &LicenseTerms, counts: [usize; 4]) {
+        const STATES: [&str; 4] = ["unenrolled", "unavailable", "pending", "served"];
+        let mut observed = [0; 4];
+        let mut seen = Vec::new();
+        let mut after: Option<String> = None;
+        let assigned = license.machine_ids.len();
+        let limit = if assigned <= 8 { 3 } else { 100 };
+        for _ in 0..assigned.div_ceil(limit) {
+            let mut path = format!("{ROOT}/machines?limit={limit}");
+            if let Some(cursor) = &after {
+                path.push_str(&format!("&after={cursor}"));
+            }
+            let page = self
+                .send(&path, Method::GET, Value::Null, true, StatusCode::OK)
+                .await;
+            assert_eq!(page["organization_id"], ORG);
+            assert_eq!(page["assigned"], assigned);
+            assert_eq!(page["enrolled"], assigned - counts[0]);
+            assert_eq!(page["max_machines"], license.max_machines);
+            assert_eq!(page["license_revision"], license.revision);
+            assert_eq!(page["expires_at"], license.expires_at);
+            let rows = page["machines"].as_array().unwrap();
+            assert_eq!(rows.len(), (assigned - seen.len()).min(limit));
+            for row in rows {
+                assert_eq!(row.as_object().unwrap().len(), 8);
+                let id = row["machine_id"].as_str().unwrap();
+                let state = row["state"].as_str().unwrap();
+                observed[STATES.iter().position(|&value| value == state).unwrap()] += 1;
+                assert_eq!(row["enrolled_at"].is_null(), state == "unenrolled", "{id}");
+                if matches!(state, "unenrolled" | "unavailable") {
+                    assert_eq!(row["policy_revision"], Value::Null, "{id}");
+                    assert_eq!(row["policy_expires_at"], Value::Null, "{id}");
+                } else {
+                    assert_eq!(row["policy_revision"], license.revision, "{id}");
+                    assert_eq!(
+                        row["policy_expires_at"],
+                        if license.revision == 1 {
+                            LEASE_END
+                        } else {
+                            ROTATED_LEASE_END
+                        },
+                        "{id}"
+                    );
+                }
+                if state == "served" {
+                    assert_eq!(
+                        row["last_fetched_license_revision"], license.revision,
+                        "{id}"
+                    );
+                    assert_eq!(
+                        row["last_fetched_policy_revision"], license.revision,
+                        "{id}"
+                    );
+                    assert!(row["last_fetch_at"].is_i64(), "{id}");
+                } else if state == "pending" {
+                    assert_ne!(
+                        row["last_fetched_policy_revision"], license.revision,
+                        "{id}"
+                    );
+                }
+                seen.push(id.to_owned());
+            }
+            if seen.len() < assigned {
+                assert_eq!(page["next_after"].as_str(), seen.last().map(String::as_str));
+                after = Some(page["next_after"].as_str().unwrap().to_owned());
+            } else {
+                assert_eq!(page["next_after"], Value::Null);
+                break;
+            }
+        }
+        assert_eq!(
+            seen.iter().collect::<Vec<_>>(),
+            license.machine_ids.iter().collect::<Vec<_>>()
+        );
+        assert_eq!(observed, counts, "{STATES:?}");
     }
 
     async fn fetch(&self, id: usize, signer: usize, now: i64, code: StatusCode) -> Value {
@@ -462,6 +580,7 @@ async fn assert_fleet_recovery(count: usize) {
             StatusCode::OK,
         )
         .await;
+    central.assert_inventory(&license, [count, 0, 0, 0]).await;
     let api = central.clone();
     workload_count("mint and enroll", count, move |id| {
         let api = api.clone();
@@ -480,12 +599,14 @@ async fn assert_fleet_recovery(count: usize) {
         }
     })
     .await;
+    central.assert_inventory(&license, [0, 0, count, 0]).await;
     let api = central.clone();
     let bundles = workload_count("authenticated machine fetch", count, move |id| {
         let api = api.clone();
         async move { api.bundle(id, NOW).await }
     })
     .await;
+    central.assert_inventory(&license, [0, 0, 0, count]).await;
     central.fetch(0, 1, NOW, StatusCode::UNAUTHORIZED).await;
     let outside = format!("{ROOT}/machines/{}/enrollment", machine(count));
     central
@@ -549,6 +670,9 @@ async fn assert_fleet_recovery(count: usize) {
             true,
             StatusCode::OK,
         )
+        .await;
+    central
+        .assert_inventory(&license, [1, count - 1, 0, 0])
         .await;
     central
         .fetch(0, 0, ROTATED_AT, StatusCode::UNAUTHORIZED)
@@ -618,17 +742,51 @@ async fn assert_fleet_recovery(count: usize) {
     )
     .await;
 
-    let (api, policy_keys) = (central.clone(), keys.clone());
-    workload_count("distribute revision 2 policies", count, move |index| {
-        let (api, keys) = (api.clone(), policy_keys.clone());
-        async move {
-            api.install_policy(index + 1, 2, &keys).await;
-        }
-    })
+    let probe = immediate[0];
+    let rollout = Instant::now();
+    central.rollout(&[probe], &keys, true, true).await;
+    assert!(
+        central
+            .bundle(probe, ROTATED_AT)
+            .await
+            .signed_policy
+            .is_none()
+    );
+    let canary = keys.open(&host_path(&host_dir, probe));
+    assert_eq!(
+        host_decision(&canary, &machine(probe), ROTATED_AT),
+        Decision::LeaseUnavailable
+    );
+    drop(canary);
+    central.assert_inventory(&license, [0, count, 0, 0]).await;
+    central.rollout(&[probe], &keys, false, true).await;
+    central.rollout(&[probe], &keys, false, false).await;
+    central
+        .assert_inventory(&license, [0, count - 1, 1, 0])
+        .await;
+    refresh_cohort(
+        "refresh canary",
+        &central,
+        vec![probe],
+        ROTATED_AT,
+        &host_dir,
+        &keys,
+    )
     .await;
 
-    let probe = immediate[0];
-    let mut ready = immediate;
+    let remaining: Vec<_> = (1..=count).filter(|&id| id != probe).collect();
+    for group in remaining.chunks(100) {
+        central.rollout(group, &keys, false, true).await;
+    }
+    central
+        .assert_inventory(&license, [0, 0, count - 1, 1])
+        .await;
+    eprintln!(
+        "distribute revision 2 policies: {:.2}s for {count} machines",
+        rollout.elapsed().as_secs_f64()
+    );
+
+    let mut ready: Vec<_> = immediate.into_iter().filter(|&id| id != probe).collect();
     ready.push(count);
     refresh_cohort(
         "refresh immediate survivors and replacement",
@@ -639,6 +797,9 @@ async fn assert_fleet_recovery(count: usize) {
         &keys,
     )
     .await;
+    central
+        .assert_inventory(&license, [0, 0, delayed.len(), count - delayed.len()])
+        .await;
 
     let revised = central.bundle(probe, ROTATED_AT).await;
     let name = machine(probe);
@@ -685,6 +846,9 @@ async fn assert_fleet_recovery(count: usize) {
     }
     drop(central);
     let central = Arc::new(ManagementFixture::start(keys.open(&db), RECONNECTED_AT).await);
+    central
+        .assert_inventory(&license, [0, 0, delayed.len(), count - delayed.len()])
+        .await;
     refresh_cohort(
         "reconnect delayed survivors",
         &central,
@@ -697,6 +861,7 @@ async fn assert_fleet_recovery(count: usize) {
     central
         .fetch(0, 0, RECONNECTED_AT, StatusCode::UNAUTHORIZED)
         .await;
+    central.assert_inventory(&license, [0, 0, 0, count]).await;
 
     let db = rusqlite::Connection::open(&db).unwrap();
     let enrolled = db
