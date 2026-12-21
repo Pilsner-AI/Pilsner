@@ -13,6 +13,7 @@ pub(super) struct Subscriptions {
     pub setup_observation: bool,
     pub setup_blocked: bool,
     pub(super) setups: HashMap<String, SetupSubscription>,
+    pub paired_hosts: HashMap<String, [u8; 32]>,
     pub labels: HashMap<String, i64>,
     pub(super) provider_updates: HashMap<String, String>,
     pub timelines: HashMap<String, HashMap<String, TimelineHead>>,
@@ -486,6 +487,7 @@ impl Subscriptions {
 
     pub fn release(&mut self, id: &str) {
         self.notification_owners.remove(id);
+        self.paired_hosts.remove(id);
         self.labels.remove(id);
         self.provider_updates.remove(id);
         self.timelines.remove(id);
@@ -500,6 +502,7 @@ impl Subscriptions {
             + self.directories.len()
             + self.events.len()
             + self.creations.len()
+            + self.paired_hosts.len()
             + self.labels.len()
             + self.provider_updates.len()
             + self.setups.len()

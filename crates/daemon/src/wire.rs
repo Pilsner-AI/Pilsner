@@ -28,6 +28,7 @@ mod lifecycle;
 mod local_merge;
 pub(super) mod managed;
 mod onboarding;
+mod paired_hosts;
 pub(super) mod pairing;
 mod password_management;
 mod project_clone;
@@ -455,6 +456,9 @@ async fn authenticate(
     };
     if tunnel_exposures::available(host, &actor, local_owner).await {
         info["features"]["tunnelExposures"] = Value::Bool(true);
+    }
+    if paired_hosts::authorized(host, &actor, local_owner) {
+        info["features"]["pilsnerPairedHosts"] = json!(true);
     }
     if pairing::authorized(host, &actor, local_owner) {
         info["features"]["pilsnerPairingInvitations"] = json!(true);
@@ -1162,6 +1166,7 @@ pub(super) async fn session(
     let mut catalog_dirty = false;
     let mut project_requests = tokio::task::JoinSet::<Value>::new();
     let mut close_requests = tokio::task::JoinSet::<Value>::new();
+    let mut paired = paired_hosts::Socket::default();
     let mut hub_requests = hub_status::Requests::default();
     let mut settings_edits = daemon_settings::Edits::default();
     let mut forge_reads = tokio::task::JoinSet::<Result<forge::Read, Value>>::new();
@@ -1266,6 +1271,10 @@ pub(super) async fn session(
             reply=settings_edits.next()=>{
                 let frame = reply.frame(&h,&principal,local_owner).await;
                 if send(&mut ws,frame).await.is_err(){break;}
+            },
+            result=paired.next(&h,&principal,local_owner,!subs.paired_hosts.is_empty())=>{
+                let Some(reply)=result else{break};
+                if paired.deliver(&h,&principal,local_owner,&mut subs,&mut ws,reply).await.is_err(){break;}
             },
             result=hub_requests.jobs.join_next(),if !hub_requests.jobs.is_empty()=>{
                 let Some(Ok(reply))=result else{break};
@@ -1756,6 +1765,11 @@ pub(super) async fn session(
                             }
                             Some(hub_status::REQUEST | hub_status::DISCONNECT | hub_status::PERMISSIONS | hub_status::CONNECT) => {
                                 if let Some(reply)=hub_requests.start(&h,&principal,local_owner,m,text.len())
+                                    && send(&mut ws,reply).await.is_err(){break;}
+                                continue;
+                            }
+                            Some(kind) if paired_hosts::handles(kind) => {
+                                if let Some(reply)=paired.start(&h,&principal,local_owner,m,text.len())
                                     && send(&mut ws,reply).await.is_err(){break;}
                                 continue;
                             }

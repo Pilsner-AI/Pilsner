@@ -211,7 +211,11 @@ async fn paired_hosts_owner_policy_and_socket_observation_revocation() -> Result
         json!({"type":"hosts.link.open.request","channelId":"fixture"}),
     ] {
         let kind = body["type"].as_str().unwrap().to_owned();
-        refused(&request(&mut owner, body).await?, &kind, None);
+        refused(
+            &request(&mut owner, body).await?,
+            &kind,
+            Some("unsupported_capability"),
+        );
     }
     assert_eq!(fs::read(&file)?, before);
 
