@@ -33,7 +33,7 @@ fn exercise(open: impl Fn() -> Store) {
         .remove(0)
     };
     let claim = |db: &Store, at| {
-        db.claim_with_projects(&worker.id, &worker.token, at, None, true)
+        db.claim_with_projects(&worker.id, &worker.token, at, None, true, false)
             .unwrap()
             .unwrap()
     };

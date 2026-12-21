@@ -30,6 +30,7 @@ CASES = {
     "project_configuration": ("project_configuration", "postgres_project_bundle_validation_is_scoped_and_read_only"),
     "project_install": ("project_install", "postgres_project_install_and_manual_dispatch"),
     "project_sequence": ("project_install", "postgres_manual_sequence_preserves_receipt_and_runs_steps_in_order"),
+    "sequence_output": ("project_install", "postgres_typed_sequence_checks_output_and_renders_successor_after_reopen"),
     "sequence_grants": ("project_install", "postgres_manual_sequence_grant_loss_cannot_advance_or_replace_a_successor"),
     "sequence_deadlines": ("pilsner_hub", "store::projects::sequence::tests::postgres_sequence_deadlines_and_terminal_retries"),
     "project_inputs": ("project_install", "postgres_project_inputs_reject_without_creating_deliveries"),

@@ -606,7 +606,7 @@ async fn sqlite_review_and_replay_is_scoped_private_and_durable() {
             // Recreate the exact v4 layout with its original receipt left intact.
             rusqlite::Connection::open(&path)
                 .unwrap()
-                .execute_batch("DROP INDEX triggers_public_id; ALTER TABLE triggers DROP COLUMN public_id; DROP TABLE event_replays; PRAGMA user_version=4")
+                .execute_batch("DROP TABLE project_run_steps; DROP TABLE project_run_sequences; DROP INDEX triggers_public_id; ALTER TABLE triggers DROP COLUMN public_id; DROP TABLE event_replays; PRAGMA user_version=4")
                 .unwrap();
         },
     )

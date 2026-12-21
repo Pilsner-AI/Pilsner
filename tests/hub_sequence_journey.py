@@ -73,6 +73,12 @@ def exercise(binary, root):
     prepared = "Choose the fixture repository for prod."
     malformed = "Choose the fixture repository for test."
     reviewed = f"Review the selected repository: {REPO}."
+    # The daemon preserves the original timeline prompt, but also sends the
+    # schema as a text instruction for adapters without native schema support.
+    instruction = "\n\nReturn only JSON matching this schema:\n" + json.dumps(
+        SCHEMA, sort_keys=True, separators=(",", ":"),
+    )
+    prepared_turn, malformed_turn = prepared + instruction, malformed + instruction
     env = {"HOME": str(root), "PATH": os.defpath, "TMPDIR": str(root), "LANG": "C.UTF-8",
            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
     (home / "config.json").write_text(json.dumps({
@@ -84,8 +90,8 @@ def exercise(binary, root):
                       "probe": False, "env": {
                           "CODEX_CONTROLS_LOG": str(trace),
                           "CODEX_STRUCTURED_FIXTURE": json.dumps({
-                              prepared: json.dumps({"repo": REPO}),
-                              malformed: "This fixture does not return JSON.",
+                              prepared_turn: json.dumps({"repo": REPO}),
+                              malformed_turn: "This fixture does not return JSON.",
                           }),
                       }},
         },
@@ -241,7 +247,7 @@ def exercise(binary, root):
             assert prepare_job != structured_run
             producer_agent = verify_agent(prepared_jobs[prepare_job], prepared, MODELS[0])
             assert turns()[-1]["outputSchema"] == SCHEMA
-            assert delivered() == [*PROMPTS, prepared]
+            assert delivered() == [*PROMPTS, prepared_turn]
             assert cli(*structured, extra=config_env) == admitted_structured
 
             poll()
@@ -250,13 +256,13 @@ def exercise(binary, root):
             assert review_job != structured_run
             consumer_agent = verify_agent(reviewed_jobs[review_job], reviewed, MODELS[1])
             assert producer_agent != consumer_agent and "outputSchema" not in turns()[-1]
-            assert delivered() == [*PROMPTS, prepared, reviewed]
+            assert delivered() == [*PROMPTS, prepared_turn, reviewed]
             completed_structured = {**admitted_structured, "workflowStatus": "succeeded"}
             assert cli(*structured, extra=config_env) == completed_structured
             poll()
             assert cli(*run_args, extra=config_env) == completed
             assert cli(*structured, extra=config_env) == completed_structured
-            assert journals() == reviewed_jobs and delivered() == [*PROMPTS, prepared, reviewed]
+            assert journals() == reviewed_jobs and delivered() == [*PROMPTS, prepared_turn, reviewed]
 
             broken = structured_args("structured-malformed", "test")
             admitted_broken = cli(*broken, extra=config_env, context="malformed output delivery")
@@ -270,7 +276,7 @@ def exercise(binary, root):
             for _ in range(2):
                 assert cli(*broken, extra=config_env) == failed
                 poll()
-            assert journals() == malformed_jobs and delivered() == [*PROMPTS, prepared, reviewed, malformed]
+            assert journals() == malformed_jobs and delivered() == [*PROMPTS, prepared_turn, reviewed, malformed_turn]
             assert {row["id"] for row in cli("agent", "list")} == {
                 first_agent, second_agent, producer_agent, consumer_agent, malformed_agent,
             }

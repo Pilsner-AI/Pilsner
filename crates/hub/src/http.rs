@@ -717,6 +717,7 @@ async fn worker_claim(
             store::now_ms(),
             verified.then_some(&grants),
             h.get("x-pilsner-agent-idle").is_some_and(|v| v == "1"),
+            h.get("x-pilsner-step-output").is_some_and(|v| v == "1"),
         )?;
         Ok(Json(json!({"job":job})))
     })

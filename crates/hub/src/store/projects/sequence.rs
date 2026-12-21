@@ -17,6 +17,8 @@ pub(crate) struct StepSpec {
     pub prompt: String,
     pub max_runtime: String,
     pub idle_timeout: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_schema: Option<Value>,
 }
 
 struct Selected {
@@ -111,7 +113,7 @@ impl Sequence {
         template: Binding,
     ) -> Result<Outcome> {
         let org = input.org;
-        if !(2..=16).contains(&self.steps.len()) {
+        if !(1..=16).contains(&self.steps.len()) {
             return Err(Fault::Internal);
         }
         let Ok(inputs) = trigger.resolve_inputs(&input.event) else {
@@ -122,7 +124,7 @@ impl Sequence {
         let mut steps = Vec::with_capacity(self.steps.len());
         let mut bytes = 0;
         let mut renderer = trigger.clone();
-        // Select, authorize and render the entire revision before reserving the receipt.
+        // Freeze all bindings and invocation input before reserving the receipt.
         for step in self.steps {
             let (env, agent) = step.routing.resolve(&inputs).ok_or(Fault::Internal)?;
             let binding = template.routed(&step.routing, env, agent)?;
@@ -141,13 +143,25 @@ impl Sequence {
                 return Ok(Outcome::GrantChanged);
             }
             renderer.run.prompt = step.prompt;
-            let Ok(prompt) = renderer.render_with_inputs(&input.event, &inputs) else {
+            let Ok(prepared) = renderer.prepare_step_prompt(&input.event, &inputs) else {
                 return Ok(Outcome::InvalidInput);
             };
-            bytes += prompt.len();
-            if bytes > 512 * 1024 || prompt.trim().is_empty() {
+            bytes += prepared.static_bytes();
+            if bytes > 512 * 1024 {
                 return Ok(Outcome::InvalidInput);
             }
+            let (prompt, deferred) = if prepared.deferred() {
+                if steps.is_empty() {
+                    return Err(Fault::Internal);
+                }
+                (String::new(), Some(serde_json::to_string(&prepared)?))
+            } else {
+                let prompt = prepared.render(&BTreeMap::new()).map_err(Fault::Invalid)?;
+                if prompt.trim().is_empty() || prompt.contains('\0') {
+                    return Ok(Outcome::InvalidInput);
+                }
+                (prompt, None)
+            };
             let spec = model::RunSpec {
                 target: model::Target {
                     workspace: binding.workspace.clone(),
@@ -166,6 +180,8 @@ impl Sequence {
                     worker,
                     spec,
                 },
+                step.output_schema.map(|value| value.to_string()),
+                deferred,
             ));
         }
         let (route, delivery) = manual_receipt_key(input);
@@ -196,16 +212,17 @@ impl Sequence {
             "INSERT INTO project_run_workflows(run_id,org,project,version,workflow) VALUES(?1,?2,?3,?4,?5)",
             params![run,org,input.project,version,input.name])?;
         tx.execute(
-            "INSERT INTO project_run_sequences(run_id,position,deadline_ms,step_count) VALUES(?1,0,?2,?3)",
-            params![run, deadline, steps.len() as i64],
+            "INSERT INTO project_run_sequences(run_id,position,deadline_ms,step_count,prompt_bytes)
+             VALUES(?1,0,?2,?3,?4)",
+            params![run, deadline, steps.len() as i64, bytes as i64],
         )?;
         idle::register(tx, &run, &first.spec)?;
-        for (index, (name, selected)) in steps.into_iter().enumerate() {
+        for (index, (name, selected, schema, deferred)) in steps.into_iter().enumerate() {
             let state = if index == 0 { "active" } else { "waiting" };
-            tx.execute("INSERT INTO project_run_steps(job_id,run_id,position,step_name,worker,workspace,binding,spec,state)
-                        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![id(),run,index as i64,name,
+            tx.execute("INSERT INTO project_run_steps(job_id,run_id,position,step_name,worker,workspace,binding,spec,state,output_schema,deferred_prompt)
+                        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",params![id(),run,index as i64,name,
                             selected.worker,selected.binding.workspace,serde_json::to_string(&selected.binding)?,
-                            serde_json::to_string(&selected.spec)?,state])?;
+                            serde_json::to_string(&selected.spec)?,state,schema,deferred])?;
         }
         audit(tx, org, "project_dispatch", &run, now)?;
         public_manual::outcome(receipt, run, "queued")
@@ -222,17 +239,21 @@ impl Selected {
 
 // The public run remains the lease owner in the existing scheduler. Only
 // the worker sees the unique per-step ID, including after lease renewal.
-pub(in crate::store) fn worker_job(conn: &Connection, run: &str) -> Result<Option<String>> {
-    Ok(conn
-        .query_row(
-            "SELECT s.job_id FROM project_run_sequences q JOIN runs r ON r.id=q.run_id
+pub(in crate::store) fn worker_job(
+    conn: &Connection,
+    run: &str,
+) -> Result<Option<(String, Option<Value>)>> {
+    conn.query_row(
+        "SELECT s.job_id,s.output_schema FROM project_run_sequences q JOIN runs r ON r.id=q.run_id
              LEFT JOIN project_run_steps s ON s.run_id=q.run_id AND s.position=q.position
                AND s.state='active' AND s.worker=r.worker AND s.workspace=r.workspace
              WHERE q.run_id=?1",
-            params![run],
-            |r| r.get(0),
-        )
-        .optional()?)
+        params![run],
+        |r| Ok((r.get::<String>(0)?, r.get::<Option<String>>(1)?)),
+    )
+    .optional()?
+    .map(|(job, raw)| Ok((job, raw.as_deref().map(serde_json::from_str).transpose()?)))
+    .transpose()
 }
 
 pub(in crate::store) enum Target {
@@ -293,29 +314,46 @@ pub(in crate::store) fn finish(
     grants: &ProjectGrants,
     now: i64,
 ) -> Result<()> {
-    let (position, deadline, count): (i64, i64, i64) = tx.query_row(
-        "SELECT position,deadline_ms,step_count FROM project_run_sequences WHERE run_id=?1",
+    let (position, deadline, count, schema): (i64, i64, i64, Option<String>) = tx.query_row(
+        "SELECT q.position,q.deadline_ms,q.step_count,s.output_schema FROM project_run_sequences q
+         JOIN project_run_steps s ON s.run_id=q.run_id AND s.position=q.position
+         WHERE q.run_id=?1 AND s.state='active'",
         params![run],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     )?;
+    let mut status = report.status.as_str();
+    let mut result = None;
+    if status == "succeeded"
+        && let Some(schema) = schema
+    {
+        let schema = serde_json::from_str(&schema)?;
+        match &report.output {
+            Some(output) if crate::step_output::accepts(&schema, output) => {
+                result = Some(output.to_string());
+            }
+            _ => status = "failed",
+        }
+    }
     if tx.execute(
-        "UPDATE project_run_steps SET state=?3,completion=?4
+        "UPDATE project_run_steps SET state=?3,completion=?4,output_json=?5
                    WHERE run_id=?1 AND position=?2 AND state='active'",
-        params![run, position, report.status, fingerprint(report)?],
+        params![run, position, status, fingerprint(report)?, result],
     )? != 1
     {
         return Err(Fault::Internal);
     }
-    if report.status != "succeeded" {
-        skip_pending(tx, run)?;
-        return Ok(());
+    if status != report.status {
+        return fail_resolution(tx, org, run, now, "step output did not match schema");
+    }
+    if status != "succeeded" {
+        return skip_pending(tx, run);
     }
     if position + 1 == count {
         return Ok(());
     }
     let next = tx
         .query_row(
-            "SELECT worker,binding,spec FROM project_run_steps
+            "SELECT worker,binding,spec,deferred_prompt FROM project_run_steps
             WHERE run_id=?1 AND position=?2 AND state='waiting'",
             params![run, position + 1],
             |r| {
@@ -323,12 +361,13 @@ pub(in crate::store) fn finish(
                     r.get::<String>(0)?,
                     r.get::<String>(1)?,
                     r.get::<String>(2)?,
+                    r.get::<Option<String>>(3)?,
                 ))
             },
         )
         .optional()?;
-    let (worker, raw, spec) = next.ok_or(Fault::Internal)?;
-    let step = Selected {
+    let (worker, raw, spec, deferred) = next.ok_or(Fault::Internal)?;
+    let mut step = Selected {
         worker,
         binding: serde_json::from_str(&raw)?,
         spec: serde_json::from_str(&spec)?,
@@ -348,6 +387,16 @@ pub(in crate::store) fn finish(
     if step.spec.target.workspace != binding.workspace
         || step.spec.agent.provider != binding.provider
     {
+        return Err(Fault::Internal);
+    }
+    if let Some(raw) = deferred {
+        let template = serde_json::from_str(&raw)?;
+        let Some(prompt) = resolve_prompt(tx, run, template)? else {
+            return fail_resolution(tx, org, run, now, "step prompt could not be resolved");
+        };
+        step.spec.prompt = prompt;
+    }
+    if step.spec.prompt.trim().is_empty() {
         return Err(Fault::Internal);
     }
     let until = step.until(now, deadline)?;
@@ -378,6 +427,55 @@ pub(in crate::store) fn finish(
     )?;
     idle::register(tx, run, &step.spec)?;
     audit(tx, org, "project_step_advanced", run, now)
+}
+
+fn resolve_prompt(
+    tx: &Transaction<'_>,
+    run: &str,
+    template: model::StepPrompt,
+) -> Result<Option<String>> {
+    let rows = tx.query(
+        "SELECT step_name,output_json FROM project_run_steps
+         WHERE run_id=?1 AND state='succeeded' AND output_schema IS NOT NULL",
+        params![run],
+        |r| Ok((r.get::<String>(0)?, r.get::<String>(1)?)),
+    )?;
+    let mut outputs = BTreeMap::new();
+    for (name, json) in rows {
+        outputs.insert(name, serde_json::from_str(&json)?);
+    }
+    let Ok(prompt) = template.render(&outputs) else {
+        return Ok(None);
+    };
+    if prompt.trim().is_empty() || prompt.contains('\0') {
+        return Ok(None);
+    }
+    // Literal bytes were charged at admission. Only new substitutions count here.
+    let extra = (prompt.len() - template.static_bytes()) as i64;
+    if tx.execute(
+        "UPDATE project_run_sequences SET prompt_bytes=prompt_bytes+?2
+         WHERE run_id=?1 AND prompt_bytes+?2<=524288",
+        params![run, extra],
+    )? != 1
+    {
+        return Ok(None);
+    }
+    Ok(Some(prompt))
+}
+
+fn fail_resolution(
+    tx: &Transaction<'_>,
+    org: &str,
+    run: &str,
+    now: i64,
+    reason: &'static str,
+) -> Result<()> {
+    tx.execute(
+        "UPDATE runs SET state='failed',details=?2,session_available=FALSE WHERE id=?1",
+        params![run, reason],
+    )?;
+    skip_pending(tx, run)?;
+    audit(tx, org, "project_step_resolution_failed", run, now)
 }
 
 pub(in crate::store) fn skip_pending(conn: &Connection, run: &str) -> Result<()> {

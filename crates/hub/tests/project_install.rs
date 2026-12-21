@@ -1920,6 +1920,70 @@ async fn assert_typed_sequence(open: impl Fn() -> Store) {
     same_sequence_receipt(&replay.1, &first.1);
     assert_eq!(replay.1["workflowStatus"], "succeeded");
     assert!(claim_json(&app, &worker, caps).await.is_null());
+
+    // A producer can also be the final job. Never copy its private result
+    // to the unpaged activity view, which carries legacy worker details.
+    let producer = TYPED_SEQUENCE.split_once("  - id: review").unwrap().0;
+    let version = install_reply(
+        request(&app, INSTALL, &configure, Some(bundle(HUB, producer))).await,
+        2,
+    );
+    let body = manual(&version["versionId"], "single-output");
+    let accepted = request(&app, MANUAL, &dispatch, Some(body.clone())).await;
+    assert_eq!(accepted.0, StatusCode::OK);
+    assert!(claim(&app, &worker).await.is_none());
+    let job = claim_json(&app, &worker, caps).await;
+    let sensitive = "private-result-fixture";
+    assert_eq!(
+        worker_report(
+            &app,
+            &worker,
+            job["run_id"].as_str().unwrap(),
+            json!({"lease_token":job["lease_token"],"status":"succeeded",
+               "output":{"repo":sensitive,"detail":{"count":3}}}),
+        )
+        .await,
+        StatusCode::NO_CONTENT
+    );
+    let completed = request(&app, MANUAL, &dispatch, Some(body)).await;
+    same_sequence_receipt(&completed.1, &accepted.1);
+    assert_eq!(completed.1["workflowStatus"], "succeeded");
+    assert!(!completed.1.to_string().contains(sensitive));
+    let history = serde_json::to_string(&open().activity(&org, 10, 0, None).unwrap()).unwrap();
+    assert!(history.contains(accepted.1["triggerRunId"].as_str().unwrap()));
+    assert!(!history.contains(sensitive));
+
+    // An otherwise valid schema result cannot inject a NUL into a CLI argument
+    // or overflow a prompt. Both errors must leave the successor unclaimed.
+    let with_prefix = TYPED_SEQUENCE.replace("Review ", &"x".repeat(1024));
+    let version = install_reply(
+        request(&app, INSTALL, &configure, Some(bundle(HUB, &with_prefix))).await,
+        3,
+    );
+    for (key, repo) in [
+        ("oversize-output", "x".repeat(65000)),
+        ("nul-output", "a\0b".into()),
+    ] {
+        let body = manual(&version["versionId"], key);
+        let admitted = request(&app, MANUAL, &dispatch, Some(body.clone())).await;
+        assert_eq!(admitted.0, StatusCode::OK);
+        let job = claim_json(&app, &worker, caps).await;
+        assert_eq!(
+            worker_report(
+                &app,
+                &worker,
+                job["run_id"].as_str().unwrap(),
+                json!({"lease_token":job["lease_token"],"status":"succeeded",
+                   "output":{"repo":repo,"detail":{"count":3}}}),
+            )
+            .await,
+            StatusCode::NO_CONTENT
+        );
+        let failed = request(&app, MANUAL, &dispatch, Some(body)).await;
+        same_sequence_receipt(&failed.1, &admitted.1);
+        assert_eq!(failed.1["workflowStatus"], "failed");
+        assert!(claim_json(&app, &worker, caps).await.is_null());
+    }
 }
 
 #[tokio::test]
@@ -1945,7 +2009,7 @@ async fn sqlite_project_install_and_manual_dispatch() {
         || Store::open(&path, BOOTSTRAP).unwrap(),
         || {
             // This temporary fixture now has a queued single-workflow delivery.
-            // Remove the v12 through v14 additions to recreate the previous layout.
+            // Remove the v12 through v15 additions to recreate the previous layout.
             rusqlite::Connection::open(&path)
                 .unwrap()
                 .execute_batch(

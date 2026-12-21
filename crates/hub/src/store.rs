@@ -37,7 +37,7 @@ type ExistingLease = (
     bool,
 );
 pub const LEASE_MS: i64 = 30_000;
-const VERSION: i64 = 14;
+const VERSION: i64 = 15;
 const WEBHOOK_LIMIT: i64 = 60;
 const SCOPES: &[&str] = &[
     "configure",
@@ -206,6 +206,8 @@ pub struct Job {
     pub deadline_ms: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idle_timeout_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_schema: Option<Value>,
     pub attempt: i64,
     pub agent_id: Option<String>,
 }
@@ -346,6 +348,10 @@ impl Store {
                 migration.batch(include_str!("project_sequences.sql"))?;
                 migration.batch("PRAGMA user_version = 14")?;
             }
+            if version < 15 {
+                migration.batch(include_str!("project_step_outputs.sql"))?;
+                migration.batch("PRAGMA user_version = 15")?;
+            }
         } else {
             // Schema installation can flush many new relations. Keep the
             // regular query and lock budgets for all subsequent requests.
@@ -402,6 +408,9 @@ impl Store {
             }
             if version < 14 {
                 migration.batch(include_str!("project_sequences.sql"))?;
+            }
+            if version < 15 {
+                migration.batch(include_str!("project_step_outputs.sql"))?;
                 migration.execute(
                     "UPDATE pilsner_hub_schema_version SET version=?1 WHERE singleton=TRUE",
                     params![VERSION],
@@ -971,7 +980,7 @@ impl Store {
     }
 
     pub fn claim(&self, worker: &str, auth: &str, now: i64) -> Result<Option<Job>> {
-        self.claim_with_projects(worker, auth, now, None, false)
+        self.claim_with_projects(worker, auth, now, None, false, false)
     }
 
     pub(crate) fn claim_with_projects(
@@ -981,6 +990,7 @@ impl Store {
         now: i64,
         grants: Option<&crate::project_grants::ProjectGrants>,
         idle_capable: bool,
+        output_capable: bool,
     ) -> Result<Option<Job>> {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
@@ -1018,17 +1028,19 @@ impl Store {
              LEFT JOIN workers pw ON pw.id=p.worker AND pw.revoked_ms IS NULL
              WHERE r.org=?1 AND r.workspace IN (SELECT value FROM json_each(?2))
                AND (i.run_id IS NULL OR ?6)
+               AND (?7 OR NOT EXISTS (SELECT 1 FROM project_run_steps s WHERE s.run_id=r.id
+                    AND s.state='active' AND s.output_schema IS NOT NULL))
                AND (r.trigger_name NOT LIKE 'project:%' OR (?5 AND r.worker=?3))
                AND ((r.state='queued'
                  AND (p.state IS NULL OR p.state NOT IN ('queued','leased','running'))
                  AND (p.state IS DISTINCT FROM 'succeeded' OR p.session_available=FALSE OR pw.id IS NULL OR pw.id=?3))
                  OR (r.state IN ('leased','running') AND r.worker=?3 AND r.lease_until_ms<=?4))
              ORDER BY CASE WHEN r.state='queued' THEN 1 ELSE 0 END,r.run_order LIMIT 1",
-            params![org,workspaces,worker,now,grants.is_some(),idle_capable], |r| Ok((
+            params![org,workspaces,worker,now,grants.is_some(),idle_capable,output_capable], |r| Ok((
               r.get::<String>(0)?,r.get::<String>(1)?,r.get::<String>(2)?,r.get::<String>(3)?,r.get::<i64>(4)?,r.get::<i64>(5)?,r.get::<Option<String>>(6)?,r.get::<bool>(7)?,r.get::<Option<i64>>(8)?
             ))
         ).optional()?.map(|(run_id,workspace,agent,prompt,deadline_ms,attempts,agent_id,project,idle_timeout_ms)| -> Result<_> {
-            Ok((Job{run_id,expected_cwd:None,workspace,agent:serde_json::from_str(&agent)?,prompt,deadline_ms,idle_timeout_ms,
+            Ok((Job{run_id,expected_cwd:None,output_schema:None,workspace,agent:serde_json::from_str(&agent)?,prompt,deadline_ms,idle_timeout_ms,
                 lease_token:token(),attempt:attempts+1,agent_id},project))
         }).transpose()?;
         if let Some((job, project)) = result.as_mut() {
@@ -1044,8 +1056,9 @@ impl Store {
             idle::first_claim(&tx, job, now)?;
             tx.execute("UPDATE runs SET state='leased',worker=?2,lease_verifier=?3,lease_until_ms=?4,attempts=?5,status_changed_ms=?6,resume_agent_id=?7 WHERE id=?1",
                 params![job.run_id,worker,digest(&job.lease_token).as_slice(),(now+LEASE_MS).min(job.deadline_ms),job.attempt,now,job.agent_id])?;
-            if *project && let Some(step) = sequence::worker_job(&tx, &job.run_id)? {
+            if *project && let Some((step, schema)) = sequence::worker_job(&tx, &job.run_id)? {
                 job.run_id = step;
+                job.output_schema = schema;
             }
         }
         tx.commit()?;
@@ -1175,6 +1188,8 @@ impl Store {
             }
             idle::observe(&tx, run, observation, now, deadline)?;
         }
+        // A sequence result is private material for later jobs, never an activity detail.
+        let details = if sequence.is_some() { None } else { details };
         tx.execute(
             "UPDATE runs SET state=?2,details=?3,status_changed_ms=?4,lease_until_ms=?5,
             local_agent_id=COALESCE(local_agent_id,?6),session_available=?7 WHERE id=?1",

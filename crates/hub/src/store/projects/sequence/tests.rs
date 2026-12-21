@@ -89,6 +89,7 @@ impl Fixture {
                                     id: "first".into(),
                                     routing: routing.clone(),
                                     prompt: "first".into(),
+                                    output_schema: None,
                                     max_runtime: first.into(),
                                     idle_timeout: first_idle.map(str::to_owned),
                                 },
@@ -96,6 +97,7 @@ impl Fixture {
                                     id: "next".into(),
                                     routing,
                                     prompt: "next".into(),
+                                    output_schema: None,
                                     max_runtime: "2m".into(),
                                     idle_timeout: Some("45s".into()),
                                 },
@@ -143,6 +145,7 @@ impl Fixture {
                 at,
                 Some(&self.grants),
                 true,
+                false,
             )
             .unwrap()
     }

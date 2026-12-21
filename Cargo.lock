@@ -2589,6 +2589,7 @@ dependencies = [
  "clap",
  "ed25519-dalek",
  "hmac",
+ "jsonschema",
  "native-tls",
  "pilsner-hub-bundle",
  "postgres",

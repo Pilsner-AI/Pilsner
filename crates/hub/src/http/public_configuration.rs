@@ -2,7 +2,7 @@
 use super::{AppState, background, bearer, public_validate as common};
 use crate::store::PublicScope;
 use crate::{
-    model::{Agent, InputRule, runtime_ms, valid_slug, validate_workflow_prompt},
+    model::{Agent, InputRule, runtime_ms, valid_slug, validate_step_prompt},
     project_grants::{MAX_ENVIRONMENTS, Project, ProjectGrants, bounded_aliases, valid_cwd},
     store::{
         Fault,
@@ -135,6 +135,20 @@ struct Step<P, S> {
     max_runtime: Option<String>,
     idle_timeout: Option<String>,
     prompt: P,
+    #[serde(default, deserialize_with = "declared_output")]
+    output: Option<DeclaredOutput>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DeclaredOutput {
+    schema: Value,
+}
+
+fn declared_output<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<DeclaredOutput>, D::Error> {
+    DeclaredOutput::deserialize(input).map(Some)
 }
 
 #[derive(Debug)]
@@ -380,10 +394,11 @@ fn install_spec(hub: &Hub, workflow: &Workflow, project: &Project) -> Result<Ins
                 .unwrap_or(max_runtime)
                 .to_owned(),
             idle_timeout: step.idle_timeout.clone(),
+            output_schema: step.output.as_ref().map(|output| output.schema.clone()),
         })
     };
     let first = spec(steps.next().expect("compiler requires at least one step"))?;
-    let sequence = if workflow.steps.len() == 1 {
+    let sequence = if workflow.steps.len() == 1 && first.output_schema.is_none() {
         None
     } else {
         let steps = std::iter::once(Ok(StepSpec {
@@ -392,6 +407,7 @@ fn install_spec(hub: &Hub, workflow: &Workflow, project: &Project) -> Result<Ins
             prompt: first.prompt.clone(),
             max_runtime: first.max_runtime.clone(),
             idle_timeout: first.idle_timeout.clone(),
+            output_schema: first.output_schema.clone(),
         }))
         .chain(steps.map(spec))
         .collect::<Result<_, _>>()?;
@@ -525,6 +541,7 @@ fn compile_workflow(
             )
         })?;
     let mut ids = BTreeSet::new();
+    let mut schemas = BTreeMap::new();
     let mut steps = Vec::with_capacity(workflow.steps.len());
     let mut prompt_bytes = 0;
     for (index, step) in workflow.steps.into_iter().enumerate() {
@@ -541,6 +558,7 @@ fn compile_workflow(
             max_runtime,
             idle_timeout,
             prompt,
+            output,
         }: Step<Prompt, String> = serde_yaml::from_value(step).map_err(|_| {
             issue(
                 json!(["files", flow_file.path, "steps", index]),
@@ -560,9 +578,15 @@ fn compile_workflow(
                 "Expanded prompts in a workflow cannot exceed 512 KiB total.",
             ));
         }
-        if prompt.trim().is_empty() || validate_workflow_prompt(&workflow.inputs, &prompt).is_err()
+        if prompt.trim().is_empty()
+            || validate_step_prompt(&workflow.inputs, &prompt, &schemas).is_err()
         {
             return Err(field("prompt", "Invalid step prompt or input reference."));
+        }
+        if let Some(output) = &output {
+            crate::step_output::validate_schema(&output.schema)
+                .map_err(|message| field("output", message))?;
+            schemas.insert(id.clone(), output.schema.clone());
         }
         let step_runtime = max_runtime
             .as_deref()
@@ -598,6 +622,7 @@ fn compile_workflow(
             max_runtime,
             idle_timeout,
             prompt,
+            output,
         });
     }
     Ok(Workflow {
@@ -791,6 +816,10 @@ mod tests {
             ),
             (
                 format!("{SECOND}    output: {{schema: {{type: object}}}}\n"),
+                json!(["files", FLOW, "steps", 1, "output"]),
+            ),
+            (
+                format!("{SECOND}    unsupported: true\n"),
                 json!(["files", FLOW, "steps", 1]),
             ),
             (
