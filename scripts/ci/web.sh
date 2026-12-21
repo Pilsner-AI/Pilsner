@@ -73,11 +73,14 @@ case "$mode" in
         TMPDIR=/tmp python3 -B tests/sdk_projects_journey.py "$CARGO_TARGET_DIR/debug/pilsner" apps/workspace/packages/client/dist/index.js
         TMPDIR=/tmp python3 -B tests/sdk_providers_journey.py "$CARGO_TARGET_DIR/debug/pilsner" apps/workspace/packages/client/dist/index.js
         TMPDIR=/tmp python3 -B tests/sdk_terminals_journey.py "$CARGO_TARGET_DIR/debug/pilsner" apps/workspace/packages/client/dist/index.js
+        TMPDIR=/tmp python3 -B tests/sdk_tool_policy_journey.py "$CARGO_TARGET_DIR/debug/pilsner" apps/workspace/packages/client/dist/index.js
+        TMPDIR=/tmp python3 -B tests/sdk_acp_policy_journey.py "$CARGO_TARGET_DIR/debug/pilsner" apps/workspace/packages/client/dist/index.js
         TMPDIR=/tmp python3 -B tests/project_clone_journey.py "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp python3 -B tests/project_suggestions_journey.py "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp python3 -B tests/schedule_wire_journey.py "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp node apps/workspace/scripts/smoke-host.mjs "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp node apps/workspace/scripts/smoke-paired-hosts.mjs "$CARGO_TARGET_DIR/debug/pilsner"
+        TMPDIR=/tmp node apps/workspace/scripts/smoke-permission-actions.mjs "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp node apps/workspace/scripts/smoke-timeline-limit.mjs "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp node apps/workspace/scripts/smoke-provider-children.mjs "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp node apps/workspace/scripts/smoke-background-work.mjs "$CARGO_TARGET_DIR/debug/pilsner"

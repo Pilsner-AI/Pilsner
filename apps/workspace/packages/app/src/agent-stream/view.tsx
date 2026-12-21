@@ -1756,10 +1756,10 @@ function PermissionRequestCard({
       handleResponse({
         behavior: "deny",
         selectedActionId: action.id,
-        message: "Denied by user",
+        ...(request.acceptsMessage === false ? {} : { message: "Denied by user" }),
       });
     },
-    [handleResponse],
+    [handleResponse, request.acceptsMessage],
   );
 
   const optionsContainerStyle = useMemo(
@@ -1810,7 +1810,8 @@ function PermissionRequestCard({
           const isRespondingAction = respondingActionId === action.id;
           const Icon = action.behavior === "allow" ? ThemedCheckIcon : ThemedXIcon;
           let testID: string;
-          if (action.behavior === "deny") testID = "permission-request-deny";
+          if (action.id === "cancel") testID = "permission-request-action-cancel";
+          else if (action.behavior === "deny") testID = "permission-request-deny";
           else if (action.id === "accept" || action.id === "implement")
             testID = "permission-request-accept";
           else testID = `permission-request-action-${action.id}`;

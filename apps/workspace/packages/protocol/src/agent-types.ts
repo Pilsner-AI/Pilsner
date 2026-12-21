@@ -558,6 +558,8 @@ export interface AgentPermissionAction {
 }
 
 export interface AgentPermissionRequest {
+  /** Pilsner: false for decision-only callbacks that cannot accept a denial note. */
+  acceptsMessage?: boolean;
   id: string;
   provider: AgentProvider;
   name: string;

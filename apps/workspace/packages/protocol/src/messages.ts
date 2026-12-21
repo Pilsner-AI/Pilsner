@@ -678,6 +678,7 @@ const McpToolIdentitySchema = z.object({
 
 export const AgentPermissionRequestPayloadSchema: z.ZodType<AgentPermissionRequest, unknown> =
   z.object({
+    acceptsMessage: z.boolean().optional(),
     id: z.string(),
     provider: AgentProviderSchema,
     name: z.string(),
