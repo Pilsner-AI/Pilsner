@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Real foreground daemon crash and recovery on synthetic Codex sessions."""
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,11 @@ import subprocess
 import sys
 import tempfile
 import time
+
+
+STARTUP_TIMEOUT = 12
+STATUS_TIMEOUT = 15
+LOG_MARKERS = {"checkout_missing", "agents_recovered", "ready", "shutdown", "stopped"}
 
 
 def eventually(read, accept, timeout=12):
@@ -19,6 +25,35 @@ def eventually(read, accept, timeout=12):
         if time.monotonic() >= deadline:
             raise AssertionError(f"condition timed out, last value: {value!r}")
         time.sleep(.05)
+
+
+@contextmanager
+def cleanup_after(close, label):
+    try:
+        yield
+    except BaseException:
+        try:
+            close()
+        except Exception:
+            print(f"cleanup failed: {label}", file=sys.stderr)
+        raise
+    else:
+        close()
+
+
+def reap_child(process):
+    # Signal the owned child directly. The endpoint may still describe a prior daemon.
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                raise AssertionError("child still running after kill") from None
+            raise AssertionError("child did not terminate within 10s") from None
 
 
 class Fixture:
@@ -42,6 +77,8 @@ class Fixture:
         }}
         (self.home / "config.json").write_text(json.dumps(config))
         self.process = None
+        self.crashed_pid = None
+        self.launches = 0
         self.output = root / "daemon.log"
 
     def run(self, *args, fail=False):
@@ -55,19 +92,96 @@ class Fixture:
 
     def start(self):
         assert self.process is None
-        with self.output.open("ab") as log:
-            self.process = subprocess.Popen([*self.command, "daemon", "run"], env=self.env,
-                                            stdout=log, stderr=log)
-        def endpoint():
-            assert self.process.poll() is None, self.output.read_text()
-            try:
-                return json.loads(self.endpoint.read_text())
-            except (FileNotFoundError, json.JSONDecodeError):
-                return {}
-        info = eventually(endpoint, lambda value: value.get("pid") == self.process.pid)
-        ready = self.run("daemon", "status")
-        assert ready["pid"] == self.process.pid
+        self.launches += 1
+        began = time.monotonic()
+        observations = set()
+        state = "not-checked"
+        endpoint_elapsed = None
+
+        def fail(reason):
+            elapsed = time.monotonic() - began
+            seen = ",".join(sorted(observations)) or "none"
+            ready = f"{endpoint_elapsed:.2f}s" if endpoint_elapsed is not None else "no"
+            child_exit = self.process.poll() if self.process is not None else None
+            raise AssertionError(
+                f"daemon startup failed: launch={self.launches} reason={reason} "
+                f"elapsed={elapsed:.2f}s endpoint={state} observed={seen} "
+                f"endpoint-ready={ready} child-exit={child_exit} log-markers={self.log_markers()}"
+            ) from None
+
+        try:
+            with self.output.open("wb") as log:
+                self.process = subprocess.Popen([*self.command, "daemon", "run"], env=self.env,
+                                                stdout=log, stderr=log)
+        except OSError as error:
+            fail(f"launch-error(errno={error.errno})")
+
+        deadline = time.monotonic() + STARTUP_TIMEOUT
+        while True:
+            if self.process.poll() is not None:
+                fail("early-exit")
+            state, info = self.endpoint_state()
+            observations.add(state)
+            if state == "current-pid":
+                endpoint_elapsed = time.monotonic() - began
+                break
+            if time.monotonic() >= deadline:
+                fail("endpoint-timeout")
+            time.sleep(.05)
+
+        try:
+            status = subprocess.run([*self.command, "daemon", "status"], env=self.env,
+                                    capture_output=True, timeout=STATUS_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            fail("status-timeout")
+        except OSError as error:
+            fail(f"status-launch-error(errno={error.errno})")
+        if status.returncode != 0:
+            fail(f"status-exit(code={status.returncode})")
+        try:
+            ready = json.loads(status.stdout)
+        except (UnicodeError, ValueError, RecursionError):
+            fail("status-invalid-json")
+        if not isinstance(ready, dict) or type(ready.get("pid")) is not int:
+            fail("status-invalid-pid")
+        if ready["pid"] != self.process.pid:
+            fail("status-pid-mismatch")
         return info
+
+    def endpoint_state(self):
+        try:
+            info = json.loads(self.endpoint.read_bytes())
+        except FileNotFoundError:
+            return "missing", None
+        except (UnicodeError, ValueError, RecursionError):
+            return "invalid", None
+        except OSError:
+            return "unreadable", None
+        pid = info.get("pid") if isinstance(info, dict) else None
+        if type(pid) is not int or pid <= 0:
+            return "invalid", None
+        if pid == self.process.pid:
+            return "current-pid", info
+        return ("crashed-pid" if pid == self.crashed_pid else "other-pid"), None
+
+    def log_markers(self):
+        try:
+            with self.output.open("rb") as log:
+                size = log.seek(0, os.SEEK_END)
+                log.seek(max(0, size - 16 * 1024))
+                tail = log.read(16 * 1024)
+        except OSError:
+            return "unavailable"
+        markers = set()
+        for line in tail.splitlines():
+            try:
+                entry = json.loads(line)
+            except (UnicodeError, ValueError, RecursionError):
+                continue
+            marker = entry.get("event") if isinstance(entry, dict) else None
+            if isinstance(marker, str) and marker in LOG_MARKERS:
+                markers.add(marker)
+        return ",".join(sorted(markers)) or ("unrecognized" if tail else "empty")
 
     def crash(self):
         process = self.process
@@ -79,20 +193,14 @@ class Fixture:
             assert args == [*(os.fsencode(arg) for arg in [*self.command, "daemon", "run"]), b""]
         process.kill()  # A verified child with this fixture's own endpoint.
         assert process.wait(timeout=10) == -signal.SIGKILL
+        self.crashed_pid = process.pid
         self.process = None
 
     def close(self):
         if self.process is None:
             return
-        try:
-            if self.process.poll() is None:
-                self.run("daemon", "stop")
-                self.process.wait(timeout=10)
-        finally:
-            if self.process.poll() is None:
-                self.process.terminate()
-                self.process.wait(timeout=10)
-            self.process = None
+        process, self.process = self.process, None
+        reap_child(process)
 
     def calls(self):
         if not self.log.exists():
@@ -170,18 +278,14 @@ def rewind_crash(host):
     params = json.dumps({"id": agent, "mode": "conversation", "messageId": f"prompt:{prompts[1]['seq']}"})
     invocation = [*host.command, "--key", "unknown-rewind", "rpc", "agent.rewind", params]
 
-    with subprocess.Popen(invocation, env=host.env, stdout=subprocess.DEVNULL,
-                          stderr=subprocess.DEVNULL) as request:
-        try:
-            eventually(host.calls, lambda calls: any(row["method"] == "thread/fork" for row in calls))
-            assert request.poll() is None
-            assert host.run("daemon", "diagnostics")["storage"]["rewinds"] == {"pending": 1, "needsReview": 0}
-            host.crash()
-            assert request.wait(timeout=10) != 0
-        finally:
-            if request.poll() is None:
-                request.terminate()
-                request.wait(timeout=10)
+    request = subprocess.Popen(invocation, env=host.env, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+    with cleanup_after(lambda: reap_child(request), "rewind request"):
+        eventually(host.calls, lambda calls: any(row["method"] == "thread/fork" for row in calls))
+        assert request.poll() is None
+        assert host.run("daemon", "diagnostics")["storage"]["rewinds"] == {"pending": 1, "needsReview": 0}
+        host.crash()
+        assert request.wait(timeout=10) != 0
 
     restarted = host.start()
     assert restarted["serverId"] == original["serverId"]
@@ -223,11 +327,10 @@ if __name__ == "__main__":
     for scenario in [turn_crash, rewind_crash]:
         with tempfile.TemporaryDirectory(prefix="pilsner-crash-") as directory:
             host = Fixture(binary, Path(directory).resolve())
-            try:
-                scenario(host)
-            except Exception:
-                if host.output.exists():
-                    print(host.output.read_text(), file=sys.stderr)
-                raise
-            finally:
-                host.close()
+            with cleanup_after(host.close, scenario.__name__):
+                try:
+                    scenario(host)
+                except Exception:
+                    print(f"{scenario.__name__}: daemon log markers={host.log_markers()}",
+                          file=sys.stderr)
+                    raise
