@@ -31,7 +31,18 @@ The harness enables `PILSNER_CHECKPOINT_DIAGNOSTICS=1` on the disposable
 daemon and validates its aggregate histograms at each clean stop. The
 summaries have separate complete, incomplete, busy and error counts. They
 contain no SQL, paths, prompt text or per-request identifiers. The flag
-does not change the retention policy.
+does not change the retention policy. A failed workload still records those
+histograms if its daemon stops cleanly. If the stop or histogram validation
+fails, `checkpoint_diagnostics_unavailable` records the fixed reason.
+
+The first worker failure adds one `worker_failure` record before the worker
+pool drains. It shows the failure phase, operation (turn or either replay),
+aggregate phase counts, and the exception class. When Linux proc data is
+available, it also includes daemon resource totals and scheduler state
+counts across at most 128 threads. The descriptor count is capped at 4,096
+and marked if truncated. After draining, `worker_failures` counts the
+allowlisted exception classes, with other classes grouped together. These
+records omit raw errors, IDs, command arguments, prompts, paths, and logs.
 
 ## Browser and terminal latency
 

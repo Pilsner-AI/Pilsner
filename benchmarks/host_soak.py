@@ -13,6 +13,7 @@ import argparse
 from collections import Counter, defaultdict
 from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from hashlib import file_digest
+from itertools import islice
 import json
 from pathlib import Path
 import math
@@ -37,6 +38,11 @@ BUCKETS = (0.5, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1000, 2000, 5000, 10000, 
 MAX_SAMPLES = 10000
 TURN_RECORD = struct.Struct('!QQQ')
 TAIL_LIMIT = 12
+THREAD_SAMPLE_LIMIT = 128
+FD_SAMPLE_LIMIT = 4096
+WORKER_PHASES = ("idle", "connect", "ping", "cli", "direct_connect", "direct_accept",
+                 "direct_wait", "record", "pacing")
+WORKER_KINDS = ("turn", "same_epoch_replay", "restart_replay")
 
 
 class Failure(Exception):
@@ -52,10 +58,49 @@ class Evidence:
     def __init__(self, stream):
         self.stream = stream
         self.start = time.monotonic()
+        self.lock = threading.Lock()
 
     def write(self, event, **fields):
-        record = {"event": event, "elapsedSeconds": round(time.monotonic() - self.start, 3), **fields}
-        print(json.dumps(record, sort_keys=True, allow_nan=False), file=self.stream, flush=True)
+        with self.lock:
+            record = {"event": event, "elapsedSeconds": round(time.monotonic() - self.start, 3), **fields}
+            print(json.dumps(record, sort_keys=True, allow_nan=False), file=self.stream, flush=True)
+
+
+WORKER_ERRORS = {
+    cls: cls.__name__
+    for cls in (Failure, TimeoutError, subprocess.TimeoutExpired, AssertionError, OSError,
+                ValueError, json.JSONDecodeError, ConnectionResetError, BrokenPipeError, KeyboardInterrupt)
+}
+
+
+class WorkerPhases:
+    def __init__(self, count):
+        self.lock = threading.Lock()
+        self.in_flight = [("idle", "turn")] * count
+        self.errors = Counter()
+
+    def set(self, worker, phase, kind="turn"):
+        with self.lock:
+            self.in_flight[worker] = (phase, kind)
+
+    def failed(self, worker, error):
+        exception = WORKER_ERRORS.get(type(error), "other")
+        with self.lock:
+            first = not self.errors
+            self.errors[exception] += 1
+            if not first:
+                return None
+            failure_phase, failure_kind = self.in_flight[worker]
+            phases = Counter(phase for phase, _ in self.in_flight)
+            replays = Counter(kind for phase, kind in self.in_flight if phase != "idle")
+            return {"firstException": exception, "firstPhase": failure_phase,
+                    "firstKind": failure_kind,
+                    "phaseCounts": {phase: phases[phase] for phase in WORKER_PHASES},
+                    "operationCounts": {kind: replays[kind] for kind in WORKER_KINDS}}
+
+    def exception_counts(self):
+        with self.lock:
+            return {name: self.errors[name] for name in (*WORKER_ERRORS.values(), "other")}
 
 
 class Metrics:
@@ -107,9 +152,12 @@ class Metrics:
             return result
 
 
-def proc_sample(pid, home):
+def proc_sample(pid, home, *, limited=False):
     proc = Path("/proc") / str(pid)
-    result = {"pid": pid, "fd": sum(1 for _ in (proc / "fd").iterdir())}
+    with os.scandir(proc / "fd") as descriptors:
+        count = sum(1 for _ in (islice(descriptors, FD_SAMPLE_LIMIT + 1) if limited else descriptors))
+    result = ({"fd": min(count, FD_SAMPLE_LIMIT), "fdTruncated": count > FD_SAMPLE_LIMIT}
+              if limited else {"pid": pid, "fd": count})
     fields = {"VmRSS": "rssKiB", "VmHWM": "peakRssKiB", "Threads": "threads"}
     for line in (proc / "status").read_text().splitlines():
         field, _, count = line.partition(":")
@@ -125,6 +173,41 @@ def proc_sample(pid, home):
         except FileNotFoundError:
             result[name] = 0
     return result
+
+
+def thread_state_sample(pid):
+    proc = Path("/proc") / str(pid) / "task"
+    states = {key: 0 for key in (*"RSDZTtXxIKWP", "other")}
+    scanned = unreadable = 0
+    truncated = False
+    with os.scandir(proc) as tasks:
+        for task in islice(tasks, THREAD_SAMPLE_LIMIT + 1):
+            if scanned == THREAD_SAMPLE_LIMIT:
+                truncated = True
+                break
+            scanned += 1
+            try:
+                with open(Path(task.path) / "stat", "rb") as stat:
+                    # comm in parentheses can contain spaces or closing parentheses.
+                    tail = stat.read(4096).rsplit(b")", 1)[1].split()
+                    state = tail[0].decode("ascii")
+            except (OSError, IndexError, ValueError):
+                unreadable += 1
+                continue
+            states[state if state in states else "other"] += 1
+    return {"counts": states, "scanned": scanned, "unreadable": unreadable, "truncated": truncated}
+
+
+def failure_resource_samples(pid, home):
+    try:
+        threads = thread_state_sample(pid)
+    except OSError:
+        threads = None
+    try:
+        resources = proc_sample(pid, home, limited=True)
+    except (OSError, Failure, ValueError, IndexError):
+        resources = None
+    return {"threadStates": threads, "resources": resources}
 
 
 CHECKPOINT_BUCKETS_US = (250, 1000, 4000, 16000, 64000, 256000, 1000000, 5000000)
@@ -180,6 +263,32 @@ def checkpoint_summary(log, offset):
     return {"bucketUpperUs": row["bucketUpperUs"], "metrics": metrics}
 
 
+class SoakHost(FixtureHost):
+    def __init__(self, binary, home, env, evidence, diagnostics):
+        super().__init__(binary, home, env)
+        self.evidence = evidence
+        self.diagnostics = diagnostics
+        self.epoch = 0
+        self.diagnostic_offset = 0
+
+    def stop(self):
+        report = self.diagnostics and self.child is not None
+        reason = "host_stop_failed"
+        try:
+            super().stop()
+            if report:
+                reason = "invalid_or_missing_histograms"
+                summary = checkpoint_summary(self.log, self.diagnostic_offset)
+                self.diagnostic_offset = self.log.stat().st_size
+                self.evidence.write("checkpoint_diagnostics", epoch=self.epoch, **summary)
+        except BaseException:
+            if report:
+                self.evidence.write("checkpoint_diagnostics_unavailable", epoch=self.epoch, reason=reason)
+            raise
+        if report:
+            self.epoch += 1
+
+
 def workload(args, evidence, root, metrics):
     home, cwd = root / "home", root / "checkout"
     home.mkdir()
@@ -202,6 +311,7 @@ def workload(args, evidence, root, metrics):
         env["PILSNER_CHECKPOINT_DIAGNOSTICS"] = "1"
     sequence = [0] * args.concurrency
     last = [None] * args.concurrency
+    phases = WorkerPhases(args.concurrency)
     op_timeout = 25
     load_samples = 0
 
@@ -219,18 +329,21 @@ def workload(args, evidence, root, metrics):
             return "cli" if worker % 2 == 0 else "direct"
         return args.transport
 
-    def send(worker, number, agent, endpoint, credential):
+    def send(worker, number, agent, endpoint, credential, kind="turn"):
         mode = transport(worker)
         prompt = f"soak {worker} {number}"
         key = f"soak-send-{worker}-{number}"
         begin = time.monotonic_ns()
         stamps = {}
         if mode == "cli":
+            phases.set(worker, "cli", kind)
             receipt = cli("agent", "send", agent, "--prompt", prompt, "--key", key,
                           "-o", "json", typed=True)
         else:
+            phases.set(worker, "direct_connect", kind)
             with Wire(endpoint["listen"], credential, f"soak-direct-{worker}") as wire:
                 connected = time.monotonic_ns()
+                phases.set(worker, "direct_accept", kind)
                 request = str(uuid4())
                 wire.send("pilsner.request", action="agent.send.scoped", requestId=request,
                           idempotencyKey=key, args={"args":{"id":agent,"prompt":prompt,"images":[],
@@ -239,6 +352,7 @@ def workload(args, evidence, root, metrics):
                 acknowledged = time.monotonic_ns()
                 require(reply.get("accepted") and reply.get("agentId") == agent
                         and isinstance(reply.get("messageId"), str), "direct_send_receipt")
+                phases.set(worker, "direct_wait", kind)
                 request = str(uuid4())
                 wire.send("wait_for_finish_request", requestId=request, agentId=agent,
                           pilsnerMessageId=reply["messageId"], timeoutMs=op_timeout * 1000)
@@ -271,7 +385,8 @@ def workload(args, evidence, root, metrics):
         metrics.save_tail(f"turn_{mode}", epoch=epoch, **intervals)
 
     def replay(worker, number, agent, endpoint, credential, epoch, kind):
-        receipt, begin, end, stages = send(worker, number, agent, endpoint, credential)
+        receipt, begin, end, stages = send(worker, number, agent, endpoint, credential, kind)
+        phases.set(worker, "record", kind)
         require(receipt == last[worker], f"{kind}_mismatch")
         mode = transport(worker)
         duration = ms(end - begin)
@@ -281,10 +396,12 @@ def workload(args, evidence, root, metrics):
             metrics.mark(f"{kind}_{mode}_{stage[:-2]}", elapsed_ms=elapsed)
         metrics.save_tail(f"{kind}_{mode}", epoch=epoch, clientMs=duration, **stages)
 
-    def ping(worker, endpoint, credential, by):
+    def ping(worker, endpoint, credential, by, kind="turn"):
+        phases.set(worker, "connect", kind)
         started = time.monotonic()
         with Wire(endpoint["listen"], credential, f"soak-worker-{worker}") as wire:
             metrics.mark("reconnect", started)
+            phases.set(worker, "ping", kind)
             started = time.monotonic()
             request = str(uuid4())
             wire.send("ping", requestId=request)
@@ -295,7 +412,16 @@ def workload(args, evidence, root, metrics):
         evidence.write("sample", epoch=epoch, phase=phase, **proc_sample(endpoint["pid"], home),
                        **metrics.snapshot())
 
-    with FixtureHost(args.binary, home, env) as host:
+    def worker_failure(index, endpoint, epoch, error, stop=None):
+        first = phases.failed(index, error)
+        if stop is not None:
+            stop.set()
+        metrics.mark("worker_failure")
+        if first is not None:
+            evidence.write("worker_failure", epoch=epoch, **first,
+                           **failure_resource_samples(endpoint["pid"], home))
+
+    with SoakHost(args.binary, home, env, evidence, args.checkpoint_diagnostics) as host:
         started = time.monotonic()
         endpoint = host.start()
         evidence.write("host_start", epoch=0, startupMs=round((time.monotonic() - started) * 1000, 3))
@@ -310,7 +436,6 @@ def workload(args, evidence, root, metrics):
             for index in range(args.concurrency)
         ]
         require(len(set(agents)) == args.concurrency, "agent_identity")
-        diagnostic_offset = 0
         for epoch in range(1 + args.restarts):
             sample(epoch, "idle_start", endpoint)
             stop = threading.Event()
@@ -327,34 +452,43 @@ def workload(args, evidence, root, metrics):
                         receipt, begin, finished, stages = send(index, number, agent, endpoint, credential)
                         require(receipt.get("status") == "completed" and receipt.get("agentId") == agent,
                                 "send_incomplete")
+                        phases.set(index, "record")
                         record_turn(index, number, begin, finished, stages, epoch)
                         sequence[index] += 1
                         last[index] = receipt
                         if sequence[index] % args.replay_every == 0:
                             replay(index, number, agent, endpoint, credential, epoch, "same_epoch_replay")
                         if args.pause_ms:
+                            phases.set(index, "pacing")
                             stop.wait(args.pause_ms / 1000)
-                except BaseException:
-                    metrics.mark("worker_failure")
-                    stop.set()
+                except BaseException as error:
+                    worker_failure(index, endpoint, epoch, error, stop)
                     raise
-
-            with ThreadPoolExecutor(max_workers=args.concurrency) as pool:
-                futures = [pool.submit(worker, index) for index in range(args.concurrency)]
-                try:
-                    while True:
-                        done, pending = wait(futures, timeout=args.sample_interval, return_when=FIRST_EXCEPTION)
-                        if not pending or any(future.exception() for future in done):
-                            break
-                        if host.child.poll() is not None:
-                            raise Failure("host_exited_during_load")
-                        if load_samples < MAX_SAMPLES:
-                            sample(epoch, "load", endpoint)
-                            load_samples += 1
-                    for future in futures:
-                        future.result()
                 finally:
-                    stop.set()
+                    phases.set(index, "idle")
+
+            try:
+                with ThreadPoolExecutor(max_workers=args.concurrency) as pool:
+                    futures = [pool.submit(worker, index) for index in range(args.concurrency)]
+                    try:
+                        while True:
+                            done, pending = wait(futures, timeout=args.sample_interval, return_when=FIRST_EXCEPTION)
+                            if not pending or any(future.exception() for future in done):
+                                break
+                            if host.child.poll() is not None:
+                                raise Failure("host_exited_during_load")
+                            if load_samples < MAX_SAMPLES:
+                                sample(epoch, "load", endpoint)
+                                load_samples += 1
+                        for future in futures:
+                            future.result()
+                    finally:
+                        stop.set()
+            except BaseException:
+                exceptions = phases.exception_counts()
+                if any(exceptions.values()):
+                    evidence.write("worker_failures", epoch=epoch, exceptionCounts=exceptions)
+                raise
             require(all(after > previous for after, previous in zip(sequence, before, strict=True)),
                     "worker_did_not_complete_turn_in_epoch")
             sample(epoch, "drained", endpoint)
@@ -371,13 +505,17 @@ def workload(args, evidence, root, metrics):
                 require(old_credential != credential, "credential_not_rotated")
                 metrics.mark("restart", started)
                 evidence.write("restart", epoch=epoch + 1, **metrics.snapshot())
-                if args.checkpoint_diagnostics:
-                    evidence.write("checkpoint_diagnostics", epoch=epoch,
-                                   **checkpoint_summary(host.log, diagnostic_offset))
-                    diagnostic_offset = host.log.stat().st_size
                 for index, agent in enumerate(agents):
-                    ping(index, endpoint, credential, "restart_ping")
-                    replay(index, sequence[index] - 1, agent, endpoint, credential, epoch + 1, "restart_replay")
+                    try:
+                        ping(index, endpoint, credential, "restart_ping", "restart_replay")
+                        replay(index, sequence[index] - 1, agent, endpoint, credential, epoch + 1, "restart_replay")
+                    except BaseException as error:
+                        worker_failure(index, endpoint, epoch + 1, error)
+                        evidence.write("worker_failures", epoch=epoch + 1,
+                                       exceptionCounts=phases.exception_counts())
+                        raise
+                    finally:
+                        phases.set(index, "idle")
 
         registered = cli("workspace", "list")
         require({row["id"] for row in registered} == {workspace}, "workspace_inventory")
@@ -389,9 +527,6 @@ def workload(args, evidence, root, metrics):
                     "agent_final_state")
         sample(args.restarts, "verified", endpoint)
         host.stop()
-        if args.checkpoint_diagnostics:
-            evidence.write("checkpoint_diagnostics", epoch=args.restarts,
-                           **checkpoint_summary(host.log, diagnostic_offset))
 
     seen = [0] * args.concurrency
     for worker, count in enumerate(sequence):
