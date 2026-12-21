@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { withPinnedClients } from "./pinned_clients.mjs";
 
 const [deps, release, main, listen, owner, neighbor, portText, ledger] = process.argv.slice(2);
@@ -13,6 +14,7 @@ const port = Number(portText);
 assert.ok(Number.isInteger(port) && port > 0 && port <= 65535);
 assert.notEqual(owner, neighbor);
 const prefix = "workspace.script.tunnel.";
+const list = "tunnel.providers.list";
 const url = "https://pilsner-script-fixture.trycloudflare.com";
 
 await withPinnedClients(deps, release, main, async (
@@ -24,7 +26,8 @@ await withPinnedClients(deps, release, main, async (
     send(data, ...args) {
       if (typeof data === "string") {
         const frame = JSON.parse(data);
-        if (frame.message?.type.startsWith(prefix)) requests.set(frame.message.requestId, frame);
+        if (frame.message?.type.startsWith(prefix) || frame.message?.type === list + ".request")
+          requests.set(frame.message.requestId, frame);
       }
       return super.send(data, ...args);
     }
@@ -64,10 +67,28 @@ await withPinnedClients(deps, release, main, async (
     return payload;
   }
 
+  async function discover() {
+    const requestId = randomUUID();
+    const payload = await client.listTunnelProviders(requestId);
+    const inbound = WSInboundMessageSchema.parse(requests.get(requestId)).message;
+    const raw = replies.get(requestId);
+    const outbound = WSOutboundMessageSchema.parse(raw).message;
+    assert.deepEqual(inbound, { type: list + ".request", requestId });
+    assert.equal(outbound.type, list + ".response");
+    assert.equal(outbound.payload.requestId, requestId);
+    assert.deepEqual(outbound.payload, payload);
+    assert.deepEqual(payload.providers.map(profile => profile.id), ["preview"]);
+    assert.equal(payload.providers[0].availability.status, "available");
+    for (const marker of [dirname(ledger), "service_fixture.py", "synthetic-tunnel", "hidden-"]) {
+      assert.ok(!JSON.stringify(raw).includes(marker), "Discovery exposed internal configuration");
+    }
+  }
+
   const spawns = () => readFileSync(ledger, "utf8").trim().split("\n").map(line => JSON.parse(line));
   try {
     await client.connect();
     assert.equal(client.getLastServerInfoMessage()?.features?.workspaceScriptTunnels, true);
+    await discover();
     const count = spawns().length;
     const denied = await call("open", neighbor);
     assert.ok(denied.error);
@@ -98,7 +119,7 @@ await withPinnedClients(deps, release, main, async (
     assert.equal(closed.script.lifecycle, "running");
     assert.equal(closed.script.port, port);
     assert.equal(closed.script.tunnel ?? null, null);
-    console.log("PASS: " + label + " SDK scoped tunnel open, reuse and close");
+    console.log("PASS: " + label + " SDK scoped tunnel discovery, open, reuse and close");
   } finally {
     await client.close();
   }

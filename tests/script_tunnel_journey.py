@@ -20,6 +20,7 @@ PROFILE = "preview"
 SCRIPT = "web"
 URL = "https://pilsner-script-fixture.trycloudflare.com"
 RPC = "workspace.script.tunnel."
+LIST = "tunnel.providers.list"
 FAKE = """#!/usr/bin/python3
 import json, os, pathlib, signal, sys
 root = pathlib.Path(__file__).parent
@@ -82,15 +83,30 @@ def exercise(binary, root, sdk):
     def reaped(pid):
         eventually("fake tunnel process reaped", lambda: alive(pid), lambda value: not value)
 
-    def install(workspace, port):
+    def install(workspace, port, *, decoys=()):
         profiles_file.write_text(json.dumps({"version": 1, "enabled": True, "profiles": [{
             "id": PROFILE, "provider": "cloudflared", "binary": str(fake),
             "workspaceIds": [workspace], "localHost": "127.0.0.1", "localPort": port,
-        }]}))
+        }, *[{
+            "id": name, "provider": "cloudflared", "binary": str(fake),
+            "workspaceIds": [other_workspace], "localHost": "127.0.0.1", "localPort": other_port,
+        } for name, other_workspace, other_port in decoys]]}))
         assert cli("daemon", "reload")["reloaded"]
 
-    def request(wire, action, workspace, *, script_name=SCRIPT, provider=PROFILE, failed=False):
+    def providers(wire, expected):
         request_id = str(uuid4())
+        wire.send(LIST + ".request", requestId=request_id)
+        reply = wire.receive(LIST + ".response", request_id)
+        assert reply["requestId"] == request_id
+        assert [entry["id"] for entry in reply["providers"]] == expected, reply
+        assert all(entry["availability"]["status"] == "available" for entry in reply["providers"])
+        encoded = json.dumps(reply)
+        for private in (str(root), "service_fixture.py", "synthetic-tunnel", "hidden-"):
+            assert private not in encoded, "Profile discovery exposed internal configuration"
+
+    def request(wire, action, workspace, *, script_name=SCRIPT, provider=PROFILE, failed=False,
+                request_id=None):
+        request_id = request_id or str(uuid4())
         fields = {"providerId": provider} if action == "open" else {}
         wire.send(RPC + action + ".request", requestId=request_id, workspaceId=workspace,
                   scriptName=script_name, **fields)
@@ -132,11 +148,16 @@ def exercise(binary, root, sdk):
             install(owner, wrong_port)
             with wire("script-tunnel-wrong-port") as peer:
                 request(peer, "open", owner, failed=True)
+                providers(peer, [])
                 assert not spawns()
 
-            install(owner, port)
+            install(owner, port, decoys=[
+                ("hidden-owner-wrong-port", owner, wrong_port),
+                ("hidden-neighbor-wrong-port", neighbor, port),
+            ])
             with wire("script-tunnel-owner") as peer:
                 assert peer.server_info["features"]["workspaceScriptTunnels"] is True
+                providers(peer, [PROFILE])
                 request(peer, "open", neighbor, failed=True)
                 request(peer, "open", owner, script_name=" web ", failed=True)
                 request(peer, "open", owner, provider="not-configured", failed=True)
@@ -154,10 +175,21 @@ def exercise(binary, root, sdk):
                 assert spawns() == records
                 request(peer, "close", neighbor, failed=True)
                 assert alive(records[0]["pid"])
-                closed = request(peer, "close", owner)
+                original_close = str(uuid4())
+                closed = request(peer, "close", owner, request_id=original_close)
                 assert closed["port"] == port and closed["lifecycle"] == "running", closed
                 assert closed.get("tunnel") is None, closed
                 reaped(records[0]["pid"])
+                assert request(peer, "close", owner, request_id=original_close) == closed
+                replacement = request(peer, "open", owner)["tunnel"]
+                assert replacement["exposureId"] != tunnel["exposureId"]
+                next_records = spawns()
+                assert len(next_records) == 2 and alive(next_records[-1]["pid"]), next_records
+                request(peer, "close", owner, request_id=original_close, failed=True)
+                assert request(peer, "open", owner)["tunnel"] == replacement
+                assert spawns() == next_records and alive(next_records[-1]["pid"])
+                request(peer, "close", owner)
+                reaped(next_records[-1]["pid"])
                 assert local_body(port) == owner and local_body(wrong_port) == neighbor
 
             if sdk:
@@ -181,6 +213,7 @@ def exercise(binary, root, sdk):
                 reaped(fresh[0]["pid"])
                 eventually("script listener stopped", lambda: local_body(port), lambda value: value is None)
                 request(peer, "open", owner, failed=True)
+                providers(peer, [])
                 assert len(spawns()) == count + 1
                 assert local_body(wrong_port) == neighbor
                 assert cli("script", "stop", SCRIPT, "--workspace", neighbor)["lifecycle"] == "stopped"
@@ -189,7 +222,7 @@ def exercise(binary, root, sdk):
         for record in spawns():
             if alive(record["pid"]):
                 os.kill(record["pid"], signal.SIGTERM)
-    print("PASS: exact script tunnel targeting, profile refusal, reuse, close and script stop")
+    print("PASS: exact script tunnel targeting, profile discovery, refusal, scoped replay, close and script stop")
 
 
 if __name__ == "__main__":
