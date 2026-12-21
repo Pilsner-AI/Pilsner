@@ -10,7 +10,7 @@
 <body>
 <header class="masthead">
   <a class="brand" href="/console"><span class="seal" aria-hidden="true">P</span> Pilsner <small>Enterprise</small></a>
-  <nav aria-label="Console sections"><a href="#license">License</a><a href="#directory">Directory</a><a href="#audit">Audit</a></nav>
+  <nav aria-label="Console sections"><a href="#fleet">Fleet</a><a href="#license">License</a><a href="#directory">Directory</a><a href="#audit">Audit</a></nav>
 </header>
 <main>
 <section class="intro">
@@ -27,8 +27,31 @@
 <p class="notice" id="notice" role="status">Enter your organization, machine, and management token to begin.</p>
 
 <div class="panels">
+  <section id="fleet" class="panel fleet" aria-labelledby="fleet-title">
+    <div class="fleet-heading">
+      <div><p class="eyebrow">01 / Fleet</p><h2 id="fleet-title">Machine inventory</h2></div>
+      <button type="button" class="secondary" id="fleet-refresh" aria-controls="fleet-results" disabled>Refresh fleet</button>
+    </div>
+    <p id="fleet-help">Served means management returned the current license and policy lease. It does not confirm that the machine applied them or is online.</p>
+    <p id="fleet-note" class="notice" role="status">Connect to see the fleet inventory.</p>
+    <div id="fleet-results">
+      <dl id="fleet-summary" class="facts fleet-summary" aria-label="Fleet summary" hidden>
+        <div><dt>License revision</dt><dd id="fleet-revision"></dd></div>
+        <div><dt>License expires (UTC)</dt><dd id="fleet-expiration"></dd></div>
+        <div><dt>Machine limit</dt><dd id="fleet-capacity"></dd></div>
+        <div><dt>Assigned</dt><dd id="fleet-assigned"></dd></div>
+        <div><dt>Enrolled</dt><dd id="fleet-enrolled"></dd></div>
+      </dl>
+      <ul id="fleet-rows" class="fleet-rows" aria-label="Machines"></ul>
+    </div>
+    <nav class="actions fleet-pages" aria-label="Fleet pages" id="fleet-pages" hidden>
+      <button type="button" class="secondary" id="fleet-first" aria-controls="fleet-results" disabled>First page</button>
+      <button type="button" class="secondary" id="fleet-next" aria-controls="fleet-results" disabled>Next page</button>
+    </nav>
+  </section>
+
   <section id="license" class="panel">
-    <p class="eyebrow">01 / Entitlements</p>
+    <p class="eyebrow">02 / Entitlements</p>
     <h2>Machine access</h2>
     <dl class="facts"><div><dt>Edition</dt><dd id="edition">Pending</dd></div><div><dt>Reason</dt><dd id="reason">-</dd></div><div><dt>Expiration</dt><dd id="expiration">-</dd></div><div><dt>Revision</dt><dd id="revision">-</dd></div></dl>
     <form id="install">
@@ -39,7 +62,7 @@
   </section>
 
   <section id="directory" class="panel">
-    <p class="eyebrow">02 / Identity</p>
+    <p class="eyebrow">03 / Identity</p>
     <h2>Directory</h2>
     <p>Look up users and groups, or revoke a user's current sessions by directory ID.</p>
     <div class="actions"><button type="button" class="secondary" id="users">Load users</button><button type="button" class="secondary" id="groups">Load groups</button></div>
@@ -58,7 +81,7 @@
   </section>
 
   <section id="audit" class="panel audit">
-    <p class="eyebrow">03 / Activity</p>
+    <p class="eyebrow">04 / Activity</p>
     <h2>Audit trail</h2>
     <div class="audit-wrap"><table><thead><tr><th scope="col">Sequence</th><th scope="col">Time (UTC)</th><th scope="col">Event</th><th scope="col">Object</th></tr></thead><tbody id="audit-rows"></tbody></table></div>
     <button type="button" class="secondary" id="more">Load audit events</button>
