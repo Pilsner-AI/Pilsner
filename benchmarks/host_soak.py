@@ -46,8 +46,12 @@ FD_SAMPLE_LIMIT = 4096
 WORKER_PHASES = ("idle", "connect", "ping", "cli", "direct_connect", "direct_accept",
                  "direct_wait", "record", "pacing")
 WORKER_KINDS = ("turn", "same_epoch_replay", "restart_replay")
-FAILURE_SCAN_SECONDS = 5
-FAILURE_SCAN_ROWS = 4_000_000
+FAILURE_QUICK_SECONDS = 12
+FAILURE_INTEGRITY_SECONDS = 25
+FAILURE_COUNTS_SECONDS = 3
+FAILURE_LEDGER_SECONDS = 15
+FAILURE_SCAN_ROWS = 16_000_000
+LEDGER_BLOCK_ROWS = 8192
 
 
 class Failure(Exception):
@@ -217,21 +221,26 @@ def failure_resource_samples(pid, home):
 
 def stopped_database(path):
     if not path.is_file():
-        return {"integrity": "unavailable", "reason": "missing"}
-    deadline = time.monotonic() + FAILURE_SCAN_SECONDS
-    result = {"integrity": "unavailable"}
+        return {"quickCheck": "unavailable", "integrity": "unavailable", "reason": "missing"}
+    result = {"quickCheck": "unavailable", "integrity": "unavailable"}
+    deadline = time.monotonic() + FAILURE_COUNTS_SECONDS
     try:
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=.25)) as db:
             db.set_progress_handler(lambda: time.monotonic() >= deadline, 1000)
             db.execute("PRAGMA query_only=ON")
             db.execute("PRAGMA trusted_schema=OFF")
-            try:
-                result["integrity"] = (
-                    "ok" if db.execute("PRAGMA integrity_check(1)").fetchone() == ("ok",) else "failed"
-                )
-            except sqlite3.Error:
-                result["integrityReason"] = "budget" if time.monotonic() >= deadline else "sqlite_error"
-            deadline = time.monotonic() + FAILURE_SCAN_SECONDS
+            for field, statement, seconds in [
+                ("quickCheck", "PRAGMA quick_check(1)", FAILURE_QUICK_SECONDS),
+                ("integrity", "PRAGMA integrity_check(1)", FAILURE_INTEGRITY_SECONDS),
+            ]:
+                started = time.monotonic()
+                deadline = started + seconds
+                try:
+                    result[field] = "ok" if db.execute(statement).fetchone() == ("ok",) else "failed"
+                except sqlite3.Error:
+                    result[field + "Reason"] = "budget" if time.monotonic() >= deadline else "sqlite_error"
+                result[field + "Seconds"] = round(time.monotonic() - started, 3)
+            deadline = time.monotonic() + FAILURE_COUNTS_SECONDS
             agents = db.execute("""
                 SELECT CASE WHEN archived=1 THEN 'archived'
                             WHEN status IN ('idle','running','initializing','error') THEN status
@@ -252,12 +261,13 @@ def stopped_database(path):
 
 
 def stopped_ledgers(ledger, sequence):
-    deadline = time.monotonic() + FAILURE_SCAN_SECONDS
+    started = time.monotonic()
+    deadline = started + FAILURE_LEDGER_SECONDS
     result = dict(workers=len(sequence), contiguousWorkers=0, completeScans=0,
                   missingLedgers=0, unreadableLedgers=0, malformedRecords=0,
                   providerRecords=0, confirmedScanned=0, confirmedMissing=0, providerExtra=0)
     for worker, confirmed in enumerate(sequence):
-        if time.monotonic() >= deadline or result["providerRecords"] >= FAILURE_SCAN_ROWS:
+        if time.monotonic() >= deadline:
             break
         try:
             source = (ledger / f"{worker}.timings").open("rb")
@@ -277,33 +287,40 @@ def stopped_ledgers(ledger, sequence):
             rows = found = extra = malformed = 0
             contiguous = True
             try:
-                while (result["providerRecords"] + rows < FAILURE_SCAN_ROWS
-                       and time.monotonic() < deadline):
-                    record = source.read(TURN_RECORD.size)
-                    if not record or len(record) != TURN_RECORD.size:
-                        malformed += bool(record)
+                while time.monotonic() < deadline:
+                    remaining = FAILURE_SCAN_ROWS - result["providerRecords"] - rows
+                    size = min(LEDGER_BLOCK_ROWS, remaining) * TURN_RECORD.size
+                    # At the exact row limit, distinguish EOF or a partial
+                    # record from an additional complete record.
+                    block = source.read(size or TURN_RECORD.size)
+                    if size == 0 and len(block) == TURN_RECORD.size:
+                        break
+                    whole = len(block) - len(block) % TURN_RECORD.size
+                    for number, entry, finish in TURN_RECORD.iter_unpack(memoryview(block)[:whole]):
+                        contiguous &= number == rows and entry <= finish
+                        rows += 1
+                        if entry > finish:
+                            malformed += 1
+                        elif number < confirmed and not seen[number]:
+                            seen[number] = 1
+                            found += 1
+                        else:
+                            extra += 1
+                    if len(block) < (size or TURN_RECORD.size):
+                        malformed += whole != len(block)
                         result["completeScans"] += 1
                         result["contiguousWorkers"] += contiguous and not malformed
                         result["confirmedScanned"] += confirmed
                         result["confirmedMissing"] += confirmed - found
                         result["providerExtra"] += extra
                         break
-                    number, entry, finish = TURN_RECORD.unpack(record)
-                    contiguous &= number == rows and entry <= finish
-                    rows += 1
-                    if entry > finish:
-                        malformed += 1
-                    elif number < confirmed and not seen[number]:
-                        seen[number] = 1
-                        found += 1
-                    else:
-                        extra += 1
             except OSError:
                 result["unreadableLedgers"] += 1
             result["providerRecords"] += rows
             result["malformedRecords"] += malformed
     result["confirmedTurns"] = sum(sequence)
     result["partial"] = result["completeScans"] != len(sequence)
+    result["scanSeconds"] = round(time.monotonic() - started, 3)
     return result
 
 
@@ -751,6 +768,7 @@ def main():
                        restarts=args.restarts, sampleIntervalSeconds=args.sample_interval,
                        pauseMs=args.pause_ms, replayEvery=args.replay_every, warmupSeconds=0)
         try:
+            failure_observed = None
             with tempfile.TemporaryDirectory(prefix="pilsner-host-soak-") as temp:
                 root = Path(temp).resolve()
                 confirmed = [0] * args.concurrency
@@ -758,11 +776,13 @@ def main():
                     workload(args, evidence, root, metrics, confirmed)
                 except (Exception, KeyboardInterrupt):
                     # The workload's host context has already stopped or reaped its daemon.
+                    failure_observed = round(time.monotonic() - evidence.start, 3)
                     failure_stopped_state(evidence, root, confirmed)
                     raise
         except (Exception, KeyboardInterrupt) as error:
             category = str(error) if isinstance(error, Failure) else type(error).__name__
-            evidence.write("complete", outcome="fail", errors=1, error=category, **metrics.snapshot(include_tails=True))
+            evidence.write("complete", outcome="fail", errors=1, error=category,
+                           failureObservedSeconds=failure_observed, **metrics.snapshot(include_tails=True))
             print(f"FAIL: {category}", file=sys.stderr)
             return 1
         print("PASS: host soak, durable replay, exact provider dispatch and SQLite integrity")
