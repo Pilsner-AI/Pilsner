@@ -10,6 +10,20 @@ report authenticated vendor runs separately.
 
 ## Concurrent agent recovery
 
+The first 24-hour attempt on December 21 failed before a planned restart.
+All 20 workers failed after 41,446 completed turns and 10,353 replays;
+the final exception was TimeoutExpired after 2,890.816 s including shutdown.
+No completed turn was observed between the last two samples. Neither the
+cause nor final SQLite integrity was established. See host-63-24h-01.jsonl.
+Harness 03d5ec2 now retains bounded phase counts, scheduler state and
+clean-stop checkpoint timings on failure. An offline two-worker rehearsal
+verified 356 turns and one restart. Injected CLI replay and direct-wait
+timeouts were attributed to the right phases, without logging the injected
+values. See host-soak-diagnostics-{pass-67-02,fail-67-01,direct-fail-67-01}.jsonl.
+A new run uses the same release 5af5ee4, 20 mixed workers, 900 ms pause,
+every fourth turn replayed, three restarts and 15-second sampling. Check
+host-67-24h-01.jsonl for a final pass before accepting the gate.
+
 The December 21 rehearsal used release CLI 7cacdb4 with the host soak
 harness from 196813f. Twenty synthetic agents ran for 180 active seconds,
 with two graceful restarts, a 900 ms pause and a replay every fourth turn.

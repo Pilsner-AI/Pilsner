@@ -11244,7 +11244,10 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "tests/daemon_settings_journey.py",
+      "tests/daemon_settings_codec.mjs",
+      "apps/workspace/scripts/smoke-daemon-settings.mjs"
     ]
   },
   {
@@ -12572,9 +12575,13 @@
     "capability": "set_daemon_config_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/daemon_settings_journey.py",
+      "tests/daemon_settings_codec.mjs",
+      "apps/workspace/scripts/smoke-daemon-settings.mjs"
+    ]
   },
   {
     "id": "WIRE-4887EE4BBA47",
@@ -16469,9 +16476,13 @@
     "capability": "set_daemon_config_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/daemon_settings_journey.py",
+      "tests/daemon_settings_codec.mjs",
+      "apps/workspace/scripts/smoke-daemon-settings.mjs"
+    ]
   },
   {
     "id": "WIRE-D8B72B5C851F",
@@ -17250,7 +17261,10 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/contract-host.mjs"
+      "apps/workspace/scripts/contract-host.mjs",
+      "tests/daemon_settings_journey.py",
+      "tests/daemon_settings_codec.mjs",
+      "apps/workspace/scripts/smoke-daemon-settings.mjs"
     ]
   },
   {

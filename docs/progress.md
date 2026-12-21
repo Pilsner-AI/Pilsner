@@ -5,6 +5,23 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The Rust host now applies loopback owner edits to agent profiles, idle
+runtime cleanup and provider visibility/model preferences. Both SDKs and
+two Chromium windows passed. The older SDK supplies defaults on replies
+that its event path can omit; the host emits those same defaults on both.
+CLI configuration and reload, provider sentinel preservation, disk conflicts,
+subscription release, idle retirement and the managed host passed. A held
+old discovery returned a correlated retry error after disable, while the
+subscribed editor immediately received the disabled cached catalog. See
+settings-{integrated,managed}-66-02.log, settings-ui-66-01.log,
+catalog-revision-66-01.log and daemon-catalog-race-67-01.log.
+
+Community export 71 at 8c512ee passed 784 Rust tests (24 ignored), 113
+offline journeys, 28 manifests and all 6,947 checksums. The runner used
+a broader umask: two skills tests in core and Community failed their home
+permissions check in 50736905269. Explicit private fixture directories
+passed all 100 daemon tests under umask 022 (skills-umask-67-01.log).
+
 Community export 70 at b952676 finished all 110 offline journeys. The
 independent tree resolved 28 manifests, passed 776 Rust tests (24 ignored)
 and preserved all 6,925 checksums. See community-70-b952676.log. GitHub
@@ -84,8 +101,9 @@ one of each in either order. Both orders passed in background-order-62-01.log.
 
 The second matched checkpoint comparison retained the current high-water
 policy. See performance.md for timing and limits. The 24-hour release
-workload at 5af5ee4 started at 05:03 UTC on December 21; its final result
-is pending (host-63-24h-01.jsonl). No native or live account qualification
+workload at 5af5ee4 timed out (host-63-24h-01.jsonl). A fresh run with
+the same binary, unchanged deadlines and bounded failure diagnostics began
+at 06:02 UTC (host-67-24h-01.jsonl). No native or live account qualification
 is implied by these synthetic workloads.
 
 Both pinned SDKs changed and cleared a local password and received scoped

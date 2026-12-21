@@ -26,6 +26,18 @@ seconds. There are at most 32 outstanding per daemon. The host still applies
 connect policy and checks that the local authority has not changed. The
 browser session cannot issue tickets. Reloads and reconnects request new ones.
 
+On a local Unix owner socket, `pilsnerDaemonSettings` advertises a limited
+`set_daemon_config_request`. Submit a nonempty patch under `config` with
+`agentProfiles`, `idleRuntimeCleanup` or `providers` keyed by known ID.
+Only `enabled`, `shownModels` and `additionalModels` are writable per provider.
+Success returns the current sanitized view, also available through
+`get_daemon_config_request`. A `config_conflict` means the saved editable
+fields changed externally: inspect and reload before retrying. A busy request
+has not been admitted. Read again after a disconnect. Subscribe explicitly
+to `status.daemon_config_changed` for owner updates and
+`providers_snapshot_update` for cached catalogs. If a provider edit overtakes
+an active inventory read, retry that read against the new catalog.
+
 Desktop main launches `pilsner daemon desktop-bridge` with piped stdin/stdout.
 The ready frame identifies the server, numeric listener, daemon PID and whether
 the helper started it. The only request is a JSON line with `type: "ticket"`

@@ -12,6 +12,13 @@ The command rejects remote targets and inherited agent launch contexts.
 If saving succeeds but live reload fails, fix the reported configuration
 and reload or restart the daemon before assuming the change is in effect.
 
+A loopback owner with the applicable profile-read and settings permissions
+can manage model preferences, provider availability, agent profiles and idle
+cleanup. Password and paired sessions receive no launch or profile data in
+a configuration read. Owner projections omit provider command lines,
+environment and password fields. Profile text can be sensitive. Model
+visibility only curates the picker; execution still checks policy.
+
 The local Devices screen uses the same verifier and owner-only configuration
 lock. A password-authenticated visitor or organization login cannot change
 this credential through the graphical RPC. A managed local owner also needs
