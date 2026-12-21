@@ -4,7 +4,9 @@ use crate::project_grants::ProjectGrants;
 use public_manual::{Dispatch, Outcome};
 
 pub(crate) mod routing;
+pub(super) mod sequence;
 use routing::Routing;
+pub(crate) use sequence::{Sequence, StepSpec};
 
 pub(crate) struct Bundle {
     pub project: String,
@@ -19,6 +21,7 @@ pub(crate) struct Install {
     pub prompt: String,
     pub max_runtime: String,
     pub idle_timeout: Option<String>,
+    pub sequence: Option<Sequence>,
 }
 
 #[derive(Serialize)]
@@ -56,7 +59,7 @@ struct Declarations {
     inputs: BTreeMap<String, InputSummary>,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq, Eq, Deserialize, Serialize)]
 pub(super) struct Binding {
     project: String,
     environment: String,
@@ -119,6 +122,9 @@ impl Binding {
 }
 
 pub(super) fn for_run(conn: &Connection, org: &str, run: &str) -> Result<Option<Binding>> {
+    if let Some(binding) = sequence::active_binding(conn, org, run)? {
+        return Ok(Some(binding));
+    }
     let stored = conn
         .query_row(
             "SELECT p.project,p.environment,p.daemon,p.workspace,p.cwd,p.provider,p.workflow,
@@ -180,6 +186,7 @@ struct InstalledWorkflow<'a> {
     // Static rows retain their binding; routed rows use this only for the legacy columns.
     representative: Binding,
     routing: Option<String>,
+    sequence: Option<String>,
     agent: &'a Agent,
 }
 
@@ -203,6 +210,11 @@ impl<'a> InstalledWorkflow<'a> {
             routing: (routing.environment.dynamic() || routing.agent.dynamic())
                 .then(|| serde_json::to_string(routing))
                 .transpose()?,
+            sequence: source
+                .sequence
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()?,
             agent,
         })
     }
@@ -216,17 +228,21 @@ fn same_bindings(
     workflows: &[InstalledWorkflow<'_>],
 ) -> Result<bool> {
     let saved = conn.query(
-        "SELECT p.project,p.environment,p.daemon,p.workspace,p.cwd,p.provider,p.workflow,q.compiled
+        "SELECT p.project,p.environment,p.daemon,p.workspace,p.cwd,p.provider,p.workflow,q.compiled,s.compiled
          FROM project_workflows p LEFT JOIN project_workflow_routing q
            ON q.org=p.org AND q.project=p.project AND q.version=p.version AND q.workflow=p.workflow
+         LEFT JOIN project_sequences s
+           ON s.org=p.org AND s.project=p.project AND s.version=p.version AND s.workflow=p.workflow
          WHERE p.org=?1 AND p.project=?2 AND p.version=?3",
         params![org, project, version],
-        |row| Ok((Binding::read(&row)?, row.get::<Option<String>>(7)?)),
+        |row| Ok((Binding::read(&row)?, row.get::<Option<String>>(7)?,row.get::<Option<String>>(8)?)),
     )?;
     Ok(saved.len() == workflows.len()
         && workflows.iter().all(|flow| {
-            saved.iter().any(|(binding, routing)| {
-                binding == &flow.representative && routing == &flow.routing
+            saved.iter().any(|(binding, routing, sequence)| {
+                binding == &flow.representative
+                    && routing == &flow.routing
+                    && sequence == &flow.sequence
             })
         }))
 }
@@ -252,11 +268,13 @@ impl Store {
         // definitions. Never offer a project choice that would select it.
         let rows = self.lock()?.query(
             "SELECT p.project,p.environment,p.daemon,p.workspace,p.cwd,p.provider,p.workflow,
-                    p.compiled,t.public_id,t.active_revision,q.compiled
+                    p.compiled,t.public_id,t.active_revision,q.compiled,sq.compiled
              FROM project_workflows p JOIN triggers t ON t.org=p.org
                 AND t.name=?3 AND t.active_revision=p.version
              LEFT JOIN project_workflow_routing q
                ON q.org=p.org AND q.project=p.project AND q.version=p.version AND q.workflow=p.workflow
+             LEFT JOIN project_sequences sq
+               ON sq.org=p.org AND sq.project=p.project AND sq.version=p.version AND sq.workflow=p.workflow
              WHERE p.org=?1 AND p.project=?2 AND t.enabled
                 AND NOT EXISTS (SELECT 1 FROM triggers s WHERE s.org=p.org AND s.name=p.workflow)
              ORDER BY p.workflow LIMIT 33",
@@ -266,16 +284,18 @@ impl Store {
                 let id: String = row.get(8)?;
                 let version: i64 = row.get(9)?;
                 let routing: Option<String> = row.get(10)?;
-                Ok((Binding::read(&row)?, compiled, revision_id(&id, version), routing))
+                Ok((Binding::read(&row)?, compiled, revision_id(&id, version), routing, row.get::<Option<String>>(11)?))
             },
         )?;
         if rows.len() > 32 {
             return Err(Fault::Internal);
         }
         let mut summaries = Vec::with_capacity(rows.len());
-        for (binding, compiled, revision_id, routing) in rows {
+        for (binding, compiled, revision_id, routing, sequence) in rows {
             // The public catalog exposes all original choices at this exact revision.
-            let permitted = if let Some(routing) = routing {
+            let permitted = if let Some(sequence) = sequence {
+                serde_json::from_str::<Sequence>(&sequence)?.permits(&binding, grants, org)?
+            } else if let Some(routing) = routing {
                 let routing: Routing = serde_json::from_str(&routing)?;
                 let mut pairs = routing.pairs().peekable();
                 if pairs.peek().is_none() {
@@ -344,7 +364,9 @@ impl Store {
         if bound.project != input.project {
             return Err(Fault::Internal);
         }
-        if !bound.permits(input.grants, org) {
+        if !bound.permits(input.grants, org)
+            || !sequence::replay_permitted(tx, &run, input.grants, org)?
+        {
             return Ok(Some(Outcome::GrantChanged));
         }
         if bound.workflow != input.name {
@@ -396,6 +418,9 @@ impl Store {
             || !trigger.matches(&input.event)
         {
             return Err(Fault::Internal);
+        }
+        if let Some(sequence) = sequence::load(tx, org, input.project, version, input.name)? {
+            return sequence.admit(tx, input, version, trigger, bound);
         }
         let mut selected = None;
         let mut routed_inputs = None;
@@ -569,6 +594,13 @@ impl Store {
                     "INSERT INTO project_workflow_routing(org,project,version,workflow,compiled)
                      VALUES(?1,?2,?3,?4,?5)",
                     params![org, source.project, version, binding.workflow, routing],
+                )?;
+            }
+            if let Some(spec) = &flow.sequence {
+                tx.execute(
+                    "INSERT INTO project_sequences(org,project,version,workflow,compiled)
+                     VALUES(?1,?2,?3,?4,?5)",
+                    params![org, source.project, version, binding.workflow, spec],
                 )?;
             }
         }

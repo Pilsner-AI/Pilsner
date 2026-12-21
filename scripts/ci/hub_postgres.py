@@ -29,6 +29,7 @@ CASES = {
     "trigger_upgrade": ("public_triggers", "postgres_v5_preserves_trigger_revisions_across_backfill_pages"),
     "project_configuration": ("project_configuration", "postgres_project_bundle_validation_is_scoped_and_read_only"),
     "project_install": ("project_install", "postgres_project_install_and_manual_dispatch"),
+    "project_sequence": ("project_install", "postgres_manual_sequence_preserves_receipt_and_runs_steps_in_order"),
     "project_inputs": ("project_install", "postgres_project_inputs_reject_without_creating_deliveries"),
     "project_composed": ("project_install", "postgres_project_composed_routes_validate_exact_pairs_and_replay"),
     "project_activity": ("project_activity", "postgres_project_activity"),

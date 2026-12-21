@@ -1,0 +1,406 @@
+//! An ordered project workflow has one visible run and one lease identity per step.
+use super::*;
+
+#[derive(Deserialize, Serialize)]
+pub(crate) struct Sequence {
+    pub max_runtime: String,
+    pub steps: Vec<StepSpec>,
+}
+
+#[derive(Deserialize, Serialize)]
+pub(crate) struct StepSpec {
+    pub id: String,
+    pub routing: Routing,
+    pub prompt: String,
+    pub max_runtime: String,
+    pub idle_timeout: Option<String>,
+}
+
+struct Selected {
+    binding: Binding,
+    worker: String,
+    spec: model::RunSpec,
+}
+
+pub(super) fn load(
+    conn: &Connection,
+    org: &str,
+    project: &str,
+    version: i64,
+    name: &str,
+) -> Result<Option<Sequence>> {
+    let compiled: Option<String>=conn.query_row(
+        "SELECT compiled FROM project_sequences WHERE org=?1 AND project=?2 AND version=?3 AND workflow=?4",
+        params![org,project,version,name],|r|r.get(0)).optional()?;
+    compiled
+        .map(|raw| Ok(serde_json::from_str(&raw)?))
+        .transpose()
+}
+
+pub(super) fn active_binding(conn: &Connection, org: &str, run: &str) -> Result<Option<Binding>> {
+    let binding: Option<String> = conn
+        .query_row(
+            "SELECT s.binding FROM project_run_steps s JOIN project_run_sequences q
+         ON s.run_id=q.run_id AND s.position=q.position JOIN runs r ON r.id=q.run_id
+         WHERE r.org=?1 AND r.id=?2",
+            params![org, run],
+            |r| r.get(0),
+        )
+        .optional()?;
+    binding
+        .map(|raw| Ok(serde_json::from_str(&raw)?))
+        .transpose()
+}
+
+pub(super) fn replay_permitted(
+    conn: &Connection,
+    run: &str,
+    grants: &ProjectGrants,
+    org: &str,
+) -> Result<bool> {
+    let bindings: Vec<String> = conn.query(
+        "SELECT binding FROM project_run_steps WHERE run_id=?1 ORDER BY position",
+        params![run],
+        |r| r.get(0),
+    )?;
+    for raw in bindings {
+        if !serde_json::from_str::<Binding>(&raw)?.permits(grants, org) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+impl Sequence {
+    pub(super) fn permits(
+        &self,
+        template: &Binding,
+        grants: &ProjectGrants,
+        org: &str,
+    ) -> Result<bool> {
+        for step in &self.steps {
+            let mut pairs = step.routing.pairs().peekable();
+            if pairs.peek().is_none() {
+                return Err(Fault::Internal);
+            }
+            for (environment, agent) in pairs {
+                if !template
+                    .routed(&step.routing, environment, agent)?
+                    .permits(grants, org)
+                {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    pub(super) fn admit(
+        self,
+        tx: &Transaction<'_>,
+        input: &Dispatch<'_>,
+        version: i64,
+        trigger: Trigger,
+        template: Binding,
+    ) -> Result<Outcome> {
+        let org = input.org;
+        if !(2..=16).contains(&self.steps.len()) {
+            return Err(Fault::Internal);
+        }
+        let Ok(inputs) = trigger.resolve_inputs(&input.event) else {
+            return Ok(Outcome::InvalidInput);
+        };
+        let now = now_ms();
+        let deadline = now + model::runtime_ms(&self.max_runtime).map_err(Fault::Invalid)?;
+        let mut steps = Vec::with_capacity(self.steps.len());
+        let mut bytes = 0;
+        let mut renderer = trigger.clone();
+        // Select, authorize and render the entire revision before reserving the receipt.
+        for step in self.steps {
+            let (env, agent) = step.routing.resolve(&inputs).ok_or(Fault::Internal)?;
+            let binding = template.routed(&step.routing, env, agent)?;
+            if !binding.permits(input.grants, org) {
+                return Ok(Outcome::GrantChanged);
+            }
+            let worker=tx.query_row(
+                "SELECT w.id,w.workspaces FROM workers w JOIN project_worker_presence p
+                 ON p.worker=w.id WHERE w.org=?1 AND w.name=?2 AND w.revoked_ms IS NULL AND p.last_poll_ms>=?3",
+                params![org,binding.daemon,now-60_000],
+                |r|Ok((r.get::<String>(0)?,r.get::<String>(1)?))).optional()?;
+            let Some((worker, allowed)) = worker else {
+                return Ok(Outcome::DaemonOffline);
+            };
+            if !serde_json::from_str::<BTreeSet<String>>(&allowed)?.contains(&binding.workspace) {
+                return Ok(Outcome::GrantChanged);
+            }
+            renderer.run.prompt = step.prompt;
+            let Ok(prompt) = renderer.render_with_inputs(&input.event, &inputs) else {
+                return Ok(Outcome::InvalidInput);
+            };
+            bytes += prompt.len();
+            if bytes > 512 * 1024 || prompt.trim().is_empty() {
+                return Ok(Outcome::InvalidInput);
+            }
+            let spec = model::RunSpec {
+                target: model::Target {
+                    workspace: binding.workspace.clone(),
+                },
+                agent: step.routing.agents[agent].clone(),
+                prompt,
+                max_runtime: step.max_runtime,
+                idle_timeout: step.idle_timeout,
+                reply: false,
+                continuation: model::Continuation::New,
+            };
+            steps.push((
+                step.id,
+                Selected {
+                    binding,
+                    worker,
+                    spec,
+                },
+            ));
+        }
+        let (route, delivery) = manual_receipt_key(input);
+        let receipt = id();
+        let run = id();
+        let first = &steps[0].1;
+        let until = first.until(now, deadline)?;
+        tx.execute(
+            "INSERT INTO receipts(id,org,source,route,delivery_key,received_ms,request)
+             VALUES(?1,?2,'manual.run',?3,?4,?5,?6)",
+            params![
+                receipt,
+                org,
+                route,
+                delivery,
+                now,
+                serde_json::to_string(&input.event)?
+            ],
+        )?;
+        tx.execute(
+            "INSERT INTO runs(id,org,receipt,trigger_name,trigger_revision,workspace,agent,prompt,state,
+             created_ms,deadline_ms,status_changed_ms,worker,continue_session,run_order)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'queued',?9,?10,?9,?11,FALSE,
+             (SELECT COALESCE(MAX(run_order),0)+1 FROM runs))",
+            params![run,org,receipt,trigger.name,version,first.binding.workspace,
+                serde_json::to_string(&first.spec.agent)?,first.spec.prompt,now,until,first.worker])?;
+        tx.execute(
+            "INSERT INTO project_run_workflows(run_id,org,project,version,workflow) VALUES(?1,?2,?3,?4,?5)",
+            params![run,org,input.project,version,input.name])?;
+        tx.execute(
+            "INSERT INTO project_run_sequences(run_id,position,deadline_ms) VALUES(?1,0,?2)",
+            params![run, deadline],
+        )?;
+        idle::register(tx, &run, &first.spec)?;
+        for (index, (name, selected)) in steps.into_iter().enumerate() {
+            let state = if index == 0 { "active" } else { "waiting" };
+            tx.execute("INSERT INTO project_run_steps(job_id,run_id,position,step_name,worker,workspace,binding,spec,state)
+                        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",params![id(),run,index as i64,name,
+                            selected.worker,selected.binding.workspace,serde_json::to_string(&selected.binding)?,
+                            serde_json::to_string(&selected.spec)?,state])?;
+        }
+        audit(tx, org, "project_dispatch", &run, now)?;
+        public_manual::outcome(receipt, run, "queued")
+    }
+}
+
+impl Selected {
+    fn until(&self, now: i64, deadline: i64) -> Result<i64> {
+        Ok(now
+            .saturating_add(model::runtime_ms(&self.spec.max_runtime).map_err(Fault::Invalid)?)
+            .min(deadline))
+    }
+}
+
+// The public run remains the lease owner in the existing scheduler. Only
+// the worker sees the unique per-step ID, including after lease renewal.
+pub(in crate::store) fn worker_job(conn: &Connection, run: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT s.job_id FROM project_run_sequences q JOIN project_run_steps s
+         ON s.run_id=q.run_id AND s.position=q.position WHERE q.run_id=?1 AND s.state='active'",
+            params![run],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+pub(in crate::store) enum Target {
+    Single,
+    Active(String),
+    Replay,
+}
+
+fn fingerprint(report: &Report) -> Result<String> {
+    let raw = serde_json::to_vec(&(
+        &report.lease_token,
+        &report.status,
+        &report.output,
+        &report.agent_id,
+        report.session_available,
+    ))?;
+    Ok(base16ct::lower::encode_string(&Sha256::digest(raw)))
+}
+
+pub(in crate::store) fn report_target(
+    conn: &Connection,
+    org: &str,
+    worker: &str,
+    job: &str,
+    report: &Report,
+) -> Result<Target> {
+    let row = conn
+        .query_row(
+            "SELECT s.run_id,s.state,s.completion,s.position=q.position FROM project_run_steps s
+         JOIN project_run_sequences q ON q.run_id=s.run_id JOIN runs r ON r.id=s.run_id
+         WHERE s.job_id=?1 AND s.worker=?2 AND r.org=?3",
+            params![job, worker, org],
+            |r| {
+                Ok((
+                    r.get::<String>(0)?,
+                    r.get::<String>(1)?,
+                    r.get::<Option<String>>(2)?,
+                    r.get::<bool>(3)?,
+                ))
+            },
+        )
+        .optional()?;
+    match row {
+        Some((run, state, _, true)) if state == "active" => Ok(Target::Active(run)),
+        Some((_, _, Some(key), _)) if key == fingerprint(report)? => Ok(Target::Replay),
+        Some(_) => Err(Fault::Conflict(
+            "step is not active or report changed".into(),
+        )),
+        None => Ok(Target::Single),
+    }
+}
+
+pub(in crate::store) fn finish(
+    tx: &Transaction<'_>,
+    run: &str,
+    org: &str,
+    report: &Report,
+    grants: &ProjectGrants,
+    now: i64,
+) -> Result<()> {
+    let (position, deadline): (i64, i64) = tx.query_row(
+        "SELECT position,deadline_ms FROM project_run_sequences WHERE run_id=?1",
+        params![run],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if tx.execute(
+        "UPDATE project_run_steps SET state=?3,completion=?4
+                   WHERE run_id=?1 AND position=?2 AND state='active'",
+        params![run, position, report.status, fingerprint(report)?],
+    )? != 1
+    {
+        return Err(Fault::Internal);
+    }
+    if report.status != "succeeded" {
+        skip_pending(tx, run)?;
+        return Ok(());
+    }
+    let next = tx
+        .query_row(
+            "SELECT worker,binding,spec FROM project_run_steps
+            WHERE run_id=?1 AND position=?2 AND state='waiting'",
+            params![run, position + 1],
+            |r| {
+                Ok((
+                    r.get::<String>(0)?,
+                    r.get::<String>(1)?,
+                    r.get::<String>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((worker, raw, spec)) = next else {
+        return Ok(());
+    };
+    let step = Selected {
+        worker,
+        binding: serde_json::from_str(&raw)?,
+        spec: serde_json::from_str(&spec)?,
+    };
+    let binding = &step.binding;
+    let allowed:Option<String>=tx.query_row(
+        "SELECT workspaces FROM workers WHERE org=?1 AND id=?2 AND name=?3 AND revoked_ms IS NULL",
+        params![org,step.worker,binding.daemon],|r|r.get(0)).optional()?;
+    if !binding.permits(grants, org)
+        || !allowed
+            .map(|raw| serde_json::from_str::<BTreeSet<String>>(&raw))
+            .transpose()?
+            .is_some_and(|ids| ids.contains(&binding.workspace))
+    {
+        return interrupt_project(tx, org, run, now);
+    }
+    if step.spec.target.workspace != binding.workspace
+        || step.spec.agent.provider != binding.provider
+    {
+        return Err(Fault::Internal);
+    }
+    let until = step.until(now, deadline)?;
+    // Persist the finished receipt, retire its lease and make only its successor
+    // eligible in this transaction. Never carry a local session into the next step.
+    tx.execute(
+        "UPDATE project_run_sequences SET position=?2 WHERE run_id=?1",
+        params![run, position + 1],
+    )?;
+    tx.execute(
+        "UPDATE project_run_steps SET state='active' WHERE run_id=?1 AND position=?2",
+        params![run, position + 1],
+    )?;
+    tx.execute(
+        "UPDATE runs SET worker=?2,workspace=?3,agent=?4,prompt=?5,state='queued',
+                deadline_ms=?6,status_changed_ms=?7,attempts=0,details=NULL,lease_verifier=NULL,
+                lease_until_ms=NULL,local_agent_id=NULL,resume_agent_id=NULL,session_available=FALSE
+                WHERE id=?1",
+        params![
+            run,
+            step.worker,
+            binding.workspace,
+            serde_json::to_string(&step.spec.agent)?,
+            step.spec.prompt,
+            until,
+            now
+        ],
+    )?;
+    idle::register(tx, run, &step.spec)?;
+    audit(tx, org, "project_step_advanced", run, now)
+}
+
+pub(in crate::store) fn skip_pending(conn: &Connection, run: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE project_run_steps SET state='skipped' WHERE run_id=?1 AND state='waiting'",
+        params![run],
+    )?;
+    Ok(())
+}
+
+// The scheduler uses the earlier deadline for the active job. If the whole
+// workflow is still within budget, a step timeout is a workflow failure.
+pub(in crate::store) fn expire_steps(conn: &Connection, now: i64) -> Result<()> {
+    let changed = conn.execute(
+        "UPDATE runs SET state='failed',status_changed_ms=?1,details='step deadline reached'
+         WHERE state IN ('queued','leased','running')
+           AND (deadline_ms<=?1 OR id IN (SELECT run_id FROM run_idle WHERE idle_until_ms<=?1))
+           AND id IN (SELECT run_id FROM project_run_sequences WHERE deadline_ms>?1)",
+        params![now],
+    )?;
+    if changed > 0 {
+        idle::prune(conn)?;
+    }
+    Ok(())
+}
+
+pub(in crate::store) fn close_stopped(conn: &Connection) -> Result<()> {
+    conn.execute(
+        "UPDATE project_run_steps SET state=CASE WHEN state='waiting' THEN 'skipped'
+          WHEN EXISTS(SELECT 1 FROM runs r WHERE r.id=project_run_steps.run_id AND r.state='interrupted')
+          THEN 'interrupted' ELSE 'timed_out' END
+         WHERE state IN ('active','waiting') AND EXISTS(
+             SELECT 1 FROM runs r WHERE r.id=project_run_steps.run_id
+               AND r.state IN ('failed','timed_out','interrupted'))",[])?;
+    Ok(())
+}

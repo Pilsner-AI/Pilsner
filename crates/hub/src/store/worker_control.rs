@@ -68,8 +68,11 @@ impl Store {
             tx.execute(
                 "UPDATE runs SET state='interrupted',status_changed_ms=?3,details='workspace grant removed',
                    lease_verifier=NULL,lease_until_ms=NULL
-                 WHERE worker=?1 AND workspace NOT IN (SELECT value FROM json_each(?2))
+                 WHERE ((worker=?1 AND workspace NOT IN (SELECT value FROM json_each(?2)))
+                       OR id IN (SELECT run_id FROM project_run_steps WHERE worker=?1
+                          AND state IN ('active','waiting') AND workspace NOT IN (SELECT value FROM json_each(?2))))
                    AND state IN ('queued','leased','running')", params![id,encoded,now])?;
+            sequence::close_stopped(&tx)?;
             idle::prune(&tx)?;
             audit(&tx, &org, "worker_permissions_changed", id, now)?;
             worker.grant_revision = revision;
@@ -149,9 +152,11 @@ pub(super) fn revoke(tx: &Transaction<'_>, org: &str, worker: &str, now: i64) ->
     // An in-flight job may already have taken effect, so keep it off other workers.
     tx.execute(
         "UPDATE runs SET state='interrupted',status_changed_ms=?2,details='worker revoked'
-         WHERE worker=?1 AND state IN ('queued','leased','running')",
+         WHERE (worker=?1 OR id IN (SELECT run_id FROM project_run_steps
+            WHERE worker=?1 AND state IN ('active','waiting'))) AND state IN ('queued','leased','running')",
         params![worker, now],
     )?;
+    sequence::close_stopped(tx)?;
     idle::prune(tx)?;
     audit(tx, org, "revoke_worker", worker, now)?;
     Ok(true)

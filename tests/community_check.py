@@ -10,7 +10,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 JOURNEYS = (
-    "host_journey", "hub_project_journey", "hub_export_journey", "hub_login_journey",
+    "host_journey", "hub_project_journey", "hub_sequence_journey", "hub_export_journey", "hub_login_journey",
     "hub_connection_journey", "hub_status_journey", "hub_permissions_journey", "hub_help_journey",
     "hub_enrollment_journey", "hub_workspace_grant_journey", "hub_init_journey", "hub_run_journey",
     "hub_onboarding_journey",

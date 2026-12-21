@@ -2,6 +2,7 @@ use crate::database::{self, Connection, OptionalExtension, Transaction, params};
 use crate::model::{self, Agent, Event, Trigger};
 use crate::replies::{Delivery, ReplyTarget, Service};
 use crate::schedule::Schedule;
+use projects::sequence;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -36,7 +37,7 @@ type ExistingLease = (
     bool,
 );
 pub const LEASE_MS: i64 = 30_000;
-const VERSION: i64 = 13;
+const VERSION: i64 = 14;
 const WEBHOOK_LIMIT: i64 = 60;
 const SCOPES: &[&str] = &[
     "configure",
@@ -341,6 +342,10 @@ impl Store {
                 migration.batch(include_str!("project_routing.sql"))?;
                 migration.batch("PRAGMA user_version = 13")?;
             }
+            if version < 14 {
+                migration.batch(include_str!("project_sequences.sql"))?;
+                migration.batch("PRAGMA user_version = 14")?;
+            }
         } else {
             // Schema installation can flush many new relations. Keep the
             // regular query and lock budgets for all subsequent requests.
@@ -394,6 +399,9 @@ impl Store {
             }
             if version < 13 {
                 migration.batch(include_str!("project_routing.sql"))?;
+            }
+            if version < 14 {
+                migration.batch(include_str!("project_sequences.sql"))?;
                 migration.execute(
                     "UPDATE pilsner_hub_schema_version SET version=?1 WHERE singleton=TRUE",
                     params![VERSION],
@@ -1036,6 +1044,9 @@ impl Store {
             idle::first_claim(&tx, job, now)?;
             tx.execute("UPDATE runs SET state='leased',worker=?2,lease_verifier=?3,lease_until_ms=?4,attempts=?5,status_changed_ms=?6,resume_agent_id=?7 WHERE id=?1",
                 params![job.run_id,worker,digest(&job.lease_token).as_slice(),(now+LEASE_MS).min(job.deadline_ms),job.attempt,now,job.agent_id])?;
+            if *project && let Some(step) = sequence::worker_job(&tx, &job.run_id)? {
+                job.run_id = step;
+            }
         }
         tx.commit()?;
         Ok(result.map(|(job, _)| job))
@@ -1087,10 +1098,33 @@ impl Store {
         let tx = conn.transaction()?;
         let (org, _) = worker_grant(&tx, worker, auth)?;
         expire(&tx, now)?;
+        let target = sequence::report_target(&tx, &org, worker, run, &report);
+        let target = match target {
+            Ok(target) => target,
+            Err(error) => {
+                tx.commit()?;
+                return Err(error);
+            }
+        };
+        let sequence = match target {
+            sequence::Target::Single => None,
+            sequence::Target::Active(parent) => Some(parent),
+            sequence::Target::Replay => {
+                if context.observation.is_some() {
+                    return Err(Fault::Conflict(
+                        "terminal step cannot accept observations".into(),
+                    ));
+                }
+                tx.commit()?;
+                return Ok(());
+            }
+        };
+        let run = sequence.as_deref().unwrap_or(run);
         let prior: Option<ExistingLease> = tx.query_row(
             "SELECT state,lease_verifier,lease_until_ms,deadline_ms,details,local_agent_id,session_available,
-             trigger_name LIKE 'project:%' FROM runs WHERE org=?1 AND worker=?2 AND id=?3",
-            params![org,worker,run], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?))
+             trigger_name LIKE 'project:%' FROM runs WHERE org=?1 AND worker=?2 AND id=?3
+             AND (?4 OR NOT EXISTS (SELECT 1 FROM project_run_sequences WHERE run_id=?3))",
+            params![org,worker,run,sequence.is_some()], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?))
         ).optional()?;
         let (state, verifier, lease, deadline, previous, local_agent, session_available, project) =
             prior.ok_or(Fault::NotFound)?;
@@ -1160,7 +1194,18 @@ impl Store {
         )?;
         if report.status != "running" {
             idle::finish(&tx, run)?;
-            ready_reply(&tx, run, now)?;
+            if sequence.is_some() {
+                sequence::finish(
+                    &tx,
+                    run,
+                    &org,
+                    &report,
+                    context.grants.ok_or(Fault::Forbidden)?,
+                    now,
+                )?;
+            } else {
+                ready_reply(&tx, run, now)?;
+            }
         }
         tx.commit()?;
         Ok(())
@@ -1334,6 +1379,7 @@ fn interrupt_project(tx: &Transaction<'_>, org: &str, run: &str, now: i64) -> Re
         params![run, now, org],
     )?;
     idle::finish(tx, run)?;
+    sequence::close_stopped(tx)?;
     audit(tx, org, "project_grant_changed", run, now)
 }
 
@@ -1346,6 +1392,7 @@ fn ready_reply(conn: &Connection, run: &str, now: i64) -> Result<()> {
 }
 
 fn expire(conn: &Connection, now: i64) -> Result<()> {
+    sequence::expire_steps(conn, now)?;
     conn.execute(
         "UPDATE reply_outbox SET state='uncertain',generation=NULL WHERE state='sending' AND due_ms<=?1",
         params![now],
@@ -1364,6 +1411,7 @@ fn expire(conn: &Connection, now: i64) -> Result<()> {
     if hard > 0 || idle > 0 {
         idle::prune(conn)?;
     }
+    sequence::close_stopped(conn)?;
     conn.execute(
         "UPDATE reply_outbox SET state='ready',due_ms=?1 WHERE state='waiting' AND EXISTS
          (SELECT 1 FROM runs WHERE runs.id=reply_outbox.run_id AND runs.state='timed_out')",

@@ -189,7 +189,7 @@ pub(crate) struct Destination {
     pub(crate) cwd: String,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Routing {
     pub(crate) environment: Selector,
     pub(crate) agent: Selector,
