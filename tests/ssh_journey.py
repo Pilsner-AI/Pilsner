@@ -120,13 +120,14 @@ with tempfile.TemporaryDirectory(prefix="pilsner-ssh-") as path:
     fake_ssh = root / "fixture-ssh"
     fake_ssh.write_text(fixture)
     fake_ssh.chmod(0o700)
+    calls = root / "calls"
     env = {key: value for key, value in os.environ.items()
            if key in {"PATH", "LANG", "SYSTEMROOT", "TMPDIR"}}
     env.update(
         PILSNER_SSH_EXECUTABLE=str(fake_ssh),
         PILSNER_SSH_FIXTURE_HOME=str(home),
         PILSNER_SSH_FIXTURE_BINARY=str(binary),
-        PILSNER_SSH_FIXTURE_CALLS=str(root / "calls"),
+        PILSNER_SSH_FIXTURE_CALLS=str(calls),
         PILSNER_SSH_FIXTURE_DETACH_PROOF=str(root / "detach-proof"),
     )
     uri = "ssh://fixture-user@fixture-alias:2222?home=" + quote(str(home), safe="")
@@ -135,14 +136,50 @@ with tempfile.TemporaryDirectory(prefix="pilsner-ssh-") as path:
         scope = ["--host", uri, "--home", caller_home] if remote else ["--home", home]
         return [binary, *scope, *args]
 
-    def execute(*args, remote=False, fail=False, scope=None):
-        result = subprocess.run(command("--json", *args, remote=remote), env={**env, **(scope or {})},
-                                capture_output=True, text=True, timeout=20)
+    def bridge_log_size():
+        try:
+            return calls.stat().st_size
+        except FileNotFoundError:
+            return 0
+        except OSError:
+            return None
+
+    def execute(*args, remote=False, fail=False, scope=None, phase=None):
+        phase = phase or ("ssh-command" if remote else "local-command")
+        before = bridge_log_size() if remote else None
+        started = time.monotonic()
+
+        def diagnostic(outcome, stdout, stderr):
+            after = bridge_log_size() if remote else None
+            bridge = "not-applicable" if not remote else "unknown"
+            if before is not None and after is not None:
+                bridge = "fixture-entered" if after > before else "not-observed"
+            output = "none"
+            if stdout:
+                try:
+                    json.loads(stdout)
+                except (ValueError, RecursionError):
+                    output = "partial-or-invalid"
+                else:
+                    # Schedule replies are printed before the SSH close; the
+                    # process or inherited output pipes may still be open.
+                    output = "json-reply-observed"
+            return (f"phase={phase} outcome={outcome} elapsed={time.monotonic() - started:.2f}s "
+                    f"bridge={bridge} stdout={output} stderr={'present' if stderr else 'none'}")
+
+        try:
+            result = subprocess.run(command("--json", *args, remote=remote), env={**env, **(scope or {})},
+                                    capture_output=True, text=True, timeout=20)
+        except subprocess.TimeoutExpired as error:
+            raise AssertionError(diagnostic("timeout", error.stdout, error.stderr)) from None
         if fail:
-            assert result.returncode != 0, (args, result.stdout)
+            assert result.returncode != 0, diagnostic("unexpected-success", result.stdout, result.stderr)
             return result.stderr
-        assert result.returncode == 0, (args, result.stderr)
-        return json.loads(result.stdout)
+        assert result.returncode == 0, diagnostic(f"exit-{result.returncode}", result.stdout, result.stderr)
+        try:
+            return json.loads(result.stdout)
+        except (ValueError, RecursionError):
+            raise AssertionError(diagnostic("invalid-reply", result.stdout, result.stderr)) from None
 
     def await_output(path, needle, process):
         deadline = time.monotonic() + 8
@@ -217,7 +254,8 @@ with tempfile.TemporaryDirectory(prefix="pilsner-ssh-") as path:
     def schedule_journey():
         def schedule(*args, key=None, fail=False):
             options = ["--key", key] if key is not None else []
-            return execute(*options, "schedule", *args, remote=True, fail=fail)
+            return execute(*options, "schedule", *args, remote=True, fail=fail,
+                           phase=f"schedule.{args[0]}")
 
         # Never depend on a near-term cron tick. Only the explicit run may dispatch.
         from datetime import datetime, timezone
@@ -324,7 +362,7 @@ with tempfile.TemporaryDirectory(prefix="pilsner-ssh-") as path:
         assert (root / "prompts").read_text().splitlines() == [
             "detach-child", "detach-foreign", "stream-direct", "stream-ssh", "scheduled-ssh"]
         assert not caller_home.exists()
-        child_pids = {int(line) for line in (root / "calls").read_text().splitlines()}
+        child_pids = {int(line) for line in calls.read_text().splitlines()}
         assert len(child_pids) >= 10
         deadline = time.monotonic() + 5
         while child_pids:
