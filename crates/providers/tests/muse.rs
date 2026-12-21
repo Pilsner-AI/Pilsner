@@ -192,3 +192,76 @@ async fn muse_merges_usage_and_emits_only_stable_tool_metadata() {
         ]
     );
 }
+
+#[tokio::test]
+async fn muse_streams_reasoning_summary_suffixes_for_the_current_turn() {
+    let temp = tempfile::tempdir().unwrap();
+    let cwd = temp.path().canonicalize().unwrap();
+    let mut run = launch(request(&cwd, "reasoning")).await.unwrap();
+    let events = timeout(Duration::from_secs(6), async {
+        let mut events = Vec::new();
+        while let Some(event) = run.events.recv().await {
+            events.push(event);
+        }
+        events
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        events,
+        [
+            ProviderEvent::SessionStarted {
+                session_id: "fixture-session".into(),
+            },
+            ProviderEvent::ReasoningDelta {
+                text: "Plan".into()
+            },
+            ProviderEvent::ReasoningDelta { text: " A".into() },
+            ProviderEvent::ReasoningDelta {
+                text: "\nCheck".into()
+            },
+            ProviderEvent::ReasoningDelta {
+                text: " done\nLast".into()
+            },
+            ProviderEvent::ReasoningDelta {
+                text: "Snapshot only".into()
+            },
+            ProviderEvent::TextDelta {
+                text: "Answer".into()
+            },
+            ProviderEvent::Completed,
+        ]
+    );
+}
+
+#[tokio::test]
+async fn muse_refuses_invalid_reasoning_without_exposing_replacement_text() {
+    let temp = tempfile::tempdir().unwrap();
+    let cwd = temp.path().canonicalize().unwrap();
+    for (mode, reason) in [
+        ("reasoning-divergent", "disagrees with its streamed text"),
+        ("reasoning-overflow", "arrived out of order"),
+    ] {
+        let mut run = launch(request(&cwd, mode)).await.unwrap();
+        timeout(Duration::from_secs(6), async {
+            assert!(matches!(
+                run.events.recv().await,
+                Some(ProviderEvent::SessionStarted { .. })
+            ));
+            assert_eq!(
+                run.events.recv().await,
+                Some(ProviderEvent::ReasoningDelta {
+                    text: "Plan".into()
+                })
+            );
+            assert!(matches!(
+                run.events.recv().await,
+                Some(ProviderEvent::Failed { message })
+                    if message.contains(reason) && !message.contains("fixture-private")
+            ));
+            assert_eq!(run.events.recv().await, None);
+        })
+        .await
+        .unwrap();
+    }
+}

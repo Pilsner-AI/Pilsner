@@ -93,6 +93,42 @@ elif mode == "approval":
 elif mode == "timeout":
     sys.stdin.readline()
 
+elif mode.startswith("reasoning"):
+    def reason(method, revision, summary, **overrides):
+        event(method, item={
+            "itemId": "thought", "turnId": turn, "revision": revision,
+            "kind": "reasoning", "summary": summary, "text": "fixture-private-raw-text",
+            **overrides,
+        })
+
+    def delta(value, **overrides):
+        event("item/delta", **{
+            "itemId": "thought", "field": "summary.0", "delta": value, **overrides,
+        })
+
+    reason("item/completed", 100, ["fixture-private-old"], turnId="old-turn")
+    delta("fixture-private-unbound")
+    reason("item/started", 1, [""])
+    delta("fixture-private-foreign", sessionId="foreign")
+    delta("fixture-private-foreign-turn", turnId="foreign")
+    delta("fixture-private-wrong-field", field="text")
+    delta("Plan")
+    if mode == "reasoning-divergent":
+        reason("item/completed", 2, ["fixture-private-replacement"])
+    elif mode == "reasoning-overflow":
+        delta("fixture-private-out-of-bounds", field="summary.64")
+    else:
+        reason("item/updated", 1, ["fixture-private-repeated"])
+        reason("item/updated", 2, ["Plan A"])
+        delta("Check", field="summary.1")
+        reason("item/completed", 3, ["Plan A", "Check done", "Last"])
+        reason("item/completed", 4, ["Plan A", "Check done", "Last", "fixture-private-late"])
+        delta("fixture-private-post-completion", field="summary.2")
+        reason("item/completed", 1, ["Snapshot only"], itemId="second-thought")
+        event("item/completed", item={"itemId": "answer", "kind": "agentMessage",
+                                      "turnId": turn, "revision": 1, "text": "Answer"})
+        event("turn/completed", turnId=turn, terminal="completed")
+    ack(prompt, turnId=turn, disposition="started")
 elif mode == "events":
     def usage(input_count=30, output_count=7, total=37, cost=None, **overrides):
         cumulative = {"promptTokens": input_count, "outputTokens": output_count,

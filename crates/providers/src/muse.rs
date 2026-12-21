@@ -15,6 +15,7 @@ pub const MUSE_MSP_FINGERPRINT: &str =
 
 const PORTION_LIMIT: usize = 1024 * 1024;
 const ITEM_LIMIT: usize = 256;
+const SUMMARY_PART_LIMIT: usize = 64;
 
 fn invalid(reason: &'static str) -> ProviderError {
     ProviderError::Protocol(reason.into())
@@ -111,11 +112,145 @@ pub(crate) struct State {
     bytes: usize,
 }
 
-#[derive(Default)]
 struct Item {
     text: String,
+    summary_parts: Option<usize>,
     revision: u64,
     completed: bool,
+}
+
+impl Item {
+    fn new(reasoning: bool) -> Self {
+        Self {
+            text: String::new(),
+            summary_parts: reasoning.then_some(0),
+            revision: 0,
+            completed: false,
+        }
+    }
+
+    fn snapshot(
+        &mut self,
+        item: &Value,
+        bytes: &mut usize,
+        next: &mut Step,
+    ) -> Result<(), ProviderError> {
+        let (text, mismatch) = if let Some(previous_parts) = self.summary_parts {
+            let (summary, parts) = summary_snapshot(item, previous_parts)?;
+            self.summary_parts = Some(parts);
+            (
+                std::borrow::Cow::Owned(summary),
+                "Muse reasoning summary disagrees with its streamed text",
+            )
+        } else {
+            (
+                std::borrow::Cow::Borrowed(item["text"].as_str().unwrap_or("")),
+                "Muse message disagrees with its streamed text",
+            )
+        };
+        let suffix = text
+            .strip_prefix(self.text.as_str())
+            .ok_or_else(|| invalid(mismatch))?;
+        self.append(suffix, bytes, next)
+    }
+
+    fn delta(
+        &mut self,
+        field: &str,
+        delta: &Value,
+        bytes: &mut usize,
+        next: &mut Step,
+    ) -> Result<(), ProviderError> {
+        let new_line = if let Some(parts) = self.summary_parts {
+            let Some(index) = field.strip_prefix("summary.").and_then(summary_index) else {
+                return Ok(());
+            };
+            if index >= SUMMARY_PART_LIMIT || index > parts || index + 1 < parts {
+                // An append-only stream cannot insert text into an earlier part.
+                return Err(invalid("Muse reasoning summary arrived out of order"));
+            }
+            if index == parts {
+                self.summary_parts = Some(parts + 1);
+                parts != 0
+            } else {
+                false
+            }
+        } else if field == "text" {
+            false
+        } else {
+            return Ok(());
+        };
+        let delta = delta
+            .as_str()
+            .ok_or_else(|| invalid("Invalid Muse text delta"))?;
+        if new_line {
+            if delta.len() >= PORTION_LIMIT {
+                return Err(invalid("Muse exceeded the turn text limit"));
+            }
+            self.append(&format!("\n{delta}"), bytes, next)
+        } else {
+            self.append(delta, bytes, next)
+        }
+    }
+
+    fn append(
+        &mut self,
+        text: &str,
+        bytes: &mut usize,
+        next: &mut Step,
+    ) -> Result<(), ProviderError> {
+        if text.is_empty() {
+            return Ok(());
+        }
+        *bytes += text.len();
+        if *bytes > PORTION_LIMIT {
+            return Err(invalid("Muse exceeded the turn text limit"));
+        }
+        self.text.push_str(text);
+        next.events.push(if self.summary_parts.is_some() {
+            ProviderEvent::ReasoningDelta { text: text.into() }
+        } else {
+            ProviderEvent::TextDelta { text: text.into() }
+        });
+        Ok(())
+    }
+}
+
+fn summary_index(index: &str) -> Option<usize> {
+    if (index.len() > 1 && index.starts_with('0')) || !index.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    index.parse().ok()
+}
+
+fn summary_snapshot(item: &Value, previous_parts: usize) -> Result<(String, usize), ProviderError> {
+    let parts = match item.get("summary") {
+        None => &[][..],
+        Some(parts) => parts
+            .as_array()
+            .filter(|parts| parts.len() <= SUMMARY_PART_LIMIT)
+            .map(Vec::as_slice)
+            .ok_or_else(|| invalid("Invalid Muse reasoning summary"))?,
+    };
+    if parts.len() < previous_parts {
+        return Err(invalid(
+            "Muse reasoning summary disagrees with its streamed text",
+        ));
+    }
+    let mut summary = String::new();
+    for (index, part) in parts.iter().enumerate() {
+        let part = part
+            .as_str()
+            .ok_or_else(|| invalid("Invalid Muse reasoning summary"))?;
+        if summary.len() + usize::from(index != 0) + part.len() > PORTION_LIMIT {
+            return Err(invalid("Muse exceeded the turn text limit"));
+        }
+        if index != 0 {
+            summary.push('\n');
+        }
+        summary.push_str(part);
+    }
+    Ok((summary, parts.len()))
 }
 
 struct Tool {
@@ -513,8 +648,11 @@ impl State {
                     if let Some(event) = self.tool(item) {
                         next.events.push(event);
                     }
-                } else if item["turnId"] == turn && item["kind"] == "agentMessage" {
+                } else if item["turnId"] == turn
+                    && matches!(item["kind"].as_str(), Some("agentMessage" | "reasoning"))
+                {
                     let id = field(item, "itemId")?;
+                    let reasoning = item["kind"] == "reasoning";
                     let revision = item["revision"]
                         .as_u64()
                         .filter(|revision| *revision > 0)
@@ -522,25 +660,29 @@ impl State {
                     if !self.items.contains_key(id) && self.items.len() >= ITEM_LIMIT {
                         return Err(invalid("Muse exceeded the text-item limit"));
                     }
-                    let entry = self.items.entry(id.into()).or_default();
+                    let entry = self
+                        .items
+                        .entry(id.into())
+                        .or_insert_with(|| Item::new(reasoning));
                     if revision > entry.revision && !entry.completed {
-                        let text = item["text"].as_str().unwrap_or("");
-                        let suffix = text.strip_prefix(entry.text.as_str()).ok_or_else(|| {
-                            invalid("Muse message disagrees with its streamed text")
-                        })?;
-                        append(entry, suffix, &mut self.bytes, next)?;
+                        if entry.summary_parts.is_some() != reasoning {
+                            return Err(invalid("Muse changed the kind of a streamed item"));
+                        }
+                        entry.snapshot(item, &mut self.bytes, next)?;
                         entry.revision = revision;
                         entry.completed = method == "item/completed";
                     }
                 }
             }
-            "item/delta" if p["field"] == "text" => {
-                let id = field(p, "itemId")?;
-                if let Some(item) = self.items.get_mut(id).filter(|item| !item.completed) {
-                    let delta = p["delta"]
-                        .as_str()
-                        .ok_or_else(|| invalid("Invalid Muse text delta"))?;
-                    append(item, delta, &mut self.bytes, next)?;
+            "item/delta" if p.get("turnId").is_none_or(|id| id == turn) => {
+                if let Some(delta_field) = p["field"]
+                    .as_str()
+                    .filter(|field| *field == "text" || field.starts_with("summary."))
+                {
+                    let id = field(p, "itemId")?;
+                    if let Some(item) = self.items.get_mut(id).filter(|item| !item.completed) {
+                        item.delta(delta_field, &p["delta"], &mut self.bytes, next)?;
+                    }
                 }
             }
             _ => {}
@@ -614,25 +756,6 @@ fn approval_failure() -> ProviderEvent {
     ProviderEvent::Failed {
         message: "Muse requires an interactive approval or input that is not supported".into(),
     }
-}
-
-fn append(
-    item: &mut Item,
-    text: &str,
-    bytes: &mut usize,
-    next: &mut Step,
-) -> Result<(), ProviderError> {
-    if text.is_empty() {
-        return Ok(());
-    }
-    *bytes += text.len();
-    if *bytes > PORTION_LIMIT {
-        return Err(invalid("Muse exceeded the turn text limit"));
-    }
-    item.text.push_str(text);
-    next.events
-        .push(ProviderEvent::TextDelta { text: text.into() });
-    Ok(())
 }
 
 fn field<'a>(object: &'a Value, key: &str) -> Result<&'a str, ProviderError> {
