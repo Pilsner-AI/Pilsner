@@ -1,5 +1,5 @@
 //! An independent connection dedicated to passive WAL maintenance.
-use super::{Connection, HOST_SYNCHRONOUS, Result, SCHEMA_VERSION, ensure};
+use super::{Connection, HOST_SYNCHRONOUS, Result, SCHEMA_VERSION, Store, ensure};
 use rusqlite::OpenFlags;
 use std::{path::Path, time::Duration};
 
@@ -32,10 +32,35 @@ impl WalCheckpoint {
     }
 }
 
+impl Store {
+    /// Set how much WAL SQLite may retain when it recycles the file. Live frames
+    /// can temporarily exceed this size if a read snapshot is still using them.
+    pub fn limit_reusable_wal(&self, bytes: u64) -> Result<()> {
+        let limit = i64::try_from(bytes)?;
+        self.0.pragma_update(None, "journal_size_limit", limit)?;
+        Ok(())
+    }
+
+    /// Reclaim a large WAL without evicting readers or using the normal write timeout.
+    /// Returns false if SQLite could not complete because another connection is active.
+    pub fn trim_wal(&self) -> Result<bool> {
+        let timeout: i64 = self
+            .0
+            .pragma_query_value(None, "busy_timeout", |row| row.get(0))?;
+        self.0.busy_timeout(Duration::from_millis(25))?;
+        let result = self
+            .0
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                row.get::<_, i64>(0)
+            });
+        self.0.pragma_update(None, "busy_timeout", timeout)?;
+        Ok(result? == 0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Store;
 
     #[test]
     fn checkpoint_only_attaches_to_the_correct_existing_host() -> Result<()> {
@@ -67,6 +92,80 @@ mod tests {
         checkpoint.passive()?;
         assert_ne!(std::fs::read(&path)?, pages_before);
         assert_eq!(writer.projects()?, [project]);
+        Ok(())
+    }
+
+    #[test]
+    fn trimming_yields_to_a_reader_and_reclaims_the_wal_afterward() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("host.db");
+        let writer = Store::open(&path)?;
+        writer.0.execute_batch(
+            "CREATE TABLE checkpoint_fixture(data);
+             INSERT INTO checkpoint_fixture VALUES (zeroblob(65536));",
+        )?;
+        let reader = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        reader.execute_batch("BEGIN")?;
+        let count = || {
+            reader.query_row("SELECT count(*) FROM checkpoint_fixture", [], |row| {
+                row.get::<_, i64>(0)
+            })
+        };
+        assert_eq!(count()?, 1);
+        writer
+            .0
+            .execute_batch("INSERT INTO checkpoint_fixture VALUES (zeroblob(65536))")?;
+        let wal = path.with_file_name("host.db-wal");
+        assert!(!writer.trim_wal()?);
+        assert!(wal.metadata()?.len() >= 65536);
+        assert_eq!(count()?, 1);
+        reader.execute_batch("COMMIT")?;
+        assert!(writer.trim_wal()?);
+        assert_eq!(wal.metadata()?.len(), 0);
+        assert_eq!(count()?, 2);
+        let timeout: i64 = writer
+            .0
+            .pragma_query_value(None, "busy_timeout", |row| row.get(0))?;
+        assert_eq!(timeout, 5000);
+        let sync: i64 = writer
+            .0
+            .pragma_query_value(None, "synchronous", |row| row.get(0))?;
+        let auto: i64 = writer
+            .0
+            .pragma_query_value(None, "wal_autocheckpoint", |row| row.get(0))?;
+        assert_eq!((sync, auto), (1, 1000));
+        let integrity: String = writer
+            .0
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+        assert_eq!(integrity, "ok");
+        Ok(())
+    }
+
+    #[test]
+    fn recycling_wal_discards_excess_allocated_space() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("host.db");
+        let wal = path.with_file_name("host.db-wal");
+        let writer = Store::open(&path)?;
+        let retained = 64 * 1024;
+        writer.limit_reusable_wal(retained)?;
+        writer.0.execute_batch(
+            "CREATE TABLE checkpoint_fixture(data);
+             INSERT INTO checkpoint_fixture VALUES (zeroblob(262144));",
+        )?;
+        assert!(wal.metadata()?.len() > retained);
+        writer.checkpoint()?;
+        writer
+            .0
+            .execute_batch("INSERT INTO checkpoint_fixture VALUES (1)")?;
+        assert_eq!(wal.metadata()?.len(), retained);
+        let count: i64 =
+            writer
+                .0
+                .query_row("SELECT count(*) FROM checkpoint_fixture", [], |row| {
+                    row.get(0)
+                })?;
+        assert_eq!(count, 2);
         Ok(())
     }
 }
