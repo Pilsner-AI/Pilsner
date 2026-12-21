@@ -66,7 +66,7 @@ function inspect(directory, label, device) {
   assert.equal(host.serverId, remoteId);
   assert.equal(host.label, label);
   assert.equal(host.source.key, remoteId);
-  assert.ok(host.source.id);
+  assert.equal(host.source.id, "local-owner");
   assert.ok(host.registrationId && ![localId, remoteId, device].includes(host.registrationId));
   return host;
 }
@@ -121,6 +121,14 @@ try {
     await assert.rejects(other.hosts.client(remoteId), unsupported);
 
     cli(local, ["host", "update", remoteId, "--meta", "discard=old", "--meta", "keep=old"]);
+    const beforeInvalid = await owner.hosts.list();
+    const eventCount = live.updates.length;
+    await assert.rejects(other.hosts.update(first.registrationId, {
+      label: "Must not apply", metadata: { invalid: "x".repeat(4097) }, enabled: false,
+    }));
+    assert.deepEqual(await owner.hosts.list(), beforeInvalid);
+    assert.ok(!live.updates.slice(eventCount).some(event =>
+      event.payload?.directory?.hosts.some(host => host.label === "Must not apply")));
     const amended = await other.hosts.update(first.registrationId, {
       label: "Disabled fixture", metadata: { keep: "new", fresh: "present" }, enabled: false,
     });
