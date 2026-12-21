@@ -117,6 +117,13 @@ async fn claude_without_listener_uses_the_one_shot_frame_and_closes_stdin() {
             ProviderEvent::TextDelta {
                 text: "one shot".into()
             },
+            ProviderEvent::Native {
+                kind: "result".into(),
+                payload: json!({
+                    "type":"result", "subtype":"success", "session_id":"claude-fixture",
+                    "is_error":false, "result":"one shot"
+                }),
+            },
             ProviderEvent::Completed,
         ]
     );
