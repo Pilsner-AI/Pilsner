@@ -78,8 +78,9 @@ if provider == "codex":
         notice("item/agentMessage/delta", {"cwd": os.getcwd(), "itemId": "lost", "delta": "private-fixture"})
         stage("item/agentMessage/delta", "child", turnId="wrong-turn", itemId="first", delta="private-fixture")
         stage("item/agentMessage/delta", "child", turnId="child-turn", itemId="first", delta="child-only")
-        stage("item/completed", "child", turnId="child-turn",
-              item={"type": "agentMessage", "id": "first", "text": "child-only"})
+        for _ in range(2):
+            stage("item/completed", "child", turnId="child-turn",
+                  item={"type": "agentMessage", "id": "first", "text": "child-only suffix"})
         stage("item/completed", "grandchild", item={"type": "agentMessage", "id": "final", "text": "nested-only"})
         stage("item/agentMessage/delta", "child", itemId="large", delta="private-fixture" * 4000)
         stage("item/reasoning/textDelta", "child", itemId="think", delta="private-fixture")

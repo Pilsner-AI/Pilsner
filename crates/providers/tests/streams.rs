@@ -870,7 +870,7 @@ async fn codex_routes_only_proven_children_and_never_targets_them_with_parent_co
         }
         assert!(parent_tool && guided);
         assert_eq!(text, "child-observation");
-        assert_eq!(observations.len(), 8, "{observations:?}");
+        assert_eq!(observations.len(), 9, "{observations:?}");
         assert_eq!(observations[0].parent_thread_id, "synthetic-thread");
         assert_eq!(observations[0].thread_id, "child");
         assert_eq!(observations[0].call_id, "spawn-call");
@@ -886,9 +886,13 @@ async fn codex_routes_only_proven_children_and_never_targets_them_with_parent_co
         assert_eq!(observations[2].thread_id, "grandchild");
         assert_eq!(observations[2].call_id, "nested-call");
         assert_eq!(observations[2].update, ProviderChildUpdate::Started);
-        for (index, (thread, text)) in [("child", "child-only"), ("grandchild", "nested-only")]
-            .into_iter()
-            .enumerate()
+        for (index, (thread, text)) in [
+            ("child", "child-only"),
+            ("child", " suffix"),
+            ("grandchild", "nested-only"),
+        ]
+        .into_iter()
+        .enumerate()
         {
             assert_eq!(observations[index + 3].thread_id, thread);
             assert_eq!(
@@ -896,7 +900,7 @@ async fn codex_routes_only_proven_children_and_never_targets_them_with_parent_co
                 ProviderChildUpdate::TextDelta { text: text.into() }
             );
         }
-        for (index, completed) in [(5, false), (6, true)] {
+        for (index, completed) in [(6, false), (7, true)] {
             assert_eq!(observations[index].thread_id, "child");
             assert_eq!(
                 observations[index].update,
