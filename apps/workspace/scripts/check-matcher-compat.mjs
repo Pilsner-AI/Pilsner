@@ -1,7 +1,7 @@
 // Exercise the consumers of the scoped archive and tooling matchers without native builds.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -24,12 +24,24 @@ const universal = parent(builder, "@electron/universal");
 const eslint = parent(root, "@typescript-eslint/typescript-estree");
 const eas = parent(app, "eas-cli");
 const oclif = parent(eas, "@oclif/core");
-for (const load of [plugins, config]) checkVersion(load, "glob", "14.0.9");
+const expo = parent(app, "expo");
+const expoModules = parent(root, "expo-module-scripts");
+const jestExpo = parent(expoModules, "jest-expo");
+const jestConfig = parent(jestExpo, "@expo/config");
+const easConfig = parent(eas, "@expo/config");
+const expoConfig = parent(expo, "@expo/config");
+const legacyMetro = parent(expo, "@expo/metro-config");
+const cacheConfig = parent(parent(expo, "@expo/local-build-cache-provider"), "@expo/config");
+const additionalConfigs = [jestConfig, easConfig, expoConfig, cacheConfig];
+for (const load of [plugins, config, fingerprint, legacyMetro, expoModules, ...additionalConfigs,
+  parent(jestConfig, "@expo/config-plugins"), parent(easConfig, "@expo/config-plugins"),
+  parent(eas, "@expo/config-plugins")]) {
+  checkVersion(load, "glob", "14.0.9");
+}
 for (const load of [fingerprint, builder, universal, eslint, oclif]) {
   checkVersion(load, "minimatch", "11.0.13");
 }
 checkVersion(config, "sucrase", "3.35.1");
-checkVersion(fingerprint, "glob", "13.0.7");
 checkVersion(parent(fingerprint, "glob"), "minimatch", "11.0.13");
 
 const sandbox = mkdtempSync(join(tmpdir(), "pilsner-matchers-"));
@@ -41,13 +53,21 @@ function write(name, text) {
 }
 try {
   write("package.json", '{"name":"fixture","version":"1.0.0"}');
-  assert.equal(config("./build/Config.js").getDefaultTarget(sandbox), "managed");
+  for (const load of [config, ...additionalConfigs]) {
+    assert.equal(load("./build/Config.js").getDefaultTarget(sandbox), "managed");
+  }
   const android = write("android/app/src/main/java/fixture/MainActivity.kt", "package fixture");
   const ios = write("ios/Fixture/AppDelegate.swift", "// fixture");
   write("android/app/build.gradle", "// fixture");
   write("android/app/src/main/AndroidManifest.xml", "<manifest/>");
   write("ios/Fixture.xcodeproj/project.pbxproj", "// fixture");
-  assert.equal(config("./build/Config.js").getDefaultTarget(sandbox), "bare");
+  for (const load of [config, ...additionalConfigs]) {
+    assert.equal(load("./build/Config.js").getDefaultTarget(sandbox), "bare");
+  }
+  for (const load of [parent(jestConfig, "@expo/config-plugins"),
+    parent(easConfig, "@expo/config-plugins"), parent(eas, "@expo/config-plugins")]) {
+    assert.equal(load("./build/android/Paths.js").getProjectFilePath(sandbox, "MainActivity"), android);
+  }
   assert.equal(plugins("./build/android/Paths.js").getProjectFilePath(sandbox, "MainActivity"), android);
   assert.equal(plugins("./build/ios/Paths.js").getAppDelegateFilePath(sandbox), ios);
   symlinkSync(dirname(app.resolve("expo/package.json")),
@@ -59,6 +79,27 @@ try {
   assert.equal(await workflow.resolveProjectWorkflowAsync(sandbox, "android", []), "generic");
   assert.equal(fingerprint("./build/utils/Path.js").isIgnoredPath(".fixture-cache/readme", ["**/.fixture-cache/**"]), true);
   console.log("PASS: Expo legacy config, native file discovery, and fingerprint ignore behavior");
+
+  const component = write("packages/linked/package.json", '{"name":"fixture-linked"}');
+  write("packages/invalid/package.json", "not JSON");
+  write("packages/Pods/package.json", '{"name":"fixture-pod"}');
+  const { globAllPackageJsonPaths } = legacyMetro("./build/getWatchFolders.js");
+  assert.deepEqual(globAllPackageJsonPaths(sandbox, ["packages/*"]), [component]);
+
+  write("expo-module/package.json", '{"name":"expo-fixture","homepage":"https://example.invalid/fixture"}');
+  const podspec = write("expo-module/ios/Sandbox/Fixture.podspec", "# fixture");
+  const generateReadme = () => execFileSync(process.execPath, [expoModules.resolve("./bin/expo-module-readme")],
+    { cwd: join(sandbox, "expo-module"), timeout: 30_000, stdio: "pipe" });
+  generateReadme();
+  assert.match(readFileSync(join(sandbox, "expo-module", "README.md"), "utf8"), /# expo-fixture/);
+  rmSync(podspec);
+  assert.throws(generateReadme, /does not define a Podspec/);
+
+  // jest-expo uses this helper to order extensions in its native presets.
+  const { getBareExtensions } = jestExpo("@expo/config/paths");
+  const iosExtensions = getBareExtensions(["ios"], { isTS: true, isReact: true });
+  assert.ok(iosExtensions.includes("ios.tsx"));
+  console.log("PASS: Metro workspaces, Expo module README discovery, and Jest Expo config helpers");
 
   write("src/nested/value.ts", "export const value: number = 42;\n");
   write("src/excluded.txt", "ignored\n");
