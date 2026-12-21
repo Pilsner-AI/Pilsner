@@ -21,6 +21,9 @@ const checkout = join(root, "paired-checkout");
 const agentTitle = "Remote read-only fixture";
 const prompt = "fixture **paired transcript**";
 const answer = "Fixture reply: " + prompt;
+const historyPrompts = Array.from({ length: 14 }, (_, index) =>
+  "Paired history turn " + String(index + 1).padStart(2, "0"));
+const latestAnswer = "Fixture reply: " + historyPrompts.at(-1);
 const followup = "Queue a paired **follow-up**";
 const followupAnswer = "Fixture reply: " + followup;
 const draft = "Do not submit this paired draft";
@@ -65,6 +68,10 @@ try {
   const remoteAgent = remote("run", "--workspace", fixtureWorkspace, "--provider", "codex",
     "--model", "fixture-model", "--title", agentTitle, prompt);
   assert.equal(remoteAgent.status, "idle");
+  for (const historyPrompt of historyPrompts) {
+    remote("send", remoteAgent.id, historyPrompt);
+    assert.equal(remote("wait", remoteAgent.id, "--timeout", "20s").status, "idle");
+  }
   const invitation = remote("daemon", "pair", "--scope", "observe").invitation;
   assert.ok(invitation.startsWith("pilsner-invite-v1."));
   const added = invoke(viewer, ["host", "add", "-", "--name", "fixture", "--label", "Assembly fixture"],
@@ -84,6 +91,7 @@ try {
   const routeOpens = [];
   const routeCloses = [];
   const pairedSends = [];
+  const timelineRequests = [];
   const probeRequests = [];
   const mutations = [];
   const joins = [];
@@ -135,6 +143,12 @@ try {
       if (message?.type === "hosts.route.close.request") routeCloses.push(message.routeId);
       if (message?.type === "hosts.route.frame.request" && typeof message.data === "string") {
         const { message: inner } = JSON.parse(message.data);
+        if (inner?.type === "fetch_agent_timeline_request") {
+          timelineRequests.push({
+            agent: inner.agentId, direction: inner.direction, projection: inner.projection,
+            limit: inner.limit, cursor: inner.cursor,
+          });
+        }
         if (inner?.type === "send_agent_message_request") {
           pairedSends.push({
             agentId: inner.agentId,
@@ -195,16 +209,34 @@ try {
   const reader = page.getByTestId("devices-paired-agent-reader");
   const transcript = page.getByTestId("devices-paired-agent-transcript");
   const agentButton = reader.getByRole("button", { name: agentTitle, exact: true });
+  const older = reader.getByTestId("devices-paired-agent-older");
+  const newer = reader.getByTestId("devices-paired-agent-newer");
+  const oldestReply = transcript.getByText(answer, { exact: true });
+  const latestReply = transcript.getByText(latestAnswer, { exact: true });
+  function timelineSince(start, directions) {
+    const requests = timelineRequests.slice(start);
+    assert.deepEqual(requests.map(request => request.direction), directions);
+    for (const request of requests) {
+      assert.equal(request.agent, remoteAgent.id);
+      assert.equal(request.projection, "projected");
+      assert.equal(request.limit, 24);
+      assert.equal(Boolean(request.cursor), request.direction !== "tail");
+    }
+  }
   async function readRemote(hostRow, canQueue = false) {
     const openCount = routeOpens.length;
+    const reads = timelineRequests.length;
     await expect(agentButton).toHaveCount(0);
     await expect(transcript).toHaveCount(0);
     await hostRow.getByRole("button", { name: "View agents", exact: true }).click();
     await expect(agentButton).toBeVisible({ timeout: 25000 });
     assert.equal(routeOpens.length, openCount + 1);
     await expect(transcript).toHaveCount(0);
+    timelineSince(reads, []);
     await agentButton.click();
-    await expect(transcript).toContainText(answer, { timeout: 20000 });
+    await expect(latestReply).toBeVisible({ timeout: 20000 });
+    await expect(oldestReply).toHaveCount(0);
+    timelineSince(reads, ["tail"]);
     assert.equal(routeOpens.length, openCount + 1, "Selecting an agent must reuse the open route");
     if (canQueue) {
       await expect(reader.getByRole("textbox", { name: "Message to queue", exact: true })).toBeVisible();
@@ -329,13 +361,19 @@ try {
   const beforeReopen = routeOpens.length;
   await expect(newRow.getByRole("button", { name: "View agents", exact: true })).toBeVisible();
   assert.equal(routeOpens.length, beforeReopen, "Adding a pairing must not fetch agents");
+  const revokeReads = timelineRequests.length;
   await readRemote(newRow);
+  await older.click();
+  await expect(oldestReply).toBeVisible();
+  await expect(latestReply).toHaveCount(0);
+  timelineSince(revokeReads, ["tail", "before"]);
   assert.ok(paired.device_id);
   assert.equal(remote("host", "revoke", paired.device_id).revoked, true);
   await expect(transcript).toHaveCount(0, { timeout: 25000 });
   await expect(agentButton).toHaveCount(0);
   await expect(page.getByText(answer, { exact: true })).toHaveCount(0);
   assert.equal(routeOpens.length, beforeReopen + 1, "A revoked reader must not automatically reopen");
+  timelineSince(revokeReads, ["tail", "before"]);
 
   assert.deepEqual(pairedSends, [], "Observe must not send prompts");
   view("host", "remove", otherServer);
@@ -372,9 +410,31 @@ try {
   await expect(transcript.getByText(followupAnswer, { exact: true })).toBeVisible();
   const remotePrompts = () => remote("logs", remoteAgent.id)
     .filter(row => row.kind === "user_message").map(row => row.data.text);
-  assert.deepEqual(remotePrompts(), [prompt, followup]);
+  assert.deepEqual(remotePrompts(), [prompt, ...historyPrompts, followup]);
 
   await input.fill(draft);
+  const pagination = timelineRequests.length;
+  const routeCount = routeOpens.length;
+  await older.click();
+  await expect(oldestReply).toBeVisible();
+  await expect(latestReply).toHaveCount(0);
+  await expect(input).toHaveValue(draft);
+  const forward = await newer.boundingBox();
+  assert.ok(forward && forward.x >= 0 && forward.x + forward.width <= 390,
+    "Newer control must fit the phone viewport");
+  await newer.click();
+  await expect(transcript.getByText(followupAnswer, { exact: true })).toBeVisible();
+  await expect(oldestReply).toHaveCount(0);
+  await expect(input).toHaveValue(draft);
+  await older.click();
+  await expect(oldestReply).toBeVisible();
+  await reader.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(transcript.getByText(followupAnswer, { exact: true })).toBeVisible();
+  await expect(oldestReply).toHaveCount(0);
+  await expect(input).toHaveValue(draft);
+  timelineSince(pagination, ["before", "after", "before", "tail"]);
+  assert.equal(routeOpens.length, routeCount, "Paging must reuse the open route");
+  assert.equal(pairedSends.length, 1, "Paging and refresh must not submit the draft");
   await reader.getByRole("button", { name: "Close", exact: true }).click();
   await expect(reader).toHaveCount(0);
   await page.setViewportSize({ width: 1380, height: 900 });
@@ -382,20 +442,20 @@ try {
   await expect(input).toHaveValue("");
   await expect(transcript.getByText(followupAnswer, { exact: true })).toBeVisible();
   assert.equal(pairedSends.length, 1, "Closing and reopening must not submit a prompt");
-  assert.deepEqual(remotePrompts(), [prompt, followup]);
+  assert.deepEqual(remotePrompts(), [prompt, ...historyPrompts, followup]);
   await reader.getByRole("button", { name: "Close", exact: true }).click();
   await expect(reader).toHaveCount(0);
 
   const storage = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage, history.state]));
   scan(storage);
-  assert.ok([agentTitle, prompt, followup, draft].every(text => !storage.includes(text)),
+  assert.ok([agentTitle, prompt, ...historyPrompts, followup, draft].every(text => !storage.includes(text)),
     "Remote agent data or a draft was persisted");
   scan(await page.locator("body").innerText());
   assert.equal(leaked, false, "A saved pairing credential reached browser output or storage");
   assert.equal(routeOpens.length, 5);
   assert.deepEqual([...sockets], ["ws://" + endpoint.listen + "/ws"]);
   assert.deepEqual(errors, []);
-  console.log("PASS: Chromium Devices managed pairings, preserved Observe reads, and queued exactly one Interact follow-up.");
+  console.log("PASS: Chromium Devices paged paired history explicitly, preserved a draft, and queued one follow-up.");
 } finally {
   try {
     await browser?.close();
