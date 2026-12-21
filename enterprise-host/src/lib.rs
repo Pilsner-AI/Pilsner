@@ -498,6 +498,10 @@ fn classify(method: &str) -> Option<Action> {
         "reload"
         | "daemon.auth.password.set.request"
         | "daemon.get_pairing_offer.request"
+        | "agent.skills.save_selection.request"
+        | "agent.skills.import_legacy_selection.request"
+        | "agent.skills.reconcile.request"
+        | "agent.skills.uninstall.request"
         | "hub.management.daemon.disconnect.request" => Action::PolicyChange,
         "file.upload.request"
         | "fs.file.write.request"
@@ -544,6 +548,7 @@ fn classify(method: &str) -> Option<Action> {
         | "provider.tools.list"
         | "provider.tools.profiles"
         | "hub.management.daemon.get_status.request"
+        | "agent.skills.get_status.request"
         | "host.directory"
         | "provider.tools.models"
         | "provider.tools.inspect"
@@ -700,6 +705,7 @@ mod tests {
             "provider.installation.update.subscribe.request",
             "provider.tools.profiles",
             "hub.management.daemon.get_status.request",
+            "agent.skills.get_status.request",
             "host.directory",
             "workspace.inspect",
             "file_download_token_request",
@@ -731,10 +737,15 @@ mod tests {
             classify("daemon.get_pairing_offer.request"),
             Some(Action::PolicyChange)
         );
-        assert_eq!(
-            classify("hub.management.daemon.disconnect.request"),
-            Some(Action::PolicyChange)
-        );
+        for method in [
+            "hub.management.daemon.disconnect.request",
+            "agent.skills.save_selection.request",
+            "agent.skills.import_legacy_selection.request",
+            "agent.skills.reconcile.request",
+            "agent.skills.uninstall.request",
+        ] {
+            assert_eq!(classify(method), Some(Action::PolicyChange), "{method}");
+        }
         assert_eq!(classify("agent.close"), Some(Action::AgentCancel));
         assert_eq!(classify("resume_agent_request"), Some(Action::AgentResume));
         assert_eq!(classify("stash_save_request"), Some(Action::GitChange));

@@ -12,6 +12,8 @@ use std::{
 };
 
 const CONFIG: &str = "config.json";
+#[cfg(target_os = "linux")]
+const SKILLS: &str = "skills.json";
 const MAX_CONFIG: u64 = 1024 * 1024;
 const MAX_RUNTIME: u64 = 8192;
 const READ: OFlags = OFlags::RDONLY
@@ -83,6 +85,25 @@ impl Home {
         );
         super::config::validate_edit(bytes)
             .map_err(|_| anyhow::anyhow!("The resulting config.json is invalid."))?;
+        self.publish(CONFIG, bytes)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn read_skills(&self) -> Result<Option<Vec<u8>>> {
+        ensure_private(&self.0)?;
+        read(&self.0, SKILLS, MAX_RUNTIME, true)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn replace_skills(&self, bytes: &[u8]) -> Result<()> {
+        ensure!(
+            bytes.len() as u64 <= MAX_RUNTIME,
+            "skill settings too large"
+        );
+        self.publish(SKILLS, bytes)
+    }
+
+    fn publish(&self, destination: &str, bytes: &[u8]) -> Result<()> {
         let name = format!(".config-{}.tmp", uuid::Uuid::new_v4());
         let mut file = File::from(fs::openat(
             &self.0,
@@ -94,7 +115,7 @@ impl Home {
             fs::fchmod(&file, Mode::RUSR | Mode::WUSR)?;
             file.write_all(bytes)?;
             file.sync_all()?;
-            fs::renameat(&self.0, name.as_str(), &self.0, CONFIG)?;
+            fs::renameat(&self.0, name.as_str(), &self.0, destination)?;
             Ok(())
         })();
         if staged.is_err() {

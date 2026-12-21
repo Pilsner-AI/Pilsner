@@ -54,6 +54,8 @@ pub use reload::INVALID_MODE_TRANSITIONS;
 mod rewind;
 mod scheduled_runs;
 mod scripts;
+#[cfg(target_os = "linux")]
+mod skills;
 mod terminal_activity;
 mod terminals;
 #[cfg(test)]
@@ -180,6 +182,8 @@ struct Host {
     script_ports: Arc<Mutex<scripts::Ports>>,
     project_edits: Arc<tokio::sync::Semaphore>,
     creation_slots: Arc<tokio::sync::Semaphore>,
+    #[cfg(target_os = "linux")]
+    skill_jobs: skills::Jobs,
     creation_starts: wire::creation::Starts,
     project_clones: tokio::sync::Semaphore,
     pairing_issuer: Option<wire::pairing::Issuer>,
@@ -342,6 +346,8 @@ pub async fn serve_with_policy(
         script_ports: Default::default(),
         project_edits: Arc::new(tokio::sync::Semaphore::new(8)),
         creation_slots: Arc::new(tokio::sync::Semaphore::new(wire::creation::LIMIT as usize)),
+        #[cfg(target_os = "linux")]
+        skill_jobs: Default::default(),
         creation_starts: Default::default(),
         project_clones: tokio::sync::Semaphore::new(project_clone::LIMIT as usize),
         pairing_issuer,

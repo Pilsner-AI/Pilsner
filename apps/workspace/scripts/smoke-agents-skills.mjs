@@ -1,9 +1,10 @@
 // Exercise skill settings on a real daemon with a disposable desktop owner.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import {
   existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync,
-  statSync, utimesSync, writeFileSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -55,14 +56,18 @@ function assertInstalled(expected) {
 }
 
 let browser;
+let watcher;
+let stopped;
 try {
   for (const dir of [osHome, daemonHome, paseoHome]) mkdirSync(dir, { mode: 0o700 });
   for (const [file, contents] of legacyFiles) {
     writeFileSync(file, contents, { mode: 0o600 });
-    // An old access time makes a file read observable on the fixture's relatime mount.
-    utimesSync(file, new Date("2000-01-01T00:00:00Z"), statSync(file).mtime);
   }
-  const legacyAccessTimes = legacyFiles.map(([file]) => statSync(file).atimeMs);
+  watcher = spawn("python3", ["-B", fileURLToPath(new URL("./test-support/watch-legacy-files.py", import.meta.url)),
+    ...legacyFiles.map(([file]) => file)], { cwd: root, env, stdio: ["pipe", "pipe", "inherit"] });
+  stopped = once(watcher, "close");
+  const [start] = await Promise.race([once(watcher.stdout, "data"), stopped]);
+  assert.equal(start?.toString().trim(), "ready", "Could not verify the legacy file watches");
   writeFileSync(join(daemonHome, "config.json"), JSON.stringify({
     listen: "127.0.0.1:0",
     providers: Object.fromEntries(["codex", "claude", "copilot", "omp", "opencode", "pi"]
@@ -80,13 +85,31 @@ try {
     viewport: { width: 1380, height: 900 }, locale: "en-US", serviceWorkers: "block",
   });
   const { page, ticketCount } = await desktopOwner(context, endpoint, snapshot, cli);
-  let migrations = 0;
-  page.on("websocket", socket => socket.on("framesent", ({ payload }) => {
-    if (typeof payload === "string" && payload.startsWith("{") &&
-        JSON.parse(payload).message?.type === "agent.skills.import_legacy_selection.request") {
-      migrations++;
-    }
-  }));
+  const requests = [];
+  const replies = new Map();
+  const parse = data => typeof data === "string" && data.startsWith("{")
+    ? JSON.parse(data).message : null;
+  page.on("websocket", socket => {
+    socket.on("framesent", ({ payload }) => {
+      const message = parse(payload);
+      if (message?.type?.startsWith("agent.skills.")) requests.push(message);
+    });
+    socket.on("framereceived", ({ payload }) => {
+      const message = parse(payload);
+      if (message?.type?.startsWith("agent.skills.") ||
+          message?.payload?.requestType?.startsWith("agent.skills.")) {
+        replies.set(message.payload.requestId, message.type);
+      }
+    });
+  });
+  const completed = async (action, total) => {
+    const prefix = "agent.skills." + action;
+    const calls = () => requests.filter(message => message.type === prefix + ".request");
+    await expect.poll(() => calls().length).toBe(total);
+    const { requestId } = calls().at(-1);
+    await expect.poll(() => replies.has(requestId), { timeout: 30000 }).toBe(true);
+    assert.equal(replies.get(requestId), prefix + ".response");
+  };
   page.setDefaultTimeout(15000);
   await page.goto("http://" + endpoint.listen + "/settings/hosts/" +
     encodeURIComponent(endpoint.serverId) + "/tools");
@@ -129,6 +152,7 @@ try {
   assert.ok(skillRoots.every(dir => !existsSync(dir)), "Opening settings created provider directories");
 
   await installation.click();
+  await completed("reconcile", 1);
   await expect(installation).toHaveAttribute("aria-checked", "true");
   assertInstalled(catalog);
 
@@ -143,11 +167,13 @@ try {
   assertInstalled(catalog);
 
   assert.equal(await confirm(save, true), decline);
+  await completed("save_selection", 3);
   await expect(sheet).toBeHidden();
   await expect(installation).toHaveAttribute("aria-checked", "true");
   assertInstalled(selected);
 
   assert.match(await confirm(installation, true), /Your selection and any edited or unowned files are preserved/);
+  await completed("uninstall", 1);
   await expect(installation).toHaveAttribute("aria-checked", "false");
   assertInstalled([]);
 
@@ -158,15 +184,19 @@ try {
   for (const skill of removed) await expect(skillChoice(skill)).toHaveAttribute("aria-checked", "false");
   assertInstalled([]);
 
-  assert.equal(migrations, 0, "The renderer called legacy migration");
+  assert.ok(!requests.some(message => message.type === "agent.skills.import_legacy_selection.request"),
+    "The renderer called legacy migration");
   assert.ok(!existsSync(join(osHome, ".codex")), "The daemon created a .codex directory");
   assert.deepEqual(readdirSync(paseoHome).sort(), ["config.json", "skill-selection.json"]);
-  for (const [index, [file, contents]] of legacyFiles.entries()) {
-    assert.equal(statSync(file).atimeMs, legacyAccessTimes[index], file + " was read");
+  watcher.stdin.end();
+  assert.equal((await stopped)[0], 0, "Legacy files were accessed");
+  for (const [file, contents] of legacyFiles) {
     assert.equal(readFileSync(file, "utf8"), contents, file + " was changed");
   }
   console.log("PASS: owner skill settings, bundled catalog, explicit install, removal confirmation, uninstall and persisted selection");
 } finally {
+  watcher?.stdin.end();
+  await stopped;
   try {
     await browser?.close();
   } finally {

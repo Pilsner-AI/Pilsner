@@ -422,6 +422,11 @@ async fn authenticate(
     if pairing::authorized(host, &actor, local_owner) {
         info["features"]["pilsnerPairingInvitations"] = json!(true);
     }
+    #[cfg(target_os = "linux")]
+    if crate::skills::enabled(host, &actor, local_owner) {
+        info["features"]["skillManagement"] = json!(true);
+        info["features"]["pilsnerManagedSkills"] = json!(true);
+    }
     if hub_status::authorized(host, &actor, local_owner) {
         info["features"]["hubRelationship"] = json!(true);
         info["features"]["pilsnerHubStatus"] = json!(true);
@@ -1551,6 +1556,17 @@ pub(super) async fn session(
                                 let response=speaker.mode(&h,&principal,m).await;
                                 if m["requestId"].is_string()
                                     && send(&mut ws,session_frame("set_voice_mode_response",response)).await.is_err(){break;}
+                                continue;
+                            }
+                            #[cfg(target_os = "linux")]
+                            Some(kind) if crate::skills::handles(kind) => {
+                                if text.len()>8192 || !pairing::valid_id(&m["requestId"]) {
+                                    if send(&mut ws,crate::skills::error(m,"invalid_request")).await.is_err(){break;}
+                                } else if project_requests.len()>=4 {
+                                    if send(&mut ws,crate::skills::error(m,"busy")).await.is_err(){break;}
+                                } else {
+                                    project_requests.spawn(crate::skills::handle(h.clone(),principal.clone(),local_owner,m.clone()));
+                                }
                                 continue;
                             }
                             Some(hub_status::REQUEST | hub_status::DISCONNECT) => {
