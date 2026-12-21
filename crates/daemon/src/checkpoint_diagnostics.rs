@@ -1,16 +1,24 @@
-//! Opt-in, process-lifetime SQLite aggregates for disposable workload diagnostics.
+//! Opt-in SQLite aggregates and recent slow writes for disposable workload diagnostics.
 use serde::Serialize;
 use std::{
+    collections::VecDeque,
     io::Write,
+    panic::Location,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const BUCKETS_US: [u64; 8] = [
     250, 1_000, 4_000, 16_000, 64_000, 256_000, 1_000_000, 5_000_000,
 ];
+const SLOW_WRITER_THRESHOLD: Duration = Duration::from_millis(16);
+const SLOW_WRITER_CAPACITY: usize = 64;
 
-#[derive(Default, Serialize)]
+fn micros(elapsed: Duration) -> u64 {
+    elapsed.as_micros().try_into().unwrap_or(u64::MAX)
+}
+
+#[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Latencies {
     count: u64,
@@ -21,7 +29,7 @@ struct Latencies {
 
 impl Latencies {
     fn record(&mut self, elapsed: Duration) {
-        let us = elapsed.as_micros().try_into().unwrap_or(u64::MAX);
+        let us = micros(elapsed);
         let index = BUCKETS_US.partition_point(|upper| *upper < us);
         self.count = self.count.saturating_add(1);
         self.sum_us = self.sum_us.saturating_add(us);
@@ -30,7 +38,7 @@ impl Latencies {
     }
 }
 
-#[derive(Default, Serialize)]
+#[derive(Clone, Default, Serialize)]
 struct Checkpoints {
     complete: Latencies,
     incomplete: Latencies,
@@ -55,7 +63,7 @@ impl Checkpoints {
     }
 }
 
-#[derive(Default, Serialize)]
+#[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Stats {
     passive: Checkpoints,
@@ -64,8 +72,52 @@ struct Stats {
     writer_work: Latencies,
 }
 
-#[derive(Default)]
-pub(super) struct CheckpointDiagnostics(Mutex<Stats>);
+#[derive(Clone, Serialize)]
+struct WriterSource {
+    file: &'static str,
+    line: u32,
+}
+
+impl From<&'static Location<'static>> for WriterSource {
+    fn from(location: &'static Location<'static>) -> Self {
+        let file = location.file();
+        Self {
+            file: file.rsplit(['/', '\\']).next().unwrap_or(file),
+            line: location.line(),
+        }
+    }
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SlowWrite {
+    finished_at_us: u64,
+    queue_us: u64,
+    work_us: u64,
+    source: WriterSource,
+}
+
+struct Evidence {
+    stats: Stats,
+    recent: VecDeque<SlowWrite>,
+}
+
+pub(super) struct CheckpointDiagnostics {
+    origin: Instant,
+    evidence: Mutex<Evidence>,
+}
+
+impl Default for CheckpointDiagnostics {
+    fn default() -> Self {
+        Self {
+            origin: Instant::now(),
+            evidence: Mutex::new(Evidence {
+                stats: Stats::default(),
+                recent: VecDeque::with_capacity(SLOW_WRITER_CAPACITY),
+            }),
+        }
+    }
+}
 
 impl CheckpointDiagnostics {
     pub(super) fn from_env() -> Option<Arc<Self>> {
@@ -74,10 +126,29 @@ impl CheckpointDiagnostics {
         .then(|| Arc::new(Self::default()))
     }
 
-    pub(super) fn writer(&self, queue: Duration, work: Duration) {
-        if let Ok(mut stats) = self.0.lock() {
-            stats.writer_queue.record(queue);
-            stats.writer_work.record(work);
+    pub(super) fn writer(
+        &self,
+        source: &'static Location<'static>,
+        queued: Instant,
+        started: Instant,
+        finished: Instant,
+    ) {
+        let queue = started.duration_since(queued);
+        let work = finished.duration_since(started);
+        if let Ok(mut evidence) = self.evidence.lock() {
+            evidence.stats.writer_queue.record(queue);
+            evidence.stats.writer_work.record(work);
+            if queue >= SLOW_WRITER_THRESHOLD || work >= SLOW_WRITER_THRESHOLD {
+                if evidence.recent.len() == SLOW_WRITER_CAPACITY {
+                    evidence.recent.pop_front();
+                }
+                evidence.recent.push_back(SlowWrite {
+                    finished_at_us: micros(finished.duration_since(self.origin)),
+                    queue_us: micros(queue),
+                    work_us: micros(work),
+                    source: source.into(),
+                });
+            }
         }
     }
 
@@ -86,17 +157,17 @@ impl CheckpointDiagnostics {
         outcome: anyhow::Result<pilsner_storage::CheckpointOutcome>,
         time: Duration,
     ) {
-        if let Ok(mut stats) = self.0.lock() {
-            stats.passive.record(outcome, time);
+        if let Ok(mut evidence) = self.evidence.lock() {
+            evidence.stats.passive.record(outcome, time);
         }
     }
 
     pub(super) fn trim(&self, outcome: &anyhow::Result<bool>, time: Duration) {
-        if let Ok(mut stats) = self.0.lock() {
+        if let Ok(mut evidence) = self.evidence.lock() {
             match outcome {
-                Ok(true) => &mut stats.trim.complete,
-                Ok(false) => &mut stats.trim.busy,
-                Err(_) => &mut stats.trim.error,
+                Ok(true) => &mut evidence.stats.trim.complete,
+                Ok(false) => &mut evidence.stats.trim.busy,
+                Err(_) => &mut evidence.stats.trim.error,
             }
             .record(time);
         }
@@ -107,15 +178,26 @@ impl CheckpointDiagnostics {
     }
 
     fn write_report(&self, mut output: impl Write) -> anyhow::Result<()> {
-        if let Ok(stats) = self.0.lock() {
-            let summary = serde_json::json!({
-                "event": "sqlite_checkpoint_diagnostics",
-                "format": 1,
-                "bucketUpperUs": BUCKETS_US,
-                "metrics": &*stats,
-            });
-            writeln!(output, "{summary}")?;
-        }
+        // Take the snapshot before serializing or writing to stderr.
+        let (stats, recent) = match self.evidence.lock() {
+            Ok(evidence) => (evidence.stats.clone(), evidence.recent.clone()),
+            Err(_) => return Ok(()),
+        };
+        let summary = serde_json::json!({
+            "event": "sqlite_checkpoint_diagnostics",
+            "format": 1,
+            "bucketUpperUs": BUCKETS_US,
+            "metrics": stats,
+        });
+        writeln!(output, "{summary}")?;
+        let slow_writer = serde_json::json!({
+            "event": "sqlite_slow_writer",
+            "format": 1,
+            "thresholdUs": micros(SLOW_WRITER_THRESHOLD),
+            "capacity": SLOW_WRITER_CAPACITY,
+            "records": recent,
+        });
+        writeln!(output, "sqlite_slow_writer {slow_writer}")?;
         Ok(())
     }
 }
@@ -128,7 +210,14 @@ mod tests {
     #[test]
     fn checkpoint_diagnostics_separate_outcomes_without_raw_errors() -> anyhow::Result<()> {
         let diagnostics = CheckpointDiagnostics::default();
-        diagnostics.writer(Duration::from_micros(250), Duration::from_micros(251));
+        let queued = diagnostics.origin;
+        let started = queued + Duration::from_micros(250);
+        diagnostics.writer(
+            Location::caller(),
+            queued,
+            started,
+            started + Duration::from_micros(251),
+        );
         diagnostics.passive(Ok(CheckpointOutcome::Incomplete), Duration::from_millis(8));
         diagnostics.passive(
             Err(anyhow::anyhow!("private text")),
@@ -136,9 +225,11 @@ mod tests {
         );
         diagnostics.trim(&Ok(false), Duration::from_millis(24));
         diagnostics.trim(&Ok(true), Duration::from_millis(260));
-        let mut line = Vec::new();
-        diagnostics.write_report(&mut line)?;
-        let summary: serde_json::Value = serde_json::from_slice(&line)?;
+        let mut report = Vec::new();
+        diagnostics.write_report(&mut report)?;
+        let report = String::from_utf8(report)?;
+        let mut lines = report.lines();
+        let summary: serde_json::Value = serde_json::from_str(lines.next().unwrap())?;
         let metrics = &summary["metrics"];
         assert_eq!(metrics["writerQueue"]["buckets"][0], 1);
         assert_eq!(metrics["writerWork"]["buckets"][1], 1);
@@ -146,7 +237,73 @@ mod tests {
         assert_eq!(metrics["passive"]["error"]["count"], 1);
         assert_eq!(metrics["trim"]["busy"]["maxUs"], 24000);
         assert_eq!(metrics["trim"]["complete"]["sumUs"], 260000);
-        assert!(!String::from_utf8(line)?.contains("private text"));
+        assert!(!report.contains("private text"));
+        let slow = slow_writer_line(lines.next().unwrap())?;
+        assert_eq!(slow["records"], serde_json::json!([]));
+        assert!(lines.next().is_none());
+        Ok(())
+    }
+
+    fn slow_writer_line(line: &str) -> anyhow::Result<serde_json::Value> {
+        Ok(serde_json::from_str(
+            line.strip_prefix("sqlite_slow_writer ").unwrap(),
+        )?)
+    }
+
+    #[test]
+    fn recent_slow_writes_keep_queue_and_work_samples_in_order() -> anyhow::Result<()> {
+        let diagnostics = CheckpointDiagnostics::default();
+        let source = Location::caller();
+        for index in 0..SLOW_WRITER_CAPACITY + 2 {
+            let queued = diagnostics.origin + Duration::from_secs(index as u64);
+            let (queue, work) = if index % 2 == 0 {
+                (SLOW_WRITER_THRESHOLD, Duration::ZERO)
+            } else {
+                (Duration::ZERO, SLOW_WRITER_THRESHOLD)
+            };
+            diagnostics.writer(source, queued, queued + queue, queued + queue + work);
+        }
+        let mut report = Vec::new();
+        diagnostics.write_report(&mut report)?;
+        let report = String::from_utf8(report)?;
+        let slow = slow_writer_line(report.lines().nth(1).unwrap())?;
+        assert_eq!(slow["thresholdUs"], 16000);
+        assert_eq!(slow["capacity"], SLOW_WRITER_CAPACITY);
+        let records = slow["records"].as_array().unwrap();
+        assert_eq!(records.len(), SLOW_WRITER_CAPACITY);
+        assert_eq!(records[0]["finishedAtUs"], 2016000);
+        assert_eq!(records[0]["queueUs"], 16000);
+        assert_eq!(records[0]["workUs"], 0);
+        assert_eq!(records[1]["queueUs"], 0);
+        assert_eq!(records[1]["workUs"], 16000);
+        assert!(records.windows(2).all(|pair| {
+            pair[0]["finishedAtUs"].as_u64().unwrap() < pair[1]["finishedAtUs"].as_u64().unwrap()
+        }));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn slow_write_reports_the_database_call_site() -> anyhow::Result<()> {
+        let diagnostics = Arc::new(CheckpointDiagnostics::default());
+        let home = tempfile::tempdir()?;
+        let path = home.path().join("writer.db");
+        let store = pilsner_storage::Store::open(&path)?;
+        let database = crate::Database::new(store, &path, None, Some(diagnostics.clone()))?;
+        let line = line!() + 1;
+        let call = database.call(|_| {
+            std::thread::sleep(SLOW_WRITER_THRESHOLD);
+            Ok(())
+        });
+        call.await?;
+        let mut report = Vec::new();
+        diagnostics.write_report(&mut report)?;
+        let report = String::from_utf8(report)?;
+        let slow = slow_writer_line(report.lines().nth(1).unwrap())?;
+        assert_eq!(
+            slow["records"][0]["source"]["file"],
+            "checkpoint_diagnostics.rs"
+        );
+        assert_eq!(slow["records"][0]["source"]["line"], line);
         Ok(())
     }
 }

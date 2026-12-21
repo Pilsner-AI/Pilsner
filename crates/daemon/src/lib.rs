@@ -118,30 +118,35 @@ impl Database {
         });
         Ok(Self(tx, diagnostics))
     }
-    async fn call<R: Send + 'static>(
+    // Capture the submitting site before entering the async body.
+    #[track_caller]
+    fn call<R: Send + 'static>(
         &self,
         op: impl FnOnce(&mut Store) -> Result<R> + Send + 'static,
-    ) -> Result<R> {
-        let (tx, rx) = oneshot::channel();
-        let work: Work = if let Some(diagnostics) = self.1.clone() {
-            // Include waiting for admission to the bounded writer queue.
-            let queued = std::time::Instant::now();
-            Box::new(move |db| {
-                let started = std::time::Instant::now();
-                let result = op(db);
-                diagnostics.writer(started.duration_since(queued), started.elapsed());
-                let _ = tx.send(result);
-            })
-        } else {
-            Box::new(move |db| {
-                let _ = tx.send(op(db));
-            })
-        };
-        self.0
-            .send(work)
-            .await
-            .map_err(|_| anyhow::anyhow!("host database closed"))?;
-        rx.await?
+    ) -> impl Future<Output = Result<R>> + '_ {
+        let source = std::panic::Location::caller();
+        async move {
+            let (tx, rx) = oneshot::channel();
+            let work: Work = if let Some(diagnostics) = self.1.clone() {
+                // Include waiting for admission to the bounded writer queue.
+                let queued = std::time::Instant::now();
+                Box::new(move |db| {
+                    let started = std::time::Instant::now();
+                    let result = op(db);
+                    diagnostics.writer(source, queued, started, std::time::Instant::now());
+                    let _ = tx.send(result);
+                })
+            } else {
+                Box::new(move |db| {
+                    let _ = tx.send(op(db));
+                })
+            };
+            self.0
+                .send(work)
+                .await
+                .map_err(|_| anyhow::anyhow!("host database closed"))?;
+            rx.await?
+        }
     }
 }
 
@@ -551,10 +556,11 @@ async fn serve_inner(
     if let Some(worker) = &mut checkpoint {
         worker.stop();
     }
-    host.db.call(|db| db.checkpoint()).await?;
+    let final_checkpoint = host.db.call(|db| db.checkpoint()).await;
     if let Some(diagnostics) = checkpoint_diagnostics {
         diagnostics.report();
     }
+    final_checkpoint?;
     let _ = fs::remove_file(runtime.join("endpoint.json"));
     drop(lock);
     result?;
