@@ -51,6 +51,30 @@ impl Fixture {
         first: &str,
         first_idle: Option<&str>,
     ) -> (String, i64) {
+        self.install(name, workflow, first, first_idle, true);
+        assert!(self.claim(now_ms()).is_none()); // Advertise support for the indexed workspace.
+        let (_, run, _) = self.dispatch(name);
+        let at = self
+            .store
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT created_ms FROM runs WHERE id=?1",
+                params![run],
+                |r| r.get(0),
+            )
+            .unwrap();
+        (run, at)
+    }
+
+    fn install(
+        &self,
+        name: &str,
+        workflow: &str,
+        first: &str,
+        first_idle: Option<&str>,
+        multi: bool,
+    ) -> serde_json::Value {
         let routing = Routing {
             environment: Selector::Literal("env".into()),
             agent: Selector::Literal("default".into()),
@@ -68,7 +92,8 @@ impl Fixture {
             )]),
             reachable: None,
         };
-        self.store
+        let installed = self
+            .store
             .install_project(
                 &self.org,
                 &self.auth,
@@ -82,7 +107,7 @@ impl Fixture {
                         prompt: "first".into(),
                         max_runtime: first.into(),
                         idle_timeout: first_idle.map(str::to_owned),
-                        sequence: Some(Sequence {
+                        sequence: multi.then_some(Sequence {
                             max_runtime: workflow.into(),
                             steps: vec![
                                 StepSpec {
@@ -107,8 +132,15 @@ impl Fixture {
                 },
             )
             .unwrap();
-        assert!(self.claim(now_ms()).is_none()); // Advertise support for the indexed workspace.
-        let Outcome::Dispatch { run, .. } = self
+        serde_json::to_value(installed).unwrap()
+    }
+
+    fn dispatch(&self, name: &str) -> (String, String, &'static str) {
+        let Outcome::Dispatch {
+            receipt,
+            run,
+            status,
+        } = self
             .store
             .public_manual_dispatch(Dispatch {
                 project: "fixture",
@@ -124,17 +156,7 @@ impl Fixture {
         else {
             panic!("fixture dispatch failed")
         };
-        let at = self
-            .store
-            .lock()
-            .unwrap()
-            .query_row(
-                "SELECT created_ms FROM runs WHERE id=?1",
-                params![run],
-                |r| r.get(0),
-            )
-            .unwrap();
-        (run, at)
+        (receipt, run, status)
     }
 
     fn claim(&self, at: i64) -> Option<Job> {
@@ -331,6 +353,171 @@ fn missing_step(store: Store) {
     .unwrap();
     assert!(active_binding(&db, &f.org, &run).is_err());
     assert!(worker_job(&db, &run).is_err());
+}
+
+fn migration(open: impl Fn() -> anyhow::Result<Store>) {
+    let mut fixture = Fixture::new(open().unwrap());
+    assert!(fixture.claim(now_ms()).is_none());
+    let mut single_fixture = Fixture::new(fixture.store.clone());
+    assert!(single_fixture.claim(now_ms()).is_none());
+    let single = single_fixture.install("old-single", "5m", "3m", None, false);
+    let (single_receipt, single_run, _) = single_fixture.dispatch("single");
+    let single_job = single_fixture.claim(now_ms()).unwrap();
+    assert_eq!(single_job.run_id, single_run);
+    single_fixture
+        .report(
+            &single_job,
+            response(&single_job, "succeeded"),
+            now_ms(),
+            None,
+        )
+        .unwrap();
+
+    let multi = fixture.install("old-multi", "5m", "3m", None, true);
+    let (receipt, run, _) = fixture.dispatch("leased");
+    let leased_at = now_ms();
+    let first = fixture.claim(leased_at).unwrap();
+    let (queued_receipt, queued_run, _) = fixture.dispatch("queued");
+    let ids = |store: &Store, run: &str| -> Vec<String> {
+        store
+            .lock()
+            .unwrap()
+            .query(
+                "SELECT job_id FROM project_run_steps WHERE run_id=?1 ORDER BY position",
+                params![run],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    let old_ids = ids(&fixture.store, &run);
+    let queued_ids = ids(&fixture.store, &queued_run);
+    assert_eq!(old_ids[0], first.run_id);
+    let set_version = |db: &Connection, version: i64| match (db.is_sqlite(), version) {
+        (true, 14) => db.batch("PRAGMA user_version = 14").unwrap(),
+        (true, 16) => db.batch("PRAGMA user_version = 16").unwrap(),
+        (true, 15) => db.batch("PRAGMA user_version = 15").unwrap(),
+        (false, version) => {
+            db.execute(
+                "UPDATE pilsner_hub_schema_version SET version=?1 WHERE singleton=TRUE",
+                params![version],
+            )
+            .unwrap();
+        }
+        _ => unreachable!(),
+    };
+    let read_version = |db: &Connection| -> i64 {
+        let sql = if db.is_sqlite() {
+            "PRAGMA user_version"
+        } else {
+            "SELECT version FROM pilsner_hub_schema_version WHERE singleton=TRUE"
+        };
+        db.query_row(sql, [], |r| r.get(0)).unwrap()
+    };
+    {
+        let db = fixture.store.lock().unwrap();
+        db.batch(
+            "ALTER TABLE project_run_steps DROP COLUMN output_schema;
+                  ALTER TABLE project_run_steps DROP COLUMN output_json;
+                  ALTER TABLE project_run_steps DROP COLUMN deferred_prompt;
+                  ALTER TABLE project_run_sequences DROP COLUMN prompt_bytes;",
+        )
+        .unwrap();
+        set_version(&db, 14);
+        assert_eq!(read_version(&db), 14);
+    }
+    drop(single_fixture.store);
+    drop(fixture.store);
+    fixture.store = open().unwrap();
+    assert_eq!(read_version(&fixture.store.lock().unwrap()), 15);
+    assert_eq!(ids(&fixture.store, &run), old_ids);
+    assert_eq!(ids(&fixture.store, &queued_run), queued_ids);
+    assert_eq!(fixture.install("old-multi", "5m", "3m", None, true), multi);
+    assert_eq!(
+        {
+            single_fixture.store = fixture.store.clone();
+            assert_eq!(
+                single_fixture.install("old-single", "5m", "3m", None, false),
+                single
+            );
+            single_fixture.dispatch("single")
+        },
+        (single_receipt, single_run, "succeeded")
+    );
+    assert_eq!(
+        fixture.dispatch("leased"),
+        (receipt.clone(), run.clone(), "running")
+    );
+    assert_eq!(
+        fixture.dispatch("queued"),
+        (queued_receipt.clone(), queued_run.clone(), "running")
+    );
+    let queued = fixture.claim(leased_at + 1).unwrap();
+    assert_eq!(queued.run_id, queued_ids[0]);
+    assert_eq!(queued.prompt, "first");
+    assert!(queued.output_schema.is_none());
+    assert!(fixture.claim(leased_at + 1).is_none());
+    let terminal = response(&first, "succeeded");
+    fixture
+        .report(&first, terminal.clone(), leased_at + 2, None)
+        .unwrap();
+    drop(fixture.store);
+    fixture.store = open().unwrap();
+    fixture
+        .report(&first, terminal, leased_at + 3, None)
+        .unwrap();
+    let next = fixture.claim(leased_at + 3).unwrap();
+    assert_eq!(next.run_id, old_ids[1]);
+    assert_eq!(next.prompt, "next");
+    assert!(next.output_schema.is_none());
+    assert!(fixture.claim(leased_at + 3).is_none());
+    fixture
+        .report(&next, response(&next, "succeeded"), leased_at + 4, None)
+        .unwrap();
+    assert_eq!(fixture.dispatch("leased"), (receipt, run, "succeeded"));
+    fixture
+        .report(&queued, response(&queued, "succeeded"), leased_at + 5, None)
+        .unwrap();
+    let queued_next = fixture.claim(leased_at + 5).unwrap();
+    assert_eq!(queued_next.run_id, queued_ids[1]);
+    fixture
+        .report(
+            &queued_next,
+            response(&queued_next, "succeeded"),
+            leased_at + 6,
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        fixture.dispatch("queued"),
+        (queued_receipt, queued_run, "succeeded")
+    );
+    assert!(fixture.claim(leased_at + 6).is_none());
+
+    let db = fixture.store.lock().unwrap();
+    set_version(&db, 16);
+    let result = open();
+    assert!(
+        result
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("database version 16")
+    );
+    assert_eq!(read_version(&db), 16);
+    set_version(&db, 15);
+}
+
+#[test]
+fn sqlite_sequence_v14_upgrade_preserves_jobs_and_receipts() {
+    let root = tempfile::tempdir().unwrap();
+    migration(|| Store::open(&root.path().join("migration.db"), BOOTSTRAP));
+}
+
+#[test]
+#[ignore = "requires an isolated PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
+fn postgres_sequence_v14_upgrade_preserves_jobs_and_receipts() {
+    let dsn = std::env::var("PILSNER_TEST_POSTGRES_URL").unwrap();
+    migration(|| Store::open_postgres(&dsn, BOOTSTRAP));
 }
 
 #[test]
