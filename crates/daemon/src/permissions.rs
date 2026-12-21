@@ -77,13 +77,18 @@ impl TurnAuthority {
         provider: &str,
         request: &PermissionRequest,
     ) -> Option<PermissionDecision> {
-        let tool = request.tool().map(|tool| match tool {
-            PermissionTool::Native(name) => ToolRef::Tool { name: name.clone() },
-            PermissionTool::Mcp { server, tool } => ToolRef::Mcp {
-                server: server.clone(),
-                tool: tool.clone(),
-            },
-        });
+        // A question may name the originating tool. That does not authorize
+        // answering on the user's behalf; only the unmatched policy applies.
+        let tool = request
+            .tool()
+            .filter(|_| request.questions.is_none())
+            .map(|tool| match tool {
+                PermissionTool::Native(name) => ToolRef::Tool { name: name.clone() },
+                PermissionTool::Mcp { server, tool } => ToolRef::Mcp {
+                    server: server.clone(),
+                    tool: tool.clone(),
+                },
+            });
         let decision = match policy.decide(tool.as_ref()) {
             Decision::Ask => return None,
             Decision::Deny { message } => {
