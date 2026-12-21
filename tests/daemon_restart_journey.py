@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify owner-only graphical restart and live terminal survival on an isolated host."""
+"""Verify supervised graphical restart, terminal preservation, and explicit teardown."""
 
 import argparse
 import fcntl
@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import tempfile
 import time
@@ -19,7 +20,17 @@ from service_journey import eventually, stop_owned_worker
 
 
 RESTART = "restart_server_request"
+SHUTDOWN = "shutdown_server_request"
 FEATURE = "pilsnerRestartKeepTerminals"
+
+
+def proc_identity(pid):
+    try:
+        # Fields after comm start with state; field 22 is the creation time.
+        fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+    return (pid, fields[19]) if fields[0] not in ("Z", "X") else None
 
 
 def exercise(binary, root, sdk):
@@ -65,7 +76,11 @@ def exercise(binary, root, sdk):
     with foreground(binary, home, env) as (host, endpoint, local):
         with Wire(endpoint["listen"], local, str(uuid4())) as owner:
             assert owner.server_info["features"].get(FEATURE) is not True
+            assert owner.server_info["features"].get("terminalsSurviveRestart") is not True
             refused(owner, RESTART, "unsupported")
+            refused(owner, RESTART, "unsupported", killTerminals=True)
+            refused(owner, SHUTDOWN, "unsupported")
+            refused(owner, SHUTDOWN, "unsupported", keepTerminals=False)
             assert host.child.poll() is None
     assert not endpoint_file.exists()
 
@@ -83,9 +98,10 @@ def exercise(binary, root, sdk):
         worker_pid = json.loads(worker_file.read_text())["pid"]
         marker = "restart-fixture-" + uuid4().hex
 
-        def shell(text):
-            cli("terminal", "send-keys", terminal_id, "-l", text, "--workspace", workspace_id)
-            cli("terminal", "send-keys", terminal_id, "Enter", "--workspace", workspace_id)
+        def shell(text, target=None):
+            target = terminal_id if target is None else target
+            cli("terminal", "send-keys", target, "-l", text, "--workspace", workspace_id)
+            cli("terminal", "send-keys", target, "Enter", "--workspace", workspace_id)
 
         def printed(phase):
             shell(r"""printf '\n%s:%s\n' "$PILSNER_RESTART_SENTINEL" """ + str(phase))
@@ -115,7 +131,7 @@ def exercise(binary, root, sdk):
             assert cli("terminal", "ls", "--workspace", workspace_id) == [terminal]
             assert marker + ":0" in printed(phase), "The existing shell lost its scrollback"
 
-        def verify_replacement(old, old_token, phase):
+        def verify_replacement(old, old_token, phase=None):
             new = eventually("new daemon publishes its endpoint", read_endpoint,
                              lambda row: row is not None and row["pid"] != old["pid"], timeout=60)
             fresh = token()
@@ -124,23 +140,36 @@ def exercise(binary, root, sdk):
             assert cli("daemon", "status")["pid"] == new["pid"]
             with Wire(new["listen"], fresh, str(uuid4())) as owner:
                 assert owner.server_info["features"].get(FEATURE) is True
+                assert owner.server_info["features"].get("terminalsSurviveRestart") is True
                 ping(owner)
+                if phase is None:
+                    request_id = str(uuid4())
+                    owner.send("daemon.get_status.request", requestId=request_id)
+                    status = owner.receive("daemon.get_status.response", request_id, timeout=10)
+                    assert status["pid"] == new["pid"]
+                    assert status["terminalCleanupUnconfirmed"] == []
             assert any(row["id"] == workspace_id and Path(row["cwd"]) == workspace
                        for row in cli("workspace", "list")), "Workspace did not survive restart"
-            assert cli("terminal", "ls", "--workspace", workspace_id) == [terminal]
-            assert json.loads(worker_file.read_text())["pid"] == worker_pid, "Terminal worker changed"
-            scrollback = printed(phase)
-            assert marker + ":0" in scrollback, "Terminal lost its pre-restart output"
+            if phase is None:
+                assert cli("terminal", "ls", "--workspace", workspace_id) == []
+                assert not worker_file.exists(), "Listing terminals relaunched the worker"
+            else:
+                assert cli("terminal", "ls", "--workspace", workspace_id) == [terminal]
+                assert json.loads(worker_file.read_text())["pid"] == worker_pid, "Terminal worker changed"
+                scrollback = printed(phase)
+                assert marker + ":0" in scrollback, "Terminal lost its pre-restart output"
             return new, fresh
 
         with PasswordWire(endpoint["listen"], password, protocol=True) as visitor:
             refused(visitor, RESTART, "access_denied")
+            refused(visitor, RESTART, "access_denied", killTerminals=True)
+            refused(visitor, SHUTDOWN, "access_denied", keepTerminals=False)
         client_id = str(uuid4())
         with Wire(endpoint["listen"], local, client_id) as owner:
             assert owner.server_info["features"].get(FEATURE) is True
+            assert owner.server_info["features"].get("terminalsSurviveRestart") is True
             refused(owner, RESTART, "invalid_request", killTerminals="false")
             refused(owner, RESTART, "invalid_request", reason=17)
-            refused(owner, RESTART, "unsupported", killTerminals=True)
             assert read_endpoint() == endpoint, "A refused request changed the daemon"
             # Rust File::try_lock and Python flock use the same native lock.
             waiting_for = endpoint["pid"]
@@ -166,6 +195,20 @@ def exercise(binary, root, sdk):
                 verify_unchanged(phase)
                 waiting_for = None
 
+            unknown = worker_file.parent / "p-0123456789abcdef"
+            with socket.socket(socket.AF_UNIX) as other:
+                assert not unknown.exists()
+                other.bind(str(unknown))
+                other.listen(1)
+                try:
+                    inode = unknown.stat().st_ino
+                    refused(owner, RESTART, "terminal_cleanup_unavailable", killTerminals=True)
+                    refused(owner, SHUTDOWN, "terminal_cleanup_unavailable", keepTerminals=False)
+                    assert unknown.stat().st_ino == inode, "Drain removed the unknown socket"
+                    verify_unchanged("unknown-socket")
+                finally:
+                    unknown.unlink()
+
             request_id = str(uuid4())
             reason = "restart fixture keeping the terminal"
             waiting_for = endpoint["pid"]
@@ -181,15 +224,79 @@ def exercise(binary, root, sdk):
             node = shutil.which("node")
             assert node, "Pinned SDK qualification requires Node"
             codec = Path(__file__).with_name("daemon_restart_codec.mjs")
-            for phase, label in enumerate(("0.20.1", "main"), start=2):
-                waiting_for = endpoint["pid"]
-                subprocess.run([node, codec, *sdk, label, endpoint["listen"]],
+
+            def sdk_restart(label, mode):
+                subprocess.run([node, codec, *sdk, label, endpoint["listen"], mode],
                                env={**env, "DAEMON_RESTART_FIXTURE_TOKEN": local},
                                stdin=subprocess.DEVNULL, check=True, timeout=180)
+
+            for phase, label in enumerate(("0.20.1", "main"), start=2):
+                waiting_for = endpoint["pid"]
+                sdk_restart(label, "preserve")
                 endpoint, local = verify_replacement(endpoint, local, phase)
                 waiting_for = None
-        cli("terminal", "kill", terminal_id, "--workspace", workspace_id)
-        assert cli("terminal", "ls", "--workspace", workspace_id) == []
+
+        def live_processes(terminal):
+            terminal = terminal["id"]
+            prefix = "fixture-shell-pid-" + uuid4().hex + ":"
+            shell(r"""printf '\n%s%s\n' '""" + prefix + """' "$$" """, terminal)
+            line = eventually("the fixture shell reports its PID",
+                              lambda: next((line for line in cli("terminal", "capture", terminal, "-S")["lines"]
+                                            if line.startswith(prefix) and line[len(prefix):].isdigit()), None),
+                              bool)
+            child = proc_identity(int(line[len(prefix):]))
+            worker = proc_identity(json.loads(worker_file.read_text())["pid"])
+            assert child is not None and worker is not None and child != worker
+            return child, worker
+
+        def verified_cleanup(processes):
+            child, worker = processes
+            assert not worker_file.exists(), "Success arrived before worker registration was removed"
+            assert proc_identity(child[0]) != child, "Success arrived before the shell exited"
+            eventually("the original worker exits", lambda: proc_identity(worker[0]),
+                       lambda current: current != worker)
+
+        def close_over_wire(kind, processes, **fields):
+            client_id, request_id = str(uuid4()), str(uuid4())
+            with Wire(endpoint["listen"], local, client_id) as owner:
+                owner.send(kind, requestId=request_id, **fields)
+                assert owner.receive("status", request_id, timeout=20) == {
+                    "status": "restart_requested" if kind == RESTART else "shutdown_requested",
+                    "clientId": client_id, "requestId": request_id,
+                }
+                verified_cleanup(processes)
+
+        def create_terminal():
+            return cli("terminal", "create", "--workspace", workspace_id, "--name", "Close fixture")
+
+        processes = live_processes(terminal)
+        waiting_for = endpoint["pid"]
+        close_over_wire(RESTART, processes, killTerminals=True)
+        endpoint, local = verify_replacement(endpoint, local)
+        waiting_for = None
+
+        if sdk:
+            for label in ("0.20.1", "main"):
+                processes = live_processes(create_terminal())
+                waiting_for = endpoint["pid"]
+                sdk_restart(label, "close")
+                verified_cleanup(processes)
+                endpoint, local = verify_replacement(endpoint, local)
+                waiting_for = None
+
+        for fields in ({}, {"keepTerminals": False}):
+            if read_endpoint() is None:
+                cli("daemon", "start")
+                endpoint = read_endpoint()
+                local = token()
+                assert endpoint["serverId"] == server
+                assert cli("terminal", "ls", "--workspace", workspace_id) == []
+            processes = live_processes(create_terminal())
+            daemon = proc_identity(endpoint["pid"])
+            assert daemon is not None
+            close_over_wire(SHUTDOWN, processes, **fields)
+            eventually("graphical shutdown removes the endpoint", endpoint_file.exists, lambda exists: not exists)
+            eventually("the shut down daemon exits", lambda: proc_identity(daemon[0]), lambda current: current != daemon)
     finally:
         try:
             # If an assertion catches the handoff gap, wait for the detached replacement
@@ -208,7 +315,7 @@ def exercise(binary, root, sdk):
                 stop_owned_worker(worker_file)
                 eventually("fixture worker removes its record", worker_file.exists, lambda exists: not exists)
 
-    print("PASS: graphical restart refusal, acknowledgement, endpoint and credential replacement, and live terminal survival")
+    print("PASS: graphical lifecycle refusal, terminal preservation, explicit teardown, and verified replacement")
 
 
 if __name__ == "__main__":

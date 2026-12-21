@@ -4,11 +4,13 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { withPinnedClients } from "./pinned_clients.mjs";
 
-const [deps, release, main, selected, listen] = process.argv.slice(2);
+const [deps, release, main, selected, listen, mode] = process.argv.slice(2);
 const token = process.env.DAEMON_RESTART_FIXTURE_TOKEN;
 assert.ok(deps && release && main && token);
 assert.ok(selected === "0.20.1" || selected === "main");
+assert.ok(mode === "preserve" || mode === "close");
 assert.match(listen, /^127\.0\.0\.1:[1-9]\d*$/);
+const killTerminals = mode === "close";
 
 await withPinnedClients(deps, release, main, async (
   label, { DaemonClient, WSInboundMessageSchema, WSOutboundMessageSchema,
@@ -49,11 +51,17 @@ await withPinnedClients(deps, release, main, async (
 
   try {
     await client.connect();
-    const result = await client.restartServer(reason, requestId, { timeout: 10_000, killTerminals: false });
+    if (killTerminals) {
+      assert.equal(client.getLastServerInfoMessage()?.features?.terminalsSurviveRestart, true);
+    }
+    const result = await client.restartServer(reason, requestId, { timeout: 20_000, killTerminals });
     assert.ok(request && reply, "Missing correlated SDK restart request or reply");
     assert.deepEqual(WSInboundMessageSchema.parse(request), {
       type: "session",
-      message: { type: "restart_server_request", requestId, ...reasonField },
+      message: {
+        type: "restart_server_request", requestId, ...reasonField,
+        ...(killTerminals ? { killTerminals: true } : {}),
+      },
     });
     const outbound = WSOutboundMessageSchema.parse(reply);
     assert.equal(outbound.type, "session");
@@ -64,5 +72,5 @@ await withPinnedClients(deps, release, main, async (
   } finally {
     await client.close();
   }
-  console.log("PASS: " + label + " SDK restart request and correlated acknowledgement");
+  console.log("PASS: " + label + " SDK " + mode + " restart request and correlated acknowledgement");
 });
