@@ -2249,6 +2249,15 @@ export const ptBR: TranslationResources = {
         noMessages: "Nenhuma mensagem recente.",
         user: "Usuário",
         assistant: "Assistente",
+        queue: {
+          label: "Mensagem para colocar na fila",
+          placeholder: "Escreva uma mensagem para este agente…",
+          send: "Colocar mensagem na fila",
+          pending: "Colocando na fila…",
+          accepted: "Mensagem na fila.",
+          uncertain: "Não foi possível confirmar que a mensagem entrou na fila. Tente novamente para reenviar a mesma mensagem.",
+          tooLong: "Digite uma mensagem de até 12 KiB.",
+        },
       },
       probeStatus: {
         checking: "Verificando…",

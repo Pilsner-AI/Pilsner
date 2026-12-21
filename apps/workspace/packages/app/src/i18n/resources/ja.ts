@@ -2230,6 +2230,15 @@ export const ja: TranslationResources = {
         noMessages: "最近のメッセージはありません。",
         user: "ユーザー",
         assistant: "アシスタント",
+        queue: {
+          label: "キューに追加するメッセージ",
+          placeholder: "このエージェントへのメッセージを入力…",
+          send: "メッセージをキューに追加",
+          pending: "キューに追加中…",
+          accepted: "メッセージをキューに追加しました。",
+          uncertain: "メッセージがキューに追加されたか確認できませんでした。再試行すると同じメッセージを再送します。",
+          tooLong: "12 KiB 以下のメッセージを入力してください。",
+        },
       },
       probeStatus: {
         checking: "確認中…",

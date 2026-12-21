@@ -7,6 +7,7 @@ import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { SettingsRow } from "@/components/settings";
 import { Button } from "@/components/ui/button";
 import { isWeb } from "@/constants/platform";
+import { PairedPromptQueue } from "./paired-agent-queue";
 
 const AGENT_LIMIT = 30;
 const MESSAGE_LIMIT = 24;
@@ -14,7 +15,7 @@ const TEXT_LIMIT = 4096;
 
 type Agent = { id: string; title: string | null };
 type Line = { role: "user" | "assistant"; text: string };
-type Route = PaseoApi & { readonly routeSignal?: AbortSignal };
+type Route = PaseoApi & { readonly routeSignal?: AbortSignal; readonly canQueuePrompt?: boolean };
 type Scope = {
   owner: PaseoApi;
   route?: Route;
@@ -162,6 +163,7 @@ export function PairedAgentReader({
     }
   }
 
+  const child = route.current?.route;
   return (
     <SettingsRow>
       {reader ? (
@@ -220,6 +222,18 @@ export function PairedAgentReader({
                 ))
               )}
             </View>
+          ) : null}
+          {reader.selected &&
+          child?.canQueuePrompt === true &&
+          child.routeSignal &&
+          !child.routeSignal.aborted ? (
+            <PairedPromptQueue
+              key={reader.selected}
+              route={child}
+              signal={child.routeSignal}
+              agentId={reader.selected}
+              enabled={reader.status === "ready"}
+            />
           ) : null}
         </View>
       ) : (

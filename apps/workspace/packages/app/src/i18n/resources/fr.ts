@@ -2263,6 +2263,15 @@ export const fr: TranslationResources = {
         noMessages: "Aucun message récent.",
         user: "Utilisateur",
         assistant: "Assistant",
+        queue: {
+          label: "Message à mettre en file d’attente",
+          placeholder: "Écrivez un message pour cet agent…",
+          send: "Mettre le message en attente",
+          pending: "Mise en attente…",
+          accepted: "Message mis en attente.",
+          uncertain: "Impossible de confirmer la mise en attente. Réessayez pour renvoyer le même message.",
+          tooLong: "Saisissez un message de 12 Kio maximum.",
+        },
       },
       probeStatus: {
         checking: "Vérification…",

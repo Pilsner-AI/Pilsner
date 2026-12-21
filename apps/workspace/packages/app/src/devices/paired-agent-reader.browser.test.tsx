@@ -70,6 +70,7 @@ it("opens once on demand, bounds and refreshes reads, and clears on closure or r
     expect(view.queryByText("Archived fixture")).toBeNull();
     expect(refetch).not.toHaveBeenCalled();
     await click("Remote fixture");
+    expect(view.queryByTestId("devices-paired-agent-queue")).toBeNull();
     expect(refetch).toHaveBeenCalledExactlyOnceWith({
       direction: "tail",
       projection: "projected",
@@ -109,6 +110,110 @@ it("opens once on demand, bounds and refreshes reads, and clears on closure or r
     act(() => emit({ status: "disconnected" }));
     expect(view.queryByText("Remote fixture")).toBeNull();
     expect(open).toHaveBeenCalledTimes(3);
+  } finally {
+    act(() => root.unmount());
+    element.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("queues exact text only on Interact, preserves a retry ID, and drops the draft on agent change", async () => {
+  vi.stubGlobal("React", React);
+  const element = document.createElement("div");
+  document.body.appendChild(element);
+  const root = createRoot(element);
+  const view = within(element);
+  const connected = { status: "connected" };
+  const origin = {
+    isConnected: true,
+    getConnectionState: () => connected,
+    subscribeConnectionStatus: () => () => {},
+  } as unknown as DaemonClient;
+  const route = new AbortController();
+  let reject!: (error: Error) => void;
+  const send =
+    vi.fn<
+      (text: string, options: { messageId: string; activeTurnBehavior: string }) => Promise<void>
+    >();
+  send.mockImplementationOnce(
+    () =>
+      new Promise((_, fail) => {
+        reject = fail;
+      }),
+  );
+  const reply = (id: string) =>
+    Promise.resolve({
+      agentId: id,
+      projection: "projected",
+      error: null,
+      entries: [],
+    });
+  const child = {
+    routeSignal: route.signal,
+    canQueuePrompt: true,
+    agents: {
+      list: async () => ({
+        entries: [
+          { agent: { id: "a", title: "Agent One" } },
+          { agent: { id: "b", title: "Agent Two" } },
+        ],
+      }),
+      ref: (id: string) => ({ timeline: { refetch: () => reply(id) }, send }),
+    },
+  };
+  create.mockReturnValue({
+    hosts: { client: async () => child },
+    dispose: async () => {},
+  });
+  const click = (name: string) => act(async () => view.getByRole("button", { name }).click());
+  const input = () => view.getByRole<HTMLTextAreaElement>("textbox", { name: "Message to queue" });
+  const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+  if (!setValue) throw new Error("Missing textarea setter");
+  function edit(text: string) {
+    act(() => {
+      setValue!.call(input(), text);
+      input().dispatchEvent(new InputEvent("input", { bubbles: true, data: text }));
+    });
+  }
+  try {
+    act(() => root.render(<PairedAgentReader client={origin} serverId="paired" />));
+    await click("View agents");
+    expect(view.queryByTestId("devices-paired-agent-queue")).toBeNull();
+    await click("Agent One");
+    edit("界".repeat(4097));
+    expect(view.getByText("Enter a message of at most 12 KiB.")).toBeVisible();
+    await click("Queue message");
+    expect(send).not.toHaveBeenCalled();
+
+    const exact = "  keep spacing\nand newlines  ";
+    edit(exact);
+    await click("Queue message");
+    expect(view.getByText("Queueing…")).toBeVisible();
+    await click("Queue message");
+    expect(send).toHaveBeenCalledTimes(1);
+    const first = send.mock.calls[0];
+    expect(first[0]).toBe(exact);
+    expect(first[1]).toEqual({
+      messageId: expect.stringMatching(/^[-_A-Za-z0-9]{1,128}$/),
+      activeTurnBehavior: "queue",
+    });
+    await act(async () => reject(new Error("private payload must not be shown")));
+    expect(view.queryByText("private payload must not be shown")).toBeNull();
+    expect(view.getByText(/Could not confirm/)).toBeVisible();
+    expect(input().value).toBe(exact);
+    await click("Queue message");
+    expect(send.mock.calls[1]).toEqual(first);
+    expect(view.getByText("Message queued.")).toBeVisible();
+    expect(input().value).toBe("");
+
+    edit("unsent text for agent one");
+    await click("Agent Two");
+    expect(input().value).toBe("");
+    edit("for agent two");
+    await click("Queue message");
+    expect(send.mock.calls[2][1].messageId).not.toBe(first[1].messageId);
+    act(() => route.abort());
+    expect(view.queryByTestId("devices-paired-agent-queue")).toBeNull();
   } finally {
     act(() => root.unmount());
     element.remove();

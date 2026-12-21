@@ -2187,6 +2187,15 @@ export const zhCN: TranslationResources = {
         noMessages: "没有最近消息。",
         user: "用户",
         assistant: "助手",
+        queue: {
+          label: "要加入队列的消息",
+          placeholder: "为此代理撰写消息…",
+          send: "将消息加入队列",
+          pending: "正在加入队列…",
+          accepted: "消息已加入队列。",
+          uncertain: "无法确认消息是否已加入队列。重试将重新发送同一条消息。",
+          tooLong: "请输入不超过 12 KiB 的消息。",
+        },
       },
       probeStatus: {
         checking: "正在检查…",

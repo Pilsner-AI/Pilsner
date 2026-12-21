@@ -2242,6 +2242,15 @@ export const en = {
         noMessages: "No recent messages.",
         user: "User",
         assistant: "Assistant",
+        queue: {
+          label: "Message to queue",
+          placeholder: "Write a message for this agent…",
+          send: "Queue message",
+          pending: "Queueing…",
+          accepted: "Message queued.",
+          uncertain: "Could not confirm that the message was queued. Try again to resend the same message.",
+          tooLong: "Enter a message of at most 12 KiB.",
+        },
       },
       probeStatus: {
         checking: "Checking…",

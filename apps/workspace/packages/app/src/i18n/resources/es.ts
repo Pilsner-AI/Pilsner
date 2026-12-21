@@ -2267,6 +2267,15 @@ export const es: TranslationResources = {
         noMessages: "No hay mensajes recientes.",
         user: "Usuario",
         assistant: "Asistente",
+        queue: {
+          label: "Mensaje para poner en cola",
+          placeholder: "Escribe un mensaje para este agente…",
+          send: "Poner mensaje en cola",
+          pending: "Poniendo en cola…",
+          accepted: "Mensaje en cola.",
+          uncertain: "No se pudo confirmar que el mensaje esté en cola. Inténtalo de nuevo para reenviar el mismo mensaje.",
+          tooLong: "Introduce un mensaje de hasta 12 KiB.",
+        },
       },
       probeStatus: {
         checking: "Comprobando…",

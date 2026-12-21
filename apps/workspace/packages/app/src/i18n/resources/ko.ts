@@ -2237,6 +2237,15 @@ export const ko: TranslationResources = {
         noMessages: "최근 메시지가 없습니다.",
         user: "사용자",
         assistant: "어시스턴트",
+        queue: {
+          label: "대기열에 추가할 메시지",
+          placeholder: "이 에이전트에게 보낼 메시지를 입력하세요…",
+          send: "메시지 대기열에 추가",
+          pending: "대기열에 추가 중…",
+          accepted: "메시지를 대기열에 추가했습니다.",
+          uncertain: "메시지가 대기열에 추가되었는지 확인할 수 없습니다. 다시 시도하면 같은 메시지를 보냅니다.",
+          tooLong: "12 KiB 이하의 메시지를 입력하세요.",
+        },
       },
       probeStatus: {
         checking: "확인 중…",
