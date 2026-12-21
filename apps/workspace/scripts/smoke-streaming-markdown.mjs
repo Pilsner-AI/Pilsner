@@ -66,20 +66,24 @@ for raw in sys.stdin:
     req = request["id"]
     if method == "initialize":
         emit(id=req, result={"userAgent":"codex/0.159.0"})
-    elif method == "thread/start":
+    elif method in ("thread/start", "thread/resume"):
+        session = request.get("params", {}).get("threadId", session)
         emit(id=req, result={"thread":{"id":session}})
     elif method == "turn/start":
         params = request["params"]
         label = "".join(part["text"] for part in params["input"])
-        assert label in ("desktop", "narrow") and params["threadId"] == session
+        assert label in ("desktop", "narrow", "seed") and params["threadId"] == session
         turn = "fixture-" + label
         emit(id=req, result={"turn":{"id":turn}})
         emit(method="turn/started", params={"threadId":session, "turn":{"id":turn}})
-        for step, chunk in enumerate(chunks):
-            if step:
-                gate(label, step)
-            emit(method="item/agentMessage/delta", params={"threadId":session,"turnId":turn,"delta":chunk})
-        gate(label, len(chunks))
+        if label == "seed":
+            emit(method="item/agentMessage/delta", params={"threadId":session,"turnId":turn,"delta":"Markdown fixture ready."})
+        else:
+            for step, chunk in enumerate(chunks):
+                if step:
+                    gate(label, step)
+                emit(method="item/agentMessage/delta", params={"threadId":session,"turnId":turn,"delta":chunk})
+            gate(label, len(chunks))
         emit(method="turn/completed", params={"threadId":session,"turn":{"id":turn,"status":"completed"}})
     else:
         raise RuntimeError("Unexpected Markdown fixture request")
@@ -96,23 +100,28 @@ try {
     providers: {
       ...Object.fromEntries(["claude", "copilot", "omp", "opencode", "pi"].map(name =>
         [name, { disabled: true, probe: false }])),
-      codex: { command: "/usr/bin/python3", args: ["-B", peer, root], probe: false, timeoutSeconds: 180 },
+      codex: { command: "/usr/bin/python3", args: ["-B", peer, root], probe: false, timeoutSeconds: 180,
+        models: [{ id: "markdown-fixture", label: "Fixture model", isDefault: true }], defaultModel: "markdown-fixture" },
     },
   }), { mode: 0o600 });
   cli("daemon", "start", "--web", web);
   const endpoint = snapshot();
   assert.match(endpoint.listen, /^127\.0\.0\.1:[1-9]\d*$/);
-  const { id: workspaceId } = cli("workspace", "create", checkout);
   browser = await chromium.launch({ channel: "chrome", headless: true });
 
   for (const [label, width, height] of widths) {
     const context = await browser.newContext({ viewport: { width, height }, locale: "en-US", serviceWorkers: "block" });
     try {
-      const { id: agentId } = rpc("agent.create", { workspaceId, provider: "codex", title: "Markdown " + label });
+      const workspaceName = "Markdown " + label;
+      const directory = join(checkout, workspaceName);
+      mkdirSync(directory);
+      const { id: workspaceId } = cli("workspace", "create", directory);
+      const { id: agentId } = cli("run", "--workspace", workspaceId, "--provider", "codex", "--no-wait", "seed");
+      assert.equal(cli("wait", agentId).status, "idle");
       const { page, ticketCount } = await desktopOwner(context, endpoint, snapshot, cli);
       const pageErrors = [];
       page.on("pageerror", error => pageErrors.push(error.name));
-      const route = `http://${endpoint.listen}/h/${endpoint.serverId}/agent/${agentId}`;
+      const route = `http://${endpoint.listen}/h/${endpoint.serverId}/workspace/${workspaceId}?open=${encodeURIComponent("agent:" + agentId)}`;
       const composer = page.getByRole("textbox", { name: "Message agent..." }).filter({ visible: true }).first();
       const assistant = page.getByTestId("assistant-message").filter({ visible: true });
       const fence = assistant.locator('[data-paseo-markdown-tag="pre"][data-paseo-markdown-language="rust"]');
@@ -128,10 +137,18 @@ try {
       };
       const assertLive = () => assert.equal(rpc("agent.get", { id: agentId }).status, "running");
 
+      await page.goto("http://" + endpoint.listen);
+      if (label === "narrow") await page.getByRole("button", { name: "Open menu", exact: true }).click();
+      const workspace = page.locator('[data-testid^="sidebar-workspace-row-"]')
+        .filter({ hasText: workspaceName, visible: true });
+      await workspace.click({ timeout: 20_000 });
+      await page.waitForURL(url => url.pathname.includes(workspaceId));
       await page.goto(route);
       await expect(composer).toBeVisible({ timeout: 20_000 });
       assert.ok(ticketCount() > 0, "Chromium did not authenticate as the owner");
-      cli("agent", "send", agentId, "--no-wait", label);
+      await expect(assistant.getByText("Markdown fixture ready.", { exact: true })).toBeVisible();
+      await composer.fill(label);
+      await composer.press("Enter");
       await assertCode(lines.slice(0, 48).join("\n"));
       await expect(paragraph).toHaveCount(0);
       assertLive();
