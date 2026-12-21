@@ -2293,12 +2293,108 @@ steps:
     prompt: Process the chosen destination
 "#;
 
-async fn assert_output_project_routing(open: impl Fn() -> Store) {
-    assert_route_bindings(&open, false).await;
-    assert_route_bindings(&open, true).await;
+const REFERENCED_OUTPUT_ROUTE_FLOW: &str = r#"
+name: deploy
+on: manual.run
+steps:
+  - id: choose
+    environment: runner
+    agent: agent-runner
+    prompt: Pick a destination
+    output:
+      schema:
+        $ref: '#/$defs/envelope'
+        $defs:
+          envelope:
+            type: object
+            required: [target]
+            properties:
+              target: {$ref: '#/$defs/target~1result'}
+          target/result:
+            type: object
+            required: [route]
+            properties:
+              route: {$ref: '#/definitions/route~0choice'}
+        definitions:
+          route~choice: {type: string, enum: [runner, vault]}
+  - id: work
+    environment: '${{ steps.choose.outputs.target.route }}'
+    agent: 'agent-${{ steps.choose.outputs.target.route }}'
+    if: 'steps.choose.outputs.target.route == "vault"'
+    prompt: 'Process destination ${{ steps.choose.outputs.target.route }}'
+"#;
+
+fn invalid_referenced_output_routes(flow: &str) -> Vec<(&'static str, String)> {
+    let mut invalid = vec![
+        (
+            "unknown",
+            flow.replace("#/definitions/route~0choice", "#/definitions/missing"),
+        ),
+        (
+            "cyclic",
+            flow.replace("#/definitions/route~0choice", "#/$defs/envelope"),
+        ),
+        (
+            "nonlocal",
+            flow.replace(
+                "#/definitions/route~0choice",
+                "https://example.invalid/schema.json",
+            ),
+        ),
+        (
+            "anchor",
+            flow.replace("#/definitions/route~0choice", "#route"),
+        ),
+        (
+            "unsupported target",
+            flow.replace(
+                "enum: [runner, vault]",
+                "enum: [runner, vault], pattern: '.*'",
+            ),
+        ),
+        (
+            "ref with a constraint sibling",
+            flow.replace(
+                "'#/$defs/target~1result'",
+                "'#/$defs/target~1result', type: object",
+            ),
+        ),
+    ];
+
+    // The authored schema fits in 16 KiB; copying the same definition into
+    // distinct properties pushes the worker's expanded schema over the limit.
+    let description = "x".repeat(1024);
+    let mut aliases = String::new();
+    for n in 0..20 {
+        aliases.push_str(&format!(
+            "              alias{n}: {{$ref: '#/definitions/route~0choice'}}\n"
+        ));
+    }
+    let oversized = flow
+        .replace(
+            "        definitions:\n",
+            &format!("{aliases}        definitions:\n"),
+        )
+        .replace(
+            "enum: [runner, vault]}",
+            &format!("enum: [runner, vault], description: '{description}'}}"),
+        );
+    invalid.push(("expanded byte limit", oversized));
+    invalid
 }
 
-async fn assert_route_bindings(open: impl Fn() -> Store, computed: bool) {
+enum OutputRouteFixture {
+    Direct,
+    Computed,
+    References,
+}
+
+async fn assert_output_project_routing(open: impl Fn() -> Store) {
+    assert_route_bindings(&open, OutputRouteFixture::Direct).await;
+    assert_route_bindings(&open, OutputRouteFixture::Computed).await;
+}
+
+async fn assert_route_bindings(open: impl Fn() -> Store, fixture: OutputRouteFixture) {
     const VALIDATE: &str = "/api/v1/configurations/validate";
     const ARCHIVE: &str = "ws_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     const CAPS: &[&str] = &[PROJECT_BINDING, "x-pilsner-step-output"];
@@ -2350,8 +2446,10 @@ async fn assert_route_bindings(open: impl Fn() -> Store, computed: bool) {
         .replace("  archive:", "  vault:")
         .replace("  default:", "  agent-runner:")
         .replace("  reviewer:", "  agent-vault:");
-    let flow = if computed {
-        OUTPUT_ROUTE_FLOW
+    let computed = matches!(fixture, OutputRouteFixture::Computed);
+    let referenced = matches!(fixture, OutputRouteFixture::References);
+    let flow = match fixture {
+        OutputRouteFixture::Computed => OUTPUT_ROUTE_FLOW
             .replace(
                 "steps.choose.outputs.target.route }}'",
                 "values.destination }}'",
@@ -2369,9 +2467,9 @@ values:
   alias: 'values.destination'
 steps:
 "#,
-            )
-    } else {
-        OUTPUT_ROUTE_FLOW.into()
+            ),
+        OutputRouteFixture::Direct => OUTPUT_ROUTE_FLOW.into(),
+        OutputRouteFixture::References => REFERENCED_OUTPUT_ROUTE_FLOW.into(),
     };
     let (header, steps) = flow.split_once("  - id: choose\n").unwrap();
     let (producer, consumer) = steps.split_once("  - id: work\n").unwrap();
@@ -2400,6 +2498,37 @@ steps:
             assert_eq!(result.0, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", result.1);
         }
     }
+    if referenced {
+        for (case, invalid) in invalid_referenced_output_routes(&flow) {
+            for path in [VALIDATE, INSTALL] {
+                let result =
+                    request(&first_app, path, &configure, Some(bundle(&hub, &invalid))).await;
+                assert_eq!(
+                    result.0,
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "{case}, {path}: {:?}",
+                    result.1
+                );
+                assert_eq!(
+                    result.1["code"], "invalid_configuration",
+                    "{case}, {path}: {:?}",
+                    result.1
+                );
+                assert_eq!(
+                    result.1["issues"][0]["path"],
+                    json!(["files", ".paseo/workflows/deploy.yml", "steps", 0, "output"]),
+                    "{case}, {path}: {:?}",
+                    result.1
+                );
+            }
+        }
+        assert_eq!(
+            request(&first_app, VALIDATE, &configure, Some(bundle(&hub, &flow)))
+                .await
+                .0,
+            StatusCode::OK,
+        );
+    }
     // Each environment permits only its paired provider. Cross-product validation
     // would refuse this otherwise valid configuration.
     let revision = install_reply(
@@ -2423,6 +2552,18 @@ steps:
         first.output_schema.as_ref().unwrap()["properties"]["target"]["properties"]["route"]["enum"],
         json!(["runner", "vault"])
     );
+    if referenced {
+        assert_eq!(
+            first.output_schema,
+            Some(json!({
+                "type": "object", "required": ["target"], "properties": {
+                    "target": {"type": "object", "required": ["route"], "properties": {
+                        "route": {"type": "string", "enum": ["runner", "vault"]}
+                    }}
+                }
+            }))
+        );
+    }
 
     let success = |job: &Job, route: &str| {
         json!({
@@ -2471,7 +2612,14 @@ steps:
     assert_eq!(chosen.expected_cwd.as_deref(), Some("/workspace/archive"));
     assert_eq!(chosen.agent.provider, "claude");
     assert_eq!(chosen.agent.mode.as_deref(), Some("review"));
-    assert_eq!(chosen.prompt, "Process the chosen destination");
+    assert_eq!(
+        chosen.prompt,
+        if referenced {
+            "Process destination vault"
+        } else {
+            "Process the chosen destination"
+        },
+    );
     assert_eq!(
         report(&restarted, &secondary, &chosen, "succeeded").await,
         StatusCode::NO_CONTENT
@@ -2481,6 +2629,38 @@ steps:
     same_sequence_receipt(&replayed.1, &admitted.1);
     assert_eq!(replayed.1["workflowStatus"], "succeeded");
     assert!(claim_with(&restarted, &secondary, CAPS).await.is_none());
+
+    if referenced {
+        let body = manual(&revision["versionId"], "ungranted-reference-alternative");
+        let narrowed = app("codex");
+        expect_error(
+            request(&narrowed, MANUAL, &dispatch, Some(body)).await,
+            StatusCode::FORBIDDEN,
+            "project_grant_changed",
+        );
+        assert!(claim_with(&restarted, &primary, CAPS).await.is_none());
+        assert!(claim_with(&restarted, &secondary, CAPS).await.is_none());
+
+        let body = manual(&revision["versionId"], "reference-condition-false");
+        let admitted = request(&restarted, MANUAL, &dispatch, Some(body.clone())).await;
+        assert_eq!(admitted.0, StatusCode::OK, "{:?}", admitted.1);
+        let first = claim_with(&restarted, &primary, CAPS).await.unwrap();
+        assert_eq!(
+            worker_report(
+                &restarted,
+                &primary,
+                &first.run_id,
+                success(&first, "runner")
+            )
+            .await,
+            StatusCode::NO_CONTENT
+        );
+        let replayed = request(&restarted, MANUAL, &dispatch, Some(body)).await;
+        same_sequence_receipt(&replayed.1, &admitted.1);
+        assert_eq!(replayed.1["workflowStatus"], "succeeded");
+        assert!(claim_with(&restarted, &primary, CAPS).await.is_none());
+        assert!(claim_with(&restarted, &secondary, CAPS).await.is_none());
+    }
 
     for (key, output, archive_provider) in [
         ("invalid-output-route", "unknown", "claude"),
@@ -2619,6 +2799,29 @@ async fn postgres_project_output_routes_validate_exact_pairs_and_replay() {
     let dsn =
         std::env::var("PILSNER_TEST_POSTGRES_URL").expect("set an isolated test database URL");
     assert_output_project_routing(|| Store::open_postgres(&dsn, BOOTSTRAP).unwrap()).await;
+}
+
+#[tokio::test]
+async fn sqlite_local_output_schema_refs_preserve_workflow_authority() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("output-schema-refs.sqlite");
+    assert_route_bindings(
+        || Store::open(&path, BOOTSTRAP).unwrap(),
+        OutputRouteFixture::References,
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
+async fn postgres_local_output_schema_refs_preserve_workflow_authority() {
+    let dsn =
+        std::env::var("PILSNER_TEST_POSTGRES_URL").expect("set an isolated test database URL");
+    assert_route_bindings(
+        || Store::open_postgres(&dsn, BOOTSTRAP).unwrap(),
+        OutputRouteFixture::References,
+    )
+    .await;
 }
 
 const NAMED_VALUES_FLOW: &str = r#"
