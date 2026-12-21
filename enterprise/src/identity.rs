@@ -113,7 +113,12 @@ fn find_group(conn: &Connection, org: &str, id: &str) -> Result<Option<Group>, S
 }
 
 impl Store {
-    fn require_org(&self, db: &Connection, org: &str, now: i64) -> Result<u64, StoreError> {
+    pub(crate) fn require_org(
+        &self,
+        db: &Connection,
+        org: &str,
+        now: i64,
+    ) -> Result<u64, StoreError> {
         let terms = self
             .read_license(db, org)?
             .ok_or(StoreError::EnterpriseInactive)?;

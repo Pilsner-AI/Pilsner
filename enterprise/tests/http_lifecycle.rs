@@ -872,6 +872,37 @@ async fn enrolled_machine_uses_signed_policy_and_admin_approval_and_audit_is_ing
         .await;
     assert_eq!(expiry["edition"], "community");
     assert_eq!(expiry["reason"], "expired");
+    let boundary_events = host.audit_events(ORG, 0, 100).unwrap();
+    for route in [&enrollment_route, &approval_route] {
+        api.json(
+            &local,
+            Method::DELETE,
+            route,
+            Some(ADMIN),
+            None,
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    }
+    api.json(
+        &local,
+        Method::PUT,
+        &retention,
+        Some(ADMIN),
+        Some(json!({"retention_days":1,"redact_identifiers":false,"pseudonymous_context":true})),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    assert_eq!(host.audit_events(ORG, 0, 100).unwrap(), boundary_events);
+    let saved = host.audit_policy(ORG).unwrap();
+    assert_eq!(saved.retention_days, 10);
+    assert!(saved.redact_identifiers && !saved.pseudonymous_context);
+    // Inspect the enrollment at the previous valid instant without reactivating the service.
+    let identity = host
+        .machine_identity(ORG, MACHINE, LICENSE_END - 1)
+        .unwrap()
+        .unwrap();
+    assert_eq!(identity.public_key, proof.public_key);
     assert_eq!(
         gate.managed(LICENSE_END, &request),
         Access::UseCommunityAuthorization

@@ -425,6 +425,24 @@ mod tests {
     };
     use tokio::net::TcpListener;
 
+    fn seed_license(store: &Store, signing: &SigningKey, key_id: &str, org: &str, timestamp: i64) {
+        let license = LicenseTerms {
+            schema: 1,
+            license_id: "fixture".into(),
+            organization_id: org.into(),
+            revision: 1,
+            not_before: 100,
+            expires_at: 200,
+            max_machines: 1,
+            machine_ids: BTreeSet::from(["private-machine".into()]),
+            revoked: false,
+        };
+        let bytes = serde_json::to_vec(&license).unwrap();
+        let signature = signing.sign(&signing_message(Domain::License, key_id, &bytes).unwrap());
+        let signed = signed_envelope(key_id, &bytes, &signature.to_bytes()).unwrap();
+        store.install_license(org, &signed, timestamp).unwrap();
+    }
+
     #[tokio::test]
     async fn delivery_health_and_backoff_survive_restart_without_skipping_pages() {
         use axum::response::IntoResponse as _;
@@ -446,9 +464,7 @@ mod tests {
         store
             .configure_audit_outbox(org, 10, &[sink.into()])
             .unwrap();
-        store
-            .set_audit_policy(org, Default::default(), 100)
-            .unwrap();
+        seed_license(&store, &signing, "test", org, 100);
         store
             .set_audit_policy(org, Default::default(), 101)
             .unwrap();
@@ -575,11 +591,11 @@ mod tests {
         let org = "protected";
         let sinks = ["fixture-stream".into(), "archive-stream".into()];
         store.configure_audit_outbox(org, 2, &sinks).unwrap();
-        for (scope, time) in [(org, 100), ("other", 101), (org, 102)] {
-            store
-                .set_audit_policy(scope, Default::default(), time)
-                .unwrap();
-        }
+        seed_license(&store, &signing, "fixture", org, 100);
+        seed_license(&store, &signing, "fixture", "other", 101);
+        store
+            .set_audit_policy(org, Default::default(), 102)
+            .unwrap();
         let changed = crate::audit_policy::AuditPolicy {
             retention_days: 1,
             ..Default::default()
@@ -714,22 +730,7 @@ mod tests {
         )
         .unwrap();
         for (org, timestamp) in [("private-org", 100), ("unrelated-org", 101)] {
-            let license = LicenseTerms {
-                schema: 1,
-                license_id: "fixture".into(),
-                organization_id: org.into(),
-                revision: 1,
-                not_before: 100,
-                expires_at: 200,
-                max_machines: 1,
-                machine_ids: BTreeSet::from(["private-machine".into()]),
-                revoked: false,
-            };
-            let bytes = serde_json::to_vec(&license).unwrap();
-            let signature =
-                signing.sign(&signing_message(Domain::License, "fixture", &bytes).unwrap());
-            let signed = signed_envelope("fixture", &bytes, &signature.to_bytes()).unwrap();
-            store.install_license(org, &signed, timestamp).unwrap();
+            seed_license(&store, &signing, "fixture", org, timestamp);
         }
         store
             .mint_enrollment("private-org", "private-machine", 10, 102)
@@ -838,9 +839,7 @@ mod tests {
             PolicyVerifier::new(keys, None).unwrap(),
         )
         .unwrap();
-        store
-            .set_audit_policy("confidential-org", Default::default(), 100)
-            .unwrap();
+        seed_license(&store, &signing, "fixture", "confidential-org", 100);
 
         let attempts = Arc::new(Mutex::new(BTreeMap::<String, usize>::new()));
         let route = |State(attempts): State<Arc<Mutex<BTreeMap<String, usize>>>>,
@@ -863,7 +862,7 @@ mod tests {
                     assert_eq!(headers["authorization"], "Bearer fixture-token");
                     let message: Value = serde_json::from_str(&body).unwrap();
                     let log = &message["resourceLogs"][0]["scopeLogs"][0]["logRecords"][0];
-                    assert_eq!(log["body"]["stringValue"], "audit_policy_updated");
+                    assert_eq!(log["body"]["stringValue"], "license_installed");
                     assert_eq!(log["timeUnixNano"], "100000000000");
                     assert_eq!(log["attributes"][0]["value"]["intValue"], "1");
                     if *count == 1 {

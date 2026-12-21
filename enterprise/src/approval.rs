@@ -121,6 +121,9 @@ impl Store {
         }
         let mut db = self.conn()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        self.read_license(&tx, org)?
+            .filter(|terms| terms.status(org, machine, now).is_enterprise())
+            .ok_or(StoreError::EnterpriseInactive)?;
         let count = tx.execute(
             "DELETE FROM live_approvals WHERE organization_id=?1 AND machine_id=?2",
             params![org, machine],

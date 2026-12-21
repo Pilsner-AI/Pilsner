@@ -204,6 +204,7 @@ impl Store {
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let terms = self
             .read_license(&tx, org)?
+            .filter(|terms| terms.status(org, machine, now).is_enterprise())
             .ok_or(StoreError::EnterpriseInactive)?;
         let changed = tx.execute(
             "DELETE FROM enrollment WHERE organization_id = ?1 AND machine_id = ?2",

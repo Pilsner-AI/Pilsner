@@ -48,6 +48,7 @@ impl Store {
         }
         let mut db = self.conn()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        self.require_org(&tx, org, now)?;
         let salt = token()?;
         tx.execute(
             "INSERT INTO audit_policies (org,retention_days,redact_identifiers,pseudonymous_context,salt) VALUES (?1,?2,?3,?4,?5)
