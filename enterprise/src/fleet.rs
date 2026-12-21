@@ -15,8 +15,10 @@ use url::Url;
 
 mod inventory;
 mod refresh;
+mod rollout;
 pub use inventory::{FleetInventory, FleetMachine, FleetMachineState};
 pub use refresh::{RefreshEvent, RefreshLock, RefreshSchedule};
+pub use rollout::{PolicyRollout, PolicyRolloutResult, RolloutMachine, RolloutTarget};
 
 const PROOF_SKEW: i64 = 60;
 const MAX_BUNDLE: usize = 2 * crate::MAX_SIGNED_DOCUMENT_BYTES + 4_096;

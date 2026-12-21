@@ -91,6 +91,8 @@ pub enum StoreError {
     PolicyDenied,
     #[error("invalid policy simulation context")]
     InvalidSimulation,
+    #[error("invalid policy rollout request")]
+    InvalidRollout,
     #[error("draft simulation requires an enrolled machine with an active signed policy")]
     DraftTargetUnavailable,
     #[error("managed hook is invalid or unavailable")]
@@ -495,7 +497,7 @@ impl Store {
         incoming: &PolicyLease,
         license: &LicenseTerms,
         now: i64,
-    ) -> Result<(), StoreError> {
+    ) -> Result<bool, StoreError> {
         let org_id = incoming.organization_id.as_str();
         let machine_id = incoming.machine_id.as_str();
         if !license.status(org_id, machine_id, now).is_enterprise() {
@@ -506,7 +508,7 @@ impl Store {
         }
         if let Some(current) = self.read_policy(tx, org_id, machine_id)? {
             if &current == incoming {
-                return Ok(());
+                return Ok(false);
             }
             if incoming.revision <= current.revision {
                 return Err(StoreError::RevisionConflict);
@@ -525,7 +527,7 @@ impl Store {
             "policy_installed",
             incoming.revision,
         )?;
-        Ok(())
+        Ok(true)
     }
 
     /// Enterprise policy only. The caller must authenticate local owner recovery independently.
