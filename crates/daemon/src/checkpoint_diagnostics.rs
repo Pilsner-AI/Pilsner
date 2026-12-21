@@ -107,10 +107,33 @@ struct TurnWrite {
     post_commit_us: u64,
 }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EnqueueWrite {
+    finished_at_us: u64,
+    sql_us: u64,
+    commit_us: u64,
+    post_commit_us: u64,
+}
+
+pub(super) struct EnqueueSample<'a> {
+    diagnostics: &'a CheckpointDiagnostics,
+    timing: pilsner_storage::TurnWriteTiming,
+    committed: Instant,
+}
+
+impl Drop for EnqueueSample<'_> {
+    fn drop(&mut self) {
+        self.diagnostics
+            .record_enqueue(&self.timing, self.committed, Instant::now());
+    }
+}
+
 struct Evidence {
     stats: Stats,
     recent: VecDeque<SlowWrite>,
     recent_turns: VecDeque<TurnWrite>,
+    recent_enqueues: VecDeque<EnqueueWrite>,
 }
 
 pub(super) struct CheckpointDiagnostics {
@@ -126,6 +149,7 @@ impl Default for CheckpointDiagnostics {
                 stats: Stats::default(),
                 recent: VecDeque::with_capacity(SLOW_WRITER_CAPACITY),
                 recent_turns: VecDeque::with_capacity(SLOW_WRITER_CAPACITY),
+                recent_enqueues: VecDeque::with_capacity(SLOW_WRITER_CAPACITY),
             }),
         }
     }
@@ -208,6 +232,37 @@ impl CheckpointDiagnostics {
         }
     }
 
+    pub(super) fn enqueue(&self, timing: pilsner_storage::TurnWriteTiming) -> EnqueueSample<'_> {
+        EnqueueSample {
+            diagnostics: self,
+            timing,
+            committed: Instant::now(),
+        }
+    }
+
+    fn record_enqueue(
+        &self,
+        timing: &pilsner_storage::TurnWriteTiming,
+        committed: Instant,
+        finished: Instant,
+    ) {
+        let post_commit = finished.duration_since(committed);
+        if timing.sql + timing.commit + post_commit < SLOW_WRITER_THRESHOLD {
+            return;
+        }
+        if let Ok(mut evidence) = self.evidence.lock() {
+            if evidence.recent_enqueues.len() == SLOW_WRITER_CAPACITY {
+                evidence.recent_enqueues.pop_front();
+            }
+            evidence.recent_enqueues.push_back(EnqueueWrite {
+                finished_at_us: micros(finished.duration_since(self.origin)),
+                sql_us: micros(timing.sql),
+                commit_us: micros(timing.commit),
+                post_commit_us: micros(post_commit),
+            });
+        }
+    }
+
     pub(super) fn trim(&self, outcome: &anyhow::Result<bool>, time: Duration) {
         if let Ok(mut evidence) = self.evidence.lock() {
             match outcome {
@@ -225,11 +280,12 @@ impl CheckpointDiagnostics {
 
     fn write_report(&self, mut output: impl Write) -> anyhow::Result<()> {
         // Take the snapshot before serializing or writing to stderr.
-        let (stats, recent, turns) = match self.evidence.lock() {
+        let (stats, recent, turns, enqueues) = match self.evidence.lock() {
             Ok(evidence) => (
                 evidence.stats.clone(),
                 evidence.recent.clone(),
                 evidence.recent_turns.clone(),
+                evidence.recent_enqueues.clone(),
             ),
             Err(_) => return Ok(()),
         };
@@ -256,6 +312,9 @@ impl CheckpointDiagnostics {
             "records": turns,
         });
         writeln!(output, "sqlite_slow_turn_write {turn_writes}")?;
+        let enqueues =
+            serde_json::json!({"event":"sqlite_slow_enqueue", "format":1, "rows":enqueues});
+        writeln!(output, "sqlite_slow_enqueue {enqueues}")?;
         Ok(())
     }
 }
@@ -299,6 +358,10 @@ mod tests {
         let slow = slow_writer_line(lines.next().unwrap())?;
         assert_eq!(slow["records"], serde_json::json!([]));
         assert!(lines.next().unwrap().starts_with("sqlite_slow_turn_write "));
+        assert_eq!(
+            slow_enqueue_line(lines.next().unwrap())?["rows"],
+            serde_json::json!([])
+        );
         assert!(lines.next().is_none());
         Ok(())
     }
@@ -335,6 +398,41 @@ mod tests {
         Ok(serde_json::from_str(
             line.strip_prefix("sqlite_slow_writer ").unwrap(),
         )?)
+    }
+
+    fn slow_enqueue_line(line: &str) -> anyhow::Result<serde_json::Value> {
+        Ok(serde_json::from_str(
+            line.strip_prefix("sqlite_slow_enqueue ").unwrap(),
+        )?)
+    }
+
+    #[test]
+    fn slow_enqueues_keep_only_bounded_phase_timings() -> anyhow::Result<()> {
+        let diagnostics = CheckpointDiagnostics::default();
+        let timing = pilsner_storage::TurnWriteTiming {
+            sql: Duration::from_millis(4),
+            commit: Duration::from_millis(8),
+        };
+        diagnostics.record_enqueue(&timing, diagnostics.origin, diagnostics.origin);
+        for index in 0..SLOW_WRITER_CAPACITY + 2 {
+            let committed = diagnostics.origin + Duration::from_secs(index as u64);
+            diagnostics.record_enqueue(&timing, committed, committed + Duration::from_millis(4));
+        }
+        let mut report = Vec::new();
+        diagnostics.write_report(&mut report)?;
+        let report = String::from_utf8(report)?;
+        let event = slow_enqueue_line(report.lines().nth(3).unwrap())?;
+        assert_eq!(event["event"], "sqlite_slow_enqueue");
+        assert_eq!(event["format"], 1);
+        assert_eq!(event.as_object().unwrap().len(), 3);
+        let rows = event["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), SLOW_WRITER_CAPACITY);
+        assert_eq!(
+            rows[0],
+            serde_json::json!({"finishedAtUs":2004000, "sqlUs":4000, "commitUs":8000, "postCommitUs":4000})
+        );
+        assert_eq!(rows.last().unwrap()["finishedAtUs"], 65004000);
+        Ok(())
     }
 
     #[test]

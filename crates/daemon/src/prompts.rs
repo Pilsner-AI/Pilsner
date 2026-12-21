@@ -278,6 +278,7 @@ impl Host {
         let policy = self.policy.clone();
         let launch = worker.map(Worker::scope);
         let updates = self.attention_updates();
+        let diagnostics = self.db.1.clone();
         let (record, mut receipt, behavior) = self
             .db
             .call(move |db| {
@@ -336,6 +337,8 @@ impl Host {
                     }
                 }
                 let mut result = json!({"ok":true});
+                // Keep timing through either return path from this writer job.
+                let _enqueue;
                 let message = if method == "agent.send" {
                     let prompt = payload["prompt"].as_str().context("missing prompt")?;
                     let permit = if let Some(notify) = &notify
@@ -346,14 +349,16 @@ impl Host {
                     } else {
                         None
                     };
-                    let (message, new) = db.enqueue_with_intent(
-                        &id,
-                        &key,
-                        prompt,
-                        payload["clientMessageId"].as_str(),
-                        &parts,
-                        intent,
-                    )?;
+                    let client_id = payload["clientMessageId"].as_str();
+                    let (message, new) = if let Some(diagnostics) = &diagnostics {
+                        let (result, timing) = db.enqueue_with_intent_timed(
+                            &id, &key, prompt, client_id, &parts, intent,
+                        )?;
+                        _enqueue = diagnostics.enqueue(timing);
+                        result
+                    } else {
+                        db.enqueue_with_intent(&id, &key, prompt, client_id, &parts, intent)?
+                    };
                     result["accepted"] = json!(true);
                     result["messageId"] = json!(message);
                     if !new {

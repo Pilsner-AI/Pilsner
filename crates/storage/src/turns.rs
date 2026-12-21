@@ -589,6 +589,39 @@ impl Store {
         parts: &PromptParts,
         intent: Option<&str>,
     ) -> Result<(String, bool)> {
+        self.enqueue_inner(agent, key, prompt, client_id, (parts, intent), None)
+    }
+
+    pub fn enqueue_with_intent_timed(
+        &mut self,
+        agent: &str,
+        key: &str,
+        prompt: &str,
+        client_id: Option<&str>,
+        parts: &PromptParts,
+        intent: Option<&str>,
+    ) -> Result<((String, bool), TurnWriteTiming)> {
+        let mut timing = TurnWriteTiming::default();
+        let result = self.enqueue_inner(
+            agent,
+            key,
+            prompt,
+            client_id,
+            (parts, intent),
+            Some(&mut timing),
+        )?;
+        Ok((result, timing))
+    }
+
+    fn enqueue_inner(
+        &mut self,
+        agent: &str,
+        key: &str,
+        prompt: &str,
+        client_id: Option<&str>,
+        (parts, intent): (&PromptParts, Option<&str>),
+        timing: Option<&mut TurnWriteTiming>,
+    ) -> Result<(String, bool)> {
         ensure!(
             client_id.is_none_or(|id| !id.is_empty() && id.len() <= 512),
             "invalid client message id"
@@ -602,6 +635,7 @@ impl Store {
             body = json!([agent, prompt, {"activeTurnBehavior":intent}]);
         }
         parts.bind(&mut body)?;
+        let started = timing.is_some().then(Instant::now);
         let tx = self.0.transaction()?;
         let (id, new) = receipt(&tx, "message", key, &body, "msg")?;
         if new {
@@ -630,7 +664,15 @@ impl Store {
                 [agent],
             )?;
         }
-        tx.commit()?;
+        if let (Some(timing), Some(started)) = (timing, started) {
+            let committing = Instant::now();
+            timing.sql = committing.duration_since(started);
+            let result = tx.commit();
+            timing.commit = committing.elapsed();
+            result?;
+        } else {
+            tx.commit()?;
+        }
         Ok((id, new))
     }
     pub fn pending(&self, agent: &str) -> Result<Vec<Pending>> {
