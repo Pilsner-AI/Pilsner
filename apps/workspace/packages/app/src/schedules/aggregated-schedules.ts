@@ -58,6 +58,7 @@ export type AggregateLoadState<T> =
 export interface FetchAggregatedSchedulesInput {
   hosts: readonly ScheduleHostInput[];
   runtime: ScheduleRuntime;
+  heartbeatSummaries?: boolean;
 }
 
 /**
@@ -102,7 +103,9 @@ export async function fetchAggregatedSchedules(
       }
       connectedAttempts += 1;
       try {
-        const payload = await client.scheduleList();
+        const payload = await (input.heartbeatSummaries
+          ? client.scheduleList(undefined, { heartbeatSummaries: true })
+          : client.scheduleList());
         if (payload.error) {
           throw new Error(payload.error);
         }

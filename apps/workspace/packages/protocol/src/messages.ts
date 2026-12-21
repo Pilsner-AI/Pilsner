@@ -4451,6 +4451,7 @@ export const ServerInfoStatusPayloadSchema = z
         backgroundAgents: z.boolean().optional(),
         // Pilsner extension. Browser clients can fetch canonical pages for the Rust worker.
         pilsnerProjection: z.boolean().optional(),
+        pilsnerHeartbeatSummaries: z.boolean().optional(),
         providersSnapshot: z.boolean().optional(),
         connectedHosts: z.boolean().optional(),
         hostMultiplexing: z.boolean().optional(),

@@ -32,6 +32,20 @@ function makeHeartbeat(overrides: Partial<AggregatedSchedule> = {}): AggregatedS
 }
 
 describe("selectAgentHeartbeats", () => {
+  it("matches exact Pilsner IDs to wire GUID targets within the same host", () => {
+    const guid = "f7fa62c5-260e-4b5b-b542-4bfa9e85ce38";
+    const agentId = "agt_f7fa62c5260e4b5bb5424bfa9e85ce38";
+    const matching = makeHeartbeat({ id: "mine", target: { type: "agent", agentId: guid } });
+    const target = { serverId: matching.serverId, agentId };
+    expect(selectAgentHeartbeats([
+      matching,
+      { ...matching, id: "remote", serverId: "another-host" },
+      { ...matching, id: "different", target: { type: "agent", agentId: guid.replace("4bfa", "5bfa") } },
+    ], target)).toEqual([matching]);
+    expect(selectAgentHeartbeats([matching], { ...target, agentId: agentId.slice(0, -1) })).toEqual([]);
+    expect(selectAgentHeartbeats([matching], { ...target, agentId: agentId + "0" })).toEqual([]);
+  });
+
   it("keeps only this agent's schedules on this host that can still run", () => {
     const schedules = [
       makeHeartbeat({ id: "mine" }),

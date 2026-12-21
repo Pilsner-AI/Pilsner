@@ -39,6 +39,7 @@ export const ScheduleCreateRequestSchema = z.object({
 export const ScheduleListRequestSchema = z.object({
   type: z.literal("schedule/list"),
   requestId: z.string(),
+  pilsnerHeartbeatSummaries: z.literal(true).optional(),
 });
 
 export const ScheduleInspectRequestSchema = z.object({

@@ -81,6 +81,15 @@ describe("mountHeartbeatSync", () => {
     expect(isStale(HOST_LIST)).toBe(true);
   });
 
+  it("refetches a GUID heartbeat when its Pilsner agent changes turns", () => {
+    const id = "agt_11111111111141118111111111111111";
+    receiveAgent(agent({ id }));
+    cacheScheduleList([heartbeatFor(AGENT)]);
+    receiveAgent(agent({ id, status: "running" }));
+    expect(isStale(HOST_LIST)).toBe(true);
+    expect(isStale(OTHER_HOST_LIST)).toBe(false);
+  });
+
   it("leaves the list alone for work and turns that cannot change a heartbeat", () => {
     cacheScheduleList([heartbeatFor("someone-else")]);
 

@@ -48,12 +48,13 @@ export function useHostSchedules(serverId: string): UseSchedulesResult {
     () => hosts.filter((entry) => entry.serverId === serverId),
     [hosts, serverId],
   );
-  return useScheduleList(host, { staleTimeMs: 60_000, refetchOnMount: true });
+  return useScheduleList(host, { staleTimeMs: 60_000, refetchOnMount: true }, true);
 }
 
 function useScheduleList(
   hosts: ReturnType<typeof useHosts>,
   freshness: { staleTimeMs: number; refetchOnMount: true | "always" },
+  heartbeatSummaries = false,
 ): UseSchedulesResult {
   const runtime = getHostRuntimeStore();
   const hostInputs = useMemo<ScheduleHostInput[]>(
@@ -68,8 +69,10 @@ function useScheduleList(
   );
 
   const query = useFetchQuery({
-    queryKey: [...schedulesQueryKey(serverIds), connectionStatusKey],
-    queryFn: () => fetchAggregatedSchedules({ hosts: hostInputs, runtime }),
+    queryKey: [
+      ...schedulesQueryKey(serverIds), connectionStatusKey, heartbeatSummaries ? "heartbeats" : "full",
+    ],
+    queryFn: () => fetchAggregatedSchedules({ hosts: hostInputs, runtime, heartbeatSummaries }),
     dataShape: "list",
     ...freshness,
   });

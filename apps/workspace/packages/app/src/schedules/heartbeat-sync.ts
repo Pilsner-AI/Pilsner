@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { isAgentTurnRunning } from "@getpaseo/protocol/agent-state-bucket";
 import { useSessionStore, type Agent } from "@/stores/session-store";
+import { heartbeatAgentIdKey } from "./agent-heartbeats";
 import {
   isScheduleListForHost,
   schedulesQueryBaseKey,
@@ -30,7 +31,7 @@ export function mountHeartbeatSync({
     let heartbeatAgents: Set<string> | null = null;
     const hasHeartbeat = (agentId: string) => {
       heartbeatAgents ??= cachedHeartbeatAgents(queryClient, serverId);
-      return heartbeatAgents.has(agentId);
+      return heartbeatAgents.has(heartbeatAgentIdKey(agentId));
     };
     const changed = [...agents.values()].some((agent) => {
       const old = before?.get(agent.id);
@@ -64,7 +65,7 @@ function cachedHeartbeatAgents(queryClient: QueryClient, serverId: string): Set<
     if (list?.status !== "loaded") continue;
     for (const schedule of list.data) {
       if (schedule.serverId === serverId && schedule.target.type === "agent") {
-        agentIds.add(schedule.target.agentId);
+        agentIds.add(heartbeatAgentIdKey(schedule.target.agentId));
       }
     }
   }

@@ -8302,11 +8302,18 @@ export class DaemonClientCore {
     });
   }
 
-  async scheduleList(requestId?: string): Promise<ScheduleListPayload> {
+  async scheduleList(
+    requestId?: string,
+    options: { heartbeatSummaries?: boolean } = {},
+  ): Promise<ScheduleListPayload> {
+    const heartbeatSummaries =
+      options.heartbeatSummaries &&
+      this.lastServerInfoMessage?.features?.pilsnerHeartbeatSummaries === true;
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
         type: "schedule/list",
+        ...(heartbeatSummaries ? { pilsnerHeartbeatSummaries: true } : {}),
       },
       responseType: "schedule/list/response",
     });
