@@ -66,6 +66,18 @@ def exercise(binary, root):
     call("--json", "--host", f"ws://{PRIVATE}", "onboard", selected=blocked,
          fail="ONBOARD_LOCAL_ONLY")
     call("--json", "--key", PRIVATE, "onboard", selected=blocked, fail="ONBOARD_KEY")
+    onboard("--listen", "127.0.0.1:0", "--port", "0", selected=blocked,
+            fail="ONBOARD_LISTENER_CONFLICT")
+    for flag, value in (
+        ("--listen", "0.0.0.0:0"), ("--listen", "192.0.2.20:7878"),
+        ("--listen", "localhost:0"), ("--listen", str(root / "unused.sock")),
+        ("--listen", "::"), ("--port", "65536"), ("--port", "+1"),
+        ("--port", PRIVATE),
+    ):
+        onboard(flag, value, selected=blocked, fail="ONBOARD_LOOPBACK_REQUIRED")
+    paseo_home = root / ".paseo"
+    onboard("--port", "0", selected=paseo_home, fail="DAEMON_HOME_UNSAFE")
+    assert not paseo_home.exists()
     assert not blocked.exists()
 
     blocked.mkdir(mode=0o755)
@@ -111,6 +123,11 @@ def exercise(binary, root):
         initial = config.read_bytes()
         mtime = config.stat().st_mtime_ns
         assert onboard() == {**first, "action": "already_running"}
+        assert onboard("--listen", listen) == {**first, "action": "already_running"}
+        assert onboard("--port", "0") == {**first, "action": "already_running"}
+        onboard("--listen", "[::1]:0", fail="ONBOARD_LISTENER_MISMATCH")
+        occupied_port = int(listen.rsplit(":", 1)[1])
+        onboard("--port", str(1 if occupied_port != 1 else 2), fail="ONBOARD_LISTENER_MISMATCH")
         assert call("--quiet", "onboard") == f"{first['pid']}\n"
         assert call("--format", "yaml", "onboard").startswith("---\n")
         assert "same --home" in call("onboard")
@@ -119,6 +136,8 @@ def exercise(binary, root):
         # Reuse must not parse, repair or reload a changed config.
         config.write_text(PRIVATE)
         assert onboard() == {**first, "action": "already_running"}
+        assert onboard("--listen", listen) == {**first, "action": "already_running"}
+        onboard("--listen", "[::1]:0", fail="ONBOARD_LISTENER_MISMATCH")
         assert config.read_text() == PRIVATE
         config.write_bytes(initial)
         assert not marker.exists()
@@ -140,15 +159,47 @@ def exercise(binary, root):
     # Preserve every byte of a stopped home's supported configuration.
     custom = b'{ "listen" : "[::1]:0", "trustedWorkspaces": [] }\n'
     config.write_bytes(custom)
+    onboard("--port", "0", fail="ONBOARD_LISTENER_MISMATCH")
+    assert config.read_bytes() == custom and not (home / "runtime/endpoint.json").exists()
     try:
-        started = onboard()
+        started = onboard("--listen", "[::1]:0")
         assert started["action"] == "started" and started["listen"].startswith("[::1]:")
         assert config.read_bytes() == custom
     finally:
         stop(home)
 
+    def fresh_port():
+        with socket.create_server(("127.0.0.1", 0)) as probe:
+            return str(probe.getsockname()[1])
+
+    for flag, as_port in (("--port", True), ("--listen", False)):
+        explicit_home = root / f"fresh {flag}"
+        chosen = fresh_port()
+        listen = "127.0.0.1:" + chosen
+        try:
+            row = onboard(flag, chosen if as_port else listen, "--timeout", "10", selected=explicit_home)
+            assert row["action"] == "started" and row["listen"] == listen
+            assert json.loads((explicit_home / "config.json").read_bytes()) == {"listen": listen}
+            assert onboard("--listen", chosen, selected=explicit_home) == {**row, "action": "already_running"}
+        finally:
+            if (explicit_home / "runtime/endpoint.json").exists():
+                stop(explicit_home)
+
     unset = b'{ "trustedWorkspaces": [] }\n'
     config.write_bytes(unset)
+    try:
+        chosen = fresh_port()
+        row = onboard("--port", chosen)
+        assert row["listen"] == "127.0.0.1:" + chosen
+        assert config.read_bytes() == unset
+    finally:
+        if (home / "runtime/endpoint.json").exists():
+            stop(home)
+    with socket.create_server(("127.0.0.1", 0)) as occupied:
+        onboard("--port", str(occupied.getsockname()[1]), fail="DAEMON_START_FAILED")
+        assert config.read_bytes() == unset and not (home / "runtime/endpoint.json").exists()
+    print("PASS: explicit listener and shorthand, active/saved conflicts, and fixed-port bind failure")
+
     try:
         # The usual fixed port is not needed by a home without a saved listener.
         started = onboard()

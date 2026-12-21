@@ -7,13 +7,63 @@ use crate::{
 use anyhow::{Result, anyhow};
 use clap::Args;
 use serde_json::json;
-use std::{path::Path, time::Duration};
+use std::{
+    net::{Ipv4Addr, SocketAddr},
+    path::Path,
+    time::Duration,
+};
+
+const LISTENER: Failure = Failure(
+    "ONBOARD_LOOPBACK_REQUIRED",
+    "Onboarding requires a numeric loopback address and port, or a port alone.",
+);
+const LISTENER_CONFLICT: Failure = Failure(
+    "ONBOARD_LISTENER_CONFLICT",
+    "Use either --listen or --port, not both.",
+);
+#[cfg(unix)]
+const LISTENER_MISMATCH: Failure = Failure(
+    "ONBOARD_LISTENER_MISMATCH",
+    "The requested listener differs from the running or saved listener. Use the existing listener or a separate local home.",
+);
 
 #[derive(Args)]
 pub(crate) struct Options {
     /// Readiness deadline in seconds (default: 30).
     #[arg(long, value_parser = deadline)]
     timeout: Option<Duration>,
+    /// Explicit loopback address and port, or a port alone. Use port 0 for an ephemeral port.
+    #[arg(long)]
+    listen: Option<String>,
+    /// Explicit port on 127.0.0.1. Use 0 for an ephemeral port.
+    #[arg(long)]
+    port: Option<String>,
+}
+
+impl Options {
+    fn requested_listener(&self) -> Outcome<Option<SocketAddr>> {
+        let port = |raw: &str| -> Option<SocketAddr> {
+            if !raw.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+            Some(SocketAddr::from((
+                Ipv4Addr::LOCALHOST,
+                raw.parse::<u16>().ok()?,
+            )))
+        };
+        match (self.listen.as_deref(), self.port.as_deref()) {
+            (Some(_), Some(_)) => Err(LISTENER_CONFLICT),
+            (None, None) => Ok(None),
+            (None, Some(raw)) => port(raw).map(Some).ok_or(LISTENER),
+            (Some(raw), None) => raw
+                .parse::<SocketAddr>()
+                .ok()
+                .or_else(|| port(raw))
+                .filter(|address| address.ip().is_loopback())
+                .map(Some)
+                .ok_or(LISTENER),
+        }
+    }
 }
 
 pub(crate) async fn execute(
@@ -89,16 +139,11 @@ pub(crate) async fn execute(
 async fn setup(home: &Path, options: Options) -> Outcome<(super::Ready, bool)> {
     use super::{Launch, Listener, UNSAFE, check_file, check_home, lock, start_local, wait_ready};
     use pilsner_daemon::{Config, config_home::Home, init_home};
-    use std::net::SocketAddr;
     use tokio::time::Instant;
 
     const CONFIG: Failure = Failure(
         "ONBOARD_CONFIG_UNAVAILABLE",
         "Could not safely read or initialize config.json. Check its contents and retry after other configuration commands finish.",
-    );
-    const LISTENER: Failure = Failure(
-        "ONBOARD_LOOPBACK_REQUIRED",
-        "Onboarding requires a loopback-only daemon listener.",
     );
     const DYNAMIC_LISTEN: &str = "127.0.0.1:0";
     let listener_error = |error: Failure| {
@@ -109,6 +154,24 @@ async fn setup(home: &Path, options: Options) -> Outcome<(super::Ready, bool)> {
         }
     };
 
+    let requested = options.requested_listener()?;
+    let verify_live_listener = |ready: &super::Ready| {
+        if let Some(mut requested) = requested
+            && !ready
+                .endpoint
+                .listen
+                .parse::<SocketAddr>()
+                .is_ok_and(|live| {
+                    if requested.port() == 0 {
+                        requested.set_port(live.port());
+                    }
+                    live == requested
+                })
+        {
+            return Err(LISTENER_MISMATCH);
+        }
+        Ok(())
+    };
     let end = Instant::now() + options.timeout.unwrap_or(Duration::from_secs(30));
     check_home(home).map_err(|_| UNSAFE)?;
     for file in [
@@ -125,19 +188,22 @@ async fn setup(home: &Path, options: Options) -> Outcome<(super::Ready, bool)> {
         .await
         .map_err(listener_error)?
     {
+        verify_live_listener(&ready)?;
         return Ok((ready, false));
     }
 
     let config_home = Home::open(home).map_err(|_| UNSAFE)?.ok_or(UNSAFE)?;
     // Keep config editors out until the child has loaded the checked settings.
     let _config_lock = config_home.lock().map_err(|_| CONFIG)?;
+    let requested_text = requested.map(|address| address.to_string());
     let explicit_listener = match config_home.read().map_err(|_| CONFIG)? {
         Some(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
             .map_err(|_| CONFIG)?
             .get("listen")
             .is_some(),
         None => {
-            let document = format!("{{\n  \"listen\": \"{DYNAMIC_LISTEN}\"\n}}\n");
+            let default = requested_text.as_deref().unwrap_or(DYNAMIC_LISTEN);
+            let document = format!("{{\n  \"listen\": \"{default}\"\n}}\n");
             config_home
                 .replace(document.as_bytes())
                 .map_err(|_| CONFIG)?;
@@ -148,13 +214,15 @@ async fn setup(home: &Path, options: Options) -> Outcome<(super::Ready, bool)> {
     let listen = if explicit_listener {
         &config.listen
     } else {
-        DYNAMIC_LISTEN
+        requested_text.as_deref().unwrap_or(DYNAMIC_LISTEN)
     };
-    if !listen
+    let address = listen
         .parse::<SocketAddr>()
-        .is_ok_and(|addr| addr.ip().is_loopback())
-    {
-        return Err(LISTENER);
+        .ok()
+        .filter(|addr| addr.ip().is_loopback())
+        .ok_or(LISTENER)?;
+    if explicit_listener && requested.is_some_and(|wanted| wanted != address) {
+        return Err(LISTENER_MISMATCH);
     }
     if config.relay_url.is_some() {
         return Err(Failure(
@@ -163,16 +231,19 @@ async fn setup(home: &Path, options: Options) -> Outcome<(super::Ready, bool)> {
         ));
     }
     let launch = Launch {
-        listen: (!explicit_listener).then(|| DYNAMIC_LISTEN.to_owned()),
+        listen: (!explicit_listener).then(|| listen.to_owned()),
         web: None,
     };
-    start_local(home, launch, end, None, Listener::Loopback)
+    let result = start_local(home, launch, end, None, Listener::Loopback)
         .await
-        .map_err(listener_error)
+        .map_err(listener_error)?;
+    verify_live_listener(&result.0)?;
+    Ok(result)
 }
 
 #[cfg(not(unix))]
 async fn setup(_: &Path, options: Options) -> Outcome<(super::Ready, bool)> {
+    options.requested_listener()?;
     let _ = options.timeout;
     Err(Failure(
         "ONBOARD_UNSUPPORTED",
