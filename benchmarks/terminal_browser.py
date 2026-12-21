@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure input to xterm DOM output while synthetic agents stream on an isolated host."""
+"""Measure input to xterm DOM output in Chromium or packaged Electron on an isolated host."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
@@ -43,8 +43,11 @@ def wait_for(condition, description, budget=60):
 
 
 def checksum(path):
+    digest = sha256()
     with path.open("rb") as file:
-        return sha256(file.read()).hexdigest()
+        for block in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def revision():
@@ -54,7 +57,29 @@ def revision():
     return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=HERE, text=True).strip()
 
 
-def trial(binary, dist, samples, streams):
+def desktop_artifacts(desktop, binary, dist):
+    resources = desktop.parent / "resources"
+    package_binary = resources / "bin/pilsner"
+    package_dist = resources / "app-dist"
+    if not desktop.is_file() or not os.access(desktop, os.X_OK):
+        raise ValueError("--desktop must name an executable from the unpacked package")
+    if not package_binary.is_file() or not binary.samefile(package_binary):
+        raise ValueError("binary must be the unpacked desktop package's resources/bin/pilsner")
+    if not package_dist.is_dir() or not dist.samefile(package_dist):
+        raise ValueError("dist must be the unpacked desktop package's resources/app-dist")
+    artifacts = {
+        "executable": desktop,
+        "app.asar": resources / "app.asar",
+        "pilsner-client-engine.node": resources / "pilsner-client-engine.node",
+        "pilsner-engine.wasm": package_dist / "pilsner-engine.wasm",
+    }
+    for name, path in artifacts.items():
+        if not path.is_file():
+            raise ValueError(f"unpacked desktop package is missing {name}")
+    return {name: checksum(path) for name, path in artifacts.items()}
+
+
+def trial(binary, dist, samples, streams, desktop=None):
     with tempfile.TemporaryDirectory(prefix="term-ui-") as scratch:
         root = Path(scratch).resolve()
         home = root / "home"
@@ -85,9 +110,17 @@ def trial(binary, dist, samples, streams):
                 [binary, "--home", home, "--json", *args], env=env, cwd=repo, timeout=45,
             ))
 
+        node_env = os.environ.copy()
+        for key in ("PILSNER_TEST_DESKTOP", "PILSNER_DESKTOP_CLI", "PILSNER_DESKTOP_RENDERER"):
+            node_env.pop(key, None)
+        if desktop is not None:
+            node_env["PILSNER_TEST_DESKTOP"] = str(desktop)
+        else:
+            node_env.pop("PILSNER_TEST_DESKTOP_NO_SANDBOX", None)
+
         try:
             with FixtureHost(binary, home, env, run_args=("--web", str(dist))) as host:
-                host.start()
+                endpoint = host.start()
                 workspace = cli("workspace", "create", repo, "--name", "Timing session")["id"]
                 slots = [f"{i:02}" for i in range(streams)]
 
@@ -98,10 +131,34 @@ def trial(binary, dist, samples, streams):
                 with ThreadPoolExecutor(max_workers=3) as pool:
                     agents = dict(zip(slots, pool.map(launch, slots)))
                 wait_for(lambda: all((root / f"ready-{i}").exists() for i in slots), "stream start")
+
+                def verify_host():
+                    current = json.loads(host.endpoint.read_bytes())
+                    identity = ("pid", "serverId", "listen")
+                    assert all(current[key] == endpoint[key] for key in identity), (
+                        "Benchmark host identity changed"
+                    )
+                    assert host.child.poll() is None and cli("daemon", "status")["pid"] == endpoint["pid"], (
+                        "Benchmark host is no longer the authenticated fixture process"
+                    )
+
+                if desktop is not None:
+                    verify_host()
                 record = json.loads(subprocess.check_output(
                     ["node", HERE / "terminal_browser.mjs", root, str(samples), str(streams)],
-                    cwd=root, timeout=130,
+                    cwd=root, timeout=130, env=node_env,
                 ))
+                if desktop is not None:
+                    verify_host()
+                    assert record["client"] == "electron" and record["electron"], (
+                        "Packaged trial did not identify an Electron renderer"
+                    )
+                else:
+                    # Retain support for the original Chromium harness output.
+                    assert record.setdefault("client", "chromium") == "chromium"
+                    assert record.setdefault("electron", None) is None
+                assert record["browser"] and record["renderer"] == "xterm-dom"
+                assert all(record["viewport"][key] > 0 for key in ("width", "height"))
                 assert len(record["samples"]) == samples and record["streams"] == streams
                 start, finish = [int((root / tag).read_text()) for tag in ("measuring", "measured")]
                 record["durationMs"] = (finish - start) / 1e6
@@ -138,6 +195,8 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--samples", type=int, default=100)
     parser.add_argument("--streams", type=int, nargs="+", default=[0, 20])
+    parser.add_argument("--desktop", type=Path, metavar="EXECUTABLE",
+                        help="Qualify packaged Electron using this unpacked pilsner-desktop executable")
     parser.add_argument("--build-revision", help="Source revision of the host, worker and web build")
     args = parser.parse_args()
     if not sys.platform.startswith("linux") or not 1 <= args.samples <= 1000:
@@ -148,6 +207,14 @@ def main():
         parser.error("use a new output path")
     binary = args.binary.resolve(strict=True)
     dist = args.dist.resolve(strict=True)
+    desktop = None
+    desktop_hashes = None
+    if args.desktop is not None:
+        try:
+            desktop = args.desktop.resolve(strict=True)
+            desktop_hashes = desktop_artifacts(desktop, binary, dist)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
     report = {
         "schema": 2, "platform": platform.platform(), "cpuCount": os.cpu_count(),
         "revision": revision(), "buildRevision": args.build_revision,
@@ -162,8 +229,10 @@ def main():
             HERE / "terminal_stream_provider.py", HERE / "terminal_browser.mjs", Path(__file__),
         )}, "trials": [],
     }
+    if desktop_hashes is not None:
+        report["desktop"] = {"sha256": desktop_hashes}
     for count in args.streams:
-        record = trial(binary, dist, args.samples, count)
+        record = trial(binary, dist, args.samples, count, desktop)
         for key in ("toSendMs", "roundTripMs", "renderMs", "domMs", "nextFrameMs"):
             ordered = sorted(row[key] for row in record["samples"])
             record[key] = {f"p{q}": ordered[ceil(q * len(ordered) / 100) - 1] for q in (50, 95, 99)}
