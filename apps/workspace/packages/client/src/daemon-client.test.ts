@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+// Pilsner ships the legacy provider assets with the client.
+import { legacyUsageIcon } from "./legacy-usage-icons.js";
 import { afterEach, describe, expect, expectTypeOf, test, vi } from "vitest";
 import { z } from "zod";
 import {
@@ -9198,6 +9199,7 @@ test.each([
     const connected = client.connect();
     mock.triggerOpen({ features: { providerUsageList: true } });
     await connected;
+    expect(legacyUsageIcon("claude")).toMatch(/^<svg /);
     const result = client.listUsageReports({
       requestId: "legacy-usage",
       reportIds: ["claude"],
@@ -9233,10 +9235,7 @@ test.each([
           id: "claude",
           sourceId: "claude",
           sourceLabel: "Claude",
-          icon: readFileSync(
-            new URL("../../../plugins/claude-usage-source/icon.svg", import.meta.url),
-            "utf8",
-          ),
+          icon: legacyUsageIcon("claude"),
           account: {},
           fetchedAt: "2026-09-30T00:00:00.000Z",
           report,

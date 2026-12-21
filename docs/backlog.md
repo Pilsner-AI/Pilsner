@@ -201,8 +201,12 @@ The 2026-12-16 registry check found that app-builder-lib 26.18.1 still
 requires tar ^7.5.7. Even the builder 27 alpha uses @electron/rebuild
 4.2.1, whose node-gyp ^12.2.0 excludes the tar 8 migration in node-gyp
 13.2.0. EAS CLI 28.4.1 still pins tar 7.5.22. The installed 7.5.24 is the
-latest 7.x. Recheck stable builder, rebuild and EAS releases, then rerun
-desktop packaging and native build tests before accepting a new graph.
+latest 7.x at that check. On 2026-12-21 the stable parent packages still
+did not select tar 8. Graph f89f564 uses parent-specific overrides; the
+three archive consumers, native addon, packaged Linux desktop, SDK and
+browser passed. Recheck remote alerts and native macOS/Windows packages.
+EAS 28.5 still uses the removed default export of ts-deepmerge. Keep the
+EAS major change separate until its project template consumer works.
 
 CLI schedules: compare human-readable output and errors across versions;
 exercise real remote installations with legacy hosts. The synthetic SSH

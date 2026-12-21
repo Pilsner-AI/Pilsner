@@ -13,7 +13,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M3.10 Local checkout merges | Verified locally | Coordinator and Git workers | Policy checks on both roots, conflicts, ordinary/squash merges and both SDK replays passed (merge-integrated-45-01.log). |
 | M3.10 Discard changes | Verified locally | Coordinator and Git workers | Both SDKs, full workspace suite, per-file policy, recovery and restart replay passed in discard-integrated-46-01.log. |
 | M3.10 Remote Git | In progress | Coordinator and transport worker | Require configured origin and current grants, reject unsafe transfers, prove exact push, fast-forward pull and restart replay against an isolated bare repository. |
-| M0.09 Client dependencies | In progress | Coordinator and two client workers | Check narrow parent updates and a compatible, tested tar 8 resolution without bypassing peers. Recheck the 32 current GitHub alerts after integration. |
+| M0.09 Client dependencies | Verified locally | Coordinator and client workers | Archive consumers, strict clean install, protocol, 473 client tests, web, browser and Linux packaged desktop passed. Recheck the 32 current GitHub alerts after push. |
 | M2.12 Upload retention | Verified locally | Coordinator | Stopped-home lock, live and backup references, aggregate dry runs, explicit pruning, malformed snapshots and repeat verified. See upload-retention-27-02.log. |
 | M2.11, M2.16 Muse Code | Verified locally | Coordinator and provider, catalog and usage workers | Native MSP opt-in, model discovery, effort, text, resume, duplicate prevention and synthetic quota reports. See native-muse-28-01.log and muse-cli-28-01.log. Interactive permissions and live qualification remain. |
 | M2.08, M2.11 Bundled ACP adapters | Verified locally | Coordinator, runtime and catalog workers | Hoplite workspace-scoped discovery and progress, Antigravity skills, per-model effort and terminal errors passed synthetic peers and CLI/graphical checks. |
@@ -46,7 +46,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M2.16 OpenCode Go and OpenRouter | Verified locally | Coordinator | Fractional usage, fallback and separate credit and key projections passed with synthetic responses. |
 | M4.01 Manual Git schedules | Verified locally | Coordinator | Late receipt and restart replay retained a single invocation. See onboarding-schedule-25-01.log. |
 | M9.10 Community export | Verified locally | Coordinator | Export 59 at 72a3bb1 passed 622 Rust tests, 81 offline journeys and 6,794 source checksums. |
-| M0.08 GitHub Actions | Verified on runner | Coordinator | All ten jobs passed in run 50706326770 at 242b6b9. Check the next integration separately. |
+| M0.08 GitHub Actions | Verified on runner | Coordinator | All ten jobs passed in runs 50706326770 at 242b6b9 and 50709665874 at 4a61e2b. Verify the new client job on the next push. |
 | M2.17 Single-agent deletion | Verified locally | Coordinator | Local owner grants, live and replayed removal, heartbeat references, queued/active work and operation keys. See delete-receipts-26-01.log. |
 | M2.14 Codex history | Verified locally | Coordinator | Up to six public summaries with ordered IDs and part boundaries. Concurrent import and divergent reload passed, history-journeys-24-01.log. |
 | M2.14, M3.07 Shared checkout selection | Verified locally | Coordinator | A third session attached to the selected one of two workspaces with matching directories in Chrome. See workspace-scope-chrome-24-01.log. |

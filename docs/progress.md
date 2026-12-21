@@ -5,6 +5,29 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Run 50709665874 at 4a61e2b passed all ten jobs.
+Client graph 7cacdb4, integrated at f89f564, moves the three archive
+consumers to tar 8.1.10, EAS to diff 8.0.4 and legacy UUID consumers
+to 11.1.1. A clean script-enabled offline install under strict peers,
+the three archive round trips, a native addon build and all 473 client
+tests passed together (client-combined-49-01.log). The separate
+client-qualify-47 logs cover 1,210 protocol tests, 102 relay tests (one
+skipped), app type checking, 33 draft/Wasm tests, production web export
+and Chromium reconnect with a synthetic agent. No native app store build
+or live service was involved.
+
+At the same graph, the packaged Linux x64 Electron 44.12.2 directory
+contained the verified renderer, addon, CLI, worker, automation and MCP
+binaries. Xvfb exercised target dispatch, live updates, verified daemon
+restart, unsent draft recovery and profile isolation with an offline
+fixture (desktop-qualify-47-package.log and desktop-qualify-47-smoke.log).
+Production sandbox behavior and installers remain unqualified.
+
+The standalone client suite formerly imported a removed server, a deleted
+usage plugin and an optional TS loader. The 15 sync cases now run against
+a test-only peer with a SQLite reopen check. Child processes exercise
+the compiled client. The full suite now runs in the browser CI job.
+
 Community export 66 at d97faf6 passed 710 Rust tests (24 ignored), all
 95 offline journeys and 6,854 checksums (community-66-d97faf6.log).
 Discard passed the two pinned SDKs, the independent mixed-selection and

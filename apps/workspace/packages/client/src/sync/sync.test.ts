@@ -1,3 +1,4 @@
+// Pilsner: keep the client protocol fixture independent of the upstream server.
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";

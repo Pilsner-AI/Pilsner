@@ -19,14 +19,13 @@ test.skipIf(!hasSsh)(
     const { stdout } = await run(
       process.execPath,
       [
-        "--import",
-        "tsx",
+        // Pilsner: exercise the compiled tunnel without an optional TS loader.
         "--input-type=module",
         "-e",
         `
         import { createServer, createConnection } from 'node:net';
         import { once } from 'node:events';
-        import { createSshTunnel } from ${JSON.stringify(new URL("./ssh-tunnel.ts", import.meta.url).href)};
+        import { createSshTunnel } from ${JSON.stringify(new URL("../../dist/node/ssh-tunnel.js", import.meta.url).href)};
 
         const remote = createServer(socket => socket.destroy());
         remote.listen(0, '127.0.0.1');

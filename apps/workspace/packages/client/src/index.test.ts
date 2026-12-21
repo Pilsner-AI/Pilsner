@@ -1790,8 +1790,9 @@ test("agent config requires provider/model syntax", async () => {
 test("canceled timeline handles and captured state are collectible while their API stays alive", async () => {
   const source = `
     import assert from "node:assert/strict";
-    import { createPaseoApi } from ${JSON.stringify(new URL("./index.ts", import.meta.url).href)};
-    import { DaemonClient } from ${JSON.stringify(new URL("./daemon-client.ts", import.meta.url).href)};
+    // Pilsner: run the package's built entry points in a fresh GC-enabled process.
+    import { createPaseoApi } from ${JSON.stringify(new URL("../dist/index.js", import.meta.url).href)};
+    import { DaemonClient } from ${JSON.stringify(new URL("../dist/daemon-client.js", import.meta.url).href)};
     const drivers = [], apis = [];
     let errors = 0;
     async function batch(mode) {
@@ -1840,7 +1841,7 @@ test("canceled timeline handles and captured state are collectible while their A
   );
   const result = await promisify(execFile)(
     process.execPath,
-    ["--expose-gc", "--import", "tsx", "--input-type=module", "-e", source],
+    ["--expose-gc", "--input-type=module", "-e", source],
     { env, timeout: 15000 },
   );
   expect(result.stdout).toContain('"phase":"API alive"');
