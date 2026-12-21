@@ -33,6 +33,12 @@ VALUE_SCHEMA = {"type": "object", "properties": {"label": {"type": "string"}},
 VALUE_PREPARE = "Produce the literal fixture label."
 VALUE_OUTPUT = "first line\nsecond line: ${{ values.chained }}"
 VALUE_OVERRIDE = "manual:${{values.chained}}"
+COMPUTED_ROUTE_SCHEMA = {
+    "type": "object", "properties": {"agent": {"type": "string", "enum": ["prepare", "review"]}},
+    "required": ["agent"], "additionalProperties": False,
+}
+COMPUTED_PRODUCER = "Select the fixture agent for ${{ paseo.inputs.stage }}."
+COMPUTED_CONSUMER = "Run with ${{ values.chosen }} for ${{ paseo.inputs.stage }}."
 
 
 def condition(expression):
@@ -49,7 +55,8 @@ def request(origin, path, token, body=None):
         return json.loads(payload) if payload else None
 
 
-def configure(cwd, count, *, structured=False, conditional=False, routed=False, named_values=False):
+def configure(cwd, count, *, structured=False, conditional=False, routed=False,
+              named_values=False, computed_route=False):
     workflows = cwd / ".paseo/workflows"
     workflows.mkdir(parents=True, exist_ok=True)
     (cwd / ".paseo/hub.yml").write_text(json.dumps({
@@ -101,6 +108,16 @@ def configure(cwd, count, *, structured=False, conditional=False, routed=False, 
                         **{"if": condition("paseo.inputs.value == null")})
         steps[1].update(id="review", prompt="Chosen: ${{ values.chosen }}\nChain: ${{ values.chained }}",
                         **{"if": condition("values.chained != 'skip'")})
+    if computed_route:
+        workflow["inputs"] = {
+            "stage": {"type": "string", "required": True, "choices": ["select", "invalid", "missing"]},
+            "agent": {"type": "string", "choices": ["prepare", "review"]},
+        }
+        workflow["values"] = {"chosen": condition("paseo.inputs.agent ?? steps.producer.outputs.agent")}
+        steps[0].update(id="producer", prompt=COMPUTED_PRODUCER,
+                        output={"schema": COMPUTED_ROUTE_SCHEMA},
+                        **{"if": condition("paseo.inputs.agent == null && paseo.inputs.stage != 'missing'")})
+        steps[1].update(agent=condition("values.chosen"), prompt=COMPUTED_CONSUMER)
     (workflows / "sequence.yml").write_text(json.dumps(workflow), encoding="utf-8")
 
 
@@ -125,6 +142,11 @@ def exercise(binary, root):
 
     prepared_turn, malformed_turn = (schema_turn(prompt, SCHEMA) for prompt in (prepared, malformed))
     value_producer_turn = schema_turn(VALUE_PREPARE, VALUE_SCHEMA)
+    computed_turns = {
+        stage: schema_turn(COMPUTED_PRODUCER.replace(condition("paseo.inputs.stage"), stage),
+                           COMPUTED_ROUTE_SCHEMA)
+        for stage in ("select", "invalid")
+    }
     routed_turns = {
         stage: schema_turn(PREPARE.replace(condition("paseo.inputs.stage"), stage), ROUTE_SCHEMA)
         for stage in ("prod", "alt")
@@ -145,17 +167,22 @@ def exercise(binary, root):
                               routed_turns["prod"]: json.dumps({"repo": REPO, "agent": "review"}),
                               routed_turns["alt"]: json.dumps({"repo": REPO, "agent": "prepare"}),
                               value_producer_turn: json.dumps({"label": VALUE_OUTPUT}),
+                              computed_turns["select"]: json.dumps({"agent": "review"}),
+                              computed_turns["invalid"]: json.dumps({"agent": "outside"}),
                           }),
                       }},
         },
     }))
     configure(cwd, 1)
 
-    def cli(*args, extra=None, context="CLI command"):
+    def cli(*args, extra=None, context="CLI command", fail=False):
         result = subprocess.run(
             [binary, "--home", home, "--json", *args], env={**env, **(extra or {})},
             cwd=cwd, timeout=45, capture_output=True, text=True,
         )
+        if fail:
+            assert result.returncode != 0, f"{context} unexpectedly succeeded: {result.stdout.strip()}"
+            return result.stderr
         assert result.returncode == 0, f"{context} failed: {result.stderr.strip()}"
         return json.loads(result.stdout)
 
@@ -548,6 +575,96 @@ def exercise(binary, root):
                 poll()
             assert journals() == value_jobs and delivered() == expected_turns
             print("PASS: chained named values preserve literal prompts and do not repeat jobs after restart")
+
+            configure(cwd, 2, computed_route=True)
+            workflow_file = cwd / ".paseo/workflows/sequence.yml"
+            valid_workflow = workflow_file.read_text(encoding="utf-8")
+            for invalid in ("prompt", "unbounded"):
+                workflow = json.loads(valid_workflow)
+                if invalid == "prompt":
+                    workflow["values"]["chosen"] = condition("paseo.prompt ?? steps.producer.outputs.agent")
+                else:
+                    del workflow["inputs"]["agent"]["choices"]
+                workflow_file.write_text(json.dumps(workflow), encoding="utf-8")
+                error = cli(*deploy_args, "--dry-run", fail=True, extra=config_env,
+                            context=f"reject computed route via {invalid}")
+                assert "Hub HTTP 422" in error, error
+            workflow_file.write_text(valid_workflow, encoding="utf-8")
+            assert cli(*deploy_args, "--dry-run", extra=config_env, context="computed routing validation") == valid
+            computed = cli(*deploy_args, extra=config_env, context="computed routing deploy")
+            assert computed["active"] and computed["version"] == 6 and computed["workflows"] == 1, computed
+
+            def computed_args(delivery, stage, agent=None):
+                args = ("hub", "run", "sequence", "--project", "atlas", "--actor", "fixture",
+                        "--delivery-key", delivery, "--expected-version-id", computed["versionId"],
+                        "--input", f"stage={stage}")
+                return args if agent is None else (*args, "--input", f"agent={agent}")
+
+            computed_jobs = value_jobs
+            computed_results = []
+            cli(*computed_args("computed-invalid-input", "select", "outside"), fail=True,
+                extra=config_env, context="reject agent outside the input choices")
+            poll()
+            assert journals() == computed_jobs and delivered() == expected_turns
+
+            for override, selected_name, selected_model in (
+                (None, "review", MODELS[1]), ("prepare", "prepare", MODELS[0]),
+            ):
+                args = computed_args(f"computed-{selected_name}", "select", override)
+                running = cli(*args, extra=config_env, context=f"computed route {selected_name}")
+                assert running["workflowStatus"] == "running", running
+                assert cli(*args, extra=config_env) == running
+                if override is None:
+                    poll()
+                    new_jobs = journals()
+                    producer, = new_jobs.keys() - computed_jobs.keys()
+                    assert producer != running["triggerRunId"]
+                    verify_agent(new_jobs[producer], "Select the fixture agent for select.", MODELS[0])
+                    computed_jobs = new_jobs
+                    expected_turns.append(computed_turns["select"])
+                    assert delivered() == expected_turns and turns()[-1]["outputSchema"] == COMPUTED_ROUTE_SCHEMA
+                producer_status = "succeeded" if override is None else "skipped"
+                assert step_status(running) == [("producer", producer_status), ("review", "active")]
+                poll()
+                new_jobs = journals()
+                consumer, = new_jobs.keys() - computed_jobs.keys()
+                assert consumer != running["triggerRunId"]
+                prompt = f"Run with {selected_name} for select."
+                verify_agent(new_jobs[consumer], prompt, selected_model)
+                computed_jobs = new_jobs
+                expected_turns.append(prompt)
+                assert delivered() == expected_turns and "outputSchema" not in turns()[-1]
+                finished = {**running, "workflowStatus": "succeeded"}
+                assert cli(*args, extra=config_env) == finished
+                assert step_status(finished) == [("producer", producer_status), ("review", "succeeded")]
+                computed_results.append((args, finished))
+
+            bad_output_args = computed_args("computed-invalid-output", "invalid")
+            bad_output = cli(*bad_output_args, extra=config_env, context="computed route invalid output")
+            assert bad_output["workflowStatus"] == "running"
+            poll()
+            new_jobs = journals()
+            producer, = new_jobs.keys() - computed_jobs.keys()
+            verify_agent(new_jobs[producer], "Select the fixture agent for invalid.", MODELS[0])
+            computed_jobs = new_jobs
+            expected_turns.append(computed_turns["invalid"])
+            invalid_done = {**bad_output, "workflowStatus": "failed"}
+            assert cli(*bad_output_args, extra=config_env) == invalid_done
+            assert step_status(invalid_done) == [("producer", "failed"), ("review", "skipped")]
+            computed_results.append((bad_output_args, invalid_done))
+
+            missing_args = computed_args("computed-missing-output", "missing")
+            missing_output = cli(*missing_args, extra=config_env, context="computed route missing output")
+            assert missing_output["workflowStatus"] == "failed"
+            assert step_status(missing_output) == [("producer", "skipped"), ("review", "failed")]
+            computed_results.append((missing_args, missing_output))
+            assert len({run["triggerRunId"] for _, run in computed_results}) == len(computed_results)
+            for args, run in computed_results:
+                assert cli(*args, extra=config_env) == run
+                poll()
+                assert journals() == computed_jobs and delivered() == expected_turns
+            print("PASS: finite named values select the exact agent; invalid and missing routes release no job")
+
         finally:
             stop_hub(server)
 
