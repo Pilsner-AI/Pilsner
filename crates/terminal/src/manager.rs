@@ -2,22 +2,23 @@ use crate::{
     TerminalActivity, TerminalActivityAttentionReason, TerminalActivityState,
     TerminalActivityUpdate,
 };
-use portable_pty::{Child, ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     io::{Read, Write},
     num::NonZeroU16,
     path::PathBuf,
     sync::{Arc, Mutex, Weak, mpsc},
     time::Duration,
 };
-use tokio::sync::{broadcast, oneshot};
+use tokio::sync::{broadcast, oneshot, watch};
 
 const HISTORY_ROWS: usize = 10_000;
 const MAX_REPLAY_BYTES: usize = 4 * 1024 * 1024;
 const MAX_INPUT_BYTES: usize = 256 * 1024;
 const MAX_ACTIVE: usize = 64;
+const REAP_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Debug, thiserror::Error)]
 pub enum TerminalError {
@@ -237,7 +238,9 @@ struct Terminal {
     state: Mutex<Screen>,
     master: Mutex<Box<dyn MasterPty + Send>>,
     writer: Mutex<Box<dyn Write + Send>>,
-    control: Control,
+    stop: mpsc::SyncSender<(bool, StopReply)>,
+    exit: watch::Sender<Exit>,
+    script: bool,
     output: broadcast::Sender<TerminalOutput>,
     activity_updates: broadcast::Sender<TerminalActivityUpdate>,
     activity_token: Option<String>,
@@ -245,9 +248,11 @@ struct Terminal {
 
 type StopReply = oneshot::Sender<std::io::Result<()>>;
 
-enum Control {
-    Interactive(Mutex<Box<dyn ChildKiller + Send + Sync>>),
-    Script(mpsc::SyncSender<StopReply>),
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Exit {
+    Live,
+    Reaped,
+    WaitFailed,
 }
 
 struct Script {
@@ -258,6 +263,8 @@ struct Script {
 #[derive(Default)]
 struct State {
     retiring: bool,
+    draining: bool,
+    closing: HashSet<String>,
     terminals: HashMap<String, Arc<Terminal>>,
     scripts: HashMap<(String, String), Script>,
 }
@@ -268,6 +275,81 @@ pub struct TerminalManager(
     broadcast::Sender<TerminalActivityUpdate>,
     Option<Arc<str>>,
 );
+
+/// An authenticated caller's reversible reservation of this worker's complete roster.
+pub(crate) struct Drain {
+    manager: TerminalManager,
+    pub(crate) terminals: Vec<TerminalInfo>,
+    pub(crate) scripts: BTreeMap<String, Vec<ScriptInfo>>,
+}
+
+impl Drop for Drain {
+    fn drop(&mut self) {
+        self.manager
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .draining = false;
+    }
+}
+
+impl Drain {
+    pub(crate) async fn commit(self) -> Result<(), TerminalError> {
+        // Once the commit is admitted, the worker owns its bounded completion
+        // even if the controller disconnects before receiving the receipt.
+        tokio::spawn(self.finish()).await.map_err(blocking_result)?
+    }
+
+    async fn finish(self) -> Result<(), TerminalError> {
+        let targets = {
+            let state = self.manager.0.lock().unwrap_or_else(|e| e.into_inner());
+            state.terminals.values().cloned().collect::<Vec<_>>()
+        };
+        let mut tasks = tokio::task::JoinSet::new();
+        for terminal in targets {
+            tasks.spawn(async move { stop_and_reap(&terminal, true).await });
+        }
+        let mut all_reaped = true;
+        while let Some(result) = tasks.join_next().await {
+            all_reaped &= matches!(result, Ok(Ok(())));
+        }
+        let mut state = self.manager.0.lock().unwrap_or_else(|e| e.into_inner());
+        state.retiring = all_reaped;
+        state.terminals.retain(|_, terminal| {
+            if *terminal.exit.borrow() != Exit::Reaped {
+                return true;
+            }
+            mark_closed(terminal);
+            false
+        });
+        let State {
+            terminals, scripts, ..
+        } = &mut *state;
+        scripts.retain(|_, script| terminals.contains_key(&script.terminal_id));
+        if !all_reaped {
+            return Err(TerminalError::Protocol(
+                "terminal drain could not confirm all child exits".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+struct Closing {
+    manager: TerminalManager,
+    id: String,
+}
+
+impl Drop for Closing {
+    fn drop(&mut self) {
+        self.manager
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .closing
+            .remove(&self.id);
+    }
+}
 
 impl Default for TerminalManager {
     fn default() -> Self {
@@ -407,13 +489,42 @@ impl TerminalManager {
             .map_err(blocking_result)?
     }
 
+    pub(crate) fn prepare_drain(&self) -> Result<Drain, TerminalError> {
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if state.retiring || state.draining || !state.closing.is_empty() {
+            return Err(TerminalError::Retiring);
+        }
+        state.draining = true;
+        let mut terminals = state
+            .terminals
+            .values()
+            .map(|terminal| {
+                terminal
+                    .state
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .info
+                    .clone()
+            })
+            .collect::<Vec<_>>();
+        terminals.sort_by(|a, b| a.id.cmp(&b.id));
+        let scripts = inventory(&state);
+        Ok(Drain {
+            manager: self.clone(),
+            terminals,
+            scripts,
+        })
+    }
+
     /// Close admission under the same lock used to launch a PTY.
     pub(crate) fn retire_if_idle(&self) -> bool {
         let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if state
-            .terminals
-            .values()
-            .any(|terminal| exit_code(terminal).is_none())
+        if state.draining
+            || !state.closing.is_empty()
+            || state
+                .terminals
+                .values()
+                .any(|terminal| *terminal.exit.borrow() != Exit::Reaped)
         {
             return false;
         }
@@ -443,19 +554,21 @@ impl TerminalManager {
         name: Option<String>,
     ) -> Result<TerminalInfo, TerminalError> {
         let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if state.retiring {
+        if state.retiring || state.draining {
             return Err(TerminalError::Retiring);
         }
         // Exited MCP shells no longer participate in the live catalog.
-        state.terminals.retain(|_, terminal| {
+        let closing = state.closing.clone();
+        state.terminals.retain(|id, terminal| {
             let info = &terminal
                 .state
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .info;
-            !matches!(terminal.control, Control::Interactive(_))
+            closing.contains(id)
+                || terminal.script
                 || info.workspace.is_none()
-                || info.exit_code.is_none()
+                || *terminal.exit.borrow() != Exit::Reaped
         });
         if state.terminals.len() >= MAX_ACTIVE {
             return Err(TerminalError::Capacity);
@@ -522,7 +635,7 @@ impl TerminalManager {
             }
         }
         cmd.env("PILSNER_TERMINAL_ID", &id);
-        let mut child = pair.slave.spawn_command(cmd).map_err(pty)?;
+        let child = pair.slave.spawn_command(cmd).map_err(pty)?;
         drop(pair.slave);
         let info = TerminalInfo {
             id: id.clone(),
@@ -537,12 +650,7 @@ impl TerminalManager {
             activity: None,
         };
         let (output, _) = broadcast::channel(256);
-        let (control, stop) = if script {
-            let (send, recv) = mpsc::sync_channel(1);
-            (Control::Script(send), Some(recv))
-        } else {
-            (Control::Interactive(Mutex::new(child.clone_killer())), None)
-        };
+        let (stop, requests) = mpsc::sync_channel(1);
         let terminal = Arc::new(Terminal {
             state: Mutex::new(Screen {
                 info: info.clone(),
@@ -557,7 +665,9 @@ impl TerminalManager {
             }),
             master: Mutex::new(pair.master),
             writer: Mutex::new(writer),
-            control,
+            stop,
+            exit: watch::channel(Exit::Live).0,
+            script,
             output,
             activity_updates: self.1.clone(),
             activity_token,
@@ -585,16 +695,7 @@ impl TerminalManager {
             }
         });
         let owner = Arc::downgrade(&terminal);
-        std::thread::spawn(move || {
-            if let Some(stop) = stop {
-                wait_script(child, stop, owner);
-            } else {
-                record_exit(
-                    &owner,
-                    child.wait().map(|status| status.exit_code()).unwrap_or(1),
-                );
-            }
-        });
+        std::thread::spawn(move || wait_child(child, requests, owner));
         Ok((info, terminal))
     }
 
@@ -755,18 +856,23 @@ impl TerminalManager {
     }
 
     pub async fn close(&self, id: &str) -> Result<(), TerminalError> {
-        let terminal = self.get(id)?;
-        stop_terminal(terminal.clone()).await?;
-        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let mut screen = terminal.state.lock().unwrap_or_else(|e| e.into_inner());
-        if state.terminals.remove(id).is_some() {
-            state.scripts.retain(|_, script| script.terminal_id != id);
-            // Revoke in-flight reports and publish only after the catalog removal.
-            screen.closed = true;
-            screen.info.activity = None;
-            terminal.announce_activity(&screen.info);
-        }
-        Ok(())
+        let (closing, terminal) = {
+            let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            claim_close(self, &mut state, id)?
+        };
+        tokio::spawn(async move {
+            stop_and_reap(&terminal, terminal.script).await?;
+            let mut state = closing.manager.0.lock().unwrap_or_else(|e| e.into_inner());
+            if state.terminals.remove(&closing.id).is_some() {
+                state
+                    .scripts
+                    .retain(|_, script| script.terminal_id != closing.id);
+                mark_closed(&terminal);
+            }
+            Ok(())
+        })
+        .await
+        .map_err(blocking_result)?
     }
 
     pub(crate) async fn start_script(
@@ -783,14 +889,15 @@ impl TerminalManager {
         let manager = self.clone();
         tokio::task::spawn_blocking(move || {
             let mut state = manager.0.lock().unwrap_or_else(|e| e.into_inner());
-            if state.retiring {
+            if state.retiring || state.draining {
                 return Err(TerminalError::Retiring);
             }
             let key = (workspace, name);
             let previous = state.scripts.get(&key);
             if let Some(script) = previous
                 && let Some(terminal) = state.terminals.get(&script.terminal_id)
-                && exit_code(terminal).is_none()
+                && (*terminal.exit.borrow() != Exit::Reaped
+                    || state.closing.contains(&script.terminal_id))
             {
                 return Err(TerminalError::ScriptAlreadyRunning(key.1));
             }
@@ -837,19 +944,7 @@ impl TerminalManager {
 
     pub(crate) fn script_inventory(&self) -> BTreeMap<String, Vec<ScriptInfo>> {
         let state = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let mut workspaces: BTreeMap<String, Vec<ScriptInfo>> = BTreeMap::new();
-        for ((workspace, name), script) in &state.scripts {
-            if let Some(terminal) = state.terminals.get(&script.terminal_id) {
-                workspaces
-                    .entry(workspace.clone())
-                    .or_default()
-                    .push(script_info(name, script, terminal));
-            }
-        }
-        for scripts in workspaces.values_mut() {
-            scripts.sort_by(|a, b| a.name.cmp(&b.name));
-        }
-        workspaces
+        inventory(&state)
     }
 
     pub(crate) async fn stop_script(
@@ -858,18 +953,69 @@ impl TerminalManager {
         name: String,
     ) -> Result<(), TerminalError> {
         validate_script_key(&workspace, Some(&name))?;
-        let terminal = {
-            let state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let (closing, terminal) = {
+            let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
             let key = (workspace, name);
-            state
+            let id = state
                 .scripts
                 .get(&key)
-                .and_then(|script| state.terminals.get(&script.terminal_id))
-                .cloned()
-                .ok_or(TerminalError::ScriptNotFound(key.1))?
+                .map(|script| script.terminal_id.clone())
+                .ok_or(TerminalError::ScriptNotFound(key.1))?;
+            claim_close(self, &mut state, &id)?
         };
-        stop_terminal(terminal).await
+        tokio::spawn(async move {
+            let _closing = closing;
+            stop_and_reap(&terminal, true).await
+        })
+        .await
+        .map_err(blocking_result)?
     }
+}
+
+fn inventory(state: &State) -> BTreeMap<String, Vec<ScriptInfo>> {
+    let mut workspaces: BTreeMap<String, Vec<ScriptInfo>> = BTreeMap::new();
+    for ((workspace, name), script) in &state.scripts {
+        if let Some(terminal) = state.terminals.get(&script.terminal_id) {
+            workspaces
+                .entry(workspace.clone())
+                .or_default()
+                .push(script_info(name, script, terminal));
+        }
+    }
+    for scripts in workspaces.values_mut() {
+        scripts.sort_by(|a, b| a.name.cmp(&b.name));
+    }
+    workspaces
+}
+
+fn claim_close(
+    manager: &TerminalManager,
+    state: &mut State,
+    id: &str,
+) -> Result<(Closing, Arc<Terminal>), TerminalError> {
+    if state.retiring || state.draining || state.closing.contains(id) {
+        return Err(TerminalError::Retiring);
+    }
+    let terminal = state
+        .terminals
+        .get(id)
+        .cloned()
+        .ok_or_else(|| TerminalError::NotFound(id.to_owned()))?;
+    state.closing.insert(id.to_owned());
+    Ok((
+        Closing {
+            manager: manager.clone(),
+            id: id.to_owned(),
+        },
+        terminal,
+    ))
+}
+
+fn mark_closed(terminal: &Terminal) {
+    let mut screen = terminal.state.lock().unwrap_or_else(|e| e.into_inner());
+    screen.closed = true;
+    screen.info.activity = None;
+    terminal.announce_activity(&screen.info);
 }
 
 fn validate_script_key(workspace: &str, name: Option<&str>) -> Result<(), TerminalError> {
@@ -892,14 +1038,24 @@ fn exit_code(terminal: &Terminal) -> Option<u32> {
         .exit_code
 }
 
-fn record_exit(terminal: &Weak<Terminal>, code: u32) {
+fn record_exit(terminal: &Weak<Terminal>, result: std::io::Result<portable_pty::ExitStatus>) {
     if let Some(terminal) = terminal.upgrade() {
         let mut state = terminal.state.lock().unwrap_or_else(|e| e.into_inner());
-        state.info.exit_code = Some(code);
+        let result = match result {
+            Ok(status) => {
+                state.info.exit_code = Some(status.exit_code());
+                Exit::Reaped
+            }
+            Err(_) => {
+                state.info.exit_code = Some(1);
+                Exit::WaitFailed
+            }
+        };
         state.info.activity = None;
         if !state.closed {
             terminal.announce_activity(&state.info);
         }
+        terminal.exit.send_replace(result);
     }
 }
 
@@ -914,59 +1070,67 @@ fn script_info(name: &str, script: &Script, terminal: &Terminal) -> ScriptInfo {
     }
 }
 
-async fn stop_terminal(terminal: Arc<Terminal>) -> Result<(), TerminalError> {
-    if let Control::Script(stop) = &terminal.control {
-        let (send, receive) = oneshot::channel();
-        // Only one pending stop is necessary. A closed listener means the child exited.
-        if stop.try_send(send).is_ok()
-            && let Ok(result) = receive.await
-        {
-            result?;
+async fn stop_and_reap(terminal: &Terminal, escalate: bool) -> Result<(), TerminalError> {
+    let mut exit = terminal.exit.subscribe();
+    tokio::time::timeout(REAP_TIMEOUT, async {
+        if *exit.borrow() == Exit::Live {
+            let (reply, received) = oneshot::channel();
+            if terminal.stop.try_send((escalate, reply)).is_ok()
+                && let Ok(result) = received.await
+            {
+                result?;
+            }
         }
-        return Ok(());
-    }
-    tokio::task::spawn_blocking(move || {
-        let state = terminal.state.lock().unwrap_or_else(|e| e.into_inner());
-        if state.info.exit_code.is_none()
-            && let Control::Interactive(killer) = &terminal.control
-        {
-            killer.lock().unwrap_or_else(|e| e.into_inner()).kill()?;
+        if matches!(
+            exit.wait_for(|status| *status != Exit::Live)
+                .await
+                .as_deref(),
+            Ok(Exit::Reaped)
+        ) {
+            Ok(())
+        } else {
+            Err(TerminalError::Protocol(
+                "terminal child exit not confirmed".into(),
+            ))
         }
-        Ok(())
     })
     .await
-    .map_err(blocking_result)?
+    .map_err(|_| TerminalError::Protocol("terminal child exit timed out".into()))?
 }
 
-fn wait_script(
+fn wait_child(
     mut child: Box<dyn Child + Send + Sync>,
-    stop: mpsc::Receiver<StopReply>,
+    stop: mpsc::Receiver<(bool, StopReply)>,
     owner: Weak<Terminal>,
 ) {
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                record_exit(&owner, status.exit_code());
+                record_exit(&owner, Ok(status));
                 return;
             }
             Ok(None) => (),
-            Err(_) => {
-                record_exit(&owner, 1);
+            Err(error) => {
+                record_exit(&owner, Err(error));
                 return;
             }
         }
         match stop.recv_timeout(Duration::from_millis(50)) {
-            Ok(reply) => match child.kill() {
-                Ok(()) => {
-                    let code = child.wait().map(|status| status.exit_code()).unwrap_or(1);
-                    record_exit(&owner, code);
-                    let _ = reply.send(Ok(()));
+            // The same thread owns kill and wait, so it cannot signal a
+            // child already reaped by a different waiter.
+            Ok((escalate, reply)) => {
+                let result = if escalate {
+                    child.kill()
+                } else {
+                    child.clone_killer().kill()
+                };
+                let sent = result.is_ok();
+                let _ = reply.send(result);
+                if sent && escalate {
+                    record_exit(&owner, child.wait());
                     return;
                 }
-                Err(error) => {
-                    let _ = reply.send(Err(error));
-                }
-            },
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => (),
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 let _ = child.kill();
@@ -974,6 +1138,121 @@ fn wait_script(
                 return;
             }
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod drain_tests {
+    use super::*;
+
+    fn shell(root: &std::path::Path) -> CreateTerminal {
+        CreateTerminal {
+            cwd: root.into(),
+            program: "/bin/sh".into(),
+            args: Vec::new(),
+            env: BTreeMap::new(),
+            rows: 24,
+            cols: 80,
+        }
+    }
+
+    #[tokio::test]
+    async fn prepare_and_abort_fence_creates_closes_and_scripts() -> Result<(), TerminalError> {
+        let root = tempfile::tempdir()?;
+        let manager = TerminalManager::default();
+        let initial = manager.create(shell(root.path())).await?;
+        let drain = manager.prepare_drain()?;
+        assert_eq!(drain.terminals[0].id, initial.id);
+        assert!(drain.scripts.is_empty());
+        assert!(matches!(
+            manager.prepare_drain(),
+            Err(TerminalError::Retiring)
+        ));
+        assert!(matches!(
+            manager.create(shell(root.path())).await,
+            Err(TerminalError::Retiring)
+        ));
+        assert!(matches!(
+            manager
+                .create_bound(shell(root.path()), "scope".into(), None)
+                .await,
+            Err(TerminalError::Retiring)
+        ));
+        assert!(matches!(
+            manager
+                .start_script("scope".into(), "script".into(), None, shell(root.path()))
+                .await,
+            Err(TerminalError::Retiring)
+        ));
+        assert!(matches!(
+            manager.close(&initial.id).await,
+            Err(TerminalError::Retiring)
+        ));
+        assert!(!manager.retire_if_idle());
+        assert!(manager.list().await[0].exit_code.is_none());
+        drop(drain);
+        manager.close(&initial.id).await?;
+        assert!(manager.list().await.is_empty());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn commit_reaps_owned_shell_and_script_before_retiring() -> Result<(), TerminalError> {
+        let root = tempfile::tempdir()?;
+        let manager = TerminalManager::default();
+        let interactive = manager.create(shell(root.path())).await?;
+        let script = manager
+            .start_script(
+                "scope".into(),
+                "script".into(),
+                Some(43210),
+                shell(root.path()),
+            )
+            .await?;
+        let owned = [
+            manager.get(&interactive.id)?,
+            manager.get(&script.terminal_id)?,
+        ];
+        let drain = manager.prepare_drain()?;
+        assert_eq!(drain.terminals.len(), 2);
+        assert_eq!(drain.scripts["scope"], [script]);
+        assert!(matches!(
+            manager.stop_script("scope".into(), "script".into()).await,
+            Err(TerminalError::Retiring)
+        ));
+        drain.commit().await?;
+        assert!(
+            owned
+                .iter()
+                .all(|terminal| *terminal.exit.borrow() == Exit::Reaped)
+        );
+        assert!(manager.list().await.is_empty());
+        assert!(manager.script_inventory().is_empty());
+        assert!(matches!(
+            manager.create(shell(root.path())).await,
+            Err(TerminalError::Retiring)
+        ));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn unconfirmed_exit_is_retained_and_reopens_admission() -> Result<(), TerminalError> {
+        let root = tempfile::tempdir()?;
+        let manager = TerminalManager::default();
+        let initial = manager.create(shell(root.path())).await?;
+        let unconfirmed = manager.get(&initial.id)?;
+        stop_and_reap(&unconfirmed, true).await?;
+        // Inject the failed-wait outcome only after the real fixture child is reaped.
+        unconfirmed.exit.send_replace(Exit::WaitFailed);
+        let recovered = manager.create(shell(root.path())).await?;
+        let drain = manager.prepare_drain()?;
+        assert!(drain.commit().await.is_err());
+        assert!(manager.close(&initial.id).await.is_err());
+        assert!(manager.get(&recovered.id).is_err());
+        assert_eq!(manager.list().await[0].id, initial.id);
+        let next = manager.create(shell(root.path())).await?;
+        manager.close(&next.id).await?;
+        Ok(())
     }
 }
 
