@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise plain, structured, conditional, and routed Hub steps through real connector processes."""
+"""Exercise Hub sequences, conditions, output routing, and named values through real connectors."""
 import json
 import os
 from pathlib import Path
@@ -28,6 +28,11 @@ PREPARE = "Choose the fixture repository for ${{ paseo.inputs.stage }}."
 REVIEW = "Review the selected repository: ${{ steps.prepare.outputs.repo }}."
 REPO = "fixtures/example-repository"
 STAGE_IS_PROD = "paseo.inputs.stage == 'prod'"
+VALUE_SCHEMA = {"type": "object", "properties": {"label": {"type": "string"}},
+                "required": ["label"], "additionalProperties": False}
+VALUE_PREPARE = "Produce the literal fixture label."
+VALUE_OUTPUT = "first line\nsecond line: ${{ values.chained }}"
+VALUE_OVERRIDE = "manual:${{values.chained}}"
 
 
 def condition(expression):
@@ -44,7 +49,7 @@ def request(origin, path, token, body=None):
         return json.loads(payload) if payload else None
 
 
-def configure(cwd, count, *, structured=False, conditional=False, routed=False):
+def configure(cwd, count, *, structured=False, conditional=False, routed=False, named_values=False):
     workflows = cwd / ".paseo/workflows"
     workflows.mkdir(parents=True, exist_ok=True)
     (cwd / ".paseo/hub.yml").write_text(json.dumps({
@@ -85,11 +90,18 @@ def configure(cwd, count, *, structured=False, conditional=False, routed=False):
             "paseo.inputs.stage != 'skip' && "
             "(paseo.inputs.stage == 'test' || steps.prepare.outputs.agent != '')"
         )
-    (workflows / "sequence.yml").write_text(json.dumps({
-        "name": "sequence", "on": "manual.run",
-        "inputs": inputs,
-        "steps": steps,
-    }), encoding="utf-8")
+    workflow = {"name": "sequence", "on": "manual.run", "inputs": inputs, "steps": steps}
+    if named_values:
+        workflow["inputs"] = {"value": {"type": "string"}}
+        workflow["values"] = {
+            "chosen": condition("paseo.inputs.value ?? steps.producer.outputs.label"),
+            "chained": condition("values.chosen"),
+        }
+        steps[0].update(id="producer", prompt=VALUE_PREPARE, output={"schema": VALUE_SCHEMA},
+                        **{"if": condition("paseo.inputs.value == null")})
+        steps[1].update(id="review", prompt="Chosen: ${{ values.chosen }}\nChain: ${{ values.chained }}",
+                        **{"if": condition("values.chained != 'skip'")})
+    (workflows / "sequence.yml").write_text(json.dumps(workflow), encoding="utf-8")
 
 
 def exercise(binary, root):
@@ -112,6 +124,7 @@ def exercise(binary, root):
         )
 
     prepared_turn, malformed_turn = (schema_turn(prompt, SCHEMA) for prompt in (prepared, malformed))
+    value_producer_turn = schema_turn(VALUE_PREPARE, VALUE_SCHEMA)
     routed_turns = {
         stage: schema_turn(PREPARE.replace(condition("paseo.inputs.stage"), stage), ROUTE_SCHEMA)
         for stage in ("prod", "alt")
@@ -131,6 +144,7 @@ def exercise(binary, root):
                               malformed_turn: "This fixture does not return JSON.",
                               routed_turns["prod"]: json.dumps({"repo": REPO, "agent": "review"}),
                               routed_turns["alt"]: json.dumps({"repo": REPO, "agent": "prepare"}),
+                              value_producer_turn: json.dumps({"label": VALUE_OUTPUT}),
                           }),
                       }},
         },
@@ -463,6 +477,77 @@ def exercise(binary, root):
                 poll()
             assert journals() == expected_jobs and delivered() == expected_turns
             print("PASS: prior output selects the granted agent model; skipped outputs never dispatch a job")
+
+            configure(cwd, 2, named_values=True)
+            assert cli(*deploy_args, "--dry-run", extra=config_env, context="named values validation") == valid
+            values = cli(*deploy_args, extra=config_env, context="named values deploy")
+            assert values["active"] and values["version"] == 5 and values["workflows"] == 1, values
+
+            def value_args(delivery, value=None):
+                args = ("hub", "run", "sequence", "--project", "atlas", "--actor", "fixture",
+                        "--delivery-key", delivery, "--expected-version-id", values["versionId"])
+                return args if value is None else (*args, "--input", f"value={value}")
+
+            output_args = value_args("named-values-output")
+            override_args = value_args("named-values-override", VALUE_OVERRIDE)
+            skipped_args = value_args("named-values-unselected", "skip")
+            using_output = cli(*output_args, extra=config_env, context="named values from step output")
+            assert using_output["workflowStatus"] == "running", using_output
+            assert cli(*output_args, extra=config_env) == using_output
+            poll()
+            value_jobs = journals()
+            producer, = value_jobs.keys() - expected_jobs.keys()
+            assert producer != using_output["triggerRunId"]
+            verify_agent(value_jobs[producer], VALUE_PREPARE, MODELS[0])
+            expected_turns.append(value_producer_turn)
+            assert delivered() == expected_turns and turns()[-1]["outputSchema"] == VALUE_SCHEMA
+            assert step_status(using_output) == [("producer", "succeeded"), ("review", "active")]
+
+            host.restart()
+            stop_hub(server)
+            server = start_hub(address, bootstrap, grants)
+            assert hub_address(server) == address
+            assert cli(*output_args, extra=config_env) == using_output
+            assert journals() == value_jobs and delivered() == expected_turns
+
+            value_results = []
+            for args, known_run, source, label in (
+                (output_args, using_output, "succeeded", VALUE_OUTPUT),
+                (override_args, None, "skipped", VALUE_OVERRIDE),
+            ):
+                accepted = known_run or cli(*args, extra=config_env, context="named values from input")
+                assert accepted["workflowStatus"] == "running", accepted
+                assert cli(*args, extra=config_env) == accepted
+                assert step_status(accepted) == [("producer", source), ("review", "active")]
+                poll()
+                new_jobs = journals()
+                consumer, = new_jobs.keys() - value_jobs.keys()
+                assert consumer != accepted["triggerRunId"]
+                prompt = f"Chosen: {label}\nChain: {label}"
+                verify_agent(new_jobs[consumer], prompt, MODELS[1])
+                value_jobs = new_jobs
+                expected_turns.append(prompt)
+                assert delivered() == expected_turns and "outputSchema" not in turns()[-1]
+                result = {**accepted, "workflowStatus": "succeeded"}
+                assert cli(*args, extra=config_env) == result
+                assert step_status(result) == [("producer", source), ("review", "succeeded")]
+                value_results.append((args, result))
+
+            unselected = cli(*skipped_args, extra=config_env, context="named values skip both steps")
+            assert unselected["workflowStatus"] == "succeeded", unselected
+            assert step_status(unselected) == [("producer", "skipped"), ("review", "skipped")]
+            value_results.append((skipped_args, unselected))
+            assert len({result["triggerRunId"] for _, result in value_results}) == len(value_results)
+            assert len({result["providerEventReceiptId"] for _, result in value_results}) == len(value_results)
+
+            stop_hub(server)
+            server = start_hub(address, bootstrap, grants)
+            assert hub_address(server) == address
+            for args, result in value_results:
+                assert cli(*args, extra=config_env) == result
+                poll()
+            assert journals() == value_jobs and delivered() == expected_turns
+            print("PASS: chained named values preserve literal prompts and do not repeat jobs after restart")
         finally:
             stop_hub(server)
 
