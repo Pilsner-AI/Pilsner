@@ -44,6 +44,7 @@ pub use search::{IndexCursor, IndexReplay, IndexText};
 pub use session_metadata::{CodexThreadMetadata, codex_thread_metadata};
 mod turns;
 mod upload_references;
+mod wal_checkpoint;
 mod whole_turns;
 mod workspace_actions;
 mod workspace_labels;
@@ -53,6 +54,9 @@ use pilsner_domain::id;
 pub use pilsner_domain::{Agent, Event, Pending, Project, Workspace};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::Value;
+pub use wal_checkpoint::WalCheckpoint;
+
+const HOST_SYNCHRONOUS: &str = "NORMAL";
 use sha2::{Digest, Sha256};
 use std::{path::Path, time::Duration};
 pub use turns::{DispatchHead, LaunchSettings, SteerResult, TimelineHead, Window};
@@ -264,13 +268,17 @@ impl Store {
             tx.commit()?;
         }
         db.pragma_update(None, "journal_mode", "WAL")?;
-        db.pragma_update(None, "synchronous", "NORMAL")?;
+        db.pragma_update(None, "synchronous", HOST_SYNCHRONOUS)?;
         Ok(Self(db))
     }
 
     pub fn server_id(&self) -> Result<String> {
         Ok(self.0.query_row("SELECT id FROM host", [], |r| r.get(0))?)
     }
+    pub fn total_changes(&self) -> u64 {
+        self.0.total_changes()
+    }
+
     pub fn checkpoint(&self) -> Result<()> {
         self.0.execute_batch("PRAGMA wal_checkpoint(PASSIVE)")?;
         Ok(())

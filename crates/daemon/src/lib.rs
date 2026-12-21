@@ -87,14 +87,74 @@ use tower_http::services::{ServeDir, ServeFile};
 
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:7878";
 type Work = Box<dyn FnOnce(&mut Store) + Send>;
+
+const CHECKPOINT_CHANGES: u64 = 256;
+
+struct BackgroundCheckpoint {
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    wake: std::sync::mpsc::SyncSender<()>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl BackgroundCheckpoint {
+    fn start(path: &std::path::Path, server_id: &str) -> Result<Self> {
+        let connection = pilsner_storage::WalCheckpoint::open(path, server_id)?;
+        let (wake, pending) = std::sync::mpsc::sync_channel(1);
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stopping = stop.clone();
+        let thread = std::thread::Builder::new()
+            .name("pilsner-checkpoint".to_owned())
+            .spawn(move || {
+                while pending.recv().is_ok() && !stopping.load(std::sync::atomic::Ordering::Acquire)
+                {
+                    if connection.passive().is_err() {
+                        tracing::debug!("background SQLite checkpoint did not complete");
+                    }
+                }
+            })?;
+        Ok(Self {
+            stop,
+            wake,
+            thread: Some(thread),
+        })
+    }
+
+    fn stop(&mut self) {
+        if let Some(thread) = self.thread.take() {
+            self.stop.store(true, std::sync::atomic::Ordering::Release);
+            let _ = self.wake.try_send(());
+            if thread.join().is_err() {
+                tracing::warn!("background SQLite checkpoint thread stopped unexpectedly");
+            }
+        }
+    }
+}
+
+impl Drop for BackgroundCheckpoint {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 #[derive(Clone)]
 struct Database(mpsc::Sender<Work>);
 impl Database {
-    fn new(mut store: Store) -> Self {
+    fn new(mut store: Store, checkpoint: Option<&BackgroundCheckpoint>) -> Self {
         let (tx, mut rx) = mpsc::channel::<Work>(256);
+        let wake = checkpoint.map(|worker| worker.wake.clone());
         std::thread::spawn(move || {
+            let mut checkpoint_at = store.total_changes();
             while let Some(f) = rx.blocking_recv() {
                 f(&mut store);
+                if let Some(wake) = &wake {
+                    let current = store.total_changes();
+                    if current.saturating_sub(checkpoint_at) >= CHECKPOINT_CHANGES {
+                        checkpoint_at = current;
+                        // One notification is enough, even when SQLite is still processing
+                        // the previous checkpoint. The default autocheckpoint remains active.
+                        let _ = wake.try_send(());
+                    }
+                }
             }
             let _ = store.checkpoint();
         });
@@ -227,7 +287,8 @@ pub async fn serve_with_policy(
         addr.ip().is_loopback() || config.allow_remote,
         "remote binding needs allowRemote in config.json and an authenticated transport"
     );
-    let mut store = Store::open_with_backups(&home.join("data/pilsner.db"), &home.join("backups"))?;
+    let db_path = home.join("data/pilsner.db");
+    let mut store = Store::open_with_backups(&db_path, &home.join("backups"))?;
     let missing = recovery::check_worktrees(&home, &store)?;
     if missing.count != 0 {
         operational_log::checkout_missing(missing.count);
@@ -243,6 +304,16 @@ pub async fn serve_with_policy(
     let token = config::local_token(&runtime)?;
     let (stop, mut stopping) = watch::channel(false);
     let (completion, completion_calls) = agent_completion::Registrations::new();
+    // Declared after the home lock so early returns also join before releasing it.
+    let mut checkpoint = match BackgroundCheckpoint::start(&db_path, &server_id) {
+        Ok(worker) => Some(worker),
+        Err(_) => {
+            tracing::warn!(
+                "background SQLite checkpoint unavailable; using automatic checkpointing"
+            );
+            None
+        }
+    };
     let host = Arc::new(Host {
         started: std::time::Instant::now(),
         started_at: chrono::Utc::now(),
@@ -255,7 +326,7 @@ pub async fn serve_with_policy(
         policy,
         grants: Default::default(),
         completion,
-        db: Database::new(store),
+        db: Database::new(store, checkpoint.as_ref()),
         watches: change_request_watches::Watches::open(&home),
         voice: Default::default(),
         home,
@@ -401,6 +472,9 @@ pub async fn serve_with_policy(
         settings.tunnels.close_workspace(workspace).await;
     }
     drop(settings);
+    if let Some(worker) = &mut checkpoint {
+        worker.stop();
+    }
     host.db.call(|db| db.checkpoint()).await?;
     let _ = fs::remove_file(runtime.join("endpoint.json"));
     drop(lock);
