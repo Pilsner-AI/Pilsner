@@ -20,6 +20,7 @@ run these against the Rust CLI. The fixture verifies each checkout revision.
     node tests/file_transfer_codec.mjs target/debug/pilsner apps/workspace PASEO_0201 PASEO_0213
     node tests/diff_codec.mjs target/debug/pilsner apps/workspace PASEO_0201 PASEO_0213 --require-modern --require-history --require-stash --require-branches --require-base
     node tests/provider_catalog_codec.mjs target/debug/pilsner apps/workspace PASEO_0201 PASEO_0213
+    python3 -B tests/provider_children_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
     python3 -B tests/legacy_worktrees_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
     python3 -B tests/agent_resume_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
     python3 -B tests/checkout_merge_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
@@ -29,6 +30,10 @@ run these against the Rust CLI. The fixture verifies each checkout revision.
     node tests/forge_codec.mjs target/debug/pilsner apps/workspace PASEO_0201 PASEO_0213
     python3 -B tests/forge_create_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
     python3 -B tests/forge_merge_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
+
+The child journey also runs without `--sdk`. With the production web app
+built, run `node apps/workspace/scripts/smoke-provider-children.mjs target/debug/pilsner`
+to open each child by name, inspect its history and reload the parent.
 
 The checkout status journey requires both source pins and installed workspace
 dependencies. It compares the SDK decoders, checks reply and update frames

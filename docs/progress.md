@@ -5,6 +5,27 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Native Codex child support at 87498e6 passed two pinned SDKs, scoped live
+updates, stable titles, parent isolation, revocation, page boundaries,
+stale cursors, multi-turn continuation and restart. The 25 to 26 upgrade
+retained host identity and operation receipts, and the original v25 CLI
+restored the pre-upgrade backup. All nine import cases passed
+(children-visible-52-04.log). The managed-host suite and Clippy passed
+(children-managed-52-01.log). Two pinned clients also parsed new child
+running, text and completed events and fetched the matching delta from
+a cursor (children-live-52-05.log). Chromium opened the two named children,
+verified distinct messages, reloaded the parent and reopened child
+history (provider-children-browser-52.log). The provider was synthetic.
+
+Expo matcher graph 1ccff0a, integrated at 61414e9, replaced glob 13 on
+nine parent paths. Clean strict installation, Expo, Metro, type checking,
+473 client tests, production export, real-host Chromium, native engine,
+renderer checks and the unpacked Linux desktop passed (client-expo-glob-53
+logs). Launching the secondary Electron process under Xvfb required the
+same test-only sandbox override as the first process. The baseline and
+candidate both lack the React Native Jest preset dependency; direct Expo
+configuration helpers passed. Callback-style glob 6/7 remain in the graph.
+
 Both pinned SDKs created, listed and archived local Git worktrees,
 resumed an existing provider session and cancelled an idle agent
 (legacy-pinned-51-06.log). The raw journeys also verified dirty checkout

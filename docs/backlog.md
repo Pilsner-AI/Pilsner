@@ -30,6 +30,12 @@ Qualify the 128 MiB content guard for both operations on the runner
 and native Linux filesystems. The last digest check cannot prevent an
 external process from continuing to write through an open descriptor.
 
+Provider children: qualify live Codex and other adapters, historic backfill
+and Paseo child import. The current host observes native spawn bindings per
+provider run. No native session scan or automatic child runtime recovery.
+Qualify larger histories beyond the bounded local window, tool-rich
+conversations, real devices and nested interactions.
+
 Worktrees and resume: qualify native installation paths. The legacy worktree
 routes support local Git and preserve directories. Add remote change-request
 sources, naming assistance and safe explicit removal. Verify real provider

@@ -36,6 +36,16 @@ The host and migration crates share the following numbered schema transitions:
 | 23 | Per-agent environment stored separately from public records, scoped to the originating provider profile. Imports have no overrides. Minimum reader 23. |
 | 24 | Partial index on native session IDs in session-start and provider-switch events. Includes retired references. Minimum reader 24. |
 | 25 | Forge receipts bind each graphical pull request change to its resolved target, plus the confirmed number and URL for creates. Minimum reader 25. |
+| 26 | Parent-bound native Codex children, independent epochs and retained rows, turn replay keys, tool summaries and current provider session lookup. Minimum reader 26. |
+
+A child is identified by a generated ID under a recorded parent. An explicit
+spawn binds its provider thread digest, root session digest, spawning tool
+and optional nested parent. Its position gives it a stable display name.
+Each parent supports up to 64 children and 16 levels. Each child retains
+512 projected rows, 512 recent turn keys and 256 tool identities. A large
+text update is split on UTF-8 boundaries and committed atomically. Child
+rows cascade on agent deletion. Existing Paseo child scopes are still
+reported as unsupported during import.
 
 The schema contributes to the request digest and queue byte budget.
 Claim stores the user event sequence in `run_output_turn` and terminal

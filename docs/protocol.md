@@ -678,6 +678,25 @@ for binary, directory and relay contracts. The Hub HTTP API is documented in
 crates/hub/README.md. The compatibility ledger records individual frame tests;
 passing one codec case does not qualify every client or the entire workflow.
 
+## Provider child conversations
+
+Use `agent.provider_subagents.list.request` with `parentAgentId`.
+For `agent.provider_subagents.timeline.get.request`, send both the
+parent ID and the returned `subagentId`, and advertise
+`projected_subagent_timeline`. A history page defaults to 32 rows
+and returns at most 64. Send a cursor for forward catch-up or specify
+`before` with the oldest cursor to page back. A stale epoch or an
+expired forward cursor returns a reset and a fresh tail.
+
+Both SDK versions can observe `agent.provider_subagents.update` via a
+session event subscription. Negotiate `provider_subagents` to receive
+descriptors and `projected_subagent_timeline` for timeline items.
+No subscription is implied by fetching a list. Every reader needs current
+access to the parent and its workspace and history. A child ID alone
+cannot select another parent's history. Parent controls never target
+the child. Only explicitly linked Codex children produce observations;
+the daemon never starts a provider to answer a history request.
+
 ## Legacy worktree and session requests
 
 For a registered Git project, `create_paseo_worktree_request` takes

@@ -21,6 +21,7 @@ await withPinnedClients(deps, release, main, async (
   const requests = new Map();
   const responses = new Map();
   const unsolicited = [];
+  const completion = Promise.withResolvers();
   class Socket extends WebSocket {
     send(data, ...args) {
       if (typeof data === "string") {
@@ -42,7 +43,11 @@ await withPinnedClients(deps, release, main, async (
         const frame = JSON.parse(data.toString());
         const id = frame.message?.payload?.requestId;
         if (requests.has(id)) responses.set(id, frame);
-        if (frame.message?.type === update) unsolicited.push(frame);
+        if (frame.message?.type === update) {
+          unsolicited.push(frame);
+          const subagent = frame.message.payload.subagent;
+          if (subagent?.id === child && subagent.status === "completed") completion.resolve();
+        }
       });
       return socket;
     },
@@ -90,6 +95,26 @@ await withPinnedClients(deps, release, main, async (
     const selection = await subscription.ready;
     assert.ok(selection.subscriptionId);
     assert.equal(verify(events, selection.requestId).subscriptionId, selection.subscriptionId);
+    await client.sendAgentMessage(parent, "Child after release");
+    const timer = setTimeout(() => completion.reject(new Error("Missing completed child update")), 15_000);
+    try {
+      await completion.promise;
+    } finally {
+      clearTimeout(timer);
+    }
+    const live = unsolicited.map((frame) => WSOutboundMessageSchema.parse(frame).message.payload);
+    assert.ok(live.every((change) => change.subscriptionId === selection.subscriptionId));
+    assert.deepEqual(live.map((change) => change.kind), ["upsert", "timeline", "upsert"]);
+    assert.equal(live[0].subagent.id, child);
+    assert.equal(live[0].subagent.status, "running");
+    assert.equal(live[1].parentAgentId, parent);
+    assert.equal(live[1].subagentId, child);
+    assert.equal(live[1].seq, tail.endCursor.seq + 1);
+    assert.equal(live[1].item.text, "Child-after-release");
+    assert.equal(live[2].subagent.status, "completed");
+    const after = await read(parent, child, { cursor: tail.endCursor });
+    assert.equal(after.direction, "after");
+    assert.deepEqual(after.rows.map((row) => row.item), [live[1].item]);
     await subscription.release();
     const released = [...requests.values()].find(({ message }) =>
       message.type === releaseEvent + ".request" && message.subscriptionId === selection.subscriptionId);

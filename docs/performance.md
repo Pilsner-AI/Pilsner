@@ -36,6 +36,18 @@ Turn p95 was still at most 5,000 ms and the maximum was 19,629 ms. A
 same-epoch replay reached 18,144 ms. These results include concurrent
 build activity (host-stability-51-ten-minute-01.jsonl).
 
+A 135-second mixed run used ten CLI workers and ten direct WebSocket
+workers. All 2,113 turns, 523 same-epoch replays and 20 post-restart replays
+passed. The slowest CLI and direct turns both spent about 4.4 seconds
+between the provider's completion emission and client receipt. Provider
+execution stayed below 32 ms (host-latency-52-mixed-20-01.jsonl).
+A separate 90-second diagnostic completed 1,226 turns. The serial database
+worker queued a 0.5 ms operation for 1.95 seconds; one provider event
+occupied it for 1.71 seconds. File syncs reached 3.04 seconds across the
+process tree. These traces do not identify an individual SQLite syscall
+with a particular operation (host-dispatch-53-trace-01.jsonl and
+host-dispatch-53-soak-01.jsonl). Keep normal durability during comparisons.
+
 ## Native session lookup
 
 An isolated SQLite 3.46.1 experiment on December 16 used an in-memory

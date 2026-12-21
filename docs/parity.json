@@ -360,9 +360,14 @@
     "capability": "provider_subagents",
     "source": "paseo/packages/protocol/src/client-capabilities.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Old and new handshake",
-    "evidence": []
+    "evidence": [
+      "tests/provider_children_journey.py",
+      "tests/provider_children_codec.mjs",
+      "apps/workspace/scripts/smoke-provider-children.mjs",
+      "crates/daemon/tests/provider_child_policy.rs"
+    ]
   },
   {
     "id": "CAP-5E81C216D59D",
@@ -381,9 +386,14 @@
     "capability": "projected_subagent_timeline",
     "source": "paseo/packages/protocol/src/client-capabilities.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Old and new handshake",
-    "evidence": []
+    "evidence": [
+      "tests/provider_children_journey.py",
+      "tests/provider_children_codec.mjs",
+      "apps/workspace/scripts/smoke-provider-children.mjs",
+      "crates/daemon/tests/provider_child_policy.rs"
+    ]
   },
   {
     "id": "CAP-6CD64A953CD7",
@@ -12203,9 +12213,14 @@
     "capability": "agent.provider_subagents.timeline.get.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/provider_children_journey.py",
+      "tests/provider_children_codec.mjs",
+      "apps/workspace/scripts/smoke-provider-children.mjs",
+      "crates/daemon/tests/provider_child_policy.rs"
+    ]
   },
   {
     "id": "WIRE-3AEAF968323F",
@@ -12645,9 +12660,14 @@
     "capability": "agent.provider_subagents.list.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/provider_children_journey.py",
+      "tests/provider_children_codec.mjs",
+      "apps/workspace/scripts/smoke-provider-children.mjs",
+      "crates/daemon/tests/provider_child_policy.rs"
+    ]
   },
   {
     "id": "WIRE-4FCCA8B637F6",
@@ -13097,7 +13117,11 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/test-support/queue-contract.mjs"
+      "apps/workspace/scripts/test-support/queue-contract.mjs",
+      "tests/provider_children_journey.py",
+      "tests/provider_children_codec.mjs",
+      "apps/workspace/scripts/smoke-provider-children.mjs",
+      "crates/daemon/tests/provider_child_policy.rs"
     ]
   },
   {
@@ -14183,9 +14207,14 @@
     "capability": "session.events.set_subscription.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/provider_children_journey.py",
+      "tests/provider_children_codec.mjs",
+      "apps/workspace/scripts/smoke-provider-children.mjs",
+      "crates/daemon/tests/provider_child_policy.rs"
+    ]
   },
   {
     "id": "WIRE-8E2702EC3D11",
@@ -14985,9 +15014,14 @@
     "capability": "agent.provider_subagents.update",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/provider_children_journey.py",
+      "tests/provider_children_codec.mjs",
+      "apps/workspace/scripts/smoke-provider-children.mjs",
+      "crates/daemon/tests/provider_child_policy.rs"
+    ]
   },
   {
     "id": "WIRE-AEF3E28B6505",
@@ -15422,7 +15456,11 @@
     "status": "verified",
     "test": "Cross-version codec roundtrip",
     "evidence": [
-      "apps/workspace/scripts/test-support/queue-contract.mjs"
+      "apps/workspace/scripts/test-support/queue-contract.mjs",
+      "tests/provider_children_journey.py",
+      "tests/provider_children_codec.mjs",
+      "apps/workspace/scripts/smoke-provider-children.mjs",
+      "crates/daemon/tests/provider_child_policy.rs"
     ]
   },
   {
@@ -16002,9 +16040,14 @@
     "capability": "agent.provider_subagents.timeline.get.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/provider_children_journey.py",
+      "tests/provider_children_codec.mjs",
+      "apps/workspace/scripts/smoke-provider-children.mjs",
+      "crates/daemon/tests/provider_child_policy.rs"
+    ]
   },
   {
     "id": "WIRE-D5BA155E9D5A",
@@ -16260,9 +16303,14 @@
     "capability": "session.events.set_subscription.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/provider_children_journey.py",
+      "tests/provider_children_codec.mjs",
+      "apps/workspace/scripts/smoke-provider-children.mjs",
+      "crates/daemon/tests/provider_child_policy.rs"
+    ]
   },
   {
     "id": "WIRE-E3428CC2C9E5",
@@ -16399,9 +16447,14 @@
     "capability": "agent.provider_subagents.list.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/provider_children_journey.py",
+      "tests/provider_children_codec.mjs",
+      "apps/workspace/scripts/smoke-provider-children.mjs",
+      "crates/daemon/tests/provider_child_policy.rs"
+    ]
   },
   {
     "id": "WIRE-E9BA5A765620",

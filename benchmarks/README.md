@@ -17,7 +17,11 @@ The harness replays operation keys within an epoch and across graceful
 restarts, checks the host identity and final agent states, then checks
 the complete ordered provider log and SQLite integrity. A passing report
 must end with `complete` and `outcome: pass`. Samples cover only the daemon
-PID. Timings for turns and replays include starting the CLI. Quantiles
+PID. The default transport includes CLI startup and exit. Use
+`--transport direct` to send and await the same operation on a WebSocket
+or `--transport mixed` to alternate workers between the two. Version 2
+records the 12 longest samples per stage and measures synthetic provider
+entry and completion separately from host and client delays. Quantiles
 are histogram upper bounds. Use a sample interval of at least nine
 seconds for 24 hours (10,000 load samples maximum).
 
