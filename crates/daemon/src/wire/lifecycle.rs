@@ -1,4 +1,4 @@
-//! Graphical shutdown of a locally owned daemon. The terminal worker is separate.
+//! Graphical lifecycle of a locally owned daemon. The terminal worker is separate.
 use super::{Host, Message, WebSocket, session_frame};
 use crate::access::{Origin, Principal};
 use anyhow::{Result, ensure};
@@ -8,6 +8,7 @@ use std::{future::Future, time::Duration};
 pub(super) const SHUTDOWN: &str = "shutdown_server_request";
 pub(super) const RESTART: &str = "restart_server_request";
 const MAX_BYTES: usize = 4096;
+const MAX_REASON_BYTES: usize = 512;
 const ACK_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -15,6 +16,7 @@ enum Intent {
     PreserveTerminals,
     CloseTerminals,
     Restart,
+    RestartAndCloseTerminals,
 }
 
 fn request_id(input: &Value) -> Option<&Value> {
@@ -46,16 +48,23 @@ fn parse(input: &Value, bytes: usize) -> Option<Intent> {
             _ => None,
         },
         RESTART
-            if input.get("reason").is_none_or(Value::is_string)
-                && input.get("killTerminals").is_none_or(Value::is_boolean) =>
+            if input.get("reason").is_none_or(|value| {
+                value.as_str().is_some_and(|reason| {
+                    reason.len() <= MAX_REASON_BYTES && !reason.chars().any(char::is_control)
+                })
+            }) =>
         {
-            Some(Intent::Restart)
+            match input.get("killTerminals") {
+                None | Some(Value::Bool(false)) => Some(Intent::Restart),
+                Some(Value::Bool(true)) => Some(Intent::RestartAndCloseTerminals),
+                _ => None,
+            }
         }
         _ => None,
     }
 }
 
-pub(super) fn authorized(h: &Host, actor: &Principal, local_owner: bool) -> bool {
+fn owner(h: &Host, actor: &Principal, local_owner: bool) -> bool {
     local_owner
         && !h.remote_listener
         && h.listen.ip().is_loopback()
@@ -71,8 +80,22 @@ pub(super) fn authorized(h: &Host, actor: &Principal, local_owner: bool) -> bool
         && actor
             .check(h.policy.as_ref(), "daemon.stop", &Value::Null)
             .is_ok()
+}
+
+pub(super) fn authorized(h: &Host, actor: &Principal, local_owner: bool) -> bool {
+    owner(h, actor, local_owner)
         && actor
             .check(h.policy.as_ref(), SHUTDOWN, &json!({"keepTerminals":true}))
+            .is_ok()
+}
+
+pub(super) fn restart_authorized(h: &Host, actor: &Principal, local_owner: bool) -> bool {
+    owner(h, actor, local_owner)
+        && actor
+            .check(h.policy.as_ref(), "daemon.restart", &Value::Null)
+            .is_ok()
+        && actor
+            .check(h.policy.as_ref(), RESTART, &json!({"killTerminals":false}))
             .is_ok()
 }
 
@@ -106,6 +129,89 @@ async fn flush_then_stop(
     Ok(true)
 }
 
+fn restart_ack(client_id: &str, id: &Value, input: &Value) -> Value {
+    let mut payload = json!({"status":"restart_requested", "clientId":client_id, "requestId":id});
+    if let Some(reason) = input["reason"]
+        .as_str()
+        .filter(|reason| !reason.trim().is_empty())
+    {
+        payload["reason"] = json!(reason);
+    }
+    session_frame("status", payload)
+}
+
+async fn flush_then_restart(
+    deliver: impl Future<Output = Result<()>>,
+    may_restart: impl FnOnce() -> bool,
+    restart: impl FnOnce() -> bool,
+) -> Result<bool> {
+    tokio::time::timeout(ACK_TIMEOUT, deliver).await??;
+    Ok(may_restart() && restart())
+}
+
+async fn reject_restart(ws: &mut WebSocket, id: &Value, code: &str, text: &str) -> Result<bool> {
+    tokio::time::timeout(ACK_TIMEOUT, flush(ws, error(RESTART, id, code, text))).await??;
+    Ok(false)
+}
+
+async fn restart(
+    h: &Host,
+    actor: &Principal,
+    local_owner: bool,
+    client_id: &str,
+    ws: &mut WebSocket,
+    input: &Value,
+    bytes: usize,
+) -> Result<bool> {
+    let id = request_id(input).unwrap_or(&Value::Null);
+    let allowed = || restart_authorized(h, actor, local_owner);
+    let deny = "Local daemon owner access is required.";
+    if !allowed() {
+        return reject_restart(ws, id, "access_denied", deny).await;
+    }
+    match parse(input, bytes) {
+        Some(Intent::Restart) => (),
+        Some(Intent::RestartAndCloseTerminals) => {
+            return reject_restart(
+                ws,
+                id,
+                "unsupported",
+                "This daemon can restart only with terminals preserved.",
+            )
+            .await;
+        }
+        _ => {
+            return reject_restart(
+                ws,
+                id,
+                "invalid_request",
+                "Invalid daemon lifecycle request.",
+            )
+            .await;
+        }
+    }
+    let Some(reservation) = h.prepare_restart() else {
+        return reject_restart(
+            ws,
+            id,
+            "unsupported",
+            "Restart is unavailable from this daemon; use its local supervisor or CLI.",
+        )
+        .await;
+    };
+    if !allowed() {
+        return reject_restart(ws, id, "access_denied", deny).await;
+    }
+    // The reservation stays live through acknowledgement and is dropped
+    // without a restart if the socket or policy check fails.
+    flush_then_restart(
+        flush(ws, restart_ack(client_id, id, input)),
+        allowed,
+        || h.request_restart(reservation),
+    )
+    .await
+}
+
 pub(super) async fn request(
     h: &Host,
     actor: &Principal,
@@ -115,11 +221,10 @@ pub(super) async fn request(
     input: &Value,
     bytes: usize,
 ) -> Result<bool> {
-    let kind = if input["type"] == RESTART {
-        RESTART
-    } else {
-        SHUTDOWN
-    };
+    if input["type"] == RESTART {
+        return restart(h, actor, local_owner, client_id, ws, input, bytes).await;
+    }
+    let kind = SHUTDOWN;
     let intent = parse(input, bytes);
     let id = request_id(input).unwrap_or(&Value::Null);
     let allowed = || authorized(h, actor, local_owner);
@@ -139,13 +244,7 @@ pub(super) async fn request(
                 "unsupported",
                 "This daemon can shut down only with terminals preserved.",
             )),
-            Some(Intent::Restart) => Some(error(
-                kind,
-                id,
-                "unsupported",
-                "Restart the daemon from its local supervisor or CLI.",
-            )),
-            None => Some(error(
+            _ => Some(error(
                 kind,
                 id,
                 "invalid_request",
@@ -190,7 +289,7 @@ mod tests {
         assert_eq!(parse(&request, 100), None);
         let restart =
             json!({"type":RESTART,"requestId":"r","reason":"operator","killTerminals":true});
-        assert_eq!(parse(&restart, 100), Some(Intent::Restart));
+        assert_eq!(parse(&restart, 100), Some(Intent::RestartAndCloseTerminals));
         assert_eq!(
             parse(
                 &json!({"type":SHUTDOWN,"requestId":"\n","keepTerminals":true}),
@@ -198,6 +297,72 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn accepts_only_bounded_restart_payload_and_correlates_ack() {
+        let mut request = json!({"type":RESTART,"requestId":"r"});
+        assert_eq!(parse(&request, 50), Some(Intent::Restart));
+        request["killTerminals"] = json!(false);
+        request["reason"] = json!("operator");
+        assert_eq!(parse(&request, 100), Some(Intent::Restart));
+        assert_eq!(
+            restart_ack("owner", &request["requestId"], &request)["message"],
+            json!({
+                "type":"status","payload":{"status":"restart_requested","clientId":"owner","requestId":"r","reason":"operator"},
+            })
+        );
+        request["reason"] = json!(" ".repeat(2));
+        assert!(
+            restart_ack("owner", &request["requestId"], &request)["message"]["payload"]
+                .get("reason")
+                .is_none()
+        );
+        request["reason"] = json!("x".repeat(MAX_REASON_BYTES + 1));
+        assert_eq!(parse(&request, 1000), None);
+        request["reason"] = json!("invalid\nnewline");
+        assert_eq!(parse(&request, 100), None);
+        request["reason"] = json!("operator");
+        request["pid"] = json!(1);
+        assert_eq!(parse(&request, 100), None);
+    }
+
+    #[tokio::test]
+    async fn restart_needs_flush_live_authority_and_a_successful_commit() {
+        let flushed = Cell::new(false);
+        let invoked = Cell::new(false);
+        let delivered = || async {
+            flushed.set(true);
+            Ok(())
+        };
+        let commit = || {
+            assert!(flushed.get());
+            invoked.set(true);
+            true
+        };
+        assert!(
+            !flush_then_restart(delivered(), || false, commit)
+                .await
+                .unwrap()
+        );
+        assert!(!invoked.get());
+        assert!(
+            flush_then_restart(async { anyhow::bail!("fixture closed") }, || true, commit)
+                .await
+                .is_err()
+        );
+        assert!(!invoked.get());
+        assert!(
+            !flush_then_restart(delivered(), || true, || false)
+                .await
+                .unwrap()
+        );
+        assert!(
+            flush_then_restart(delivered(), || true, commit)
+                .await
+                .unwrap()
+        );
+        assert!(invoked.get());
     }
 
     #[tokio::test]
