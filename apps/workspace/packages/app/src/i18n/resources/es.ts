@@ -2260,6 +2260,8 @@ export const es: TranslationResources = {
         open: "Ver agentes",
         title: "Agentes recientes",
         refresh: "Actualizar",
+        older: "Mensajes anteriores",
+        newer: "Mensajes más recientes",
         loading: "Cargando agentes…",
         failed: "No se pudieron leer los agentes de este host.",
         empty: "No hay agentes activos.",

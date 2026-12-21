@@ -37,15 +37,23 @@ it("opens once on demand, bounds and refreshes reads, and clears on closure or r
       { agent: { id: "archived", title: "Archived fixture", archivedAt: "before" } },
     ],
   }));
-  const refetch = vi.fn(async () => ({
+  const boundary = (seq: number) => ({ epoch: "first", seq });
+  const tail = {
     agentId: "a",
     projection: "projected",
     error: null,
+    reset: false,
+    epoch: "first",
+    startCursor: boundary(50),
+    endCursor: boundary(73),
+    hasOlder: true,
+    hasNewer: false,
     entries: [
       { item: { type: "assistant_message", text: raw } },
       { item: { type: "reasoning", text: "hidden reasoning" } },
     ],
-  }));
+  };
+  const refetch = vi.fn(async () => tail);
   const dispose = vi.fn(async () => {});
   const makeChild = (signal: AbortSignal) => ({
     routeSignal: signal,
@@ -79,9 +87,48 @@ it("opens once on demand, bounds and refreshes reads, and clears on closure or r
     expect(view.getByText(raw)).toBeVisible();
     expect(element.querySelector("img")).toBeNull();
     expect(view.queryByText("hidden reasoning")).toBeNull();
-    await click("Refresh");
-    expect(list).toHaveBeenCalledTimes(2);
+    expect(view.queryByTestId("devices-paired-agent-newer")).toBeNull();
+    refetch.mockResolvedValueOnce({
+      ...tail,
+      entries: [],
+      startCursor: boundary(26),
+      endCursor: boundary(49),
+      hasNewer: true,
+    });
+    await click("Earlier messages");
+    expect(refetch).toHaveBeenLastCalledWith({
+      direction: "before", cursor: boundary(50), projection: "projected", limit: 24,
+    });
+    expect(view.queryByText(raw)).toBeNull();
+    expect(view.getByText("No recent messages.")).toBeVisible();
+    expect(view.getByTestId("devices-paired-agent-older")).toBeVisible();
+    expect(view.getByTestId("devices-paired-agent-newer")).toBeVisible();
     expect(refetch).toHaveBeenCalledTimes(2);
+
+    await click("Newer messages");
+    expect(refetch).toHaveBeenLastCalledWith({
+      direction: "after", cursor: boundary(49), projection: "projected", limit: 24,
+    });
+    expect(view.getByText(raw)).toBeVisible();
+
+    for (const invalid of [
+      { ...tail, reset: true },
+      { ...tail, epoch: "second" },
+    ]) {
+      refetch.mockResolvedValueOnce(invalid);
+      await click("Earlier messages");
+      expect(view.queryByText(raw)).toBeNull();
+      expect(view.queryByTestId("devices-paired-agent-transcript")).toBeNull();
+      expect(view.queryByTestId("devices-paired-agent-older")).toBeNull();
+      expect(view.getByText("Could not read agents on this host.")).toBeVisible();
+      await click("Refresh");
+      expect(refetch).toHaveBeenLastCalledWith({
+        direction: "tail", projection: "projected", limit: 24,
+      });
+      expect(view.getByText(raw)).toBeVisible();
+    }
+    expect(list).toHaveBeenCalledTimes(3);
+    expect(refetch).toHaveBeenCalledTimes(7);
 
     act(() => route.abort());
     expect(view.queryByText(raw)).toBeNull();
@@ -101,7 +148,7 @@ it("opens once on demand, bounds and refreshes reads, and clears on closure or r
     render("replacement");
     await act(async () => finish(makeChild(new AbortController().signal)));
     expect(view.queryByTestId("devices-paired-agent-reader")).toBeNull();
-    expect(list).toHaveBeenCalledTimes(2);
+    expect(list).toHaveBeenCalledTimes(3);
 
     const fresh = new AbortController();
     open.mockResolvedValueOnce(makeChild(fresh.signal));
@@ -147,6 +194,9 @@ it("queues exact text only on Interact, preserves a retry ID, and drops the draf
       projection: "projected",
       error: null,
       entries: [],
+      epoch: "one",
+      hasOlder: true,
+      startCursor: { epoch: "one", seq: 123 },
     });
   const child = {
     routeSignal: route.signal,
@@ -207,6 +257,11 @@ it("queues exact text only on Interact, preserves a retry ID, and drops the draf
     expect(input().value).toBe("");
 
     edit("unsent text for agent one");
+    await click("Earlier messages");
+    expect(input().value).toBe("unsent text for agent one");
+    await click("Refresh");
+    expect(input().value).toBe("unsent text for agent one");
+    expect(send).toHaveBeenCalledTimes(2);
     await click("Agent Two");
     expect(input().value).toBe("");
     edit("for agent two");

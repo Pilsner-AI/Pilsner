@@ -2219,6 +2219,8 @@ export const ar: TranslationResources = {
         open: "عرض الوكلاء",
         title: "الوكلاء الأخيرون",
         refresh: "تحديث",
+        older: "الرسائل السابقة",
+        newer: "الرسائل الأحدث",
         loading: "جارٍ تحميل الوكلاء…",
         failed: "تعذرت قراءة الوكلاء على هذا المضيف.",
         empty: "لا يوجد وكلاء نشطون.",

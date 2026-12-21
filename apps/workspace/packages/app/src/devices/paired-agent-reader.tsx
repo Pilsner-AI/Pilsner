@@ -2,7 +2,11 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
-import { createPaseoApi, type PaseoApi } from "@getpaseo/client";
+import {
+  createPaseoApi,
+  type PaseoApi,
+  type PaseoAgentTimelineRefetchOptions,
+} from "@getpaseo/client";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { SettingsRow } from "@/components/settings";
 import { Button } from "@/components/ui/button";
@@ -15,6 +19,9 @@ const TEXT_LIMIT = 4096;
 
 type Agent = { id: string; title: string | null };
 type Line = { role: "user" | "assistant"; text: string };
+type Cursor = NonNullable<PaseoAgentTimelineRefetchOptions["cursor"]>;
+type Navigation = { direction: "tail" } | { direction: "before" | "after"; cursor: Cursor };
+type Page = { lines: Line[]; earlier: Cursor | null; newer: Cursor | null };
 type Route = PaseoApi & { readonly routeSignal?: AbortSignal; readonly canQueuePrompt?: boolean };
 type Scope = {
   owner: PaseoApi;
@@ -25,7 +32,7 @@ type Scope = {
 type Reader = {
   agents: Agent[];
   selected: string | null;
-  lines: Line[];
+  page: Page | null;
   status: "connecting" | "loading" | "ready" | "failed";
 };
 
@@ -76,14 +83,19 @@ export function PairedAgentReader({
     release(scope);
   }
 
-  async function snapshot(scope: Scope, selected: string | null, list = true) {
+  async function snapshot(
+    scope: Scope,
+    selected: string | null,
+    list = true,
+    navigation: Navigation = { direction: "tail" },
+  ) {
     const current = scope.route;
     if (!current || route.current !== scope) return;
     const revision = ++scope.revision;
     const active = () =>
       route.current === scope && revision === scope.revision && !current.routeSignal?.aborted;
     setReader((previous) =>
-      previous ? { ...previous, selected, lines: [], status: "loading" } : null,
+      previous ? { ...previous, selected, page: null, status: "loading" } : null,
     );
     try {
       let agents: Agent[] | undefined;
@@ -100,17 +112,24 @@ export function PairedAgentReader({
           .map(({ agent }) => ({ id: agent.id, title: agent.title?.slice(0, 256) ?? null }));
         if (!agents.some((agent) => agent.id === selected)) selected = null;
       }
-      const lines: Line[] = [];
+      let timeline: Page | null = null;
       if (selected) {
         const page = await current.agents.ref(selected).timeline.refetch({
-          direction: "tail",
+          ...navigation,
           projection: "projected",
           limit: MESSAGE_LIMIT,
         });
         if (!active()) return;
-        if (page.error || page.agentId !== selected || page.projection !== "projected") {
+        const wrongEpoch =
+          (navigation.direction !== "tail" && page.epoch !== navigation.cursor.epoch) ||
+          [page.startCursor, page.endCursor].some((cursor) => cursor && cursor.epoch !== page.epoch);
+        if (
+          page.error || page.agentId !== selected || page.projection !== "projected" ||
+          page.reset || page.staleCursor || page.gap || wrongEpoch
+        ) {
           throw new Error("Projected conversation unavailable");
         }
+        const lines: Line[] = [];
         for (const { item } of page.entries.slice(-MESSAGE_LIMIT)) {
           if (item.type === "user_message" || item.type === "assistant_message") {
             lines.push({
@@ -119,16 +138,27 @@ export function PairedAgentReader({
             });
           }
         }
+        timeline = {
+          lines,
+          earlier: page.hasOlder ? page.startCursor : null,
+          newer: page.hasNewer ? page.endCursor : null,
+        };
       }
       if (active()) {
         setReader((previous) =>
-          previous ? { agents: agents ?? previous.agents, selected, lines, status: "ready" } : null,
+          previous ? { agents: agents ?? previous.agents, selected, page: timeline, status: "ready" } : null,
         );
       }
     } catch {
       if (active()) {
-        setReader((previous) => (previous ? { ...previous, lines: [], status: "failed" } : null));
+        setReader((previous) => (previous ? { ...previous, page: null, status: "failed" } : null));
       }
+    }
+  }
+
+  function navigate(direction: "before" | "after", cursor: Cursor) {
+    if (route.current && reader?.selected && reader.status === "ready") {
+      void snapshot(route.current, reader.selected, false, { direction, cursor });
     }
   }
 
@@ -136,7 +166,7 @@ export function PairedAgentReader({
     if (route.current || !client.isConnected) return;
     const scope: Scope = { owner: createPaseoApi(client), revision: 0 };
     route.current = scope;
-    setReader({ agents: [], selected: null, lines: [], status: "connecting" });
+    setReader({ agents: [], selected: null, page: null, status: "connecting" });
     try {
       const child: Route = await scope.owner.hosts.client(serverId);
       if (route.current !== scope) {
@@ -158,7 +188,7 @@ export function PairedAgentReader({
       if (route.current === scope) {
         route.current = null;
         release(scope);
-        setReader({ agents: [], selected: null, lines: [], status: "failed" });
+        setReader({ agents: [], selected: null, page: null, status: "failed" });
       }
     }
   }
@@ -207,12 +237,12 @@ export function PairedAgentReader({
               {agent.title || t("devices.hosts.agentReader.untitled")}
             </Button>
           ))}
-          {reader.selected && reader.status === "ready" ? (
+          {reader.selected && reader.page && reader.status === "ready" ? (
             <View style={styles.content} testID="devices-paired-agent-transcript">
-              {reader.lines.length === 0 ? (
+              {reader.page.lines.length === 0 ? (
                 <Text style={styles.note}>{t("devices.hosts.agentReader.noMessages")}</Text>
               ) : (
-                reader.lines.map((line, index) => (
+                reader.page.lines.map((line, index) => (
                   <View key={index} style={styles.line}>
                     <Text style={styles.note}>{t(`devices.hosts.agentReader.${line.role}`)}</Text>
                     <Text selectable style={styles.message}>
@@ -221,6 +251,30 @@ export function PairedAgentReader({
                   </View>
                 ))
               )}
+              <View style={styles.actions}>
+                {reader.page.earlier ? (
+                  <Button
+                    variant="secondary"
+                    testID="devices-paired-agent-older"
+                    onPress={() => {
+                      if (reader.page?.earlier) navigate("before", reader.page.earlier);
+                    }}
+                  >
+                    {t("devices.hosts.agentReader.older")}
+                  </Button>
+                ) : null}
+                {reader.page.newer ? (
+                  <Button
+                    variant="secondary"
+                    testID="devices-paired-agent-newer"
+                    onPress={() => {
+                      if (reader.page?.newer) navigate("after", reader.page.newer);
+                    }}
+                  >
+                    {t("devices.hosts.agentReader.newer")}
+                  </Button>
+                ) : null}
+              </View>
             </View>
           ) : null}
           {reader.selected &&

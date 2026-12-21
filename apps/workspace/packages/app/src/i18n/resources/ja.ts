@@ -2223,6 +2223,8 @@ export const ja: TranslationResources = {
         open: "エージェントを表示",
         title: "最近のエージェント",
         refresh: "更新",
+        older: "以前のメッセージ",
+        newer: "新しいメッセージ",
         loading: "エージェントを読み込み中…",
         failed: "このホストのエージェントを読み込めませんでした。",
         empty: "有効なエージェントがありません。",

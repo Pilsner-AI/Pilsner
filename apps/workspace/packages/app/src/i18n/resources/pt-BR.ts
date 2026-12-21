@@ -2242,6 +2242,8 @@ export const ptBR: TranslationResources = {
         open: "Ver agentes",
         title: "Agentes recentes",
         refresh: "Atualizar",
+        older: "Mensagens anteriores",
+        newer: "Mensagens mais recentes",
         loading: "Carregando agentes…",
         failed: "Não foi possível ler os agentes deste host.",
         empty: "Nenhum agente ativo.",

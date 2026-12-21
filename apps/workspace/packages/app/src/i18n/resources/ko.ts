@@ -2230,6 +2230,8 @@ export const ko: TranslationResources = {
         open: "에이전트 보기",
         title: "최근 에이전트",
         refresh: "새로 고침",
+        older: "이전 메시지",
+        newer: "최신 메시지",
         loading: "에이전트 불러오는 중…",
         failed: "이 호스트의 에이전트를 불러올 수 없습니다.",
         empty: "활성 에이전트가 없습니다.",

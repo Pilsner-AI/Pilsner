@@ -2235,6 +2235,8 @@ export const en = {
         open: "View agents",
         title: "Recent agents",
         refresh: "Refresh",
+        older: "Earlier messages",
+        newer: "Newer messages",
         loading: "Loading agents…",
         failed: "Could not read agents on this host.",
         empty: "No active agents.",
