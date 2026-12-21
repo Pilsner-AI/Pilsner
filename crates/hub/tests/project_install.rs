@@ -139,6 +139,10 @@ async fn claim(app: &Router, worker: &NewCredential) -> Option<Job> {
 }
 
 async fn claim_with(app: &Router, worker: &NewCredential, capabilities: &[&str]) -> Option<Job> {
+    serde_json::from_value(claim_json(app, worker, capabilities).await).unwrap()
+}
+
+async fn claim_json(app: &Router, worker: &NewCredential, capabilities: &[&str]) -> Value {
     let mut request = Request::post(format!("/v1/workers/{}/claim", worker.id))
         .header(header::AUTHORIZATION, format!("Bearer {}", worker.token));
     for &capability in capabilities {
@@ -152,7 +156,7 @@ async fn claim_with(app: &Router, worker: &NewCredential, capabilities: &[&str])
     assert_eq!(result.status(), StatusCode::OK);
     let body: Value =
         serde_json::from_slice(&to_bytes(result.into_body(), 128 * 1024).await.unwrap()).unwrap();
-    serde_json::from_value(body["job"].clone()).unwrap()
+    body["job"].clone()
 }
 
 async fn report(app: &Router, worker: &NewCredential, job: &Job, status: &str) -> StatusCode {
@@ -1765,6 +1769,172 @@ async fn postgres_manual_sequence_grant_loss_cannot_advance_or_replace_a_success
     let dsn =
         std::env::var("PILSNER_TEST_POSTGRES_URL").expect("set an isolated test database URL");
     assert_manual_sequence_grant_loss(|| Store::open_postgres(&dsn, BOOTSTRAP).unwrap()).await;
+}
+
+const TYPED_SEQUENCE: &str = r#"
+name: deploy
+on: manual.run
+steps:
+  - id: prepare
+    environment: runner
+    agent: default
+    prompt: Pick a repository
+    output:
+      schema:
+        type: object
+        additionalProperties: false
+        required: [repo, detail]
+        properties:
+          repo: {type: string}
+          detail:
+            type: object
+            additionalProperties: false
+            required: [count]
+            properties:
+              count: {type: integer}
+  - id: review
+    environment: runner
+    agent: default
+    prompt: 'Review ${{ steps.prepare.outputs.repo }} count=${{ steps.prepare.outputs.detail.count }}'
+"#;
+
+async fn assert_typed_sequence(open: impl Fn() -> Store) {
+    const OUTPUT: &str = "x-pilsner-step-output";
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("grants.json");
+    let store = open();
+    let org = format!("typed-sequence-{}", uuid::Uuid::new_v4().simple());
+    store.create_org(&org, &org).unwrap();
+    let configure = store
+        .issue_key(&org, vec!["configure".into()])
+        .unwrap()
+        .token;
+    let dispatch = store
+        .issue_key(&org, vec!["runs:dispatch".into()])
+        .unwrap()
+        .token;
+    let worker = store
+        .enroll(&org, "primary", [WORKSPACE.into()].into())
+        .unwrap();
+    let app = application(store.clone(), &path, &org, WORKSPACE);
+    for invalid in [
+        TYPED_SEQUENCE.replace("steps.prepare.outputs.repo", "steps.review.outputs.repo"),
+        TYPED_SEQUENCE.replace(
+            "steps.prepare.outputs.detail.count",
+            "steps.prepare.outputs.detail.unknown",
+        ),
+        TYPED_SEQUENCE.replace("Pick a repository", "${{ steps.review.outputs.repo }}"),
+        TYPED_SEQUENCE.replace("repo: {type: string}", "repo: {type: impossible}"),
+    ] {
+        assert_eq!(
+            request(&app, INSTALL, &configure, Some(bundle(HUB, &invalid)))
+                .await
+                .0,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+    let version = install_reply(
+        request(&app, INSTALL, &configure, Some(bundle(HUB, TYPED_SEQUENCE))).await,
+        1,
+    );
+    let caps = &[PROJECT_BINDING, OUTPUT];
+    assert!(claim_json(&app, &worker, caps).await.is_null());
+    for (key, output) in [
+        ("missing-output", None),
+        ("bad-output", Some(json!({"repo":7,"detail":{"count":2}}))),
+    ] {
+        let body = manual(&version["versionId"], key);
+        let first = request(&app, MANUAL, &dispatch, Some(body.clone())).await;
+        assert_eq!(first.0, StatusCode::OK, "{:?}", first.1);
+        assert!(claim(&app, &worker).await.is_none());
+        let job = claim_json(&app, &worker, caps).await;
+        assert_eq!(job["output_schema"]["properties"]["repo"]["type"], "string");
+        let mut report = json!({"lease_token":job["lease_token"],"status":"succeeded"});
+        if let Some(output) = output {
+            report["output"] = output;
+        }
+        let job_id = job["run_id"].as_str().unwrap();
+        assert_eq!(
+            worker_report(&app, &worker, job_id, report.clone()).await,
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            worker_report(&app, &worker, job_id, report).await,
+            StatusCode::NO_CONTENT
+        );
+        assert!(claim_json(&app, &worker, caps).await.is_null());
+        let replay = request(&app, MANUAL, &dispatch, Some(body)).await;
+        assert_eq!(replay.0, StatusCode::OK);
+        same_sequence_receipt(&replay.1, &first.1);
+        assert_eq!(replay.1["workflowStatus"], "failed");
+    }
+
+    let body = manual(&version["versionId"], "valid-output");
+    let first = request(&app, MANUAL, &dispatch, Some(body.clone())).await;
+    assert_eq!(first.0, StatusCode::OK, "{:?}", first.1);
+    let job = claim_json(&app, &worker, caps).await;
+    assert_eq!(job["prompt"], "Pick a repository");
+    assert_eq!(
+        job["output_schema"]["properties"]["detail"]["properties"]["count"]["type"],
+        "integer"
+    );
+    let job_id = job["run_id"].as_str().unwrap();
+    let literal = "${{ steps.prepare.outputs.detail.count }}";
+    let success = json!({"lease_token":job["lease_token"],"status":"succeeded",
+        "output":{"repo":literal,"detail":{"count":8}}});
+    assert_eq!(
+        worker_report(&app, &worker, job_id, success.clone()).await,
+        StatusCode::NO_CONTENT
+    );
+    drop(app);
+    drop(store);
+
+    let app = application(open(), &path, &org, WORKSPACE);
+    assert_eq!(
+        worker_report(&app, &worker, job_id, success.clone()).await,
+        StatusCode::NO_CONTENT
+    );
+    let mut changed = success;
+    changed["output"]["repo"] = json!("a different repository");
+    assert_eq!(
+        worker_report(&app, &worker, job_id, changed).await,
+        StatusCode::CONFLICT
+    );
+    let next = claim_json(&app, &worker, caps).await;
+    assert_ne!(next["run_id"], job["run_id"]);
+    assert_eq!(next["prompt"], format!("Review {literal} count=8"));
+    assert!(next.get("output_schema").is_none_or(Value::is_null));
+    assert!(claim_json(&app, &worker, caps).await.is_null());
+    assert_eq!(
+        worker_report(
+            &app,
+            &worker,
+            next["run_id"].as_str().unwrap(),
+            json!({"lease_token":next["lease_token"],"status":"succeeded"})
+        )
+        .await,
+        StatusCode::NO_CONTENT
+    );
+    let replay = request(&app, MANUAL, &dispatch, Some(body)).await;
+    assert_eq!(replay.0, StatusCode::OK);
+    same_sequence_receipt(&replay.1, &first.1);
+    assert_eq!(replay.1["workflowStatus"], "succeeded");
+    assert!(claim_json(&app, &worker, caps).await.is_null());
+}
+
+#[tokio::test]
+async fn sqlite_typed_sequence_checks_output_and_renders_successor_after_reopen() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("typed-sequence.sqlite");
+    assert_typed_sequence(|| Store::open(&path, BOOTSTRAP).unwrap()).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
+async fn postgres_typed_sequence_checks_output_and_renders_successor_after_reopen() {
+    let dsn =
+        std::env::var("PILSNER_TEST_POSTGRES_URL").expect("set an isolated test database URL");
+    assert_typed_sequence(|| Store::open_postgres(&dsn, BOOTSTRAP).unwrap()).await;
 }
 
 #[tokio::test]
