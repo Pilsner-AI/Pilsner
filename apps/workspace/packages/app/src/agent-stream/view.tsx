@@ -66,6 +66,7 @@ import { returnToTimelineTail } from "./timeline-tail-navigation";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { ToolCallDetailsContent } from "@/components/tool-call-details";
 import { QuestionFormCard } from "@/components/question-form-card";
+import { GraphicalQuestionCard } from "@/components/graphical-question-card";
 import {
   ToolCallExpansionContext,
   useAgentToolCallExpansion,
@@ -163,15 +164,24 @@ function BottomOverlayInset({ height }: { height: number }) {
 function renderPendingPermissionsNode(input: {
   pendingPermissions: PendingPermission[];
   client: DaemonClient | null;
+  serverId: string;
 }): ReactNode {
   if (input.pendingPermissions.length === 0) {
     return null;
   }
   return (
     <View style={stylesheet.permissionsContainer}>
-      {input.pendingPermissions.map((permission) => (
-        <PermissionRequestCard key={permission.key} permission={permission} client={input.client} />
-      ))}
+      {input.pendingPermissions.map((permission) =>
+        permission.request.metadata?.pilsnerQuestion === true ? (
+          <GraphicalQuestionCard
+            key={JSON.stringify([input.serverId, permission.agentId, permission.request.id])}
+            permission={permission}
+            client={input.client}
+          />
+        ) : (
+          <PermissionRequestCard key={permission.key} permission={permission} client={input.client} />
+        ),
+      )}
     </View>
   );
 }
@@ -1110,8 +1120,9 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         renderPendingPermissionsNode({
           pendingPermissions: pendingPermissionItems,
           client,
+          serverId: resolvedServerId,
         }),
-      [client, pendingPermissionItems],
+      [client, pendingPermissionItems, resolvedServerId],
     );
     const turnFooterNode = useMemo(
       () =>

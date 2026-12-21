@@ -1,7 +1,9 @@
 import { Alert } from "@/components/ui/alert";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
-import { useState, useCallback, useMemo, useRef, type RefObject } from "react";
+import { useState, useCallback, useMemo, useLayoutEffect, useRef, type RefObject } from "react";
 import {
+  AccessibilityInfo,
+  findNodeHandle,
   View,
   Text,
   Pressable,
@@ -42,6 +44,7 @@ interface QuestionFormCardProps {
   onRespond: (response: AgentPermissionResponse) => void;
   isResponding: boolean;
   responseError: string | null;
+  inspectedQuestions?: QuestionFormQuestion[];
 }
 
 const IS_WEB = isWeb;
@@ -77,6 +80,7 @@ interface QuestionOptionRowProps {
   qIndex: number;
   optIndex: number;
   option: QuestionOption;
+  plainText: boolean;
   isSelected: boolean;
   multiSelect: boolean;
   isResponding: boolean;
@@ -87,6 +91,7 @@ function QuestionOptionRow({
   qIndex,
   optIndex,
   option,
+  plainText,
   isSelected,
   multiSelect,
   isResponding,
@@ -151,7 +156,17 @@ function QuestionOptionRow({
           {isSelected && !multiSelect ? <View style={radioDotStyle} /> : null}
         </View>
         <View style={styles.optionTextBlock}>
-          <MarkdownRenderer text={option.label} compact muted={!isSelected} selectable={false} />
+          {plainText ? (
+            <Text
+              style={{
+                color: isSelected ? theme.colors.foreground : theme.colors.foregroundMuted,
+              }}
+            >
+              {option.label}
+            </Text>
+          ) : (
+            <MarkdownRenderer text={option.label} compact muted={!isSelected} selectable={false} />
+          )}
           {option.description ? (
             <View testID="question-form-option-description">
               <MarkdownRenderer text={option.description} compact muted />
@@ -224,7 +239,9 @@ function QuestionNavButton({
   const textStyle = useMemo(
     () => [
       styles.questionNavText,
-      { color: isActive ? theme.colors.foreground : theme.colors.foregroundMuted },
+      {
+        color: isActive ? theme.colors.foreground : theme.colors.foregroundMuted,
+      },
     ],
     [isActive, theme.colors.foreground, theme.colors.foregroundMuted],
   );
@@ -341,6 +358,7 @@ export function QuestionFormCard({
   onRespond,
   isResponding,
   responseError,
+  inspectedQuestions,
 }: QuestionFormCardProps) {
   const { theme } = useUnistyles();
   const { t } = useTranslation();
@@ -363,10 +381,21 @@ export function QuestionFormCard({
       permission.request.id,
     ],
   );
+  const isInspected = inspectedQuestions !== undefined;
   const questions = useMemo(
-    () => parseQuestionFormQuestions(permission.request.input),
-    [permission.request.input],
+    () => inspectedQuestions ?? parseQuestionFormQuestions(permission.request.input),
+    [inspectedQuestions, permission.request.input],
   );
+  const revealedQuestion = useRef<View>(null);
+  useLayoutEffect(() => {
+    if (!isInspected || !revealedQuestion.current) return;
+    if (IS_WEB) {
+      revealedQuestion.current.focus();
+    } else {
+      const node = findNodeHandle(revealedQuestion.current);
+      if (node !== null) AccessibilityInfo.setAccessibilityFocus(node);
+    }
+  }, [isInspected]);
 
   const [selections, setSelections] = useState<Record<number, Set<number>>>({});
   const [otherTexts, setOtherTexts] = useState<Record<number, string>>({});
@@ -439,8 +468,13 @@ export function QuestionFormCard({
     onRespond({
       behavior: "allow",
       updatedInput: {
-        ...permission.request.input,
-        answers: buildQuestionFormAnswers(questions, selections, otherTexts),
+        ...(isInspected ? {} : permission.request.input),
+        answers: buildQuestionFormAnswers(
+          questions,
+          selections,
+          otherTexts,
+          isInspected ? "header" : "both",
+        ),
       },
     });
   }, [
@@ -451,12 +485,13 @@ export function QuestionFormCard({
     otherTexts,
     onRespond,
     permission.request.input,
+    isInspected,
   ]);
 
   const handleDeny = useCallback(() => {
     if (!questions || isResponding) return;
     setRespondingAction("dismiss");
-    if (shouldSubmitEmptyOnDismiss(questions)) {
+    if (!isInspected && shouldSubmitEmptyOnDismiss(questions)) {
       onRespond({
         behavior: "allow",
         updatedInput: {
@@ -468,9 +503,17 @@ export function QuestionFormCard({
     }
     onRespond({
       behavior: "deny",
-      message: "Dismissed by user",
+      ...(isInspected ? {} : { message: "Dismissed by user" }),
     });
-  }, [questions, isResponding, onRespond, otherTexts, permission.request.input, selections]);
+  }, [
+    questions,
+    isResponding,
+    isInspected,
+    onRespond,
+    otherTexts,
+    permission.request.input,
+    selections,
+  ]);
 
   const handleSelectQuestion = useCallback((index: number) => {
     setActiveQuestionIndex(index);
@@ -576,8 +619,24 @@ export function QuestionFormCard({
           onSelect={handleSelectQuestion}
         />
         <View style={styles.questionHeader}>
-          <View testID="question-form-current-question" style={styles.questionText}>
-            <MarkdownRenderer text={questions[resolvedActiveQuestionIndex].question} compact />
+          <View
+            testID="question-form-current-question"
+            style={styles.questionText}
+            {...(isInspected
+              ? {
+                  ref: revealedQuestion,
+                  accessible: true,
+                  accessibilityRole: "header" as const,
+                  accessibilityLabel: activeQuestion?.question,
+                  tabIndex: -1 as const,
+                }
+              : {})}
+          >
+            {isInspected ? (
+              <Text style={{ color: theme.colors.foreground }}>{activeQuestion?.question}</Text>
+            ) : (
+              <MarkdownRenderer text={questions[resolvedActiveQuestionIndex].question} compact />
+            )}
           </View>
         </View>
 
@@ -587,10 +646,11 @@ export function QuestionFormCard({
               <View style={styles.optionsWrap} {...optionsGroupAccessibility}>
                 {activeQuestion.options.map((opt, optIndex) => (
                   <QuestionOptionRow
-                    key={opt.label}
+                    key={isInspected ? optIndex : opt.label}
                     qIndex={resolvedActiveQuestionIndex}
                     optIndex={optIndex}
                     option={opt}
+                    plainText={isInspected}
                     isSelected={selected.has(optIndex)}
                     multiSelect={activeQuestion.multiSelect}
                     isResponding={isResponding}

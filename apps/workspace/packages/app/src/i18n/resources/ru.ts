@@ -424,6 +424,10 @@ export const ru: TranslationResources = {
       failedRetry: "Диктовка не удалась. Нажмите «Повторить».",
     },
     question: {
+      viewQuestions: "Посмотреть вопросы",
+      loadingQuestions: "Загрузка вопросов…",
+      loadQuestionsFailed: "Не удалось загрузить вопросы. Попробуйте ещё раз.",
+      questionsUnavailable: "Вопросы недоступны при этом подключении.",
       responseFailed: "Не удалось отправить ответ. Попробуйте ещё раз.",
       submit: "Отправить",
       next: "Далее",

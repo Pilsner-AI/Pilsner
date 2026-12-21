@@ -421,6 +421,10 @@ export const ko: TranslationResources = {
       failedRetry: "받아쓰기에 실패했습니다. 다시 시도하려면 누르세요.",
     },
     question: {
+      viewQuestions: "질문 보기",
+      loadingQuestions: "질문 불러오는 중…",
+      loadQuestionsFailed: "질문을 불러올 수 없습니다. 다시 시도해 주세요.",
+      questionsUnavailable: "이 연결에서는 질문을 볼 수 없습니다.",
       responseFailed: "응답을 보내지 못했습니다. 다시 시도해 주세요.",
       submit: "제출",
       next: "다음",

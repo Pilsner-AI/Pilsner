@@ -425,6 +425,10 @@ export const fr: TranslationResources = {
       failedRetry: "La dictée a échoué. Appuyez sur Réessayer.",
     },
     question: {
+      viewQuestions: "Voir les questions",
+      loadingQuestions: "Chargement des questions…",
+      loadQuestionsFailed: "Impossible de charger les questions. Réessayez.",
+      questionsUnavailable: "Les questions ne sont pas disponibles sur cette connexion.",
       responseFailed: "Impossible d’envoyer votre réponse. Réessayez.",
       submit: "Envoyer",
       next: "Suivant",

@@ -107,12 +107,13 @@ export function buildQuestionFormAnswers(
   questions: QuestionFormQuestion[],
   selections: QuestionSelections,
   otherTexts: QuestionOtherTexts,
+  keys: "both" | "header" = "both",
 ): Record<string, string> {
-  const answers: Record<string, string> = {};
+  const answers: Array<[string, string]> = [];
   // Headers may repeat across questions; the question-text key keeps each answer distinct.
   const setAnswer = (q: QuestionFormQuestion, value: string) => {
-    answers[q.header] = value;
-    answers[q.question] = value;
+    answers.push([q.header, value]);
+    if (keys === "both") answers.push([q.question, value]);
   };
   for (let i = 0; i < questions.length; i++) {
     const q = questions[i];
@@ -137,7 +138,7 @@ export function buildQuestionFormAnswers(
       setAnswer(q, labels.join(", "));
     }
   }
-  return answers;
+  return Object.fromEntries(answers);
 }
 
 export function shouldSubmitEmptyOnDismiss(questions: QuestionFormQuestion[]): boolean {

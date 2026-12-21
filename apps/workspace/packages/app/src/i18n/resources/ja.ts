@@ -425,6 +425,10 @@ export const ja: TranslationResources = {
       failedRetry: "音声入力に失敗しました。再試行をタップしてください。",
     },
     question: {
+      viewQuestions: "質問を表示",
+      loadingQuestions: "質問を読み込み中…",
+      loadQuestionsFailed: "質問を読み込めませんでした。もう一度お試しください。",
+      questionsUnavailable: "この接続では質問を表示できません。",
       responseFailed: "回答を送信できませんでした。もう一度お試しください。",
       submit: "送信",
       next: "次へ",

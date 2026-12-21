@@ -420,6 +420,10 @@ export const ar: TranslationResources = {
       failedRetry: "فشل الإملاء. اضغط على إعادة المحاولة.",
     },
     question: {
+      viewQuestions: "عرض الأسئلة",
+      loadingQuestions: "جارٍ تحميل الأسئلة…",
+      loadQuestionsFailed: "تعذر تحميل الأسئلة. حاول مرة أخرى.",
+      questionsUnavailable: "الأسئلة غير متاحة عبر هذا الاتصال.",
       responseFailed: "تعذر إرسال ردك. حاول مرة أخرى.",
       submit: "يُقدِّم",
       next: "التالي",

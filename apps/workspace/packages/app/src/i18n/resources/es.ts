@@ -425,6 +425,10 @@ export const es: TranslationResources = {
       failedRetry: "El dictado falló. Toca reintentar.",
     },
     question: {
+      viewQuestions: "Ver preguntas",
+      loadingQuestions: "Cargando preguntas…",
+      loadQuestionsFailed: "No se pudieron cargar las preguntas. Inténtalo de nuevo.",
+      questionsUnavailable: "Las preguntas no están disponibles en esta conexión.",
       responseFailed: "No se pudo enviar tu respuesta. Inténtalo de nuevo.",
       submit: "Entregar",
       next: "Siguiente",

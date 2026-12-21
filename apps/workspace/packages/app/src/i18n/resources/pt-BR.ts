@@ -424,6 +424,10 @@ export const ptBR: TranslationResources = {
       failedRetry: "Falha no ditado. Toque para tentar novamente.",
     },
     question: {
+      viewQuestions: "Ver perguntas",
+      loadingQuestions: "Carregando perguntas…",
+      loadQuestionsFailed: "Não foi possível carregar as perguntas. Tente novamente.",
+      questionsUnavailable: "As perguntas não estão disponíveis nesta conexão.",
       responseFailed: "Não foi possível enviar sua resposta. Tente novamente.",
       submit: "Enviar",
       next: "Próximo",

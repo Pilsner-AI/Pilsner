@@ -419,6 +419,10 @@ export const en = {
       failedRetry: "Dictation failed. Tap retry.",
     },
     question: {
+      viewQuestions: "View questions",
+      loadingQuestions: "Loading questions…",
+      loadQuestionsFailed: "Could not load questions. Try again.",
+      questionsUnavailable: "Questions are unavailable on this connection.",
       responseFailed: "Could not send your response. Try again.",
       submit: "Submit",
       next: "Next",

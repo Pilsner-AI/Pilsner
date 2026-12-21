@@ -420,6 +420,10 @@ export const zhCN: TranslationResources = {
       failedRetry: "听写失败。点按重试。",
     },
     question: {
+      viewQuestions: "查看问题",
+      loadingQuestions: "正在加载问题…",
+      loadQuestionsFailed: "未能加载问题，请重试。",
+      questionsUnavailable: "此连接无法查看问题。",
       responseFailed: "未能发送你的回复，请重试。",
       submit: "提交",
       next: "下一步",
