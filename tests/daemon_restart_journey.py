@@ -2,6 +2,7 @@
 """Verify owner-only graphical restart and live terminal survival on an isolated host."""
 
 import argparse
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -25,13 +26,15 @@ def exercise(binary, root, sdk):
     home, workspace = root / "home", root / "workspace"
     home.mkdir()
     workspace.mkdir()
+    config_file = home / "config.json"
+    lifecycle_lock = home / "runtime/lifecycle.lock"
     endpoint_file = home / "runtime/endpoint.json"
     credential_file = home / "runtime/local-credential"
     worker_file = home / "runtime/worker.json"
     password = "fixture-restart-" + uuid4().hex
     password_file = home / "password"
     password_file.write_text(password + "\n")
-    (home / "config.json").write_text(json.dumps({
+    config_file.write_text(json.dumps({
         "listen": "127.0.0.1:0",
         "passwordFile": str(password_file),
         "providers": {name: {"disabled": True, "probe": False}
@@ -93,6 +96,25 @@ def exercise(binary, root, sdk):
         shell("PILSNER_RESTART_SENTINEL=" + marker)
         printed(0)
 
+        def replace_config(data):
+            # Keep the saved configuration private even while injecting a fault.
+            with tempfile.NamedTemporaryFile(dir=home, delete=False) as tmp:
+                path = Path(tmp.name)
+                try:
+                    tmp.write(data)
+                    tmp.flush()
+                    os.replace(path, config_file)
+                finally:
+                    path.unlink(missing_ok=True)
+
+        def verify_unchanged(phase):
+            assert read_endpoint() == endpoint, "A refused restart changed the endpoint"
+            assert token() == local, "A refused restart changed the local credential"
+            assert cli("daemon", "status")["pid"] == endpoint["pid"]
+            assert json.loads(worker_file.read_text())["pid"] == worker_pid
+            assert cli("terminal", "ls", "--workspace", workspace_id) == [terminal]
+            assert marker + ":0" in printed(phase), "The existing shell lost its scrollback"
+
         def verify_replacement(old, old_token, phase):
             new = eventually("new daemon publishes its endpoint", read_endpoint,
                              lambda row: row is not None and row["pid"] != old["pid"], timeout=60)
@@ -120,6 +142,30 @@ def exercise(binary, root, sdk):
             refused(owner, RESTART, "invalid_request", reason=17)
             refused(owner, RESTART, "unsupported", killTerminals=True)
             assert read_endpoint() == endpoint, "A refused request changed the daemon"
+            # Rust File::try_lock and Python flock use the same native lock.
+            waiting_for = endpoint["pid"]
+            with os.fdopen(os.open(lifecycle_lock, os.O_RDWR | os.O_NOFOLLOW), "r+b") as held:
+                fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                refused(owner, RESTART, "unsupported")
+            verify_unchanged("locked")
+            waiting_for = None
+
+            original = config_file.read_bytes()
+            wildcard = json.loads(original)
+            wildcard.update(listen="0.0.0.0:0", allowRemote=True)
+            for phase, changed in (
+                ("invalid-config", b'{"listen":'),
+                ("nonloopback-config", json.dumps(wildcard).encode()),
+            ):
+                waiting_for = endpoint["pid"]
+                try:
+                    replace_config(changed)
+                    refused(owner, RESTART, "unsupported")
+                finally:
+                    replace_config(original)
+                verify_unchanged(phase)
+                waiting_for = None
+
             request_id = str(uuid4())
             reason = "restart fixture keeping the terminal"
             waiting_for = endpoint["pid"]
