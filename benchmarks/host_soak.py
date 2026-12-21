@@ -337,9 +337,12 @@ def failure_stopped_state(evidence, root, sequence):
 
 
 CHECKPOINT_BUCKETS_US = (250, 1000, 4000, 16000, 64000, 256000, 1000000, 5000000)
-CHECKPOINT_LOG_TAIL = 32768
+# Leave room for the aggregate and all three bounded sample reports.
+CHECKPOINT_LOG_TAIL = 64 * 1024
 SLOW_WRITER_PREFIX = b"sqlite_slow_writer "
 SLOW_TURN_PREFIX = b"sqlite_slow_turn_write "
+SLOW_ENQUEUE_PREFIX = b"sqlite_slow_enqueue "
+SLOW_ENQUEUE_LIMIT = 12 * 1024
 
 
 def slow_writer_summary(lines):
@@ -401,6 +404,41 @@ def slow_turn_summary(lines):
     return row["records"]
 
 
+def slow_enqueue_summary(lines):
+    event = SLOW_ENQUEUE_PREFIX.rstrip()
+    matches = [line for line in lines if line.startswith(event) and line.split(None, 1)[0] == event]
+    if not matches:
+        return None  # Older hosts have no enqueue report.
+    invalid = "invalid_slow_enqueue_diagnostics"
+    require(len(matches) == 1 and matches[0].startswith(SLOW_ENQUEUE_PREFIX)
+            and len(matches[0]) <= SLOW_ENQUEUE_LIMIT, invalid)
+
+    def unique_object(pairs):
+        fields = dict(pairs)
+        require(len(fields) == len(pairs), invalid)
+        return fields
+
+    try:
+        row = json.loads(matches[0][len(SLOW_ENQUEUE_PREFIX):], object_pairs_hook=unique_object)
+    except (ValueError, RecursionError):
+        raise Failure(invalid) from None
+    require(isinstance(row, dict) and set(row) == {"event", "format", "rows"}
+            and row["event"] == "sqlite_slow_enqueue"
+            and type(row["format"]) is int and row["format"] == 1
+            and isinstance(row["rows"], list) and len(row["rows"]) <= 64, invalid)
+    durations = ("sqlUs", "commitUs", "postCommitUs")
+    last = 0
+    for sample in row["rows"]:
+        require(isinstance(sample, dict) and set(sample) == {"finishedAtUs", *durations}
+                and all(type(sample[key]) is int and 0 <= sample[key] < 2**64
+                        for key in ("finishedAtUs", *durations)), invalid)
+        ended = sample["finishedAtUs"]
+        # Three phases are floored separately to microseconds.
+        require(15998 <= sum(sample[key] for key in durations) <= ended and last <= ended, invalid)
+        last = ended
+    return row["rows"]
+
+
 def checkpoint_summary(log, offset):
     # Read a bounded tail and copy only the fixed aggregate schema to evidence.
     with log.open("rb") as source:
@@ -454,6 +492,9 @@ def checkpoint_summary(log, offset):
     turns = slow_turn_summary(lines)
     if turns is not None:
         summary["recentSlowTurnWrite"] = turns
+    enqueues = slow_enqueue_summary(lines)
+    if enqueues is not None:
+        summary["recentSlowEnqueue"] = enqueues
     return summary
 
 

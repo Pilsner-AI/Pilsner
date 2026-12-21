@@ -1,4 +1,4 @@
-"""Tests for the bounded stopped-state soak diagnostics."""
+"""Tests for the bounded soak diagnostics."""
 from pathlib import Path
 import json
 import sqlite3
@@ -6,7 +6,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from host_soak import Failure, TURN_RECORD, slow_turn_summary, stopped_database, stopped_ledgers
+from host_soak import (
+    CHECKPOINT_BUCKETS_US, Failure, TURN_RECORD, checkpoint_summary, slow_enqueue_summary,
+    slow_turn_summary, stopped_database, stopped_ledgers,
+)
 
 
 class SlowTurnDiagnostics(unittest.TestCase):
@@ -30,6 +33,50 @@ class SlowTurnDiagnostics(unittest.TestCase):
         ]:
             with self.assertRaises(Failure):
                 slow_turn_summary(invalid)
+
+
+class SlowEnqueueDiagnostics(unittest.TestCase):
+    sample = dict(finishedAtUs=30000, sqlUs=4999, commitUs=9999, postCommitUs=1000)
+
+    def line(self, rows, **fields):
+        body = {"event": "sqlite_slow_enqueue", "format": 1, "rows": rows, **fields}
+        return b"sqlite_slow_enqueue " + json.dumps(body).encode("ascii")
+
+    def test_optional_and_bounded_in_checkpoint_summary(self):
+        histogram = dict(count=0, sumUs=0, maxUs=0, buckets=[0] * (len(CHECKPOINT_BUCKETS_US) + 1))
+        outcomes = dict.fromkeys(("complete", "incomplete", "busy", "error"), histogram)
+        checkpoint = json.dumps(dict(
+            event="sqlite_checkpoint_diagnostics", format=1, bucketUpperUs=list(CHECKPOINT_BUCKETS_US),
+            metrics=dict(passive=outcomes, trim=outcomes, writerQueue=histogram, writerWork=histogram),
+        )).encode("ascii")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "host.log"
+            path.write_bytes(checkpoint + b"\n")
+            self.assertNotIn("recentSlowEnqueue", checkpoint_summary(path, 0))
+            for rows in ([], [self.sample] * 64):
+                path.write_bytes(b"\n".join((checkpoint, self.line(rows))))
+                self.assertEqual(checkpoint_summary(path, 0)["recentSlowEnqueue"], rows)
+            path.write_bytes(b"\n".join((checkpoint, self.line([], extra="private"))))
+            with self.assertRaisesRegex(Failure, "^invalid_slow_enqueue_diagnostics$"):
+                checkpoint_summary(path, 0)
+
+    def test_present_but_malformed_reports_are_not_treated_as_absent(self):
+        valid = self.line([self.sample])
+        invalid = [
+            [valid, valid], [b"sqlite_slow_enqueue"], [valid + b" " * 12288],
+            [valid.replace(b'"format": 1', b'"format": 9, "format": 1')],
+            [valid.replace(b'"sqlUs": 4999', b'"sqlUs": "private", "sqlUs": 4999')],
+            [self.line([], format=True)], [self.line([], event="wrong")],
+            [self.line([self.sample] * 65)],
+            *([self.line([{**self.sample, **fields}])] for fields in (
+                {"agentId": "private"}, {"commitUs": -1}, {"sqlUs": True},
+                {"postCommitUs": 2**64}, {"postCommitUs": 999}, {"finishedAtUs": 15997},
+            )),
+            [self.line([self.sample, {**self.sample, "finishedAtUs": 29999}])],
+        ]
+        for lines in invalid:
+            with self.assertRaisesRegex(Failure, "^invalid_slow_enqueue_diagnostics$"):
+                slow_enqueue_summary(lines)
 
 
 class StoppedState(unittest.TestCase):
