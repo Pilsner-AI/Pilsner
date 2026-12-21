@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise plain and structured manual Hub steps through real connector processes."""
+"""Exercise plain, structured, and conditional Hub steps through real connector processes."""
 import json
 import os
 from pathlib import Path
@@ -22,11 +22,16 @@ SCHEMA = {"type": "object", "properties": {"repo": {"type": "string"}},
 PREPARE = "Choose the fixture repository for ${{ paseo.inputs.stage }}."
 REVIEW = "Review the selected repository: ${{ steps.prepare.outputs.repo }}."
 REPO = "fixtures/example-repository"
+STAGE_IS_PROD = "paseo.inputs.stage == 'prod'"
 
 
-def request(origin, path, token, body):
+def condition(expression):
+    return "${{ " + expression + " }}"
+
+
+def request(origin, path, token, body=None):
     req = urllib.request.Request(
-        origin + path, data=json.dumps(body).encode(),
+        origin + path, data=None if body is None else json.dumps(body).encode(),
         headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
     )
     with urllib.request.urlopen(req, timeout=20) as response:
@@ -34,7 +39,7 @@ def request(origin, path, token, body):
         return json.loads(payload) if payload else None
 
 
-def configure(cwd, count, *, structured=False):
+def configure(cwd, count, *, structured=False, conditional=False):
     workflows = cwd / ".paseo/workflows"
     workflows.mkdir(parents=True, exist_ok=True)
     (cwd / ".paseo/hub.yml").write_text(json.dumps({
@@ -54,9 +59,18 @@ def configure(cwd, count, *, structured=False):
     if structured:
         steps[0].update(prompt=PREPARE, output={"schema": SCHEMA})
         steps[1]["prompt"] = REVIEW
+    inputs = {"stage": {"type": "string", "required": True, "choices": ["test", "prod"]}}
+    if conditional:
+        steps[0]["if"] = condition(STAGE_IS_PROD)
+        steps[1]["if"] = condition(f"{STAGE_IS_PROD} && steps.prepare.outputs.repo == '{REPO}'")
+        steps.insert(1, {
+            **steps[1], "id": "unselected",
+            "if": condition(f"{STAGE_IS_PROD} && steps.prepare.outputs.repo == 'fixtures/not-selected'"),
+            "prompt": "This unselected repository must never be reviewed.",
+        })
     (workflows / "sequence.yml").write_text(json.dumps({
         "name": "sequence", "on": "manual.run",
-        "inputs": {"stage": {"type": "string", "required": True, "choices": ["test", "prod"]}},
+        "inputs": inputs,
         "steps": steps,
     }), encoding="utf-8")
 
@@ -135,6 +149,31 @@ def exercise(binary, root):
         assert sum(row["kind"] == "completed" for row in rows) == 1
         return agent
 
+    def start_hub(bind, bootstrap, grants):
+        return subprocess.Popen(
+            [hub, "--database", root / "hub.db", "--bind", bind, "--project-grants", grants],
+            env={**env, "PILSNER_HUB_BOOTSTRAP_TOKEN": bootstrap},
+            stderr=subprocess.PIPE, text=True, cwd=root,
+        )
+
+    def hub_address(server):
+        with selectors.DefaultSelector() as ready:
+            ready.register(server.stderr, selectors.EVENT_READ)
+            assert ready.select(timeout=60), "Hub did not start"
+            ready_line = server.stderr.readline().strip()
+        assert ready_line.startswith("Pilsner Hub listening on 127.0.0.1:"), ready_line
+        return ready_line.split()[-1]
+
+    def stop_hub(server):
+        if server.poll() is None:
+            server.terminate()
+            try:
+                server.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait(timeout=10)
+        server.stderr.close()
+
     with FixtureHost(binary, home, env) as host:
         host.start()
         workspace = cli("workspace", "create", cwd)["id"]
@@ -145,21 +184,15 @@ def exercise(binary, root):
                                        "cwd": str(cwd), "providers": ["codex"]}},
         }]}))
         bootstrap = secrets.token_hex(32)
-        server = subprocess.Popen(
-            [hub, "--database", root / "hub.db", "--bind", "127.0.0.1:0", "--project-grants", grants],
-            env={**env, "PILSNER_HUB_BOOTSTRAP_TOKEN": bootstrap},
-            stderr=subprocess.PIPE, text=True, cwd=root,
-        )
+        server = start_hub("127.0.0.1:0", bootstrap, grants)
         try:
-            with selectors.DefaultSelector() as ready:
-                ready.register(server.stderr, selectors.EVENT_READ)
-                assert ready.select(timeout=60), "Hub did not start"
-                ready_line = server.stderr.readline().strip()
-            assert ready_line.startswith("Pilsner Hub listening on 127.0.0.1:"), ready_line
-            origin = "http://" + ready_line.split()[-1]
+            address = hub_address(server)
+            origin = "http://" + address
             request(origin, "/v1/organizations", bootstrap, {"id": "demo", "title": "Demo"})
             keys = "/v1/organizations/demo/keys"
-            key = request(origin, keys, bootstrap, {"scopes": ["configure", "dispatch", "projects:read"]})["token"]
+            key = request(origin, keys, bootstrap, {
+                "scopes": ["configure", "dispatch", "projects:read", "activity"],
+            })["token"]
             enrollment = request(origin, keys, bootstrap, {"scopes": ["daemons:enroll"]})["token"]
             worker, = cli("hub", "connect", origin, "--name", "worker", "--permission", "hub.execute",
                           "--allow-workspace", workspace, extra={"PILSNER_HUB_API_KEY": enrollment})
@@ -281,15 +314,77 @@ def exercise(binary, root):
                 first_agent, second_agent, producer_agent, consumer_agent, malformed_agent,
             }
             print("PASS: structured output reaches only the exact next step; malformed output stops the run")
+
+            configure(cwd, 2, structured=True, conditional=True)
+            assert cli(*deploy_args, "--dry-run", extra=config_env, context="conditional validation") == valid
+            version_three = cli(*deploy_args, extra=config_env, context="conditional deploy")
+            assert version_three["active"] and version_three["version"] == 3, version_three
+            assert version_three["versionId"] not in {version, deployed["versionId"]}
+
+            def conditional_args(delivery, stage):
+                return ("hub", "run", "sequence", "--project", "atlas", "--actor", "fixture",
+                        "--delivery-key", delivery, "--expected-version-id", version_three["versionId"],
+                        "--input", f"stage={stage}")
+
+            def step_status(run):
+                detail = request(
+                    origin, f"/v1/organizations/demo/activity/runs/{run['triggerRunId']}", key,
+                )
+                return [(step["id"], step["status"]) for step in detail["sequence"]["steps"]]
+
+            previous_turns = [*PROMPTS, prepared_turn, reviewed, malformed_turn]
+            poll()
+            assert journals() == malformed_jobs and delivered() == previous_turns
+            skipped_args = conditional_args("conditions-all-skipped", "test")
+            skipped = cli(*skipped_args, extra=config_env, context="all-skipped delivery")
+            assert skipped["workflowStatus"] == "succeeded"
+            skipped_steps = [(step, "skipped") for step in ("prepare", "unselected", "review")]
+            assert step_status(skipped) == skipped_steps
+            assert cli(*skipped_args, extra=config_env) == skipped
+            poll()
+            assert journals() == malformed_jobs and delivered() == previous_turns
+
+            selected_args = conditional_args("conditions-select-review", "prod")
+            selected = cli(*selected_args, extra=config_env, context="conditional delivery")
+            assert selected["workflowStatus"] == "running"
+            assert selected["triggerRunId"] != skipped["triggerRunId"]
+            assert selected["providerEventReceiptId"] != skipped["providerEventReceiptId"]
+            poll()
+            after_producer = journals()
+            producer, = after_producer.keys() - malformed_jobs.keys()
+            assert producer != selected["triggerRunId"]
+            verify_agent(after_producer[producer], prepared, MODELS[0])
+            assert delivered() == [*previous_turns, prepared_turn]
+            assert cli(*selected_args, extra=config_env) == selected
+            assert step_status(selected) == [
+                ("prepare", "succeeded"), ("unselected", "skipped"), ("review", "active"),
+            ]
+
+            poll()
+            final_jobs = journals()
+            consumer, = final_jobs.keys() - after_producer.keys()
+            assert consumer != selected["triggerRunId"]
+            verify_agent(final_jobs[consumer], reviewed, MODELS[1])
+            final_turns = [*previous_turns, prepared_turn, reviewed]
+            assert delivered() == final_turns
+            selected_done = {**selected, "workflowStatus": "succeeded"}
+            selected_steps = [("prepare", "succeeded"), ("unselected", "skipped"), ("review", "succeeded")]
+            assert cli(*selected_args, extra=config_env) == selected_done
+            assert step_status(selected_done) == selected_steps
+
+            stop_hub(server)
+            server = start_hub(address, bootstrap, grants)
+            assert hub_address(server) == address
+            assert cli(*skipped_args, extra=config_env) == skipped
+            assert cli(*selected_args, extra=config_env) == selected_done
+            assert step_status(skipped) == skipped_steps
+            assert step_status(selected_done) == selected_steps
+            for _ in range(2):
+                poll()
+            assert journals() == final_jobs and delivered() == final_turns
+            print("PASS: input and prior-output conditions skip jobs, and receipts survive Hub restart")
         finally:
-            if server.poll() is None:
-                server.terminate()
-                try:
-                    server.wait(timeout=20)
-                except subprocess.TimeoutExpired:
-                    server.kill()
-                    server.wait(timeout=10)
-            server.stderr.close()
+            stop_hub(server)
 
 
 if __name__ == "__main__":
