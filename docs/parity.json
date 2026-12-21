@@ -6027,6 +6027,15 @@
     ]
   },
   {
+    "id": "HUB-1BEBF2A28C9F",
+    "capability": "/agent-sessions/$sessionId/mcp",
+    "source": "hub/src/routes/agent-sessions/$sessionId/mcp.ts",
+    "target": "hub",
+    "status": "inventoried",
+    "test": "Scoped access, delivery, revocation and recovery",
+    "evidence": []
+  },
+  {
     "id": "HUB-329E9AD07D8A",
     "capability": "/api/v1/triggers",
     "source": "hub/src/public-api/operation-manifest.ts",
@@ -6147,6 +6156,24 @@
     ]
   },
   {
+    "id": "HUB-97B53A5C9C6F",
+    "capability": "/agent-executions/$executionId/attachments/$attachmentId",
+    "source": "hub/src/routes/agent-executions/$executionId/attachments/$attachmentId.ts",
+    "target": "hub",
+    "status": "inventoried",
+    "test": "Scoped access, delivery, revocation and recovery",
+    "evidence": []
+  },
+  {
+    "id": "HUB-B207B40A1403",
+    "capability": "reply",
+    "source": "hub/src/execution-capabilities/outputs.ts",
+    "target": "hub",
+    "status": "inventoried",
+    "test": "Discovery, arguments, authority and single completion",
+    "evidence": []
+  },
+  {
     "id": "HUB-CB23193ABF44",
     "capability": "/api/v1/setup-resources",
     "source": "hub/src/public-api/operation-manifest.ts",
@@ -6157,6 +6184,26 @@
       "crates/hub/src/catalog.rs",
       "crates/hub/src/http/public_resources.rs",
       "crates/hub/tests/public_resources.rs",
+      "scripts/ci/hub_postgres.py"
+    ]
+  },
+  {
+    "id": "HUB-CE8FA1E4BA8A",
+    "capability": "/agent-executions/$executionId/mcp",
+    "source": "hub/src/routes/agent-executions/$executionId/mcp.ts",
+    "target": "hub",
+    "status": "implemented",
+    "test": "Scoped access, delivery, revocation and recovery",
+    "evidence": [
+      "crates/hub/src/http/execution_mcp.rs",
+      "crates/hub/src/store/execution_mcp.rs",
+      "crates/hub/src/project_execution_mcp.sql",
+      "crates/hub/tests/project_install.rs",
+      "crates/hub/src/store/projects/sequence/tests.rs",
+      "crates/hub-connector/src/execution_mcp.rs",
+      "crates/hub-connector/tests/execution_mcp.rs",
+      "tests/hub_execution_mcp_journey.py",
+      "tests/hub_sequence_journey.py",
       "scripts/ci/hub_postgres.py"
     ]
   },
@@ -6199,6 +6246,26 @@
     "evidence": [
       "crates/hub/src/http/public_validate.rs",
       "crates/hub/tests/public_triggers.rs"
+    ]
+  },
+  {
+    "id": "HUB-F2C6FA7FE77F",
+    "capability": "finish_execution",
+    "source": "hub/src/execution-capabilities/outputs.ts",
+    "target": "hub",
+    "status": "implemented",
+    "test": "Discovery, arguments, authority and single completion",
+    "evidence": [
+      "crates/hub/src/http/execution_mcp.rs",
+      "crates/hub/src/store/execution_mcp.rs",
+      "crates/hub/src/project_execution_mcp.sql",
+      "crates/hub/tests/project_install.rs",
+      "crates/hub/src/store/projects/sequence/tests.rs",
+      "crates/hub-connector/src/execution_mcp.rs",
+      "crates/hub-connector/tests/execution_mcp.rs",
+      "tests/hub_execution_mcp_journey.py",
+      "tests/hub_sequence_journey.py",
+      "scripts/ci/hub_postgres.py"
     ]
   },
   {

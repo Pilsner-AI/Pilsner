@@ -335,6 +335,15 @@ last successful transition writes the complete typed `final_values` object
 in the same transaction. A failed or incomplete sequence has no final
 projection. This data is private and does not enter the activity APIs.
 
+Hub schema 19 adds nullable `execution_verifier` and `execution_deadline_ms`
+to `project_run_steps`. Existing jobs gain no authority. An opt-in claim
+stores a verifier for a new random bearer, separate from the lease, and
+the job deadline. A replacement claim rotates or clears it. A terminal
+worker report also clears it. A successful tool call keeps the verifier
+for exact receipt replay until the original deadline. Its fingerprint,
+audit entry and successor transition commit together. Neither the raw
+bearer nor private result data belongs in activity or connector journals.
+
 For graphical Git creation the operation row binds a workspace ID to the
 normalized request before touching Git. Its phase changes from reserved to
 created in the transaction publishing the workspace and its metadata. A

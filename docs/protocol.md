@@ -1257,6 +1257,25 @@ adds `sequence.steps` (ordered `id` and `status` only) and zero-based
 `sequence.active_position`, null when none is active. List rows and legacy
 single-step details omit this object.
 
+For a sequence job, a worker advertising `x-pilsner-execution-mcp: 1`
+can receive `execution_mcp: {path,token}` with its claim. The relative
+path must match `/agent-executions/{jobId}/mcp` at the same Hub origin.
+Use that bearer only on JSON POST requests to this path. It cannot claim
+work or renew a lease. Other jobs keep the ordinary report protocol.
+Expiry, worker revocation, binding changes and claim replacement apply
+independently of TCP connection state.
+
+This stateless endpoint accepts one JSON-RPC 2.0 message per POST, up to
+128 KiB. It supports initialize (2025-03-26, 2025-06-18 or 2025-11-25),
+notifications/initialized (empty 202), ping, tools/list and tools/call.
+The sole tool is `finish_execution`. Send empty arguments for an untyped
+step or exactly `{"output": ...}` matching the declared schema. Bad arguments
+produce `isError: true` with `_meta.pilsnerError: "invalid_output"` and
+leave the job active. An identical accepted call is inert; different
+arguments cannot replace a result. The connector can report a failed
+step on explicit validation failure. An ambiguous response is not such a
+failure. See [recovery](recovery.md#unconfirmed-hub-changes).
+
 A project step's `prompt` accepts a string or an ordered array of 1–1,024
 objects containing exactly one string field: `text` or `include`. Include
 names such as `partials/common.md` are relative to `.paseo/workflows/`.

@@ -238,8 +238,10 @@ a complete named agent or registered environment. Routing also supports
 required prior boolean and enumerated or constant string fields. Bounded
 expressions can share a named choice across environment and agent. Keep
 unbounded strings, context and manual prompt text out of authority. Direct
-previous-step fields work in prompts and scalar step conditions. Complete
-upstream finish_execution MCP parity, richer schemas, external
+previous-step fields work in prompts and scalar step conditions. The connector
+can submit the finished turn via the job-scoped finish_execution tool.
+Complete provider-native tool invocation, session MCP, scoped attachments,
+reply and integration tools, richer schemas, external
 catalog synchronization, live daemon validation and the remaining project
 lifecycle. Integration metadata currently comes from the operator, not
 provider OAuth discovery. Qualify Hub login, logout and trigger export on

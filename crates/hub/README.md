@@ -615,6 +615,15 @@ pilsner-hub-connector --saved --pilsner-home /path/to/pilsner-home \
   --state /path/to/connector-state --allow-workspace ws_example --allow-provider codex
 ~~~
 
+Add `--finish-execution-mcp` to the connector command to complete eligible
+project steps through Hub's job-specific MCP endpoint. The connector
+negotiates the tool, checks the exact output schema and submits the
+completed initial turn's result. The provider gets no Hub credential.
+Jobs without this capability still use worker reports. This option does
+not install a Hub server in the provider or enable session-wide tools.
+Keep the state directory across retries. If the acknowledgement is lost,
+follow [Hub recovery](../../docs/recovery.md#unconfirmed-hub-changes).
+
 Use the same home in both commands. Omit both execution options to register
 for presence only, then omit both allowlists when starting the connector.
 In saved mode, leave `PILSNER_HUB_URL`, `PILSNER_HUB_WORKER_ID` and

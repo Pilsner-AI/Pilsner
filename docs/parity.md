@@ -253,6 +253,13 @@ contract also checks an offline worker beside an available worker.
 with one public receipt, including replays across restart. It checks
 conditional execution from typed inputs and prior results, exact worker
 journals, and an all-skipped success with no extra provider calls.
+Run the sequence fixture again with `--finish-execution-mcp` to check
+one audit receipt per completed job, private output and retry behavior.
+`tests/hub_execution_mcp_journey.py` exercises the stateless endpoint with a
+synthetic worker, including discovery, validation, retry and revocation.
+The connector process fixture drops a reply after submission. Provider
+tool injection, session tools and integration delivery are separate checks.
+
 Both enumerated output values select the expected model. A skipped
 producer cannot supply a route; a false consumer condition skips that
 lookup. The HTTP fixtures include candidate revocation before selection.

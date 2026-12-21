@@ -7,8 +7,11 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M9.10 Community export 111 | Running | Coordinator | 3d8b2fc6: repeat independent build with the socket fixture and check the full source set (community-111-3d8b2fc6.log). |
-| M0.08 Integration 109 | Running | Coordinator | ed81af4f: workflow 50805413663 and dependency graph 50805413713. |
+| M3.05, M4.04 Paired history 114 | Running | Rust, reader, browser workers and coordinator | Exclusive history pages, cursor ownership and reset, tablet/phone navigation, paired SDK and grant cleanup. |
+| M9.10 Community export 113 | Running | Coordinator | 0496c769: verify the new MCP journeys and independent build (community-113-0496c769.log). |
+| M5.07, M5.16 Execution MCP 112/113 | Verified locally | Hub workers and coordinator | 140 Rust tests, all 30 isolated PostgreSQL cases, CLI and Chromium passed. See hub-execution-integrated-113-01.log and hub-execution-postgres-113-01.log. |
+| M9.10 Community export 111 | Verified locally | Coordinator | 3d8b2fc6: 929 Rust passes, 32 ignored, 128 offline journeys, 28 independent manifests and 7,056 source checksums before and after (community-111-3d8b2fc6.log). |
+| M0.08 Integration 109 | Verified on runner | Coordinator | ed81af4f: workflow 50805413663 and dependency graph 50805413713 both passed. |
 | M4.04, M4.07 Paired prompt queue | Verified locally | Coordinator, device, UI and SDK workers | Interact queue, no interruption, device isolation, exact replay after both daemons restart, Observe refusal, CLI and Chromium passed (paired-queue-110-02.log, paired-queue-cli-111-01.log and paired-browser-111-01.log). |
 | M1.08, M4.04 Route socket ownership | Verified locally | Wire worker and coordinator | Two owner sockets, cancellation, binary refusal and bounded channel admission (paired-route-wire-110-02.log and paired-queue-110-02.log). |
 | M3.15, M4.04 Paired agent view | Verified in Chromium | Coordinator, UI and Chromium workers | Explicit open, select and clear remote history at desktop and 390 px widths, including grant loss (paired-browser-109-01.log). |

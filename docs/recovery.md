@@ -244,6 +244,15 @@ the previous operation. Do not move a runtime directory between machines.
 Check Devices or run `pilsner hub status` using the original private home.
 Do not launch a second registration or edit the worker file by hand.
 
+- If the connector loses a `finish_execution` reply, it can retry a transport
+  failure once with the identical arguments and capability. Check activity
+  for the original run and step before taking further action. A completed
+  step can already have released its successor. Preserve connector state
+  and the daemon home; the next eligible claim can reconcile using the
+  existing job journal and creation receipt. Do not create a replacement
+  agent, change the result, or mark the run failed based on a timeout.
+  A replaced lease cannot use the previous capability. If the run has
+  expired, inspect the local agent for work that completed independently.
 - Enrollment: if the connection failed after submission, check Hub for the
   reserved worker name. Revoke an abandoned registration on Hub before
   using `pilsner hub disconnect --force` to forget the local reservation.

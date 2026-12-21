@@ -64,6 +64,14 @@ def discover(base, previous):
         for name in re.findall(pattern, file.read_text(), re.M):
             add(kind, name, file, test, target,
                 "plugin" in name.lower() or (kind == "WIRE" and name in PLUGIN_ONLY_WIRE))
+    # Worker-facing execution and session routes sit outside the public API manifest.
+    for directory in ("agent-executions", "agent-sessions"):
+        for path in sorted((h / "src/routes" / directory).rglob("*.ts")):
+            for route in re.findall(r'createFileRoute\("([^"]+)"\)', path.read_text()):
+                add("HUB", route, path, "Scoped access, delivery, revocation and recovery", "hub")
+    tools = h / "src/execution-capabilities/outputs.ts"
+    for tool in re.findall(r'(?:finishExecutionToolName = |^  name: )"([^"]+)"', tools.read_text(), re.M):
+        add("HUB", tool, tools, "Discovery, arguments, authority and single completion", "hub")
     for kind, directory, glob, target, test in [
         ("UI", "packages/app/src/screens", "*.tsx", "workspace", "Interactive screen, keyboard, theme and viewport"),
         ("DESKTOP", "packages/desktop/src", "*.ts", "desktop", "Packaged desktop integration"),

@@ -5,6 +5,21 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Hub execution MCP passed 140 Hub and connector Rust cases, all 30 isolated
+PostgreSQL cases, four CLI invocations, strict Clippy, formatting and the
+Chromium activity and calendar journeys. A simulated lost reply repeated
+the exact tool request without creating another agent. A validation failure
+reported no reusable session. A replacement lease or ordinary completion
+invalidated the old capability. See hub-execution-integrated-113-01.log,
+hub-execution-postgres-113-01.log and hub-execution-contract-113-02.log.
+These are synthetic workers; the provider itself did not invoke the tool.
+
+At 3d8b2fc6 the independent Community tree built and passed 929 Rust
+tests (32 ignored) and 128 offline journeys. All 28 manifests resolved
+locally. The same 7,056 source files matched before and after the checks
+(community-111-3d8b2fc6.log). GitHub workflows 50805413663 and
+50805413713 passed at ed81af4f.
+
 The integrated paired queue passed 26 Rust cases (one child-process
 helper ignored), three SDK and raw wire journeys and strict Clippy.
 The first pass caught formatting in the optimized grant lookup. After
