@@ -53,6 +53,8 @@ describe("native pairing invitations", () => {
     const invitation = createPilsnerPairingInvitation();
     await invitation.generate(async () => ({ ...offer, relayEnabled: false }));
     expect(invitation.getState()).toEqual({ phase: "unconfigured" });
+    await invitation.generate(async () => ({ url: "", relayEnabled: false, error: "access denied" }));
+    expect(invitation.getState()).toEqual({ phase: "error" });
     await invitation.generate(async () => ({ ...offer, url: "https://invalid.example/" }));
     expect(invitation.getState()).toEqual({ phase: "error" });
     await invitation.generate(async () => { throw new Error(token); });

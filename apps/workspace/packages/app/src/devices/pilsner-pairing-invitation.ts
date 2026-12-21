@@ -45,7 +45,7 @@ export function createPilsnerPairingInvitation() {
       }
       return state.token;
     },
-    async generate(request: () => Promise<{ url: string; relayEnabled: boolean }>) {
+    async generate(request: () => Promise<{ url: string; relayEnabled: boolean; error?: unknown }>) {
       if (state.phase === "loading" || state.phase === "ready") return;
       const current = ++generation;
       const expiresAt = Date.now() + LIFETIME_MS;
@@ -53,6 +53,10 @@ export function createPilsnerPairingInvitation() {
       try {
         const offer = await request();
         if (generation !== current) return;
+        if (offer.error != null) {
+          publish({ phase: "error" });
+          return;
+        }
         if (!offer.relayEnabled) {
           publish({ phase: "unconfigured" });
           return;
