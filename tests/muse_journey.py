@@ -15,6 +15,19 @@ from mcp_voice_journey import Wire
 FINGERPRINT = "sha256:e0e163db6ccf00dbe68402ce55d6319b3edc33c421f31e9583b587b2de8a118f"
 MODEL = "fixture/muse"
 SESSION = "fixture-session"
+QUESTION = "Which fixture color?"
+ANSWERS = {"answers": {"Color": "Blue", "Note": "PRIVATE-USER-ANSWER"}}
+REFUSAL = "PRIVATE-USER-REFUSAL"
+
+
+def redacted(value):
+    text = json.dumps(value)
+    leaked = [secret for secret in (QUESTION, "Any note?", "PRIVATE-", "msp-private-dialog", "native-color", "native-note") if secret in text]
+    assert not leaked, leaked
+
+
+def summary(turn):
+    return f"Public summary: {turn}\nChecked."
 
 
 def peer():
@@ -78,6 +91,9 @@ def peer():
     request = read()
     params = request["params"]
     assert request["method"] == "turn/start" and params["sessionId"] == SESSION
+    if turn == "next":
+        turn = params["displayText"]
+        assert turn in ("next", "question-answer", "question-decline")
     assert params["ifBusy"] == "queue" and params["reasoningEffort"] == "high"
     assert params["input"] == [{"type": "text", "text": turn}] and params["displayText"] == turn
     record("turn/start", text=turn, command=params["commandId"])
@@ -92,6 +108,42 @@ def peer():
     notify("item/started", item={**tool, "revision": 1, "status": "inProgress"})
     notify("item/completed", item={**tool, "revision": 2, "status": "failed" if turn == "next" else "completed",
                                   "failureReason": "PRIVATE-DETAIL"})
+    thought = {"itemId": "thought", "kind": "reasoning", "revision": 1, "turnId": turn,
+               "summary": [""], "text": "PRIVATE-RAW-REASONING"}
+    notify("item/started", item=thought)
+    notify("item/delta", itemId="thought", field="summary.0", delta=f"Public summary: {turn}")
+    notify("item/completed", item={**thought, "revision": 2, "summary": [f"Public summary: {turn}", "Checked."]})
+    if turn.startswith("question-"):
+        assert init["params"]["capabilities"]["userInputDialogs"] is True
+        qid = "msp-private-dialog-" + turn
+        fields = {"sessionId": SESSION, "turnId": turn, "userInputId": qid,
+                  "itemId": "msp-private-dialog-item", "toolCallId": "msp-private-dialog-call",
+                  "toolName": "request_user_input", "questions": [
+                      {"id": "native-color", "header": "Color", "question": QUESTION,
+                       "options": [{"label": "Blue", "preview": {"content": "PRIVATE-PREVIEW"}}],
+                       "selection": {"mode": "single"}},
+                      {"id": "native-note", "header": "Note", "question": "Any note?",
+                       "options": [], "selection": {"mode": "single"}},
+                  ]}
+        send(id="presentation", method="userInput/request", params=fields)
+        assert read() == {"jsonrpc": "2.0", "id": "presentation", "result": {}}
+        notify("userInput/requested", **fields)
+        response = read()
+        answer = turn == "question-answer"
+        method = "userInput/answer" if answer else "userInput/cancel"
+        outcome = "answered" if answer else "cancelled"
+        assert response["method"] == method
+        decision = response["params"]
+        assert decision["sessionId"] == SESSION and decision["userInputId"] == qid
+        native = [{"questionId": "native-color", "selectedLabel": "Blue"},
+                  {"questionId": "native-note", "freeText": ANSWERS["answers"]["Note"]}] if answer else []
+        assert decision.get("answers", []) == native
+        assert decision.get("reason") == (None if answer else REFUSAL)
+        record(method, turn=turn)
+        notify("userInput/settled", userInputId=qid, outcome=outcome, answers=native,
+               decidedByCommandId=decision["commandId"])
+        reply(response, status="accepted", commandId=decision["commandId"], userInputId=qid)
+        notify("userInput/requested", **fields)
     item = {"itemId": "answer", "kind": "agentMessage", "revision": 1, "turnId": turn}
     notify("item/started", item=item)
     notify("item/delta", itemId="answer", field="text", delta="reply:")
@@ -117,9 +169,10 @@ def exercise(binary, root):
         settings.write_text(json.dumps({"listen": "127.0.0.1:0", "providers": profiles}))
         settings.chmod(0o600)
 
-    def cli(*args, fail=False):
-        proc = subprocess.run([binary, "--home", home, "--json", *args], cwd=cwd, env=env,
-                              capture_output=True, text=True, timeout=60)
+    def cli(*args, fail=False, scope=None, stdin=None):
+        proc = subprocess.run([binary, "--home", home, "--json", *args], cwd=cwd,
+                              env={**env, **(scope or {})}, input=stdin, capture_output=True,
+                              text=True, timeout=60)
         assert "fixture-private-" not in proc.stdout + proc.stderr
         assert (proc.returncode != 0) == fail, (args, proc.stdout, proc.stderr)
         if fail:
@@ -165,6 +218,9 @@ def exercise(binary, root):
         history = cli("logs", aid)
         assert "".join(e["data"]["text"] for e in history if e["kind"] == "text_delta") == "reply:firstreply:next"
         assert len([e for e in history if e["kind"] == "user_message"]) == 2
+        assert "".join(e["data"]["text"] for e in history if e["kind"] == "reasoning_delta") == (
+            summary("first") + summary("next")
+        )
         assert "MUST NOT REPLAY" not in json.dumps(history)
         assert "PRIVATE-" not in json.dumps(history)
         token = (home / "runtime/local-credential").read_text().strip()
@@ -177,6 +233,7 @@ def exercise(binary, root):
             "inputTokens": 41, "cachedInputTokens": 24, "outputTokens": 7, "totalCostUsd": 0.25,
             "contextWindowUsedTokens": 12, "contextWindowMaxTokens": 64000,
         }, page["agent"].get("lastUsage")
+        assert reasoning(page) == summary("first") + summary("next")
         tools = [e["item"] for e in page["entries"] if e["item"]["type"] == "tool_call"]
         assert [t["status"] for t in tools] == ["running", "completed", "running", "failed"], tools
         assert tools[0]["callId"] == tools[1]["callId"] != tools[2]["callId"] == tools[3]["callId"]
@@ -194,8 +251,98 @@ def exercise(binary, root):
         ], records
         turns = [r for r in records if r["method"] == "turn/start"]
         assert [r["text"] for r in turns] == ["first", "next"] and turns[0]["command"] != turns[1]["command"]
+        (root / "invalid").unlink()
+        endpoint = exercise_questions(cli, host, endpoint, home, wid, aid, rejected["id"], calls)
+        token = (home / "runtime/local-credential").read_text().strip()
         exercise_approvals(cli, endpoint, token, profiles, configure, wid, aid)
     print("PASS: Muse opt-in, native catalog, mode and effort, durable resume, replay and invalid cursor")
+
+
+def timeline(endpoint, token, agent, id):
+    with Wire(endpoint["listen"], token, "muse-questions") as wire:
+        wire.send("fetch_agent_timeline_request", requestId=id, agentId=agent,
+                  projection="canonical", direction="tail", limit=100)
+        return wire.receive("fetch_agent_timeline_response", id)
+
+
+def reasoning(page):
+    return "".join(e["item"]["text"] for e in page["entries"] if e["item"]["type"] == "reasoning")
+
+
+def exercise_questions(cli, host, endpoint, home, workspace, agent, other_agent, calls):
+    token = (home / "runtime/local-credential").read_text().strip()
+    scope = {"PILSNER_WORKSPACE_ID": workspace}
+
+    def pending():
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            rows = cli("permit", "ls", scope=scope)
+            redacted(rows)
+            if rows:
+                row, = rows
+                return row
+            time.sleep(.05)
+        raise AssertionError("Muse did not present its public question")
+
+    for turn in ("question-answer", "question-decline"):
+        cli("send", agent, turn)
+        current = pending()
+        request = current["id"]
+        ref = current["agentId"]
+        details = cli("permit", "inspect", ref, request, scope=scope)
+        assert details == {"agentId": agent, "requestId": request, "questions": [
+            {"header": "Color", "question": QUESTION, "choices": ["Blue"], "multiple": False},
+            {"header": "Note", "question": "Any note?", "choices": [], "multiple": False},
+        ]}, details
+        assert all(secret not in json.dumps(details) for secret in ("PRIVATE-", "msp-private-dialog", "native-color", "native-note"))
+        redacted(cli("permit", "inspect", other_agent, request, scope=scope, fail=True))
+        redacted(cli("permission", "list", agent))
+        page = timeline(endpoint, token, agent, turn)
+        assert page["error"] is None
+        question, = page["agent"]["pendingPermissions"]
+        assert question["id"] == request
+        assert reasoning(page).endswith(summary(turn))
+        redacted(page)
+        before = len(calls())
+        if turn == "question-answer":
+            for bad in (None, {"answers": {"Color": "Blue"}}, {"answers": {"Color": "Blue", "Note": 5}}):
+                command = ("permit", "allow", ref, request)
+                failed = (cli(*command, scope=scope, fail=True) if bad is None else
+                          cli(*command, "--input", "-", scope=scope, stdin=json.dumps(bad), fail=True))
+                redacted(failed)
+                assert pending() == current and len(calls()) == before
+            result, = cli("permit", "allow", ref, request, "--input", "-", scope=scope,
+                          stdin=json.dumps(ANSWERS))
+            assert result["result"] == "allowed"
+        else:
+            result, = cli("permit", "deny", ref, request, "--message", REFUSAL, scope=scope)
+            assert result["result"] == "denied"
+        assert result["requestId"] == request
+        redacted(result)
+        assert cli("wait", agent, "--timeout", "30s")["status"] == "idle"
+        assert not cli("permit", "ls", scope=scope)
+        redacted(cli("permit", "inspect", ref, request, scope=scope, fail=True))
+
+    native = [row for row in calls() if row["method"].startswith("userInput/")]
+    assert native == [{"method": "userInput/answer", "turn": "question-answer"},
+                      {"method": "userInput/cancel", "turn": "question-decline"}], native
+    history = cli("logs", agent)
+    redacted(history)
+    restarted = host.restart()
+    assert restarted["serverId"] == endpoint["serverId"]
+    assert cli("logs", agent) == history
+    assert not cli("permit", "ls", scope=scope)
+    new_token = (home / "runtime/local-credential").read_text().strip()
+    page = timeline(restarted, new_token, agent, "restarted")
+    assert page["error"] is None and not page["agent"]["pendingPermissions"]
+    turns = ("first", "next", "question-answer", "question-decline")
+    assert reasoning(page) == "".join(map(summary, turns))
+    assert "".join(e["item"]["text"] for e in page["entries"] if e["item"]["type"] == "assistant_message") == (
+        "".join(f"reply:{turn}" for turn in turns)
+    )
+    redacted(page)
+    print("PASS: Muse public summaries and questions, scoped inspection, answers, refusal and restart privacy")
+    return restarted
 
 
 def exercise_approvals(cli, endpoint, token, profiles, configure, wid, other_agent):
