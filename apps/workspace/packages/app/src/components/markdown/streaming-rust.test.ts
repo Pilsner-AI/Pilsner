@@ -99,7 +99,10 @@ it("keeps the fallback output when the engine is absent or returns an invalid ma
   const frames = reveal(long, codeLine(160), codeLine(161), code + "\n", "\nAfter.\n\nEnd.\n");
   compare(frames);
   compare(frames, null as unknown as WorkspaceEngine);
-  for (const invalid of [undefined, null, false, {}, { char: "x", length: 4 }, { char: tick, length: -1 }]) {
+  for (const invalid of [
+    undefined, null, false, {}, { char: "x", length: 4 }, { char: tick, length: -1 },
+    { char: "~", length: 4 }, { char: tick, length: 3 }, { char: tick, length: Number.MAX_SAFE_INTEGER },
+  ]) {
     const calls: FenceCall[] = [];
     compare(frames, traced(<Result>() => invalid as Result, calls));
     expect(calls.length).toBeGreaterThan(0);

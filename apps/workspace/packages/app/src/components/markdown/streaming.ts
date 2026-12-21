@@ -1,3 +1,5 @@
+// Modified for Pilsner: scan new fence lines through the shared Rust engine.
+import type { WorkspaceEngine } from "@/runtime/workspace-engine";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmTable } from "micromark-extension-gfm-table";
 import { gfmTableFromMarkdown } from "mdast-util-gfm-table";
@@ -23,6 +25,27 @@ export interface StreamingMarkdownSplit {
 // Each completed block re-renders the head part it lands in. Sealing parts at this length keeps
 // that work bounded as the reply grows, with a few views for a long reply.
 const HEAD_PART_LENGTH = 2000;
+const FENCE_THRESHOLD = 2048;
+type Fence = { char: string; length: number };
+
+function scanFence(engine: WorkspaceEngine, marker: Fence | null, lines: string): Fence | null {
+  if (lines.length > 256 * 1024) return null;
+  try {
+    const result = engine<Fence | false>({ kind: "markdown_fence", marker, lines });
+    if (!result || (result.char !== "`" && result.char !== "~") ||
+        !Number.isSafeInteger(result.length) || result.length < 3) return null;
+    if (marker) {
+      if (result.char !== marker.char || result.length !== marker.length) return null;
+    } else {
+      // Only retain a marker that matches the complete opening run in this source.
+      const opening = /^ {0,3}(`{3,}|~{3,})/.exec(lines)?.[1];
+      if (!opening || result.char !== opening[0] || result.length !== opening.length) return null;
+    }
+    return result;
+  } catch {
+    return null;
+  }
+}
 
 export type StreamingMarkdownParser = (completeLines: string) => Root;
 
@@ -57,11 +80,13 @@ function hasDefinition(node: Nodes): boolean {
  */
 export function createStreamingMarkdownSplitter(
   parse: StreamingMarkdownParser = parseBlocks,
+  engine?: WorkspaceEngine,
 ): (text: string) => StreamingMarkdownSplit {
   let completeLines = "";
   let boundary = 0;
   let partStarts = [0];
   let hasDefinitions = false;
+  let fence: Fence | null = null;
 
   function advance(lines: string) {
     if (lines === completeLines) return;
@@ -70,10 +95,18 @@ export function createStreamingMarkdownSplitter(
       boundary = 0;
       partStarts = [0];
       hasDefinitions = false;
+      fence = null;
     }
+    const previousLength = completeLines.length;
     completeLines = lines;
     if (hasDefinitions) return;
     const open = lines.slice(boundary);
+    // Within one top-level code block no new document boundary can settle.
+    // A possible closer falls back to parsing the full open portion.
+    if (engine && (fence || (open.length >= FENCE_THRESHOLD && /^ {0,3}(?:`{3}|~{3})/.test(open)))) {
+      fence = scanFence(engine, fence, fence ? lines.slice(previousLength) : open);
+      if (fence) return;
+    }
     const tree = parse(open);
     if (tree.children.some(hasDefinition)) {
       hasDefinitions = true;

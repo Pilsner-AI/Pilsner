@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 mod chat_find;
 mod drafts;
 mod engine;
+mod markdown;
 mod outline;
 mod timeline;
 pub mod workspace;

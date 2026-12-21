@@ -1,5 +1,5 @@
 //! Shared JSON boundary for browser and native hosts.
-use crate::{chat_find, drafts, outline, project, timeline, workspace};
+use crate::{chat_find, drafts, markdown, outline, project, timeline, workspace};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -11,6 +11,7 @@ const MAX_WORKSPACE_ROWS: usize = 20_000;
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum WorkspaceRequest {
+    MarkdownFence(markdown::Scan),
     TimelineBatch(timeline::Batch),
     OutlineInstall {
         id: u32,
@@ -74,6 +75,7 @@ impl ClientEngine {
         }
         let request = serde_json::from_slice::<WorkspaceRequest>(input).ok()?;
         match request {
+            WorkspaceRequest::MarkdownFence(scan) => scan.process(),
             WorkspaceRequest::OutlineInstall { id, seqs } => {
                 if !self.outlines.contains_key(&id) && self.outlines.len() >= MAX_MODELS {
                     return None;

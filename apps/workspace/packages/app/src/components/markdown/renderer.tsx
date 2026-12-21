@@ -1,4 +1,6 @@
+// Modified for Pilsner: use the native or WebAssembly engine for long streamed code blocks.
 import { useEffect, memo, useId, useMemo, useRef, useState, type ComponentProps } from "react";
+import { readWorkspaceEngine } from "@/runtime/workspace-engine";
 import { useTranslation } from "react-i18next";
 import { EnrichedMarkdownText, type LinkPressEvent } from "react-native-enriched-markdown";
 import { withUnistyles } from "react-native-unistyles";
@@ -123,9 +125,13 @@ export interface MarkdownRendererProps extends MarkdownImageContext {
   occurrenceKey?: string;
 }
 
+function projectFence<Result>(request: object): Result | undefined {
+  return readWorkspaceEngine()?.<Result>(request);
+}
+
 /** All Markdown surfaces share the same engine and source adaptation. */
 export const MarkdownRenderer = memo(function MarkdownRenderer(props: MarkdownRendererProps) {
-  const [split] = useState(createStreamingMarkdownSplitter);
+  const [split] = useState(() => createStreamingMarkdownSplitter(undefined, projectFence));
   const [stabilizeTail] = useState(() => createStreamingMarkdownStabilizer().stabilize);
   // Head and tail are one message: an image keeps its acquisition when its block moves into the head.
   const ownOccurrence = useId();
