@@ -36,9 +36,20 @@ pub struct WorktreeSource {
     pub worktree_slug: Option<String>,
     checkout_source: Option<CheckoutSource>,
     github_pr_number: Option<u64>,
+    #[serde(skip)]
+    approved_https_origin: Option<String>,
 }
 
 impl WorktreeSource {
+    pub fn with_approved_https_origin(mut self, url: String) -> Result<Self> {
+        ensure!(
+            self.is_change_request() && url.starts_with("https://"),
+            "Invalid approved change-request origin"
+        );
+        self.approved_https_origin = Some(url);
+        Ok(self)
+    }
+
     pub fn is_change_request(&self) -> bool {
         self.checkout_source.is_some() || self.github_pr_number.is_some()
     }
@@ -124,9 +135,11 @@ pub async fn prepare_worktree(
     }
     let lock = PREPARE.lock().await;
     let file = record_path(&parent, workspace_id, true).await?;
+    let mut journal_source = source.clone();
+    journal_source.approved_https_origin = None;
     if let Some(record) = load(&file).await? {
         ensure!(
-            record.repo == repo && &record.source == source,
+            record.repo == repo && record.source == journal_source,
             "Workspace creation ID is already bound to a different request"
         );
         return existing(&parent, &file, record).await;
@@ -138,7 +151,7 @@ pub async fn prepare_worktree(
     };
     let mut record = Record {
         repo: repo.clone(),
-        source: source.clone(),
+        source: journal_source,
         worktree,
         checkout_ready: false,
         creation_error: None,
@@ -455,7 +468,9 @@ async fn plan_change_request(
         None => format!("change-{}", request.number),
     };
     let path = free_path(parent, &slug, rows).await?;
-    let commit = request.fetch(repo).await?;
+    let commit = request
+        .fetch(repo, source.approved_https_origin.as_deref())
+        .await?;
     Ok((
         PreparedWorktree {
             path,

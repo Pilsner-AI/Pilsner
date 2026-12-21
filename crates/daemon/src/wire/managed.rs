@@ -118,6 +118,17 @@ pub(crate) async fn create(
     key: &str,
     allow_setup: bool,
 ) -> Result<Value> {
+    create_bound(h, principal, m, key, allow_setup, None).await
+}
+
+pub(crate) async fn create_bound(
+    h: &Arc<Host>,
+    principal: &access::Principal,
+    m: &Value,
+    key: &str,
+    allow_setup: bool,
+    approved_https_origin: Option<String>,
+) -> Result<Value> {
     ensure!(
         m["internal"] != true,
         "private workspaces cannot be created remotely"
@@ -125,6 +136,11 @@ pub(crate) async fn create(
     let title = pilsner_storage::normalized_title(&m["title"])?;
     let metadata = pilsner_storage::entity_metadata(&m["metadata"])?;
     let source: WorktreeSource = serde_json::from_value(m["source"].clone())?;
+    let source = if let Some(url) = &approved_https_origin {
+        source.with_approved_https_origin(url.clone())?
+    } else {
+        source
+    };
     let cwd = source.cwd.clone();
     let pid = source.project_id.clone();
     let (project, workspaces) =
@@ -177,6 +193,9 @@ pub(crate) async fn create(
         body.as_object_mut()
             .context("invalid creation request")?
             .remove(k);
+    }
+    if let Some(url) = &approved_https_origin {
+        body["legacyApprovedOrigin"] = json!(url);
     }
     let requested = m["workspaceId"].as_str().map(str::to_owned);
     let key = operation_key(key)?;

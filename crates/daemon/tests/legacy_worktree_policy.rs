@@ -221,3 +221,113 @@ async fn legacy_lifecycle_checks_resolved_grants_and_replays_without_disk_deleti
     daemon.stop(&mut client).await?;
     Ok(())
 }
+
+#[derive(Default)]
+struct DenyFetch(Mutex<Option<Value>>);
+
+impl AccessPolicy for DenyFetch {
+    fn authorize(&self, _: Origin, _: Option<&str>, action: &str, input: &Value) -> Result<()> {
+        if action == "git.fetch" {
+            *self.0.lock().unwrap() = Some(input.clone());
+            anyhow::bail!("{PRIVATE}");
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn legacy_pr_fetch_requires_permission_for_the_resolved_trusted_origin() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let home = temp.path().join("host");
+    let root = temp.path().join("repo");
+    fs::create_dir(&root)?;
+    git(&root, &["init", "-q", "-b", "main"])?;
+    git(
+        &root,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            "base",
+            "--allow-empty",
+        ],
+    )?;
+    git(
+        &root,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/fixture/demo.git",
+        ],
+    )?;
+    init_home(&home)?;
+    fs::create_dir_all(home.join("data"))?;
+    let (workspace, project) = {
+        let mut db = pilsner_storage::Store::open(&home.join("data/pilsner.db"))?;
+        let cwd = root.to_str().context("fixture directory")?.to_owned();
+        let project = db.register(&cwd, "Fixture", true)?;
+        let workspace = db.create_workspace(
+            "fixture",
+            pilsner_storage::Workspace {
+                id: String::new(),
+                project_id: project.id.clone(),
+                name: "Fixture".into(),
+                cwd,
+                kind: "local_checkout".into(),
+                archived: false,
+                background: false,
+            },
+        )?;
+        (workspace.id, project.id)
+    };
+    fs::write(
+        home.join("config.json"),
+        serde_json::to_vec(&json!({
+            "listen":"127.0.0.1:0","trustedWorkspaces":[workspace],
+            "forge":{"allowNetwork":true,"git":"/usr/bin/git"},
+            "providers":{"codex":{"disabled":true},"claude":{"disabled":true},"copilot":{"disabled":true},
+              "omp":{"disabled":true},"opencode":{"disabled":true},"pi":{"disabled":true}},
+        }))?,
+    )?;
+    let policy = Arc::new(DenyFetch::default());
+    let daemon = DaemonFixture::start(
+        &home,
+        serve_with_policy(home.clone(), None, None, policy.clone()),
+    )
+    .await?;
+    let mut client = Client::connect(
+        &format!("ws://{}/ws", daemon.endpoint.listen),
+        Auth::Local(fs::read_to_string(home.join("runtime/local-credential"))?),
+    )
+    .await?;
+    let response = request(
+        &mut client,
+        CREATE,
+        "fetch-denied",
+        json!({"cwd":root,"githubPrNumber":7}),
+    )
+    .await?;
+    assert_eq!(response["errorCode"], "NOT_ALLOWED");
+    assert!(response["workspace"].is_null());
+    let scope = policy
+        .0
+        .lock()
+        .unwrap()
+        .clone()
+        .context("missing git.fetch authorization check")?;
+    assert_eq!(scope["workspaceId"], workspace);
+    assert_eq!(scope["projectId"], project);
+    assert_eq!(scope["cwd"], json!(root));
+    assert_eq!(
+        scope["source"]["checkoutSource"],
+        json!({
+            "kind":"change_request","number":7,"forge":"github","projectPath":"fixture/demo"
+        })
+    );
+    assert!(fs::read_dir(home.join("worktrees"))?.next().is_none());
+    daemon.stop(&mut client).await
+}

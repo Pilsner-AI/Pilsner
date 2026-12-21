@@ -472,22 +472,24 @@ pub(crate) async fn fetch_change_head(
     root: &Path,
     protocol: &str,
     reference: &str,
+    approved: Option<&str>,
 ) -> Result<String> {
     // Identify the exact advertised head. Fetch by object ID so a change
     // between discovery and fetch cannot resolve to a different commit.
-    let listed = run_git(
+    let remote = approved.unwrap_or("origin");
+    let listed = fetch_change_command(
         root,
-        [
+        protocol,
+        approved,
+        &[
             "ls-remote",
             "--exit-code",
             "--refs",
             "--upload-pack=git-upload-pack",
             "--",
-            "origin",
+            remote,
             reference,
         ],
-        None,
-        Some(protocol),
     )
     .await
     .map_err(|_| anyhow::anyhow!("Could not read the change request head from origin"))?;
@@ -507,9 +509,11 @@ pub(crate) async fn fetch_change_head(
     );
 
     // Ignore the configured fetch refmap; no local ref or FETCH_HEAD is needed.
-    let fetched = run_git(
+    let fetched = fetch_change_command(
         root,
-        [
+        protocol,
+        approved,
+        &[
             "fetch",
             "--no-write-fetch-head",
             "--no-tags",
@@ -520,11 +524,9 @@ pub(crate) async fn fetch_change_head(
             "--upload-pack=git-upload-pack",
             "--refmap=",
             "--",
-            "origin",
+            remote,
             commit,
         ],
-        None,
-        Some(protocol),
     )
     .await
     .map_err(|_| anyhow::anyhow!("Could not fetch the exact change request head from origin"))?;
@@ -537,6 +539,35 @@ pub(crate) async fn fetch_change_head(
         "Change request head is not a commit"
     );
     Ok(commit.into())
+}
+
+async fn fetch_change_command(
+    root: &Path,
+    protocol: &str,
+    approved: Option<&str>,
+    args: &[&str],
+) -> Result<Output> {
+    if let Some(url) = approved {
+        ensure!(
+            origin_url(root).await? == url,
+            "Approved repository origin changed"
+        );
+        let keys = git_text(root, &["config", "--null", "--name-only", "--list"]).await?;
+        ensure!(
+            !keys.split('\0').any(|key| {
+                let key = key.to_ascii_lowercase();
+                key.starts_with("url.")
+                    || key.starts_with("http.")
+                    || key.starts_with("credential.")
+                    || key.starts_with("include.")
+                    || key.starts_with("includeif.")
+            }),
+            "Unsafe change-request transport configuration"
+        );
+        git_transport(root, args, "https").await
+    } else {
+        run_git(root, args, None, Some(protocol)).await
+    }
 }
 
 pub(crate) async fn list(root: &Path) -> Result<Value> {

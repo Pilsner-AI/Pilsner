@@ -87,11 +87,23 @@ impl ChangeRequest<'_> {
         })
     }
 
-    pub(crate) async fn fetch(self, repo: &Path) -> Result<String> {
+    pub(crate) async fn fetch(self, repo: &Path, approved_origin: Option<&str>) -> Result<String> {
         let url = git::origin_url(repo).await?;
+        if let Some(approved) = approved_origin {
+            ensure!(
+                url == approved && approved.starts_with("https://"),
+                "Approved repository origin changed"
+            );
+        }
         let origin = Origin::parse(&url).context("Unsupported registered repository origin")?;
         let forge = self.match_origin(&origin)?;
-        git::fetch_change_head(repo, origin.protocol, &forge.reference(self.number)).await
+        git::fetch_change_head(
+            repo,
+            origin.protocol,
+            &forge.reference(self.number),
+            approved_origin,
+        )
+        .await
     }
 
     fn match_origin(self, origin: &Origin<'_>) -> Result<Forge> {

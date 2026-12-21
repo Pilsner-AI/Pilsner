@@ -1,6 +1,6 @@
 //! Compatibility routes backed by the registered managed-worktree lifecycle.
 use super::{Host, managed, session_frame};
-use crate::{access::Principal, password};
+use crate::{access::Principal, checkout_scope::Scope, password};
 use anyhow::{Context, Result, ensure};
 use pilsner_storage::{Project, Workspace};
 use serde::Deserialize;
@@ -22,8 +22,23 @@ struct Create {
     name_context: Option<String>,
     attachments: Option<Vec<Value>>,
     first_agent_context: Option<FirstAgentContext>,
-    checkout_source: Option<Value>,
+    checkout_source: Option<ChangeSource>,
     github_pr_number: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum ChangeSource {
+    ChangeRequest {
+        number: u64,
+        forge: Option<pilsner_forge::Forge>,
+        project_path: Option<String>,
+    },
 }
 
 #[derive(Deserialize)]
@@ -181,10 +196,6 @@ impl Operation {
     }
 
     async fn create(&self, input: Create, key: &str) -> Result<Value> {
-        ensure!(
-            input.checkout_source.is_none() && input.github_pr_number.is_none(),
-            "Change request checkout is unavailable on this route"
-        );
         validate_text(input.worktree_slug.as_deref(), 100)?;
         validate_text(input.ref_name.as_deref(), 512)?;
         // These old fields are naming hints only. This route never starts a
@@ -225,18 +236,101 @@ impl Operation {
         if let Some(reference) = &input.ref_name {
             ensure!(safe_ref_input(reference), "Invalid worktree reference");
         }
-        let source = json!({
+        let mut source = json!({
             "kind":"worktree","cwd":input.cwd,"projectId":project.id,
             "action":input.action,"refName":input.ref_name,"worktreeSlug":input.worktree_slug,
         });
+        let approved = match (input.checkout_source, input.github_pr_number) {
+            (None, None) => None,
+            (modern, legacy) => {
+                ensure!(
+                    input.ref_name.is_none()
+                        && input.action.is_none_or(|action| action
+                            == pilsner_workspaces::creation::WorktreeAction::Checkout),
+                    "Select either a change request or a local branch"
+                );
+                let (number, forge, path) = match (modern, legacy) {
+                    (
+                        Some(ChangeSource::ChangeRequest {
+                            number,
+                            forge,
+                            project_path,
+                        }),
+                        None,
+                    ) => (number, forge, project_path),
+                    (None, Some(number)) => (number, Some(pilsner_forge::Forge::Github), None),
+                    _ => anyhow::bail!("Only one change request source may be supplied"),
+                };
+                ensure!(
+                    (1..=9_007_199_254_740_991).contains(&number),
+                    "Invalid change request number"
+                );
+                let scope = Scope::resolve(&self.host, input.cwd.clone(), None).await?;
+                let project_id = project.id.clone();
+                let anchor = self
+                    .host
+                    .db
+                    .call(move |db| {
+                        let project = db.project(&project_id)?;
+                        db.setup_source_workspace(&project)
+                    })
+                    .await?;
+                let anchor = Scope::resolve(&self.host, project.root.clone(), Some(anchor)).await?;
+                let bridge = {
+                    let config = self.host.config.read().await;
+                    ensure!(
+                        config.forge.watch_enabled()
+                            && config.trusted_workspaces.contains(&scope.id)
+                            && config.trusted_workspaces.contains(&anchor.id),
+                        "Change request checkout requires trusted workspaces and network opt-in"
+                    );
+                    config.forge.clone()
+                };
+                let (url, repository) = bridge.transfer_origin(&anchor.root).await?;
+                ensure!(
+                    url.starts_with("https://")
+                        && forge.is_none_or(|forge| forge == repository.forge())
+                        && path
+                            .as_deref()
+                            .is_none_or(|path| path == repository.project_path()),
+                    "Change request does not match the approved HTTPS origin"
+                );
+                source["action"] = json!("checkout");
+                source["checkoutSource"] = json!({"kind":"change_request","number":number,
+                    "forge":repository.forge(),"projectPath":repository.project_path()});
+                let binding = json!({"cwd":anchor.root,"workspaceId":anchor.id,"projectId":project.id,"source":source});
+                self.check("git.fetch", &binding)?;
+                let checked = pilsner_workspaces::remote_sync::prepare(
+                    &anchor.root,
+                    &anchor.blocked,
+                    &url,
+                    repository.host(),
+                    repository.project_path(),
+                    pilsner_workspaces::remote_sync::Direction::Push,
+                )
+                .await?;
+                pilsner_workspaces::remote_sync::recheck(&checked).await?;
+                let config = self.host.config.read().await;
+                ensure!(
+                    bridge.same_configuration(&config.forge)
+                        && config.trusted_workspaces.contains(&scope.id)
+                        && config.trusted_workspaces.contains(&anchor.id),
+                    "Change request authorization changed"
+                );
+                drop(config);
+                self.check("git.fetch", &binding)?;
+                Some(url)
+            }
+        };
         let body = json!({"source":source});
         self.current()?;
-        managed::create(
+        managed::create_bound(
             &self.host,
             &self.actor,
             &body,
             &format!("legacy-worktree-create:{key}"),
             false,
+            approved,
         )
         .await
     }
