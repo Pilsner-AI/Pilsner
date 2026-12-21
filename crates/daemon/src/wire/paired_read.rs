@@ -105,6 +105,14 @@ pub(crate) async fn read(
     match kind {
         "fetch_agent_request" | "fetch_agent_timeline_request" => {
             protect_agent(h, principal, &mut payload["agent"])?;
+            let workspace = payload["agent"]["workspaceId"]
+                .as_str()
+                .ok_or_else(|| anyhow!("paired workspace unavailable"))?
+                .to_owned();
+            let active =
+                h.db.call(move |db| Ok(!db.workspace(&workspace)?.archived))
+                    .await?;
+            ensure!(active, "paired archived workspace unavailable");
             if let Some(entries) = payload["entries"].as_array_mut() {
                 entries.retain_mut(public_timeline_entry);
             }
@@ -158,6 +166,13 @@ fn protect_agent(h: &Host, principal: &access::Principal, agent: &mut Value) -> 
     let scope = json!({"id":id,"agentId":id,"workspaceId":workspace,"cwd":agent["cwd"]});
     principal.check(h.policy.as_ref(), "agent.get", &scope)?;
     principal.check(h.policy.as_ref(), "fetch_agent_request", &scope)?;
+    principal.check(
+        h.policy.as_ref(),
+        "workspace.get",
+        &json!({
+            "id":workspace,"workspaceId":workspace,"cwd":agent["cwd"],
+        }),
+    )?;
     ensure!(
         agent["archivedAt"].is_null(),
         "paired archived agent unavailable"
@@ -174,6 +189,7 @@ fn protect_agent(h: &Host, principal: &access::Principal, agent: &mut Value) -> 
             data.remove(field);
         }
     }
+    agent["labels"] = json!({});
     agent["pendingPermissions"] = json!([]);
     agent["persistence"] = Value::Null;
     Ok(())
@@ -195,6 +211,9 @@ fn protect_workspace(h: &Host, principal: &access::Principal, workspace: &mut Va
         "paired archived workspace unavailable"
     );
     strip_metadata(workspace);
+    if let Some(object) = workspace.as_object_mut() {
+        object.remove("labels");
+    }
     Ok(())
 }
 

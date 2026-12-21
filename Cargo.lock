@@ -2513,6 +2513,7 @@ dependencies = [
  "pilsner-hub-connector",
  "pilsner-indexer",
  "pilsner-providers",
+ "pilsner-relay",
  "pilsner-runtime",
  "pilsner-storage",
  "pilsner-terminal",

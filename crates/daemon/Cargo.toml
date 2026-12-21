@@ -47,4 +47,5 @@ pilsner-workspace-bridge = {path="../workspace-bridge"}
 rustix = { version = "1", features = ["fs"] }
 [dev-dependencies]
 pilsner-client = {path="../client"}
+pilsner-relay = {path="../relay"}
 tempfile.workspace = true

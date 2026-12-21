@@ -1,0 +1,301 @@
+#[path = "support/daemon_fixture.rs"]
+mod daemon_fixture;
+
+use anyhow::{Result, ensure};
+use daemon_fixture::DaemonFixture;
+use pilsner_client::{Auth, Client};
+use pilsner_daemon::{
+    access::{AccessPolicy, Origin},
+    init_home, serve_with_policy,
+};
+use pilsner_host_links::{LinkClient, Operation, Registry, Scope};
+use pilsner_storage::Store;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+const PRIVATE: &str = "fixture-private-provider-payload";
+const READ_ERROR: &str = "fixture-private-policy-error";
+
+#[derive(Default)]
+struct Policy(Mutex<Rules>);
+
+#[derive(Default)]
+struct Rules {
+    device: String,
+    workspace: String,
+    deny: Option<(String, usize)>,
+    checked: Vec<(String, Value)>,
+}
+
+impl AccessPolicy for Policy {
+    fn authorize(
+        &self,
+        origin: Origin,
+        session: Option<&str>,
+        method: &str,
+        input: &Value,
+    ) -> Result<()> {
+        if origin != Origin::Device {
+            return Ok(());
+        }
+        let mut rules = self.0.lock().unwrap();
+        ensure!(session == Some(rules.device.as_str()), "{READ_ERROR}");
+        rules.checked.push((method.to_owned(), input.clone()));
+        let count = rules
+            .checked
+            .iter()
+            .filter(|(checked, _)| checked == method)
+            .count();
+        ensure!(
+            !rules
+                .deny
+                .as_ref()
+                .is_some_and(|(deny, nth)| deny == method && count >= *nth),
+            "{READ_ERROR}"
+        );
+        if let Some(workspace) = input["workspaceId"].as_str() {
+            ensure!(workspace == rules.workspace, "{READ_ERROR}");
+        }
+        Ok(())
+    }
+}
+
+async fn paired_read(link: &mut LinkClient, mut query: Value, expected: &str) -> Result<Value> {
+    query["requestId"] = json!("paired-read-fixture");
+    let response = link.request(Operation::directory_read(query)?).await?;
+    assert_eq!(response["type"], "session", "{response}");
+    assert_eq!(response["message"]["type"], expected, "{response}");
+    assert_eq!(
+        response["message"]["payload"]["requestId"],
+        "paired-read-fixture"
+    );
+    let raw = response.to_string();
+    assert!(!raw.contains(PRIVATE) && !raw.contains(READ_ERROR));
+    Ok(response["message"]["payload"].clone())
+}
+
+#[tokio::test]
+async fn paired_destination_checks_live_scope_and_returns_only_public_active_data() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let home = dir.path().join("host");
+    init_home(&home)?;
+    let relay = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let relay_url = format!("ws://{}", relay.local_addr()?);
+    let (stop_relay, relay_stop) = tokio::sync::oneshot::channel::<()>();
+    let relay_task = tokio::spawn(async move {
+        axum::serve(relay, pilsner_relay::relay())
+            .with_graceful_shutdown(async {
+                let _ = relay_stop.await;
+            })
+            .await
+    });
+    fs::write(
+        home.join("config.json"),
+        json!({"listen":"127.0.0.1:0","relayUrl":relay_url,
+        "providers":{"codex":{"probe":false}}})
+        .to_string(),
+    )?;
+    let policy = Arc::new(Policy::default());
+    let daemon = DaemonFixture::start(
+        &home,
+        serve_with_policy(home.clone(), None, None, policy.clone()),
+    )
+    .await?;
+    let mut owner = Client::connect(
+        &format!("ws://{}/ws", daemon.endpoint.listen),
+        Auth::Local(fs::read_to_string(home.join("runtime/local-credential"))?),
+    )
+    .await?;
+    let workspace = |name: &str| {
+        let path = dir.path().join(name);
+        fs::create_dir_all(&path).unwrap();
+        json!({"cwd":path})
+    };
+    let active = owner
+        .request("workspace.create", workspace("active"))
+        .await?;
+    let outside = owner
+        .request("workspace.create", workspace("outside"))
+        .await?;
+    let ws = active["id"].as_str().unwrap();
+    let ws_outside = outside["id"].as_str().unwrap();
+    let agent = owner
+        .request(
+            "agent.create",
+            json!({"workspaceId":ws,"provider":"codex",
+        "title":"Public fixture agent","metadata":{"private":PRIVATE}}),
+        )
+        .await?;
+    let blocked = owner
+        .request(
+            "agent.create",
+            json!({"workspaceId":ws_outside,"provider":"codex"}),
+        )
+        .await?;
+    let archived = owner
+        .request("agent.create", json!({"workspaceId":ws,"provider":"codex"}))
+        .await?;
+    let id = agent["id"].as_str().unwrap();
+    let outside_id = blocked["id"].as_str().unwrap();
+    let archived_id = archived["id"].as_str().unwrap();
+    let archived_ws = owner
+        .request("workspace.create", workspace("archived"))
+        .await?;
+    let archived_ws_id = archived_ws["id"].as_str().unwrap();
+    let archived_workspace_agent = owner
+        .request(
+            "agent.create",
+            json!({"workspaceId":archived_ws_id,"provider":"codex"}),
+        )
+        .await?;
+    let archived_workspace_agent = archived_workspace_agent["id"].as_str().unwrap();
+
+    let mut db = Store::open(&home.join("data/pilsner.db"))?;
+    db.update_workspace_for_automation(ws, &json!({"metadata":{"private":PRIVATE}}))?;
+    db.record(
+        id,
+        "user_message",
+        json!({"text":"Visible question","images":[{"data":PRIVATE}]}),
+    )?;
+    db.record(id, "assistant_message", json!({"text":"Visible answer"}))?;
+    db.record(id, "failed", json!({"message":PRIVATE}))?;
+    db.archive_agent(archived_id, true)?;
+    db.archive_workspace(archived_ws_id, true)?;
+    drop(db);
+
+    owner
+        .send_session(json!({"type":"daemon.get_pairing_offer.request","requestId":"pair"}))
+        .await?;
+    let pairing = tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let frame = owner.recv().await?;
+            if frame["message"]["payload"]["requestId"] == "pair" {
+                break Ok::<_, anyhow::Error>(frame);
+            }
+        }
+    })
+    .await??;
+    let invitation = pairing["message"]["payload"]["url"].as_str().unwrap();
+    assert!(!invitation.is_empty(), "{pairing}");
+    let registry = Registry::open(&dir.path().join("registry"))?;
+    let registration = registry.pair(invitation, "Observe fixture").await?;
+    assert_eq!(registration.scope, Scope::Observe);
+    {
+        let mut rules = policy.0.lock().unwrap();
+        rules.device = registration.device_id;
+        rules.workspace = ws.into();
+    }
+    let mut link = registry.connect(&registration.id).await?;
+    let agents = paired_read(
+        &mut link,
+        json!({"type":"fetch_agents_request","filter":{"workspaceId":ws},"page":{"limit":10}}),
+        "fetch_agents_response",
+    )
+    .await?;
+    assert_eq!(agents["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(agents["entries"][0]["agent"]["id"], id);
+    let detail = paired_read(
+        &mut link,
+        json!({"type":"fetch_agent_request","agentId":id}),
+        "fetch_agent_response",
+    )
+    .await?;
+    assert_eq!(detail["agent"]["id"], id);
+    assert_eq!(detail["agent"]["workspaceId"], ws);
+    assert_eq!(detail["agent"]["pendingPermissions"], json!([]));
+    assert!(detail["agent"].get("metadata").is_none());
+    let workspaces = paired_read(
+        &mut link,
+        json!({"type":"fetch_workspaces_request","filter":{"projectId":active["projectId"]}}),
+        "fetch_workspaces_response",
+    )
+    .await?;
+    assert_eq!(workspaces["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(workspaces["entries"][0]["id"], ws);
+    let workspace_detail = paired_read(
+        &mut link,
+        json!({"type":"fetch_workspace_request","workspaceId":ws}),
+        "fetch_workspace_response",
+    )
+    .await?;
+    assert_eq!(workspace_detail["workspace"]["id"], ws);
+    assert!(workspace_detail["workspace"].get("metadata").is_none());
+
+    let timeline = paired_read(
+        &mut link,
+        json!({"type":"fetch_agent_timeline_request","agentId":id,"limit":9}),
+        "fetch_agent_timeline_response",
+    )
+    .await?;
+    assert_eq!(timeline["agentId"], id);
+    assert_eq!(timeline["projection"], "projected");
+    assert!(timeline.to_string().contains("Visible question"));
+    assert!(timeline.to_string().contains("Visible answer"));
+    assert!(timeline.to_string().contains("Agent operation failed"));
+    for query in [
+        json!({"type":"fetch_agent_request","agentId":outside_id}),
+        json!({"type":"fetch_agent_request","agentId":archived_id}),
+        json!({"type":"fetch_agent_timeline_request","agentId":archived_id}),
+        json!({"type":"fetch_workspace_request","workspaceId":ws_outside}),
+        json!({"type":"fetch_workspace_request","workspaceId":archived_ws_id}),
+    ] {
+        let mut link = registry.connect(&registration.id).await?;
+        let error = paired_read(&mut link, query, "rpc_error").await;
+        if let Err(error) = error {
+            let message = error.to_string();
+            assert!(message.contains("host_operation_failed"), "{message}");
+            assert!(!message.contains(READ_ERROR));
+        }
+    }
+
+    // A visible agent row in an archived workspace cannot be read even when
+    // the access policy currently permits that workspace.
+    policy.0.lock().unwrap().workspace = archived_ws_id.into();
+    for kind in ["fetch_agent_request", "fetch_agent_timeline_request"] {
+        let mut link = registry.connect(&registration.id).await?;
+        let op = Operation::directory_read(json!({
+            "type":kind,"agentId":archived_workspace_agent,"requestId":"archived-parent",
+        }))?;
+        let error = link.request(op).await.unwrap_err().to_string();
+        assert!(error.contains("host_operation_failed"));
+    }
+    policy.0.lock().unwrap().workspace = ws.into();
+
+    // Each method is permitted once, then revoked during the same request.
+    // The returned data must be withheld even though the lookup succeeded.
+    for method in ["agent.logs", "fetch_agent_timeline_request"] {
+        {
+            let mut rules = policy.0.lock().unwrap();
+            rules.checked.clear();
+            rules.deny = Some((method.into(), 2));
+        }
+        let mut link = registry.connect(&registration.id).await?;
+        let request =
+            json!({"type":"fetch_agent_timeline_request","agentId":id,"requestId":"revoked"});
+        let error = link
+            .request(Operation::directory_read(request)?)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("host_operation_failed") && !error.contains(READ_ERROR),
+            "{error}"
+        );
+        let checked = &policy.0.lock().unwrap().checked;
+        assert_eq!(checked.iter().filter(|(name, _)| name == method).count(), 2);
+        assert!(
+            checked
+                .iter()
+                .filter(|(name, _)| name == method)
+                .all(|(_, args)| args["agentId"] == id)
+        );
+    }
+    daemon.stop(&mut owner).await?;
+    let _ = stop_relay.send(());
+    tokio::time::timeout(Duration::from_secs(5), relay_task).await???;
+    Ok(())
+}
