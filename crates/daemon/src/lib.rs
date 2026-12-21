@@ -171,6 +171,8 @@ struct Host {
     password_checks: Arc<tokio::sync::Semaphore>,
     password_sessions: password::Sessions,
     stop: watch::Sender<bool>,
+    supervisor: Option<RestartSupervisor>,
+    restart: std::sync::Mutex<Option<RestartReservation>>,
     events: broadcast::Sender<Value>,
     presence: attention::Presence,
     workers: Mutex<HashMap<String, execution::Worker>>,
@@ -201,6 +203,34 @@ struct Host {
 impl Host {
     fn request_stop(&self) {
         self.stop.send_replace(true);
+    }
+
+    async fn prepare_restart(&self) -> Option<RestartReservation> {
+        let supervisor = self.supervisor.clone()?;
+        let endpoint = Endpoint {
+            listen: self.listen.to_string(),
+            pid: std::process::id(),
+            server_id: self.server_id.clone(),
+        };
+        tokio::task::spawn_blocking(move || supervisor(&endpoint))
+            .await
+            .ok()?
+    }
+
+    fn request_restart(&self, reservation: RestartReservation) -> bool {
+        // A concurrent shutdown must not be turned into a restart. Only the
+        // first transition may transfer the lifecycle lock to the supervisor.
+        self.stop.send_if_modified(|stopping| {
+            if *stopping {
+                return false;
+            }
+            let Ok(mut permit) = self.restart.lock() else {
+                return false;
+            };
+            *permit = Some(reservation);
+            *stopping = true;
+            true
+        })
     }
 }
 async fn upgrade(
@@ -249,6 +279,40 @@ pub async fn serve_with_policy(
     web: Option<PathBuf>,
     policy: Arc<dyn access::AccessPolicy>,
 ) -> Result<()> {
+    serve_inner(home, listen, web, policy, None)
+        .await
+        .map(|_| ())
+}
+
+/// Held from preflight through shutdown and replacement readiness.
+pub type RestartReservation = Box<dyn Send>;
+type RestartSupervisor = Arc<dyn Fn(&Endpoint) -> Option<RestartReservation> + Send + Sync>;
+
+/// Only a background launcher able to verify and replace its own worker
+/// should supply a supervisor. A normal stop never returns a reservation.
+pub async fn serve_supervised(
+    home: PathBuf,
+    listen: Option<String>,
+    web: Option<PathBuf>,
+    reserve: impl Fn(&Endpoint) -> Option<RestartReservation> + Send + Sync + 'static,
+) -> Result<Option<(Endpoint, RestartReservation)>> {
+    serve_inner(
+        home,
+        listen,
+        web,
+        Arc::new(access::Community),
+        Some(Arc::new(reserve)),
+    )
+    .await
+}
+
+async fn serve_inner(
+    home: PathBuf,
+    listen: Option<String>,
+    web: Option<PathBuf>,
+    policy: Arc<dyn access::AccessPolicy>,
+    supervisor: Option<RestartSupervisor>,
+) -> Result<Option<(Endpoint, RestartReservation)>> {
     init_home(&home)?;
     let runtime = home.join("runtime");
     let lock = fs::OpenOptions::new()
@@ -338,6 +402,8 @@ pub async fn serve_with_policy(
         reload_lock: Mutex::new(overridden_listen),
         remote_listener: !addr.ip().is_loopback(),
         stop,
+        supervisor,
+        restart: std::sync::Mutex::new(None),
         events: broadcast::channel(1024).0,
         presence: Default::default(),
         workers: Mutex::new(HashMap::new()),
@@ -491,5 +557,10 @@ pub async fn serve_with_policy(
     drop(lock);
     result?;
     operational_log::stopped();
-    Ok(())
+    let restart = host
+        .restart
+        .lock()
+        .map_err(|_| anyhow::anyhow!("restart state unavailable"))?
+        .take();
+    Ok(restart.map(|reservation| (ep, reservation)))
 }

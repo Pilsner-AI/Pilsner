@@ -190,7 +190,7 @@ async fn restart(
             .await;
         }
     }
-    let Some(reservation) = h.prepare_restart() else {
+    let Some(reservation) = h.prepare_restart().await else {
         return reject_restart(
             ws,
             id,

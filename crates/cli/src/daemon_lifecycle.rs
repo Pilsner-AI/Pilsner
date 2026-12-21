@@ -25,7 +25,7 @@ const POLL: Duration = Duration::from_millis(50);
 const PROBE: Duration = Duration::from_millis(1200);
 const LOG: &str = "logs/daemon.log";
 
-#[derive(Args, Default)]
+#[derive(Args, Clone, Default)]
 pub(super) struct Launch {
     #[arg(long)]
     listen: Option<String>,
@@ -63,7 +63,12 @@ fn deadline(raw: &str) -> std::result::Result<Duration, &'static str> {
     Ok(Duration::from_millis((seconds * 1000.0).ceil() as u64))
 }
 
-pub(super) async fn foreground(home: PathBuf, host: Option<&str>, launch: Launch) -> Result<()> {
+pub(super) async fn worker(
+    home: PathBuf,
+    host: Option<&str>,
+    launch: Launch,
+    background: bool,
+) -> Result<()> {
     ensure!(
         unscoped(),
         "Run the daemon outside an agent or workspace launch."
@@ -76,9 +81,50 @@ pub(super) async fn foreground(home: PathBuf, host: Option<&str>, launch: Launch
         "The selected Pilsner home and its runtime directories must be private and must not use symlinks."
     ))?;
     pilsner_daemon::install_operational_tracing()?;
-    pilsner_daemon::serve(home, launch.listen, launch.web)
+    if !background || !cfg!(unix) {
+        return pilsner_daemon::serve(home, launch.listen, launch.web)
+            .await
+            .map_err(pilsner_daemon::operational_failure);
+    }
+    let original = home.clone();
+    let check = launch.clone();
+    let reserve = move |endpoint: &Endpoint| -> Option<pilsner_daemon::RestartReservation> {
+        if !desktop_owner(&original) {
+            return None;
+        }
+        let guard = lock(&original).ok()?;
+        if !matches_endpoint(&original, endpoint) {
+            return None;
+        }
+        check_launch_listener(&original, &check, Listener::Loopback).ok()?;
+        Some(Box::new(guard))
+    };
+    let replacement =
+        pilsner_daemon::serve_supervised(home.clone(), launch.listen, launch.web.clone(), reserve)
+            .await
+            .map_err(pilsner_daemon::operational_failure)?;
+    if let Some((old, _reservation)) = replacement {
+        // Keep the original loopback address even if the first launch used
+        // port zero. Existing clients reconnect through that exact origin.
+        let next = Launch {
+            listen: Some(old.listen.clone()),
+            web: launch.web,
+        };
+        ensure!(
+            check_home(&home).is_ok_and(|present| present),
+            "Daemon home changed during restart"
+        );
+        start_local(
+            &home,
+            next,
+            Instant::now() + Duration::from_secs(45),
+            Some(&old),
+            Listener::Loopback,
+        )
         .await
-        .map_err(pilsner_daemon::operational_failure)
+        .map_err(|Failure(_, message)| anyhow!("{message}"))?;
+    }
+    Ok(())
 }
 
 struct Failure(&'static str, &'static str);
@@ -457,7 +503,10 @@ async fn start_local(
     }
     let log = open_log(home)?;
     let mut command = Command::new(std::env::current_exe().map_err(|_| START_FAILED)?);
-    command.arg("--home").arg(home).args(["daemon", "run"]);
+    command
+        .arg("--home")
+        .arg(home)
+        .args(["daemon", "background-worker"]);
     for name in [
         "PILSNER_HOST",
         "PILSNER_AGENT_ID",

@@ -429,6 +429,16 @@ async fn authenticate(
     if lifecycle::authorized(host, &actor, local_owner) {
         info["features"]["pilsnerShutdownKeepTerminals"] = json!(true);
     }
+    let can_read_status = daemon_status::readable(host, &actor, &json!({"includeProviders":false}));
+    if can_read_status {
+        info["features"]["daemonStatusRpc"] = json!(true);
+    }
+    if can_read_status
+        && host.supervisor.is_some()
+        && lifecycle::restart_authorized(host, &actor, local_owner)
+    {
+        info["features"]["pilsnerRestartKeepTerminals"] = json!(true);
+    }
     if actor
         .check(host.policy.as_ref(), close_items::REQUEST, &Value::Null)
         .is_ok()

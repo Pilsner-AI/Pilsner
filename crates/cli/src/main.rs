@@ -206,6 +206,8 @@ enum Daemon {
     #[command(alias = "foreground")]
     Run(daemon_lifecycle::Launch),
     #[command(hide = true)]
+    BackgroundWorker(daemon_lifecycle::Launch),
+    #[command(hide = true)]
     DesktopBridge(desktop_bridge::Options),
     /// Start the local daemon and wait until it is ready.
     Start(daemon_lifecycle::Start),
@@ -854,7 +856,10 @@ async fn execute(mut cli: Cli) -> Result<()> {
             return Ok(());
         }
         Command::Daemon(Daemon::Run(launch)) => {
-            return daemon_lifecycle::foreground(home, cli.host.as_deref(), launch).await;
+            return daemon_lifecycle::worker(home, cli.host.as_deref(), launch, false).await;
+        }
+        Command::Daemon(Daemon::BackgroundWorker(launch)) => {
+            return daemon_lifecycle::worker(home, cli.host.as_deref(), launch, true).await;
         }
         Command::Daemon(Daemon::Start(start)) => {
             return daemon_lifecycle::execute(

@@ -103,6 +103,9 @@ async fn pinned_status_reports_live_identity_and_reuses_status_authority() -> Re
     let mut visitor = Client::connect(&url, Auth::Password(password.into())).await?;
     let token = fs::read_to_string(home.join("runtime/local-credential"))?;
     let mut owner = Client::connect(&url, Auth::Local(token.clone())).await?;
+    assert_ne!(visitor.info["features"]["daemonStatusRpc"], true);
+    assert_eq!(owner.info["features"]["daemonStatusRpc"], true);
+    assert_ne!(owner.info["features"]["pilsnerRestartKeepTerminals"], true);
     assert!(visitor.request("status", json!({})).await.is_err());
     let denied = status(&mut visitor, "visitor", json!({})).await?;
     assert_eq!(denied["type"], "rpc_error");
