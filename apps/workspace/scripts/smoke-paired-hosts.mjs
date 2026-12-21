@@ -63,6 +63,7 @@ try {
   let routeRequests = 0;
   let observed = 0;
   let advertised;
+  let registrationId;
   const sockets = new Set();
   const errors = [];
   const scan = text => { leaked ||= secrets.some(secret => text.includes(secret)); };
@@ -84,6 +85,9 @@ try {
       if (typeof payload !== "string" || !payload.startsWith("{")) return;
       scan(payload);
       const { message } = JSON.parse(payload);
+      if (message?.type === "hosts.list.response") {
+        registrationId = message.payload.directory.hosts.find(host => host.serverId === added.id)?.registrationId;
+      }
       if (message?.type === "status" && message.payload?.status === "server_info") {
         const features = message.payload.features;
         advertised = { paired: features?.pilsnerPairedHosts === true, full: features?.connectedHosts === true };
@@ -93,8 +97,10 @@ try {
   const route = "http://" + endpoint.listen + "/settings/hosts/" + endpoint.serverId + "/devices";
   await page.goto(route);
   const card = page.getByTestId("devices-connected-hosts-card");
-  const row = card.getByTestId("devices-outbound-host-" + added.id);
+  await expect.poll(() => registrationId, { timeout: 20000 }).toMatch(/^reg_/);
+  const row = card.getByTestId("devices-outbound-host-" + registrationId);
   await expect(row).toContainText("Assembly fixture", { timeout: 20000 });
+  await expect(row).toContainText("Paired host (on demand)");
   assert.deepEqual(advertised, { paired: true, full: false });
   assert.ok(ticketCount() > 0 && observed > 0);
   // Opening settings should not contact the peer. Explicit CLI status still can.
