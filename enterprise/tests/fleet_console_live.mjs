@@ -1,0 +1,228 @@
+// Run against a compiled pilsner-enterprise; all HTTP traffic stays on loopback.
+import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
+import { promisify } from "node:util";
+
+assert.ok(process.argv[2], "Pass the compiled pilsner-enterprise executable");
+const binary = resolve(process.argv[2]);
+const { chromium } = createRequire(import.meta.url)(process.env.PILSNER_PLAYWRIGHT_MODULE ?? "playwright");
+const run = promisify(execFile);
+const temp = await mkdtemp(join(tmpdir(), "pilsner-fleet-console-"));
+const org = "fleet-fixture";
+const machine = "unit-a";
+const spare = "unit-b";
+const keyId = "browser-fixture";
+const administrator = randomBytes(32).toString("hex");
+const reader = randomBytes(32).toString("hex");
+const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+const keyBytes = publicKey.export({ format: "der", type: "spki" }).subarray(-32);
+const now = Math.floor(Date.now() / 1000);
+const trust = join(temp, "trust.json");
+const credentials = join(temp, "credentials.json");
+const managementDb = join(temp, "management.sqlite");
+const machineDb = join(temp, "machine.sqlite");
+const keyFile = join(temp, "machine.key");
+const tokenFile = join(temp, "enrollment.token");
+const env = { HOME: temp, TMPDIR: temp, LANG: "C.UTF-8", PATH: "/usr/bin:/bin" };
+const privateValues = [administrator, reader];
+
+async function privateFile(file, value) {
+  await writeFile(file, value, { mode: 0o600, flag: "wx" });
+}
+
+function signed(domain, terms) {
+  const payload = Buffer.from(JSON.stringify(terms));
+  const message = Buffer.concat([Buffer.from("pilsner-enterprise/" + domain + "/v1\0" + keyId + "\0"), payload]);
+  const signature = sign(null, message, privateKey).toString("base64url");
+  privateValues.push(signature);
+  return JSON.stringify({ key_id: keyId, payload: payload.toString("base64url"), signature });
+}
+
+function license(revision) {
+  return signed("license", {
+    schema: 1, license_id: "fleet-browser-license", organization_id: org, revision,
+    not_before: now - 60, expires_at: now + 3600, max_machines: revision === 1 ? 3 : 4,
+    machine_ids: [machine, spare], revoked: false,
+  });
+}
+
+function policy() {
+  return signed("policy-lease", {
+    schema: 1, organization_id: org, machine_id: machine, license_id: "fleet-browser-license",
+    license_revision: 1, revision: 1, issued_at: now - 20, expires_at: now + 1800, rules: [],
+  });
+}
+
+async function cli(db, ...args) {
+  try {
+    const { stdout } = await run(binary, ["--db", db, "--trust-file", trust, ...args], {
+      cwd: temp, env, timeout: 15_000,
+    });
+    return JSON.parse(stdout);
+  } catch {
+    throw new Error("Enterprise fixture command failed: " + args[0]);
+  }
+}
+
+async function loopbackPort() {
+  const server = createServer();
+  await new Promise((ok, fail) => server.once("error", fail).listen(0, "127.0.0.1", ok));
+  const port = server.address().port;
+  await new Promise((ok, fail) => server.close((error) => error ? fail(error) : ok()));
+  return port;
+}
+
+let child;
+let closed;
+let browser;
+let origin;
+async function startService() {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const port = await loopbackPort();
+    child = spawn(binary, [
+      "--db", managementDb, "--trust-file", trust,
+      "serve", "--listen", "127.0.0.1:" + port, "--credentials-file", credentials,
+    ], { cwd: temp, env, stdio: "ignore" });
+    let exited = false;
+    child.once("error", () => { exited = true; });
+    closed = new Promise((ok) => child.once("close", () => { exited = true; ok(); }));
+    const address = "http://127.0.0.1:" + port;
+    for (let tick = 0; tick < 100 && !exited; tick += 1) {
+      try {
+        const response = await fetch(address + "/console", { signal: AbortSignal.timeout(500) });
+        const body = await response.text();
+        if (response.ok && body.includes("id=\"fleet-results\"") && !exited) return address;
+      } catch {
+        // The server has not bound the selected port yet.
+      }
+      await pause(40);
+    }
+    if (!exited) child.kill("SIGTERM");
+    await closed;
+  }
+  throw new Error("Enterprise fixture did not serve the fleet console");
+}
+
+async function http(method, path, body, token) {
+  const response = await fetch(origin + path, {
+    method,
+    signal: AbortSignal.timeout(10_000),
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
+    body: JSON.stringify(body),
+  });
+  assert.ok(response.ok, "Enterprise fixture request failed (HTTP " + response.status + ")");
+  return response.json();
+}
+
+try {
+  await privateFile(trust, JSON.stringify({
+    license_keys: { [keyId]: keyBytes.toString("hex") },
+    policy_keys: { [keyId]: keyBytes.toString("hex") },
+  }));
+  await privateFile(credentials, JSON.stringify([
+    [org, "administrator", administrator], [org, "reader", reader],
+  ].map(([organization_id, role, token]) => ({
+    organization_id, role, token_sha256: createHash("sha256").update(token).digest("hex"),
+  }))));
+  origin = await startService();
+  browser = await chromium.launch({ channel: "chrome", headless: true });
+  const page = await browser.newPage({ viewport: { width: 1200, height: 850 } });
+  page.setDefaultTimeout(7_500);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.name));
+  await page.goto(origin + "/console");
+  const scope = page.locator("#scope");
+  const inventory = page.getByRole("region", { name: "Machine inventory" });
+  const refresh = inventory.getByRole("button", { name: "Refresh fleet" });
+  const results = inventory.getByRole("list", { name: "Machines" });
+  const row = (id) => results.getByRole("listitem").filter({ has: page.getByText(id, { exact: true }) });
+  const notice = (value) => inventory.getByRole("status").getByText(value, { exact: true }).waitFor();
+  const denied = "Could not load the fleet inventory. Check your management access and refresh to try again.";
+
+  async function connect(organization, token) {
+    await scope.getByLabel("Organization").fill(organization);
+    await scope.getByLabel("Machine").fill(machine);
+    await scope.getByLabel("Management token").fill(token);
+    await scope.getByRole("button", { name: "Connect" }).click();
+  }
+
+  async function upload(kind, path) {
+    const form = page.locator("#install");
+    await form.getByLabel("Document type").selectOption(kind);
+    await form.getByLabel("Signed document").setInputFiles(path);
+    const method = page.waitForResponse((response) => response.request().method() === "PUT");
+    await form.getByRole("button", { name: "Install document" }).click();
+    assert.ok((await method).ok(), "Console did not install the signed fixture document");
+    await page.locator("#notice").getByText("Signed document installed.", { exact: true }).waitFor();
+  }
+
+  await connect(org, administrator);
+  await page.locator("#notice").getByText("Connected to " + org + " / " + machine + ".", { exact: true }).waitFor();
+  await notice(denied);
+  const initial = join(temp, "license-first.json");
+  await privateFile(initial, license(1));
+  await upload("license", initial);
+  assert.equal(await page.locator("#edition").innerText(), "enterprise");
+  await notice("Showing 2 machines for " + org + ".");
+  assert.equal(await inventory.locator("#fleet-revision").innerText(), "1");
+  assert.equal(await inventory.locator("#fleet-capacity").innerText(), "3");
+  assert.equal(await inventory.locator("#fleet-assigned").innerText(), "2");
+  assert.equal(await inventory.locator("#fleet-enrolled").innerText(), "0");
+  await row(spare).getByText("Not enrolled", { exact: true }).waitFor();
+
+  const path = "/v1/organizations/" + org + "/machines/" + machine;
+  const enrollment = await http("POST", path + "/enrollment", { seconds: 120 }, administrator);
+  privateValues.push(enrollment.token);
+  await privateFile(tokenFile, enrollment.token);
+  await cli(machineDb, "machine-key", keyFile);
+  const proof = await cli(machineDb, "enrollment-proof", org, machine, "--token-file", tokenFile, "--key-file", keyFile);
+  privateValues.push(proof.signature);
+  await http("PUT", path + "/enrollment", proof);
+  await refresh.click();
+  await row(machine).getByText("No current lease", { exact: true }).waitFor();
+
+  const lease = join(temp, "lease-first.json");
+  await privateFile(lease, policy());
+  await upload("policy", lease);
+  await row(machine).getByText("Awaiting fetch", { exact: true }).waitFor();
+  assert.equal(await inventory.locator("#fleet-enrolled").innerText(), "1");
+  await row(spare).getByText("Not enrolled", { exact: true }).waitFor();
+
+  const fetched = await cli(machineDb, "reconcile-policy", org, machine,
+    "--management-origin", origin, "--key-file", keyFile);
+  assert.equal(fetched.policy_revision, 1);
+  await refresh.click();
+  await row(machine).getByText("Served", { exact: true }).waitFor();
+  assert.match(await row(machine).filter({ hasText: "Last fetch (UTC)" }).innerText(), /Last fetch \(UTC\)\s+\d{4}-/);
+
+  const renewal = join(temp, "license-second.json");
+  await privateFile(renewal, license(2));
+  await upload("license", renewal);
+  await row(machine).getByText("No current lease", { exact: true }).waitFor();
+  assert.equal(await inventory.locator("#fleet-revision").innerText(), "2");
+  assert.equal(await inventory.locator("#fleet-capacity").innerText(), "4");
+
+  await connect(org, reader);
+  await notice("Showing 2 machines for " + org + ".");
+  await connect("denied-organization", reader);
+  await notice(denied);
+  assert.equal(await results.getByRole("listitem").count(), 0);
+  assert.ok(await inventory.locator("#fleet-summary").isHidden());
+  assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
+  const text = await page.locator("body").innerText();
+  assert.ok(privateValues.every((secret) => !text.includes(secret)), "Console exposed fixture credentials or proof");
+  assert.deepEqual(errors, []);
+  console.log("PASS live fleet console: license installation, seat use, pending lease, served, renewal and denied scope");
+} finally {
+  await browser?.close();
+  if (child && child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+  await closed;
+  await rm(temp, { recursive: true, force: true });
+}

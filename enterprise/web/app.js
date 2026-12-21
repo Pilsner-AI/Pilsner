@@ -77,6 +77,12 @@ function clearFleet() {
   el("fleet-rows").replaceChildren();
 }
 
+function resetFleet() {
+  fleet = { busy: false, after: "", next: "" };
+  clearFleet();
+  fleetControls();
+}
+
 function element(tag, value, className) {
   const node = document.createElement(tag);
   if (value !== undefined) node.textContent = value;
@@ -118,6 +124,7 @@ async function loadFleet(after = "") {
     const query = new URLSearchParams({ limit: String(FLEET_LIMIT) });
     if (after) query.set("after", after);
     const page = await request(`/machines?${query}`, {}, session);
+    if (current !== fleet) return;
     const rows = page?.machines;
     let previous = after;
     if (page?.organization_id !== session.org || !Array.isArray(rows) || rows.length > FLEET_LIMIT ||
@@ -172,9 +179,7 @@ action("scope", async (values) => {
   el("audit-rows").replaceChildren();
   el("directory-list").replaceChildren();
   for (const field of ["edition", "reason", "expiration", "revision"]) el(field).textContent = "-";
-  fleet = { busy: false, after: "", next: "" };
-  clearFleet();
-  fleetControls();
+  resetFleet();
   fleetNote("Connect to see the fleet inventory.");
   message("Connecting...");
   void loadFleet();
@@ -188,7 +193,9 @@ action("install", async (values, session) => {
   const path = values.get("kind") === "policy" ? machine(session) + "/policy" : "/license";
   await request(path, { method: "PUT", body: JSON.stringify({ signed: await doc.text() }) }, session);
   el("install").reset();
-  await refresh(session);
+  resetFleet();
+  await Promise.all([refresh(session), loadFleet()]);
+  session.abort.signal.throwIfAborted();
   message("Signed document installed.");
 });
 
