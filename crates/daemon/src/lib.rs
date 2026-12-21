@@ -449,17 +449,15 @@ async fn serve_inner(
                     move |ctx, op| {
                         let linked = linked.clone();
                         async move {
-                            let (action, args) = op.rpc();
-                            linked.policy.authorize(
-                                access::Origin::Device,
-                                Some(&ctx.device_id),
-                                action,
-                                &args,
-                            )?;
                             let principal = access::Principal {
                                 origin: access::Origin::Device,
                                 session: Some(ctx.device_id.clone().into()),
                             };
+                            if let pilsner_host_links::Operation::DirectoryRead { request } = &op {
+                                return wire::paired_read::read(&linked, &principal, request).await;
+                            }
+                            let (action, args) = op.rpc();
+                            principal.check(linked.policy.as_ref(), action, &args)?;
                             linked
                                 .dispatch(
                                     &principal,

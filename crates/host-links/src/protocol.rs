@@ -7,6 +7,9 @@ use uuid::Uuid;
 use crate::RelayEndpoint;
 
 pub(crate) const MAX_MESSAGE: usize = 96 * 1024;
+const MAX_READ_REQUEST_BYTES: usize = 4096;
+const MAX_READ_PAGE: u64 = 100;
+const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 const INVITE_PREFIX: &str = "pilsner-invite-v1.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,7 +35,16 @@ impl Scope {
     }
 
     pub fn allows(self, operation: &Operation) -> bool {
-        self == Self::Interact || !matches!(operation, Operation::SendPrompt { .. })
+        match operation {
+            Operation::Status
+            | Operation::Projects
+            | Operation::Workspaces
+            | Operation::Agents
+            | Operation::Agent { .. }
+            | Operation::Timeline { .. }
+            | Operation::DirectoryRead { .. } => true,
+            Operation::SendPrompt { .. } => self == Self::Interact,
+        }
     }
 }
 
@@ -47,9 +59,16 @@ pub enum Operation {
     Agent { id: String },
     Timeline { id: String, after: u64, limit: u16 },
     SendPrompt { id: String, prompt: String },
+    DirectoryRead { request: Value },
 }
 
 impl Operation {
+    /// Construct a request for a bounded, one-shot public directory read.
+    pub fn directory_read(request: Value) -> Result<Self> {
+        directory_request(&request)?;
+        Ok(Self::DirectoryRead { request })
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
         match self {
             Self::Agent { id } | Self::Timeline { id, .. } | Self::SendPrompt { id, .. } => {
@@ -62,6 +81,7 @@ impl Operation {
                 (1..=100).contains(limit) && *after <= i64::MAX as u64,
                 "invalid timeline bounds"
             ),
+            Self::DirectoryRead { request } => directory_request(request)?,
             Self::SendPrompt { prompt, .. } => ensure!(
                 !prompt.trim().is_empty() && prompt.len() <= 12 * 1024 && !prompt.contains('\0'),
                 "invalid prompt"
@@ -83,8 +103,218 @@ impl Operation {
                 ("agent.logs", json!({"id":id,"after":after,"limit":limit}))
             }
             Self::SendPrompt { id, prompt } => ("agent.send", json!({"id":id,"prompt":prompt})),
+            // Dedicated daemon adapter only; never extract a callable RPC from the request.
+            Self::DirectoryRead { .. } => ("directory.read", json!({})),
         }
     }
+}
+
+fn fields(value: &Value, allowed: &[&str]) -> Result<()> {
+    ensure!(
+        value
+            .as_object()
+            .is_some_and(|object| object.keys().all(|key| allowed.contains(&key.as_str()))),
+        "invalid directory read fields"
+    );
+    Ok(())
+}
+
+fn bounded_text(value: &Value, maximum: usize, empty: bool) -> Result<()> {
+    ensure!(
+        value
+            .as_str()
+            .is_some_and(|text| (empty || !text.is_empty())
+                && text.len() <= maximum
+                && !text.chars().any(char::is_control)),
+        "invalid directory read string"
+    );
+    Ok(())
+}
+
+fn bounded_id(value: &Value) -> Result<()> {
+    valid_id(value.as_str().unwrap_or_default())
+}
+
+fn page_limit(value: &Value) -> Result<()> {
+    ensure!(
+        value
+            .as_u64()
+            .is_some_and(|limit| (1..=MAX_READ_PAGE).contains(&limit)),
+        "invalid directory page limit"
+    );
+    Ok(())
+}
+
+fn directory_request(request: &Value) -> Result<()> {
+    let kind = request["type"].as_str().unwrap_or_default();
+    bounded_text(&request["requestId"], 128, false)?;
+    match kind {
+        "fetch_agent_request" | "fetch_workspace_request" => {
+            let identifier = if kind == "fetch_agent_request" {
+                "agentId"
+            } else {
+                "workspaceId"
+            };
+            fields(request, &["type", "requestId", identifier])?;
+            bounded_id(&request[identifier])?;
+        }
+        "fetch_agents_request" | "fetch_workspaces_request" => {
+            fields(
+                request,
+                &[
+                    "type",
+                    "requestId",
+                    "filter",
+                    "page",
+                    "sort",
+                    "order",
+                    "scope",
+                    "includeBackground",
+                ],
+            )?;
+            let agents = kind == "fetch_agents_request";
+            if let Some(scope) = request.get("scope") {
+                ensure!(agents && scope == "active", "invalid directory scope");
+            }
+            if let Some(order) = request.get("order") {
+                ensure!(
+                    agents && matches!(order.as_str(), Some("updated_at" | "attention")),
+                    "invalid directory order"
+                );
+            }
+            if let Some(background) = request.get("includeBackground") {
+                ensure!(
+                    background.is_boolean(),
+                    "invalid directory background filter"
+                );
+            }
+            if let Some(filter) = request.get("filter") {
+                let resource = if agents { "workspaceId" } else { "projectId" };
+                fields(
+                    filter,
+                    &[
+                        "query",
+                        "cwd",
+                        resource,
+                        "includeBackground",
+                        "excludeSubagents",
+                        "includeInternal",
+                        "includeArchived",
+                        "archivedOnly",
+                    ],
+                )?;
+                for key in ["query", "cwd"] {
+                    if let Some(value) = filter.get(key) {
+                        bounded_text(value, 512, key == "query")?;
+                    }
+                }
+                if let Some(value) = filter.get(resource) {
+                    bounded_id(value)?;
+                }
+                for key in ["includeInternal", "includeArchived", "archivedOnly"] {
+                    if let Some(flag) = filter.get(key) {
+                        ensure!(
+                            flag == false,
+                            "private or archived directory views are unavailable"
+                        );
+                    }
+                }
+                if let Some(flag) = filter.get("includeBackground") {
+                    ensure!(flag.is_boolean(), "invalid directory background filter");
+                }
+                if let Some(flag) = filter.get("excludeSubagents") {
+                    ensure!(
+                        agents && flag.is_boolean(),
+                        "invalid directory subagent filter"
+                    );
+                }
+            }
+            if let Some(page) = request.get("page") {
+                fields(page, &["limit", "cursor"])?;
+                page_limit(&page["limit"])?;
+                if let Some(cursor) = page.get("cursor") {
+                    bounded_text(cursor, 2048, false)?;
+                }
+            }
+            if let Some(sort) = request.get("sort") {
+                let rows = sort
+                    .as_array()
+                    .filter(|rows| !rows.is_empty() && rows.len() <= 4)
+                    .ok_or_else(|| anyhow::anyhow!("invalid directory sort"))?;
+                let keys: &[&str] = if agents {
+                    &["status_priority", "created_at", "updated_at", "title"]
+                } else {
+                    &["status_priority", "activity_at", "name", "project_id"]
+                };
+                let mut seen = std::collections::BTreeSet::new();
+                for row in rows {
+                    fields(row, &["key", "direction"])?;
+                    let key = row["key"].as_str().unwrap_or_default();
+                    ensure!(
+                        keys.contains(&key)
+                            && seen.insert(key)
+                            && matches!(row["direction"].as_str(), Some("asc" | "desc")),
+                        "invalid directory sort"
+                    );
+                }
+            }
+        }
+        "fetch_agent_timeline_request" => {
+            fields(
+                request,
+                &[
+                    "type",
+                    "requestId",
+                    "agentId",
+                    "cursor",
+                    "direction",
+                    "limit",
+                    "projection",
+                    "mergeWindow",
+                    "wholeTurns",
+                ],
+            )?;
+            bounded_id(&request["agentId"])?;
+            if let Some(limit) = request.get("limit") {
+                page_limit(limit)?;
+            }
+            if let Some(direction) = request.get("direction") {
+                ensure!(
+                    matches!(direction.as_str(), Some("tail" | "before" | "after")),
+                    "invalid timeline direction"
+                );
+            }
+            if let Some(projection) = request.get("projection") {
+                ensure!(
+                    projection == "projected",
+                    "raw timeline projection is unavailable"
+                );
+            }
+            if let Some(whole) = request.get("wholeTurns") {
+                ensure!(whole == false, "unbounded timeline view is unavailable");
+            }
+            if let Some(merge) = request.get("mergeWindow") {
+                ensure!(merge.is_boolean(), "invalid timeline merge window");
+            }
+            if let Some(cursor) = request.get("cursor") {
+                fields(cursor, &["epoch", "seq"])?;
+                bounded_text(&cursor["epoch"], 128, false)?;
+                ensure!(
+                    cursor["seq"]
+                        .as_u64()
+                        .is_some_and(|seq| seq <= MAX_SAFE_INTEGER),
+                    "invalid timeline cursor"
+                );
+            }
+        }
+        _ => anyhow::bail!("unsupported directory read"),
+    }
+    // Check size after structural bounds, before asking serde to allocate.
+    ensure!(
+        serde_json::to_vec(request)?.len() <= MAX_READ_REQUEST_BYTES,
+        "directory read request is too large"
+    );
+    Ok(())
 }
 
 pub(crate) fn valid_id(id: &str) -> Result<()> {
