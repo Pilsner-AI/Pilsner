@@ -29,6 +29,7 @@ impl Host {
         let (canonical, wire) = match method {
             "agent.discover" => ("agent.list", "fetch_agents_request"),
             "agent.status" => ("agent.get", "fetch_agent_request"),
+            "agent.activity" => ("agent.logs", "fetch_agent_timeline_request"),
             "workspace.discover" => ("workspace.list", "fetch_workspaces_request"),
             "workspace.inspect" => ("workspace.get", "fetch_workspace_request"),
             _ => anyhow::bail!("unsupported paired read"),
@@ -52,14 +53,23 @@ impl Host {
             .try_acquire_owned()
             .context("host read capacity reached")?;
         let path = self.home.join("data/pilsner.db");
-        let attention = wire::directory::attention(self).await;
         let providers = self.config.read().await.catalog.enabled_ids();
         let terminals = self.terminal_activity.priorities().await;
         let query = (method.to_owned(), args.clone());
         let mut result = tokio::task::spawn_blocking(move || {
             let _slot = permit;
             Store::read_snapshot(&path, |db| {
-                db.paired_tool_read(&query.0, &query.1, &attention, &providers, &terminals)
+                if query.0 == "agent.activity" {
+                    return db.paired_agent_activity(
+                        query.1["agentId"]
+                            .as_str()
+                            .context("missing exact agent ID")?,
+                        query.1["limit"]
+                            .as_u64()
+                            .context("missing activity limit")? as usize,
+                    );
+                }
+                db.paired_tool_read(&query.0, &query.1, &[], &providers, &terminals)
             })
         })
         .await??;
@@ -67,7 +77,7 @@ impl Host {
         // whole page on denial so a total or cursor cannot leak the hidden row.
         let resources = match method {
             "agent.status" => std::slice::from_ref(&result["snapshot"]),
-            "workspace.inspect" => std::slice::from_ref(&result),
+            "workspace.inspect" | "agent.activity" => std::slice::from_ref(&result),
             _ => result[if method == "agent.discover" {
                 "agents"
             } else {
@@ -84,10 +94,10 @@ impl Host {
             check("workspace.get", &scope)?;
             check("fetch_workspace_request", &scope)?;
             if method.starts_with("agent.") {
-                let agent = row[if method == "agent.discover" {
-                    "agentId"
-                } else {
+                let agent = row[if method == "agent.status" {
                     "id"
+                } else {
+                    "agentId"
                 }]
                 .as_str()
                 .context("missing agent")?;
@@ -95,10 +105,22 @@ impl Host {
                 scope["agentId"] = json!(agent);
                 check("agent.get", &scope)?;
                 check("fetch_agent_request", &scope)?;
+                if method == "agent.activity" {
+                    scope["limit"] = args["limit"].clone();
+                    check(canonical, &scope)?;
+                    check(wire, &scope)?;
+                }
             }
             check(method, &scope)?;
         }
         authorize()?;
+        if method == "agent.activity" {
+            // These fields bind the resource for policy. Only the activity
+            // summary belongs to the remote tool contract.
+            let fields = result.as_object_mut().context("invalid activity")?;
+            fields.remove("workspaceId");
+            fields.remove("cwd");
+        }
         result["serverId"] = json!(self.server_id);
         Ok(result)
     }

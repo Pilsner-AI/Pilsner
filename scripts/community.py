@@ -68,6 +68,7 @@ ALLOW = [
     "tests/mcp_activity_journey.py", "tests/mcp_schedules_journey.py", "tests/mcp_terminal_journey.py",
     "tests/mcp_create_journey.py", "tests/mcp_actions_journey.py", "tests/mcp_workspace_actions_journey.py",
     "tests/mcp_heartbeats_journey.py", "tests/mcp_permissions_journey.py", "tests/mcp_hosts_journey.py",
+    "tests/mcp_paired_activity_journey.py",
     "tests/mcp_watches_journey.py", "tests/mcp_voice_journey.py", "tests/mcp_notify_journey.py",
     "tests/dictation_journey.py", "tests/live_voice_journey.py",
     "tests/home_recovery_journey.py", "tests/home_recovery_wire.mjs", "tests/schedule_wire_journey.py",

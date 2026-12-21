@@ -65,6 +65,8 @@ struct DestinationRules {
     agent: String,
     workspace: String,
     deny_workspace: bool,
+    deny_history: bool,
+    denied_history: bool,
     revoke_manager_on_agent: bool,
     seen_agent: bool,
     denied_workspace: bool,
@@ -83,10 +85,22 @@ impl AccessPolicy for DestinationPolicy {
         method: &str,
         input: &Value,
     ) -> Result<()> {
-        if !matches!(method, "agent.get" | "workspace.get") {
+        if !matches!(method, "agent.get" | "workspace.get" | "agent.logs") {
             return Ok(());
         }
         let mut rules = self.rules.lock().unwrap();
+        if method == "agent.logs"
+            && rules.deny_history
+            && input["id"] == rules.agent
+            && input["workspaceId"] == rules.workspace
+        {
+            ensure!(
+                origin == Origin::Device && session == Some(rules.device.as_str()),
+                "{POLICY_ERROR}"
+            );
+            rules.denied_history = true;
+            anyhow::bail!("{POLICY_ERROR}");
+        }
         // Match the resource check after lookup, where both IDs are known.
         if method == "agent.get"
             && input["agentId"] == rules.agent
@@ -377,6 +391,28 @@ async fn paired_mcp_reads_enforce_manager_and_destination_policy() -> Result<()>
     }
     let reply = read(&mut owner, inspect, &credentials).await?;
     result(&reply, server, "workspace.inspect")?;
+
+    let activity = route("agent.activity", json!({"agentId":agent_id, "limit":20}));
+    destination_policy.rules.lock().unwrap().deny_history = true;
+    refused(
+        &read(&mut owner, activity.clone(), &credentials).await?,
+        "history policy denial",
+    )?;
+    {
+        let mut rules = destination_policy.rules.lock().unwrap();
+        ensure!(
+            rules.denied_history,
+            "history check missed the resolved workspace"
+        );
+        rules.deny_history = false;
+    }
+    let reply = read(&mut owner, activity, &credentials).await?;
+    let data = result(&reply, server, "agent.activity")?;
+    ensure!(
+        data["agentId"] == agent_id
+            && data.get("workspaceId").is_none()
+            && data.get("cwd").is_none()
+    );
 
     manager_policy.checks.lock().unwrap().clear();
     {

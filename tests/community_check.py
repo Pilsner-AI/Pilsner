@@ -49,6 +49,7 @@ JOURNEYS = (
     "stream_burst_journey",
     "mcp_create_journey", "mcp_actions_journey", "mcp_workspace_actions_journey",
     "mcp_heartbeats_journey", "mcp_permissions_journey", "mcp_hosts_journey",
+    "mcp_paired_activity_journey",
     "permit_cli_journey", "provider_cli_journey", "opencode_variant_journey",
     "acp_owner_journey",
     "acp_bundled_journey",
