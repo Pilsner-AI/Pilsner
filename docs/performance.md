@@ -344,6 +344,31 @@ were checked independently. Reports (SHA-256):
 - terminal-electron-79-01.json: `ead6242a36c77fcf24f764fa6b3500d99a5a7cdea226d7a76ea1c58d9c94e13b`
 - terminal-chromium-79-01.json: `faae3131761a49a6b107ed41f8b8691930c2f4c8fb1c3f9f3b547d3e367461c9`
 
+## Virtual display timing
+
+The scrolling Linux Electron probe measured 39.28 ms p95 without agent
+load and 41.89 ms with 20 streams on c759a21 (terminal-pixel-84-03.json).
+The matching DOM percentiles were 33.8 and 34.1 ms. The display value
+comes from a marker in the real xterm output on private Xvfb, not an
+animation callback. The 35 ms visible-response target remains open.
+
+An experiment using a synchronous xterm refresh for short in-viewport
+replies was rejected. Both packages used the same host, worker, Electron,
+and native engine; only the terminal runtime differed in the web source.
+At 20 streams, with 150 measured keys after eight warmups per run:
+
+| Workload | Baseline 0df0bd53 DOM / pixel p95 | Candidate 4dc12196 DOM / pixel p95 |
+| --- | ---: | ---: |
+| Printable reply | 32.0 / 35.83 ms | 17.3 / 38.30 ms |
+| Printable reply, order reversed | 32.4 / 35.87 ms | 17.1 / 38.56 ms |
+| Scrolling colored reply | 34.7 / 43.08 ms | 34.0 / 41.75 ms |
+
+The immediate refresh changed the DOM earlier but did not improve the
+observed typing response. Scrolling was outside the candidate path.
+Every synthetic stream matched the generated sequence. Raw records:
+terminal-85-type-{base,echo}-{01,02}.json and terminal-85-scroll-{base,echo}-01.json.
+Repeat on accelerated display hardware before inferring device performance.
+
 ## Embedded diagram payload
 
 In the isolated production web export for Mermaid 12.4.1 (2177718),

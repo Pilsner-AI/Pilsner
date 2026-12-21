@@ -24,13 +24,33 @@ from terminal_raw import measure as measure_raw
 PULSE = r"""
 import os, tty
 tty.setraw(0)
-os.write(1, b"PULSE_READY\r\n")
+pixel = os.path.exists("pixel-trial")
+typing = os.path.exists("typing-trial")
+if typing:
+    os.write(1, b"\x1b[?25l\x1b[2;1H")
+elif pixel:
+    # Start at the bottom. Scrolling keeps the latest completed echo on the same row.
+    os.write(1, b"\x1b[999;1H")
+def emit(index, text):
+    if typing and index >= 0:
+        # The untimed reset selected this background. The echo itself is plain ASCII.
+        os.write(1, b"          " + text)
+        return
+    if pixel:
+        color = b"51;153;255" if index < 0 else (b"225;82;66" if index % 2 else b"14;172;105")
+        text = b"\x1b[48;2;" + color + b"m          \x1b[0m" + text
+    os.write(1, text + b"\r\n")
+emit(-1, b"PULSE_READY")
 for i in range(1100):
+    if typing:
+        assert os.read(0, 1) == b"."
+        color = b"225;82;66" if i % 2 else b"14;172;105"
+        os.write(1, b"\x1b[2;1H\x1b[48;2;51;153;255m          \x1b[0m\x1b[K\x1b[2;1H\x1b[48;2;" + color + b"m")
     key = os.read(0, 1)
     if key == b"0":
         break
     assert b"a" <= key <= b"z"
-    os.write(1, b"K%05d:%s;\r\n" % (i, key))
+    emit(i, b"K%05d:%s;" % (i, key))
 os.write(1, b"PULSE_DONE\r\n")
 """
 
@@ -80,7 +100,7 @@ def desktop_artifacts(desktop, binary, dist):
     return {name: checksum(path) for name, path in artifacts.items()}
 
 
-def trial(binary, dist, samples, streams, desktop=None, *, raw=False):
+def trial(binary, dist, samples, streams, desktop=None, *, raw=False, pixel=None, typing=False):
     with tempfile.TemporaryDirectory(prefix="term-ui-") as scratch:
         root = Path(scratch).resolve()
         home = root / "home"
@@ -88,6 +108,10 @@ def trial(binary, dist, samples, streams, desktop=None, *, raw=False):
         repo = root / "Timing"
         repo.mkdir()
         (repo / "pulse.py").write_text(PULSE)
+        if pixel:
+            (repo / "pixel-trial").touch()
+        if typing:
+            (repo / "typing-trial").touch()
         (home / "pw").write_text(secrets.token_hex(32))
         (home / "pw").chmod(0o600)
         providers = {name: {"disabled": True, "probe": False} for name in
@@ -112,6 +136,11 @@ def trial(binary, dist, samples, streams, desktop=None, *, raw=False):
             ))
 
         node_env = os.environ.copy()
+        node_env.pop("PILSNER_TERMINAL_PIXEL", None)
+        prefix = []
+        if pixel:
+            prefix = ["xvfb-run", "--auto-servernum", "--server-args=-screen 0 1440x900x24 -nolisten tcp"]
+            node_env["PILSNER_TERMINAL_PIXEL"] = str(pixel)
         for key in ("PILSNER_TEST_DESKTOP", "PILSNER_DESKTOP_CLI", "PILSNER_DESKTOP_RENDERER"):
             node_env.pop(key, None)
         if desktop is not None:
@@ -152,7 +181,7 @@ def trial(binary, dist, samples, streams, desktop=None, *, raw=False):
                     if desktop is not None:
                         verify_host()
                     record = json.loads(subprocess.check_output(
-                        ["node", HERE / "terminal_browser.mjs", root, str(samples), str(streams)],
+                        [*prefix, "node", HERE / "terminal_browser.mjs", root, str(samples), str(streams)],
                         cwd=root, timeout=130, env=node_env,
                     ))
                     if desktop is not None:
@@ -206,6 +235,10 @@ def main():
     mode.add_argument("--raw", action="store_true", help="measure text input to binary echo without a browser")
     mode.add_argument("--desktop", type=Path, metavar="EXECUTABLE",
                         help="Qualify packaged Electron using this unpacked pilsner-desktop executable")
+    parser.add_argument("--xvfb-pixel", type=Path, metavar="HELPER",
+                        help="Observe a terminal marker on a private Linux Xvfb display (requires --desktop)")
+    parser.add_argument("--typing", action="store_true",
+                        help="Measure isolated printable replies within the viewport (requires --xvfb-pixel)")
     parser.add_argument("--build-revision", help="source revision of the host, worker and optional web build")
     args = parser.parse_args()
     if not sys.platform.startswith("linux") or not 1 <= args.samples <= 1000:
@@ -215,6 +248,11 @@ def main():
     if args.output.exists() or args.output.is_symlink():
         parser.error("use a new output path")
     binary = args.binary.resolve(strict=True)
+    pixel = args.xvfb_pixel.resolve(strict=True) if args.xvfb_pixel else None
+    if args.typing and not pixel:
+        parser.error("--typing requires --xvfb-pixel")
+    if pixel and (not args.desktop or not pixel.is_file() or not os.access(pixel, os.X_OK)):
+        parser.error("--xvfb-pixel needs --desktop and an executable helper")
     if not args.raw and args.dist is None:
         parser.error("browser trials require the web distribution")
     dist = args.dist.resolve(strict=True) if not args.raw else None
@@ -248,8 +286,12 @@ def main():
     if desktop_hashes is not None:
         report["desktop"] = {"sha256": desktop_hashes}
     stages = ("roundTripMs",) if args.raw else ("toSendMs", "roundTripMs", "renderMs", "domMs", "nextFrameMs")
+    if pixel:
+        report["xvfbPixel"] = {"helperSha256": checksum(pixel), "display": "1440x900x24",
+                               "workload": "typing" if args.typing else "scroll"}
+        stages += ("pixelMs",)
     for count in args.streams:
-        record = trial(binary, dist, args.samples, count, desktop, raw=args.raw)
+        record = trial(binary, dist, args.samples, count, desktop, raw=args.raw, pixel=pixel, typing=args.typing)
         for key in stages:
             ordered = sorted(row[key] for row in record["samples"])
             record[key] = {f"p{q}": ordered[ceil(q * len(ordered) / 100) - 1] for q in (50, 95, 99)}

@@ -1,7 +1,9 @@
 // End-to-end input to xterm's DOM renderer on a real, isolated Rust host.
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
 import { createRequire } from "node:module";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -9,6 +11,7 @@ const require = createRequire(new URL("../apps/workspace/package.json", import.m
 const { chromium, _electron } = require(process.env.PILSNER_PLAYWRIGHT_MODULE ?? "playwright");
 const [root, count, streams] = process.argv.slice(2);
 const home = join(root, "home");
+const typing = existsSync(join(root, "Timing/typing-trial"));
 const { listen, serverId } = JSON.parse(readFileSync(join(home, "runtime/endpoint.json"), "utf8"));
 assert.match(listen, /^127\.0\.0\.1:[1-9]\d*$/);
 const base = "http://" + listen;
@@ -18,7 +21,45 @@ const appUrl = "pilsner-app://workspace/";
 const displayArgs = ["--disable-webgl", "--disable-crash-reporter"];
 let application;
 let browser;
+let sampler;
 const errors = [];
+async function observePixel(page, rows, helper) {
+  assert.ok(packaged && isAbsolute(helper));
+  const nativeWindow = await application.browserWindow(page);
+  const bounds = await nativeWindow.evaluate(view => view.getContentBounds());
+  const coords = await rows.evaluate((screen, bounds) => {
+    const marker = Array.from(screen.querySelectorAll("span"))
+      .find(el => getComputedStyle(el).backgroundColor === "rgb(51, 153, 255)");
+    if (!marker) throw new Error("Initial terminal color marker missing");
+    const { x, y, width, height } = marker.getBoundingClientRect();
+    return [bounds.x + x + width / 2, bounds.y + y + height / 2]
+      .map(v => String(Math.floor(v * window.devicePixelRatio)));
+  }, bounds);
+  await nativeWindow.dispose();
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Performance.enable");
+  const { metrics } = await cdp.send("Performance.getMetrics");
+  const origin = metrics.find(m => m.name === "NavigationStart").value * 1000;
+  await cdp.detach();
+  // Chromium NavigationStart and the Linux sampler share CLOCK_MONOTONIC.
+  const before = Number(process.hrtime.bigint()) / 1e6;
+  const now = origin + await page.evaluate(() => performance.now());
+  assert.ok(now >= before - 1 && now <= Number(process.hrtime.bigint()) / 1e6 + 1,
+    "Renderer and sampler clock origins disagree");
+  sampler = spawn(helper, coords, {
+    env: { ...process.env, PILSNER_TEST_XVFB: "1" }, stdio: ["pipe", "pipe", "inherit"],
+  });
+  const lines = createInterface({ input: sampler.stdout })[Symbol.asyncIterator]();
+  assert.equal((await lines.next()).value, "ready");
+  async function read(color) {
+    sampler.stdin.write(color + "\n");
+    const { value } = await lines.next();
+    assert.match(value ?? "", /^[0-9]+$/, "Xvfb marker failed to appear");
+    return Number(value) / 1e6 - origin;
+  }
+  await read("3399ff");
+  return read;
+}
 try {
   let page;
   let chromiumVersion;
@@ -155,6 +196,8 @@ try {
   await page.keyboard.type("python3 -I -B pulse.py");
   await page.keyboard.press("Enter");
   await rows.getByText("PULSE_READY", { exact: false }).first().waitFor();
+  const pixel = process.env.PILSNER_TERMINAL_PIXEL
+    ? await observePixel(page, rows, process.env.PILSNER_TERMINAL_PIXEL) : null;
   if (Number(streams)) {
     writeFileSync(join(root, "begin"), "", { flag: "wx" });
     await delay(750);
@@ -164,6 +207,11 @@ try {
   const warmups = 8;
   let startFrames;
   for (let index = 0; index < Number(count) + warmups; index++) {
+    if (typing) {
+      await page.keyboard.press(".");
+      await pixel("3399ff");
+      await delay(25);
+    }
     // Sweep frame phases instead of always injecting the next key just after rAF.
     const gapMs = (index * 7) % 17;
     if (gapMs) await delay(gapMs);
@@ -192,7 +240,7 @@ try {
           requestAnimationFrame(() => {
             clearTimeout(timer);
             resolve({
-              toSendMs: sent - start, roundTripMs: received - sent,
+              start, toSendMs: sent - start, roundTripMs: received - sent,
               renderMs: domMs - (received - start), domMs, nextFrameMs: performance.now() - start,
             });
           });
@@ -207,8 +255,15 @@ try {
         document.addEventListener("keydown", onKey, true);
       });
     }, { key, expected });
-    await page.keyboard.press(key);
-    const timing = await page.evaluate(() => window.pilsnerEcho);
+    const [shown, timing] = await Promise.all([
+      pixel?.(index % 2 ? "e15242" : "0eac69"),
+      page.keyboard.press(key).then(() => page.evaluate(() => window.pilsnerEcho)),
+    ]);
+    if (pixel) {
+      timing.pixelMs = shown - timing.start;
+      assert.ok(timing.pixelMs >= timing.domMs - 1, "Stale terminal marker");
+    }
+    delete timing.start;
     if (index >= warmups) samples.push({ gapMs, ...timing });
     if (index === warmups - 1) {
       startFrames = streamFrames;
@@ -217,6 +272,7 @@ try {
   }
   writeFileSync(join(root, "measured"), process.hrtime.bigint().toString(), { flag: "wx" });
   const measuredFrames = streamFrames - startFrames;
+  if (typing) await page.keyboard.press(".");
   await page.keyboard.press("0");
   await rows.getByText("PULSE_DONE", { exact: false }).first().waitFor();
   if (Number(streams)) {
@@ -232,6 +288,8 @@ try {
     streamFrames, measuredFrames, samples,
   }));
 } finally {
+  sampler?.stdin.end();
+  sampler?.kill();
   if (application) await application.close();
   if (browser) await browser.close();
 }

@@ -68,6 +68,24 @@ package. Compare the web, CLI and worker hashes in both reports. The desktop
 report also identifies Electron, its archive and both client engines. Check
 the recorded viewport: the app window can be smaller than the display.
 
+On 64-bit Linux with libX11 and Xvfb, compile the optional observer:
+
+    rustc --edition=2024 -D warnings benchmarks/xvfb_pixel.rs -o /path/to/build/xvfb-pixel
+
+Add `--xvfb-pixel /path/to/build/xvfb-pixel` to the packaged command.
+This starts a private 1440 x 900 Xvfb server and uses the native content
+window bounds to locate one cell. The marker alternates between two
+colors in the same terminal write as the numbered echo. The helper
+samples one pixel every half millisecond until the color matches. It
+does not capture the desktop. The harness also requires the exact echo
+in the terminal DOM and checks the two monotonic clocks agree.
+
+By default the marker scrolls with the reply. Add `--typing` for short
+printable replies within the viewport. This second workload sends an
+untimed reset, waits for its marker, and pauses 25 ms before the variable
+inter-key gap. Run both workloads; neither measures physical monitor
+latency or exercises the WebGL renderer.
+
 To measure the host path independently, omit the distribution directory:
 
     python3 -B benchmarks/terminal_browser.py /path/to/release/pilsner \
