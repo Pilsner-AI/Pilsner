@@ -1,3 +1,4 @@
+use crate::settings::{FRAME_OVERHEAD, Limits, MAX_FRAME};
 use axum::{
     Router,
     extract::{
@@ -23,9 +24,6 @@ use tokio::{
     time::{Instant, MissedTickBehavior},
 };
 
-const MAX_FRAME: usize = 32 * 1024 * 1024 - 14;
-const MAX_PENDING: usize = 32;
-const MAX_PENDING_BYTES: usize = 2 * 1024 * 1024;
 const MAX_ROUTES: usize = 256;
 const MAX_PEERS: usize = 16;
 const ATTACH_NUDGE: Duration = Duration::from_secs(10);
@@ -36,6 +34,7 @@ type Pages = Arc<Mutex<HashMap<String, Session>>>;
 
 #[derive(Clone)]
 struct Relay {
+    limits: Limits,
     pages: Pages,
     admission: Arc<Semaphore>,
     bytes: Arc<Semaphore>,
@@ -79,9 +78,43 @@ struct Session {
 struct Connection {
     data: Option<Peer>,
     clients: HashMap<u64, Peer>,
-    pending: VecDeque<Arc<Frame>>,
+    pending: VecDeque<Pending>,
     pending_bytes: usize,
     attachment: Option<Attachment>,
+}
+
+struct Pending {
+    source: u64,
+    len: usize,
+    deadline: Option<Instant>,
+    frame: Arc<Frame>,
+}
+
+impl Connection {
+    fn discard_pending(&mut self, source: u64) {
+        self.pending.retain(|item| {
+            if item.source == source {
+                self.pending_bytes -= item.len;
+                false
+            } else {
+                true
+            }
+        });
+    }
+
+    fn expire_pending(&mut self, now: Instant) {
+        while let Some(item) = self
+            .pending
+            .iter()
+            .find(|item| item.deadline.is_some_and(|end| now >= end))
+        {
+            let source = item.source;
+            if let Some(peer) = self.clients.get(&source) {
+                peer.close(1013, "Data route unavailable");
+            }
+            self.discard_pending(source);
+        }
+    }
 }
 
 enum Attachment {
@@ -125,10 +158,15 @@ impl Peer {
 }
 
 pub fn relay() -> Router {
+    relay_with_limits(Limits::default())
+}
+
+pub fn relay_with_limits(limits: Limits) -> Router {
     let state = Relay {
+        limits,
         pages: Default::default(),
-        admission: Arc::new(Semaphore::new(1024)),
-        bytes: Arc::new(Semaphore::new(128 * 1024 * 1024)),
+        admission: Arc::new(Semaphore::new(limits.connections)),
+        bytes: Arc::new(Semaphore::new(limits.ingress)),
         sequence: Arc::new(AtomicU64::new(1)),
     };
     Router::new()
@@ -189,6 +227,7 @@ async fn serve(mut socket: WebSocket, relay: Relay, route: Route, _permit: Owned
             .await;
         return;
     }
+    let mut waiting_until = None;
     let mut attachments = tokio::time::interval_at(Instant::now() + ATTACH_SWEEP, ATTACH_SWEEP);
     attachments.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
@@ -202,9 +241,19 @@ async fn serve(mut socket: WebSocket, relay: Relay, route: Route, _permit: Owned
             _ = attachments.tick(), if matches!(route, Route::Control(_)) => {
                 relay.heal_control(&route, peer.id, Instant::now());
             }
+            _ = async { tokio::time::sleep_until(waiting_until.unwrap()).await }, if waiting_until.is_some() => {
+                relay.expire_pending(&route);
+                waiting_until = None;
+            }
             inbound = socket.recv() => match inbound {
-                Some(Ok(Message::Text(text))) => relay.deliver(&route, &peer, Message::Text(text)),
-                Some(Ok(Message::Binary(bytes))) => relay.deliver(&route, &peer, Message::Binary(bytes)),
+                Some(Ok(Message::Text(text))) => {
+                    let deadline = relay.deliver(&route, &peer, Message::Text(text));
+                    waiting_until = waiting_until.or(deadline);
+                }
+                Some(Ok(Message::Binary(bytes))) => {
+                    let deadline = relay.deliver(&route, &peer, Message::Binary(bytes));
+                    waiting_until = waiting_until.or(deadline);
+                }
                 Some(Ok(Message::Ping(payload))) => {
                     if !matches!(tokio::time::timeout(Duration::from_secs(5), socket.send(Message::Pong(payload))).await, Ok(Ok(()))) { break; }
                 }
@@ -286,10 +335,12 @@ impl Relay {
                     return false;
                 }
                 let connection = session.connections.entry(id.clone()).or_default();
+                // An attach racing an elapsed timer must not forward an expired frame.
+                connection.expire_pending(Instant::now());
                 replace(&mut connection.data, peer);
                 connection.attachment = None;
-                while let Some(frame) = connection.pending.pop_front() {
-                    if !peer.push(frame) {
+                while let Some(item) = connection.pending.pop_front() {
+                    if !peer.push(item.frame) {
                         break;
                     }
                 }
@@ -346,20 +397,33 @@ impl Relay {
         }
     }
 
-    fn deliver(&self, route: &Route, source: &Peer, message: Message) {
+    fn expire_pending(&self, route: &Route) {
+        let Route::Client(session, id) = route else {
+            return;
+        };
+        let mut pages = self.pages.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(connection) = pages
+            .get_mut(session)
+            .and_then(|s| s.connections.get_mut(id))
+        {
+            connection.expire_pending(Instant::now());
+        }
+    }
+
+    fn deliver(&self, route: &Route, source: &Peer, message: Message) -> Option<Instant> {
         let len = match &message {
             Message::Text(str) => str.len(),
             Message::Binary(bytes) => bytes.len(),
-            _ => return,
+            _ => return None,
         };
         if len > MAX_FRAME {
             source.close(1009, "Relay frame too large");
-            return;
+            return None;
         }
         if matches!(route, Route::Control(_)) {
             if len > 4096 {
                 source.close(1009, "Relay control frame too large");
-                return;
+                return None;
             }
             if let Message::Text(text) = message
                 && serde_json::from_str::<serde_json::Value>(&text)
@@ -374,15 +438,15 @@ impl Relay {
                     .as_millis() as u64;
                 control(Some(source), json!({"type":"pong","ts":ts}));
             }
-            return;
+            return None;
         }
         let Ok(memory) = self
             .bytes
             .clone()
-            .try_acquire_many_owned(len.saturating_add(64) as u32)
+            .try_acquire_many_owned(len.saturating_add(FRAME_OVERHEAD) as u32)
         else {
             source.close(1013, "Relay ingress capacity");
-            return;
+            return None;
         };
         let frame = Arc::new(Frame {
             message,
@@ -390,7 +454,7 @@ impl Relay {
         });
         let mut pages = self.pages.lock().unwrap_or_else(|e| e.into_inner());
         let Some(session) = pages.get_mut(route.session()) else {
-            return;
+            return None;
         };
         match route {
             Route::Legacy(_, server) => {
@@ -417,23 +481,34 @@ impl Relay {
             }
             Route::Client(_, id) => {
                 let Some(connection) = session.connections.get_mut(id) else {
-                    return;
+                    return None;
                 };
                 if !connection.clients.contains_key(&source.id) {
-                    return;
+                    return None;
                 }
                 if let Some(target) = &connection.data {
                     target.push(frame);
-                } else if connection.pending.len() == MAX_PENDING
-                    || connection.pending_bytes + len > MAX_PENDING_BYTES
+                } else if connection.pending.len() >= self.limits.pending_frames
+                    || connection.pending_bytes + len > self.limits.pending_bytes
                 {
                     source.close(1013, "Relay attachment capacity");
                 } else {
+                    let deadline = self
+                        .limits
+                        .attach_timeout
+                        .map(|duration| Instant::now() + duration);
                     connection.pending_bytes += len;
-                    connection.pending.push_back(frame);
+                    connection.pending.push_back(Pending {
+                        source: source.id,
+                        len,
+                        deadline,
+                        frame,
+                    });
+                    return deadline;
                 }
             }
         }
+        None
     }
 
     fn leave(&self, route: &Route, peer: u64) {
@@ -473,8 +548,11 @@ impl Relay {
             Route::Client(_, id) => {
                 if let Some(connection) = session.connections.get_mut(id)
                     && connection.clients.remove(&peer).is_some()
-                    && connection.clients.is_empty()
                 {
+                    connection.discard_pending(peer);
+                    if !connection.clients.is_empty() {
+                        return;
+                    }
                     if let Some(data) = &connection.data {
                         data.close(1001, "Client disconnected");
                     }
