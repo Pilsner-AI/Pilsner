@@ -307,13 +307,40 @@ function formatRunDuration(ms) {
   return Math.floor(hours / 24) + "d " + (hours % 24) + "h";
 }
 
+function showWorkflowSteps(sequence) {
+  const progress = document.createElement("div");
+  const label = document.createElement("p");
+  const list = document.createElement("ol");
+  const statuses = {
+    active: "Active", waiting: "Waiting", succeeded: "Succeeded", failed: "Failed",
+    timed_out: "Timed out", interrupted: "Interrupted", skipped: "Skipped",
+  };
+  progress.className = "workflow-steps";
+  label.textContent = sequence.active_position == null
+    ? sequence.steps.length + " steps"
+    : "Step " + (sequence.active_position + 1) + " of " + sequence.steps.length;
+  for (const [index, step] of sequence.steps.entries()) {
+    const item = document.createElement("li");
+    const id = document.createElement("span");
+    const status = document.createElement("span");
+    id.textContent = step.id;
+    status.textContent = statuses[step.status] ?? "Unavailable";
+    if (index === sequence.active_position) item.setAttribute("aria-current", "step");
+    item.append(id, status);
+    list.append(item);
+  }
+  progress.append(label, list);
+  return progress;
+}
+
 function showRunDetail(run) {
   const stamp = (value) => new Date(value).toLocaleString();
   const pairs = [
     ["Run", run.run_id], ...(run.project_slug ? [["Project", run.project_slug]] : []),
     [run.project_slug ? "Workflow" : "Trigger", run.trigger], ["Revision", run.revision],
     ["Source", run.source], ["Workspace", run.workspace], ["Worker", run.worker ?? "Unassigned"],
-    ["Status", run.status], ["Duration", formatRunDuration(run.duration_ms)], ["Attempts", run.attempts], ["Created", stamp(run.created_ms)],
+    ["Status", run.status], ...(run.sequence ? [["Workflow steps", showWorkflowSteps(run.sequence)]] : []),
+    ["Duration", formatRunDuration(run.duration_ms)], ["Attempts", run.attempts], ["Created", stamp(run.created_ms)],
     ["Updated", stamp(run.status_changed_ms)], ["Deadline", stamp(run.deadline_ms)],
     ...(run.idle_deadline_ms != null ? [["Idle deadline", stamp(run.idle_deadline_ms)]] : []),
     ...(run.timeout_kind === "idle" ? [["Timed out", "Agent was idle"]] : []),

@@ -1,5 +1,5 @@
 use super::{Connection, Fault, Result, Store, model, now_ms, params, require_org};
-use crate::database::{OptionalExtension, Param};
+use crate::database::Param;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -399,6 +399,20 @@ pub(crate) struct RunDetail {
     worker: Option<String>,
     reply_state: Option<String>,
     reply_attempts: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sequence: Option<RunSequence>,
+}
+
+#[derive(Serialize)]
+struct RunSequence {
+    active_position: Option<i64>,
+    steps: Vec<RunStep>,
+}
+
+#[derive(Serialize)]
+struct RunStep {
+    id: String,
+    status: String,
 }
 
 impl Store {
@@ -408,38 +422,62 @@ impl Store {
         let id = Uuid::parse_str(id)
             .map_err(|_| Fault::NotFound)?
             .to_string();
-        conn.query_row(
+        // Keep the parent status and its current step on the same database snapshot.
+        let mut rows = conn.query(
             &format!("SELECT r.id,{DISPLAY_TRIGGER},r.trigger_revision,r.workspace,r.state,e.source,
                     r.created_ms,r.deadline_ms,r.status_changed_ms,r.attempts,w.name,o.state,o.attempts,{},p.project,
                     CASE WHEN r.state='timed_out' THEN
                         CASE WHEN r.details='agent idle deadline reached' THEN 'idle' ELSE 'runtime' END
-                    END, i.idle_until_ms
+                    END, i.idle_until_ms, s.step_name, s.state,
+                    CASE WHEN s.state='active' AND s.position=q.position THEN s.position END
              FROM runs r {PROJECT_REVISION} JOIN receipts e ON e.id=r.receipt AND e.org=r.org
              LEFT JOIN run_idle i ON i.run_id=r.id
              LEFT JOIN workers w ON w.id=r.worker AND w.org=r.org
              LEFT JOIN reply_outbox o ON o.run_id=r.id AND o.org=r.org
-             WHERE r.org=?1 AND r.id=?2", duration_sql(3)),
+             LEFT JOIN project_run_sequences q ON q.run_id=r.id
+             LEFT JOIN project_run_steps s ON s.run_id=q.run_id
+             WHERE r.org=?1 AND r.id=?2 ORDER BY s.position", duration_sql(3)),
             params![org, id, now_ms()],
-            |row| Ok(RunDetail {
-                run_id: row.get(0)?,
-                trigger: row.get(1)?,
-                revision: row.get(2)?,
-                workspace: row.get(3)?,
-                status: row.get(4)?,
-                source: row.get(5)?,
-                created_ms: row.get(6)?,
-                deadline_ms: row.get(7)?,
-                status_changed_ms: row.get(8)?,
-                attempts: row.get(9)?,
-                worker: row.get(10)?,
-                reply_state: row.get(11)?,
-                reply_attempts: row.get(12)?,
-                duration_ms: row.get(13)?,
-                project_slug: row.get(14)?,
-                timeout_kind: row.get(15)?,
-                idle_deadline_ms: row.get(16)?,
-            }),
-        ).optional()?.ok_or(Fault::NotFound)
+            |row| {
+                let step = match row.get::<Option<String>>(17)? {
+                    Some(id) => Some(RunStep { id, status: row.get(18)? }),
+                    None => None,
+                };
+                Ok((RunDetail {
+                    run_id: row.get(0)?,
+                    trigger: row.get(1)?,
+                    revision: row.get(2)?,
+                    workspace: row.get(3)?,
+                    status: row.get(4)?,
+                    source: row.get(5)?,
+                    created_ms: row.get(6)?,
+                    deadline_ms: row.get(7)?,
+                    status_changed_ms: row.get(8)?,
+                    attempts: row.get(9)?,
+                    worker: row.get(10)?,
+                    reply_state: row.get(11)?,
+                    reply_attempts: row.get(12)?,
+                    duration_ms: row.get(13)?,
+                    project_slug: row.get(14)?,
+                    timeout_kind: row.get(15)?,
+                    idle_deadline_ms: row.get(16)?,
+                    sequence: None,
+                }, step, row.get::<Option<i64>>(19)?))
+            },
+        )?.into_iter();
+        let (mut run, first, active) = rows.next().ok_or(Fault::NotFound)?;
+        if let Some(first) = first {
+            let mut sequence = RunSequence {
+                active_position: active,
+                steps: vec![first],
+            };
+            for (_, step, active) in rows {
+                sequence.steps.push(step.ok_or(Fault::Internal)?);
+                sequence.active_position = sequence.active_position.or(active);
+            }
+            run.sequence = Some(sequence);
+        }
+        Ok(run)
     }
 
     pub(crate) fn activity_page(

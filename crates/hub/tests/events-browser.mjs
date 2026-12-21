@@ -860,11 +860,14 @@ run:
     });
     assert.ok(polled.ok, await polled.text());
     const configure = (await post(prefix + "/keys", { scopes: ["configure"] })).token;
-    async function projectRun(workflow) {
+    async function projectRun(workflow, ordered = false) {
+      const laterStep = ordered
+        ? "  - id: verify-results\n    environment: fixture\n    agent: fixture\n    prompt: PRIVATE-NEXT-PROMPT\n"
+        : "";
       const version = await post("/api/v1/configurations/install", { projectSlug: project, files: [
         { path: ".paseo/hub.yml", content: "environments:\n  fixture:\n    kind: daemon\n    daemon: project-worker\n    cwd: /fixture/browser\nagents:\n  fixture:\n    provider: fixture\n" },
         { path: ".paseo/workflows/run.yml", content: "name: " + workflow +
-          "\non: manual.run\nsteps:\n  - id: step\n    environment: fixture\n    agent: fixture\n    prompt: PRIVATE-PROJECT-PROMPT\n" },
+          "\non: manual.run\nsteps:\n  - id: step\n    environment: fixture\n    agent: fixture\n    prompt: PRIVATE-PROJECT-PROMPT\n" + laterStep },
       ] }, configure);
       return post("/api/v1/manual-runs", {
         projectSlug: project, trigger: workflow, expectedVersionId: version.versionId,
@@ -874,7 +877,7 @@ run:
     const oldWorkflow = "original-workflow";
     const newWorkflow = "renamed-workflow";
     const oldProjectRun = await projectRun(oldWorkflow);
-    await projectRun(newWorkflow);
+    const newProjectRun = await projectRun(newWorkflow, true);
 
     await page.goto(base);
     await page.getByLabel("Organization ID").fill("browser");
@@ -902,9 +905,26 @@ run:
     await detailValue("Workflow").getByText(oldWorkflow, { exact: true }).waitFor();
     assert.equal(await detailValue("Project").innerText(), project);
     assert.equal(await detailValue("Revision").innerText(), "1");
+    assert.equal(await detailValue("Workflow steps").count(), 0);
     assert.ok(!(await runDetail.innerText()).includes("PRIVATE-PROJECT-PROMPT"));
     assert.equal(page.url(), privateProjectUrl);
     assert.ok(!JSON.stringify(await page.evaluate(() => history.state)).includes(oldProjectRun.triggerRunId));
+
+    const originalViewport = page.viewportSize();
+    await page.setViewportSize({ width: 1100, height: 900 });
+    await newRow.getByRole("button", { name: "Review run " + newWorkflow + " " + newProjectRun.triggerRunId }).click();
+    const steps = detailValue("Workflow steps");
+    await steps.getByText("Step 1 of 2", { exact: true }).waitFor();
+    assert.deepEqual(await steps.locator("li span").allTextContents(), ["step", "Active", "verify-results", "Waiting"]);
+    assert.equal(await steps.locator('li[aria-current="step"] span').first().textContent(), "step");
+    assert.ok(!(await runDetail.innerText()).includes("PRIVATE-NEXT-PROMPT"));
+    assert.equal(await projectRows.count(), 2);
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await steps.isVisible(), true);
+    const stepBox = await steps.boundingBox();
+    assert.ok(stepBox && stepBox.x >= 0 && stepBox.x + stepBox.width <= 390);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await page.setViewportSize(originalViewport);
 
     // A credential change clears both the old detail and the private filter.
     await page.getByLabel("Organization ID").fill("other-browser");

@@ -8,7 +8,7 @@ use pilsner_hub::{
     ingress::NativeIngress,
     model::Event,
     project_grants::ProjectGrants,
-    store::Store,
+    store::{NewCredential, Store},
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -33,9 +33,30 @@ async fn request(
         .unwrap();
     let response = app.clone().oneshot(req).await.unwrap();
     let (parts, body) = response.into_parts();
-    let value: Value = serde_json::from_slice(&to_bytes(body, 64 * 1024).await.unwrap()).unwrap();
+    let body = to_bytes(body, 64 * 1024).await.unwrap();
+    let value: Value = if body.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&body).unwrap()
+    };
     assert_eq!(parts.status, expected, "{value}");
     value
+}
+
+async fn claim(app: &Router, worker: &NewCredential) -> Value {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post(format!("/v1/workers/{}/claim", worker.id))
+                .header(header::AUTHORIZATION, format!("Bearer {}", worker.token))
+                .header("x-pilsner-project-binding", "1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    serde_json::from_slice(&to_bytes(response.into_body(), 64 * 1024).await.unwrap()).unwrap()
 }
 
 async fn activity(store: Store) {
@@ -58,22 +79,12 @@ async fn activity(store: Store) {
         NativeIngress::default(),
         ProjectGrants::open(&path).unwrap(),
     );
-    for org in [&org, &other] {
+    let [worker, other_worker] = [&org, &other].map(|org| {
         store.create_org(org, org).unwrap();
-        let worker = store.enroll(org, "fixture", [WS.into()].into()).unwrap();
-        let claimed = app
-            .clone()
-            .oneshot(
-                Request::post(format!("/v1/workers/{}/claim", worker.id))
-                    .header(header::AUTHORIZATION, format!("Bearer {}", worker.token))
-                    .header("x-pilsner-project-binding", "1")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(claimed.status(), StatusCode::OK);
-    }
+        store.enroll(org, "fixture", [WS.into()].into()).unwrap()
+    });
+    assert!(claim(&app, &worker).await["job"].is_null());
+    assert!(claim(&app, &other_worker).await["job"].is_null());
     let key = |org: &str| {
         store
             .issue_key(
@@ -90,11 +101,16 @@ async fn activity(store: Store) {
         async move {
             // The first workflow has a different provider and an offline worker.
             // Dispatch and history must use the requested workflow's own binding.
+            let later = if name == "old-workflow" {
+                ""
+            } else {
+                "  - id: verify\n    environment: fixture\n    agent: fixture\n    prompt: PRIVATE-VERIFY-PROMPT\n  - id: finish\n    environment: fixture\n    agent: fixture\n    prompt: PRIVATE-FINISH-PROMPT\n"
+            };
             let mut bundle = json!({
                 "projectSlug":PROJECT,"files":[
                     {"path":".paseo/hub.yml","content":"environments:\n  fixture:\n    kind: daemon\n    daemon: fixture\n    cwd: /fixture/workspace\n  audit:\n    kind: daemon\n    daemon: audit-only\n    cwd: /fixture/audit\nagents:\n  fixture:\n    provider: codex\n  audit:\n    provider: fixture\n"},
                     {"path":".paseo/workflows/audit.yml","content":"name: audit\non: manual.run\nsteps:\n  - id: check\n    environment: audit\n    agent: audit\n    prompt: Private audit fixture\n"},
-                    {"path":".paseo/workflows/run.yml","content":format!("name: {name}\non: manual.run\nsteps:\n  - id: run\n    environment: fixture\n    agent: fixture\n    prompt: Fixture\n")}
+                    {"path":".paseo/workflows/run.yml","content":format!("name: {name}\non: manual.run\nsteps:\n  - id: run\n    environment: fixture\n    agent: fixture\n    prompt: Fixture\n{later}")}
                 ]
             });
             let result = request(
@@ -173,6 +189,7 @@ async fn activity(store: Store) {
     assert_eq!(detail["trigger"], "old-workflow");
     assert_eq!(detail["project_slug"], PROJECT);
     assert_eq!(detail["revision"], 1);
+    assert!(detail.get("sequence").is_none());
     let denied = request(
         &app,
         &format!("{base}/runs/{secret}"),
@@ -182,6 +199,68 @@ async fn activity(store: Store) {
     )
     .await;
     assert!(!denied.to_string().contains("other-org-workflow"));
+    assert!(!denied.to_string().contains("verify"));
+
+    let detail_path = format!("{base}/runs/{new}");
+    let detail = request(&app, &detail_path, &auth, None, StatusCode::OK).await;
+    assert_eq!(
+        detail["sequence"],
+        json!({
+            "active_position": 0,
+            "steps": [
+                {"id":"run","status":"active"},
+                {"id":"verify","status":"waiting"},
+                {"id":"finish","status":"waiting"},
+            ],
+        })
+    );
+    for (index, status) in ["succeeded", "succeeded", "failed"].into_iter().enumerate() {
+        let job = claim(&app, &worker).await["job"].clone();
+        let job_id = job["run_id"].as_str().unwrap();
+        let token = job["lease_token"].as_str().unwrap();
+        assert_eq!(job_id == old, index == 0);
+        if index > 0 {
+            assert_ne!(job_id, new);
+            let detail = request(&app, &detail_path, &auth, None, StatusCode::OK).await;
+            assert!(!detail.to_string().contains(job_id));
+            assert!(!detail.to_string().contains(token));
+            assert!(!detail.to_string().contains("PRIVATE-"));
+        }
+        request(
+            &app,
+            &format!("/v1/workers/{}/runs/{job_id}", worker.id),
+            &worker.token,
+            Some(json!({"lease_token":token,"status":status})),
+            StatusCode::NO_CONTENT,
+        )
+        .await;
+        if index == 1 {
+            let detail = request(&app, &detail_path, &auth, None, StatusCode::OK).await;
+            assert_eq!(
+                detail["sequence"],
+                json!({
+                    "active_position": 1,
+                    "steps": [
+                        {"id":"run","status":"succeeded"},
+                        {"id":"verify","status":"active"},
+                        {"id":"finish","status":"waiting"},
+                    ],
+                })
+            );
+        }
+    }
+    let detail = request(&app, &detail_path, &auth, None, StatusCode::OK).await;
+    assert_eq!(
+        detail["sequence"],
+        json!({
+            "active_position": null,
+            "steps": [
+                {"id":"run","status":"succeeded"},
+                {"id":"verify","status":"failed"},
+                {"id":"finish","status":"skipped"},
+            ],
+        })
+    );
 
     for (filters, expected) in [
         (
@@ -212,7 +291,10 @@ async fn activity(store: Store) {
             .as_array()
             .unwrap()
             .iter()
-            .map(|row| row["run_id"].as_str().unwrap())
+            .map(|row| {
+                assert!(row.get("sequence").is_none());
+                row["run_id"].as_str().unwrap()
+            })
             .collect::<Vec<_>>();
         let mut expected = expected;
         actual.sort_unstable();

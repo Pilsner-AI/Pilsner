@@ -51,6 +51,11 @@ td{font-size:.91rem}
 .event-detail dl{display:grid;grid-template-columns:max-content 1fr;gap:.25rem 1rem}
 .event-detail dt{font-weight:bold}
 .event-detail dd{margin:0}
+.workflow-steps p{margin:0;color:var(--muted)}
+.workflow-steps ol{margin:.3rem 0 .5rem;padding-inline-start:1.5rem}
+.workflow-steps li{padding:.15rem 0}
+.workflow-steps li span+span{color:var(--muted);margin-inline-start:.55rem;font-size:.9em}
+.workflow-steps li[aria-current="step"]{font-weight:bold;color:var(--accent)}
 .schedule-presets{border:1px solid var(--line);border-radius:5px;padding:.6rem .8rem;margin:1rem 0}
 .schedule-presets summary{cursor:pointer;color:var(--accent);font-weight:bold}
 .schedule-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));column-gap:.8rem}
