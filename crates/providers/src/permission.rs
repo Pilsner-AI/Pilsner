@@ -1,4 +1,5 @@
 //! Provider-neutral decisions. Native option IDs never leave this module.
+mod claude;
 use crate::{Provider, ProviderError, muse_permission::MuseStage, muse_questions::MuseQuestion};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -243,6 +244,7 @@ enum Options {
     Codex,
     CodexQuestion(Vec<Question>),
     CodexProtectedQuestion,
+    Claude(claude::ClaudePermission),
     Acp {
         allow_once: Option<String>,
         reject_once: Option<String>,
@@ -325,6 +327,7 @@ fn codex_answers(questions: &[Question], input: Option<&Value>) -> Result<Value,
 impl Options {
     fn accepts_input(&self) -> bool {
         matches!(self, Self::CodexQuestion(_) | Self::MuseQuestion(_))
+            || matches!(self, Self::Claude(stage) if stage.accepts_input())
     }
 
     fn accepts_message(&self) -> bool {
@@ -334,6 +337,7 @@ impl Options {
                 | Self::CodexQuestion(_)
                 | Self::CodexProtectedQuestion
                 | Self::MuseQuestion(_)
+                | Self::Claude(_)
         )
     }
 
@@ -343,6 +347,7 @@ impl Options {
                 questions.iter().map(|q| q.public.clone()).collect(),
             )),
             Self::CodexProtectedQuestion => Some(PermissionQuestions::Protected),
+            Self::Claude(stage) => stage.questions(),
             Self::MuseQuestion(stage) => {
                 Some(PermissionQuestions::Public(stage.public_questions()))
             }
@@ -351,8 +356,10 @@ impl Options {
     }
 
     fn supports_allow(&self) -> bool {
-        if let Self::Muse(stage) = self {
-            return stage.has_allow();
+        match self {
+            Self::Muse(stage) => return stage.has_allow(),
+            Self::Claude(stage) => return stage.supports_allow(),
+            _ => {}
         }
         matches!(
             self,
@@ -370,6 +377,11 @@ impl Options {
         let result = match self {
             Self::Muse(stage) => return stage.decide(choice),
             Self::MuseQuestion(stage) => return stage.cancel(None),
+            Self::Claude(stage) => {
+                return stage
+                    .decision(id, choice, None, None)
+                    .expect("Claude automatic settlement is a refusal");
+            }
             Self::Codex => json!({"decision": match choice {
                 PermissionChoice::AllowOnce => "accept",
                 PermissionChoice::Deny => "decline",
@@ -650,12 +662,16 @@ impl Permissions {
     }
 
     pub(crate) fn dismiss(&mut self, id: PermissionId) {
+        self.dismiss_with_reason(id, PermissionReason::ProviderEnded);
+    }
+
+    fn dismiss_with_reason(&mut self, id: PermissionId, reason: PermissionReason) {
         if let Some(item) = self.pending.remove(&id) {
             item.permit.send(PermissionEvent::Resolved {
                 resolution: PermissionResolution {
                     id,
                     choice: PermissionChoice::Cancel,
-                    reason: PermissionReason::ProviderEnded,
+                    reason,
                     message: None,
                 },
             });
@@ -745,6 +761,12 @@ impl Permissions {
                 Some(stage.answer(decision.input.as_ref())?)
             }
             (Options::MuseQuestion(stage), _) => Some(stage.cancel(decision.message.as_deref())),
+            (Options::Claude(stage), _) => Some(stage.decision(
+                &item.native_id,
+                choice,
+                decision.input.as_ref(),
+                decision.message.as_deref(),
+            )?),
             _ => None,
         };
         let mut settlement = self
