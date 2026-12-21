@@ -13,13 +13,16 @@ pub(super) fn definitions() -> Vec<Value> {
             "name":"get_agent_activity",
             "description":"Return recent agent timeline entries as a curated summary.",
             "inputSchema":{"type":"object","properties":{"agentId":agent,"limit":{"type":"number",
-                "description":"Optional limit on the most recent activities."}},
-                "required":["agentId"],"additionalProperties":false},
+                "description":"Optional limit on the most recent activities. Paired reads take an integer from 1 to 100 (default 20)."},
+                "serverId":super::workspaces::paired_selector_schema()},
+                "required":["agentId"],"additionalProperties":false,
+                "if":{"required":["serverId"]},
+                "then":{"properties":{"limit":{"type":"integer","minimum":1,"maximum":100,"default":20}}}},
             "outputSchema":{"type":"object","properties":{"agentId":{"type":"string"},
                 "updateCount":{"type":"integer"},"currentModeId":{"type":["string","null"]},
-                "content":{"type":"string"}},
+                "content":{"type":"string"},"serverId":{"type":"string"}},
                 "required":["agentId","updateCount","currentModeId","content"]},
-            "annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":false},
+            "annotations":{"readOnlyHint":true,"destructiveHint":false,"openWorldHint":true},
         }),
         json!({
             "name":"set_agent_mode",
@@ -63,4 +66,17 @@ pub(super) fn prepare(name: &str, args: Value) -> Result<(&'static str, Value), 
         request["limit"] = limit.clone();
     }
     Ok((rpc, request))
+}
+
+pub(super) fn prepare_paired(args: Value) -> Result<(&'static str, Value), &'static str> {
+    let (method, mut args) = prepare("get_agent_activity", args)?;
+    let limit = match args.get("limit") {
+        Some(value) => value
+            .as_u64()
+            .filter(|limit| (1..=100).contains(limit))
+            .ok_or("limit must be an integer from 1 to 100")?,
+        None => 20,
+    };
+    args["limit"] = json!(limit);
+    Ok((method, args))
 }

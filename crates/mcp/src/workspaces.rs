@@ -15,8 +15,20 @@ const AGENT_STATUSES: [&str; 5] = ["initializing", "idle", "running", "error", "
 pub(super) fn allows_paired(name: &str) -> bool {
     matches!(
         name,
-        "list_agents" | "list_workspaces" | "inspect_workspace" | "get_agent_status"
+        "list_agents"
+            | "list_workspaces"
+            | "inspect_workspace"
+            | "get_agent_status"
+            | "get_agent_activity"
     )
+}
+
+pub(super) fn paired_selector_schema() -> Value {
+    json!({
+        "type":"string","minLength":1,"maxLength":MAX_SERVER_ID,
+        "pattern":"^[A-Za-z0-9_-]{1,128}$",
+        "description":"Exact paired host ID from list_hosts. Host-level calls only. Remote inspection requires the full workspace or agent ID."
+    })
 }
 
 pub(super) fn definitions() -> Vec<Value> {
@@ -133,11 +145,7 @@ fn definition(
         "type":"object","properties":properties,"required":required,"additionalProperties":false
     });
     if paired {
-        schema["properties"]["serverId"] = json!({
-            "type":"string","minLength":1,"maxLength":MAX_SERVER_ID,
-            "pattern":"^[A-Za-z0-9_-]{1,128}$",
-            "description":"Exact paired host ID from list_hosts. Host-level calls only. Remote inspection requires the full workspace or agent ID."
-        });
+        schema["properties"]["serverId"] = paired_selector_schema();
     }
     if !one_of.is_empty() {
         schema["anyOf"] = Value::Array(
@@ -303,7 +311,20 @@ pub(super) fn prepare_paired(
     if input.get("archived").is_some() || input.get("labels").is_some() {
         return Err("paired host reads do not support archived or label filters");
     }
-    let (method, args) = prepare(name, input)?;
+    for key in ["agentId", "workspaceId"] {
+        if input
+            .get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|id| id.trim() != id)
+        {
+            return Err("paired host reads require an exact resource ID");
+        }
+    }
+    let (method, args) = if name == "get_agent_activity" {
+        super::activity::prepare_paired(input)?
+    } else {
+        prepare(name, input)?
+    };
     if args["includeArchived"] == true || args["includeBackground"] == true {
         return Err("paired host reads are limited to active foreground records");
     }

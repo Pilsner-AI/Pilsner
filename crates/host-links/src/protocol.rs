@@ -192,11 +192,15 @@ fn validate_tool_read(method: &str, args: &Value) -> Result<()> {
         ),
         "workspace.inspect" => (&["workspaceId"], Some("workspaceId")),
         "agent.status" => (&["agentId"], Some("agentId")),
+        "agent.activity" => (&["agentId", "limit"], Some("agentId")),
         _ => anyhow::bail!("unsupported paired tool read"),
     };
     let object = args
         .as_object()
         .ok_or_else(|| anyhow::anyhow!("paired tool arguments must be an object"))?;
+    if method == "agent.activity" {
+        page_limit(&args["limit"])?;
+    }
     // Singular reads must carry an explicit ID; the destination must look it up exactly.
     ensure!(
         required.is_none_or(|key| object.contains_key(key)),

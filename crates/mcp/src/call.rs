@@ -256,13 +256,13 @@ mod tests {
             (
                 "inspect_workspace",
                 "workspace.inspect",
-                json!({"workspaceId":" ws_fixture "}),
+                json!({"workspaceId":"ws_fixture"}),
                 json!({"workspaceId":"ws_fixture"}),
             ),
             (
                 "get_agent_status",
                 "agent.status",
-                json!({"agentId":" agt_fixture "}),
+                json!({"agentId":"agt_fixture"}),
                 json!({"agentId":"agt_fixture"}),
             ),
         ] {
@@ -346,5 +346,86 @@ mod tests {
                 assert_eq!(tool["annotations"]["readOnlyHint"], true);
             }
         }
+    }
+    #[test]
+    fn paired_activity_bounds_limits_and_preserves_exact_ids() {
+        for (limit, expected) in [(None, 20), (Some(1), 1), (Some(100), 100)] {
+            let mut input = json!({"serverId":"srv_fixture","agentId":"AGT_MixedCase"});
+            if let Some(limit) = limit {
+                input["limit"] = json!(limit);
+            }
+            let call = Call::prepare("get_agent_activity", input, None, None).unwrap();
+            assert_eq!(call.method, "mcp.host.read");
+            assert_eq!(
+                call.args,
+                json!({"serverId":"srv_fixture","method":"agent.activity",
+                "args":{"agentId":"AGT_MixedCase","limit":expected}})
+            );
+        }
+        for limit in [json!(0), json!(101), json!(1.5), json!("20"), Value::Null] {
+            assert!(
+                Call::prepare(
+                    "get_agent_activity",
+                    json!({"agentId":"agt_fixture","serverId":"srv_fixture","limit":limit}),
+                    None,
+                    None
+                )
+                .is_err()
+            );
+        }
+        for (name, args) in [
+            (
+                "get_agent_activity",
+                json!({"agentId":"agt_fixture ","serverId":"srv_fixture"}),
+            ),
+            (
+                "get_agent_status",
+                json!({"agentId":" agt_fixture","serverId":"srv_fixture"}),
+            ),
+            (
+                "inspect_workspace",
+                json!({"workspaceId":" ws_fixture","serverId":"srv_fixture"}),
+            ),
+            (
+                "list_agents",
+                json!({"workspaceId":"ws_fixture ","serverId":"srv_fixture"}),
+            ),
+            (
+                "set_agent_mode",
+                json!({"agentId":"agt_fixture","serverId":"srv_fixture","modeId":"direct"}),
+            ),
+        ] {
+            assert!(Call::prepare(name, args, None, None).is_err(), "{name}");
+        }
+        for (workspace, agent) in [(Some("ws"), None), (None, Some("agent"))] {
+            assert!(
+                Call::prepare(
+                    "get_agent_activity",
+                    json!({"agentId":"agt_fixture","serverId":"srv_fixture"}),
+                    workspace,
+                    agent
+                )
+                .is_err()
+            );
+        }
+        let local = Call::prepare(
+            "get_agent_activity",
+            json!({"agentId":" agt_fixture ","limit":1.5}),
+            Some("ws"),
+            None,
+        )
+        .unwrap();
+        assert_eq!(local.method, "agent.activity");
+        assert_eq!(
+            local.args,
+            json!({"agentId":"agt_fixture","limit":1.5,"workspaceId":"ws"})
+        );
+        let activity = &activity::definitions()[0];
+        assert_eq!(
+            activity["outputSchema"]["properties"]["serverId"]["type"],
+            "string"
+        );
+        assert_eq!(activity["annotations"]["openWorldHint"], true);
+        assert_eq!(activity["annotations"]["readOnlyHint"], true);
     }
 }

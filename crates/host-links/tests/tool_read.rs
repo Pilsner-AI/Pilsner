@@ -17,6 +17,7 @@ fn bounded_mcp_reads_round_trip_with_a_fixed_rpc_fallback() {
                 "includeBackground":false,"includeArchived":false,"limit":100}),
         ),
         ("agent.status", json!({"agentId":"agt_one"})),
+        ("agent.activity", json!({"agentId":"agt_one","limit":20})),
     ] {
         let operation = Operation::tool_read(method, args.clone()).unwrap();
         for scope in [Scope::Observe, Scope::Interact] {
@@ -72,6 +73,18 @@ fn invalid_tool_reads_fail_both_construction_and_wire_decoding() {
         ("agent.status", json!({"agentId":"srv_nested/agt_one"})),
         ("agent.status", json!({"agentId":"x".repeat(129)})),
         ("agent.status", json!({})),
+        ("agent.activity", json!({"agentId":"agt_one"})),
+        ("agent.activity", json!({"agentId":"agt_one","limit":101})),
+        ("agent.activity", json!({"agentId":"agt_one","limit":0})),
+        ("agent.activity", json!({"agentId":"agt_one","limit":2.5})),
+        (
+            "agent.activity",
+            json!({"agentId":"agt_one","limit":20,"workspaceId":"ws_other"}),
+        ),
+        (
+            "agent.update",
+            json!({"agentId":"agt_one","settings":{"modeId":"direct"}}),
+        ),
         ("workspace.inspect", json!({"workspaceId":""})),
         ("workspace.inspect", json!({})),
     ] {
