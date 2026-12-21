@@ -13,9 +13,11 @@ use serde::{Deserialize, Serialize};
 use std::{net::IpAddr, time::Duration};
 use url::Url;
 
+mod groups;
 mod inventory;
 mod refresh;
 mod rollout;
+pub use groups::{GroupPolicyRollout, MachineGroup, MachineGroupUpdate};
 pub use inventory::{FleetInventory, FleetMachine, FleetMachineState};
 pub use refresh::{RefreshEvent, RefreshLock, RefreshSchedule};
 pub use rollout::{

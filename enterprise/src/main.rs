@@ -45,10 +45,24 @@ enum Command {
         #[arg(long, default_value_t = 25, value_parser = clap::value_parser!(u16).range(1..=100))]
         limit: u16,
     },
+    /// Show the saved machine group and whether it is still current.
+    MachineGroup {
+        organization: String,
+        group: String,
+    },
+    /// Create or replace machine membership at an expected revision.
+    SetMachineGroup {
+        organization: String,
+        group: String,
+        update_file: PathBuf,
+    },
     /// Validate a signed batch. Only publish the policies with --apply.
     RolloutPolicies {
         organization: String,
         batch_file: PathBuf,
+        /// Require the batch to match this group's exact membership and revision.
+        #[arg(long)]
+        group: Option<String>,
         #[arg(long)]
         apply: bool,
     },
@@ -361,6 +375,7 @@ async fn main() -> Result<()> {
         Command::SimulatePolicy { .. }
             | Command::SimulateDraftPolicy { .. }
             | Command::Fleet { .. }
+            | Command::MachineGroup { .. }
     ) {
         Store::open_read_only(&database, license, policy)?
     } else {
@@ -386,13 +401,41 @@ async fn main() -> Result<()> {
             usize::from(limit),
             now,
         )?),
+        Command::MachineGroup {
+            organization,
+            group,
+        } => print(
+            store
+                .machine_group(&organization, &group, now)?
+                .context("machine group not found")?,
+        ),
+        Command::SetMachineGroup {
+            organization,
+            group,
+            update_file,
+        } => {
+            let update = policy_input(update_file, 64 * 1024, "group")?;
+            print(store.set_machine_group(&organization, &group, &update, utc_seconds())?)
+        }
         Command::RolloutPolicies {
             organization,
             batch_file,
+            group,
             apply,
         } => {
-            let batch = policy_input(batch_file, fleet::MAX_ROLLOUT_BYTES, "rollout")?;
-            print(store.rollout_policies(&organization, &batch, !apply, utc_seconds())?)
+            if let Some(group) = group {
+                let batch = policy_input(batch_file, fleet::MAX_ROLLOUT_BYTES, "group rollout")?;
+                print(store.rollout_group_policies(
+                    &organization,
+                    &group,
+                    &batch,
+                    !apply,
+                    utc_seconds(),
+                )?)
+            } else {
+                let batch = policy_input(batch_file, fleet::MAX_ROLLOUT_BYTES, "rollout")?;
+                print(store.rollout_policies(&organization, &batch, !apply, utc_seconds())?)
+            }
         }
         Command::InstallPolicy {
             organization,

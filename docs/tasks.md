@@ -7,7 +7,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M6.14, M7.06 Machine groups 132 | Integrated, testing | Store, contract, console workers and coordinator | Check enrollment reset, exact selection and stale preview refusal via CLI, HTTP and real Chromium. |
+| M6.14, M7.06 Machine groups 132 | Verified locally | Store, contract, console workers and coordinator | 43 Rust passes, two ignored, two Chromium fixtures, strict Clippy and formatting. See machine-groups-132-integrated-01.log. |
 | M1.09, M4.10 Project updates 131 | Verified locally | Policy, journey, pinned codec workers and coordinator | Both pins, six socket views, untagged opt-in, revocation for upserts and removals, no duplicates. See project-131-integrated-02.log. |
 | M1.09, M4.10 Session event admission 130 | Verified locally | Rust, journey, pinned codec workers and coordinator | Two frozen daemons, both decoders, 18 Rust cases, six related journeys, malformed inputs and owner release. See event-130-integrated-01.log and event-130-existing-01.log. |
 | M9.10 Community export 129 | Verified locally | Coordinator | f6834de7: 967 Rust passes, 34 ignored, 135 offline journeys, 29 internal manifests and 7,082 exact checksums twice (community-129-f6834de7.log). |

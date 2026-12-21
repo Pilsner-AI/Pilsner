@@ -31,6 +31,11 @@ const INVENTORY: &str = "/v1/organizations/inventory-fixture/machines";
 const AUDIT: &str = "/v1/organizations/inventory-fixture/audit";
 const ROLLOUT: &str = "/v1/organizations/inventory-fixture/policy-rollouts";
 const PREVIEW: &str = "/v1/organizations/inventory-fixture/policy-rollouts/preview";
+const GROUP: &str = "/v1/organizations/inventory-fixture/machine-groups/canary";
+const GROUP_ROLLOUT: &str =
+    "/v1/organizations/inventory-fixture/machine-groups/canary/policy-rollouts";
+const GROUP_PREVIEW: &str =
+    "/v1/organizations/inventory-fixture/machine-groups/canary/policy-rollouts/preview";
 const ADMIN: &str = "synthetic-inventory-administrator-token";
 const READER: &str = "synthetic-inventory-reader-access-token";
 const OTHER: &str = "synthetic-inventory-foreign-reader-token";
@@ -152,7 +157,11 @@ async fn send(
         String::from_utf8_lossy(&body)
     );
     if expected == StatusCode::OK
-        && (method == Method::GET && path != AUDIT || matches!(path, PREVIEW | ROLLOUT))
+        && (method == Method::GET && path != AUDIT
+            || matches!(
+                path,
+                PREVIEW | ROLLOUT | GROUP | GROUP_PREVIEW | GROUP_ROLLOUT
+            ))
     {
         assert_eq!(parts.headers[header::CACHE_CONTROL], "no-store");
         assert_eq!(parts.headers[header::CONTENT_TYPE], "application/json");
@@ -182,6 +191,417 @@ async fn audit(app: &Router) -> Vec<Value> {
         .await,
     )
     .unwrap()
+}
+
+async fn group_get(app: &Router, token: &str, status: StatusCode) -> Value {
+    send(app, Method::GET, GROUP, Some(token), Value::Null, status).await
+}
+
+async fn group_put(app: &Router, body: Value, status: StatusCode) -> Value {
+    send(app, Method::PUT, GROUP, Some(ADMIN), body, status).await
+}
+
+async fn group_rollout(app: &Router, path: &str, body: Value, status: StatusCode) -> Value {
+    send(app, Method::POST, path, Some(ADMIN), body, status).await
+}
+
+#[cfg(feature = "sso")]
+#[tokio::test]
+async fn machine_group_cli_previews_then_publishes_only_the_current_group() {
+    use std::process::Command;
+
+    let fixture = Fixture::new();
+    // The CLI evaluates the real UTC clock in its own process.
+    let now = pilsner_enterprise::http::utc_seconds();
+    fixture.now.store(now, SeqCst);
+    let app = fixture.router();
+    let mut license = license(ORG, 1, ["alpha".to_owned()]);
+    license.not_before = now - 1;
+    license.expires_at = now + 600;
+    fixture.install_license(&app, &license, ADMIN).await;
+    enroll(&app, "alpha", &SigningKey::from_bytes(&[78; 32])).await;
+
+    let trust = fixture.dir.path().join("trust.json");
+    let update = fixture.dir.path().join("group.json");
+    let batch = fixture.dir.path().join("batch.json");
+    let write = |path, value: Value| std::fs::write(path, value.to_string()).unwrap();
+    let public = |key: &SigningKey| {
+        key.verifying_key()
+            .to_bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    write(
+        &trust,
+        json!({"license_keys":{"fixture":public(&fixture.license_key)},
+        "policy_keys":{"fixture":public(&fixture.policy_key)}}),
+    );
+    write(
+        &update,
+        json!({"expected_revision":0,"license_revision":1,"machine_ids":["alpha"]}),
+    );
+    let lease = PolicyLease {
+        schema: 1,
+        organization_id: ORG.into(),
+        machine_id: "alpha".into(),
+        license_id: license.license_id.clone(),
+        license_revision: 1,
+        revision: 1,
+        issued_at: now - 1,
+        expires_at: now + 300,
+        rules: vec![],
+        restrictions: vec![],
+    };
+    let policy = json!({"machine_id":"alpha","signed":envelope(Domain::PolicyLease, &fixture.policy_key, &lease)});
+    write(
+        &batch,
+        json!({"group_revision":1,"license_revision":1,"policies":[policy]}),
+    );
+
+    let database = fixture.dir.path().join("inventory.sqlite");
+    let run = |args: &[&str], expected: bool| {
+        let result = Command::new(env!("CARGO_BIN_EXE_pilsner-enterprise"))
+            .arg("--db")
+            .arg(&database)
+            .arg("--trust-file")
+            .arg(&trust)
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(
+            result.status.success(),
+            expected,
+            "{}: {}",
+            args[0],
+            String::from_utf8_lossy(&result.stderr)
+        );
+        if expected {
+            serde_json::from_slice(&result.stdout).unwrap()
+        } else {
+            Value::Null
+        }
+    };
+    let get = ["machine-group", ORG, "canary"];
+    let set = ["set-machine-group", ORG, "canary", update.to_str().unwrap()];
+    let rollout = |apply| {
+        let mut args = vec![
+            "rollout-policies",
+            ORG,
+            batch.to_str().unwrap(),
+            "--group",
+            "canary",
+        ];
+        if apply {
+            args.push("--apply");
+        }
+        run(&args, true)
+    };
+    run(&get, false);
+    let group = run(&set, true);
+    assert_eq!(
+        group,
+        json!({"organization_id":ORG,"group_id":"canary","revision":1,
+        "license_revision":1,"machine_ids":["alpha"],"current":true})
+    );
+    assert_eq!(run(&get, true), group);
+
+    let before = inventory(&app, "").await;
+    let before_audit = audit(&app).await;
+    let report = |preview, changed| {
+        json!({"organization_id":ORG,"license_revision":1,"preview":preview,
+        "machines":[{"machine_id":"alpha","revision":1,"changed":changed}]})
+    };
+    run(
+        &["rollout-policies", ORG, batch.to_str().unwrap(), "--apply"],
+        false,
+    );
+    write(&batch, json!({"license_revision":1,"policies":[policy]}));
+    run(
+        &[
+            "rollout-policies",
+            ORG,
+            batch.to_str().unwrap(),
+            "--group",
+            "canary",
+            "--apply",
+        ],
+        false,
+    );
+    write(
+        &batch,
+        json!({"group_revision":1,"license_revision":1,"policies":[policy]}),
+    );
+    assert_eq!(rollout(false), report(true, true));
+    assert_eq!(inventory(&app, "").await, before);
+    assert_eq!(audit(&app).await, before_audit);
+    assert_eq!(rollout(true), report(false, true));
+    drop(app);
+    let app = fixture.router();
+    assert_eq!(
+        inventory(&app, "").await["machines"][0],
+        row("alpha", "pending", Some(now), Some((1, now + 300)), None)
+    );
+    assert_eq!(run(&get, true), group);
+    let published = audit(&app).await;
+    assert_eq!(rollout(true), report(false, false));
+    assert_eq!(audit(&app).await, published);
+
+    write(
+        &update,
+        json!({"expected_revision":1,"license_revision":1,"machine_ids":[]}),
+    );
+    assert_eq!(run(&set, true)["revision"], 2);
+    run(
+        &[
+            "rollout-policies",
+            ORG,
+            batch.to_str().unwrap(),
+            "--group",
+            "canary",
+            "--apply",
+        ],
+        false,
+    );
+    assert_eq!(
+        inventory(&app, "").await["machines"][0]["policy_revision"],
+        1
+    );
+}
+
+#[tokio::test]
+async fn machine_groups_use_scoped_roles_and_license_bound_revisions() {
+    let fixture = Fixture::new();
+    let app = fixture.router();
+    let mut license = license(ORG, 3, ["alpha", "bravo", "spare"].map(str::to_owned));
+    fixture.install_license(&app, &license, ADMIN).await;
+    for (id, seed) in [("alpha", 71), ("bravo", 72)] {
+        enroll(&app, id, &SigningKey::from_bytes(&[seed; 32])).await;
+    }
+
+    let request = |expected_revision, license_revision, machine_ids: &[&str]| json!({"expected_revision": expected_revision, "license_revision": license_revision, "machine_ids": machine_ids});
+    let group = |revision, license_revision, machine_ids: &[&str], current| {
+        json!({"organization_id": ORG, "group_id": "canary", "revision": revision,
+            "license_revision": license_revision, "machine_ids": machine_ids, "current": current})
+    };
+
+    assert_eq!(
+        group_get(&app, READER, StatusCode::NOT_FOUND).await,
+        json!({"error":"machine_group_not_found"})
+    );
+    for token in [PROVISIONER, ADMIN_OTHER] {
+        group_get(&app, token, StatusCode::FORBIDDEN).await;
+    }
+    for (method, path) in [
+        (Method::PUT, GROUP),
+        (Method::POST, GROUP_PREVIEW),
+        (Method::POST, GROUP_ROLLOUT),
+    ] {
+        for (token, expected) in [
+            (None, StatusCode::UNAUTHORIZED),
+            (Some(READER), StatusCode::FORBIDDEN),
+            (Some(PROVISIONER), StatusCode::FORBIDDEN),
+            (Some(ADMIN_OTHER), StatusCode::FORBIDDEN),
+            (Some(ADMIN), StatusCode::BAD_REQUEST),
+        ] {
+            let mut request = Request::builder()
+                .method(method.clone())
+                .uri(path)
+                .header(header::CONTENT_TYPE, "application/json");
+            if let Some(token) = token {
+                request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+            }
+            let reply = app
+                .clone()
+                .oneshot(request.body(axum::body::Body::from("{")).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(reply.status(), expected, "{method} {path}");
+        }
+    }
+    for (body, status) in [
+        (request(0, 1, &["alpha", "alpha"]), StatusCode::BAD_REQUEST),
+        (request(0, 1, &["bad/id"]), StatusCode::BAD_REQUEST),
+        (request(0, 1, &["spare"]), StatusCode::UNPROCESSABLE_ENTITY),
+        (request(0, 2, &["alpha"]), StatusCode::CONFLICT),
+        (request(1, 1, &["alpha"]), StatusCode::CONFLICT),
+        (
+            json!({"expected_revision":0,"license_revision":1,"machine_ids":(0..101).map(|n| format!("host{n}")).collect::<Vec<_>>()}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"expected_revision":0,"license_revision":1,"machine_ids":["x".repeat(64 * 1024)]}),
+            StatusCode::PAYLOAD_TOO_LARGE,
+        ),
+    ] {
+        group_put(&app, body, status).await;
+    }
+
+    let create = request(0, 1, &["bravo", "alpha"]);
+    let enrolled = group(1, 1, &["alpha", "bravo"], true);
+    assert_eq!(
+        group_put(&app, create.clone(), StatusCode::OK).await,
+        enrolled
+    );
+    assert_eq!(group_get(&app, ADMIN, StatusCode::OK).await, enrolled);
+    let before = audit(&app).await;
+    drop(app);
+    let app = fixture.router();
+    assert_eq!(group_get(&app, READER, StatusCode::OK).await, enrolled);
+    assert_eq!(group_put(&app, create, StatusCode::OK).await, enrolled);
+    group_put(&app, request(0, 1, &["alpha"]), StatusCode::CONFLICT).await;
+    assert_eq!(audit(&app).await, before);
+
+    license.revision = 2;
+    fixture.install_license(&app, &license, ADMIN).await;
+    assert_eq!(
+        group_get(&app, READER, StatusCode::OK).await,
+        group(1, 1, &["alpha", "bravo"], false)
+    );
+    group_put(&app, request(1, 1, &[]), StatusCode::CONFLICT).await;
+    assert_eq!(
+        group_put(&app, request(1, 2, &[]), StatusCode::OK).await,
+        group(2, 2, &[], true)
+    );
+    fixture.at(LICENSE_END - START);
+    assert_eq!(
+        group_get(&app, READER, StatusCode::UNPROCESSABLE_ENTITY).await,
+        json!({"error":"enterprise_or_lease_inactive"})
+    );
+    group_put(&app, request(2, 2, &[]), StatusCode::UNPROCESSABLE_ENTITY).await;
+}
+
+#[tokio::test]
+async fn machine_group_rollouts_require_exact_current_membership() {
+    let fixture = Fixture::new();
+    let app = fixture.router();
+    let license = license(ORG, 3, ["alpha", "bravo", "other"].map(str::to_owned));
+    fixture.install_license(&app, &license, ADMIN).await;
+    for (id, seed) in [("alpha", 73), ("bravo", 74), ("other", 75)] {
+        enroll(&app, id, &SigningKey::from_bytes(&[seed; 32])).await;
+    }
+    group_put(
+        &app,
+        json!({"expected_revision":0,"license_revision":1,"machine_ids":["alpha","bravo"]}),
+        StatusCode::OK,
+    )
+    .await;
+    let policy = |id: &str, signer: &SigningKey| {
+        let lease = PolicyLease {
+            schema: 1,
+            organization_id: ORG.into(),
+            machine_id: id.into(),
+            license_id: license.license_id.clone(),
+            license_revision: 1,
+            revision: 1,
+            issued_at: START,
+            expires_at: LEASE_END,
+            rules: vec![],
+            restrictions: vec![],
+        };
+        json!({"machine_id":id,"signed":envelope(Domain::PolicyLease, signer, &lease)})
+    };
+    let alpha = policy("alpha", &fixture.policy_key);
+    let bravo = policy("bravo", &fixture.policy_key);
+    let other = policy("other", &fixture.policy_key);
+    let batch = |group_revision, policies: Vec<Value>| json!({"group_revision":group_revision,"license_revision":1,"policies":policies});
+    let proposed = batch(1, vec![bravo.clone(), alpha.clone()]);
+    let prior = inventory(&app, "").await;
+    let audit_before = audit(&app).await;
+
+    for path in [GROUP_PREVIEW, GROUP_ROLLOUT] {
+        for (body, status) in [
+            (
+                batch(2, vec![alpha.clone(), bravo.clone()]),
+                StatusCode::CONFLICT,
+            ),
+            (batch(1, vec![alpha.clone()]), StatusCode::CONFLICT),
+            (
+                batch(1, vec![alpha.clone(), other.clone()]),
+                StatusCode::CONFLICT,
+            ),
+            (
+                batch(
+                    1,
+                    vec![alpha.clone(), policy("bravo", &fixture.license_key)],
+                ),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                batch(
+                    1,
+                    vec![
+                        alpha.clone(),
+                        json!({"machine_id":"bravo","signed":"x".repeat(2 * 1024 * 1024)}),
+                    ],
+                ),
+                StatusCode::PAYLOAD_TOO_LARGE,
+            ),
+        ] {
+            group_rollout(&app, path, body, status).await;
+            assert_eq!(inventory(&app, "").await, prior);
+            assert_eq!(audit(&app).await, audit_before);
+        }
+    }
+    let report = |preview, changed| {
+        json!({"organization_id":ORG,"license_revision":1,"preview":preview,
+        "machines":[{"machine_id":"alpha","revision":1,"changed":changed},{"machine_id":"bravo","revision":1,"changed":changed}]})
+    };
+    assert_eq!(
+        group_rollout(&app, GROUP_PREVIEW, proposed.clone(), StatusCode::OK).await,
+        report(true, true)
+    );
+    assert_eq!(inventory(&app, "").await, prior);
+    assert_eq!(audit(&app).await, audit_before);
+    assert_eq!(
+        group_rollout(&app, GROUP_ROLLOUT, proposed.clone(), StatusCode::OK).await,
+        report(false, true)
+    );
+    let updated = inventory(&app, "").await;
+    assert_eq!(
+        updated["machines"],
+        json!([
+            row("alpha", "pending", Some(START), Some((1, LEASE_END)), None),
+            row("bravo", "pending", Some(START), Some((1, LEASE_END)), None),
+            prior["machines"][2],
+        ])
+    );
+    let published = audit(&app).await;
+    assert_eq!(
+        published[audit_before.len()..]
+            .iter()
+            .filter(|event| event["kind"] == "policy_installed")
+            .count(),
+        2
+    );
+    assert_eq!(
+        group_rollout(&app, GROUP_ROLLOUT, proposed.clone(), StatusCode::OK).await,
+        report(false, false)
+    );
+    assert_eq!(audit(&app).await, published);
+
+    group_put(
+        &app,
+        json!({"expected_revision":1,"license_revision":1,"machine_ids":[]}),
+        StatusCode::OK,
+    )
+    .await;
+    group_rollout(&app, GROUP_ROLLOUT, proposed.clone(), StatusCode::CONFLICT).await;
+    group_rollout(
+        &app,
+        GROUP_PREVIEW,
+        batch(2, vec![alpha, bravo]),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    fixture.at(LICENSE_END - START);
+    group_rollout(
+        &app,
+        GROUP_ROLLOUT,
+        proposed,
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
 }
 
 #[tokio::test]

@@ -16,6 +16,10 @@ const batch = (machine) => JSON.stringify({
   license_revision: 7, policies: [{ machine_id: machine, signed: rawPolicy }],
 }, null, 2);
 let rolloutOutcome = 200;
+let savedGroup;
+const groupWrites = [];
+let delayGroup = false;
+let heldGroup;
 let holdPreview = false;
 let pendingPreview;
 const types = new Map([
@@ -56,9 +60,36 @@ const server = createServer(async (req, res) => {
     res.writeHead(204).end();
     return;
   }
-  const rollout = /^\/v1\/organizations\/(alpha|beta)\/policy-rollouts(\/preview)?$/.exec(url.pathname);
+  const group = /^\/v1\/organizations\/(alpha|beta)\/machine-groups\/([a-z-]+)$/.exec(url.pathname);
+  if (group) {
+    const [, org, name] = group;
+    if (req.headers.authorization !== "Bearer " + (org === "alpha" ? alphaToken : betaToken)) {
+      unauthorized.push(org);
+      res.writeHead(403).end();
+      return;
+    }
+    res.setHeader("Content-Type", "application/json");
+    if (req.method === "PUT") {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = JSON.parse(Buffer.concat(chunks));
+      groupWrites.push(body);
+      if (body.expected_revision !== (savedGroup?.revision ?? 0)) {
+        res.writeHead(409).end(JSON.stringify({ code: "machine_group_changed" }));
+        return;
+      }
+      savedGroup = { organization_id: org, group_id: name, revision: body.expected_revision + 1,
+        license_revision: body.license_revision, machine_ids: body.machine_ids, current: true };
+    }
+    const snapshot = savedGroup?.group_id === name ? savedGroup : null;
+    if (req.method === "GET" && delayGroup) await new Promise((resolve) => { heldGroup = resolve; });
+    if (!snapshot) res.writeHead(404).end(JSON.stringify({ code: "machine_group_not_found" }));
+    else res.end(JSON.stringify(snapshot));
+    return;
+  }
+  const rollout = /^\/v1\/organizations\/(alpha|beta)(?:\/machine-groups\/([a-z-]+))?\/policy-rollouts(\/preview)?$/.exec(url.pathname);
   if (rollout && req.method === "POST") {
-    const [, org, previewPath] = rollout;
+    const [, org, groupId, previewPath] = rollout;
     if (req.headers.authorization !== "Bearer " + (org === "alpha" ? alphaToken : betaToken)) {
       unauthorized.push(org);
       res.writeHead(401).end();
@@ -67,11 +98,15 @@ const server = createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = Buffer.concat(chunks).toString("utf8");
-    const { policies, license_revision } = JSON.parse(body);
+    const { policies, license_revision, group_revision } = JSON.parse(body);
     const preview = Boolean(previewPath);
-    batches.push({ org, preview, body });
+    batches.push({ org, groupId, preview, body });
     if (preview && holdPreview) await new Promise((resolve) => { pendingPreview = resolve; });
     res.setHeader("Content-Type", "application/json");
+    if (groupId && (!savedGroup || groupId !== savedGroup.group_id || group_revision !== savedGroup.revision)) {
+      res.writeHead(409).end(JSON.stringify({ code: "machine_group_changed" }));
+      return;
+    }
     if (rolloutOutcome !== 200) {
       res.writeHead(rolloutOutcome).end(JSON.stringify({ detail: rawPolicy }));
       return;
@@ -245,6 +280,78 @@ try {
   pendingPreview();
   holdPreview = false;
 
+  const groups = page.getByRole("region", { name: "Manage machine groups" });
+  const groupName = groups.getByLabel("Group ID");
+  const groupMembers = groups.getByLabel("Enrolled machine IDs");
+  const groupRevision = groups.getByLabel("Group license revision");
+  const loadGroup = groups.getByRole("button", { name: "Load group" });
+  const saveGroup = groups.getByRole("button", { name: "Save group" });
+  const groupStatus = (expected) => groups.getByRole("status").getByText(expected).waitFor();
+  await rollout.getByLabel("Rollout target").selectOption("group");
+  assert.ok(await preview.isDisabled());
+  await groupName.fill("canary");
+  await loadGroup.click();
+  await groupStatus("Group not found. Save to create it.");
+  await groupRevision.fill("7");
+  await groupMembers.fill("Alpha-01, Alpha-01");
+  await saveGroup.click();
+  await groupStatus("Enter a valid license revision and up to 100 distinct enrolled machine IDs.");
+  assert.equal(groupWrites.length, 0);
+  await groupMembers.fill("Alpha-01");
+  await saveGroup.click();
+  await groupStatus("Group canary / revision 1 / 1 machine.");
+  assert.deepEqual(groupWrites.at(-1), { expected_revision: 0, license_revision: 7, machine_ids: ["Alpha-01"] });
+
+  const beforeInvalidGroup = batches.length;
+  await select(batch("Alpha-02"));
+  await preview.click();
+  await rolloutStatus("The batch must match the loaded group membership and license revision.");
+  assert.equal(batches.length, beforeInvalidGroup);
+  await select(batch("Alpha-01"));
+  await preview.click();
+  await rolloutStatus("Review the preview, then choose Publish batch when ready.");
+  assert.equal(batches.at(-1).groupId, "canary");
+  assert.equal(JSON.parse(batches.at(-1).body).group_revision, 1);
+  await groupMembers.fill("");
+  assert.ok(await publish.isDisabled());
+  assert.ok(await preview.isDisabled());
+  await saveGroup.click();
+  await groupStatus("This group is disabled.");
+  assert.deepEqual(groupWrites.at(-1), { expected_revision: 1, license_revision: 7, machine_ids: [] });
+  assert.ok(await preview.isDisabled());
+
+  await groupMembers.fill("Alpha-01");
+  await saveGroup.click();
+  await groupStatus("Group canary / revision 3 / 1 machine.");
+  await preview.click();
+  await rolloutStatus("Review the preview, then choose Publish batch when ready.");
+  savedGroup = { ...savedGroup, revision: 4 };
+  await publish.click();
+  await rolloutStatus("Could not confirm publication.");
+  assert.ok(await publish.isDisabled());
+  assert.ok(await preview.isDisabled());
+  await loadGroup.click();
+  await groupStatus("Group canary / revision 4 / 1 machine.");
+  await preview.click();
+  await rolloutStatus("Review the preview, then choose Publish batch when ready.");
+  await publish.click();
+  await rolloutStatus("Policy batch published.");
+  assert.equal(batches.at(-1).groupId, "canary");
+  assert.equal(batches.at(-1).body, batches.at(-2).body);
+  assert.equal(JSON.parse(batches.at(-1).body).group_revision, 4);
+  assert.ok(!(await rollout.innerText()).includes(rawPolicy));
+
+  delayGroup = true;
+  const groupFetch = page.waitForRequest((req) => req.url().endsWith("/machine-groups/canary"));
+  await loadGroup.click();
+  await groupFetch;
+  await groupName.fill("other");
+  if (!heldGroup) await groupStatus("Load the selected group.");
+  assert.ok(heldGroup, "lookup did not reach the fixture");
+  heldGroup();
+  delayGroup = false;
+  assert.ok(await preview.isDisabled());
+
   denyAlpha = true;
   await refresh.click();
   await ready("Could not load the fleet inventory. Check your management access and refresh to try again.");
@@ -287,6 +394,7 @@ try {
 } finally {
   pendingAlpha?.();
   pendingPreview?.();
+  heldGroup?.();
   await browser?.close();
   await new Promise((resolve) => server.close(resolve));
 }

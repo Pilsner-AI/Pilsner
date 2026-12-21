@@ -27,7 +27,7 @@ async function request(path, options = {}, session = scope) {
   });
   const payload = response.status === 204 ? null : await response.json().catch(() => null);
   session.abort.signal.throwIfAborted();
-  if (!response.ok) throw Object.assign(new Error(human(payload?.detail || payload?.error || `request failed (${response.status})`)), { status: response.status });
+  if (!response.ok) throw Object.assign(new Error(human(payload?.detail || payload?.error || `request failed (${response.status})`)), { status: response.status, code: payload?.code ?? payload?.error });
   return payload;
 }
 
@@ -169,6 +169,142 @@ const MAX_BATCH = 2 * 1024 * 1024;
 const rolloutFile = el("rollout-file");
 let rollout = {};
 
+const groupId = el("group-id");
+const groupLicense = el("group-license");
+const groupMachines = el("group-machines");
+const rolloutTarget = el("rollout-target");
+const validMachineId = (value) => typeof value === "string" && /^[A-Za-z0-9_.:@-]{1,128}$/.test(value);
+let group = {};
+
+function groupNote(message, error = false) {
+  el("group-note").textContent = message;
+  el("group-note").classList.toggle("error", error);
+}
+
+function groupPath(id) {
+  return "/machine-groups/" + encodeURIComponent(id);
+}
+
+function groupReady() {
+  const loaded = group.loaded;
+  return loaded?.current && loaded.machine_ids.length > 0 && !group.dirty && !group.busy && loaded.group_id === groupId.value.trim();
+}
+
+function groupControls() {
+  const connected = Boolean(scope.org && scope.token);
+  const locked = rollout.busy === "publishing" || !!scope.installing;
+  groupId.disabled = !connected || locked;
+  el("group-load-button").disabled = !connected || locked || !groupId.value.trim();
+  el("group-save").hidden = !group.loaded;
+  el("group-save-button").disabled = locked || !!group.busy;
+  groupLicense.disabled = locked || !!group.busy;
+  groupMachines.disabled = locked || !!group.busy;
+}
+
+function resetGroup(note) {
+  group = {};
+  groupLicense.value = "";
+  groupMachines.value = "";
+  groupNote(note);
+  groupControls();
+}
+
+function renderGroup(result, expected, session) {
+  const members = result?.machine_ids;
+  if (result?.organization_id !== session.org || result.group_id !== expected ||
+      !Number.isSafeInteger(result.revision) || result.revision < 0 ||
+      !Number.isSafeInteger(result.license_revision) || result.license_revision < 0 ||
+      typeof result.current !== "boolean" || !Array.isArray(members) || members.length > 100 ||
+      !members.every(validMachineId) || new Set(members).size !== members.length) throw new Error("Invalid machine group");
+  group.loaded = result;
+  group.dirty = false;
+  groupLicense.value = result.license_revision || "";
+  groupMachines.value = members.join("\n");
+  if (result.revision === 0) {
+    groupNote("Group not found. Save to create it.");
+  } else {
+    groupNote("Group " + expected + " / revision " + result.revision + " / " + members.length +
+      (members.length === 1 ? " machine." : " machines.") +
+      (!result.current ? " Reload or save against the current license before a rollout." :
+       !members.length ? " This group is disabled." : ""));
+  }
+}
+
+groupId.addEventListener("input", () => {
+  resetGroup("Load the selected group.");
+  resetRollout("Preview again after selecting a group.");
+});
+
+for (const input of [groupLicense, groupMachines]) {
+  input.addEventListener("input", () => {
+    group.dirty = true;
+    groupNote("Unsaved group changes. Save or reload before using this group.");
+    resetRollout("Preview again after saving the group.");
+  });
+}
+rolloutTarget.addEventListener("change", () => resetRollout("Preview the selected target before publishing."));
+
+action("group-load", async (_, session) => {
+  const selected = groupId.value.trim();
+  if (!validMachineId(selected) || selected === "." || selected === "..") {
+    groupNote("Enter a valid machine group ID.", true);
+    return;
+  }
+  resetGroup("Loading machine group...");
+  const current = group;
+  current.busy = true;
+  resetRollout("Preview again after loading the group.");
+  try {
+    let result;
+    try {
+      result = await request(groupPath(selected), {}, session);
+    } catch (error) {
+      if (error.status !== 404 || !["machine_group_not_found"].includes(error.code)) throw error;
+      result = { organization_id: session.org, group_id: selected, revision: 0,
+        license_revision: Number(el("fleet-revision").textContent) || 0, machine_ids: [], current: false };
+    }
+    if (current === group) renderGroup(result, selected, session);
+  } catch {
+    if (current === group) groupNote("Could not load the group. Check your management access and try again.", true);
+  } finally {
+    if (current === group) {
+      current.busy = false;
+      rolloutControls();
+    }
+  }
+});
+
+action("group-save", async (_, session) => {
+  const current = group;
+  const loaded = current.loaded;
+  if (!loaded || current.busy || session.installing || rollout.busy === "publishing") return;
+  const revision = Number(groupLicense.value);
+  const members = groupMachines.value.trim().split(/[\s,]+/).filter(Boolean);
+  if (!Number.isSafeInteger(revision) || revision < 1 || members.length > 100 ||
+      !members.every(validMachineId) || new Set(members).size !== members.length) {
+    groupNote("Enter a valid license revision and up to 100 distinct enrolled machine IDs.", true);
+    return;
+  }
+  current.busy = true;
+  resetRollout("Preview again after saving the group.");
+  try {
+    const response = await request(groupPath(loaded.group_id), { method: "PUT", body: JSON.stringify({
+      expected_revision: loaded.revision, license_revision: revision, machine_ids: members,
+    }) }, session);
+    if (current === group) renderGroup(response, loaded.group_id, session);
+  } catch {
+    if (current === group) {
+      resetGroup("Reload the machine group.");
+      groupNote("Could not confirm the group change. Reload the group and check the current license and access before retrying.", true);
+    }
+  } finally {
+    if (current === group) {
+      current.busy = false;
+      rolloutControls();
+    }
+  }
+});
+
 function rolloutNote(value, error = false) {
   el("rollout-note").textContent = value;
   el("rollout-note").classList.toggle("error", error);
@@ -176,9 +312,17 @@ function rolloutNote(value, error = false) {
 
 function rolloutControls() {
   const connected = Boolean(scope.org && scope.token);
+  const grouped = rolloutTarget.value === "group";
+  const ready = !grouped || groupReady();
+  rolloutTarget.disabled = !connected || rollout.busy === "publishing";
   rolloutFile.disabled = !connected || rollout.busy === "publishing";
-  el("rollout-preview").disabled = !connected || !rolloutFile.files.length || !!rollout.busy || !!scope.installing;
-  el("rollout-publish").disabled = !rollout.body || !!rollout.busy || !!scope.installing;
+  el("rollout-group").hidden = !grouped;
+  el("rollout-group").textContent = groupReady()
+    ? "Group " + group.loaded.group_id + " / group revision " + group.loaded.revision
+    : "Load a current, nonempty machine group to preview this target.";
+  el("rollout-preview").disabled = !connected || !ready || !rolloutFile.files.length || !!rollout.busy || !!scope.installing;
+  el("rollout-publish").disabled = !rollout.body || !ready || !!rollout.busy || !!scope.installing;
+  groupControls();
   el("rollout-review").setAttribute("aria-busy", String(!!rollout.busy));
 }
 
@@ -220,6 +364,9 @@ function reviewRollout(result, review, preview) {
 
 action("rollout-form", async (_, session) => {
   if (rollout.busy || session.installing || !session.org || !session.token) return;
+  const grouped = rolloutTarget.value === "group";
+  if (grouped && !groupReady()) return;
+  const target = grouped ? group.loaded : null;
   const file = rolloutFile.files[0];
   resetRollout("Reading policy batch...");
   const current = rollout;
@@ -246,13 +393,27 @@ action("rollout-form", async (_, session) => {
       rolloutNote("The batch contains more than one policy for the same machine.", true);
       return;
     }
-    const result = await request("/policy-rollouts/preview", { method: "POST", body }, session);
+    let endpoint = "/policy-rollouts";
+    let prepared = body;
+    if (target) {
+      if (revision !== target.license_revision || ids.size !== target.machine_ids.length ||
+          !target.machine_ids.every((id) => ids.has(id))) {
+        rolloutNote("The batch must match the loaded group membership and license revision.", true);
+        return;
+      }
+      endpoint = groupPath(target.group_id) + endpoint;
+      prepared = JSON.stringify({ group_revision: target.revision, license_revision: revision, policies });
+    }
+    const result = await request(endpoint + "/preview", { method: "POST", body: prepared }, session);
     if (current !== rollout) return;
     reviewRollout(result, { revision, ids }, true);
-    Object.assign(current, { file, revision, ids, body });
+    Object.assign(current, { file, revision, ids, body: prepared, endpoint, target });
     rolloutNote("Review the preview, then choose Publish batch when ready.");
   } catch (error) {
     if (current !== rollout) return;
+    if (target && (error.status === 409 || error.status === 404)) {
+      resetGroup("Reload the group after a membership or license change.");
+    }
     rolloutNote(error.status === 401 || error.status === 403
       ? "You do not have access to preview policy rollouts."
       : "Could not preview this batch. Check the file and current license, then preview again.", true);
@@ -267,13 +428,17 @@ action("rollout-form", async (_, session) => {
 action("rollout-publish", async (_, session) => {
   const current = rollout;
   if (!current.body || rolloutFile.files[0] !== current.file || current.busy || session.installing) return;
+  if (current.target && (!groupReady() || group.loaded !== current.target)) {
+    resetRollout("Reload the group and preview again before publishing.");
+    return;
+  }
   const body = current.body;
   current.body = null;
   current.busy = "publishing";
   rolloutNote("Publishing policy batch...");
   rolloutControls();
   try {
-    const result = await request("/policy-rollouts", { method: "POST", body }, session);
+    const result = await request(current.endpoint, { method: "POST", body }, session);
     if (current !== rollout) return;
     reviewRollout(result, current, false);
     rolloutNote("Policy batch published. The fleet will show a policy as served after management returns it to a machine.");
@@ -282,6 +447,9 @@ action("rollout-publish", async (_, session) => {
   } catch (error) {
     if (current !== rollout) return;
     const denied = error.status === 401 || error.status === 403;
+    if (current.target && (error.status === 409 || error.status === 404)) {
+      resetGroup("Reload the group after a membership or license change.");
+    }
     resetRollout("");
     rolloutNote(denied
       ? "You do not have access to publish policy rollouts. Preview again after restoring access."
@@ -304,7 +472,11 @@ action("scope", async (values) => {
   };
   scope = session;
   el("scope").elements.token.value = "";
+  const chosenTarget = rolloutTarget.value;
   el("rollout-form").reset();
+  rolloutTarget.value = chosenTarget;
+  el("group-load").reset();
+  resetGroup("Load a machine group.");
   resetRollout("Choose a policy batch to preview.");
   auditAfter = 0;
   el("audit-rows").replaceChildren();
@@ -326,6 +498,7 @@ action("install", async (values, session) => {
   }
   const path = values.get("kind") === "policy" ? machine(session) + "/policy" : "/license";
   session.installing = true;
+  if (values.get("kind") === "license") resetGroup("Reload the group after installing the license.");
   resetRollout("Preview the batch again after the signed document installation.");
   try {
     await request(path, { method: "PUT", body: JSON.stringify({ signed: await doc.text() }) }, session);

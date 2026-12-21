@@ -171,6 +171,26 @@ impl Store {
                 enrolled_at INTEGER NOT NULL,
                 PRIMARY KEY (organization_id, machine_id)
              ) STRICT;
+             CREATE TABLE IF NOT EXISTS machine_groups (
+                organization_id TEXT NOT NULL,
+                group_id TEXT NOT NULL,
+                revision INTEGER NOT NULL CHECK (revision > 0),
+                license_revision INTEGER NOT NULL CHECK (license_revision > 0),
+                member_count INTEGER NOT NULL CHECK (member_count BETWEEN 0 AND 100),
+                PRIMARY KEY (organization_id, group_id)
+             ) STRICT;
+             CREATE TABLE IF NOT EXISTS machine_group_members (
+                organization_id TEXT NOT NULL,
+                group_id TEXT NOT NULL,
+                machine_id TEXT NOT NULL,
+                PRIMARY KEY (organization_id, group_id, machine_id),
+                FOREIGN KEY (organization_id, group_id)
+                    REFERENCES machine_groups(organization_id, group_id) ON DELETE CASCADE,
+                FOREIGN KEY (organization_id, machine_id)
+                    REFERENCES machines(organization_id, machine_id) ON DELETE CASCADE
+             ) STRICT;
+             CREATE INDEX IF NOT EXISTS machine_group_members_by_machine
+                 ON machine_group_members (organization_id, machine_id);
              CREATE TABLE IF NOT EXISTS machine_policy_fetches (
                 organization_id TEXT NOT NULL,
                 machine_id TEXT NOT NULL,

@@ -128,3 +128,41 @@ pilsner-enterprise --db management.sqlite --trust-file trust.json fleet ORG --li
 pilsner-enterprise --db management.sqlite --trust-file trust.json rollout-policies ORG canary.json
 pilsner-enterprise --db management.sqlite --trust-file trust.json rollout-policies ORG canary.json --apply
 ```
+
+## Assign a named group
+
+In **Manage machine groups**, enter an ID, load it, and save the enrolled
+machine IDs with the current license revision. This is a set of rollout
+targets, independent of directory user groups and seat allocation. Clearing
+the member list disables targeting without recycling the group revision.
+When a machine is retired or its enrollment is reset, the stored group
+becomes stale even if a new machine uses the old name. A new license
+revision also requires review. Reload and save the intended set to renew it.
+
+Choose **Group** as the rollout target and preview a signed policy for
+every member. The service checks exact membership, the loaded group
+revision and the license again at publication. A conflict requires a fresh
+review. Changing a group by itself never installs or removes a policy.
+
+The authenticated API uses `GET /machine-groups/{group}` for readers and
+`PUT /machine-groups/{group}` for administrators, relative to
+`/v1/organizations/{org}`. Input is at most 64 KiB. Use the saved revision
+as `expected_revision`, or zero to create. For example, in members.json:
+
+```json
+{"expected_revision":0,"license_revision":2,"machine_ids":["build-01"]}
+```
+
+For the CLI and API add `"group_revision": 1` to the signed **batch**
+document in the preceding example, using the actual saved revision. Keep
+the signatures intact. Administrator POST endpoints are
+`/machine-groups/{group}/policy-rollouts/preview` and
+`/machine-groups/{group}/policy-rollouts`. Using the wrong batch format
+for the selected route is an error.
+
+```sh
+pilsner-enterprise --db management.sqlite --trust-file trust.json set-machine-group ORG canary members.json
+pilsner-enterprise --db management.sqlite --trust-file trust.json machine-group ORG canary
+pilsner-enterprise --db management.sqlite --trust-file trust.json rollout-policies ORG grouped.json --group canary
+pilsner-enterprise --db management.sqlite --trust-file trust.json rollout-policies ORG grouped.json --group canary --apply
+```

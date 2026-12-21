@@ -5,6 +5,15 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Machine groups passed the CLI, HTTP, and both Chromium fixtures. In the
+real service exercise a group changed between preview and publish. The
+old batch was refused without installing policy; reload, review and a new
+publication delivered revision 3. Resetting the enrollment under the same
+machine ID invalidated its group membership. The managed-hooks suite ran
+43 cases with two ignored; strict Clippy and formatting passed. See
+machine-groups-132-integrated-01.log. All licenses and enrollment data
+were synthetic and the service was isolated on loopback.
+
 The independent Community export of f6834de7 passed 967 Rust cases
 (34 ignored), 135 offline journeys and 29 independent manifests. Both
 checks covered exactly 7,082 source files (community-129-f6834de7.log).

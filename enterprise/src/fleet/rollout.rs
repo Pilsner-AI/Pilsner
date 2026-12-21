@@ -48,15 +48,34 @@ impl Store {
         preview: bool,
         now: i64,
     ) -> Result<PolicyRolloutResult, StoreError> {
+        self.rollout_policies_for(
+            org,
+            batch.license_revision,
+            &batch.policies,
+            None,
+            preview,
+            now,
+        )
+    }
+
+    pub(super) fn rollout_policies_for(
+        &self,
+        org: &str,
+        license_revision: u64,
+        policies: &[RolloutTarget],
+        group: Option<(&str, u64)>,
+        preview: bool,
+        now: i64,
+    ) -> Result<PolicyRolloutResult, StoreError> {
         if !valid_id(org)
-            || !(1..=i64::MAX as u64).contains(&batch.license_revision)
-            || !(1..=MAX_TARGETS).contains(&batch.policies.len())
+            || !(1..=i64::MAX as u64).contains(&license_revision)
+            || !(1..=MAX_TARGETS).contains(&policies.len())
         {
             return Err(StoreError::InvalidRollout);
         }
         let mut bytes = 0usize;
         let mut targets = BTreeMap::new();
-        for target in &batch.policies {
+        for target in policies {
             bytes = bytes.saturating_add(target.signed.len());
             if bytes > MAX_ROLLOUT_BYTES
                 || !valid_id(&target.machine_id)
@@ -75,7 +94,7 @@ impl Store {
                 if policy.organization_id != org || policy.machine_id != machine {
                     return Err(StoreError::WrongScope);
                 }
-                if policy.license_revision != batch.license_revision {
+                if policy.license_revision != license_revision {
                     return Err(StoreError::RevisionConflict);
                 }
                 Ok((machine, signed, policy))
@@ -90,8 +109,22 @@ impl Store {
                 !license.revoked && (license.not_before..license.expires_at).contains(&now)
             })
             .ok_or(StoreError::EnterpriseInactive)?;
-        if license.revision != batch.license_revision {
+        if license.revision != license_revision {
             return Err(StoreError::RevisionConflict);
+        }
+        if let Some((id, revision)) = group {
+            let group = super::groups::read_group(&tx, org, id, &license)?
+                .ok_or(StoreError::RevisionConflict)?;
+            if !group.current
+                || group.revision != revision
+                || !group
+                    .machine_ids
+                    .iter()
+                    .map(String::as_str)
+                    .eq(verified.iter().map(|target| target.0))
+            {
+                return Err(StoreError::RevisionConflict);
+            }
         }
         let mut machines = Vec::with_capacity(verified.len());
         for (machine, signed, policy) in verified {
@@ -121,7 +154,7 @@ impl Store {
         }
         Ok(PolicyRolloutResult {
             organization_id: org.to_owned(),
-            license_revision: batch.license_revision,
+            license_revision,
             preview,
             machines,
         })
@@ -131,6 +164,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fleet::{GroupPolicyRollout, MachineGroupUpdate};
     use crate::{
         Domain,
         license::{LicenseTerms, LicenseVerifier},
@@ -142,6 +176,106 @@ mod tests {
 
     const NOW: i64 = 1_000;
     const ORG: &str = "rollout-test";
+
+    #[test]
+    fn group_rollout_requires_exact_current_enrollment_and_revision() {
+        let (_dir, store, key) = fixture();
+        let update = |revision, ids: &[&str]| MachineGroupUpdate {
+            expected_revision: revision,
+            license_revision: 2,
+            machine_ids: ids.iter().map(|id| (*id).into()).collect(),
+        };
+        let apply = |revision, ids: &[&str]| GroupPolicyRollout {
+            group_revision: revision,
+            license_revision: 2,
+            policies: ids.iter().map(|&id| target(&key, id, 5)).collect(),
+        };
+        let count = || {
+            store
+                .conn()
+                .unwrap()
+                .query_row(
+                    "SELECT count(*) FROM audit WHERE kind='machine_group_changed'",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap()
+        };
+        let first = store
+            .set_machine_group(ORG, "canary", &update(0, &["b", "a"]), NOW)
+            .unwrap();
+        assert_eq!(first.machine_ids, ["a", "b"]);
+        assert_eq!(
+            store
+                .set_machine_group(ORG, "canary", &update(0, &["a", "b"]), NOW)
+                .unwrap(),
+            first
+        );
+        assert_eq!(count(), 1);
+        assert!(matches!(
+            store.set_machine_group(ORG, "canary", &update(0, &["a"]), NOW),
+            Err(StoreError::RevisionConflict)
+        ));
+        assert!(matches!(
+            store.set_machine_group(ORG, "canary", &update(1, &["a", "a"]), NOW),
+            Err(StoreError::InvalidRollout)
+        ));
+        assert!(matches!(
+            store.set_machine_group(ORG, "canary", &update(1, &["unenrolled"]), NOW),
+            Err(StoreError::EnterpriseInactive)
+        ));
+        assert!(matches!(
+            store.rollout_group_policies(ORG, "canary", &apply(1, &["a"]), false, NOW),
+            Err(StoreError::RevisionConflict)
+        ));
+        assert!(
+            store
+                .rollout_group_policies(ORG, "canary", &apply(1, &["a", "b"]), true, NOW)
+                .unwrap()
+                .preview
+        );
+        assert_eq!(persisted(&store), (vec![], 0));
+        assert!(store.reset_enrollment(ORG, "a", NOW).unwrap());
+        store
+            .conn()
+            .unwrap()
+            .execute(
+                "INSERT INTO machines VALUES (?1,'a','unused',?2)",
+                params![ORG, NOW],
+            )
+            .unwrap();
+        let stale = store.machine_group(ORG, "canary", NOW).unwrap().unwrap();
+        assert!(!stale.current);
+        assert!(matches!(
+            store.rollout_group_policies(ORG, "canary", &apply(1, &["a", "b"]), false, NOW),
+            Err(StoreError::RevisionConflict)
+        ));
+        assert!(matches!(
+            store.set_machine_group(ORG, "canary", &update(0, &["a", "b"]), NOW),
+            Err(StoreError::RevisionConflict)
+        ));
+        let second = store
+            .set_machine_group(ORG, "canary", &update(1, &["a", "b"]), NOW)
+            .unwrap();
+        assert_eq!(second.revision, 2);
+        let committed = store
+            .rollout_group_policies(ORG, "canary", &apply(2, &["b", "a"]), false, NOW)
+            .unwrap();
+        assert!(committed.machines.iter().all(|machine| machine.changed));
+        let empty = store
+            .set_machine_group(ORG, "canary", &update(2, &[]), NOW)
+            .unwrap();
+        assert!(empty.current && empty.machine_ids.is_empty());
+        assert!(matches!(
+            store.rollout_group_policies(ORG, "canary", &apply(3, &["a", "b"]), false, NOW),
+            Err(StoreError::RevisionConflict)
+        ));
+        assert_eq!(count(), 3);
+        assert!(matches!(
+            store.machine_group(ORG, "canary", NOW + 100),
+            Err(StoreError::EnterpriseInactive)
+        ));
+    }
 
     fn sign(key: &SigningKey, domain: Domain, body: &impl Serialize) -> String {
         let payload = serde_json::to_vec(body).unwrap();

@@ -2,7 +2,9 @@ use crate::{
     approval::{ApprovalRequest, MAX_APPROVAL_SECONDS},
     audit_policy::AuditPolicy,
     enrollment::EnrollmentProof,
-    fleet::{MAX_ROLLOUT_BYTES, MachineProof, PolicyRollout},
+    fleet::{
+        GroupPolicyRollout, MAX_ROLLOUT_BYTES, MachineGroupUpdate, MachineProof, PolicyRollout,
+    },
     simulation::{DraftSimulationRequest, SimulationRequest},
     store::{Store, StoreError},
     valid_id,
@@ -141,6 +143,20 @@ impl Management {
         router
             .route("/v1/organizations/{org}/license", put(install_license))
             .route("/v1/organizations/{org}/machines", get(fleet_inventory))
+            .route(
+                "/v1/organizations/{org}/machine-groups/{group}",
+                get(machine_group)
+                    .put(set_machine_group)
+                    .layer(DefaultBodyLimit::max(64 * 1024)),
+            )
+            .route(
+                "/v1/organizations/{org}/machine-groups/{group}/policy-rollouts/preview",
+                post(group_rollout::<true>).layer(DefaultBodyLimit::max(MAX_ROLLOUT_BYTES)),
+            )
+            .route(
+                "/v1/organizations/{org}/machine-groups/{group}/policy-rollouts",
+                post(group_rollout::<false>).layer(DefaultBodyLimit::max(MAX_ROLLOUT_BYTES)),
+            )
             .route(
                 "/v1/organizations/{org}/policy-rollouts/preview",
                 post(policy_rollout::<true>).layer(DefaultBodyLimit::max(MAX_ROLLOUT_BYTES)),
@@ -290,6 +306,7 @@ impl Management {
 #[derive(Debug)]
 pub(crate) enum ApiError {
     Unauthorized,
+    MachineGroupNotFound,
     Forbidden,
     TooLarge,
     Unavailable,
@@ -299,6 +316,7 @@ pub(crate) enum ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (code, message) = match self {
+            Self::MachineGroupNotFound => (StatusCode::NOT_FOUND, "machine_group_not_found"),
             Self::Unauthorized | Self::Store(StoreError::InvalidMachineProof) => {
                 (StatusCode::UNAUTHORIZED, "unauthorized")
             }
@@ -490,18 +508,67 @@ async fn status(
         .await
 }
 
+async fn admin_input<T: serde::de::DeserializeOwned>(
+    state: &Management,
+    org: &str,
+    request: Request,
+) -> Result<T, ApiError> {
+    state.authorize(request.headers(), org, true)?;
+    Json::<T>::from_request(request, state)
+        .await
+        .map(|Json(input)| input)
+        .map_err(|error| match error.status() {
+            StatusCode::PAYLOAD_TOO_LARGE => ApiError::TooLarge,
+            _ => ApiError::Store(StoreError::InvalidRollout),
+        })
+}
+
+async fn machine_group(
+    State(state): State<Management>,
+    Path((org, group)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, ApiError> {
+    state.authorize(&headers, &org, false)?;
+    let Json(found) = state
+        .db(move |store, now| store.machine_group(&org, &group, now))
+        .await?;
+    let result = found.ok_or(ApiError::MachineGroupNotFound)?;
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(result),
+    ))
+}
+
+async fn set_machine_group(
+    State(state): State<Management>,
+    Path((org, group)): Path<(String, String)>,
+    request: Request,
+) -> Result<impl IntoResponse, ApiError> {
+    let update: MachineGroupUpdate = admin_input(&state, &org, request).await?;
+    let result = state
+        .db(move |store, now| store.set_machine_group(&org, &group, &update, now))
+        .await?;
+    Ok(([(axum::http::header::CACHE_CONTROL, "no-store")], result))
+}
+
+async fn group_rollout<const PREVIEW: bool>(
+    State(state): State<Management>,
+    Path((org, group)): Path<(String, String)>,
+    request: Request,
+) -> Result<impl IntoResponse, ApiError> {
+    let batch: GroupPolicyRollout = admin_input(&state, &org, request).await?;
+    let result = state
+        .db(move |store, now| store.rollout_group_policies(&org, &group, &batch, PREVIEW, now))
+        .await?;
+    Ok(([(axum::http::header::CACHE_CONTROL, "no-store")], result))
+}
+
 async fn policy_rollout<const PREVIEW: bool>(
     State(state): State<Management>,
     Path(org): Path<String>,
     request: Request,
 ) -> Result<impl IntoResponse, ApiError> {
-    state.authorize(request.headers(), &org, true)?;
-    let Json(batch) = Json::<PolicyRollout>::from_request(request, &state)
-        .await
-        .map_err(|error| match error.status() {
-            StatusCode::PAYLOAD_TOO_LARGE => ApiError::TooLarge,
-            _ => ApiError::Store(StoreError::InvalidRollout),
-        })?;
+    let batch: PolicyRollout = admin_input(&state, &org, request).await?;
     let result = state
         .db(move |store, now| store.rollout_policies(&org, &batch, PREVIEW, now))
         .await?;

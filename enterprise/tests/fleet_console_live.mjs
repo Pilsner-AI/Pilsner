@@ -237,6 +237,63 @@ try {
   await refresh.click();
   await row(machine).getByText("Served", { exact: true }).waitFor();
 
+  const groupId = "canary";
+  const groupPath = "/v1/organizations/" + org + "/machine-groups/" + groupId;
+  const groups = page.getByRole("region", { name: "Manage machine groups" });
+  const groupStatus = (value) => groups.getByRole("status").getByText(value).waitFor();
+  const loadGroup = groups.getByRole("button", { name: "Load group" });
+  const saveGroup = groups.getByRole("button", { name: "Save group" });
+  const groupMembers = groups.getByLabel("Enrolled machine IDs");
+  const rollout = page.getByRole("region", { name: "Roll out signed policies" });
+  const previewGroup = rollout.getByRole("button", { name: "Preview batch" });
+  const publishGroup = rollout.getByRole("button", { name: "Publish batch" });
+  const groupBatch = join(temp, "group-rollout.json");
+  await privateFile(groupBatch, JSON.stringify({
+    license_revision: 2, policies: [{ machine_id: machine, signed: policy(2, 3) }],
+  }));
+  await groups.getByLabel("Group ID").fill(groupId);
+  await loadGroup.click();
+  await groupStatus("Group not found. Save to create it.");
+  await groups.getByLabel("Group license revision").fill("2");
+  await groupMembers.fill(machine);
+  await saveGroup.click();
+  await groupStatus("Group canary / revision 1 / 1 machine.");
+  await rollout.getByLabel("Rollout target").selectOption("group");
+  await rollout.getByLabel("Policy batch").setInputFiles(groupBatch);
+  await previewGroup.click();
+  await rollout.locator("#rollout-summary").getByText("License revision 2 / 1 to update / 0 unchanged").waitFor();
+
+  const disabled = await http("PUT", groupPath, {
+    expected_revision: 1, license_revision: 2, machine_ids: [],
+  }, administrator);
+  assert.equal(disabled.revision, 2);
+  assert.deepEqual(disabled.machine_ids, []);
+  const staleReply = page.waitForResponse((response) => response.request().method() === "POST"
+    && response.url() === origin + groupPath + "/policy-rollouts");
+  await publishGroup.click();
+  assert.ok(!(await staleReply).ok(), "Stale group preview was allowed to publish");
+  await rollout.getByRole("status").getByText("Could not confirm publication.").waitFor();
+  assert.ok(await publishGroup.isDisabled());
+  const unchanged = await cli(managementDb, "fleet", org, "--limit", "1");
+  assert.equal(unchanged.machines[0].policy_revision, 2, "Stale publish changed machine policy");
+
+  await loadGroup.click();
+  await groupStatus("This group is disabled.");
+  assert.ok(await previewGroup.isDisabled());
+  await groupMembers.fill(machine);
+  await saveGroup.click();
+  await groupStatus("Group canary / revision 3 / 1 machine.");
+  await previewGroup.click();
+  await rollout.locator("#rollout-summary").getByText("License revision 2 / 1 to update / 0 unchanged").waitFor();
+  await publishGroup.click();
+  await rollout.locator("#rollout-summary").getByText("License revision 2 / 1 updated / 0 unchanged").waitFor();
+  await row(machine).getByText("Awaiting fetch", { exact: true }).waitFor();
+  const grouped = await cli(machineDb, "reconcile-policy", org, machine,
+    "--management-origin", origin, "--key-file", keyFile);
+  assert.equal(grouped.policy_revision, 3);
+  await refresh.click();
+  await row(machine).getByText("Served", { exact: true }).waitFor();
+
   await connect(org, reader);
   await notice("Showing 2 machines for " + org + ".");
   await connect("denied-organization", reader);
@@ -247,7 +304,7 @@ try {
   const text = await page.locator("body").innerText();
   assert.ok(privateValues.every((secret) => !text.includes(secret)), "Console exposed fixture credentials or proof");
   assert.deepEqual(errors, []);
-  console.log("PASS live fleet console: license installation, seat use, pending lease, served, renewal and denied scope");
+  console.log("PASS live fleet console: license installation, seat use, renewal, signed rollouts, group revision fencing and denied scope");
 } finally {
   await browser?.close();
   if (child && child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
