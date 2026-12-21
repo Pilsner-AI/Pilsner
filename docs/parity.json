@@ -6906,7 +6906,8 @@
       "crates/daemon/tests/paired_queue.rs",
       "crates/host-links/tests/queue_prompt.rs",
       "tests/sdk_paired_send_journey.py",
-      "apps/workspace/packages/app/src/devices/paired-agent-queue.tsx"
+      "apps/workspace/packages/app/src/devices/paired-agent-queue.tsx",
+      "crates/daemon/src/wire/paired_read.rs"
     ]
   },
   {
@@ -7388,7 +7389,11 @@
     "evidence": [
       "tests/mcp_workspace_journey.py",
       "crates/mcp/src/workspaces.rs",
-      "crates/daemon/tests/dispatch_policy.rs"
+      "crates/daemon/tests/dispatch_policy.rs",
+      "crates/daemon/src/mcp_hosts.rs",
+      "crates/daemon/tests/paired_mcp.rs",
+      "crates/host-links/tests/tool_read.rs",
+      "tests/mcp_hosts_journey.py"
     ]
   },
   {
@@ -7475,7 +7480,11 @@
     "test": "MCP list, scoped call and denied call",
     "evidence": [
       "tests/mcp_workspace_journey.py",
-      "crates/mcp/src/workspaces.rs"
+      "crates/mcp/src/workspaces.rs",
+      "crates/daemon/src/mcp_hosts.rs",
+      "crates/daemon/tests/paired_mcp.rs",
+      "crates/host-links/tests/tool_read.rs",
+      "tests/mcp_hosts_journey.py"
     ]
   },
   {
@@ -7487,7 +7496,11 @@
     "test": "MCP list, scoped call and denied call",
     "evidence": [
       "tests/mcp_activity_journey.py",
-      "crates/storage/src/activity.rs"
+      "crates/storage/src/activity.rs",
+      "crates/daemon/src/mcp_hosts.rs",
+      "crates/daemon/tests/paired_mcp.rs",
+      "crates/host-links/tests/tool_read.rs",
+      "tests/mcp_paired_activity_journey.py"
     ]
   },
   {
@@ -7499,7 +7512,11 @@
     "test": "MCP list, scoped call and denied call",
     "evidence": [
       "tests/mcp_workspace_journey.py",
-      "crates/mcp/src/workspaces.rs"
+      "crates/mcp/src/workspaces.rs",
+      "crates/daemon/src/mcp_hosts.rs",
+      "crates/daemon/tests/paired_mcp.rs",
+      "crates/host-links/tests/tool_read.rs",
+      "tests/mcp_hosts_journey.py"
     ]
   },
   {
@@ -7523,7 +7540,10 @@
     "test": "MCP list, scoped call and denied call",
     "evidence": [
       "tests/mcp_hosts_journey.py",
-      "crates/daemon/tests/mcp_hosts_policy.rs"
+      "crates/daemon/tests/mcp_hosts_policy.rs",
+      "crates/daemon/src/mcp_hosts.rs",
+      "crates/daemon/tests/paired_mcp.rs",
+      "crates/host-links/tests/tool_read.rs"
     ]
   },
   {
@@ -7672,7 +7692,11 @@
     "test": "MCP list, scoped call and denied call",
     "evidence": [
       "tests/mcp_workspace_journey.py",
-      "crates/storage/src/automation_directory.rs"
+      "crates/storage/src/automation_directory.rs",
+      "crates/daemon/src/mcp_hosts.rs",
+      "crates/daemon/tests/paired_mcp.rs",
+      "crates/host-links/tests/tool_read.rs",
+      "tests/mcp_hosts_journey.py"
     ]
   },
   {
@@ -12412,7 +12436,11 @@
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "apps/workspace/scripts/contract-host.mjs",
-      "apps/workspace/scripts/contract-upload-preview.mjs"
+      "apps/workspace/scripts/contract-upload-preview.mjs",
+      "crates/daemon/src/wire/paired_read.rs",
+      "crates/daemon/tests/paired_read.rs",
+      "tests/sdk_hosts_journey.py",
+      "apps/workspace/scripts/smoke-paired-hosts.mjs"
     ]
   },
   {
@@ -12493,7 +12521,11 @@
     "evidence": [
       "apps/workspace/scripts/contract-host.mjs",
       "apps/workspace/scripts/test-support/directory-contract.mjs",
-      "apps/workspace/scripts/contract-directory-sync.mjs"
+      "apps/workspace/scripts/contract-directory-sync.mjs",
+      "crates/daemon/src/wire/paired_read.rs",
+      "crates/daemon/tests/paired_read.rs",
+      "tests/sdk_hosts_journey.py",
+      "apps/workspace/scripts/smoke-paired-hosts.mjs"
     ]
   },
   {
@@ -13860,7 +13892,11 @@
     "evidence": [
       "apps/workspace/scripts/contract-host.mjs",
       "apps/workspace/scripts/test-support/directory-contract.mjs",
-      "apps/workspace/scripts/contract-directory-sync.mjs"
+      "apps/workspace/scripts/contract-directory-sync.mjs",
+      "crates/daemon/src/wire/paired_read.rs",
+      "crates/daemon/tests/paired_read.rs",
+      "tests/sdk_hosts_journey.py",
+      "apps/workspace/scripts/smoke-paired-hosts.mjs"
     ]
   },
   {
@@ -16111,7 +16147,11 @@
     "evidence": [
       "apps/workspace/scripts/contract-host.mjs",
       "apps/workspace/scripts/test-support/directory-contract.mjs",
-      "apps/workspace/scripts/contract-directory-sync.mjs"
+      "apps/workspace/scripts/contract-directory-sync.mjs",
+      "crates/daemon/src/wire/paired_read.rs",
+      "crates/daemon/tests/paired_read.rs",
+      "tests/sdk_hosts_journey.py",
+      "apps/workspace/scripts/smoke-paired-hosts.mjs"
     ]
   },
   {
@@ -16729,7 +16769,11 @@
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "apps/workspace/scripts/contract-host.mjs",
-      "apps/workspace/scripts/contract-upload-preview.mjs"
+      "apps/workspace/scripts/contract-upload-preview.mjs",
+      "crates/daemon/src/wire/paired_read.rs",
+      "crates/daemon/tests/paired_read.rs",
+      "tests/sdk_hosts_journey.py",
+      "apps/workspace/scripts/smoke-paired-hosts.mjs"
     ]
   },
   {
@@ -17042,7 +17086,11 @@
     "evidence": [
       "apps/workspace/scripts/contract-host.mjs",
       "apps/workspace/scripts/test-support/directory-contract.mjs",
-      "apps/workspace/scripts/contract-directory-sync.mjs"
+      "apps/workspace/scripts/contract-directory-sync.mjs",
+      "crates/daemon/src/wire/paired_read.rs",
+      "crates/daemon/tests/paired_read.rs",
+      "tests/sdk_hosts_journey.py",
+      "apps/workspace/scripts/smoke-paired-hosts.mjs"
     ]
   },
   {

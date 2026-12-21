@@ -42,7 +42,11 @@ full multiplexed WebSocket channels are still outstanding. The paired
 route journey uses dedicated Pilsner grants to read another daemon's
 active agents and timeline over a real loopback relay. The Chromium
 Devices fixture verifies that closing a view or losing its grant clears
-remote text. For exact envelope compatibility build the host-links
+remote text. It walks every projected history page of a 15-turn fixture
+and checks a 35-agent directory on desktop and phone widths. The SDK
+checks actual workspace frames, distinct agent and workspace results,
+malformed cursors, revocation and one-event history pages in both
+directions. For exact envelope compatibility build the host-links
 `route_codec` example and pass the binary and both frozen checkouts to
 `node tests/host_route_codec.mjs BINARY PASEO_0201 PASEO_0213`.
 Tests with the frozen packages are separate from these direct SDK checks.

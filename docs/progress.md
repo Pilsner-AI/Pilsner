@@ -5,6 +5,37 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The paired MCP read path passed 144 storage and 38 MCP/host-link tests,
+plus a two-daemon policy fixture. A workspace denial and manager policy
+revocation during destination lookup both suppressed delivery. The first
+integrated journey failed to list workspaces after a grant replacement.
+Four unchanged repeats passed; no root cause is established. See
+paired-mcp-{integrated-116-01,observe-116-02,local-116-03,repeat-116-04}.log.
+The combined build with paired activity passed 42 Rust tests (one child
+helper ignored), all three MCP journeys, strict Clippy and formatting
+(paired-activity-integrated-117-01.log). Tests used synthetic providers.
+
+The 0496c769 independent Community export passed both Hub completion
+modes and the separate HTTP worker journey. All 28 workspace manifests
+resolved within the tree. Before and after 938 Rust tests (33 ignored)
+and 130 offline journeys, 7,062 source checksums and the file inventory
+matched (community-113-0496c769.log).
+
+Paired history and directory checks passed with an isolated relay and two
+Rust daemons. The one-event SDK walk matched exclusive pages in both
+directions through filtered rows. The first browser fixture assumed two
+pages; 15 turns span more than that, so it now follows the returned bounds.
+See paired-pages-rust-114-01.log (26 passed, one ignored),
+paired-pages-sdk-114-01.log and paired-pages-browser-114-02.log.
+
+The first directory fixture exposed the legacy workspace fallback on a
+routed child. Advertising workspaceMultiplicity restored real workspace
+requests and removed duplicate pages. The 35-agent browser case caught
+a moved selection after a queued message; Refresh now rechecks the front
+page once. Chromium, 62 focused reader and locale tests, app type checking,
+the file size gate, Rust Clippy and both wire and SDK tests passed. See
+paired-directory-{rust,sdk}-115-01.log and paired-directory-{web,units}-115-02.log.
+
 Hub execution MCP passed 140 Hub and connector Rust cases, all 30 isolated
 PostgreSQL cases, four CLI invocations, strict Clippy, formatting and the
 Chromium activity and calendar journeys. A simulated lost reply repeated

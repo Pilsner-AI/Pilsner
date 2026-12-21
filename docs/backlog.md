@@ -177,9 +177,14 @@ Local add uses only an authenticated invitation. Inspect, update, disable,
 enable and removal operate on existing registrations. The owner SDK and
 Devices view now read these registrations on Unix. The owner can explicitly
 check reachability via an authenticated status request. The SDK now opens
-one-hop, read-only views through device grants. Qualify larger pages, live
-subscriptions, native Windows storage protection, multiplexer flow control,
-routed execution, binary operations and real remote devices separately.
+one-hop, active agent/workspace and timeline views through device grants.
+Interact also allows explicit queued prompts. Verify concurrent directory
+edits beyond the tested move to the front, live subscriptions, native
+Windows storage protection, multiplexer flow control, other routed
+operations, large binary transfers and real remote devices separately.
+Investigate the one list_workspaces refusal after an MCP grant replacement
+(paired-mcp-integrated-116-01.log); four unchanged reruns passed. Preserve
+the original deadline and require fresh authorization on every read.
 
 Usage: qualify the native Codex, Copilot and Cursor requests against dedicated
 vendor test accounts. These adapters accept explicit host token variables;

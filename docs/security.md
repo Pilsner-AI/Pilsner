@@ -96,6 +96,16 @@ The Devices reader has no persistent conversation cache and interprets
 remote messages as plain text. Revocation does not erase copies already
 seen by a recipient.
 
+The MCP server accepts a destination selector only on host-level reads.
+A trusted agent or workspace launch cannot grant itself this selector.
+The managing daemon requires a loopback owner, rechecks route policy
+around the call and resolves an enabled registration before dialing.
+The receiving daemon accepts only a fixed operation set under its device
+grant and checks the resolved workspace and agent before returning data.
+Remote discovery omits archived, internal and background records. Search
+does not match user labels or private workspace annotations. Denials do
+not forward policy diagnostics, native sessions or pairing credentials.
+
 An idempotency key is not a resource grant. Creation observations and
 replays check the caller's current workspace and agent access. A socket
 disconnect releases observations but does not cancel accepted work.

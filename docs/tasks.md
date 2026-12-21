@@ -7,8 +7,13 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M3.05, M4.04 Paired history 114 | Running | Rust, reader, browser workers and coordinator | Exclusive history pages, cursor ownership and reset, tablet/phone navigation, paired SDK and grant cleanup. |
-| M9.10 Community export 113 | Running | Coordinator | 0496c769: verify the new MCP journeys and independent build (community-113-0496c769.log). |
+| M2.18, M4.04 Paired MCP queue 118 | Running | Rust storage, tool, integration workers and coordinator | Interact-only sends bound to one exact registration and stable operation, with replay after restart and replacement refusal. |
+| M2.18, M4.04 Paired activity 117 | Verified locally | Rust, wire, integration workers and coordinator | 42 Rust tests, one ignored helper, three MCP journeys, Clippy and formatting passed (paired-activity-integrated-117-01.log). |
+| M2.18, M4.04 Paired MCP 116 | Passed on retry; investigate | Rust, wire and MCP workers, coordinator | 144 storage cases, 38 wire/MCP tests and the in-flight denial passed. First full journey failed after replacement; four unchanged runs passed (paired-mcp-observe-116-02.log, paired-mcp-repeat-116-04.log). |
+| M4.04, M4.10 Paired directory 115 | Verified locally | SDK, reader, browser workers and coordinator | Fixed routed workspace handshake, actual SDK pagination, multi-page directory with 35 agents, 62 focused tests, app types and Chromium (paired-directory-sdk-115-01.log and paired-directory-web-115-02.log). |
+| M3.05, M4.04 Paired history 114 | Verified locally | Rust, reader, browser workers and coordinator | Exclusive cursors, filtered pages, stale history, navigation, preserved same-agent draft and grant cleanup. See paired-pages-rust-114-01.log and paired-pages-browser-114-02.log. |
+| M0.08 Integration 113 | Running | Coordinator | 05241a33: GitHub run 50811722430. |
+| M9.10 Community export 113 | Verified locally | Coordinator | 0496c769: 938 Rust passes, 33 ignored, 130 offline journeys, 28 independent manifests and 7,062 identical checksums (community-113-0496c769.log). |
 | M5.07, M5.16 Execution MCP 112/113 | Verified locally | Hub workers and coordinator | 140 Rust tests, all 30 isolated PostgreSQL cases, CLI and Chromium passed. See hub-execution-integrated-113-01.log and hub-execution-postgres-113-01.log. |
 | M9.10 Community export 111 | Verified locally | Coordinator | 3d8b2fc6: 929 Rust passes, 32 ignored, 128 offline journeys, 28 independent manifests and 7,056 source checksums before and after (community-111-3d8b2fc6.log). |
 | M0.08 Integration 109 | Verified on runner | Coordinator | ed81af4f: workflow 50805413663 and dependency graph 50805413713 both passed. |

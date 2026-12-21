@@ -1517,6 +1517,21 @@ canonical history or management requests cross this channel. Binary
 envelopes are decoded separately from local terminal and upload frames;
 an unsupported payload closes only the addressed child channel.
 
+The nested handshake advertises `workspaceMultiplicity` so the SDK uses
+workspace requests even when several agents share a checkout. Directory
+continuations belong to the original query. The Devices view requests
+30 agents at a time and keeps up to 32 previous positions. Changing
+directory pages clears the selection and unsent draft. Refreshing after
+new activity rechecks the front page once if the selected agent moved.
+
+Use a cursor-free timeline tail, then `before` the returned start or
+`after` the returned end. Both bounds are exclusive. Cursors belong to
+one agent; a stale epoch or gap requires a reset. A page containing only
+filtered events still carries the storage boundaries. Devices shows one
+24-event page at a time, with explicit earlier and newer actions. It keeps
+a draft on the same agent, clears old text on failure, and refreshes from
+the latest page without sending.
+
 An Interact grant with a destination advertising `pairedQueuePrompt`
 also permits `send_agent_message_request` with `activeTurnBehavior: "queue"`,
 an exact agent ID, nonempty plain text (12 KiB maximum, no NUL), a request
@@ -1586,6 +1601,26 @@ For 60 seconds after an actual connection or request it can report
 `recently_reachable` or `recent_attempt_failed`. The latter does not prove
 that a machine is offline. An unknown, expired or future result is null.
 The local `disabled` state overrides any cached reachability observation.
+
+Use the exact `serverId` from `list_hosts` on `list_agents`,
+`list_workspaces`, `inspect_workspace` or `get_agent_status` for a
+one-shot host-level MCP read. Omit it for the usual local tool. With the
+local ID the reply adds that ID to the local result. On a paired server
+use the full resource ID and active foreground records only. Both
+Observe and Interact permit this subset. Requests are limited to 4 KiB
+and lists to 100 rows within the existing protected message limit.
+There is no nested selector, mutation or automatic connection replacement.
+The destination supplies a separate, public projection; a status snapshot
+includes the agent ID, workspace, directory, title, provider, model and
+lifecycle state. The public reply identifies the responding server.
+
+A host-level `get_agent_activity` call with a paired selector takes an
+exact agent ID and 1-100 updates (default 20). The receiving daemon checks
+history access independently. Only visible user and assistant text is
+eligible. It scans at most 4,096 recent live rows. `updateCount` is the
+number of selected public source updates before coalescing, not a count of
+private events. Omitted or clipped text is marked. Internal workspace
+and directory checks are not included in this response.
 
 ## Voice output
 
