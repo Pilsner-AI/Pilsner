@@ -170,7 +170,7 @@ impl Session {
             })],
             Provider::Pi | Provider::Omp => vec![json!({"type":"get_state","id":"state"})],
             Provider::OpenCode => vec![],
-            Provider::Muse => vec![crate::muse::initial()],
+            Provider::Muse => vec![crate::muse::initial(self.permissions.interactive())],
         }
     }
 

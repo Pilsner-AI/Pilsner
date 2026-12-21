@@ -11,6 +11,7 @@ mod codex_schema;
 mod images;
 mod muse;
 mod muse_permission;
+mod muse_questions;
 pub use muse::MUSE_MSP_FINGERPRINT;
 pub mod opencode;
 pub use images::PromptImage;

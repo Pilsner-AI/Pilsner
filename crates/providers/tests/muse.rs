@@ -1,11 +1,13 @@
 #![cfg(unix)]
 
 use pilsner_providers::{
-    LaunchRequest, Provider, ProviderError, ProviderEvent, UsageScope, launch,
+    LaunchRequest, PermissionChoice, PermissionDecision, PermissionEvent, PermissionListener,
+    PermissionQuestions, PermissionReason, Provider, ProviderError, ProviderEvent, UsageScope,
+    launch, launch_with_permissions,
 };
 use serde_json::json;
 use std::{path::Path, time::Duration};
-use tokio::time::timeout;
+use tokio::{sync::mpsc, time::timeout};
 
 fn request(cwd: &Path, mode: &str) -> LaunchRequest {
     let mut request = LaunchRequest::new(Provider::Muse, cwd, "fixture prompt");
@@ -260,6 +262,152 @@ async fn muse_refuses_invalid_reasoning_without_exposing_replacement_text() {
                     if message.contains(reason) && !message.contains("fixture-private")
             ));
             assert_eq!(run.events.recv().await, None);
+        })
+        .await
+        .unwrap();
+    }
+}
+
+fn answers() -> serde_json::Value {
+    json!({"answers":{"Color":"Blue","Sizes":"Large, Small","Note":"My exact note","Extra":""}})
+}
+
+#[tokio::test]
+async fn muse_questions_present_once_and_confirm_answer_or_refusal() {
+    let temp = tempfile::tempdir().unwrap();
+    let cwd = temp.path().canonicalize().unwrap();
+    for (mode, choice, reason) in [
+        (
+            "question-answer",
+            PermissionChoice::AllowOnce,
+            PermissionReason::Explicit,
+        ),
+        (
+            "question-refusal",
+            PermissionChoice::Deny,
+            PermissionReason::Explicit,
+        ),
+        (
+            "question-timeout",
+            PermissionChoice::Deny,
+            PermissionReason::Timeout,
+        ),
+        (
+            "question-cancel",
+            PermissionChoice::Cancel,
+            PermissionReason::Explicit,
+        ),
+        (
+            "question-turn-cancel",
+            PermissionChoice::Cancel,
+            PermissionReason::Cancelled,
+        ),
+    ] {
+        timeout(Duration::from_secs(6), async {
+            let (tx, mut rx) = mpsc::channel(8);
+            let wait = if mode == "question-timeout" { Duration::from_millis(100) } else { Duration::from_secs(3) };
+            let mut run = launch_with_permissions(request(&cwd, mode), PermissionListener::new(tx, wait)).await.unwrap();
+            let Some(PermissionEvent::Requested { request }) = rx.recv().await else { panic!("{mode}"); };
+            assert_eq!(request.provider, Provider::Muse);
+            assert!(request.tool().is_none() && request.accepts_input && request.accepts_message);
+            let Some(PermissionQuestions::Public(questions)) = request.questions.as_ref() else { panic!("missing public questions"); };
+            let public = serde_json::to_value(questions).unwrap();
+            assert_eq!(public[0], json!({"header":"Color","question":"Which color?","choices":["Blue"],"multiple":false}));
+            assert_eq!(public[1]["multiple"], true);
+            let persisted = serde_json::to_string(&request).unwrap();
+            assert!(!persisted.contains("Which color") && !persisted.contains("question-1"));
+            if mode == "question-answer" {
+                let decisions = [
+                    PermissionChoice::AllowOnce.into(),
+                    PermissionDecision::new(choice, Some(json!({"answers":{"Color":"Blue"}})), None).unwrap(),
+                    PermissionDecision::new(choice, Some(json!({"answers":{"Color":"Blue","Sizes":"Large","Note":"Note","Extra":""}})), None).unwrap(),
+                    PermissionDecision::new(choice, Some(json!({"answers":{"Color":"Blue","Sizes":"Large, Large","Note":"Note","Extra":""}})), None).unwrap(),
+                    PermissionDecision::new(choice, Some(json!({"answers":{"Color":"Blue","Sizes":"Large, Small","Note":"z".repeat(501),"Extra":""}})), None).unwrap(),
+                ];
+                for invalid in decisions {
+                    assert!(matches!(run.control.resolve_permission(request.id, invalid).await, Err(ProviderError::InvalidPermissionAnswers)));
+                }
+                let decision = PermissionDecision::new(choice, Some(answers()), None).unwrap();
+                run.control.resolve_permission(request.id, decision).await.unwrap();
+            } else if mode == "question-refusal" {
+                let decision = PermissionDecision::new(choice, None, Some("Refused in test".into())).unwrap();
+                run.control.resolve_permission(request.id, decision).await.unwrap();
+             } else if mode == "question-cancel" {
+                run.control.resolve_permission(request.id, choice).await.unwrap();
+            } else if mode == "question-turn-cancel" {
+                run.control.cancel().await.unwrap();
+            }
+            let Some(PermissionEvent::Resolved { resolution }) = rx.recv().await else { panic!("{mode}"); };
+            assert_eq!((resolution.id, resolution.choice, resolution.reason), (request.id, choice, reason));
+            assert!(matches!(run.events.recv().await, Some(ProviderEvent::SessionStarted { .. })));
+            let terminal = if mode == "question-turn-cancel" { ProviderEvent::Cancelled } else { ProviderEvent::Completed };
+            assert_eq!(run.events.recv().await, Some(terminal));
+            assert!(run.control.resolve_permission(request.id, PermissionChoice::Deny).await.is_err());
+            assert_eq!(rx.recv().await, None);
+        }).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn muse_questions_decline_without_a_listener_and_reject_unverified_decisions() {
+    let temp = tempfile::tempdir().unwrap();
+    let cwd = temp.path().canonicalize().unwrap();
+    let mut unobserved = launch(request(&cwd, "question-no-listener")).await.unwrap();
+    timeout(Duration::from_secs(6), async {
+        assert!(matches!(
+            unobserved.events.recv().await,
+            Some(ProviderEvent::SessionStarted { .. })
+        ));
+        assert_eq!(
+            unobserved.events.recv().await,
+            Some(ProviderEvent::Completed)
+        );
+    })
+    .await
+    .unwrap();
+    for mode in [
+        "question-malformed",
+        "question-conflict",
+        "question-mismatched",
+        "question-wrong-ack",
+    ] {
+        timeout(Duration::from_secs(6), async {
+            let (tx, mut rx) = mpsc::channel(8);
+            let mut run = launch_with_permissions(
+                request(&cwd, mode),
+                PermissionListener::new(tx, Duration::from_secs(3)),
+            )
+            .await
+            .unwrap();
+            if mode != "question-malformed" {
+                let Some(PermissionEvent::Requested { request }) = rx.recv().await else {
+                    panic!("{mode}");
+                };
+                if mode != "question-conflict" {
+                    let decision =
+                        PermissionDecision::new(PermissionChoice::AllowOnce, Some(answers()), None)
+                            .unwrap();
+                    let result = run.control.resolve_permission(request.id, decision).await;
+                    assert!(
+                        matches!(result, Err(ProviderError::Protocol(_))),
+                        "{mode}: {result:?}"
+                    );
+                }
+                let Some(PermissionEvent::Resolved { resolution }) = rx.recv().await else {
+                    panic!("{mode}");
+                };
+                assert_eq!(resolution.reason, PermissionReason::ProviderEnded);
+                assert_eq!(resolution.choice, PermissionChoice::Cancel);
+            }
+            assert!(matches!(
+                run.events.recv().await,
+                Some(ProviderEvent::SessionStarted { .. })
+            ));
+            assert!(
+                matches!(run.events.recv().await, Some(ProviderEvent::Failed { message })
+                if !message.contains("fixture-private") && !message.contains("Which color"))
+            );
+            assert_eq!(rx.recv().await, None);
         })
         .await
         .unwrap();

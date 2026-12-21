@@ -59,13 +59,13 @@ pub(crate) fn validate(request: &LaunchRequest) -> Result<(), ProviderError> {
     Ok(())
 }
 
-pub(crate) fn initial() -> Value {
+pub(crate) fn initial(questions: bool) -> Value {
     rpc(
         1,
         "initialize",
         json!({
             "clientInfo":{"name":"pilsner","version":env!("CARGO_PKG_VERSION")},
-            "capabilities":{"experimentalApi":true,"requestedCapabilities":[],"userInputDialogs":false}
+            "capabilities":{"experimentalApi":true,"requestedCapabilities":[],"userInputDialogs":questions}
         }),
     )
 }
@@ -98,6 +98,7 @@ enum Phase {
 pub(crate) struct State {
     phase: Phase,
     approvals: crate::muse_permission::MuseApprovals,
+    questions: crate::muse_questions::MuseQuestions,
     deadline: Option<Instant>,
     command: String,
     session: String,
@@ -265,6 +266,7 @@ impl State {
         Self {
             phase: Phase::Initialize,
             approvals: crate::muse_permission::MuseApprovals::default(),
+            questions: crate::muse_questions::MuseQuestions::default(),
             deadline: Some(Instant::now() + Duration::from_secs(30)),
             command: String::new(),
             session: String::new(),
@@ -284,6 +286,7 @@ impl State {
         self.deadline
             .into_iter()
             .chain(self.approvals.deadline())
+            .chain(self.questions.deadline())
             .min()
     }
 
@@ -292,7 +295,10 @@ impl State {
         settlement: crate::permission::Settlement,
         reply: Option<tokio::sync::oneshot::Sender<Result<(), ProviderError>>>,
     ) -> Result<(), ProviderError> {
-        self.approvals.sent(settlement, reply)
+        match settlement.frame["method"].as_str() {
+            Some("userInput/answer" | "userInput/cancel") => self.questions.sent(settlement, reply),
+            _ => self.approvals.sent(settlement, reply),
+        }
     }
 
     pub(crate) fn interrupt(&mut self) -> Option<Value> {
@@ -366,6 +372,29 @@ impl State {
             return Err(invalid("Invalid Muse frame"));
         }
         if let Some(method) = frame["method"].as_str() {
+            if method == "userInput/request" {
+                let id = frame
+                    .get("id")
+                    .filter(|id| id.is_i64() || id.as_str().is_some_and(valid))
+                    .ok_or_else(|| invalid("Invalid Muse question callback ID"))?;
+                let response = self.question_requested(&frame["params"], permissions);
+                match response {
+                    Ok((offered, decline)) => {
+                        let receipt = if offered {
+                            json!({"jsonrpc":"2.0","id":id,"result":{}})
+                        } else {
+                            approval_callback_error(id)
+                        };
+                        next.writes.push(receipt);
+                        next.writes.extend(decline);
+                    }
+                    Err(_) => {
+                        next.writes.push(approval_callback_error(id));
+                        next.terminal = Some(approval_failure());
+                    }
+                }
+                return Ok(());
+            }
             if method == "approval/request"
                 && !frame
                     .get("id")
@@ -401,13 +430,6 @@ impl State {
                 }
                 next.writes.push(json!({"jsonrpc":"2.0","id":id,
                     "error":{"code":-32601,"message":"Unsupported server request"}}));
-                if method == "userInput/request" {
-                    next.terminal = Some(ProviderEvent::Failed {
-                        message:
-                            "Muse requires an interactive approval or input that is not supported"
-                                .into(),
-                    });
-                }
                 return Ok(());
             }
             return self.notification(method, &frame["params"], permissions, next);
@@ -422,6 +444,14 @@ impl State {
         };
         if frame["id"].is_null() {
             return Err(invalid("Invalid Muse response ID"));
+        }
+        if frame["id"]
+            .as_u64()
+            .is_some_and(|id| id >= crate::muse_questions::FIRST_RPC)
+        {
+            self.questions.response(frame)?;
+            self.finish(next);
+            return Ok(());
         }
         if frame["id"].as_u64().is_some_and(|id| id >= 10) {
             self.approvals.response(frame)?;
@@ -559,9 +589,35 @@ impl State {
         if self.phase == Phase::Active
             && self.interrupt.as_ref().is_none_or(|(_, ack)| *ack)
             && !self.approvals.awaiting()
+            && !self.questions.awaiting()
         {
             next.terminal = self.terminal.take();
         }
+    }
+
+    fn question_requested(
+        &mut self,
+        p: &Value,
+        permissions: &mut crate::permission::Permissions,
+    ) -> Result<(bool, Option<Value>), ProviderError> {
+        if self.session.is_empty()
+            || p["sessionId"] != self.session
+            || !matches!(self.phase, Phase::Prompt | Phase::Active)
+            || self.interrupt.is_some()
+            || self.terminal.is_some()
+        {
+            return Ok((false, None));
+        }
+        let Some(turn) = self.turn.as_deref() else {
+            return Ok((false, None));
+        };
+        if p["turnId"].is_null() {
+            return Err(invalid("Muse question has no turn identity"));
+        }
+        if p["turnId"] != turn {
+            return Ok((false, None));
+        }
+        self.questions.requested(p, &self.session, permissions)
     }
 
     fn notification(
@@ -584,6 +640,11 @@ impl State {
         let Some(turn) = self.turn.as_deref() else {
             return Ok(());
         };
+        if method == "userInput/settled" && p.get("turnId").is_none_or(|id| id == turn) {
+            self.questions.resolved(p, permissions)?;
+            self.finish(next);
+            return Ok(());
+        }
         if method == "approval/resolved" && p["turnId"] == turn {
             self.approvals.resolved(p, permissions)?;
             self.finish(next);
@@ -611,13 +672,12 @@ impl State {
                 next.terminal = Some(approval_failure());
             }
             "userInput/requested" => {
-                next.terminal = Some(ProviderEvent::Failed {
-                    message: "Muse requires an interactive approval or input that is not supported"
-                        .into(),
-                });
+                let (_, decline) = self.question_requested(p, permissions)?;
+                next.writes.extend(decline);
             }
             "turn/completed" if p["turnId"] == turn => {
                 self.approvals.dismiss_pending(permissions);
+                self.questions.dismiss_pending(permissions);
                 self.terminal = Some(match p["terminal"].as_str() {
                     Some("completed") if p["error"].is_null() => ProviderEvent::Completed,
                     Some("cancelled") => ProviderEvent::Cancelled,

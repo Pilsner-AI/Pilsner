@@ -1,5 +1,5 @@
 //! Provider-neutral decisions. Native option IDs never leave this module.
-use crate::{Provider, ProviderError, muse_permission::MuseStage};
+use crate::{Provider, ProviderError, muse_permission::MuseStage, muse_questions::MuseQuestion};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -92,7 +92,7 @@ impl PermissionDecision {
     }
 }
 
-fn valid_text(value: &str, max: usize) -> bool {
+pub(crate) fn valid_text(value: &str, max: usize) -> bool {
     !value.trim().is_empty()
         && value.len() <= max
         && !value
@@ -168,10 +168,10 @@ impl fmt::Debug for PermissionQuestions {
 #[derive(Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PublicQuestion {
-    header: String,
-    question: String,
-    choices: Vec<String>,
-    multiple: bool,
+    pub(crate) header: String,
+    pub(crate) question: String,
+    pub(crate) choices: Vec<String>,
+    pub(crate) multiple: bool,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -239,6 +239,7 @@ struct Pending {
 
 enum Options {
     Muse(MuseStage),
+    MuseQuestion(MuseQuestion),
     Codex,
     CodexQuestion(Vec<Question>),
     CodexProtectedQuestion,
@@ -323,13 +324,16 @@ fn codex_answers(questions: &[Question], input: Option<&Value>) -> Result<Value,
 
 impl Options {
     fn accepts_input(&self) -> bool {
-        matches!(self, Self::CodexQuestion(_))
+        matches!(self, Self::CodexQuestion(_) | Self::MuseQuestion(_))
     }
 
     fn accepts_message(&self) -> bool {
         matches!(
             self,
-            Self::Codex | Self::CodexQuestion(_) | Self::CodexProtectedQuestion
+            Self::Codex
+                | Self::CodexQuestion(_)
+                | Self::CodexProtectedQuestion
+                | Self::MuseQuestion(_)
         )
     }
 
@@ -339,6 +343,9 @@ impl Options {
                 questions.iter().map(|q| q.public.clone()).collect(),
             )),
             Self::CodexProtectedQuestion => Some(PermissionQuestions::Protected),
+            Self::MuseQuestion(stage) => {
+                Some(PermissionQuestions::Public(stage.public_questions()))
+            }
             _ => None,
         }
     }
@@ -350,6 +357,7 @@ impl Options {
         matches!(
             self,
             Self::Codex
+                | Self::MuseQuestion(_)
                 | Self::CodexQuestion(_)
                 | Self::Acp {
                     allow_once: Some(_),
@@ -361,6 +369,7 @@ impl Options {
     fn response(&self, id: &Value, choice: PermissionChoice) -> Value {
         let result = match self {
             Self::Muse(stage) => return stage.decide(choice),
+            Self::MuseQuestion(stage) => return stage.cancel(None),
             Self::Codex => json!({"decision": match choice {
                 PermissionChoice::AllowOnce => "accept",
                 PermissionChoice::Deny => "decline",
@@ -396,6 +405,10 @@ pub(crate) struct Settlement {
 impl Settlement {
     pub(crate) fn choice(&self) -> PermissionChoice {
         self.resolution.choice
+    }
+
+    pub(crate) fn id(&self) -> PermissionId {
+        self.resolution.id
     }
 
     pub(crate) fn delivered(mut self) {
@@ -624,6 +637,18 @@ impl Permissions {
         })
     }
 
+    pub(crate) fn offer_muse_question(&mut self, stage: MuseQuestion) -> Option<PermissionId> {
+        self.offer(PermissionOffer {
+            provider: Provider::Muse,
+            kind: PermissionKind::Tool,
+            title: "Answer a Muse question".into(),
+            detail: None,
+            native_id: Value::Null,
+            options: Options::MuseQuestion(stage),
+            tool: None,
+        })
+    }
+
     pub(crate) fn dismiss(&mut self, id: PermissionId) {
         if let Some(item) = self.pending.remove(&id) {
             item.permit.send(PermissionEvent::Resolved {
@@ -715,8 +740,15 @@ impl Permissions {
             }
             _ => None,
         };
+        let native_frame = match (&item.options, choice) {
+            (Options::MuseQuestion(stage), PermissionChoice::AllowOnce) => {
+                Some(stage.answer(decision.input.as_ref())?)
+            }
+            (Options::MuseQuestion(stage), _) => Some(stage.cancel(decision.message.as_deref())),
+            _ => None,
+        };
         let mut settlement = self
-            .settle(id, choice, PermissionReason::Explicit)
+            .settle_with(id, choice, PermissionReason::Explicit, native_frame)
             .expect("validated pending request");
         if let Some(answers) = answers {
             settlement.frame["result"] = answers;
@@ -757,9 +789,19 @@ impl Permissions {
         choice: PermissionChoice,
         reason: PermissionReason,
     ) -> Option<Settlement> {
+        self.settle_with(id, choice, reason, None)
+    }
+
+    fn settle_with(
+        &mut self,
+        id: PermissionId,
+        choice: PermissionChoice,
+        reason: PermissionReason,
+        frame: Option<Value>,
+    ) -> Option<Settlement> {
         let p = self.pending.remove(&id)?;
         Some(Settlement {
-            frame: p.options.response(&p.native_id, choice),
+            frame: frame.unwrap_or_else(|| p.options.response(&p.native_id, choice)),
             resolution: PermissionResolution {
                 id,
                 choice,

@@ -93,6 +93,92 @@ elif mode == "approval":
 elif mode == "timeout":
     sys.stdin.readline()
 
+elif mode.startswith("question"):
+    def question(method, **extra):
+        event(method, **{
+            "sessionId": session, "turnId": turn, "userInputId": "question-1",
+            "itemId": "question-item", "toolCallId": "tool-call", "toolName": "request_user_input",
+            "questions": questions, **extra,
+        })
+
+    questions = [
+        {"id": "native-color", "header": "Color", "question": "Which color?",
+         "options": [{"label": "Blue", "preview": {"content": "fixture-private-preview"}}],
+         "selection": {"mode": "single"}},
+        {"id": "native-size", "header": "Sizes", "question": "Which sizes?",
+         "options": [{"label": "Small"}, {"label": "Large"}],
+         "selection": {"mode": "multiple", "minSelections": 2, "maxSelections": 2}},
+        {"id": "native-custom", "header": "Note", "question": "What should I check?",
+         "options": [], "selection": {"mode": "single"}},
+        {"id": "native-optional", "header": "Extra", "question": "Anything extra?",
+         "options": [{"label": "One"}], "selection": {"mode": "multiple", "minSelections": 0}},
+    ]
+    interactive = mode != "question-no-listener"
+    assert init["params"]["capabilities"]["userInputDialogs"] is interactive
+    ack(prompt, turnId=turn, disposition="started")
+    question("userInput/requested", sessionId="foreign")
+    question("userInput/requested", turnId="stale")
+    event("userInput/settled", userInputId="settled-stale", outcome="interrupted")
+    question("userInput/requested", userInputId="settled-stale", questions=[])
+    if mode == "question-malformed":
+        questions[0]["isSecret"] = True
+    if mode in ("question-malformed", "question-no-listener", "question-conflict"):
+        question("userInput/requested")
+    if mode == "question-malformed":
+        assert not sys.stdin.readline()
+        sys.exit()
+    if mode != "question-no-listener":
+        callback = {"sessionId": session, "turnId": turn, "userInputId": "question-1",
+                    "itemId": "question-item", "toolCallId": "tool-call", "toolName": "request_user_input",
+                    "questions": questions}
+        if mode == "question-conflict":
+            callback["toolCallId"] = "wrong-call"
+        send(id="presentation", method="userInput/request", params=callback)
+        receipt = json.loads(sys.stdin.readline())
+        assert receipt["id"] == "presentation"
+        if mode == "question-conflict":
+            assert "error" in receipt and not sys.stdin.readline()
+            sys.exit()
+        assert receipt["result"] == {}
+        question("userInput/requested")
+    answer = mode in ("question-answer", "question-mismatched", "question-wrong-ack")
+    op = read("userInput/answer" if answer else "userInput/cancel")
+    assert op["params"]["sessionId"] == session and op["params"]["userInputId"] == "question-1"
+    expected = [
+        {"questionId": "native-color", "selectedLabel": "Blue"},
+        {"questionId": "native-size", "selectedLabels": ["Large", "Small"]},
+        {"questionId": "native-custom", "freeText": "My exact note"},
+        {"questionId": "native-optional", "selectedLabels": []},
+    ] if answer else []
+    assert op["params"].get("answers", []) == expected
+    assert op["params"].get("reason") == ("Refused in test" if mode == "question-refusal" else None)
+    outcome = "answered" if answer else "cancelled"
+    settled = {"userInputId": "question-1", "answers": expected, "outcome": outcome,
+               "decidedByCommandId": op["params"]["commandId"]}
+    if mode == "question-mismatched":
+        event("userInput/settled", **{**settled, "decidedByCommandId": "other-command"})
+        assert not sys.stdin.readline()
+        sys.exit()
+    if mode == "question-wrong-ack":
+        ack(op, userInputId="different")
+        assert not sys.stdin.readline()
+        sys.exit()
+    if mode == "question-turn-cancel":
+        interrupt = read("turn/interrupt")
+        assert interrupt["params"]["sessionId"] == session and interrupt["params"]["turnId"] == turn
+        event("userInput/settled", **settled)
+        event("turn/completed", turnId=turn, terminal="cancelled")
+        ack(interrupt, turnId=turn)
+        ack(op, userInputId="question-1")
+    elif mode in ("question-answer", "question-refusal"):
+        event("userInput/settled", **settled)
+        question("userInput/requested", questions=[])
+        event("turn/completed", turnId=turn, terminal="completed")
+        ack(op, userInputId="question-1")
+    else:
+        ack(op, userInputId="question-1")
+        event("userInput/settled", **settled)
+        event("turn/completed", turnId=turn, terminal="completed")
 elif mode.startswith("reasoning"):
     def reason(method, revision, summary, **overrides):
         event(method, item={
