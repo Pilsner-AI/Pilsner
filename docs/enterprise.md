@@ -44,6 +44,9 @@ keys, never the commercial signing key. Test issuer, management and host package
 independently before a deployment rehearsal.
 
 Run the machine refresh process under a supervisor as described in
-fleet-refresh.md. To prevent pruning while required collectors are offline,
+[fleet refresh](fleet-refresh.md). Recurring fetches and retries use stable
+machine-specific offsets; the first fetch remains immediate. See
+[fleet qualification](fleet-qualification.md) for the 1,000-machine
+replacement and outage exercise. To prevent pruning while required collectors are offline,
 configure a bounded audit outbox before relying on delivery. See audit-recovery.md
 for the behavior at capacity and the recovery procedure.

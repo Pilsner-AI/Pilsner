@@ -61,6 +61,9 @@ enum Command {
         interval_seconds: u64,
         #[arg(long)]
         retry_max_seconds: Option<u64>,
+        /// Spread recurring refreshes and retries up to this percentage early (0 to 50).
+        #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u8).range(0..=50))]
+        stagger_percent: u8,
     },
     Evaluate {
         organization: String,
@@ -376,11 +379,13 @@ async fn main() -> Result<()> {
             key_file,
             interval_seconds,
             retry_max_seconds,
+            stagger_percent,
         } => {
             let schedule = fleet::RefreshSchedule::new(
                 interval_seconds,
                 retry_max_seconds.unwrap_or(interval_seconds.min(60)),
-            )?;
+            )?
+            .with_stagger_percent(stagger_percent)?;
             let client = fleet::MachineClient::new(
                 &management_origin,
                 &organization,

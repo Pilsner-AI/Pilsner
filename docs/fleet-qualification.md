@@ -25,8 +25,13 @@ status; this test does not grant or exercise local owner access.
 Management then reopens its original database, serves a surviving machine
 from retained state, retires one machine through a signed revision, and
 accepts a replacement with a different key. It confirms that the old key
-cannot refresh, that a surviving machine cannot fetch a stale lease under
-the new license revision, and that the replacement can install its new lease.
+cannot refresh. The current fixture checks 996 immediately available
+survivors with a new license but no usable lease. It publishes the new
+policy revision for all 1,000 current identities and reconciles those
+survivors and the replacement. Three delayed survivors exercise the old
+lease and license cutoffs during a management outage, then reconnect to
+the reopened service. Earlier signed revisions cannot restore old authority.
+The default eight-machine test exercises this sequence on a smaller fleet.
 
 One completed run on 2026-12-15 used Rust 1.97.1's unoptimized test profile
 on a Meshify workstation with an Intel Core i5-14600K. Wall times exclude
@@ -96,8 +101,8 @@ All clocks in authority decisions are synthetic, so expiry is checked without
 waiting for real leases to expire. The workload runs in one local process
 with a shared HTTP pool, no external services, and no real credentials.
 It does not test 1,000 operating system instances, WAN/TLS, central
-PostgreSQL, a simultaneous 1,000-host refresh storm, or a fleet-wide
-redistribution after retirement. Test times are observations, not release
+PostgreSQL or a simultaneous 1,000-host refresh storm. Runs before the
+redistribution fixture checked only sampled replacements. Test times are observations, not release
 targets or service guarantees.
 
 ## Optimized build
@@ -117,3 +122,22 @@ The restart, retirement and replacement sample took 0.08 s. Total scenario
 time was 53.08 s, excluding compilation. This confirms functional behavior
 under optimization. Build profile and host load differed between runs;
 the times cannot establish a speedup or predict production fleet capacity.
+
+## Complete redistribution after replacement
+
+The 2026-12-21 release build with Rust 1.100.1 passed the expanded
+`b9afcbae` fixture in 160.01 seconds, including 39.22 seconds for recovery.
+The same 16 lanes handled the fleet. The log is
+`evidence/fleet-redistribution-120-01.log`. This exercise explicitly drives
+individual requests; the supervised refresh timer is tested separately.
+
+| Phase | Machines | Wall time | p95 | p99 |
+| --- | ---: | ---: | ---: | ---: |
+| Mint and enroll | 1,000 | 54.93 s | 1,881.4 ms | 2,792.1 ms |
+| Install signed policies | 1,000 | 24.46 s | 718.0 ms | 976.6 ms |
+| Authenticate and fetch | 1,000 | 16.15 s | 542.9 ms | 2,472.1 ms |
+| Offline install, reopen and expiry | 1,000 | 25.05 s | 543.7 ms | 1,255.9 ms |
+| Refresh license without usable lease | 996 | 16.95 s | 447.5 ms | 566.2 ms |
+| Distribute revision 2 | 1,000 | 9.49 s | 360.5 ms | 1,064.6 ms |
+| Refresh survivors and replacement | 997 | 12.48 s | 368.9 ms | 662.5 ms |
+| Reconnect delayed survivors | 3 | 0.14 s | 140.1 ms | 140.1 ms |

@@ -18,6 +18,15 @@ lease, retry delays begin at one second and double up to
 `--retry-max-seconds` (default the smaller of 60 and the refresh interval).
 A valid lease resets the retry delay. Missed intervals do not accumulate.
 
+By default each organization and machine pair gets stable, separate offsets
+for scheduled fetches and retries. After the lease and retry bounds above
+are applied, the process subtracts up to 20% of the delay, rounded down to
+whole seconds. For example, a 300-second interval becomes 240-300 seconds
+and a 60-second retry becomes 48-60 seconds. Use `--stagger-percent 0`
+for an exact cadence or choose a value up to 50. The offset never delays
+the initial fetch or extends a lease. Stagger service starts separately
+when deploying many machines together.
+
 Each machine request is authenticated with a fresh proof and uses the same
 eight-second HTTP deadline, certificate verification, and bounded response
 as one-shot reconciliation. There is one attempt at a time. On a local

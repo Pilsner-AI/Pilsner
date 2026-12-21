@@ -5,6 +5,16 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The release-profile fleet fixture passed in 160.01 seconds with 1,000
+logical identities, replacement, policy redistribution and three delayed
+reconnections. See fleet-qualification.md and fleet-redistribution-120-01.log.
+The managed-hooks suite passed 31 cases (two opt-in workloads skipped),
+a separate supervised CLI run, formatting and strict Clippy. The CLI test
+covers immediate fetch, 0/default/50% offsets, HTTP 503 backoff, SIGTERM
+while asleep or fetching, lock release and redaction. See
+enterprise-integrated-120-01.log. The scheduler distribution test uses
+synthetic IDs; it does not measure a live deployment.
+
 Local step schema references passed 121 Hub tests and a repeated contract
 case, 31 isolated PostgreSQL cases, direct and MCP connector journeys,
 project installation, execution MCP, Chromium, formatting and strict Clippy.

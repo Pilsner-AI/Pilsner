@@ -7,12 +7,17 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M2.18, M4.04 Paired MCP queue 118 | Running | Rust storage, tool, integration workers and coordinator | Interact-only sends bound to one exact registration and stable operation, with replay after restart and replacement refusal. |
+| M6.10, M6.15, M7.06 Fleet inventory 121 | Running | Store, console, contract workers and coordinator | Page active license assignments, scope by organization and role, distinguish pending from served policy, clear retired identities, verify browser layouts and restart. |
+| M6.11, M7.16 Fleet refresh 120 | Verified locally | Schedule, recovery, CLI workers and coordinator | 31 Enterprise tests, supervised CLI repeat, strict Clippy and 1,000 logical identities including three delayed reconnects passed. See enterprise-integrated-120-01.log and fleet-redistribution-120-01.log. |
+| M5.05 Local schema references 119 | Verified locally | Resolver, contract, journey workers and coordinator | 121 Hub tests, all 31 PostgreSQL cases, both connector modes, Chromium, and the pinned validator. See hub-refs-integrated-119-02.log, hub-refs-postgres-119-01.log, hub-refs-pinned-119-01.log. |
+| M0.08 Integration 118 | Running | Coordinator | 5704b522: GitHub run 50818396089. |
+| M9.10 Community export 117 | Retesting | Coordinator | f68383ee: fresh host startup timed out in the second crash scenario. Two unchanged isolated runs passed. Full retry: community-117-f68383ee-retry-01.log. |
+| M2.18, M4.04 Paired MCP queue 118 | Verified locally | Storage, tools, fixture workers and coordinator | Restart replay, changed registration refusal and withheld receipt recovered without another user message (paired-send-integrated-118-01.log and paired-send-policy-118-02.log). |
 | M2.18, M4.04 Paired activity 117 | Verified locally | Rust, wire, integration workers and coordinator | 42 Rust tests, one ignored helper, three MCP journeys, Clippy and formatting passed (paired-activity-integrated-117-01.log). |
 | M2.18, M4.04 Paired MCP 116 | Passed on retry; investigate | Rust, wire and MCP workers, coordinator | 144 storage cases, 38 wire/MCP tests and the in-flight denial passed. First full journey failed after replacement; four unchanged runs passed (paired-mcp-observe-116-02.log, paired-mcp-repeat-116-04.log). |
 | M4.04, M4.10 Paired directory 115 | Verified locally | SDK, reader, browser workers and coordinator | Fixed routed workspace handshake, actual SDK pagination, multi-page directory with 35 agents, 62 focused tests, app types and Chromium (paired-directory-sdk-115-01.log and paired-directory-web-115-02.log). |
 | M3.05, M4.04 Paired history 114 | Verified locally | Rust, reader, browser workers and coordinator | Exclusive cursors, filtered pages, stale history, navigation, preserved same-agent draft and grant cleanup. See paired-pages-rust-114-01.log and paired-pages-browser-114-02.log. |
-| M0.08 Integration 113 | Running | Coordinator | 05241a33: GitHub run 50811722430. |
+| M0.08 Integration 113 | Verified on runner | Coordinator | 05241a33: all ten jobs passed in GitHub run 50811722430. |
 | M9.10 Community export 113 | Verified locally | Coordinator | 0496c769: 938 Rust passes, 33 ignored, 130 offline journeys, 28 independent manifests and 7,062 identical checksums (community-113-0496c769.log). |
 | M5.07, M5.16 Execution MCP 112/113 | Verified locally | Hub workers and coordinator | 140 Rust tests, all 30 isolated PostgreSQL cases, CLI and Chromium passed. See hub-execution-integrated-113-01.log and hub-execution-postgres-113-01.log. |
 | M9.10 Community export 111 | Verified locally | Coordinator | 3d8b2fc6: 929 Rust passes, 32 ignored, 128 offline journeys, 28 independent manifests and 7,056 source checksums before and after (community-111-3d8b2fc6.log). |
@@ -192,7 +197,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M3.11, M9.02 Terminal response | Pending | Coordinator | Loaded browser DOM p95 33.9 ms and instrumented repeat 33.1 ms; all 2,020 deltas preserved on each. Qualify installed desktop presentation. |
 | M9.12 App branding | Pending | Coordinator | Approved glass assets passed 27 client checks and deterministic regeneration. Check native Windows/macOS packaging and Xcode compilation. |
 | M3.11 Terminal attention | Pending | Coordinator | Linux controlled PTYs and surviving worker passed. Verify installed provider hooks, other native platforms and OS notifications. |
-| M0.09 Dependency remediation | Active | Coordinator | Three medium alerts remain at bacdde0: #243 glob, #268 GLib, #293 RSA. Nine legacy glob consumers verified in glob-243-consumers.log. PR #70 superseded #69 and also fails strict install. Native and protocol upgrades and #40/#41 still require qualification. |
+| M0.09 Dependency remediation | Active | Coordinator | At 5704b522 GitHub lists #243 glob, #268 GLib, #293 RSA (all medium). See glob-243-consumers.log. Open Expo updates #40, #41, #71 require coordinated native qualification. |
 | M3.18 Project icons | Pending | Coordinator | Automatic revision, cached absence, paired bytes, custom priority and restart passed. Verify larger trees, mobile UI and remaining formats. |
 | M2.01 Graphical project registration | Pending | Coordinator | Exact roots, concurrent registration, Git initialization, pasted GitHub URL and policy replay passed. Desktop folder dialog, other platforms and live qualification remain. |
 | M2.19, M3.18 Project settings | Pending | Coordinator | Linux Chromium and Rust checks passed. Verify mobile and other native platforms. |
