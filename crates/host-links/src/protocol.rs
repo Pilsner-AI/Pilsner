@@ -42,7 +42,8 @@ impl Scope {
             | Operation::Agents
             | Operation::Agent { .. }
             | Operation::Timeline { .. }
-            | Operation::DirectoryRead { .. } => true,
+            | Operation::DirectoryRead { .. }
+            | Operation::ToolRead { .. } => true,
             Operation::SendPrompt { .. } | Operation::QueuePrompt { .. } => self == Self::Interact,
         }
     }
@@ -76,6 +77,11 @@ pub enum Operation {
     DirectoryRead {
         request: Value,
     },
+    #[serde(deserialize_with = "deserialize_tool_read")]
+    ToolRead {
+        method: String,
+        args: Value,
+    },
 }
 
 impl Operation {
@@ -83,6 +89,15 @@ impl Operation {
     pub fn directory_read(request: Value) -> Result<Self> {
         directory_request(&request)?;
         Ok(Self::DirectoryRead { request })
+    }
+
+    /// Construct one of the bounded public MCP reads for a paired host.
+    pub fn tool_read(method: &str, args: Value) -> Result<Self> {
+        validate_tool_read(method, &args)?;
+        Ok(Self::ToolRead {
+            method: method.to_owned(),
+            args,
+        })
     }
 
     pub fn queue_prompt(id: String, prompt: String, message_id: String) -> Result<Self> {
@@ -109,6 +124,7 @@ impl Operation {
                 "invalid timeline bounds"
             ),
             Self::DirectoryRead { request } => directory_request(request)?,
+            Self::ToolRead { method, args } => validate_tool_read(method, args)?,
             Self::QueuePrompt {
                 prompt, message_id, ..
             } => {
@@ -134,9 +150,96 @@ impl Operation {
             }
             Self::SendPrompt { id, prompt } => ("agent.send", json!({"id":id,"prompt":prompt})),
             Self::DirectoryRead { .. } => ("directory.read", json!({})),
+            Self::ToolRead { .. } => ("mcp.host.read", json!({})),
             Self::QueuePrompt { .. } => ("paired.queue", json!({})),
         }
     }
+}
+
+fn deserialize_tool_read<'de, D>(deserializer: D) -> std::result::Result<(String, Value), D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct ToolReadFields {
+        method: String,
+        args: Value,
+    }
+    let ToolReadFields { method, args } = ToolReadFields::deserialize(deserializer)?;
+    validate_tool_read(&method, &args).map_err(serde::de::Error::custom)?;
+    Ok((method, args))
+}
+
+fn validate_tool_read(method: &str, args: &Value) -> Result<()> {
+    const STATUSES: &[&str] = &["initializing", "idle", "running", "error", "closed"];
+    let (allowed, required): (&[&str], _) = match method {
+        "workspace.discover" => (
+            &["query", "projectId", "cwd", "includeBackground", "limit"],
+            None,
+        ),
+        "agent.discover" => (
+            &[
+                "query",
+                "workspaceId",
+                "cwd",
+                "statuses",
+                "includeArchived",
+                "includeBackground",
+                "limit",
+            ],
+            None,
+        ),
+        "workspace.inspect" => (&["workspaceId"], Some("workspaceId")),
+        "agent.status" => (&["agentId"], Some("agentId")),
+        _ => anyhow::bail!("unsupported paired tool read"),
+    };
+    let object = args
+        .as_object()
+        .ok_or_else(|| anyhow::anyhow!("paired tool arguments must be an object"))?;
+    // Singular reads must carry an explicit ID; the destination must look it up exactly.
+    ensure!(
+        required.is_none_or(|key| object.contains_key(key)),
+        "missing paired tool resource ID"
+    );
+    for (key, value) in object {
+        let key = key.as_str();
+        ensure!(allowed.contains(&key), "unsupported paired tool argument");
+        match key {
+            "agentId" | "workspaceId" | "projectId" => bounded_id(value)?,
+            "query" | "cwd" => {
+                let max = if key == "query" { 1024 } else { 4096 };
+                ensure!(
+                    value.as_str().is_some_and(|text| {
+                        text.len() <= max
+                            && text.trim() == text
+                            && !text.contains('\0')
+                            && (key == "query" || !text.is_empty())
+                    }),
+                    "invalid paired tool text argument"
+                );
+            }
+            "limit" => page_limit(value)?,
+            "includeArchived" | "includeBackground" => {
+                ensure!(value.as_bool() == Some(false), "invalid paired tool scope");
+            }
+            "statuses" => ensure!(
+                value.as_array().is_some_and(|statuses| {
+                    statuses.len() <= STATUSES.len()
+                        && statuses
+                            .iter()
+                            .all(|status| status.as_str().is_some_and(|s| STATUSES.contains(&s)))
+                }),
+                "invalid paired tool statuses"
+            ),
+            _ => anyhow::bail!("unsupported paired tool argument"),
+        }
+    }
+    ensure!(
+        serde_json::to_vec(&(method, args))?.len() <= MAX_READ_REQUEST_BYTES,
+        "paired tool read request is too large"
+    );
+    Ok(())
 }
 
 fn validate_prompt(prompt: &str) -> Result<()> {

@@ -82,6 +82,47 @@ async fn serve_relay(router: axum::Router) -> (RelayEndpoint, JoinHandle<()>) {
 }
 
 #[tokio::test]
+async fn tool_read_reaches_the_authenticated_handler_for_both_grants() {
+    let root = TempDir::new().unwrap();
+    let (endpoint, relay) = relay().await;
+    let owner = Owner::open(&root.path().join("host"), "srv_tools").unwrap();
+    let host = Running::with_service(
+        owner.clone(),
+        endpoint.clone(),
+        |context, operation| async move {
+            let Operation::ToolRead { method, args } = operation else {
+                anyhow::bail!("expected a tool read");
+            };
+            Ok(json!({"scope":context.scope,"method":method,"args":args}))
+        },
+    );
+    for (profile, scope) in [("read", Scope::Observe), ("write", Scope::Interact)] {
+        let registry = Registry::open(&root.path().join(profile)).unwrap();
+        let token = owner
+            .invite(&endpoint, scope, Duration::from_secs(60))
+            .unwrap();
+        registry.pair(&token, profile).await.unwrap();
+        let mut client = registry.connect("srv_tools").await.unwrap();
+        let invalid = client
+            .request(Operation::ToolRead {
+                method: "agent.send".into(),
+                args: json!({"agentId":"agt_one","prompt":"fixture"}),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(invalid.to_string(), "unsupported paired tool read");
+        let args = json!({"agentId":"agt_one"});
+        let operation = Operation::tool_read("agent.status", args.clone()).unwrap();
+        assert_eq!(
+            client.request(operation).await.unwrap(),
+            json!({"scope":scope,"method":"agent.status","args":args}),
+        );
+    }
+    host.stop().await;
+    relay.abort();
+}
+
+#[tokio::test]
 async fn overlapping_add_does_not_redeem_the_second_invitation() {
     let (entered, wait_for_first) = oneshot::channel();
     let (resume, paused) = oneshot::channel();
