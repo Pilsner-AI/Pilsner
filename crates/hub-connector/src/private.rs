@@ -106,19 +106,46 @@ pub(crate) fn try_lock(dir: &Dir, name: &str) -> Result<std::fs::File> {
     Ok(file)
 }
 
+#[derive(PartialEq, Eq)]
+pub(crate) struct FileVersion {
+    device: u64,
+    inode: u64,
+    changed: (i64, i64),
+}
+
+impl FileVersion {
+    fn from(meta: &Metadata) -> Self {
+        Self {
+            device: meta.dev(),
+            inode: meta.ino(),
+            changed: (meta.ctime(), meta.ctime_nsec()),
+        }
+    }
+}
+
 pub fn read(dir: &Dir, name: &str) -> Result<Option<Vec<u8>>> {
+    Ok(read_version(dir, name)?.map(|(bytes, _)| bytes))
+}
+
+pub(crate) fn read_version(dir: &Dir, name: &str) -> Result<Option<(Vec<u8>, FileVersion)>> {
     let file = match dir.open_with(name, &options()) {
         Ok(file) => file,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(err).context(ACCESS),
     };
-    ensure!(regular(&file)?.len() <= LIMIT as u64, "{INVALID}");
+    let meta = regular(&file)?;
+    ensure!(meta.len() <= LIMIT as u64, "{INVALID}");
+    let version = FileVersion::from(&meta);
     let mut bytes = Vec::new();
-    file.take(LIMIT as u64 + 1)
+    (&file)
+        .take(LIMIT as u64 + 1)
         .read_to_end(&mut bytes)
         .context(ACCESS)?;
-    ensure!(bytes.len() <= LIMIT, "{INVALID}");
-    Ok(Some(bytes))
+    ensure!(
+        bytes.len() <= LIMIT && FileVersion::from(&regular(&file)?) == version,
+        "{INVALID}"
+    );
+    Ok(Some((bytes, version)))
 }
 pub fn write(dir: &Dir, destination: &str, record: &impl serde::Serialize) -> Result<()> {
     let bytes = serde_json::to_vec(record).map_err(|_| anyhow::anyhow!("{INVALID}"))?;

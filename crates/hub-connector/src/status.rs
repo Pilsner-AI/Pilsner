@@ -1,4 +1,4 @@
-//! Read and verify the registered worker's current Hub identity and grant.
+//! Contact the Hub for an existing worker registration.
 use crate::Registration;
 use anyhow::{Context, Result, ensure};
 use reqwest::{Client, StatusCode};
@@ -28,17 +28,20 @@ impl Inspection {
     }
 }
 
-/// Query only the already approved origin, independently of ambient HTTP proxy settings.
-pub async fn verify(worker: &Registration) -> Result<Inspection> {
-    worker.validate()?;
-    let client = Client::builder()
+fn transport() -> reqwest::Result<Client> {
+    Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
         .no_proxy()
         .connect_timeout(Duration::from_secs(3))
         .timeout(Duration::from_secs(5))
         .build()
-        .map_err(|_| anyhow::anyhow!("Hub status unavailable"))?;
+}
+
+/// Query only the already approved origin, independently of ambient HTTP proxy settings.
+pub async fn verify(worker: &Registration) -> Result<Inspection> {
+    worker.validate()?;
+    let client = transport().map_err(|_| anyhow::anyhow!("Hub status unavailable"))?;
     let mut response = client
         .get(format!("{}/v1/workers/{}", worker.origin, worker.id))
         .bearer_auth(&worker.token)
@@ -75,4 +78,19 @@ pub async fn verify(worker: &Registration) -> Result<Inspection> {
         "Hub worker identity or grant changed"
     );
     Ok(status)
+}
+
+/// Only an explicit 204 acknowledges self-revocation. Do not retry ambiguous outcomes.
+pub async fn revoke(worker: &Registration) -> Result<()> {
+    const UNKNOWN: &str = "Hub did not confirm revocation; local registration retained";
+    worker.validate()?;
+    let response = transport()
+        .map_err(|_| anyhow::anyhow!("{UNKNOWN}"))?
+        .delete(format!("{}/v1/workers/{}", worker.origin, worker.id))
+        .bearer_auth(&worker.token)
+        .send()
+        .await
+        .map_err(|_| anyhow::anyhow!("{UNKNOWN}"))?;
+    ensure!(response.status() == StatusCode::NO_CONTENT, "{UNKNOWN}");
+    Ok(())
 }

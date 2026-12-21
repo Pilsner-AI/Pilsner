@@ -118,8 +118,15 @@ mod local {
         Pending(Pending),
     }
 
-    fn read(dir: &Dir) -> Result<Option<Record>> {
-        let Some(bytes) = private::read(dir, FILE)? else {
+    /// A private registration plus the identity of the file it came from.
+    #[derive(PartialEq, Eq)]
+    pub struct Snapshot {
+        pub record: Record,
+        version: private::FileVersion,
+    }
+
+    fn read(dir: &Dir) -> Result<Option<Snapshot>> {
+        let Some((bytes, version)) = private::read_version(dir, FILE)? else {
             return Ok(None);
         };
         let entry: Record = serde_json::from_slice(&bytes)
@@ -134,10 +141,17 @@ mod local {
                 validate_grant(&draft.name, &draft.workspaces)?;
             }
         }
-        Ok(Some(entry))
+        Ok(Some(Snapshot {
+            record: entry,
+            version,
+        }))
     }
 
     pub fn record(home: &Path) -> Result<Option<Record>> {
+        Ok(snapshot(home)?.map(|saved| saved.record))
+    }
+
+    pub fn snapshot(home: &Path) -> Result<Option<Snapshot>> {
         let Some(dir) = private::directory(home, false)? else {
             return Ok(None);
         };
@@ -170,6 +184,10 @@ mod local {
         }
 
         pub fn current(&self) -> Result<Option<Record>> {
+            Ok(self.snapshot()?.map(|saved| saved.record))
+        }
+
+        pub fn snapshot(&self) -> Result<Option<Snapshot>> {
             read(&self.dir)
         }
 
@@ -215,6 +233,18 @@ mod local {
                 self.current()?.as_ref() == Some(worker),
                 "Hub registration changed"
             );
+            self.unlink()
+        }
+
+        pub fn remove_snapshot(&self, worker: &Snapshot) -> Result<()> {
+            ensure!(
+                self.snapshot()?.as_ref() == Some(worker),
+                "Hub registration changed"
+            );
+            self.unlink()
+        }
+
+        fn unlink(&self) -> Result<()> {
             self.dir
                 .remove_file(FILE)
                 .context("Could not remove the Hub worker registration")?;
@@ -225,7 +255,7 @@ mod local {
 }
 
 #[cfg(unix)]
-pub use local::{Pending, Record, RegistrationGuard, load, record};
+pub use local::{Pending, Record, RegistrationGuard, Snapshot, load, record, snapshot};
 
 #[cfg(not(unix))]
 pub fn load(_home: &Path) -> Result<Option<Registration>> {

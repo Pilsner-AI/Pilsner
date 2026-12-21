@@ -420,6 +420,10 @@ async fn authenticate(
     }
     if hub_status::authorized(host, &actor, local_owner) {
         info["features"]["hubRelationship"] = json!(true);
+        info["features"]["pilsnerHubStatus"] = json!(true);
+    }
+    if hub_status::advertise_disconnect(host, &actor, local_owner) {
+        info["features"]["pilsnerHubDisconnectAfterStatus"] = json!(true);
     }
     password_management::update_info(host, &actor, &mut info).await;
     send(ws, session_frame("status", info.clone())).await?;
@@ -1066,6 +1070,7 @@ pub(super) async fn session(
     let mut speech = tokio::task::JoinSet::<Value>::new();
     let mut probes = tokio::task::JoinSet::<Value>::new();
     let mut project_requests = tokio::task::JoinSet::<Value>::new();
+    let mut hub_requests = hub_status::Requests::default();
     let mut forge_reads = tokio::task::JoinSet::<Result<forge::Read, Value>>::new();
     let mut reloads = tokio::task::JoinSet::<Value>::new();
     let mut project_list = tokio::task::JoinSet::<Value>::new();
@@ -1162,6 +1167,10 @@ pub(super) async fn session(
             frame=creations.next()=>{
                 if !creation::may_deliver(&h,&principal,&frame) || send(&mut ws,frame).await.is_err(){break;}
             }
+            result=hub_requests.jobs.join_next(),if !hub_requests.jobs.is_empty()=>{
+                let Some(Ok(reply))=result else{break};
+                if hub_requests.deliver(&h,&principal,local_owner,&mut ws,reply).await.is_err(){break;}
+            },
             result=project_requests.join_next(),if !project_requests.is_empty()=>{
                 let Some(Ok(frame))=result else{break};
                 if authorized("connect", &Value::Null).is_err() || send(&mut ws,frame).await.is_err(){break;}
@@ -1532,21 +1541,9 @@ pub(super) async fn session(
                                     && send(&mut ws,session_frame("set_voice_mode_response",response)).await.is_err(){break;}
                                 continue;
                             }
-                            Some(hub_status::REQUEST) => {
-                                let id = &m["requestId"];
-                                if !pairing::valid_id(id) || text.len() > 4096 {
-                                    if send(&mut ws,protocol_error(&Value::Null,"Invalid Hub status request")).await.is_err(){break;}
-                                } else if project_requests.len()>=4 {
-                                    let reply=hub_status::error(id,"busy","Hub status is busy.");
-                                    if send(&mut ws,reply).await.is_err(){break;}
-                                } else {
-                                    let host=h.clone();
-                                    let principal=principal.clone();
-                                    let request=m.clone();
-                                    project_requests.spawn(async move {
-                                        hub_status::reply(&host,&principal,local_owner,&request).await
-                                    });
-                                }
+                            Some(hub_status::REQUEST | hub_status::DISCONNECT) => {
+                                if let Some(reply)=hub_requests.start(&h,&principal,local_owner,m,text.len())
+                                    && send(&mut ws,reply).await.is_err(){break;}
                                 continue;
                             }
                             Some(pairing::REQUEST) => {
