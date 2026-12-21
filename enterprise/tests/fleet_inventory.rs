@@ -28,6 +28,9 @@ const ORG: &str = "inventory-fixture";
 const OTHER_ORG: &str = "inventory-other-fixture";
 const MISSING_ORG: &str = "inventory-missing-fixture";
 const INVENTORY: &str = "/v1/organizations/inventory-fixture/machines";
+const AUDIT: &str = "/v1/organizations/inventory-fixture/audit";
+const ROLLOUT: &str = "/v1/organizations/inventory-fixture/policy-rollouts";
+const PREVIEW: &str = "/v1/organizations/inventory-fixture/policy-rollouts/preview";
 const ADMIN: &str = "synthetic-inventory-administrator-token";
 const READER: &str = "synthetic-inventory-reader-access-token";
 const OTHER: &str = "synthetic-inventory-foreign-reader-token";
@@ -148,18 +151,257 @@ async fn send(
         "{method} {path}: {}",
         String::from_utf8_lossy(&body)
     );
-    if method == Method::GET && expected == StatusCode::OK {
+    if expected == StatusCode::OK
+        && (method == Method::GET && path != AUDIT || matches!(path, PREVIEW | ROLLOUT))
+    {
         assert_eq!(parts.headers[header::CACHE_CONTROL], "no-store");
         assert_eq!(parts.headers[header::CONTENT_TYPE], "application/json");
     }
     serde_json::from_slice(&body).unwrap_or_else(|_| {
-        assert_eq!(
-            expected,
-            StatusCode::BAD_REQUEST,
+        assert!(
+            matches!(
+                expected,
+                StatusCode::BAD_REQUEST | StatusCode::PAYLOAD_TOO_LARGE
+            ),
             "{method} {path} returned no JSON"
         );
         Value::Null
     })
+}
+
+async fn audit(app: &Router) -> Vec<Value> {
+    serde_json::from_value(
+        send(
+            app,
+            Method::GET,
+            AUDIT,
+            Some(READER),
+            Value::Null,
+            StatusCode::OK,
+        )
+        .await,
+    )
+    .unwrap()
+}
+
+#[tokio::test]
+async fn policy_rollout_preview_and_publish_are_atomic_and_idempotent() {
+    const FIRST: &str = "alpha";
+    const SECOND: &str = "bravo";
+    const SPARE: &str = "spare";
+    let fixture = Fixture::new();
+    let app = fixture.router();
+    let license = license(ORG, 3, [FIRST, SECOND, SPARE].map(str::to_owned));
+    fixture.install_license(&app, &license, ADMIN).await;
+    let first_key = SigningKey::from_bytes(&[53; 32]);
+    let second_key = SigningKey::from_bytes(&[54; 32]);
+    enroll(&app, FIRST, &first_key).await;
+    enroll(&app, SECOND, &second_key).await;
+
+    let lease = |org: &str, machine: &str, revision| PolicyLease {
+        schema: 1,
+        organization_id: org.into(),
+        machine_id: machine.into(),
+        license_id: license.license_id.clone(),
+        license_revision: 1,
+        revision,
+        issued_at: START,
+        expires_at: LEASE_END,
+        rules: vec![],
+        restrictions: vec![],
+    };
+    fixture.install_policy(&app, &lease(ORG, SECOND, 2)).await;
+    let seen = fixture.at(1);
+    let proof = MachineProof::sign(ORG, SECOND, &second_key, seen).unwrap();
+    fetch(&app, SECOND, &proof, StatusCode::OK).await;
+    let prior = inventory(&app, "").await;
+    assert_eq!(
+        prior["machines"][1],
+        row(
+            SECOND,
+            "served",
+            Some(START),
+            Some((2, LEASE_END)),
+            Some((seen, 1, Some(2)))
+        )
+    );
+    let audit_before = audit(&app).await;
+
+    let item = |machine: &str, lease: PolicyLease, key: &SigningKey| json!({"machine_id": machine, "signed": envelope(Domain::PolicyLease, key, &lease)});
+    let valid_item =
+        |machine, revision| item(machine, lease(ORG, machine, revision), &fixture.policy_key);
+    let first = valid_item(FIRST, 1);
+    let second = valid_item(SECOND, 3);
+    let batch = |policies: Vec<Value>| json!({"license_revision": 1, "policies": policies});
+    let proposed = batch(vec![second.clone(), first.clone()]);
+
+    for path in [PREVIEW, ROLLOUT] {
+        for token in [READER, PROVISIONER, ADMIN_OTHER] {
+            send(
+                &app,
+                Method::POST,
+                path,
+                Some(token),
+                proposed.clone(),
+                StatusCode::FORBIDDEN,
+            )
+            .await;
+        }
+        for (payload, code) in [
+            (
+                batch(vec![first.clone(), first.clone()]),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                batch(vec![
+                    first.clone(),
+                    item(SECOND, lease(ORG, SECOND, 3), &fixture.license_key),
+                ]),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                batch(vec![
+                    first.clone(),
+                    item(SECOND, lease(OTHER_ORG, SECOND, 3), &fixture.policy_key),
+                ]),
+                StatusCode::FORBIDDEN,
+            ),
+            (
+                batch(vec![first.clone(), valid_item(SECOND, 1)]),
+                StatusCode::CONFLICT,
+            ),
+            (
+                batch(vec![first.clone(), valid_item(SPARE, 1)]),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+            (
+                json!({"license_revision": 2, "policies": [first.clone(), second.clone()]}),
+                StatusCode::CONFLICT,
+            ),
+        ] {
+            send(&app, Method::POST, path, Some(ADMIN), payload, code).await;
+            assert_eq!(inventory(&app, "").await, prior);
+            assert_eq!(audit(&app).await, audit_before);
+        }
+    }
+    for (payload, code) in [
+        (batch(vec![]), StatusCode::BAD_REQUEST),
+        (batch((0..101).map(|n| json!({"machine_id": format!("machine-{n}"), "signed": first["signed"]})).collect()), StatusCode::BAD_REQUEST),
+        (batch(vec![json!({"machine_id": FIRST, "signed": "x".repeat(1024 * 1024)})]), StatusCode::BAD_REQUEST),
+        (batch(vec![json!({"machine_id": FIRST, "signed": "x".repeat(2 * 1024 * 1024)})]), StatusCode::PAYLOAD_TOO_LARGE),
+    ] {
+        send(&app, Method::POST, ROLLOUT, Some(ADMIN), payload, code).await;
+    }
+
+    let result = |preview, changed| {
+        json!({
+            "organization_id": ORG,
+            "license_revision": 1,
+            "preview": preview,
+            "machines": [
+                {"machine_id": FIRST, "revision": 1, "changed": changed},
+                {"machine_id": SECOND, "revision": 3, "changed": changed},
+            ],
+        })
+    };
+    assert_eq!(
+        send(
+            &app,
+            Method::POST,
+            PREVIEW,
+            Some(ADMIN),
+            proposed.clone(),
+            StatusCode::OK
+        )
+        .await,
+        result(true, true)
+    );
+    assert_eq!(inventory(&app, "").await, prior);
+    assert_eq!(audit(&app).await, audit_before);
+    assert_eq!(
+        send(
+            &app,
+            Method::POST,
+            ROLLOUT,
+            Some(ADMIN),
+            proposed.clone(),
+            StatusCode::OK
+        )
+        .await,
+        result(false, true)
+    );
+
+    let pending = page(
+        &license,
+        2,
+        vec![
+            row(FIRST, "pending", Some(START), Some((1, LEASE_END)), None),
+            row(
+                SECOND,
+                "pending",
+                Some(START),
+                Some((3, LEASE_END)),
+                Some((seen, 1, Some(2))),
+            ),
+            row(SPARE, "unenrolled", None, None, None),
+        ],
+        None,
+    );
+    assert_eq!(inventory(&app, "").await, pending);
+    let published = audit(&app).await;
+    let mut installations: Vec<_> = published[audit_before.len()..]
+        .iter()
+        .filter(|event| event["kind"] == "policy_installed")
+        .map(|event| {
+            (
+                event["machine_id"].as_str().unwrap(),
+                event["revision"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    installations.sort_unstable();
+    assert_eq!(installations, [(FIRST, 1), (SECOND, 3)]);
+
+    assert_eq!(
+        send(
+            &app,
+            Method::POST,
+            ROLLOUT,
+            Some(ADMIN),
+            proposed.clone(),
+            StatusCode::OK
+        )
+        .await,
+        result(false, false)
+    );
+    assert_eq!(
+        send(
+            &app,
+            Method::POST,
+            PREVIEW,
+            Some(ADMIN),
+            proposed,
+            StatusCode::OK
+        )
+        .await,
+        result(true, false)
+    );
+    assert_eq!(audit(&app).await, published);
+    assert_eq!(inventory(&app, "").await, pending);
+
+    let now = fixture.at(2);
+    for (machine, key, revision) in [(FIRST, &first_key, 1), (SECOND, &second_key, 3)] {
+        let proof = MachineProof::sign(ORG, machine, key, now).unwrap();
+        fetch(&app, machine, &proof, StatusCode::OK).await;
+        let actual = inventory(&app, "").await;
+        assert!(actual["machines"].as_array().unwrap().contains(&row(
+            machine,
+            "served",
+            Some(START),
+            Some((revision, LEASE_END)),
+            Some((now, 1, Some(revision)))
+        )));
+    }
 }
 
 async fn enroll(app: &Router, id: &str, key: &SigningKey) {
