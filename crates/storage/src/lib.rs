@@ -22,6 +22,7 @@ mod forge_operations;
 mod fork_context;
 pub use forge_operations::{ForgeClaim, ForgeOutcome};
 mod handoff;
+mod provider_children;
 mod provider_switch;
 pub use directory::{TerminalPriorities, WorkspacePage, WorkspaceRow};
 pub use finish::FinishState;
@@ -78,7 +79,7 @@ pub fn update_json_digest(
 }
 
 pub struct Store(Connection);
-const SCHEMA_VERSION: i64 = 25;
+const SCHEMA_VERSION: i64 = 26;
 
 /// A caller supplies the same key and body when retrying a lost response.
 fn receipt(
@@ -251,6 +252,9 @@ impl Store {
             }
             if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 24 {
                 tx.execute_batch(include_str!("025-forge-operations.sql"))?;
+            }
+            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 25 {
+                tx.execute_batch(include_str!("026-provider-children.sql"))?;
             }
             ensure!(
                 tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?
