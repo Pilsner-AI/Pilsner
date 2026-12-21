@@ -18,6 +18,10 @@ streaming, history or rewinds.
 
 ## Running contract checks
 
+Use `tests/provider_visibility_journey.py` followed by
+`tests/provider_visibility_codec.mjs` for catalog and directory vocabulary.
+The older catalog fixture explicitly opts in to custom providers.
+
 The reasoning projection journey and codec use the same argument format
 as the event checks below. Both frozen projections calculate the expected
 entries from captured canonical rows. The paired route fixture separately

@@ -70,13 +70,14 @@ pub(super) async fn refresh_workspace_heartbeats(h: &Host) {
 }
 
 pub(super) async fn fetch(h: &Host, m: &Value) -> Result<Value> {
-    fetch_for(h, m, true).await
+    fetch_for(h, m, true, true).await
 }
 
 pub(super) async fn fetch_for(
     h: &Host,
     m: &Value,
     supports_background_agents: bool,
+    all_providers: bool,
 ) -> Result<Value> {
     ensure!(
         serde_json::to_vec(m)?.len() <= 128 * 1024,
@@ -137,7 +138,12 @@ pub(super) async fn fetch_for(
             let waiting = attention(h).await;
             let result =
                 h.db.call(move |db| {
-                    db.agent_directory_for(&request, &waiting, supports_background_agents)
+                    db.agent_directory_view(
+                        &request,
+                        &waiting,
+                        supports_background_agents,
+                        all_providers,
+                    )
                 })
                 .await?;
             let mut entries = Vec::with_capacity(result.entries.len());

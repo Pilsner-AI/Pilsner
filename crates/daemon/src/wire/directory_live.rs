@@ -9,6 +9,7 @@ pub(super) struct Directories(HashMap<String, Directory>);
 struct Directory {
     agents: bool,
     supports_background_agents: bool,
+    all_providers: bool,
     criteria: Value,
     scope: Option<Scope>,
     head: u64,
@@ -54,6 +55,7 @@ impl Directory {
         };
         let request = self.criteria.clone();
         let supports_background_agents = self.supports_background_agents;
+        let all_providers = self.all_providers;
         let key = id.to_owned();
         let item = if self.agents {
             let attention = h
@@ -64,11 +66,12 @@ impl Directory {
                 .is_some_and(|w| w.pending.count() > 0);
             let row =
                 h.db.call(move |db| {
-                    db.agent_directory_member_for(
+                    db.agent_directory_member_view(
                         &key,
                         &request,
                         attention,
                         supports_background_agents,
+                        all_providers,
                     )
                 })
                 .await?;
@@ -136,8 +139,13 @@ impl Directory {
             "fetch_workspaces_request"
         });
         request["sync"] = json!({"generation":scope.generation(h),"afterSeq":self.head});
-        let (mut page, seed) =
-            directory_sync::read_for(h, &request, self.supports_background_agents).await?;
+        let (mut page, seed) = directory_sync::read_for(
+            h,
+            &request,
+            self.supports_background_agents,
+            self.all_providers,
+        )
+        .await?;
         ensure!(
             page["sync"]["mode"] == "changes",
             "directory cursor expired during live delivery"
@@ -205,11 +213,12 @@ impl Directories {
         owned: bool,
         seed: directory_sync::Seed,
     ) {
-        let agents = matches!(seed.scope, Scope::Agents(_));
+        let agents = matches!(seed.scope, Scope::Agents(..));
         // On a delta reconnect the client still holds unchanged rows.
         let view = Directory {
             agents,
             supports_background_agents: seed.supports_background_agents,
+            all_providers: seed.all_providers,
             criteria: criteria(m),
             visible: seed.visible,
             scope: Some(seed.scope),
@@ -242,6 +251,7 @@ impl Directories {
         reply: &mut Value,
         owned: bool,
         supports_background_agents: bool,
+        all_providers: bool,
     ) -> Result<()> {
         let agents = m["type"] == "fetch_agents_request";
         let criteria = criteria(m);
@@ -253,6 +263,7 @@ impl Directories {
             let mut view = Directory {
                 agents,
                 supports_background_agents,
+                all_providers,
                 criteria,
                 visible: HashMap::new(),
                 scope: None,

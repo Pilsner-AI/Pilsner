@@ -32,7 +32,7 @@ class Wire:
     capture_inbound = VOICE_INBOUND
     capture_outbound = VOICE_OUTBOUND
 
-    def __init__(self, listen, token, client_id, capture=None, *, owned=False):
+    def __init__(self, listen, token, client_id, capture=None, *, owned=False, all_providers=False):
         host, port = listen.split(":")
         assert host == "127.0.0.1"
         self.sock = socket.create_connection((host, int(port)), timeout=5)
@@ -58,10 +58,15 @@ class Wire:
             headers = dict((name.lower(), value.strip())
                            for name, value in (line.split(b":", 1) for line in header.split(b"\r\n")[1:]))
             assert headers[b"sec-websocket-accept"] == expected, header
+            capabilities = {}
+            if owned:
+                capabilities["owned_subscriptions"] = True
+            if all_providers:
+                capabilities["all_providers"] = True
             self._send_json({
                 "type": "hello", "protocolVersion": 1, "clientId": client_id,
                 "clientType": "browser", "auth": {"kind": "localCredential", "token": token},
-                **({"capabilities": {"owned_subscriptions": True}} if owned else {}),
+                **({"capabilities": capabilities} if capabilities else {}),
             })
             self.server_info = self.receive("status")
             assert self.server_info["status"] == "server_info"

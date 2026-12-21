@@ -41,6 +41,7 @@ mod project_config;
 mod project_icons;
 mod project_suggestions;
 mod provider_children;
+mod provider_view;
 mod questions;
 mod queue;
 mod repository_picker;
@@ -54,6 +55,7 @@ use axum::extract::ws::Message;
 use pilsner_catalog::compact::{self, Capabilities, Delivery, Scope};
 use pilsner_storage::{Agent, Project, Workspace};
 use pilsner_terminal_bridge::{Frame, TerminalBridge};
+use provider_view::ProviderView;
 use socket::WebSocket;
 use std::collections::HashSet;
 use subtle::ConstantTimeEq;
@@ -116,9 +118,13 @@ fn unavailable_catalog(id: &Value) -> Value {
 fn catalog_frame(
     kind: &str,
     request: &Value,
-    snapshot: pilsner_catalog::ProviderSnapshot,
-    caps: Capabilities,
+    mut snapshot: pilsner_catalog::ProviderSnapshot,
+    providers: ProviderView,
 ) -> Value {
+    // A conditional request can only reuse the exact recipient's catalog.
+    snapshot
+        .entries
+        .retain(|entry| providers.includes(&entry.provider));
     let scope = if request["cwd"].as_str().is_none_or(str::is_empty) {
         Scope::Global
     } else {
@@ -131,7 +137,7 @@ fn catalog_frame(
     } else {
         Delivery::Get(request)
     };
-    match compact::payload(&snapshot, caps, scope, delivery) {
+    match compact::payload(&snapshot, providers.encoding, scope, delivery) {
         Ok(body) => session_frame(kind, body),
         Err(_) if kind == "get_providers_snapshot_response" => {
             unavailable_catalog(&request["requestId"])
@@ -246,6 +252,7 @@ async fn send(ws: &mut WebSocket, mut frame: Value) -> Result<()> {
 }
 struct Admission {
     client_id: String,
+    providers: ProviderView,
     server_info: Value,
     password_socket: Option<Arc<()>>,
     capabilities: Value,
@@ -555,6 +562,7 @@ async fn authenticate(
     send(ws, session_frame("status", info.clone())).await?;
     ws.negotiate(&hello["capabilities"]);
     Ok(Admission {
+        providers: ProviderView::negotiate(&hello),
         client_id: hello["clientId"]
             .as_str()
             .context("missing client ID")?
@@ -572,6 +580,7 @@ async fn authenticate(
 #[derive(Clone, Copy, Default)]
 struct RequestCapabilities {
     agent_behaviors: bool,
+    providers: ProviderView,
     provider_switches: bool,
     background_agents: bool,
     rewind: bool,
@@ -774,7 +783,9 @@ async fn handle(
             let snapshot = h.provider_snapshot(m, Discovery::Cached).await?;
             let now = &snapshot.generated_at;
             if kind == "list_available_providers_request" {
-                let providers=snapshot.entries.iter().map(|p|json!({"provider":p.provider,"available":p.enabled && p.status!=pilsner_catalog::Status::Unavailable})).collect::<Vec<_>>();
+                let providers = snapshot.entries.iter()
+                    .filter(|entry| capabilities.providers.includes(&entry.provider))
+                    .map(|p|json!({"provider":p.provider,"available":p.enabled && p.status!=pilsner_catalog::Status::Unavailable})).collect::<Vec<_>>();
                 return Ok(frame(
                     "list_available_providers_response",
                     json!({"providers":providers,"fetchedAt":now,"error":null}),
@@ -1141,7 +1152,13 @@ async fn handle(
             Ok(frame("project.rename.response", payload))
         }
         "fetch_workspace_request" | "fetch_workspaces_request" | "fetch_agents_request" => {
-            let payload = directory::fetch_for(h, m, capabilities.background_agents).await;
+            let payload = directory::fetch_for(
+                h,
+                m,
+                capabilities.background_agents,
+                capabilities.providers.all,
+            )
+            .await;
             principal.check(h.policy.as_ref(), kind, m)?;
             Ok(match payload {
                 Ok(data) => frame(&kind.replace("request", "response"), data),
@@ -1168,6 +1185,7 @@ pub(super) async fn session(
     }
     let Ok(Admission {
         client_id,
+        providers: catalog_caps,
         mut server_info,
         password_socket: _password_socket,
         capabilities,
@@ -1224,11 +1242,11 @@ pub(super) async fn session(
     let icon_snapshots = project_icons::Snapshots::default();
     let mut status_requests = tokio::task::JoinSet::<(Value, Value)>::new();
     let mut provider_queries = tokio::task::JoinSet::<(Value, Value)>::new();
-    let catalog_caps = Capabilities::from_client(&capabilities);
     let mut usage = tokio::task::JoinSet::<Vec<Value>>::new();
     let mut watches = HashSet::new();
     let presence = h.presence.connect();
     let request_caps = RequestCapabilities {
+        providers: catalog_caps,
         agent_behaviors: capabilities["agent_active_turn_behaviors"] == true,
         provider_switches: capabilities["timeline_provider_switches"] == true,
         background_agents: capabilities["background_agents"] == true,
@@ -1242,6 +1260,7 @@ pub(super) async fn session(
         rewind: request_caps.rewind,
         provider_switches: request_caps.provider_switches,
         background_agents: request_caps.background_agents,
+        all_providers: catalog_caps.all,
         setup_observation: capabilities["workspace_setup_observation"] == true,
         setup_blocked: capabilities["workspace_setup_blocked"] == true,
         ..Default::default()
@@ -2316,7 +2335,7 @@ pub(super) async fn session(
                             continue;
                         }
                         if m.get("sync").is_some() && matches!(kind,"fetch_workspaces_request"|"fetch_agents_request") {
-                            let reply = match directory_sync::read_for(&h,m,subs.background_agents).await {
+                            let reply = match directory_sync::read_for(&h,m,subs.background_agents,subs.all_providers).await {
                                 Ok((mut data,seed)) => {
                                     if authorized(kind,m).is_err() { break; }
                                     if m["subscribe"].is_object() {

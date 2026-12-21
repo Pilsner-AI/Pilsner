@@ -47,6 +47,7 @@ pub(super) struct Subscriptions {
     pub rewind: bool,
     pub provider_switches: bool,
     pub background_agents: bool,
+    pub all_providers: bool,
     pub setup_observation: bool,
     pub setup_blocked: bool,
     pub(super) setups: HashMap<String, SetupSubscription>,
@@ -587,8 +588,13 @@ impl Subscriptions {
         let payload = &mut reply["message"]["payload"];
         match kind {
             "fetch_agents_request" | "fetch_workspaces_request" => {
-                self.directories
-                    .register(m, reply, self.owned, self.background_agents)?;
+                self.directories.register(
+                    m,
+                    reply,
+                    self.owned,
+                    self.background_agents,
+                    self.all_providers,
+                )?;
             }
             "provider.installation.update.subscribe.request" if payload["error"].is_null() => {
                 if self.owned {

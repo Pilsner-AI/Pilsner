@@ -7,7 +7,8 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M4.10 Provider visibility 136 | Integrating | Storage, directory, contract workers and coordinator | Check legacy provider lists, inclusive versions, hashes, paging, sync and live membership. |
+| M4.10 Mode icons 137 | Integrating | Catalog, journey and validator workers and coordinator | Check raw, compact, cached and live catalogs plus dedicated mode responses against both pinned downgrade functions. |
+| M4.10 Provider visibility 136 | Verified locally | Storage, directory, contract workers and coordinator | 18 Rust passes, six client profiles, both pins, SDK and ACP fixtures, hash isolation, sync and live membership. See provider-136-integrated-01.log and provider-136-catalog-01.log. |
 | M4.10, M3.05 Timeline projection 135 | Verified locally | Engine, fixture, validator workers and coordinator | Both pinned projections, direct and paired routes, 17 Rust tests, 768 deltas, rewind, formatting and Clippy passed (reasoning-135-integrated-01.log). |
 | M0.08 Integration 133 | Running | Coordinator | b7af5396: workflow 50839591127 and graph 50839591467. |
 | M9.03 Checkpoint comparison 134 | Both timed out | Writer, recovery and timing workers and coordinator | 17632821 isolated release, 520 and 364 confirmed turns, zero missing durable completions. No scheduler change adopted. Evidence in wal-134-rehearsal-01.jsonl and wal-134-control-01.jsonl. |

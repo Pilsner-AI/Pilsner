@@ -191,7 +191,7 @@ def exercise(binary, root):
         check_models(cli("provider", "models", ANTIGRAVITY, "--thinking"), "thinkingOptionIds")
         assert_hoplite_scope(False)
         token = (home / "runtime/local-credential").read_text().strip()
-        with Wire(endpoint["listen"], token, "bundled-acp-browser") as wire:
+        with Wire(endpoint["listen"], token, "bundled-acp-browser", all_providers=True) as wire:
             count = 0
 
             def call(kind, response, **args):

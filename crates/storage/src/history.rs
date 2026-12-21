@@ -26,6 +26,7 @@ const DIRECTORY_COLUMNS: &str = "a.*,
     json_extract(w.metadata,'$.branch') AS branch";
 const DIRECTORY_FROM: &str = "FROM agents a JOIN workspaces w ON w.id=a.workspace_id
     JOIN projects p ON p.id=w.project_id";
+const LEGACY_PROVIDERS: &str = "a.provider IN ('codex','claude','opencode')";
 
 #[derive(Clone, Copy)]
 enum BackgroundVisibility {
@@ -121,7 +122,7 @@ fn ordering(
 
 impl Store {
     pub fn history(&self, request: &Value) -> Result<HistoryPage> {
-        self.directory_query(request, &[], false, None, None, true)
+        self.directory_query(request, &[], false, None, None, (true, true))
     }
 
     pub fn agent_directory(&self, request: &Value, attention: &[String]) -> Result<HistoryPage> {
@@ -134,13 +135,23 @@ impl Store {
         attention: &[String],
         supports_background_agents: bool,
     ) -> Result<HistoryPage> {
+        self.agent_directory_view(request, attention, supports_background_agents, true)
+    }
+
+    pub fn agent_directory_view(
+        &self,
+        request: &Value,
+        attention: &[String],
+        supports_background_agents: bool,
+        all_providers: bool,
+    ) -> Result<HistoryPage> {
         self.directory_query(
             request,
             attention,
             true,
             None,
             None,
-            supports_background_agents,
+            (supports_background_agents, all_providers),
         )
     }
 
@@ -150,7 +161,14 @@ impl Store {
         attention: &[String],
     ) -> Result<(HistoryPage, usize)> {
         let mut total = 0;
-        let page = self.directory_query(request, attention, true, None, Some(&mut total), true)?;
+        let page = self.directory_query(
+            request,
+            attention,
+            true,
+            None,
+            Some(&mut total),
+            (true, true),
+        )?;
         Ok((page, total))
     }
 
@@ -170,6 +188,17 @@ impl Store {
         attention: bool,
         supports_background_agents: bool,
     ) -> Result<Option<HistoryRow>> {
+        self.agent_directory_member_view(id, request, attention, supports_background_agents, true)
+    }
+
+    pub fn agent_directory_member_view(
+        &self,
+        id: &str,
+        request: &Value,
+        attention: bool,
+        supports_background_agents: bool,
+        all_providers: bool,
+    ) -> Result<Option<HistoryRow>> {
         let attention = attention.then(|| id.to_owned());
         Ok(self
             .directory_query(
@@ -178,7 +207,7 @@ impl Store {
                 true,
                 Some(id),
                 None,
-                supports_background_agents,
+                (supports_background_agents, all_providers),
             )?
             .entries
             .pop())
@@ -194,12 +223,22 @@ impl Store {
         background: bool,
         supports_background_agents: bool,
     ) -> Result<Vec<HistoryRow>> {
+        self.agent_sync_rows_view(background, supports_background_agents, true)
+    }
+
+    pub fn agent_sync_rows_view(
+        &self,
+        background: bool,
+        supports_background_agents: bool,
+        all_providers: bool,
+    ) -> Result<Vec<HistoryRow>> {
         let visibility =
             BackgroundVisibility::new(background, supports_background_agents).condition();
+        let providers = if all_providers { "1" } else { LEGACY_PROVIDERS };
         let sql = format!(
             "SELECT {DIRECTORY_COLUMNS} {DIRECTORY_FROM}
              WHERE a.internal=0 AND a.archived=0 AND w.archived=0
-               AND {visibility}
+               AND {visibility} AND {providers}
              LIMIT ?1"
         );
         let mut stmt = self.0.prepare_cached(&sql)?;
@@ -220,7 +259,7 @@ impl Store {
         directory: bool,
         member: Option<&str>,
         total: Option<&mut usize>,
-        supports_background_agents: bool,
+        (supports_background_agents, all_providers): (bool, bool),
     ) -> Result<HistoryPage> {
         let mut filter = request["filter"].clone();
         if directory {
@@ -252,7 +291,8 @@ impl Store {
             filter["includeBackground"] == true,
             supports_background_agents,
         );
-        let scope_input = if directory && matches!(visibility, BackgroundVisibility::Workspaces) {
+        let mut scope_input = if directory && matches!(visibility, BackgroundVisibility::Workspaces)
+        {
             json!([
                 filter,
                 query,
@@ -267,6 +307,12 @@ impl Store {
         } else {
             json!([filter, query, sort])
         };
+        if !all_providers {
+            scope_input
+                .as_array_mut()
+                .expect("cursor scope array")
+                .push(json!("legacyProviders"));
+        }
         let scope =
             base16ct::lower::encode_string(&Sha256::digest(serde_json::to_vec(&scope_input)?));
         let mut parts = vec![];
@@ -357,6 +403,9 @@ impl Store {
             }
         }
         filters.push(visibility.condition().into());
+        if !all_providers {
+            filters.push(LEGACY_PROVIDERS.into());
+        }
         if filter.get("thinkingOptionId").is_some() {
             filters.push(if directory { "nullif(trim(a.thinking_option_id),'') IS nullif(trim(json_extract(?1,'$.thinkingOptionId')),'')" } else { "a.thinking_option_id IS json_extract(?1,'$.thinkingOptionId')" }.into());
         }

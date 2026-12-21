@@ -5,6 +5,13 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Provider visibility matched both frozen implementations for six client
+profiles with raw and compact catalogs, cross-view reuse attempts and
+same-client socket updates. Eighteen Rust tests, the public provider SDK,
+agent listing, background and event journeys, the two bundled ACP fixtures,
+strict Clippy and formatting passed. See provider-136-integrated-01.log
+and provider-136-catalog-01.log.
+
 At 8c5cc698 the independent Community export passed 971 Rust cases
 (34 ignored), 137 offline journeys, 29 internal manifests and both exact
 7,086-file checksum checks. See community-132-8c5cc698.log.

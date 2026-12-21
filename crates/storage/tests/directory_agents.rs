@@ -38,6 +38,115 @@ fn ids(page: &HistoryPage) -> Vec<&str> {
 }
 
 #[test]
+fn legacy_provider_view_filters_before_paging_search_and_sync() -> Result<()> {
+    let f = Fixture::new()?;
+    f.agents(&[
+        ("a_modern", "w", "Audit private provider", "idle"),
+        ("b_codex", "w", "Audit", "idle"),
+        ("c_claude", "bg", "Audit", "idle"),
+        ("d_opencode", "w", "Audit", "idle"),
+        ("e_explicit", "bg", "Audit", "idle"),
+    ])?;
+    f.sql.execute_batch(
+        "UPDATE agents SET provider='muse' WHERE id='a_modern';
+         UPDATE agents SET provider='claude' WHERE id='c_claude';
+         UPDATE agents SET provider='opencode' WHERE id='d_opencode';
+         UPDATE agents SET background=1 WHERE id='e_explicit';",
+    )?;
+    let mut paged = json!({"includeBackground":true,"filter":{"allProviders":true,
+        "enabledProviders":["muse"]},"page":{"limit":1}});
+    let modern = f.store.agent_directory_for(&paged, &[], false)?;
+    assert_eq!(ids(&modern), ["a_modern"]);
+    assert_eq!(
+        modern.next,
+        f.store.agent_directory_view(&paged, &[], false, true)?.next
+    );
+    let modern_cursor = modern.next.unwrap();
+    let legacy = f.store.agent_directory_view(&paged, &[], false, false)?;
+    assert_eq!(ids(&legacy), ["b_codex"]);
+    let legacy_cursor = legacy.next.unwrap();
+    paged["page"]["cursor"] = json!(modern_cursor);
+    assert!(
+        f.store
+            .agent_directory_view(&paged, &[], false, false)
+            .is_err()
+    );
+    paged["page"]["cursor"] = json!(legacy_cursor);
+    assert!(
+        f.store
+            .agent_directory_view(&paged, &[], false, true)
+            .is_err()
+    );
+    let next = f.store.agent_directory_view(&paged, &[], false, false)?;
+    assert_eq!(ids(&next), ["c_claude"]);
+    paged["page"]["cursor"] = json!(next.next.unwrap());
+    let last = f.store.agent_directory_view(&paged, &[], false, false)?;
+    assert_eq!(ids(&last), ["d_opencode"]);
+    assert!(last.next.is_none());
+    assert!(
+        f.store
+            .agent_directory_view(&json!({"search":"private provider"}), &[], true, false)?
+            .entries
+            .is_empty()
+    );
+    assert_eq!(
+        ids(&f.store.agent_directory_view(
+            &json!({"search":"private provider"}),
+            &[],
+            true,
+            true
+        )?),
+        ["a_modern"]
+    );
+
+    let inclusive = json!({"includeBackground":true});
+    assert!(
+        f.store
+            .agent_directory_member_view("a_modern", &inclusive, false, false, true)?
+            .is_some()
+    );
+    assert!(
+        f.store
+            .agent_directory_member_view("a_modern", &inclusive, false, false, false)?
+            .is_none()
+    );
+    assert!(
+        f.store
+            .agent_directory_member_view("c_claude", &inclusive, false, false, false)?
+            .is_some()
+    );
+    assert!(
+        f.store
+            .agent_directory_member_view("e_explicit", &inclusive, false, false, false)?
+            .is_none()
+    );
+    assert!(
+        f.store
+            .agent_directory_member_view("e_explicit", &inclusive, false, true, false)?
+            .is_some()
+    );
+    for (background, support, expected) in [
+        (false, false, vec!["b_codex", "d_opencode"]),
+        (true, false, vec!["b_codex", "c_claude", "d_opencode"]),
+        (
+            true,
+            true,
+            vec!["b_codex", "c_claude", "d_opencode", "e_explicit"],
+        ),
+    ] {
+        let mut sync: Vec<_> = f
+            .store
+            .agent_sync_rows_view(background, support, false)?
+            .into_iter()
+            .map(|row| row.agent.id)
+            .collect();
+        sync.sort_unstable();
+        assert_eq!(sync, expected);
+    }
+    Ok(())
+}
+
+#[test]
 fn legacy_inclusive_discovery_keeps_workspace_background_only_across_read_paths() -> Result<()> {
     let f = Fixture::new()?;
     f.agents(&[

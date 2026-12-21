@@ -163,6 +163,7 @@ try {
   const credential = readFileSync(join(home, "runtime/local-credential"), "utf8").trim();
   const hello = validate("inbound", {
     type: "hello", protocolVersion: 1, clientId: randomUUID(), clientType: "browser",
+    capabilities: { all_providers: true },
     auth: { kind: "localCredential", token: credential },
   });
   const ready = receive("server_info", (message) =>

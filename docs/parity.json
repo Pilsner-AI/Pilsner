@@ -549,9 +549,15 @@
     "capability": "all_providers",
     "source": "paseo/packages/protocol/src/client-capabilities.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Old and new handshake",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/wire/provider_view.rs",
+      "crates/storage/tests/directory_agents.rs",
+      "tests/provider_visibility_journey.py",
+      "tests/provider_visibility_codec.mjs",
+      "tests/provider_catalog_codec.mjs"
+    ]
   },
   {
     "id": "CAP-DA9B37AD029A",

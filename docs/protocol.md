@@ -56,6 +56,14 @@ to `status.daemon_config_changed` for owner updates and
 `providers_snapshot_update` for cached catalogs. If a provider edit overtakes
 an active inventory read, retry that read against the new catalog.
 
+Negotiate `all_providers: true` to receive arbitrary provider names. Both
+frozen releases also enable this for app versions starting at 0.1.45
+(including prereleases). Older and unversioned clients without the capability
+see only Claude, Codex and OpenCode in the catalog and agent directory.
+Filtering precedes sorting, search, pagination and catalog hashing. Switching
+views requires a new page cursor or directory snapshot. This is a display
+compatibility rule; policy checks still apply independently.
+
 A loopback owner advertising `pilsnerShutdownKeepTerminals` accepts
 `shutdown_server_request` with explicit `keepTerminals:true`.
 The correlated `shutdown_requested` status includes the authenticated
@@ -535,6 +543,11 @@ sequence windows. A stale epoch requests a reset. On reconnect, reestablish
 agent.timeline.set_subscription.request and page from the last confirmed cursor.
 Browser canonical history can be projected by the Rust worker. Requests to
 refresh provider snapshots acknowledge first and later return the catalog.
+
+Projected text retains the union of its source ranges and the last chunk's
+timestamp. Clients negotiating `reasoning_merge_enum` can receive the
+`reasoning_merge` marker. Older clients see the same merged text without
+that marker. Canonical reads preserve the separate source rows.
 
 For an idle agent, send `agent.config.apply.request` with `agentId`, optional
 `expectedProvider` and a `config` containing `modelId`, `modeId`,
