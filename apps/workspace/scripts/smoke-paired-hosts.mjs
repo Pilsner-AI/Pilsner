@@ -21,6 +21,9 @@ const checkout = join(root, "paired-checkout");
 const agentTitle = "Remote read-only fixture";
 const prompt = "fixture **paired transcript**";
 const answer = "Fixture reply: " + prompt;
+const followup = "Queue a paired **follow-up**";
+const followupAnswer = "Fixture reply: " + followup;
+const draft = "Do not submit this paired draft";
 const agentFixture = fileURLToPath(new URL("../../../tests/sdk_agents_journey.py", import.meta.url));
 assert.ok(existsSync(agentFixture));
 const env = { PATH: "/usr/bin:/bin", HOME: root, TMPDIR: root, LANG: "C.UTF-8",
@@ -80,6 +83,7 @@ try {
   let routeRequests = 0;
   const routeOpens = [];
   const routeCloses = [];
+  const pairedSends = [];
   const probeRequests = [];
   const mutations = [];
   const joins = [];
@@ -87,6 +91,7 @@ try {
   let advertised;
   let registrationId;
   let joinedRegistrationId;
+  let interactRegistrationId;
   let joinInvitation;
   const sockets = new Set();
   const errors = [];
@@ -128,6 +133,18 @@ try {
       }
       if (message?.type === "hosts.route.open.request") routeOpens.push(message.requestId);
       if (message?.type === "hosts.route.close.request") routeCloses.push(message.routeId);
+      if (message?.type === "hosts.route.frame.request" && typeof message.data === "string") {
+        const { message: inner } = JSON.parse(message.data);
+        if (inner?.type === "send_agent_message_request") {
+          pairedSends.push({
+            agentId: inner.agentId,
+            text: inner.text,
+            messageId: inner.messageId,
+            behavior: inner.activeTurnBehavior,
+            source: inner.sourceAgentId ?? inner.sourceAgentServerId,
+          });
+        }
+      }
     });
     ws.on("framereceived", ({ payload }) => {
       if (typeof payload !== "string" || !payload.startsWith("{")) return;
@@ -137,6 +154,7 @@ try {
         const hosts = message.payload.directory.hosts;
         registrationId ??= hosts.find(host => host.serverId === added.id)?.registrationId;
         joinedRegistrationId ??= hosts.find(host => host.label === "Joined from Devices")?.registrationId;
+        interactRegistrationId ??= hosts.find(host => host.label === "Interact fixture")?.registrationId;
       }
       if (message?.type === "status" && message.payload?.status === "server_info") {
         const features = message.payload.features;
@@ -177,7 +195,7 @@ try {
   const reader = page.getByTestId("devices-paired-agent-reader");
   const transcript = page.getByTestId("devices-paired-agent-transcript");
   const agentButton = reader.getByRole("button", { name: agentTitle, exact: true });
-  async function readRemote(hostRow) {
+  async function readRemote(hostRow, canQueue = false) {
     const openCount = routeOpens.length;
     await expect(agentButton).toHaveCount(0);
     await expect(transcript).toHaveCount(0);
@@ -188,7 +206,12 @@ try {
     await agentButton.click();
     await expect(transcript).toContainText(answer, { timeout: 20000 });
     assert.equal(routeOpens.length, openCount + 1, "Selecting an agent must reuse the open route");
-    await expect(reader.getByRole("textbox")).toHaveCount(0);
+    if (canQueue) {
+      await expect(reader.getByRole("textbox", { name: "Message to queue", exact: true })).toBeVisible();
+    } else {
+      await expect(reader.getByRole("textbox")).toHaveCount(0);
+      await expect(reader.getByRole("button", { name: "Queue message", exact: true })).toHaveCount(0);
+    }
   }
 
   assert.equal(routeRequests, 0, "Probing must never open a read route");
@@ -314,15 +337,65 @@ try {
   await expect(page.getByText(answer, { exact: true })).toHaveCount(0);
   assert.equal(routeOpens.length, beforeReopen + 1, "A revoked reader must not automatically reopen");
 
+  assert.deepEqual(pairedSends, [], "Observe must not send prompts");
+  view("host", "remove", otherServer);
+  const interactInvitation = remote("host", "invite", "--interact").invitation;
+  secrets.push(interactInvitation);
+  const interaction = invoke(viewer, ["host", "pair", "--name", "queue-fixture", "--label", "Interact fixture"],
+    interactInvitation);
+  assert.equal(interaction.scope, "interact");
+  assert.equal(interaction.id, otherServer);
+  await expect.poll(() => interactRegistrationId, { timeout: 15000 }).toMatch(/^reg_/);
+  assert.notEqual(interactRegistrationId, joinedRegistrationId);
+  const interactRowId = "devices-outbound-host-" + interactRegistrationId;
+  const interactRow = card.getByTestId(interactRowId);
+  await interactRow.getByTestId(interactRowId + "-toggle").click();
+  assert.equal(routeOpens.length, 3);
+
+  await readRemote(interactRow, true);
+  const composer = reader.getByTestId("devices-paired-agent-queue");
+  const input = composer.getByRole("textbox", { name: "Message to queue", exact: true });
+  const queue = composer.getByRole("button", { name: "Queue message", exact: true });
+  await expect(queue).toBeDisabled();
+  await input.fill(followup);
+  assert.deepEqual(pairedSends, [], "A draft must not send");
+  await queue.click();
+  await expect(reader.getByText("Message queued.", { exact: true })).toBeVisible({ timeout: 15000 });
+  assert.equal(pairedSends.length, 1);
+  assert.match(pairedSends[0].messageId, /^[a-zA-Z0-9_-]{1,128}$/);
+  assert.deepEqual(pairedSends[0], {
+    agentId: remoteAgent.id, text: followup, messageId: pairedSends[0].messageId, behavior: "queue", source: undefined,
+  });
+  assert.equal(remote("wait", remoteAgent.id, "--timeout", "20s").status, "idle");
+  await reader.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect(transcript.getByText(followup, { exact: true })).toBeVisible({ timeout: 15000 });
+  await expect(transcript.getByText(followupAnswer, { exact: true })).toBeVisible();
+  const remotePrompts = () => remote("logs", remoteAgent.id)
+    .filter(row => row.kind === "user_message").map(row => row.data.text);
+  assert.deepEqual(remotePrompts(), [prompt, followup]);
+
+  await input.fill(draft);
+  await reader.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(reader).toHaveCount(0);
+  await page.setViewportSize({ width: 1380, height: 900 });
+  await readRemote(interactRow, true);
+  await expect(input).toHaveValue("");
+  await expect(transcript.getByText(followupAnswer, { exact: true })).toBeVisible();
+  assert.equal(pairedSends.length, 1, "Closing and reopening must not submit a prompt");
+  assert.deepEqual(remotePrompts(), [prompt, followup]);
+  await reader.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(reader).toHaveCount(0);
+
   const storage = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage, history.state]));
   scan(storage);
-  assert.ok(!storage.includes(agentTitle) && !storage.includes(prompt), "Remote agent data was persisted");
+  assert.ok([agentTitle, prompt, followup, draft].every(text => !storage.includes(text)),
+    "Remote agent data or a draft was persisted");
   scan(await page.locator("body").innerText());
   assert.equal(leaked, false, "A saved pairing credential reached browser output or storage");
-  assert.equal(routeOpens.length, 3);
+  assert.equal(routeOpens.length, 5);
   assert.deepEqual([...sockets], ["ws://" + endpoint.listen + "/ws"]);
   assert.deepEqual(errors, []);
-  console.log("PASS: Chromium Devices managed pairings and opened remote read-only agent history on demand at desktop and phone widths.");
+  console.log("PASS: Chromium Devices managed pairings, preserved Observe reads, and queued exactly one Interact follow-up.");
 } finally {
   try {
     await browser?.close();
