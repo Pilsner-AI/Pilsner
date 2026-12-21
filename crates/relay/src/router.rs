@@ -453,9 +453,7 @@ impl Relay {
             _memory: Some(memory),
         });
         let mut pages = self.pages.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(session) = pages.get_mut(route.session()) else {
-            return None;
-        };
+        let session = pages.get_mut(route.session())?;
         match route {
             Route::Legacy(_, server) => {
                 let (current, target) = if *server {
@@ -480,9 +478,7 @@ impl Relay {
                 }
             }
             Route::Client(_, id) => {
-                let Some(connection) = session.connections.get_mut(id) else {
-                    return None;
-                };
+                let connection = session.connections.get_mut(id)?;
                 if !connection.clients.contains_key(&source.id) {
                     return None;
                 }

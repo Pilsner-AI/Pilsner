@@ -38,7 +38,7 @@ impl Default for Limits {
 
 impl Limits {
     pub fn from_env() -> Result<Self, InvalidLimit> {
-        Self::from_values(|key| std::env::var_os(key))
+        Self::from_values(std::env::var_os)
     }
 
     /// Read the documented keys from a caller-provided source without mutating process state.
