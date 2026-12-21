@@ -7,7 +7,8 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M4.10 Mode icons 137 | Integrating | Catalog, journey and validator workers and coordinator | Check raw, compact, cached and live catalogs plus dedicated mode responses against both pinned downgrade functions. |
+| M2.06, M4.10 Timeline notifications 138 | In progress | Provider, journey and codec workers and coordinator | Verify warning deduplication, thread scoping, modern live and saved frames, legacy filtering, restart and pinned schemas. |
+| M4.10 Mode icons 137 | Verified locally | Catalog, journey and validator workers and coordinator | Raw, compact, cached and live catalogs and mode responses match both pins. 41 Rust tests, CLI and reload checks, formatting and strict Clippy passed (icons-137-integrated-01.log). |
 | M4.10 Provider visibility 136 | Verified locally | Storage, directory, contract workers and coordinator | 18 Rust passes, six client profiles, both pins, SDK and ACP fixtures, hash isolation, sync and live membership. See provider-136-integrated-01.log and provider-136-catalog-01.log. |
 | M4.10, M3.05 Timeline projection 135 | Verified locally | Engine, fixture, validator workers and coordinator | Both pinned projections, direct and paired routes, 17 Rust tests, 768 deltas, rewind, formatting and Clippy passed (reasoning-135-integrated-01.log). |
 | M0.08 Integration 133 | Running | Coordinator | b7af5396: workflow 50839591127 and graph 50839591467. |

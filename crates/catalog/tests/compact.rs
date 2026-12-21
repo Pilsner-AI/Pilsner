@@ -1,6 +1,6 @@
 use pilsner_catalog::{
     Entry, ProviderSnapshot,
-    compact::{Capabilities, Delivery, Scope, payload},
+    compact::{Capabilities, Delivery, Scope, modes_for_client, payload},
 };
 use serde_json::{Value, json};
 
@@ -21,6 +21,70 @@ fn snapshot() -> ProviderSnapshot {
         generated_at: "2026-12-15T05:20:00Z".into(),
         entries: vec![entry()],
     }
+}
+
+#[test]
+fn mode_icons_are_downgraded_in_each_legacy_body_and_hashes_keep_their_scope() {
+    let mut snapshot = snapshot();
+    snapshot.entries[0].modes = serde_json::from_value(json!([
+        {"id":"without","label":"Without"},
+        {"id":"check","label":"Check","icon":"ShieldCheck"},
+        {"id":"alert","label":"Alert","icon":"ShieldAlert"},
+        {"id":"off","label":"Off","icon":"ShieldOff"},
+        {"id":"question","label":"Question","icon":"ShieldQuestionMark"},
+        {"id":"custom","label":"Custom","icon":"Rocket"}
+    ]))
+    .unwrap();
+    let modes = &snapshot.entries[0].modes;
+    assert!(matches!(
+        modes_for_client(modes, true),
+        std::borrow::Cow::Borrowed(_)
+    ));
+    assert!(matches!(
+        modes_for_client(&modes[..5], false),
+        std::borrow::Cow::Borrowed(_)
+    ));
+    let request = json!({});
+    let emit = |caps| payload(&snapshot, caps, Scope::Global, Delivery::Get(&request)).unwrap();
+    for compact in [false, true] {
+        let caps = Capabilities {
+            compact,
+            references: compact,
+            custom_mode_icons: false,
+        };
+        let legacy = emit(caps);
+        let modern = emit(Capabilities {
+            custom_mode_icons: true,
+            ..caps
+        });
+        let rows = |value: &Value| {
+            if compact {
+                value["compactSnapshot"]["entries"][0]["modes"].clone()
+            } else {
+                value["entries"][0]["modes"].clone()
+            }
+        };
+        assert!(rows(&legacy)[0].get("icon").is_none());
+        for i in 0..5 {
+            assert_eq!(rows(&legacy)[i], rows(&modern)[i]);
+        }
+        assert_eq!(rows(&legacy)[5]["icon"], "ShieldCheck");
+        assert_eq!(rows(&modern)[5]["icon"], "Rocket");
+        if compact {
+            assert_ne!(legacy["snapshotHash"], modern["snapshotHash"]);
+            let known = json!({"knownHashes":[legacy["snapshotHash"]]});
+            let emit_ref =
+                |caps| payload(&snapshot, caps, Scope::Global, Delivery::Get(&known)).unwrap();
+            assert_eq!(emit_ref(caps)["notModified"], true);
+            let modern = emit_ref(Capabilities {
+                custom_mode_icons: true,
+                ..caps
+            });
+            assert!(modern.get("notModified").is_none());
+            assert!(modern.get("compactSnapshot").is_some());
+        }
+    }
+    assert_eq!(modes[5].icon.as_deref(), Some("Rocket"));
 }
 
 #[test]

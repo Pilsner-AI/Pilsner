@@ -40,6 +40,7 @@ JOURNEYS = (
     "workspace_waiting_journey", "script_tunnel_journey",
     "reasoning_projection_journey",
     "provider_visibility_journey",
+    "mode_icons_journey",
     "provider_jobs_journey", "daemon_shutdown_journey", "daemon_restart_journey", "close_items_journey",
     "terminal_drain_recovery_journey", "terminal_service_drain_journey",
     "tunnel_exposure_journey",

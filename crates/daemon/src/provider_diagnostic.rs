@@ -170,6 +170,7 @@ mod tests {
                 id: PRIVATE.into(),
                 label: PRIVATE.into(),
                 description: Some(PRIVATE.into()),
+                icon: None,
             }],
             default_mode_id: Some(PRIVATE.into()),
             error: None,

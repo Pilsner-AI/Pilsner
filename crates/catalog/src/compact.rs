@@ -1,9 +1,9 @@
 //! Pinned provider snapshot encoding and connection-scoped negotiation.
 
-use crate::{Entry, ProviderSnapshot};
+use crate::{Entry, Mode, ProviderSnapshot};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Capabilities {
@@ -34,6 +34,36 @@ pub enum Delivery<'a> {
     Update { subscription_id: Option<&'a str> },
 }
 
+/// Only downgrade icons unknown to clients without custom mode icon support.
+pub fn modes_for_client(modes: &[Mode], custom_mode_icons: bool) -> Cow<'_, [Mode]> {
+    let unknown_icon = |mode: &Mode| {
+        mode.icon.as_deref().is_some_and(|icon| {
+            !matches!(
+                icon,
+                "ShieldCheck" | "ShieldAlert" | "ShieldOff" | "ShieldQuestionMark"
+            )
+        })
+    };
+    if custom_mode_icons || !modes.iter().any(unknown_icon) {
+        return Cow::Borrowed(modes);
+    }
+    let mut modes = modes.to_vec();
+    for mode in &mut modes {
+        if unknown_icon(mode) {
+            mode.icon = Some("ShieldCheck".into());
+        }
+    }
+    Cow::Owned(modes)
+}
+
+fn entry_for_client(entry: &Entry, caps: Capabilities) -> serde_json::Result<Value> {
+    let mut value = serde_json::to_value(entry)?;
+    if let Cow::Owned(modes) = modes_for_client(&entry.modes, caps.custom_mode_icons) {
+        value["modes"] = serde_json::to_value(modes)?;
+    }
+    Ok(value)
+}
+
 /// Encode only the snapshot entries the recipient is entitled to see.
 /// The caller wraps the payload in the corresponding get response or update.
 pub fn payload(
@@ -59,7 +89,12 @@ pub fn payload(
         }
     };
     if !caps.compact {
-        envelope["entries"] = serde_json::to_value(&snapshot.entries)?;
+        envelope["entries"] = snapshot
+            .entries
+            .iter()
+            .map(|entry| entry_for_client(entry, caps))
+            .collect::<serde_json::Result<Vec<_>>>()?
+            .into();
         return Ok(envelope);
     }
     let hash = snapshot_hash(&snapshot.entries, caps)?;
@@ -84,7 +119,7 @@ pub fn payload(
     }) {
         envelope["notModified"] = json!(true);
     } else if request.is_some() || !caps.references {
-        envelope["compactSnapshot"] = compact_entries(&snapshot.entries, caps.references)?;
+        envelope["compactSnapshot"] = compact_entries(&snapshot.entries, caps)?;
     }
     Ok(envelope)
 }
@@ -125,14 +160,14 @@ pub fn snapshot_hash(entries: &[Entry], caps: Capabilities) -> serde_json::Resul
     ))
 }
 
-fn compact_entries(entries: &[Entry], references: bool) -> serde_json::Result<Value> {
+fn compact_entries(entries: &[Entry], caps: Capabilities) -> serde_json::Result<Value> {
     let mut views = Vec::with_capacity(entries.len());
     let mut sets = Vec::new();
     let mut indexes = HashMap::new();
     for entry in entries {
-        let mut view = serde_json::to_value(entry)?;
+        let mut view = entry_for_client(entry, caps)?;
         let fields = view.as_object_mut().expect("serialized entry object");
-        if references {
+        if caps.references {
             fields.remove("fetchedAt");
         }
         if let Some(models) = fields.get_mut("models").and_then(Value::as_array_mut) {

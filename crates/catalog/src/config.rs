@@ -47,6 +47,8 @@ pub struct ModeConfig {
     pub id: String,
     pub label: String,
     pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     #[serde(default)]
     pub args: Vec<String>,
 }
@@ -159,6 +161,14 @@ impl Profile {
         let mut modes = std::collections::HashSet::new();
         for mode in &self.modes {
             validate_value(&mode.id, "mode id")?;
+            if let Some(icon) = &mode.icon {
+                ensure!(
+                    (1..=64).contains(&icon.len())
+                        && icon.as_bytes()[0].is_ascii_alphabetic()
+                        && icon.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')),
+                    "invalid mode icon"
+                );
+            }
             ensure!(
                 self.adapter != Adapter::Muse || crate::valid_muse_mode(&mode.id),
                 "unsupported Muse approval mode"

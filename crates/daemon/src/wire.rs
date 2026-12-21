@@ -800,7 +800,10 @@ async fn handle(
             if kind == "list_provider_models_request" {
                 result["models"] = json!(entry.models);
             } else {
-                result["modes"] = json!(entry.modes);
+                result["modes"] = serde_json::to_value(compact::modes_for_client(
+                    &entry.modes,
+                    capabilities.providers.encoding.custom_mode_icons,
+                ))?;
             }
             Ok(frame(&kind.replace("_request", "_response"), result))
         }

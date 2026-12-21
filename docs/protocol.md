@@ -64,6 +64,13 @@ Filtering precedes sorting, search, pagination and catalog hashing. Switching
 views requires a new page cursor or directory snapshot. This is a display
 compatibility rule; policy checks still apply independently.
 
+Owner-defined modes may include an optional `icon` name (1-64 ASCII
+letters, digits, underscores or hyphens, starting with a letter).
+With `custom_mode_icons`, this name is preserved. Other clients receive
+`ShieldCheck` for unfamiliar names. The three other legacy names are
+`ShieldAlert`, `ShieldOff` and `ShieldQuestionMark`. An omitted icon
+remains absent. Each icon vocabulary has its own catalog hash.
+
 A loopback owner advertising `pilsnerShutdownKeepTerminals` accepts
 `shutdown_server_request` with explicit `keepTerminals:true`.
 The correlated `shutdown_requested` status includes the authenticated

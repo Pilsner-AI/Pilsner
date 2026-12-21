@@ -700,6 +700,7 @@ fn acp_catalog(id: &str, result: &Value, dialect: AcpDialect) -> Result<Discover
                     id: value.into(),
                     label: text(item, "name").unwrap_or(value).into(),
                     description: text(item, "description").map(str::to_owned),
+                    icon: None,
                 })
             })
             .collect()
@@ -845,6 +846,7 @@ fn mode_choice(choice: Choice<'_>) -> Mode {
         id: choice.id.into(),
         label: choice.name.into(),
         description: choice.desc.map(str::to_owned),
+        icon: None,
     }
 }
 

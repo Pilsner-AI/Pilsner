@@ -110,6 +110,7 @@ async fn pinned_hello_negotiates_both_paseo_releases_and_pilsner() {
             assert_eq!(hello["capabilities"]["owned_subscriptions"], true);
             assert_eq!(hello["capabilities"]["explicit_event_subscriptions"], true);
             assert_eq!(hello["capabilities"]["all_providers"], true);
+            assert_eq!(hello["capabilities"]["custom_mode_icons"], true);
             assert_eq!(hello["capabilities"]["reasoning_merge_enum"], true);
             assert_eq!(
                 hello["capabilities"]["frame_codecs"],

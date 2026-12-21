@@ -5,6 +5,12 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Custom mode icons passed the two pinned downgrade functions for normal
+lists, catalog encodings, cache hits and live reload. Four sockets shared
+one client ID and retained distinct projections without modifying cached
+mode data. The mode CLI, catalog edit race, provider visibility, 41 Rust
+tests, strict Clippy and formatting passed (icons-137-integrated-01.log).
+
 Provider visibility matched both frozen implementations for six client
 profiles with raw and compact catalogs, cross-view reuse attempts and
 same-client socket updates. Eighteen Rust tests, the public provider SDK,

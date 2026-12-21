@@ -113,6 +113,8 @@ pub struct Mode {
     pub label: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -699,11 +701,13 @@ fn merge_modes(profile: &Profile, modes: &mut Vec<Mode>) {
             if let Some(item) = modes.iter_mut().find(|m| m.id == mode.id) {
                 item.label.clone_from(&mode.label);
                 item.description.clone_from(&mode.description);
+                item.icon.clone_from(&mode.icon);
             } else {
                 modes.push(Mode {
                     id: mode.id.clone(),
                     label: mode.label.clone(),
                     description: mode.description.clone(),
+                    icon: mode.icon.clone(),
                 });
             }
         }
@@ -738,6 +742,7 @@ fn native_modes(adapter: Adapter) -> Vec<Mode> {
             id: (*id).into(),
             label: (*label).into(),
             description: None,
+            icon: None,
         })
         .collect()
 }

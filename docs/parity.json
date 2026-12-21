@@ -362,9 +362,14 @@
     "capability": "custom_mode_icons",
     "source": "paseo/packages/protocol/src/client-capabilities.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Old and new handshake",
-    "evidence": []
+    "evidence": [
+      "crates/catalog/src/compact.rs",
+      "crates/catalog/tests/compact.rs",
+      "tests/mode_icons_journey.py",
+      "tests/mode_icons_codec.mjs"
+    ]
   },
   {
     "id": "CAP-5CCFA2639BA7",

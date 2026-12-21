@@ -21,6 +21,8 @@ streaming, history or rewinds.
 Use `tests/provider_visibility_journey.py` followed by
 `tests/provider_visibility_codec.mjs` for catalog and directory vocabulary.
 The older catalog fixture explicitly opts in to custom providers.
+Use `tests/mode_icons_journey.py` and `tests/mode_icons_codec.mjs` for
+mode list, cache and live catalog projection across the two icon sets.
 
 The reasoning projection journey and codec use the same argument format
 as the event checks below. Both frozen projections calculate the expected

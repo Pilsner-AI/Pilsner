@@ -85,6 +85,10 @@ with Path('muse-requests').open('a') as log: log.write('eof\n')
     let mut profile = Profile::new(Adapter::Muse, "muse");
     profile.args.push("wrapper-arg".into());
     profile.probe_args.push("probe-arg".into());
+    profile.modes = serde_json::from_value(json!([
+        {"id":"promptUnmatched","label":"Ask first","icon":"Rocket"}
+    ]))
+    .unwrap();
     config.profiles.insert("team-muse".into(), profile.clone());
     let unprobed = Catalog::new(config.clone()).unwrap();
     unprobed.refresh(&ctx, "unprobed").await;
@@ -120,6 +124,8 @@ with Path('muse-requests').open('a') as log: log.write('eof\n')
             .collect::<Vec<_>>(),
         ["onRequest", "promptUnmatched", "denyUnmatched"]
     );
+    assert_eq!(found.modes[1].icon.as_deref(), Some("Rocket"));
+    assert_eq!(found.modes[0].icon, None);
     assert_eq!(found.models[0].provider, "team-muse");
     assert_eq!(found.models[0].id, "meta/fixture");
     assert_eq!(found.models[0].label, "Fixture");
@@ -207,6 +213,27 @@ fn muse_launch_maps_known_approval_modes_without_inserting_trust_or_sandbox_flag
     assert_eq!(ask.args, ["--owner-wrapper", "--owner-mode-arg"]);
     assert!(launch(Some("invented".into())).is_err());
     assert!(launch(Some("allowAll".into())).is_err());
+}
+
+#[test]
+fn rejects_unbounded_or_non_identifier_mode_icons() {
+    for icon in [
+        "".to_string(),
+        "../Rocket".into(),
+        "Shield Check".into(),
+        "A".repeat(65),
+    ] {
+        let profile = serde_json::from_value(json!({
+            "adapter":"muse","command":"muse",
+            "modes":[{"id":"promptUnmatched","label":"Ask","icon":icon}]
+        }))
+        .unwrap();
+        let config = CatalogConfig {
+            profiles: [("muse".into(), profile)].into(),
+            ..Default::default()
+        };
+        assert!(Catalog::new(config).is_err());
+    }
 }
 
 #[test]
