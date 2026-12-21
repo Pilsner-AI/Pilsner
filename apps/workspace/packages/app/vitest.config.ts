@@ -215,6 +215,10 @@ export default defineConfig({
             enabled: true,
             provider: playwright({
               launchOptions: {
+                // Modified for Pilsner: use the configured browser in offline builds.
+                ...(process.env.PILSNER_BROWSER_PATH
+                  ? { executablePath: process.env.PILSNER_BROWSER_PATH }
+                  : {}),
                 args: [
                   // Exercise real WebGL glyph rendering on GPU-less CI runners.
                   "--enable-unsafe-swiftshader",

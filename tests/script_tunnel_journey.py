@@ -93,9 +93,9 @@ def exercise(binary, root, sdk):
         } for name, other_workspace, other_port in decoys]]}))
         assert cli("daemon", "reload")["reloaded"]
 
-    def providers(wire, expected):
+    def providers(wire, expected, **selection):
         request_id = str(uuid4())
-        wire.send(LIST + ".request", requestId=request_id)
+        wire.send(LIST + ".request", requestId=request_id, **selection)
         reply = wire.receive(LIST + ".response", request_id)
         assert reply["requestId"] == request_id
         assert [entry["id"] for entry in reply["providers"]] == expected, reply
@@ -157,7 +157,11 @@ def exercise(binary, root, sdk):
             ])
             with wire("script-tunnel-owner") as peer:
                 assert peer.server_info["features"]["workspaceScriptTunnels"] is True
+                assert peer.server_info["features"]["pilsnerScriptTunnelPicker"] is True
                 providers(peer, [PROFILE])
+                providers(peer, [PROFILE], workspaceId=owner, scriptName=SCRIPT)
+                providers(peer, [], workspaceId=neighbor, scriptName=SCRIPT)
+                providers(peer, [], workspaceId=owner, scriptName=SCRIPT.upper())
                 request(peer, "open", neighbor, failed=True)
                 request(peer, "open", owner, script_name=" web ", failed=True)
                 request(peer, "open", owner, provider="not-configured", failed=True)
@@ -214,6 +218,7 @@ def exercise(binary, root, sdk):
                 eventually("script listener stopped", lambda: local_body(port), lambda value: value is None)
                 request(peer, "open", owner, failed=True)
                 providers(peer, [])
+                providers(peer, [], workspaceId=owner, scriptName=SCRIPT)
                 assert len(spawns()) == count + 1
                 assert local_body(wrong_port) == neighbor
                 assert cli("script", "stop", SCRIPT, "--workspace", neighbor)["lifecycle"] == "stopped"
