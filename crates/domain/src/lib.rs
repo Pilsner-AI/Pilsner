@@ -1,4 +1,6 @@
 //! Stable identities and serializable development records. No OS or database types.
+pub mod tool_policy;
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
