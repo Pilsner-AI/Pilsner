@@ -1,4 +1,4 @@
-//! Owner-only directory of saved device grants. No connection or route creation.
+//! Owner-only directory of saved device grants, with explicit reachability checks.
 use super::{Host, WebSocket, pairing, send, session_frame, subscriptions::Subscriptions};
 use crate::access::{Origin, Principal};
 use anyhow::{Result, ensure};
@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
 use std::{sync::Arc, time::Duration};
 use tokio::{task::JoinSet, time::Instant};
+
+pub(super) mod probe;
 
 const LIST: &str = "hosts.list.request";
 const UPDATE: &str = "hosts.update.request";

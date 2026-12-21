@@ -462,6 +462,9 @@ async fn authenticate(
     }
     if paired_hosts::authorized(host, &actor, local_owner) {
         info["features"]["pilsnerPairedHosts"] = json!(true);
+        if paired_hosts::probe::permitted(host, &actor, local_owner) {
+            info["features"]["pilsnerPairedHostProbe"] = json!(true);
+        }
     }
     if pairing::authorized(host, &actor, local_owner) {
         info["features"]["pilsnerPairingInvitations"] = json!(true);
@@ -1170,6 +1173,7 @@ pub(super) async fn session(
     let mut project_requests = tokio::task::JoinSet::<Value>::new();
     let mut close_requests = tokio::task::JoinSet::<Value>::new();
     let mut paired = paired_hosts::Socket::default();
+    let mut host_probes = paired_hosts::probe::Probes::default();
     let mut hub_requests = hub_status::Requests::default();
     let mut settings_edits = daemon_settings::Edits::default();
     let mut forge_reads = tokio::task::JoinSet::<Result<forge::Read, Value>>::new();
@@ -1278,6 +1282,10 @@ pub(super) async fn session(
             result=paired.next(&h,&principal,local_owner,!subs.paired_hosts.is_empty())=>{
                 let Some(reply)=result else{break};
                 if paired.deliver(&h,&principal,local_owner,&mut subs,&mut ws,reply).await.is_err(){break;}
+            },
+            reply=host_probes.next(&h,&principal,local_owner)=>{
+                let Some(frame)=reply else{break};
+                if send(&mut ws,frame).await.is_err(){break;}
             },
             result=hub_requests.jobs.join_next(),if !hub_requests.jobs.is_empty()=>{
                 let Some(Ok(reply))=result else{break};
@@ -1768,6 +1776,11 @@ pub(super) async fn session(
                             }
                             Some(hub_status::REQUEST | hub_status::DISCONNECT | hub_status::PERMISSIONS | hub_status::CONNECT) => {
                                 if let Some(reply)=hub_requests.start(&h,&principal,local_owner,m,text.len())
+                                    && send(&mut ws,reply).await.is_err(){break;}
+                                continue;
+                            }
+                            Some(paired_hosts::probe::REQUEST) => {
+                                if let Some(reply)=host_probes.start(&h,&principal,local_owner,m,text.len())
                                     && send(&mut ws,reply).await.is_err(){break;}
                                 continue;
                             }

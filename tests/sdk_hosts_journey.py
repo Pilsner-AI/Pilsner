@@ -96,6 +96,7 @@ try {
     assert.deepEqual(await owner.hosts.list(), empty);
     await assert.rejects(visitor.hosts.list(), unsupported);
     assert.throws(() => visitor.hosts.observe(), unsupported);
+    await assert.rejects(visitor.hosts.probePairedHost("unknown"), unsupported);
 
     const released = observe();
     const live = observe();
@@ -114,6 +115,10 @@ try {
     await changed(live, d => d.hosts.length === 1);
     await released.subscription.release();
     const releasedCount = released.updates.length;
+    const reachable = await other.hosts.probePairedHost(first.registrationId);
+    assert.deepEqual(reachable, { registrationId: first.registrationId, reachable: true });
+    publicOnly(reachable);
+    await changed(live, d => d.hosts[0]?.lastOnlineAt != null);
 
     await assert.rejects(visitor.hosts.update(first.registrationId, { label: "Forbidden" }), unsupported);
     await assert.rejects(visitor.hosts.remove(first.registrationId), unsupported);
@@ -137,6 +142,7 @@ try {
     assert.equal(amended.label, "Disabled fixture");
     assert.equal(amended.enabled, false);
     assert.equal(amended.status, "disabled");
+    await assert.rejects(other.hosts.probePairedHost(first.registrationId));
     assert.deepEqual(amended.metadata, { keep: "new", fresh: "present" });
     const visible = inspect(await changed(live, d => d.hosts[0]?.label === "Disabled fixture"),
       "Disabled fixture", device);
@@ -156,6 +162,11 @@ try {
     const replacement = inspect(await changed(live, d => d.hosts[0]?.label === "Replacement build host"),
       "Replacement build host", replacementDevice);
     assert.notEqual(replacement.registrationId, first.registrationId);
+    await assert.rejects(other.hosts.probePairedHost(first.registrationId));
+    assert.equal(cli(destination, ["host", "revoke", replacementDevice]).revoked, true);
+    assert.deepEqual(await other.hosts.probePairedHost(replacement.registrationId), {
+      registrationId: replacement.registrationId, reachable: false,
+    });
     assert.equal(replacement.source.id, first.source.id);
     await assert.rejects(other.hosts.update(first.registrationId, { label: "Stale" }), reject("host_unknown"));
     await assert.rejects(other.hosts.remove(first.registrationId), reject("host_unknown"));

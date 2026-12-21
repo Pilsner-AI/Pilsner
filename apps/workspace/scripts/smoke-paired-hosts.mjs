@@ -102,6 +102,8 @@ try {
   });
   const route = "http://" + endpoint.listen + "/settings/hosts/" + endpoint.serverId + "/devices";
   await page.goto(route);
+  // This deliberately empty host shows first-run setup over the Devices view.
+  await page.getByText("Skip setup", { exact: true }).click();
   const card = page.getByTestId("devices-connected-hosts-card");
   await expect.poll(() => registrationId, { timeout: 20000 }).toMatch(/^reg_/);
   const row = card.getByTestId("devices-outbound-host-" + registrationId);
