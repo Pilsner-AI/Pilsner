@@ -65,7 +65,13 @@ Each account specifies exactly one input:
 
 - `native` reads only the explicitly named `PILSNER_USAGE_*` environment
   variable from the host process. Put a credential in that environment
-  variable, never in the JSON file. OpenRouter supports `key` (default) and
+  variable, never in the JSON file. For a Codex subscription, use
+  `"source":"codex"` and `"native":{"tokenEnv":"PILSNER_USAGE_CODEX_DEV"}`
+  without a meter. Set that variable to the subscription bearer token on
+  the host. This reads quota windows and balances from the fixed ChatGPT
+  endpoint. Pilsner does not select an account, discover a login or renew
+  this token. Set `"manual":true` to fetch only on explicit refresh.
+  OpenRouter supports `key` (default) and
   `credits` for the usage and account credit APIs respectively. MiniMax
   supports `global` (default) and `china` for its coding plan API. OpenCode
   Go accepts a Go workspace key and does not take a meter. It uses the

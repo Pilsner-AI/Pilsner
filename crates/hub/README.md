@@ -707,15 +707,31 @@ The PostgreSQL outbox test requires an isolated local test database:
 Open **Schedule presets** above the trigger YAML editor and choose a frequency.
 Every minute and every hour run on the next local clock boundary. Choose an
 IANA time zone; daily and longer presets also need a local time.
-Preview shows the next three occurrences with local UTC offsets and UTC
+Preview shows up to three future occurrences with local UTC offsets and UTC
 times. The same calendar rules used to dispatch a run apply to the preview:
 skipped local times do not run, and repeated local times run once.
 
 **Add schedule to draft** is available for a block-style `on:` mapping
 without an existing schedule. It inserts `schedule.tick` without rewriting
 the rest of the draft. Review the resulting YAML and save normally. When
-insertion is unavailable, the panel still shows YAML for manual use. Custom
-and existing rules stay in the editor.
+insertion is unavailable, the panel still shows YAML for manual use. To
+change a saved schedule, edit its trigger YAML.
+
+Choose **Custom** to anchor one RRULE to a local date and time. For example,
+to run every other Monday at 09:30 in New York for six occurrences, preview:
+
+```json
+{
+  "preset": "custom",
+  "timezone": "America/New_York",
+  "start": "2027-01-04T09:30:00",
+  "rule": "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO;COUNT=6"
+}
+```
+
+The start determines which weeks run, even when previewed later. A finite
+rule can have fewer than three occurrences left, including none. Omit
+the standard preset's separate time, weekday and calendar fields.
 
 The preview endpoint is `POST /v1/organizations/{org}/schedule-presets/preview`
 with `configure` access. For `minutely` or `hourly`, supply only `preset`,

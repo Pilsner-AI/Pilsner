@@ -316,6 +316,34 @@ rendered the changed rows. That additional wait is part of the probe.
 Evidence: terminal-browser-stages-full-01.json, SHA-256
 `13da50558e074f8aca1653f886aa2b8e2bcae7b1e2ed9df45990433e4093f859`.
 
+## Packaged Linux terminal comparison
+
+Package c759a21, probe 1709ca8, Linux i5-14600K. Electron 44.12.2
+(Chromium 152.0.7977.169, 1300 x 842 on Xvfb) and headless Chrome
+155.0.8059.84 (1440 x 900) used the same release CLI, worker and 83 web
+files. Each row measures 150 keys after eight warmups, using xterm's DOM
+renderer. Values are median / p95 / p99 milliseconds from keydown.
+
+| Client | Active streams | Matching text in DOM | Next frame callback |
+| --- | ---: | ---: | ---: |
+| Electron | 0 | 26.7 / 34.3 / 34.4 | 43.1 / 50.2 / 51.5 |
+| Electron | 20 | 27.4 / 34.3 / 34.6 | 43.3 / 50.1 / 50.7 |
+| Chrome | 0 | 26.4 / 33.6 / 34.6 | 42.5 / 49.6 / 50.3 |
+| Chrome | 20 | 26.9 / 33.6 / 34.1 | 42.4 / 49.7 / 50.0 |
+
+The host preserved 2,140 and 2,000 numbered deltas respectively. The two
+loaded clients observed 90 and 84 agent frames in their timing windows.
+Loaded Electron p95 was 1.5 ms to send, 16.1 ms for the socket round trip
+and 17.9 ms from arrival to matching text. The frame callback is scheduled
+after the mutation. Neither probe observes actual display presentation.
+The accelerated renderer and the visible-output gate are still open.
+
+All six hundred sample timings, nearest-rank percentiles and package hashes
+were checked independently. Reports (SHA-256):
+
+- terminal-electron-79-01.json: `ead6242a36c77fcf24f764fa6b3500d99a5a7cdea226d7a76ea1c58d9c94e13b`
+- terminal-chromium-79-01.json: `faae3131761a49a6b107ed41f8b8691930c2f4c8fb1c3f9f3b547d3e367461c9`
+
 ## Embedded diagram payload
 
 In the isolated production web export for Mermaid 12.4.1 (2177718),

@@ -54,6 +54,20 @@ as below, run `npm --prefix apps/workspace ci` and
       apps/workspace/packages/app/dist /path/to/new-report.json \
       --build-revision REV --samples 150 --streams 0 20
 
+For the packaged Linux desktop, use the unpacked application's own release
+CLI, worker and web assets. On a disposable display, run:
+
+    python3 -B benchmarks/terminal_browser.py /path/to/linux-unpacked/resources/bin/pilsner \
+      /path/to/linux-unpacked/resources/app-dist /path/to/new-desktop-report.json \
+      --desktop /path/to/linux-unpacked/pilsner-desktop \
+      --build-revision REV --samples 150 --streams 0 20
+
+Repeat without `--desktop` using the same package paths and a different
+report name for a browser comparison. Use the revision that produced the
+package. Compare the web, CLI and worker hashes in both reports. The desktop
+report also identifies Electron, its archive and both client engines. Check
+the recorded viewport: the app window can be smaller than the display.
+
 Use Linux, Python 3, Node, Playwright and Chrome. Set `PILSNER_BROWSER_PATH`
 if Chrome is not at /usr/bin/google-chrome. A separate Playwright installation
 can be selected with `PILSNER_PLAYWRIGHT_MODULE`. Use an isolated profile,
