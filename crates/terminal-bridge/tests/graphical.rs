@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-use pilsner_terminal::{TerminalClient, WorkerDescriptor, serve_worker};
+use pilsner_terminal::{TerminalClient, TerminalError, WorkerDescriptor, serve_worker};
 use pilsner_terminal_bridge::{Access, Frame, TerminalBridge, TerminalCatalog};
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -20,22 +20,34 @@ impl Worker {
         let record = root.path().join("worker/descriptor.json");
         let (stop, wait) = oneshot::channel();
         let path = record.clone();
-        let task = tokio::spawn(async move {
+        let mut task = tokio::spawn(async move {
             serve_worker(&path, async {
                 let _ = wait.await;
             })
             .await
         });
-        let client = timeout(Duration::from_secs(4), async {
+        let ready = async {
             loop {
-                if let Ok(descriptor) = WorkerDescriptor::read(&record) {
-                    break TerminalClient::connect(descriptor).await.unwrap();
+                match WorkerDescriptor::read(&record) {
+                    Ok(descriptor) => break descriptor,
+                    Err(TerminalError::Io(error))
+                        if error.kind() == std::io::ErrorKind::NotFound =>
+                    {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                    Err(error) => panic!("invalid terminal worker registration: {error}"),
                 }
-                tokio::time::sleep(Duration::from_millis(10)).await;
             }
-        })
-        .await
-        .unwrap();
+        };
+        let descriptor = tokio::select! {
+            result = &mut task => panic!("terminal worker exited before registration: {result:?}"),
+            result = timeout(Duration::from_secs(4), ready) => result.expect("terminal worker registration"),
+        };
+        // Authenticate with the same bounded handshake used by a reconnecting client.
+        let client = tokio::select! {
+            result = &mut task => panic!("terminal worker exited during authentication: {result:?}"),
+            result = TerminalClient::connect(descriptor) => result.expect("authenticate terminal worker"),
+        };
         Self {
             root,
             client,
