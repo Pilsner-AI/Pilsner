@@ -353,14 +353,16 @@ async fn drive(
     let mut line = Vec::new();
     let mut stop: Option<(Instant, oneshot::Sender<Result<(), ProviderError>>)> = None;
     let mut control_open = true;
-    let mut stdin_closed = false;
     for frame in session.initial() {
         write_json(&mut input, &frame).await?;
     }
-    if session.one_shot_input() {
-        input.shutdown().await?;
-        stdin_closed = true;
-    }
+    let mut input = if session.one_shot_input() {
+        // ChildStdin keeps the write end open until the handle is dropped.
+        drop(input);
+        None
+    } else {
+        Some(input)
+    };
     loop {
         let control_deadline = stop
             .as_ref()
@@ -416,7 +418,7 @@ async fn drive(
                         send_settlements(&mut input, session, settlements).await?;
                         if let Some(frame) = session.cancel() {
                             stop = Some((Instant::now() + STOP_GRACE, reply));
-                            write_json(&mut input, &frame).await?;
+                            write_drive_json(&mut input, &frame).await?;
                         } else {
                             child.start_kill()?;
                             child.wait().await?;
@@ -425,16 +427,16 @@ async fn drive(
                         }
                     }
                     Operation::Steer(prompt) => {
-                        if stop.is_some() || stdin_closed {
+                        if stop.is_some() || input.is_none() {
                             let _ = reply.send(Err(ProviderError::Unsupported("steering")));
                         } else if let Some(frame) = session.steer(prompt, reply, CONTROL_GRACE) {
-                            write_json(&mut input, &frame).await?;
+                            write_drive_json(&mut input, &frame).await?;
                         }
                     }
                     Operation::Permission(id, decision) => {
                         match session.permissions.resolve(id, decision) {
                             Ok(settlement) => {
-                                if let Err(error) = write_json(&mut input, &settlement.frame).await {
+                                if let Err(error) = write_drive_json(&mut input, &settlement.frame).await {
                                     let _ = reply.send(Err(error));
                                     return Err(ProviderError::Protocol("could not deliver permission response".into()));
                                 }
@@ -475,7 +477,7 @@ async fn drive(
                 })?;
                 line.clear();
                 let next = session.process(frame)?;
-                for frame in next.writes { write_json(&mut input, &frame).await?; }
+                for frame in next.writes { write_drive_json(&mut input, &frame).await?; }
                 for event in next.events {
                     timeout(EVENT_GRACE, events.send(event)).await.map_err(|_| ProviderError::Timeout)?
                         .map_err(|_| ProviderError::Closed)?;
@@ -489,9 +491,9 @@ async fn drive(
                         let _ = reply.send(Ok(()));
                         return Ok(ProviderEvent::Cancelled);
                     }
-                    if has_pi_stats && terminal == ProviderEvent::Completed {
+                    if has_pi_stats && terminal == ProviderEvent::Completed && let Some(input) = input.as_mut() {
                         let grace = deadline.map_or(STATS_GRACE, |until| until.saturating_duration_since(Instant::now()).min(STATS_GRACE));
-                        let stats = timeout(grace, pi_final_stats(&mut input, &mut output)).await.unwrap_or(Value::Null);
+                        let stats = timeout(grace, pi_final_stats(input, &mut output)).await.unwrap_or(Value::Null);
                         for event in session.final_pi_usage(&stats) {
                             timeout(EVENT_GRACE, events.send(event)).await.map_err(|_| ProviderError::Timeout)?
                                 .map_err(|_| ProviderError::Closed)?;
@@ -548,15 +550,25 @@ async fn pi_usage_response(
 }
 
 async fn send_settlements(
-    input: &mut ChildStdin,
+    input: &mut Option<ChildStdin>,
     session: &mut Session,
     settlements: Vec<Settlement>,
 ) -> Result<(), ProviderError> {
     for settlement in settlements {
-        write_json(input, &settlement.frame).await?;
+        write_drive_json(input, &settlement.frame).await?;
         session.permission_delivered(settlement, None)?;
     }
     Ok(())
+}
+
+async fn write_drive_json(
+    input: &mut Option<ChildStdin>,
+    frame: &Value,
+) -> Result<(), ProviderError> {
+    let input = input
+        .as_mut()
+        .ok_or_else(|| ProviderError::Protocol("provider input has closed".into()))?;
+    write_json(input, frame).await
 }
 
 pub fn text_input(prompt: &str) -> Value {
