@@ -316,9 +316,10 @@ function showWorkflowSteps(sequence) {
     timed_out: "Timed out", interrupted: "Interrupted", skipped: "Skipped",
   };
   progress.className = "workflow-steps";
+  const count = sequence.steps.length;
   label.textContent = sequence.active_position == null
-    ? sequence.steps.length + " steps"
-    : "Step " + (sequence.active_position + 1) + " of " + sequence.steps.length;
+    ? count + (count === 1 ? " step" : " steps")
+    : "Step " + (sequence.active_position + 1) + " of " + count;
   for (const [index, step] of sequence.steps.entries()) {
     const item = document.createElement("li");
     const id = document.createElement("span");

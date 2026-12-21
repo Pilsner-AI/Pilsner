@@ -853,21 +853,28 @@ run:
 
     // Install and dispatch real project revisions after the standalone paging fixture.
     const projectWorker = await post(prefix + "/workers", { name: "project-worker", workspaces: [workspace] });
-    const polled = await fetch(base + "/v1/workers/" + projectWorker.id + "/claim", {
-      method: "POST", headers: {
-        authorization: "Bearer " + projectWorker.token, "x-pilsner-project-binding": "1",
-      },
-    });
-    assert.ok(polled.ok, await polled.text());
+    const workerPath = "/v1/workers/" + projectWorker.id;
+    async function claimProjectJob() {
+      const response = await fetch(base + workerPath + "/claim", {
+        method: "POST", headers: {
+          authorization: "Bearer " + projectWorker.token, "x-pilsner-project-binding": "1",
+        },
+      });
+      assert.ok(response.ok, await response.clone().text());
+      return (await response.json()).job;
+    }
+    function finishProjectJob(job) {
+      return post(workerPath + "/runs/" + job.run_id, {
+        lease_token: job.lease_token, status: "succeeded",
+      }, projectWorker.token);
+    }
+    assert.equal(await claimProjectJob(), null);
     const configure = (await post(prefix + "/keys", { scopes: ["configure"] })).token;
-    async function projectRun(workflow, ordered = false) {
-      const laterStep = ordered
-        ? "  - id: verify-results\n    environment: fixture\n    agent: fixture\n    prompt: PRIVATE-NEXT-PROMPT\n"
-        : "";
+    const projectStep = (id, prompt) => ({ id, environment: "fixture", agent: "fixture", prompt });
+    async function projectRun(workflow, steps) {
       const version = await post("/api/v1/configurations/install", { projectSlug: project, files: [
         { path: ".paseo/hub.yml", content: "environments:\n  fixture:\n    kind: daemon\n    daemon: project-worker\n    cwd: /fixture/browser\nagents:\n  fixture:\n    provider: fixture\n" },
-        { path: ".paseo/workflows/run.yml", content: "name: " + workflow +
-          "\non: manual.run\nsteps:\n  - id: step\n    environment: fixture\n    agent: fixture\n    prompt: PRIVATE-PROJECT-PROMPT\n" + laterStep },
+        { path: ".paseo/workflows/run.yml", content: JSON.stringify({ name: workflow, on: "manual.run", steps }) },
       ] }, configure);
       return post("/api/v1/manual-runs", {
         projectSlug: project, trigger: workflow, expectedVersionId: version.versionId,
@@ -875,9 +882,24 @@ run:
       }, operator);
     }
     const oldWorkflow = "original-workflow";
+    const skippedWorkflow = "skipped-workflow";
     const newWorkflow = "renamed-workflow";
-    const oldProjectRun = await projectRun(oldWorkflow);
-    const newProjectRun = await projectRun(newWorkflow, true);
+    const plainStep = projectStep("step", "PRIVATE-PROJECT-PROMPT");
+    const nextStep = projectStep("verify-results", "PRIVATE-NEXT-PROMPT");
+    const skippedStep = { ...projectStep("skip-only", "PRIVATE-SKIPPED-PROMPT"), if: "false" };
+    const middleStep = {
+      ...projectStep("skip-middle", "PRIVATE-MIDDLE-PROMPT"),
+      if: "'PRIVATE-CONDITION-LITERAL' == 'other'",
+    };
+    const oldProjectRun = await projectRun(oldWorkflow, [plainStep]);
+    const legacyJob = await claimProjectJob();
+    assert.equal(legacyJob?.run_id, oldProjectRun.triggerRunId);
+    assert.equal(legacyJob.prompt, plainStep.prompt);
+    await finishProjectJob(legacyJob);
+    const skippedProjectRun = await projectRun(skippedWorkflow, [skippedStep]);
+    assert.equal(skippedProjectRun.workflowStatus, "succeeded");
+    assert.equal(await claimProjectJob(), null, "A false conditional single step must not create a worker job");
+    const newProjectRun = await projectRun(newWorkflow, [plainStep, middleStep, nextStep]);
 
     await page.goto(base);
     await page.getByLabel("Organization ID").fill("browser");
@@ -885,46 +907,98 @@ run:
     await open.click();
     const projectFilter = page.getByRole("textbox", { name: "Project", exact: true });
     const projectRows = page.locator("#runs tr");
-    const oldRow = projectRows.filter({ has: page.getByRole("cell", { name: project + " / " + oldWorkflow, exact: true }) });
-    const newRow = projectRows.filter({ has: page.getByRole("cell", { name: project + " / " + newWorkflow, exact: true }) });
+    const projectRow = workflow =>
+      projectRows.filter({ has: page.getByRole("cell", { name: project + " / " + workflow, exact: true }) });
+    const oldRow = projectRow(oldWorkflow);
+    const skippedRow = projectRow(skippedWorkflow);
+    const newRow = projectRow(newWorkflow);
     await oldRow.waitFor();
     await newRow.waitFor();
     assert.equal(await projectRows.count(), 25);
     const privateProjectUrl = page.url();
     await projectFilter.fill(project);
     await projectFilter.press("Tab");
-    await page.waitForFunction(() => document.querySelectorAll("#runs tr").length === 2);
-    await oldRow.waitFor();
-    await newRow.waitFor();
+    await page.waitForFunction(() => document.querySelectorAll("#runs tr").length === 3);
+    await skippedRow.waitFor();
     assert.equal(page.url(), privateProjectUrl);
     assert.ok(!(await page.locator("#runs").innerText()).includes("project:" + project));
 
-    const oldReview = oldRow.getByRole("button", { name: "Review run " + oldWorkflow + " " + oldProjectRun.triggerRunId });
-    await oldReview.click();
     const detailValue = label => runDetail.getByText(label, { exact: true }).locator("+ dd");
-    await detailValue("Workflow").getByText(oldWorkflow, { exact: true }).waitFor();
+    async function reviewProjectRun(row, workflow, run) {
+      const [response] = await Promise.all([
+        page.waitForResponse(response => response.url() === base + prefix + "/activity/runs/" + run.triggerRunId),
+        row.getByRole("button", { name: "Review run " + workflow + " " + run.triggerRunId }).click(),
+      ]);
+      assert.ok(response.ok(), await response.text());
+      await detailValue("Workflow").getByText(workflow, { exact: true }).waitFor();
+      return response.json();
+    }
+    async function assertPrivateProjectDetail(detail, samples) {
+      const visible = await runDetail.innerText() + await page.locator("#runs").innerText();
+      const payload = JSON.stringify(detail);
+      for (const sample of samples) {
+        assert.ok(!payload.includes(sample) && !visible.includes(sample), "Project activity exposed " + sample);
+      }
+    }
+    const legacyDetail = await reviewProjectRun(oldRow, oldWorkflow, oldProjectRun);
     assert.equal(await detailValue("Project").innerText(), project);
     assert.equal(await detailValue("Revision").innerText(), "1");
     assert.equal(await detailValue("Workflow steps").count(), 0);
-    assert.ok(!(await runDetail.innerText()).includes("PRIVATE-PROJECT-PROMPT"));
+    assert.ok(!Object.hasOwn(legacyDetail, "sequence"));
+    await assertPrivateProjectDetail(legacyDetail, [plainStep.prompt, legacyJob.lease_token]);
     assert.equal(page.url(), privateProjectUrl);
     assert.ok(!JSON.stringify(await page.evaluate(() => history.state)).includes(oldProjectRun.triggerRunId));
 
+    const skippedDetail = await reviewProjectRun(skippedRow, skippedWorkflow, skippedProjectRun);
+    assert.equal(await detailValue("Status").innerText(), "succeeded");
+    assert.equal(await detailValue("Worker").innerText(), "Unassigned");
+    assert.equal(await detailValue("Attempts").innerText(), "0");
+    assert.deepEqual(skippedDetail.sequence, {
+      active_position: null, steps: [{ id: "skip-only", status: "skipped" }],
+    });
+    const steps = detailValue("Workflow steps");
+    await steps.getByText("1 step", { exact: true }).waitFor();
+    await steps.getByText("Skipped", { exact: true }).waitFor();
+    assert.deepEqual(await steps.locator("li span").allTextContents(), ["skip-only", "Skipped"]);
+    assert.equal(await steps.locator('li[aria-current="step"]').count(), 0);
+    await assertPrivateProjectDetail(skippedDetail, [skippedStep.prompt, '"if"', "lease_token"]);
+
     const originalViewport = page.viewportSize();
     await page.setViewportSize({ width: 1100, height: 900 });
-    await newRow.getByRole("button", { name: "Review run " + newWorkflow + " " + newProjectRun.triggerRunId }).click();
-    const steps = detailValue("Workflow steps");
-    await steps.getByText("Step 1 of 2", { exact: true }).waitFor();
-    assert.deepEqual(await steps.locator("li span").allTextContents(), ["step", "Active", "verify-results", "Waiting"]);
-    assert.equal(await steps.locator('li[aria-current="step"] span').first().textContent(), "step");
-    assert.ok(!(await runDetail.innerText()).includes("PRIVATE-NEXT-PROMPT"));
-    assert.equal(await projectRows.count(), 2);
+    await reviewProjectRun(newRow, newWorkflow, newProjectRun);
+    await steps.getByText("Step 1 of 3", { exact: true }).waitFor();
+    assert.deepEqual(await steps.locator("li span").allTextContents(),
+      ["step", "Active", "skip-middle", "Waiting", "verify-results", "Waiting"]);
+    const firstJob = await claimProjectJob();
+    assert.equal(firstJob?.prompt, plainStep.prompt);
+    await finishProjectJob(firstJob);
+    const closeRun = runDetail.getByRole("button", { name: "Close", exact: true });
+    await closeRun.click();
+    const mixedDetail = await reviewProjectRun(newRow, newWorkflow, newProjectRun);
+    await steps.getByText("Step 3 of 3", { exact: true }).waitFor();
+    assert.deepEqual(await steps.locator("li span").allTextContents(),
+      ["step", "Succeeded", "skip-middle", "Skipped", "verify-results", "Active"]);
+    assert.equal(await steps.locator('li[aria-current="step"] span').first().textContent(), "verify-results");
+    await assertPrivateProjectDetail(mixedDetail,
+      [plainStep.prompt, middleStep.prompt, "PRIVATE-CONDITION-LITERAL", nextStep.prompt, firstJob.lease_token]);
+    const nextJob = await claimProjectJob();
+    assert.equal(nextJob?.prompt, nextStep.prompt);
+    assert.equal(await projectRows.count(), 3);
     await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(await steps.isVisible(), true);
     const stepBox = await steps.boundingBox();
     assert.ok(stepBox && stepBox.x >= 0 && stepBox.x + stepBox.width <= 390);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await page.setViewportSize(originalViewport);
+
+    await finishProjectJob(nextJob);
+    assert.equal(await claimProjectJob(), null);
+    await closeRun.click();
+    await reviewProjectRun(newRow, newWorkflow, newProjectRun);
+    assert.equal(await detailValue("Status").innerText(), "succeeded");
+    await steps.getByText("3 steps", { exact: true }).waitFor();
+    assert.deepEqual(await steps.locator("li span").allTextContents(),
+      ["step", "Succeeded", "skip-middle", "Skipped", "verify-results", "Succeeded"]);
 
     // A credential change clears both the old detail and the private filter.
     await page.getByLabel("Organization ID").fill("other-browser");
