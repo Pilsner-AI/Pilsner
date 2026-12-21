@@ -52,7 +52,7 @@ ALLOW = [
     "tests/checkout_remote_journey.py", "tests/legacy_worktrees_journey.py",
     "tests/legacy_pr_worktree_journey.py", "tests/background_work_journey.py",
     "tests/provider_jobs_journey.py", "tests/provider_jobs_peer.py",
-    "tests/daemon_shutdown_journey.py",
+    "tests/daemon_shutdown_journey.py", "tests/close_items_journey.py",
     "tests/workspace_heartbeat_journey.py", "tests/script_tunnel_journey.py",
     "tests/tunnel_exposure_journey.py",
     "tests/forge_read_journey.py",
@@ -100,6 +100,7 @@ ALLOW = [
     "docs/client-engine.md", "docs/git-bridge.md", "docs/workspace-config.md", "docs/drafts.md",
     "docs/terminal-scripts.md", "docs/hub-events.md", "docs/hub-scheduling.md", "docs/hub-filters.md",
     "deploy/community",
+    "benchmarks/host_soak_provider.py",
     "benchmarks/terminal_load.py", "benchmarks/terminal_browser.py",
     "benchmarks/terminal_browser.mjs", "benchmarks/terminal_stream_provider.py",
 ]

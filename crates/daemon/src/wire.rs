@@ -8,6 +8,7 @@ pub(super) mod background_work;
 mod branches;
 mod checkout;
 mod checkout_status;
+mod close_items;
 pub(crate) mod creation;
 mod daemon_settings;
 pub(super) mod directory;
@@ -427,6 +428,12 @@ async fn authenticate(
     }
     if lifecycle::authorized(host, &actor, local_owner) {
         info["features"]["pilsnerShutdownKeepTerminals"] = json!(true);
+    }
+    if actor
+        .check(host.policy.as_ref(), close_items::REQUEST, &Value::Null)
+        .is_ok()
+    {
+        info["features"]["pilsnerCloseItems"] = json!(true);
     }
     if daemon_settings::editable(host, &actor, local_owner) {
         for feature in [
@@ -1097,6 +1104,7 @@ pub(super) async fn session(
     let mut probes = tokio::task::JoinSet::<(Arc<()>, Value)>::new();
     let mut catalog_dirty = false;
     let mut project_requests = tokio::task::JoinSet::<Value>::new();
+    let mut close_requests = tokio::task::JoinSet::<Value>::new();
     let mut hub_requests = hub_status::Requests::default();
     let mut settings_edits = daemon_settings::Edits::default();
     let mut forge_reads = tokio::task::JoinSet::<Result<forge::Read, Value>>::new();
@@ -1205,6 +1213,16 @@ pub(super) async fn session(
             result=hub_requests.jobs.join_next(),if !hub_requests.jobs.is_empty()=>{
                 let Some(Ok(reply))=result else{break};
                 if hub_requests.deliver(&h,&principal,local_owner,&mut ws,reply).await.is_err(){break;}
+            },
+            result=close_requests.join_next(),if !close_requests.is_empty()=>{
+                let Some(Ok(frame))=result else{break};
+                if authorized("connect",&Value::Null).is_err()
+                    || password_lease.as_ref().is_some_and(|lease| !matches!(lease.has_changed(),Ok(false)))
+                {break;}
+                let frame=if authorized(close_items::REQUEST,&Value::Null).is_err() {
+                    close_items::denied(&frame["message"]["payload"]["requestId"])
+                } else {frame};
+                if send(&mut ws,frame).await.is_err(){break;}
             },
             result=project_requests.join_next(),if !project_requests.is_empty()=>{
                 let Some(Ok(frame))=result else{break};
@@ -1622,6 +1640,21 @@ pub(super) async fn session(
                                     if send(&mut ws,crate::skills::error(m,"busy")).await.is_err(){break;}
                                 } else {
                                     project_requests.spawn(crate::skills::handle(h.clone(),principal.clone(),local_owner,m.clone()));
+                                }
+                                continue;
+                            }
+                            Some(close_items::REQUEST) => {
+                                if !close_requests.is_empty() || text.len()>close_items::MAX_BYTES {
+                                    if send(&mut ws,close_items::refused(m,text.len())).await.is_err(){break;}
+                                } else {
+                                    let host=h.clone();
+                                    let actor=principal.clone();
+                                    let lease=password_lease.clone();
+                                    let request=m.clone();
+                                    let size=text.len();
+                                    close_requests.spawn(async move {
+                                        close_items::reply(&host,&actor,lease.as_ref(),&request,size).await
+                                    });
                                 }
                                 continue;
                             }

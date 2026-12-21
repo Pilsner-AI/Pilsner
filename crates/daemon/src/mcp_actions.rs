@@ -474,10 +474,17 @@ impl Host {
     }
 
     pub(super) fn publish_agent_archive(&self, id: &str, workspace: &str, archived: bool) {
-        let _ = self.events.send(json!({"agentId":id,
+        Self::notify_agent_archive(&self.events, id, workspace, archived);
+    }
+
+    pub(super) fn notify_agent_archive(
+        events: &tokio::sync::broadcast::Sender<Value>,
+        id: &str,
+        workspace: &str,
+        archived: bool,
+    ) {
+        let _ = events.send(json!({"agentId":id,
             "kind":if archived{"agent_archived"}else{"agent_created"}}));
-        let _ = self
-            .events
-            .send(json!({"workspaceChanged":workspace,"archiveChanged":"agents"}));
+        let _ = events.send(json!({"workspaceChanged":workspace,"archiveChanged":"agents"}));
     }
 }

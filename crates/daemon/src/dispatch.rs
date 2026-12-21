@@ -88,6 +88,53 @@ pub(super) fn workspace_context(cwd: PathBuf) -> pilsner_catalog::DiscoveryConte
 }
 
 impl Host {
+    pub(super) async fn archive_agent_scoped(
+        &self,
+        actor: &access::Principal,
+        id: String,
+        lease: Option<&password::Lease>,
+    ) -> Result<Option<String>> {
+        let actor = actor.clone();
+        let policy = self.policy.clone();
+        let lease = lease.cloned();
+        let shutdown = self.stop.subscribe();
+        let completion = self.completion.clone();
+        let events = self.events.clone();
+        self.db
+            .call(move |db| {
+                let agent = db.agent(&id)?;
+                let workspace = db.workspace(&agent.workspace_id)?;
+                ensure!(
+                    !workspace.archived && db.uncertain_rewind(&id)?.is_none(),
+                    "agent unavailable"
+                );
+                let target = json!({"id":id,"agentId":id,"workspaceId":workspace.id});
+                actor.check(policy.as_ref(), "connect", &Value::Null)?;
+                actor.check(
+                    policy.as_ref(),
+                    "workspace.get",
+                    &json!({"id":workspace.id,"workspaceId":workspace.id}),
+                )?;
+                for method in ["agent.get", "agent.archive", "archive_agent_request"] {
+                    actor.check(policy.as_ref(), method, &target)?;
+                }
+                ensure!(
+                    !*shutdown.borrow()
+                        && lease.is_none_or(|rx| matches!(rx.has_changed(), Ok(false))),
+                    "access changed"
+                );
+                if agent.archived && agent.archived_at.is_some() {
+                    return Ok(agent.archived_at);
+                }
+                let updated = db.archive_agent(&id, true)?;
+                completion.stop(&id);
+                // Publish inside the accepted writer operation even if the requesting socket drops.
+                Self::notify_agent_archive(&events, &id, &updated.workspace_id, true);
+                Ok(updated.archived_at)
+            })
+            .await
+    }
+
     pub(super) async fn rename_project(&self, args: &Value) -> Result<Option<String>> {
         let id = string(args, "projectId")?;
         let name = args
@@ -965,23 +1012,17 @@ impl Host {
                 ensure!(result["ok"] == true, "message is no longer queued");
                 Ok(json!({"ok":true}))
             }
-            "agent.archive" | "agent.restore" => {
+            "agent.archive" => {
                 let id = string(&args, "id")?;
-                let archived = action.ends_with("archive");
+                let archived_at = self.archive_agent_scoped(&principal, id, None).await?;
+                Ok(json!({"archived":true,"archivedAt":archived_at}))
+            }
+            "agent.restore" => {
+                let id = string(&args, "id")?;
                 let changed = id.clone();
-                let completion = self.completion.clone();
-                let updated = self
-                    .db
-                    .call(move |db| {
-                        let agent = db.archive_agent(&id, archived)?;
-                        if archived {
-                            completion.stop(&id);
-                        }
-                        Ok(agent)
-                    })
-                    .await?;
-                self.publish_agent_archive(&changed, &updated.workspace_id, archived);
-                Ok(json!({"archived":archived,"archivedAt":updated.archived_at}))
+                let updated = self.db.call(move |db| db.archive_agent(&id, false)).await?;
+                self.publish_agent_archive(&changed, &updated.workspace_id, false);
+                Ok(json!({"archived":false,"archivedAt":updated.archived_at}))
             }
             "terminal.list" => Ok(json!(self.terminal().await?.list().await?)),
             "terminal.create" => {

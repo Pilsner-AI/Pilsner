@@ -565,6 +565,7 @@ fn classify(method: &str) -> Option<Action> {
         | "agent.activity"
         | "agent.list"
         | "agent.get"
+        | "close_items_request"
         | "agent.logs"
         | "watch"
         | "queue.list"

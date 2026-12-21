@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
 
 pub(super) const REQUEST: &str = "close_items_request";
-const MAX_BYTES: usize = 24 * 1024;
+pub(super) const MAX_BYTES: usize = 24 * 1024;
 const MAX_ITEMS: usize = 64;
 const WORKER_READ_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -66,6 +66,27 @@ fn error(id: &Value, code: &str, message: &str) -> Value {
     )
 }
 
+pub(super) fn refused(m: &Value, bytes: usize) -> Value {
+    let id = valid_id(&m["requestId"], 512).map_or(&Value::Null, |_| &m["requestId"]);
+    if bytes > MAX_BYTES {
+        error(id, "invalid_request", "Invalid batch close request.")
+    } else {
+        error(
+            id,
+            "busy",
+            "Another batch is closing. Check the open items before retrying.",
+        )
+    }
+}
+
+pub(super) fn denied(id: &Value) -> Value {
+    error(
+        id,
+        "access_denied",
+        "Batch close is unavailable for this session.",
+    )
+}
+
 fn allowed(h: &Host, actor: &Principal, lease: Option<&Lease>) -> bool {
     !*h.stop.borrow()
         && lease.is_none_or(|lease| matches!(lease.has_changed(), Ok(false)))
@@ -90,11 +111,7 @@ pub(super) async fn reply(
         &Value::Null
     };
     if !allowed(h, actor, lease) {
-        return error(
-            id,
-            "access_denied",
-            "Batch close is unavailable for this session.",
-        );
+        return denied(id);
     }
     let Some(batch) = parse(m, bytes) else {
         return error(id, "invalid_request", "Invalid batch close request.");
