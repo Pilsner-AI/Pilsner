@@ -78,6 +78,8 @@ if mode == "queued":
     sys.exit()
 if mode == "cancel":
     ack(prompt, turnId=turn, disposition="started")
+    event("item/started", item={"itemId": "cancelled-tool", "kind": "toolCall", "turnId": turn,
+                                 "revision": 1, "status": "inProgress", "tool": "Read"})
     event("item/completed", item={"itemId": "ready", "kind": "agentMessage", "turnId": turn,
                                   "revision": 1, "text": "ready"})
     op = read("turn/interrupt")
@@ -250,7 +252,7 @@ elif mode == "events":
     event("session/contextUsage", usedTokens=-5, windowTokens=200)
 
     tool("item/started", "foreign-item", 1, "inProgress", turnId="old-turn")
-    tool("item/started", "tool-a", 1, "inProgress")
+    tool("item/started", "tool-a", 1, "inProgress", callId="private-native-call")
     tool("item/updated", "tool-a", 2, "inProgress")
     tool("item/completed", "tool-a", 2, "failed")
     tool("item/completed", "tool-a", 3, "completed", tool="changed", callId="changed")
@@ -258,7 +260,19 @@ elif mode == "events":
     tool("item/completed", "tool-b", 2, "failed")
     tool("item/completed", "tool-c", 2, "cancelled", callId="bad\nid", tool="bad\nname")
     event("item/delta", itemId="tool-a", field="output", delta="fixture-private-delta")
+    tool("item/started", "private-native-foreground-z", 1, "inProgress", tool="foreground_z")
+    tool("item/started", "private-native-foreground-a", 1, "inProgress", tool="foreground_a")
+    tool("item/started", "background", 1, "inProgress", tool="background_tool")
+    tool("item/updated", "background", 2, "inProgress", background=True, backgroundInitiator="fixture-private-background")
+    tool("item/updated", "background", 3, "inProgress", background=False)
+    tool("item/completed", "question-tool", 1, "completed", tool="request_user_input")
+    tool("item/completed", "child-tool", 1, "completed", childSessionId="fixture-private-child")
+    tool("item/completed", "bad-completed", 1, "inProgress")
+    tool("item/started", "bad-started", 1, "completed")
+    tool("item/started", "invalid-revision", 1 << 53, "inProgress")
+    event("turn/completed", turnId="old-turn", terminal="cancelled")
     event("turn/completed", turnId=turn, terminal="completed")
+    tool("item/completed", "private-native-foreground-z", 2, "completed")
     ack(prompt, turnId=turn, disposition="started")
 else:
     event("item/started", item={"itemId": "reply", "kind": "agentMessage", "turnId": turn, "revision": 1})

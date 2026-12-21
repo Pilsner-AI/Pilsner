@@ -258,7 +258,18 @@ struct Tool {
     call_id: String,
     name: String,
     revision: u64,
+    position: usize,
     terminal: bool,
+    backgrounded: bool,
+}
+
+impl Tool {
+    fn event(&self, status: &str) -> ProviderEvent {
+        ProviderEvent::Native {
+            kind: "muse_tool_call".into(),
+            payload: json!({"callId":self.call_id,"name":self.name,"status":status}),
+        }
+    }
 }
 
 impl State {
@@ -678,6 +689,7 @@ impl State {
             "turn/completed" if p["turnId"] == turn => {
                 self.approvals.dismiss_pending(permissions);
                 self.questions.dismiss_pending(permissions);
+                self.finish_tools(p["terminal"] == "cancelled", next);
                 self.terminal = Some(match p["terminal"].as_str() {
                     Some("completed") if p["error"].is_null() => ProviderEvent::Completed,
                     Some("cancelled") => ProviderEvent::Cancelled,
@@ -705,7 +717,7 @@ impl State {
             "item/started" | "item/updated" | "item/completed" => {
                 let item = &p["item"];
                 if item["turnId"] == turn && item["kind"] == "toolCall" {
-                    if let Some(event) = self.tool(item) {
+                    if let Some(event) = self.tool(method, item) {
                         next.events.push(event);
                     }
                 } else if item["turnId"] == turn
@@ -749,52 +761,69 @@ impl State {
         }
         Ok(())
     }
-    fn tool(&mut self, item: &Value) -> Option<ProviderEvent> {
+    fn tool(&mut self, method: &str, item: &Value) -> Option<ProviderEvent> {
         let id = tool_identifier(&item["itemId"], 128)?;
-        let revision = item["revision"].as_u64().filter(|n| *n > 0)?;
+        let revision = item["revision"]
+            .as_u64()
+            .filter(|n| *n > 0 && *n < 1 << 53)?;
+        let name = tool_identifier(&item["tool"], 128).unwrap_or("Tool");
+        if matches!(name, "request_user_input" | "AskUserQuestion")
+            || !item["childSessionId"].is_null()
+        {
+            return None;
+        }
         let status = match item["status"].as_str().filter(|s| valid(s))? {
-            "inProgress" => "running",
+            "inProgress" if method != "item/completed" => "running",
+            _ if method == "item/started" => return None,
+            "inProgress" => return None,
             "completed" => "completed",
             "cancelled" => "canceled",
             _ => "failed",
         };
         let terminal = status != "running";
+        let backgrounded = item["background"] == true;
         let entry = if let Some(entry) = self.tools.get_mut(id) {
             if entry.terminal || revision <= entry.revision {
                 return None;
             }
             entry.revision = revision;
+            entry.backgrounded |= backgrounded;
             if !terminal {
                 return None;
             }
             entry.terminal = true;
             entry
         } else {
-            if self.tools.len() >= ITEM_LIMIT {
+            let position = self.tools.len();
+            if position >= ITEM_LIMIT {
                 return None;
             }
-            let native = tool_identifier(&item["callId"], 128).unwrap_or(id);
-            // Provider call IDs may collide; fall back to the MSP item identity.
-            let exists = |candidate| self.tools.values().any(|tool| tool.call_id == candidate);
-            let call_id = if !exists(native) {
-                native
-            } else if !exists(id) {
-                id
-            } else {
-                return None;
-            };
-            let name = tool_identifier(&item["tool"], 128).unwrap_or("Tool");
+            // The native call ID is opaque and may contain provider or input data.
             self.tools.entry(id.into()).or_insert_with(|| Tool {
-                call_id: call_id.into(),
+                call_id: Uuid::new_v4().to_string(),
                 name: name.into(),
                 revision,
+                position,
                 terminal,
+                backgrounded,
             })
         };
-        Some(ProviderEvent::Native {
-            kind: "muse_tool_call".into(),
-            payload: json!({"callId": entry.call_id, "name": entry.name, "status": status}),
-        })
+        Some(entry.event(status))
+    }
+
+    fn finish_tools(&mut self, cancelled: bool, next: &mut Step) {
+        let mut remaining: Vec<_> = self
+            .tools
+            .values_mut()
+            .filter(|entry| !entry.terminal && !entry.backgrounded)
+            .collect();
+        remaining.sort_unstable_by_key(|entry| entry.position);
+        for entry in remaining {
+            // An unfinished foreground call did not receive a successful terminal.
+            entry.terminal = true;
+            next.events
+                .push(entry.event(if cancelled { "canceled" } else { "failed" }));
+        }
     }
 }
 

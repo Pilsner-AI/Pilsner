@@ -72,6 +72,15 @@ async fn muse_only_confirms_cancellation_after_ack_and_matching_terminal() {
             run.events.recv().await,
             Some(ProviderEvent::SessionStarted { .. })
         ));
+        let Some(ProviderEvent::Native {
+            kind,
+            payload: running,
+        }) = run.events.recv().await
+        else {
+            panic!("missing running tool");
+        };
+        assert_eq!(kind, "muse_tool_call");
+        assert_eq!(running["status"], "running");
         assert_eq!(
             run.events.recv().await,
             Some(ProviderEvent::TextDelta {
@@ -79,6 +88,14 @@ async fn muse_only_confirms_cancellation_after_ack_and_matching_terminal() {
             })
         );
         run.control.cancel().await.unwrap();
+        let Some(ProviderEvent::Native {
+            payload: cancelled, ..
+        }) = run.events.recv().await
+        else {
+            panic!("missing cancelled tool");
+        };
+        assert_eq!(cancelled["callId"], running["callId"]);
+        assert_eq!(cancelled["status"], "canceled");
         assert_eq!(run.events.recv().await, Some(ProviderEvent::Cancelled));
         assert_eq!(run.events.recv().await, None);
     })
@@ -140,7 +157,7 @@ async fn muse_merges_usage_and_emits_only_stable_tool_metadata() {
     .await
     .unwrap();
     assert_eq!(events.last(), Some(&ProviderEvent::Completed));
-    assert_eq!(events.len(), 10);
+    assert_eq!(events.len(), 15);
     let usage: Vec<_> = events.iter().filter_map(ProviderEvent::usage).collect();
     assert_eq!(usage.len(), 4);
     for sample in &usage {
@@ -184,15 +201,42 @@ async fn muse_merges_usage_and_emits_only_stable_tool_metadata() {
             _ => None,
         })
         .collect();
+    let projected: Vec<_> = tools
+        .iter()
+        .map(|tool| {
+            (
+                tool["name"].as_str().unwrap(),
+                tool["status"].as_str().unwrap(),
+            )
+        })
+        .collect();
     assert_eq!(
-        tools,
+        projected,
         [
-            json!({"callId":"call-1","name":"file_reader","status":"running"}),
-            json!({"callId":"call-1","name":"file_reader","status":"completed"}),
-            json!({"callId":"tool-b","name":"file_reader","status":"failed"}),
-            json!({"callId":"tool-c","name":"Tool","status":"canceled"}),
+            ("file_reader", "running"),
+            ("file_reader", "completed"),
+            ("file_reader", "failed"),
+            ("Tool", "canceled"),
+            ("foreground_z", "running"),
+            ("foreground_a", "running"),
+            ("background_tool", "running"),
+            ("foreground_z", "failed"),
+            ("foreground_a", "failed"),
         ]
     );
+    for (a, b) in [(0, 1), (4, 7), (5, 8)] {
+        assert_eq!(tools[a]["callId"], tools[b]["callId"]);
+    }
+    let ids: std::collections::BTreeSet<_> = tools
+        .iter()
+        .map(|tool| {
+            assert_eq!(tool.as_object().unwrap().len(), 3);
+            uuid::Uuid::parse_str(tool["callId"].as_str().unwrap()).unwrap()
+        })
+        .collect();
+    assert_eq!(ids.len(), 6);
+    let events = serde_json::to_string(&events).unwrap();
+    assert!(!events.contains("fixture-private") && !events.contains("private-native"));
 }
 
 #[tokio::test]

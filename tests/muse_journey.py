@@ -110,6 +110,11 @@ def peer():
     notify("item/started", item={**tool, "revision": 1, "status": "inProgress"})
     notify("item/completed", item={**tool, "revision": 2, "status": "failed" if turn == "next" else "completed",
                                   "failureReason": "PRIVATE-DETAIL"})
+    if turn == "first":
+        notify("item/started", item={**tool, "itemId": "PRIVATE-NATIVE-ITEM",
+                                   "callId": "PRIVATE-NATIVE-CALL", "revision": 1, "status": "inProgress",
+                                   "tool": "Write"})
+        notify("turn/completed", turnId="past", terminal="cancelled")
     thought = {"itemId": "thought", "kind": "reasoning", "revision": 1, "turnId": turn,
                "summary": [""], "text": "PRIVATE-RAW-REASONING"}
     notify("item/started", item=thought)
@@ -242,10 +247,14 @@ def exercise(binary, root):
         }, page["agent"].get("lastUsage")
         assert reasoning(page) == summary("first") + summary("next")
         tools = [e["item"] for e in page["entries"] if e["item"]["type"] == "tool_call"]
-        assert [t["status"] for t in tools] == ["running", "completed", "running", "failed"], tools
-        assert tools[0]["callId"] == tools[1]["callId"] != tools[2]["callId"] == tools[3]["callId"]
-        assert all(t["name"] == "Read" and "native-" not in t["callId"] for t in tools)
-        assert tools[-1]["error"] and all(t["error"] is None for t in tools[:-1])
+        assert [(t["name"], t["status"]) for t in tools] == [
+            ("Read", "running"), ("Read", "completed"), ("Write", "running"), ("Write", "failed"),
+            ("Read", "running"), ("Read", "failed"),
+        ], tools
+        assert len({tools[i]["callId"] for i in (0, 2, 4)}) == 3
+        assert all(tools[i]["callId"] == tools[i + 1]["callId"] for i in (0, 2, 4))
+        assert all(bool(t["error"]) == (t["status"] == "failed") for t in tools)
+        assert "native-first" not in json.dumps(history) and "native-next" not in json.dumps(history)
 
         (root / "invalid").touch()
         rejected = cli("run", "--no-wait", *opts, "must not submit")
