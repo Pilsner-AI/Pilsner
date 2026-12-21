@@ -8,6 +8,14 @@ use uuid::Uuid;
 
 const MAX_BYTES: usize = 128 * 1024;
 
+#[cfg(all(test, unix))]
+fn fixture_home() -> std::io::Result<tempfile::TempDir> {
+    use std::os::unix::fs::PermissionsExt;
+    tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Inspection {

@@ -140,7 +140,7 @@ impl Fixture {
             )
             .with_state(hub.clone());
         let server = tokio::spawn(async move { axum::serve(listener, app).await });
-        let home = tempfile::tempdir()?;
+        let home = crate::status::fixture_home()?;
         let guard = RegistrationGuard::acquire(home.path())?;
         let draft = Pending {
             version: 1,

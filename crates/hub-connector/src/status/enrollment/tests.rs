@@ -38,7 +38,7 @@ struct Fixture {
 impl Fixture {
     async fn start(mode: Mode) -> Result<Self> {
         let root = tempfile::tempdir()?;
-        let home = tempfile::tempdir()?;
+        let home = crate::status::fixture_home()?;
         let store = Store::open(
             &root.path().join("hub.db"),
             "synthetic-hub-enrollment-bootstrap",
