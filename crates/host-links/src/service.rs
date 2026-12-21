@@ -62,13 +62,22 @@ impl LinkClient {
             "device scope does not permit this operation"
         );
         ensure!(!self.socket.closed, "protected host link closed");
-        self.observation.ensure_enabled()?;
+        if let Err(error) = self.observation.ensure_enabled() {
+            self.socket.closed = true;
+            return Err(error);
+        }
         let id = Uuid::new_v4();
         let attempt = timeout(DEADLINE, async {
             self.socket.send(&Request { id, op }).await?;
             self.socket.receive::<Response>().await
         })
         .await;
+        // Do not publish a reply after local authority changes. A write may
+        // already have run, so report an unknown outcome rather than a refusal.
+        if self.observation.ensure_enabled().is_err() {
+            self.socket.closed = true;
+            anyhow::bail!("host link outcome unknown; reconnect before sending new work");
+        }
         match attempt {
             Ok(Ok(Response::Result { id: got, value })) if got == id => {
                 self.observation.record(Reachability::RecentlyReachable);
@@ -358,6 +367,12 @@ impl RelayHost {
                     Err(_) => failed(id, "host_outcome_unknown"),
                 }
             };
+            if !self.owner.active(&device)? {
+                // Revocation during the handler cannot undo its effects, but
+                // it must prevent the response from leaving this host.
+                let _ = timeout(DEADLINE, socket.raw.close(None)).await;
+                break;
+            }
             timeout(DEADLINE, socket.send(&response)).await??;
         }
         Ok(())

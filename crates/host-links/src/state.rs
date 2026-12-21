@@ -122,7 +122,7 @@ impl Observation {
 
     pub(crate) fn ensure_enabled(&self) -> Result<()> {
         let db = lock(&self.db)?;
-        ensure_enabled(&db, &self.id)
+        ensure_enabled(&db, &self.id, &self.device_id)
     }
 
     fn record_at(&self, status: Reachability, at: i64) -> Result<()> {
@@ -759,21 +759,12 @@ impl Registry {
         valid_id(id)?;
         let saved = {
             let db = lock(&self.db)?;
-            let mut query = db.prepare(
-                "SELECT id,relay,device_id,scope,label,enabled,key,secret FROM hosts WHERE id=?1",
-            )?;
-            let mut rows = query.query([id])?;
-            let row = rows.next()?.context("unknown registered host")?;
-            ensure!(row.get::<_, bool>(5)?, "registered host is disabled");
-            SavedHost {
-                info: host_info(row)?,
-                key: row
-                    .get::<_, Vec<u8>>(6)?
-                    .try_into()
-                    .map_err(|_| anyhow::anyhow!("invalid stored host key"))?,
-                secret: row.get(7)?,
-            }
+            load_enabled_host(&db, id)?
         };
+        self.connect_saved(saved).await
+    }
+
+    async fn connect_saved(&self, saved: SavedHost) -> Result<LinkClient> {
         let observation = Observation {
             db: self.db.clone(),
             id: saved.info.id.clone(),
@@ -842,11 +833,33 @@ fn host_info(row: &rusqlite::Row<'_>) -> Result<RegisteredHost> {
     })
 }
 
-fn ensure_enabled(db: &Connection, id: &str) -> Result<()> {
-    let enabled: bool = db
-        .query_row("SELECT enabled FROM hosts WHERE id=?1", [id], |r| r.get(0))
+fn load_enabled_host(db: &Connection, id: &str) -> Result<SavedHost> {
+    let mut query = db.prepare(
+        "SELECT id,relay,device_id,scope,label,enabled,key,secret FROM hosts WHERE id=?1",
+    )?;
+    let mut rows = query.query([id])?;
+    let row = rows.next()?.context("unknown registered host")?;
+    ensure!(row.get::<_, bool>(5)?, "registered host is disabled");
+    Ok(SavedHost {
+        info: host_info(row)?,
+        key: row
+            .get::<_, Vec<u8>>(6)?
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("invalid stored host key"))?,
+        secret: row.get(7)?,
+    })
+}
+
+fn ensure_enabled(db: &Connection, id: &str, device_id: &str) -> Result<()> {
+    let (enabled, same_device): (bool, bool) = db
+        .query_row(
+            "SELECT enabled,device_id=?2 FROM hosts WHERE id=?1",
+            params![id, device_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
         .optional()?
         .context("unknown registered host")?;
+    ensure!(same_device, "host registration changed");
     ensure!(enabled, "registered host is disabled");
     Ok(())
 }

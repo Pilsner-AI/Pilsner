@@ -25,6 +25,25 @@ struct Running {
 
 impl Running {
     fn start(owner: Owner, endpoint: RelayEndpoint, count: Arc<AtomicUsize>) -> Self {
+        Self::with_service(owner, endpoint, move |context, op| {
+            let count = count.clone();
+            async move {
+                count.fetch_add(1, Ordering::SeqCst);
+                if matches!(&op, Operation::Agent { id } if id == "agt_missing") {
+                    anyhow::bail!("synthetic application error");
+                }
+                let (method, args) = op.rpc();
+                Ok(json!({"host":context.host_id,"device":context.device_id,
+                "method":method,"args":args,"key":context.key}))
+            }
+        })
+    }
+
+    fn with_service<F, Fut>(owner: Owner, endpoint: RelayEndpoint, service: F) -> Self
+    where
+        F: Fn(RequestContext, Operation) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = anyhow::Result<Value>> + Send + 'static,
+    {
         let (stop, signal) = oneshot::channel();
         let host = RelayHost::new(owner, endpoint);
         let task = tokio::spawn(async move {
@@ -32,18 +51,7 @@ impl Running {
                 async {
                     let _ = signal.await;
                 },
-                move |context: RequestContext, op: Operation| {
-                    let count = count.clone();
-                    async move {
-                        count.fetch_add(1, Ordering::SeqCst);
-                        if matches!(&op, Operation::Agent { id } if id == "agt_missing") {
-                            anyhow::bail!("synthetic application error");
-                        }
-                        let (method, args) = op.rpc();
-                        Ok(json!({"host":context.host_id,"device":context.device_id,
-                        "method":method,"args":args,"key":context.key}))
-                    }
-                },
+                service,
             )
             .await
         });
@@ -430,7 +438,7 @@ async fn destination_label_and_recent_evidence_follow_the_active_registration() 
     assert_ne!(new.device_id, pair.device_id);
     assert_eq!(registration().label.as_deref(), Some("Build computer"));
     assert_eq!(registration().status, None);
-    stale.request(Operation::Status).await.unwrap();
+    assert!(stale.request(Operation::Status).await.is_err());
     assert_eq!(registration().status, None);
     assert!(registry.set_label("srv_fixture", None).unwrap());
     assert_eq!(registration().label, None);
@@ -460,4 +468,174 @@ async fn destination_label_and_recent_evidence_follow_the_active_registration() 
     );
     assert!(registry.remove("srv_fixture").unwrap());
     assert!(Registry::destinations(&path).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn connection_by_registration_never_falls_back_to_a_server_or_replacement() {
+    let root = TempDir::new().unwrap();
+    let connections = Arc::new(AtomicUsize::new(0));
+    let attempts = connections.clone();
+    let router =
+        pilsner_relay::relay().layer(middleware::from_fn(move |req: Request, next: Next| {
+            let attempts = attempts.clone();
+            async move {
+                if req
+                    .uri()
+                    .query()
+                    .is_some_and(|q| q.split('&').any(|p| p == "role=client"))
+                {
+                    attempts.fetch_add(1, Ordering::SeqCst);
+                }
+                next.run(req).await
+            }
+        }));
+    let (endpoint, relay) = serve_relay(router).await;
+    let owner = Owner::open(&root.path().join("owner"), "srv_exact").unwrap();
+    let path = root.path().join("registry");
+    let registry = Registry::open(&path).unwrap();
+    let editor = Registry::open(&path).unwrap();
+    let dispatched = Arc::new(AtomicUsize::new(0));
+    let service = Running::start(owner.clone(), endpoint.clone(), dispatched.clone());
+    let invite = || {
+        owner
+            .invite(&endpoint, Scope::Interact, Duration::from_secs(60))
+            .unwrap()
+    };
+    let identifier = || {
+        Registry::summaries(&path)
+            .unwrap()
+            .pop()
+            .unwrap()
+            .registration_id
+    };
+
+    let first = registry.pair(&invite(), "first").await.unwrap();
+    let old_id = identifier();
+    let mut old = registry.connect_registration(&old_id).await.unwrap();
+    assert_eq!(
+        old.request(Operation::Status).await.unwrap()["device"],
+        first.device_id
+    );
+
+    let second = editor.pair(&invite(), "second").await.unwrap();
+    let new_id = identifier();
+    assert_ne!(old_id, new_id);
+    assert_eq!(
+        old.request(Operation::Status)
+            .await
+            .unwrap_err()
+            .to_string(),
+        "host registration changed"
+    );
+    let count = connections.load(Ordering::SeqCst);
+    assert!(registry.connect_registration("srv_exact").await.is_err());
+    assert!(registry.connect_registration(&old_id).await.is_err());
+    editor
+        .edit_registration(&new_id, None, None, Some(false), |_| Ok(()))
+        .unwrap()
+        .unwrap();
+    assert!(registry.connect_registration(&new_id).await.is_err());
+    assert_eq!(connections.load(Ordering::SeqCst), count);
+    assert_eq!(dispatched.load(Ordering::SeqCst), 1);
+
+    editor
+        .edit_registration(&new_id, None, None, Some(true), |_| Ok(()))
+        .unwrap()
+        .unwrap();
+    let mut active = registry.connect_registration(&new_id).await.unwrap();
+    assert_eq!(
+        active.request(Operation::Status).await.unwrap()["device"],
+        second.device_id
+    );
+    assert!(owner.revoke(&second.device_id).unwrap());
+    assert!(active.request(Operation::Status).await.is_err());
+    assert!(registry.connect_registration(&new_id).await.is_err());
+    assert_eq!(dispatched.load(Ordering::SeqCst), 2);
+
+    editor.forget_registration(&new_id, |_| Ok(())).unwrap();
+    let count = connections.load(Ordering::SeqCst);
+    assert!(registry.connect_registration(&new_id).await.is_err());
+    assert_eq!(connections.load(Ordering::SeqCst), count);
+    service.stop().await;
+    relay.abort();
+}
+
+#[tokio::test]
+async fn changing_local_or_remote_authority_discards_an_inflight_reply() {
+    for action in ["disable", "forget", "replace", "revoke"] {
+        let root = TempDir::new().unwrap();
+        let (endpoint, relay) = relay().await;
+        let owner = Owner::open(&root.path().join("owner"), "srv_gated").unwrap();
+        let path = root.path().join("registry");
+        let registry = Registry::open(&path).unwrap();
+        let editor = Registry::open(&path).unwrap();
+        let (entered, active) = oneshot::channel();
+        let (release, pending) = oneshot::channel();
+        let gate = Arc::new(Mutex::new(Some((entered, pending))));
+        let service =
+            Running::with_service(owner.clone(), endpoint.clone(), move |_, operation| {
+                let gate = gate.clone();
+                async move {
+                    assert!(matches!(operation, Operation::SendPrompt { .. }));
+                    let (entered, pending) = gate.lock().unwrap().take().unwrap();
+                    entered.send(()).unwrap();
+                    pending.await.unwrap();
+                    Ok(json!({"reply":"private response"}))
+                }
+            });
+        let invite = || {
+            owner
+                .invite(&endpoint, Scope::Interact, Duration::from_secs(60))
+                .unwrap()
+        };
+        let grant = registry.pair(&invite(), "first").await.unwrap();
+        let id = Registry::summaries(&path)
+            .unwrap()
+            .pop()
+            .unwrap()
+            .registration_id;
+        let mut client = registry.connect_registration(&id).await.unwrap();
+        let request = client.request(Operation::SendPrompt {
+            id: "agt_fixture".into(),
+            prompt: "fixture message".into(),
+        });
+        let change = async {
+            timeout(Duration::from_secs(5), active)
+                .await
+                .unwrap()
+                .unwrap();
+            match action {
+                "disable" => {
+                    editor
+                        .edit_registration(&id, None, None, Some(false), |_| Ok(()))
+                        .unwrap()
+                        .unwrap();
+                }
+                "forget" => {
+                    assert!(editor.forget_registration(&id, |_| Ok(())).unwrap());
+                }
+                "replace" => {
+                    let replacement = editor.pair(&invite(), "replacement").await.unwrap();
+                    assert_ne!(replacement.device_id, grant.device_id);
+                }
+                "revoke" => assert!(owner.revoke(&grant.device_id).unwrap()),
+                _ => unreachable!(),
+            }
+            release.send(()).unwrap();
+        };
+        let (result, ()) = tokio::join!(request, change);
+        assert!(
+            result.unwrap_err().to_string().contains("outcome unknown"),
+            "{action}: dispatched write must not appear safe to retry"
+        );
+        if action == "disable" {
+            editor
+                .edit_registration(&id, None, None, Some(true), |_| Ok(()))
+                .unwrap()
+                .unwrap();
+        }
+        assert!(client.request(Operation::Status).await.is_err(), "{action}");
+        service.stop().await;
+        relay.abort();
+    }
 }

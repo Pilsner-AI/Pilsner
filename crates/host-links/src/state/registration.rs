@@ -155,6 +155,22 @@ fn read_summaries(db: &Connection, version: u32) -> Result<Vec<RegistrationSumma
 }
 
 impl Registry {
+    /// Connect using the enabled credentials of one exact local device grant.
+    pub async fn connect_registration(&self, registration_id: &str) -> Result<LinkClient> {
+        check_registration_id(registration_id)?;
+        let saved = {
+            let mut db = lock(&self.db)?;
+            // A separate registry handle may replace the server's row.
+            // Resolve and load credentials in the same SQLite snapshot.
+            let tx = db.transaction()?;
+            let id = resolve(&tx, registration_id)?.context("unknown host registration")?;
+            let saved = load_enabled_host(&tx, &id)?;
+            tx.commit()?;
+            saved
+        };
+        self.connect_saved(saved).await
+    }
+
     /// Edit a particular grant. Authorization runs inside the transaction at
     /// commit time; callbacks must not reenter this registry.
     pub fn edit_registration(
