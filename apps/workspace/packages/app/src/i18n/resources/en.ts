@@ -2401,6 +2401,16 @@ export const en = {
       errorTitle: "Error",
     },
     device: {
+      pilsnerTitle: "Pilsner invitation",
+      pilsnerDescription: "Create a one-use invitation for read-only access. It expires after 10 minutes.",
+      pilsnerGenerate: "Create invitation",
+      pilsnerCopy: "Copy invitation",
+      pilsnerPrivate: "Share this invitation privately with the person you want to invite.",
+      pilsnerCommand: "On the other device, run {{command}} and paste the invitation into the terminal.",
+      pilsnerRelayDisabled:
+        "The relay is not configured. Ask the host operator to configure it before creating an invitation.",
+      pilsnerExpired: "This invitation expired. Create a new one to pair a device.",
+      pilsnerCopyFailed: "Could not copy the invitation.",
       loadingOffer: "Loading pairing offer...",
       failedToLoadOffer: "Failed to load pairing offer.",
       relayDisabled: "Relay is not enabled. Enable relay to pair a device.",

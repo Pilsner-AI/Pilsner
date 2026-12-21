@@ -2428,6 +2428,17 @@ export const es: TranslationResources = {
       errorTitle: "Error",
     },
     device: {
+      pilsnerTitle: "Invitación de Pilsner",
+      pilsnerDescription:
+        "Crea una invitación de un solo uso con acceso de solo lectura. Caduca en 10 minutos.",
+      pilsnerGenerate: "Crear invitación",
+      pilsnerCopy: "Copiar invitación",
+      pilsnerPrivate: "Comparte esta invitación en privado con la persona a la que quieres invitar.",
+      pilsnerCommand: "En el otro dispositivo, ejecuta {{command}} y pega la invitación en la terminal.",
+      pilsnerRelayDisabled:
+        "El relé no está configurado. Pide al operador del host que lo configure antes de crear una invitación.",
+      pilsnerExpired: "Esta invitación ha caducado. Crea una nueva para vincular un dispositivo.",
+      pilsnerCopyFailed: "No se pudo copiar la invitación.",
       loadingOffer: "Cargando oferta de maridaje...",
       failedToLoadOffer: "No se pudo cargar la oferta de emparejamiento.",
       relayDisabled: "El relé no está habilitado. Habilite el relé para emparejar un dispositivo.",

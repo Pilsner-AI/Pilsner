@@ -2424,6 +2424,18 @@ export const fr: TranslationResources = {
       errorTitle: "Erreur",
     },
     device: {
+      pilsnerTitle: "Invitation Pilsner",
+      pilsnerDescription:
+        "Créez une invitation à usage unique avec un accès en lecture seule. Elle expire au bout de 10 minutes.",
+      pilsnerGenerate: "Créer une invitation",
+      pilsnerCopy: "Copier l’invitation",
+      pilsnerPrivate: "Partagez cette invitation en privé avec la personne que vous souhaitez inviter.",
+      pilsnerCommand:
+        "Sur l’autre appareil, exécutez {{command}} et collez l’invitation dans le terminal.",
+      pilsnerRelayDisabled:
+        "Le relais n’est pas configuré. Demandez à la personne qui administre l’hôte de le configurer avant de créer une invitation.",
+      pilsnerExpired: "Cette invitation a expiré. Créez-en une nouvelle pour associer un appareil.",
+      pilsnerCopyFailed: "Impossible de copier l’invitation.",
       loadingOffer: "Chargement de l’offre d’association…",
       failedToLoadOffer: "Impossible de charger l’offre d’association.",
       relayDisabled: "Le relais n’est pas activé. Activez-le pour associer un appareil.",

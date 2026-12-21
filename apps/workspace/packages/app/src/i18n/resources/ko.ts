@@ -2395,6 +2395,15 @@ export const ko: TranslationResources = {
       errorTitle: "오류",
     },
     device: {
+      pilsnerTitle: "Pilsner 초대",
+      pilsnerDescription: "읽기 전용으로 접근할 수 있는 일회용 초대를 만드세요. 10분 후 만료됩니다.",
+      pilsnerGenerate: "초대 만들기",
+      pilsnerCopy: "초대 복사",
+      pilsnerPrivate: "초대하려는 사람에게만 이 초대를 공유하세요.",
+      pilsnerCommand: "다른 기기에서 {{command}}를 실행하고 터미널에 초대를 붙여넣으세요.",
+      pilsnerRelayDisabled: "릴레이가 구성되지 않았습니다. 초대를 만들기 전에 호스트 운영자에게 구성을 요청하세요.",
+      pilsnerExpired: "이 초대는 만료되었습니다. 기기를 연결하려면 새 초대를 만드세요.",
+      pilsnerCopyFailed: "초대를 복사할 수 없습니다.",
       loadingOffer: "페어링 정보 불러오는 중...",
       failedToLoadOffer: "페어링 정보를 불러오지 못했습니다.",
       relayDisabled:

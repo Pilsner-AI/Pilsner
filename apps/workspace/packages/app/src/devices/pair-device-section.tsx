@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+// Modified for Pilsner: native invitations are explicit and never cached.
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Text, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import * as QRCode from "qrcode";
@@ -23,6 +24,7 @@ import { useSessionStore, type DaemonServerInfo } from "@/stores/session-store";
 import type { Theme } from "@/styles/theme";
 import { FormTextInput } from "@/components/ui/form-field";
 import type { EditingTextInputHandle } from "@/components/ui/text-input";
+import { createPilsnerPairingInvitation } from "./pilsner-pairing-invitation";
 
 const RELAY_DOCS_URL = "https://paseo.sh/docs/security";
 export const CONNECTIVITY_DOCS_URL = "https://paseo.sh/docs/connectivity";
@@ -52,11 +54,117 @@ function canOfferSetPassword(
 
 export interface PairDeviceSectionProps {
   serverId: string;
+  visible?: boolean;
   onClose: () => void;
   onOpenPassword?: () => void;
 }
 
-export function PairDeviceSection({ serverId, onClose, onOpenPassword }: PairDeviceSectionProps) {
+export function PairDeviceSection({ visible = true, ...props }: PairDeviceSectionProps) {
+  const client = useHostRuntimeClient(props.serverId);
+  const runtime = useHostRuntimeSnapshot(props.serverId);
+  const features = useSessionStore((state) => state.sessions[props.serverId]?.serverInfo?.features)
+    ?? client?.getLastServerInfoMessage()?.features;
+  if (features?.pilsnerPairingInvitations === true) {
+    return visible ? (
+      <PilsnerPairingSection
+        key={props.serverId}
+        client={client}
+        online={runtime?.connectionStatus === "online"}
+      />
+    ) : null;
+  }
+  return <LegacyPairDeviceSection {...props} />;
+}
+
+function PilsnerPairingSection({
+  client,
+  online,
+}: {
+  client: ReturnType<typeof useHostRuntimeClient>;
+  online: boolean;
+}) {
+  const { t } = useTranslation();
+  const [invitation] = useState(createPilsnerPairingInvitation);
+  const state = useSyncExternalStore(invitation.subscribe, invitation.getState, invitation.getState);
+  const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState(false);
+  useEffect(() => () => invitation.reset(), [invitation, client, online]);
+
+  async function copy() {
+    const token = invitation.getValidToken();
+    if (!token || !online) return;
+    try {
+      if (!(await Clipboard.setStringAsync(token))) throw new Error();
+      setCopied(true);
+      setCopyError(false);
+    } catch {
+      setCopyError(true);
+    }
+  }
+
+  function generate() {
+    if (!client || !online) return;
+    setCopied(false);
+    setCopyError(false);
+    void invitation.generate(() => client.getDaemonPairingOffer());
+  }
+
+  return (
+    <View testID="pilsner-pairing-invitation" style={styles.offer}>
+      <Text style={styles.consentDescription}>{t("pairing.device.pilsnerDescription")}</Text>
+      {!online ? (
+        <Alert size="sm" variant="warning" description={t("workspace.terminal.hostDisconnected")} />
+      ) : state.phase === "ready" ? (
+        <>
+          <Text style={styles.consentDescription}>{t("pairing.device.pilsnerPrivate")}</Text>
+          <Text style={styles.directHint}>
+            {t("pairing.device.pilsnerCommand", { command: "pilsner host add - --name DEVICE" })}
+          </Text>
+          <Button
+            variant="outline"
+            leftIcon={copied ? Check : Copy}
+            onPress={() => void copy()}
+            testID="pilsner-pairing-invitation-copy"
+          >
+            {t(copied ? "pairing.device.copied" : "pairing.device.pilsnerCopy")}
+          </Button>
+          {copyError ? (
+            <Alert size="sm" variant="error" description={t("pairing.device.pilsnerCopyFailed")} />
+          ) : null}
+        </>
+      ) : (
+        <>
+          {state.phase === "unconfigured" ? (
+            <Alert
+              size="sm"
+              variant="warning"
+              description={t("pairing.device.pilsnerRelayDisabled")}
+              testID="pilsner-pairing-relay-disabled"
+            />
+          ) : null}
+          {state.phase === "expired" || state.phase === "error" ? (
+            <Alert
+              size="sm"
+              variant={state.phase === "expired" ? "warning" : "error"}
+              description={t(state.phase === "expired" ? "pairing.device.pilsnerExpired" : "pairing.device.failedToLoadOffer")}
+            />
+          ) : null}
+          <Button
+            variant="default"
+            loading={state.phase === "loading"}
+            disabled={!client}
+            onPress={generate}
+            testID="pilsner-pairing-invitation-generate"
+          >
+            {t("pairing.device.pilsnerGenerate")}
+          </Button>
+        </>
+      )}
+    </View>
+  );
+}
+
+function LegacyPairDeviceSection({ serverId, onClose, onOpenPassword }: PairDeviceSectionProps) {
   const { t } = useTranslation();
   const client = useHostRuntimeClient(serverId);
   const runtimeSnapshot = useHostRuntimeSnapshot(serverId);

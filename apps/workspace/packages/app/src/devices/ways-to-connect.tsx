@@ -1,5 +1,7 @@
+// Modified for Pilsner: present native invitations as their own connection method.
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useSessionStore } from "@/stores/session-store";
 import { SettingsCard, SettingsDetailRow, SettingsSection } from "@/components/settings";
 import { PairDeviceModal } from "./pair-device-modal";
 import { CONNECTIVITY_DOCS_URL } from "./pair-device-section";
@@ -18,6 +20,9 @@ export interface WaysToConnectProps {
 export function WaysToConnect({ serverId, onOpenRelay }: WaysToConnectProps) {
   const { t } = useTranslation();
   const [pairing, setPairing] = useState(false);
+  const native = useSessionStore(
+    (state) => state.sessions[serverId]?.serverInfo?.features?.pilsnerPairingInvitations === true,
+  );
   const openPairing = useCallback(() => {
     if (onOpenRelay) {
       onOpenRelay();
@@ -39,10 +44,10 @@ export function WaysToConnect({ serverId, onOpenRelay }: WaysToConnectProps) {
     <SettingsSection title={t("devices.waysToConnect")} link={docsLink}>
       <SettingsCard>
         <SettingsDetailRow
-          label={t("devices.relay.title")}
-          hint={t("devices.relay.hint")}
+          label={t(native ? "pairing.device.pilsnerTitle" : "devices.relay.title")}
+          hint={t(native ? "pairing.device.pilsnerDescription" : "devices.relay.hint")}
           onPress={openPairing}
-          testID="devices-relay"
+          testID={native ? "devices-pilsner-invitation" : "devices-relay"}
         />
         <TailscaleRow serverId={serverId} />
       </SettingsCard>

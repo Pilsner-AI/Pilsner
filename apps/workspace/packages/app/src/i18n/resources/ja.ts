@@ -2390,6 +2390,15 @@ export const ja: TranslationResources = {
       errorTitle: "エラー",
     },
     device: {
+      pilsnerTitle: "Pilsner の招待",
+      pilsnerDescription: "読み取り専用のアクセスを許可する、1 回限りの招待を作成します。有効期限は 10 分です。",
+      pilsnerGenerate: "招待を作成",
+      pilsnerCopy: "招待をコピー",
+      pilsnerPrivate: "招待する相手だけに、この招待を共有してください。",
+      pilsnerCommand: "別のデバイスで {{command}} を実行し、招待をターミナルに貼り付けてください。",
+      pilsnerRelayDisabled: "リレーが設定されていません。招待を作成する前に、ホストの管理者に設定を依頼してください。",
+      pilsnerExpired: "この招待は期限切れです。デバイスをペアリングするには、新しい招待を作成してください。",
+      pilsnerCopyFailed: "招待をコピーできませんでした。",
       loadingOffer: "ペアリングオファーを読み込み中...",
       failedToLoadOffer: "ペアリングオファーの読み込みに失敗しました。",
       relayDisabled:

@@ -2410,6 +2410,17 @@ export const ptBR: TranslationResources = {
       errorTitle: "Erro",
     },
     device: {
+      pilsnerTitle: "Convite do Pilsner",
+      pilsnerDescription:
+        "Crie um convite de uso único com acesso somente para leitura. Ele expira em 10 minutos.",
+      pilsnerGenerate: "Criar convite",
+      pilsnerCopy: "Copiar convite",
+      pilsnerPrivate: "Compartilhe este convite em particular com a pessoa que deseja convidar.",
+      pilsnerCommand: "No outro dispositivo, execute {{command}} e cole o convite no terminal.",
+      pilsnerRelayDisabled:
+        "O retransmissor não está configurado. Peça ao operador do host para configurá-lo antes de criar um convite.",
+      pilsnerExpired: "Este convite expirou. Crie outro para parear um dispositivo.",
+      pilsnerCopyFailed: "Não foi possível copiar o convite.",
       loadingOffer: "Carregando oferta de pareamento...",
       failedToLoadOffer: "Falha ao carregar oferta de pareamento.",
       relayDisabled: "Relay não está ativado. Ative o relay para parear um dispositivo.",

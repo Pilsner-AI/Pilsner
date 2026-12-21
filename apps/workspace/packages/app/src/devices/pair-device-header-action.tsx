@@ -1,3 +1,4 @@
+// Modified for Pilsner: keep native invitation visibility scoped to this sheet.
 import { useCallback, useMemo, useState } from "react";
 import Plus from "lucide-react-native/icons/plus";
 import { useTranslation } from "react-i18next";
@@ -5,6 +6,7 @@ import { withUnistyles } from "react-native-unistyles";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
 import { Button } from "@/components/ui/button";
 import type { Theme } from "@/styles/theme";
+import { useSessionStore } from "@/stores/session-store";
 import { PairDeviceSection } from "./pair-device-section";
 import { DaemonPasswordFormContent } from "./daemon-password-sheet";
 import { WaysToConnect } from "./ways-to-connect";
@@ -22,6 +24,9 @@ type PairStep = "ways" | "relay" | "password";
 export function PairDeviceHeaderAction({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const [visible, setVisible] = useState(false);
+  const native = useSessionStore(
+    (state) => state.sessions[serverId]?.serverInfo?.features?.pilsnerPairingInvitations === true,
+  );
   const [step, setStep] = useState<PairStep>("ways");
 
   const handleOpen = useCallback(() => {
@@ -51,7 +56,7 @@ export function PairDeviceHeaderAction({ serverId }: { serverId: string }) {
     }
     if (step === "relay") {
       return {
-        title: t("devices.relay.title"),
+        title: t(native ? "pairing.device.pilsnerTitle" : "devices.relay.title"),
         back: {
           onPress: handleBackToWays,
           label: t("common.actions.back"),
@@ -61,7 +66,7 @@ export function PairDeviceHeaderAction({ serverId }: { serverId: string }) {
     return {
       title: t("settings.host.pairDevices.rowTitle"),
     };
-  }, [handleBackToRelay, handleBackToWays, step, t]);
+  }, [handleBackToRelay, handleBackToWays, native, step, t]);
 
   let sheetTestID = "devices-pair-sheet";
   if (step === "relay") sheetTestID = "devices-relay-pairing";
@@ -82,6 +87,7 @@ export function PairDeviceHeaderAction({ serverId }: { serverId: string }) {
     sheetContent = (
       <PairDeviceSection
         serverId={serverId}
+        visible={visible}
         onClose={handleClose}
         onOpenPassword={handleOpenPassword}
       />

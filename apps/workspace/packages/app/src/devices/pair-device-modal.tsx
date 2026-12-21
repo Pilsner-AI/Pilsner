@@ -1,8 +1,10 @@
+// Modified for Pilsner: close clears the native invitation.
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
 import { PairDeviceSection } from "@/devices/pair-device-section";
 import { DaemonPasswordFormContent } from "@/devices/daemon-password-sheet";
+import { useSessionStore } from "@/stores/session-store";
 
 export interface PairDeviceModalProps {
   serverId: string;
@@ -16,6 +18,9 @@ const SNAP_POINTS: string[] = ["80%", "92%"];
 export function PairDeviceModal({ serverId, visible, onClose, testID }: PairDeviceModalProps) {
   const { t } = useTranslation();
   const [step, setStep] = useState<"relay" | "password">("relay");
+  const native = useSessionStore(
+    (state) => state.sessions[serverId]?.serverInfo?.features?.pilsnerPairingInvitations === true,
+  );
 
   const handleOpenPassword = useCallback(() => setStep("password"), []);
   const handleBackToRelay = useCallback(() => setStep("relay"), []);
@@ -31,8 +36,8 @@ export function PairDeviceModal({ serverId, visible, onClose, testID }: PairDevi
               label: t("common.actions.back"),
             },
           }
-        : { title: t("settings.host.pairDevices.rowTitle") },
-    [handleBackToRelay, step, t],
+        : { title: t(native ? "pairing.device.pilsnerTitle" : "settings.host.pairDevices.rowTitle") },
+    [handleBackToRelay, native, step, t],
   );
 
   return (
@@ -56,6 +61,7 @@ export function PairDeviceModal({ serverId, visible, onClose, testID }: PairDevi
       ) : (
         <PairDeviceSection
           serverId={serverId}
+          visible={visible}
           onClose={onClose}
           onOpenPassword={handleOpenPassword}
         />
