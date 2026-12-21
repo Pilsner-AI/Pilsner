@@ -10,6 +10,14 @@ const alphaToken = "synthetic-alpha-credential";
 const betaToken = "synthetic-beta-credential";
 const calls = [];
 const unauthorized = [];
+const batches = [];
+const rawPolicy = "synthetic-raw-signed-policy";
+const batch = (machine) => JSON.stringify({
+  license_revision: 7, policies: [{ machine_id: machine, signed: rawPolicy }],
+}, null, 2);
+let rolloutOutcome = 200;
+let holdPreview = false;
+let pendingPreview;
 const types = new Map([
   ["/console", ["index.html", "text/html"]],
   ["/console/site.css", ["site.css", "text/css"]],
@@ -45,6 +53,38 @@ const server = createServer(async (req, res) => {
     return;
   }
   if (url.pathname === "/favicon.ico") {
+    res.writeHead(204).end();
+    return;
+  }
+  const rollout = /^\/v1\/organizations\/(alpha|beta)\/policy-rollouts(\/preview)?$/.exec(url.pathname);
+  if (rollout && req.method === "POST") {
+    const [, org, previewPath] = rollout;
+    if (req.headers.authorization !== "Bearer " + (org === "alpha" ? alphaToken : betaToken)) {
+      unauthorized.push(org);
+      res.writeHead(401).end();
+      return;
+    }
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = Buffer.concat(chunks).toString("utf8");
+    const { policies, license_revision } = JSON.parse(body);
+    const preview = Boolean(previewPath);
+    batches.push({ org, preview, body });
+    if (preview && holdPreview) await new Promise((resolve) => { pendingPreview = resolve; });
+    res.setHeader("Content-Type", "application/json");
+    if (rolloutOutcome !== 200) {
+      res.writeHead(rolloutOutcome).end(JSON.stringify({ detail: rawPolicy }));
+      return;
+    }
+    res.end(JSON.stringify({
+      organization_id: org, preview, license_revision,
+      machines: policies.map(({ machine_id }) => ({ machine_id, revision: 9, changed: true })),
+    }));
+    return;
+  }
+  if (url.pathname === "/v1/organizations/alpha/license" && req.method === "PUT"
+      && req.headers.authorization === "Bearer " + alphaToken) {
+    for await (const unused of req) void unused;
     res.writeHead(204).end();
     return;
   }
@@ -136,6 +176,75 @@ try {
   await firstPage.click();
   await ready("Showing 25 machines for alpha.");
 
+  const rollout = page.getByRole("region", { name: "Roll out signed policies" });
+  const upload = rollout.getByLabel("Policy batch");
+  const preview = rollout.getByRole("button", { name: "Preview batch" });
+  const publish = rollout.getByRole("button", { name: "Publish batch" });
+  const rolloutStatus = (expected) => rollout.getByRole("status").getByText(expected).waitFor();
+  async function select(body) {
+    await upload.setInputFiles({ name: "fixture.json", mimeType: "application/json", buffer: Buffer.from(body) });
+  }
+  assert.ok(await publish.isDisabled());
+  await select("x".repeat(2 * 1024 * 1024 + 1));
+  await preview.click();
+  await rolloutStatus("Choose a nonempty JSON policy batch no larger than 2 MiB.");
+  assert.equal(batches.length, 0);
+  await select(batch("Alpha-02"));
+  await preview.click();
+  await rolloutStatus("Review the preview, then choose Publish batch when ready.");
+  assert.deepEqual(batches.map((entry) => entry.preview), [true]);
+  await rollout.getByText("Policy revision 9", { exact: true }).waitFor();
+
+  await select(batch("Alpha-03"));
+  assert.ok(await publish.isDisabled());
+  assert.ok(await rollout.locator("#rollout-review").isHidden());
+  await preview.click();
+  await rolloutStatus("Review the preview, then choose Publish batch when ready.");
+  const install = page.locator("#install");
+  await install.getByLabel("Signed document").setInputFiles({
+    name: "license.json", mimeType: "application/json", buffer: Buffer.from("{}"),
+  });
+  await install.getByRole("button", { name: "Install document" }).click();
+  await page.locator("#notice").getByText("Signed document installed.", { exact: true }).waitFor();
+  assert.ok(await publish.isDisabled());
+
+  await preview.click();
+  await rolloutStatus("Review the preview, then choose Publish batch when ready.");
+  rolloutOutcome = 503;
+  await publish.click();
+  await rolloutStatus("Could not confirm publication. Refresh the fleet and preview the batch again before retrying.");
+  assert.ok(await publish.isDisabled());
+  assert.equal(batches.filter((entry) => !entry.preview).length, 1);
+  assert.equal(batches.at(-1).body, batch("Alpha-03"));
+
+  rolloutOutcome = 403;
+  await preview.click();
+  await rolloutStatus("You do not have access to preview policy rollouts.");
+  assert.ok(await publish.isDisabled());
+  rolloutOutcome = 200;
+  await preview.click();
+  await rolloutStatus("Review the preview, then choose Publish batch when ready.");
+  const reload = page.waitForRequest((req) => req.url() === origin + "/v1/organizations/alpha/machines?limit=25");
+  await publish.evaluate((button) => { button.click(); button.click(); });
+  await reload;
+  await rolloutStatus("Policy batch published.");
+  assert.ok(await publish.isDisabled());
+  assert.equal(batches.filter((entry) => !entry.preview).length, 2);
+  assert.equal(batches.at(-1).body, batches.at(-2).body);
+  await ready("Showing 25 machines for alpha.");
+  assert.ok(!(await rollout.innerText()).includes(rawPolicy));
+
+  holdPreview = true;
+  const requested = page.waitForRequest((req) => req.url().endsWith("/policy-rollouts/preview"));
+  await preview.click();
+  await requested;
+  await select(batch("Alpha-04"));
+  assert.ok(await publish.isDisabled());
+  await rolloutStatus("Preview the selected batch before publishing.");
+  assert.ok(pendingPreview, "preview did not reach the fixture");
+  pendingPreview();
+  holdPreview = false;
+
   denyAlpha = true;
   await refresh.click();
   await ready("Could not load the fleet inventory. Check your management access and refresh to try again.");
@@ -156,6 +265,8 @@ try {
   assert.ok(pendingAlpha, "the fixture did not receive the delayed request");
   pendingAlpha();
   assert.equal(await rows.count(), 1);
+  assert.ok(await publish.isDisabled());
+  assert.equal(await upload.inputValue(), "");
   assert.equal(await rows.getByText("Alpha-01", { exact: true }).count(), 0);
   assert.equal(await fleet.locator("#fleet-revision").innerText(), "-");
   assert.equal(await scope.getByLabel("Management token").inputValue(), "");
@@ -172,9 +283,10 @@ try {
   assert.deepEqual(calls.at(-1), { org: "beta", after: null, limit: "25" });
   assert.deepEqual(unauthorized, [], "credential crossed its organization boundary");
   assert.deepEqual(exceptions, []);
-  console.log("PASS fleet console: inventory, responsive layout, pagination, access error, and scope change");
+  console.log("PASS fleet console: inventory, responsive layout, pagination, scope changes, rollout review and publication");
 } finally {
   pendingAlpha?.();
+  pendingPreview?.();
   await browser?.close();
   await new Promise((resolve) => server.close(resolve));
 }

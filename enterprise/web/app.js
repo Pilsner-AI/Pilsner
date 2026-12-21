@@ -27,7 +27,7 @@ async function request(path, options = {}, session = scope) {
   });
   const payload = response.status === 204 ? null : await response.json().catch(() => null);
   session.abort.signal.throwIfAborted();
-  if (!response.ok) throw new Error(human(payload?.detail || payload?.error || `request failed (${response.status})`));
+  if (!response.ok) throw Object.assign(new Error(human(payload?.detail || payload?.error || `request failed (${response.status})`)), { status: response.status });
   return payload;
 }
 
@@ -165,6 +165,135 @@ action("fleet-refresh", () => loadFleet());
 action("fleet-first", () => loadFleet());
 action("fleet-next", () => { if (fleet.next) return loadFleet(fleet.next); });
 
+const MAX_BATCH = 2 * 1024 * 1024;
+const rolloutFile = el("rollout-file");
+let rollout = {};
+
+function rolloutNote(value, error = false) {
+  el("rollout-note").textContent = value;
+  el("rollout-note").classList.toggle("error", error);
+}
+
+function rolloutControls() {
+  const connected = Boolean(scope.org && scope.token);
+  rolloutFile.disabled = !connected || rollout.busy === "publishing";
+  el("rollout-preview").disabled = !connected || !rolloutFile.files.length || !!rollout.busy || !!scope.installing;
+  el("rollout-publish").disabled = !rollout.body || !!rollout.busy || !!scope.installing;
+  el("rollout-review").setAttribute("aria-busy", String(!!rollout.busy));
+}
+
+function resetRollout(note) {
+  rollout = {};
+  el("rollout-review").hidden = true;
+  el("rollout-summary").textContent = "";
+  el("rollout-machines").replaceChildren();
+  rolloutNote(note);
+  rolloutControls();
+}
+
+rolloutFile.addEventListener("change", () => resetRollout(
+  rolloutFile.files.length ? "Preview the selected batch before publishing." : "Choose a policy batch to preview.",
+));
+
+function reviewRollout(result, review, preview) {
+  const revision = result?.license_revision;
+  const machines = result?.machines;
+  if (result?.organization_id !== scope.org || revision !== review.revision || result.preview !== preview ||
+      !Array.isArray(machines) || machines.length !== review.ids.size) throw new Error("Invalid rollout response");
+  const remaining = new Set(review.ids);
+  if (!machines.every((row) => row && remaining.delete(row.machine_id) &&
+      Number.isSafeInteger(row.revision) && row.revision > 0 && typeof row.changed === "boolean")) {
+    throw new Error("Invalid rollout response");
+  }
+  const changed = machines.filter((row) => row.changed).length;
+  el("rollout-result-title").textContent = preview ? "Preview" : "Publish result";
+  el("rollout-summary").textContent = "License revision " + revision + " / " + changed +
+    (preview ? " to update" : " updated") + " / " + (machines.length - changed) + " unchanged";
+  el("rollout-machines").replaceChildren(...machines.map((row) => {
+    const item = element("li", undefined, "rollout-machine");
+    item.append(element("strong", row.machine_id), element("span", "Policy revision " + row.revision),
+      element("span", row.changed ? (preview ? "Will update" : "Updated") : "Unchanged", "fleet-state"));
+    return item;
+  }));
+  el("rollout-review").hidden = false;
+}
+
+action("rollout-form", async (_, session) => {
+  if (rollout.busy || session.installing || !session.org || !session.token) return;
+  const file = rolloutFile.files[0];
+  resetRollout("Reading policy batch...");
+  const current = rollout;
+  current.busy = "previewing";
+  rolloutControls();
+  try {
+    if (!file || !file.size || file.size > MAX_BATCH) {
+      rolloutNote("Choose a nonempty JSON policy batch no larger than 2 MiB.", true);
+      return;
+    }
+    const body = await file.text();
+    if (current !== rollout) return;
+    let batch;
+    try { batch = JSON.parse(body); } catch { /* Report validation without echoing file content. */ }
+    const { license_revision: revision, policies } = batch ?? {};
+    if (!Number.isSafeInteger(revision) || revision < 1 || !Array.isArray(policies) || !policies.length ||
+        !policies.every((entry) => typeof entry?.machine_id === "string" && entry.machine_id &&
+          typeof entry.signed === "string" && entry.signed)) {
+      rolloutNote("The JSON batch must include a license revision and signed policies for named machines.", true);
+      return;
+    }
+    const ids = new Set(policies.map((entry) => entry.machine_id));
+    if (ids.size !== policies.length) {
+      rolloutNote("The batch contains more than one policy for the same machine.", true);
+      return;
+    }
+    const result = await request("/policy-rollouts/preview", { method: "POST", body }, session);
+    if (current !== rollout) return;
+    reviewRollout(result, { revision, ids }, true);
+    Object.assign(current, { file, revision, ids, body });
+    rolloutNote("Review the preview, then choose Publish batch when ready.");
+  } catch (error) {
+    if (current !== rollout) return;
+    rolloutNote(error.status === 401 || error.status === 403
+      ? "You do not have access to preview policy rollouts."
+      : "Could not preview this batch. Check the file and current license, then preview again.", true);
+  } finally {
+    if (current === rollout) {
+      current.busy = null;
+      rolloutControls();
+    }
+  }
+});
+
+action("rollout-publish", async (_, session) => {
+  const current = rollout;
+  if (!current.body || rolloutFile.files[0] !== current.file || current.busy || session.installing) return;
+  const body = current.body;
+  current.body = null;
+  current.busy = "publishing";
+  rolloutNote("Publishing policy batch...");
+  rolloutControls();
+  try {
+    const result = await request("/policy-rollouts", { method: "POST", body }, session);
+    if (current !== rollout) return;
+    reviewRollout(result, current, false);
+    rolloutNote("Policy batch published. The fleet will show a policy as served after management returns it to a machine.");
+    resetFleet();
+    void loadFleet();
+  } catch (error) {
+    if (current !== rollout) return;
+    const denied = error.status === 401 || error.status === 403;
+    resetRollout("");
+    rolloutNote(denied
+      ? "You do not have access to publish policy rollouts. Preview again after restoring access."
+      : "Could not confirm publication. Refresh the fleet and preview the batch again before retrying.", true);
+  } finally {
+    if (current === rollout) {
+      current.busy = null;
+      rolloutControls();
+    }
+  }
+});
+
 action("scope", async (values) => {
   scope.abort.abort();
   const session = {
@@ -175,6 +304,8 @@ action("scope", async (values) => {
   };
   scope = session;
   el("scope").elements.token.value = "";
+  el("rollout-form").reset();
+  resetRollout("Choose a policy batch to preview.");
   auditAfter = 0;
   el("audit-rows").replaceChildren();
   el("directory-list").replaceChildren();
@@ -190,13 +321,23 @@ action("scope", async (values) => {
 action("install", async (values, session) => {
   const doc = values.get("document");
   if (doc.size <= 0 || doc.size > 256 * 1024) throw new Error("Choose a signed JSON document under 256 KiB.");
+  if (session.installing || rollout.busy === "publishing") {
+    throw new Error("Wait for the current policy operation to finish.");
+  }
   const path = values.get("kind") === "policy" ? machine(session) + "/policy" : "/license";
-  await request(path, { method: "PUT", body: JSON.stringify({ signed: await doc.text() }) }, session);
-  el("install").reset();
-  resetFleet();
-  await Promise.all([refresh(session), loadFleet()]);
-  session.abort.signal.throwIfAborted();
-  message("Signed document installed.");
+  session.installing = true;
+  resetRollout("Preview the batch again after the signed document installation.");
+  try {
+    await request(path, { method: "PUT", body: JSON.stringify({ signed: await doc.text() }) }, session);
+    el("install").reset();
+    resetFleet();
+    await Promise.all([refresh(session), loadFleet()]);
+    session.abort.signal.throwIfAborted();
+    message("Signed document installed.");
+  } finally {
+    session.installing = false;
+    if (session === scope) rolloutControls();
+  }
 });
 
 async function directory(resource) {

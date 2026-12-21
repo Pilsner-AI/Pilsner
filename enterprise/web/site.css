@@ -65,3 +65,7 @@ th{font:700 .8rem "Courier New",monospace;color:var(--leaf)}
 .fleet [hidden]{display:none}
 .fleet button:disabled{cursor:default;opacity:.61}
 @media(max-width:680px){.fleet-machine{grid-template-columns:1fr}.fleet-identity{flex-direction:row;align-items:center;flex-wrap:wrap}.masthead nav{gap:.8rem;flex-wrap:wrap}}
+.rollout form{max-width:38rem}
+.rollout h3{font:700 1.35rem Georgia,"Times New Roman",serif;margin:0}
+.rollout-machine{display:grid;grid-template-columns:minmax(0,2fr) 1fr auto;gap:.65rem;align-items:center;padding:.6rem .75rem;border:1px solid #d4d9c9;border-radius:.45rem;overflow-wrap:anywhere}
+@media(max-width:480px){.rollout-machine{grid-template-columns:1fr;justify-items:start}}
