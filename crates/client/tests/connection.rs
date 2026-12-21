@@ -254,6 +254,27 @@ async fn cancelling_admitted_write_requires_a_new_socket() {
     }).await.unwrap();
 }
 
+#[tokio::test]
+async fn close_reports_an_incomplete_logical_message() {
+    let (listener, url) = listener().await;
+    let server = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut ws = accept_async(socket).await.unwrap();
+        let _ = read_frame(&mut ws).await;
+        ws.send(server_info(1, "0.21.3", json!({"binaryChunkingV1":true})))
+            .await
+            .unwrap();
+        ws.send(Message::Binary(vec![0x31, 1, 1, 1, 42].into()))
+            .await
+            .unwrap();
+        ws.close(None).await.unwrap();
+    });
+    let mut client = Client::connect(&url, Auth::None).await.unwrap();
+    let error = client.recv_frame().await.unwrap_err();
+    assert!(error.to_string().contains("truncated chunked message"));
+    server.await.unwrap();
+}
+
 async fn reject(frame: Message, auth: Auth) -> anyhow::Error {
     let (listener, url) = listener().await;
     let server = tokio::spawn(async move {

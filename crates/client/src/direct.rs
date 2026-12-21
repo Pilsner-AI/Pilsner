@@ -71,6 +71,7 @@ impl Session {
             }
             self.decoder.push(frame)?;
         }
+        self.decoder.finish()?;
         anyhow::bail!("host disconnected")
     }
 
