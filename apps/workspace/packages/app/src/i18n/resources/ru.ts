@@ -2247,6 +2247,8 @@ export const ru: TranslationResources = {
         open: "Посмотреть агентов",
         title: "Недавние агенты",
         refresh: "Обновить",
+        nextAgents: "Следующие агенты",
+        previousAgents: "Предыдущие агенты",
         older: "Более ранние сообщения",
         newer: "Более новые сообщения",
         loading: "Загрузка агентов…",

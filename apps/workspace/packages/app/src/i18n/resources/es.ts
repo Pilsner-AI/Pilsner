@@ -2260,6 +2260,8 @@ export const es: TranslationResources = {
         open: "Ver agentes",
         title: "Agentes recientes",
         refresh: "Actualizar",
+        nextAgents: "Agentes siguientes",
+        previousAgents: "Agentes anteriores",
         older: "Mensajes anteriores",
         newer: "Mensajes más recientes",
         loading: "Cargando agentes…",

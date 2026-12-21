@@ -2230,6 +2230,8 @@ export const ko: TranslationResources = {
         open: "에이전트 보기",
         title: "최근 에이전트",
         refresh: "새로 고침",
+        nextAgents: "다음 에이전트",
+        previousAgents: "이전 에이전트",
         older: "이전 메시지",
         newer: "최신 메시지",
         loading: "에이전트 불러오는 중…",

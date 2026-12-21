@@ -14,15 +14,25 @@ import { isWeb } from "@/constants/platform";
 import { PairedPromptQueue } from "./paired-agent-queue";
 
 const AGENT_LIMIT = 30;
+const AGENT_BACK_LIMIT = 32;
+const AGENT_CURSOR_LIMIT = 4096;
 const MESSAGE_LIMIT = 24;
 const TEXT_LIMIT = 4096;
 
 type Agent = { id: string; title: string | null };
 type Line = { role: "user" | "assistant"; text: string };
 type Cursor = NonNullable<PaseoAgentTimelineRefetchOptions["cursor"]>;
-type Navigation = { direction: "tail" } | { direction: "before" | "after"; cursor: Cursor };
+type Navigation =
+  | { direction: "tail" }
+  | { direction: "before" | "after"; cursor: Cursor };
 type Page = { lines: Line[]; earlier: Cursor | null; newer: Cursor | null };
-type Route = PaseoApi & { readonly routeSignal?: AbortSignal; readonly canQueuePrompt?: boolean };
+type DirectoryPosition = { cursor: string | null; previous: (string | null)[] };
+type DirectoryPage = { position: DirectoryPosition; next: string | null };
+const FIRST_PAGE: DirectoryPosition = { cursor: null, previous: [] };
+type Route = PaseoApi & {
+  readonly routeSignal?: AbortSignal;
+  readonly canQueuePrompt?: boolean;
+};
 type Scope = {
   owner: PaseoApi;
   route?: Route;
@@ -31,6 +41,7 @@ type Scope = {
 };
 type Reader = {
   agents: Agent[];
+  directory: DirectoryPage;
   selected: string | null;
   page: Page | null;
   status: "connecting" | "loading" | "ready" | "failed";
@@ -86,31 +97,64 @@ export function PairedAgentReader({
   async function snapshot(
     scope: Scope,
     selected: string | null,
-    list = true,
-    navigation: Navigation = { direction: "tail" },
+    options: { directory?: DirectoryPosition; navigation?: Navigation } = {}
   ) {
     const current = scope.route;
     if (!current || route.current !== scope) return;
+    const { directory: position, navigation = { direction: "tail" } } = options;
     const revision = ++scope.revision;
     const active = () =>
-      route.current === scope && revision === scope.revision && !current.routeSignal?.aborted;
+      route.current === scope &&
+      revision === scope.revision &&
+      !current.routeSignal?.aborted;
+    const loadingDirectory = position ? { position, next: null } : null;
     setReader((previous) =>
-      previous ? { ...previous, selected, page: null, status: "loading" } : null,
+      previous
+        ? {
+            ...previous,
+            selected,
+            page: null,
+            status: "loading",
+            ...(loadingDirectory
+              ? { agents: [], directory: loadingDirectory }
+              : {}),
+          }
+        : null
     );
+    let agents: Agent[] | undefined;
+    let directoryPage: DirectoryPage | undefined;
     try {
-      let agents: Agent[] | undefined;
-      if (list) {
+      if (position) {
         const directory = await current.agents.list({
           scope: "active",
           filter: { includeArchived: false },
-          page: { limit: AGENT_LIMIT },
+          page: {
+            limit: AGENT_LIMIT,
+            ...(position.cursor ? { cursor: position.cursor } : {}),
+          },
         });
         if (!active()) return;
         agents = directory.entries
           .slice(0, AGENT_LIMIT)
           .filter(({ agent }) => !agent.archivedAt)
-          .map(({ agent }) => ({ id: agent.id, title: agent.title?.slice(0, 256) ?? null }));
+          .map(({ agent }) => ({
+            id: agent.id,
+            title: agent.title?.slice(0, 256) ?? null,
+          }));
         if (!agents.some((agent) => agent.id === selected)) selected = null;
+        const next = directory.pageInfo?.hasMore
+          ? directory.pageInfo.nextCursor
+          : null;
+        directoryPage = {
+          position,
+          next:
+            next &&
+            next.length <= AGENT_CURSOR_LIMIT &&
+            next !== position.cursor &&
+            !position.previous.includes(next)
+              ? next
+              : null,
+        };
       }
       let timeline: Page | null = null;
       if (selected) {
@@ -121,17 +165,28 @@ export function PairedAgentReader({
         });
         if (!active()) return;
         const wrongEpoch =
-          (navigation.direction !== "tail" && page.epoch !== navigation.cursor.epoch) ||
-          [page.startCursor, page.endCursor].some((cursor) => cursor && cursor.epoch !== page.epoch);
+          (navigation.direction !== "tail" &&
+            page.epoch !== navigation.cursor.epoch) ||
+          [page.startCursor, page.endCursor].some(
+            (cursor) => cursor && cursor.epoch !== page.epoch
+          );
         if (
-          page.error || page.agentId !== selected || page.projection !== "projected" ||
-          page.reset || page.staleCursor || page.gap || wrongEpoch
+          page.error ||
+          page.agentId !== selected ||
+          page.projection !== "projected" ||
+          page.reset ||
+          page.staleCursor ||
+          page.gap ||
+          wrongEpoch
         ) {
           throw new Error("Projected conversation unavailable");
         }
         const lines: Line[] = [];
         for (const { item } of page.entries.slice(-MESSAGE_LIMIT)) {
-          if (item.type === "user_message" || item.type === "assistant_message") {
+          if (
+            item.type === "user_message" ||
+            item.type === "assistant_message"
+          ) {
             lines.push({
               role: item.type === "user_message" ? "user" : "assistant",
               text: item.text.slice(0, TEXT_LIMIT),
@@ -146,19 +201,70 @@ export function PairedAgentReader({
       }
       if (active()) {
         setReader((previous) =>
-          previous ? { agents: agents ?? previous.agents, selected, page: timeline, status: "ready" } : null,
+          previous
+            ? {
+                agents: agents ?? previous.agents,
+                directory: directoryPage ?? previous.directory,
+                selected,
+                page: timeline,
+                status: "ready",
+              }
+            : null
         );
       }
     } catch {
       if (active()) {
-        setReader((previous) => (previous ? { ...previous, page: null, status: "failed" } : null));
+        setReader((previous) =>
+          previous
+            ? {
+                ...previous,
+                ...(position
+                  ? {
+                      agents: agents ?? [],
+                      directory: directoryPage ?? previous.directory,
+                      selected: agents ? selected : null,
+                    }
+                  : {}),
+                page: null,
+                status: "failed",
+              }
+            : null
+        );
       }
     }
   }
 
   function navigate(direction: "before" | "after", cursor: Cursor) {
     if (route.current && reader?.selected && reader.status === "ready") {
-      void snapshot(route.current, reader.selected, false, { direction, cursor });
+      void snapshot(route.current, reader.selected, {
+        navigation: { direction, cursor },
+      });
+    }
+  }
+
+  function changeDirectory(direction: "next" | "previous") {
+    if (
+      !route.current ||
+      !reader ||
+      reader.status === "loading" ||
+      reader.status === "connecting"
+    )
+      return;
+    const { position, next } = reader.directory;
+    if (direction === "next" && next) {
+      const previous = [...position.previous, position.cursor].slice(
+        -AGENT_BACK_LIMIT
+      );
+      void snapshot(route.current, null, {
+        directory: { cursor: next, previous },
+      });
+    } else if (direction === "previous" && position.previous.length) {
+      void snapshot(route.current, null, {
+        directory: {
+          cursor: position.previous.at(-1) ?? null,
+          previous: position.previous.slice(0, -1),
+        },
+      });
     }
   }
 
@@ -166,7 +272,13 @@ export function PairedAgentReader({
     if (route.current || !client.isConnected) return;
     const scope: Scope = { owner: createPaseoApi(client), revision: 0 };
     route.current = scope;
-    setReader({ agents: [], selected: null, page: null, status: "connecting" });
+    setReader({
+      agents: [],
+      directory: { position: FIRST_PAGE, next: null },
+      selected: null,
+      page: null,
+      status: "connecting",
+    });
     try {
       const child: Route = await scope.owner.hosts.client(serverId);
       if (route.current !== scope) {
@@ -183,12 +295,18 @@ export function PairedAgentReader({
       signal.addEventListener("abort", closed, { once: true });
       scope.unsubscribe = () => signal.removeEventListener("abort", closed);
       scope.route = child;
-      await snapshot(scope, null);
+      await snapshot(scope, null, { directory: FIRST_PAGE });
     } catch {
       if (route.current === scope) {
         route.current = null;
         release(scope);
-        setReader({ agents: [], selected: null, page: null, status: "failed" });
+        setReader({
+          agents: [],
+          directory: { position: FIRST_PAGE, next: null },
+          selected: null,
+          page: null,
+          status: "failed",
+        });
       }
     }
   }
@@ -198,15 +316,28 @@ export function PairedAgentReader({
     <SettingsRow>
       {reader ? (
         <View style={styles.content} testID="devices-paired-agent-reader">
-          <View ref={heading} accessible accessibilityRole="header" tabIndex={-1}>
-            <Text style={styles.heading}>{t("devices.hosts.agentReader.title")}</Text>
+          <View
+            ref={heading}
+            accessible
+            accessibilityRole="header"
+            tabIndex={-1}
+          >
+            <Text style={styles.heading}>
+              {t("devices.hosts.agentReader.title")}
+            </Text>
           </View>
           <View style={styles.actions}>
             <Button
               variant="secondary"
-              disabled={reader.status === "loading" || reader.status === "connecting"}
+              disabled={
+                reader.status === "loading" || reader.status === "connecting"
+              }
               onPress={() =>
-                route.current ? void snapshot(route.current, reader.selected) : void open()
+                route.current
+                  ? void snapshot(route.current, reader.selected, {
+                      directory: reader.directory.position,
+                    })
+                  : void open()
               }
             >
               {t("devices.hosts.agentReader.refresh")}
@@ -223,7 +354,9 @@ export function PairedAgentReader({
             </Text>
           ) : null}
           {reader.agents.length === 0 && reader.status === "ready" ? (
-            <Text style={styles.note}>{t("devices.hosts.agentReader.empty")}</Text>
+            <Text style={styles.note}>
+              {t("devices.hosts.agentReader.empty")}
+            </Text>
           ) : null}
           {reader.agents.map((agent) => (
             <Button
@@ -231,20 +364,49 @@ export function PairedAgentReader({
               variant={reader.selected === agent.id ? "default" : "secondary"}
               accessibilityState={{ selected: reader.selected === agent.id }}
               onPress={() => {
-                if (route.current) void snapshot(route.current, agent.id, false);
+                if (route.current) void snapshot(route.current, agent.id);
               }}
             >
               {agent.title || t("devices.hosts.agentReader.untitled")}
             </Button>
           ))}
+          {reader.status === "ready" || reader.status === "failed" ? (
+            <View style={styles.actions}>
+              {reader.directory.position.previous.length > 0 ? (
+                <Button
+                  variant="secondary"
+                  testID="devices-paired-agents-previous"
+                  onPress={() => changeDirectory("previous")}
+                >
+                  {t("devices.hosts.agentReader.previousAgents")}
+                </Button>
+              ) : null}
+              {reader.directory.next ? (
+                <Button
+                  variant="secondary"
+                  testID="devices-paired-agents-next"
+                  onPress={() => changeDirectory("next")}
+                >
+                  {t("devices.hosts.agentReader.nextAgents")}
+                </Button>
+              ) : null}
+            </View>
+          ) : null}
           {reader.selected && reader.page && reader.status === "ready" ? (
-            <View style={styles.content} testID="devices-paired-agent-transcript">
+            <View
+              style={styles.content}
+              testID="devices-paired-agent-transcript"
+            >
               {reader.page.lines.length === 0 ? (
-                <Text style={styles.note}>{t("devices.hosts.agentReader.noMessages")}</Text>
+                <Text style={styles.note}>
+                  {t("devices.hosts.agentReader.noMessages")}
+                </Text>
               ) : (
                 reader.page.lines.map((line, index) => (
                   <View key={index} style={styles.line}>
-                    <Text style={styles.note}>{t(`devices.hosts.agentReader.${line.role}`)}</Text>
+                    <Text style={styles.note}>
+                      {t(`devices.hosts.agentReader.${line.role}`)}
+                    </Text>
                     <Text selectable style={styles.message}>
                       {line.text}
                     </Text>
@@ -257,7 +419,8 @@ export function PairedAgentReader({
                     variant="secondary"
                     testID="devices-paired-agent-older"
                     onPress={() => {
-                      if (reader.page?.earlier) navigate("before", reader.page.earlier);
+                      if (reader.page?.earlier)
+                        navigate("before", reader.page.earlier);
                     }}
                   >
                     {t("devices.hosts.agentReader.older")}
@@ -268,7 +431,8 @@ export function PairedAgentReader({
                     variant="secondary"
                     testID="devices-paired-agent-newer"
                     onPress={() => {
-                      if (reader.page?.newer) navigate("after", reader.page.newer);
+                      if (reader.page?.newer)
+                        navigate("after", reader.page.newer);
                     }}
                   >
                     {t("devices.hosts.agentReader.newer")}
@@ -304,7 +468,11 @@ const styles = StyleSheet.create((theme) => ({
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   heading: { color: theme.colors.foreground, fontWeight: "600" },
   note: { color: theme.colors.foregroundMuted },
-  line: { padding: 8, backgroundColor: theme.colors.surface2, borderRadius: theme.borderRadius.md },
+  line: {
+    padding: 8,
+    backgroundColor: theme.colors.surface2,
+    borderRadius: theme.borderRadius.md,
+  },
   message: {
     color: theme.colors.foreground,
     ...(isWeb ? { overflowWrap: "anywhere" as const } : {}),

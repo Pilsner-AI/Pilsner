@@ -2219,6 +2219,8 @@ export const ar: TranslationResources = {
         open: "عرض الوكلاء",
         title: "الوكلاء الأخيرون",
         refresh: "تحديث",
+        nextAgents: "الوكلاء التالون",
+        previousAgents: "الوكلاء السابقون",
         older: "الرسائل السابقة",
         newer: "الرسائل الأحدث",
         loading: "جارٍ تحميل الوكلاء…",

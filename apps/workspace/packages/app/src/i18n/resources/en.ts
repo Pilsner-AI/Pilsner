@@ -2235,6 +2235,8 @@ export const en = {
         open: "View agents",
         title: "Recent agents",
         refresh: "Refresh",
+        nextAgents: "Next agents",
+        previousAgents: "Previous agents",
         older: "Earlier messages",
         newer: "Newer messages",
         loading: "Loading agents…",

@@ -30,11 +30,18 @@ it("opens once on demand, bounds and refreshes reads, and clears on closure or r
     },
   } as unknown as DaemonClient;
   const route = new AbortController();
-  const raw = "<img alt='private-binary' src='https://fixture.invalid/private'>";
+  const raw =
+    "<img alt='private-binary' src='https://fixture.invalid/private'>";
   const list = vi.fn(async () => ({
     entries: [
       { agent: { id: "a", title: "Remote fixture" } },
-      { agent: { id: "archived", title: "Archived fixture", archivedAt: "before" } },
+      {
+        agent: {
+          id: "archived",
+          title: "Archived fixture",
+          archivedAt: "before",
+        },
+      },
     ],
   }));
   const boundary = (seq: number) => ({ epoch: "first", seq });
@@ -63,8 +70,11 @@ it("opens once on demand, bounds and refreshes reads, and clears on closure or r
   const open = vi.fn(async () => makeChild(route.signal));
   create.mockReturnValue({ hosts: { client: open }, dispose });
   const render = (serverId: string) =>
-    act(() => root.render(<PairedAgentReader client={origin} serverId={serverId} />));
-  const click = (name: string) => act(async () => view.getByRole("button", { name }).click());
+    act(() =>
+      root.render(<PairedAgentReader client={origin} serverId={serverId} />)
+    );
+  const click = (name: string) =>
+    act(async () => view.getByRole("button", { name }).click());
   try {
     render("paired");
     expect(open).not.toHaveBeenCalled();
@@ -97,7 +107,10 @@ it("opens once on demand, bounds and refreshes reads, and clears on closure or r
     });
     await click("Earlier messages");
     expect(refetch).toHaveBeenLastCalledWith({
-      direction: "before", cursor: boundary(50), projection: "projected", limit: 24,
+      direction: "before",
+      cursor: boundary(50),
+      projection: "projected",
+      limit: 24,
     });
     expect(view.queryByText(raw)).toBeNull();
     expect(view.getByText("No recent messages.")).toBeVisible();
@@ -107,7 +120,10 @@ it("opens once on demand, bounds and refreshes reads, and clears on closure or r
 
     await click("Newer messages");
     expect(refetch).toHaveBeenLastCalledWith({
-      direction: "after", cursor: boundary(49), projection: "projected", limit: 24,
+      direction: "after",
+      cursor: boundary(49),
+      projection: "projected",
+      limit: 24,
     });
     expect(view.getByText(raw)).toBeVisible();
 
@@ -120,10 +136,14 @@ it("opens once on demand, bounds and refreshes reads, and clears on closure or r
       expect(view.queryByText(raw)).toBeNull();
       expect(view.queryByTestId("devices-paired-agent-transcript")).toBeNull();
       expect(view.queryByTestId("devices-paired-agent-older")).toBeNull();
-      expect(view.getByText("Could not read agents on this host.")).toBeVisible();
+      expect(
+        view.getByText("Could not read agents on this host.")
+      ).toBeVisible();
       await click("Refresh");
       expect(refetch).toHaveBeenLastCalledWith({
-        direction: "tail", projection: "projected", limit: 24,
+        direction: "tail",
+        projection: "projected",
+        limit: 24,
       });
       expect(view.getByText(raw)).toBeVisible();
     }
@@ -142,7 +162,7 @@ it("opens once on demand, bounds and refreshes reads, and clears on closure or r
       () =>
         new Promise((resolve) => {
           finish = resolve;
-        }),
+        })
     );
     await click("View agents");
     render("replacement");
@@ -180,13 +200,16 @@ it("queues exact text only on Interact, preserves a retry ID, and drops the draf
   let reject!: (error: Error) => void;
   const send =
     vi.fn<
-      (text: string, options: { messageId: string; activeTurnBehavior: string }) => Promise<void>
+      (
+        text: string,
+        options: { messageId: string; activeTurnBehavior: string }
+      ) => Promise<void>
     >();
   send.mockImplementationOnce(
     () =>
       new Promise((_, fail) => {
         reject = fail;
-      }),
+      })
   );
   const reply = (id: string) =>
     Promise.resolve({
@@ -198,35 +221,49 @@ it("queues exact text only on Interact, preserves a retry ID, and drops the draf
       hasOlder: true,
       startCursor: { epoch: "one", seq: 123 },
     });
+  const first = { agent: { id: "a", title: "Agent One" } };
+  const second = { agent: { id: "b", title: "Agent Two" } };
+  const directory = (entries: (typeof first)[], nextCursor: string | null) => ({
+    entries,
+    pageInfo: { hasMore: !!nextCursor, nextCursor },
+  });
+  const list = vi.fn(async () => directory([first, second], "second-page"));
+  const history = vi.fn(reply);
   const child = {
     routeSignal: route.signal,
     canQueuePrompt: true,
     agents: {
-      list: async () => ({
-        entries: [
-          { agent: { id: "a", title: "Agent One" } },
-          { agent: { id: "b", title: "Agent Two" } },
-        ],
-      }),
-      ref: (id: string) => ({ timeline: { refetch: () => reply(id) }, send }),
+      list,
+      ref: (id: string) => ({ timeline: { refetch: () => history(id) }, send }),
     },
   };
   create.mockReturnValue({
     hosts: { client: async () => child },
     dispose: async () => {},
   });
-  const click = (name: string) => act(async () => view.getByRole("button", { name }).click());
-  const input = () => view.getByRole<HTMLTextAreaElement>("textbox", { name: "Message to queue" });
-  const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+  const click = (name: string) =>
+    act(async () => view.getByRole("button", { name }).click());
+  const input = () =>
+    view.getByRole<HTMLTextAreaElement>("textbox", {
+      name: "Message to queue",
+    });
+  const setValue = Object.getOwnPropertyDescriptor(
+    HTMLTextAreaElement.prototype,
+    "value"
+  )?.set;
   if (!setValue) throw new Error("Missing textarea setter");
   function edit(text: string) {
     act(() => {
       setValue!.call(input(), text);
-      input().dispatchEvent(new InputEvent("input", { bubbles: true, data: text }));
+      input().dispatchEvent(
+        new InputEvent("input", { bubbles: true, data: text })
+      );
     });
   }
   try {
-    act(() => root.render(<PairedAgentReader client={origin} serverId="paired" />));
+    act(() =>
+      root.render(<PairedAgentReader client={origin} serverId="paired" />)
+    );
     await click("View agents");
     expect(view.queryByTestId("devices-paired-agent-queue")).toBeNull();
     await click("Agent One");
@@ -247,7 +284,9 @@ it("queues exact text only on Interact, preserves a retry ID, and drops the draf
       messageId: expect.stringMatching(/^[-_A-Za-z0-9]{1,128}$/),
       activeTurnBehavior: "queue",
     });
-    await act(async () => reject(new Error("private payload must not be shown")));
+    await act(async () =>
+      reject(new Error("private payload must not be shown"))
+    );
     expect(view.queryByText("private payload must not be shown")).toBeNull();
     expect(view.getByText(/Could not confirm/)).toBeVisible();
     expect(input().value).toBe(exact);
@@ -259,9 +298,41 @@ it("queues exact text only on Interact, preserves a retry ID, and drops the draf
     edit("unsent text for agent one");
     await click("Earlier messages");
     expect(input().value).toBe("unsent text for agent one");
+    list.mockResolvedValueOnce(directory([second, first], "second-page"));
     await click("Refresh");
     expect(input().value).toBe("unsent text for agent one");
+    expect(history).toHaveBeenLastCalledWith("a");
     expect(send).toHaveBeenCalledTimes(2);
+    expect(view.queryByTestId("devices-paired-agents-previous")).toBeNull();
+    const priorReads = history.mock.calls.length;
+    list.mockResolvedValueOnce(directory([], "third-page"));
+    await click("Next agents");
+    expect(list).toHaveBeenLastCalledWith({
+      scope: "active",
+      filter: { includeArchived: false },
+      page: { limit: 30, cursor: "second-page" },
+    });
+    expect(view.getByText("No active agents.")).toBeVisible();
+    expect(view.queryByText("Agent One")).toBeNull();
+    expect(view.queryByTestId("devices-paired-agent-queue")).toBeNull();
+    expect(view.getByTestId("devices-paired-agents-next")).toBeVisible();
+    expect(history).toHaveBeenCalledTimes(priorReads);
+    list.mockResolvedValueOnce(directory([], "second-page"));
+    await click("Refresh");
+    expect(list).toHaveBeenLastCalledWith({
+      scope: "active",
+      filter: { includeArchived: false },
+      page: { limit: 30, cursor: "second-page" },
+    });
+    expect(view.queryByTestId("devices-paired-agents-next")).toBeNull();
+    await click("Previous agents");
+    expect(list).toHaveBeenLastCalledWith({
+      scope: "active",
+      filter: { includeArchived: false },
+      page: { limit: 30 },
+    });
+    expect(history).toHaveBeenCalledTimes(priorReads);
+    expect(view.queryByTestId("devices-paired-agent-queue")).toBeNull();
     await click("Agent Two");
     expect(input().value).toBe("");
     edit("for agent two");

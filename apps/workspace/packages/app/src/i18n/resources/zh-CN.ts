@@ -2180,6 +2180,8 @@ export const zhCN: TranslationResources = {
         open: "查看代理",
         title: "最近的代理",
         refresh: "刷新",
+        nextAgents: "下一页代理",
+        previousAgents: "上一页代理",
         older: "更早的消息",
         newer: "较新的消息",
         loading: "正在加载代理…",

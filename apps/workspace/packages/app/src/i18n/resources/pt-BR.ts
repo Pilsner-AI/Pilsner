@@ -2242,6 +2242,8 @@ export const ptBR: TranslationResources = {
         open: "Ver agentes",
         title: "Agentes recentes",
         refresh: "Atualizar",
+        nextAgents: "Próximos agentes",
+        previousAgents: "Agentes anteriores",
         older: "Mensagens anteriores",
         newer: "Mensagens mais recentes",
         loading: "Carregando agentes…",
