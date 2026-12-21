@@ -32,6 +32,12 @@ impl AccessPolicy for Policy {
                 input["agentId"] == *agent && input["workspaceId"] == *workspace,
                 "policy received the wrong scope"
             );
+            if method == "agent.history.read" {
+                ensure!(
+                    input["provider"] == "codex" && input["model"] == "fixture-model",
+                    "history requires the saved provider and model"
+                );
+            }
             self.1.store(true, Ordering::SeqCst);
             anyhow::bail!("private review note");
         }
@@ -85,7 +91,7 @@ async fn known_resume_handles_require_current_agent_and_history_authority() -> R
             },
         )?;
         let candidate: Agent = serde_json::from_value(json!({
-            "id":"","workspaceId":workspace.id,"provider":"codex","title":"Fixture agent",
+            "id":"","workspaceId":workspace.id,"provider":"codex","model":"fixture-model","title":"Fixture agent",
             "status":"idle","background":false,"archived":false,"created":"2026-01-01T00:00:00Z",
             "updated":"2026-01-01T00:00:00Z"
         }))?;

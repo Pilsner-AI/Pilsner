@@ -425,6 +425,7 @@ fn classify(method: &str) -> Option<Action> {
         | "agent.archive"
         | "archive_agent_request" => Action::WorkspaceArchive,
         "agent.restore"
+        | "resume_agent_request"
         | "agent.reload"
         | "agent.history.read"
         | "refresh_agent_request"
@@ -692,6 +693,7 @@ mod tests {
             assert_eq!(classify(method), Some(Action::WorkspaceCreate), "{method}");
         }
         assert_eq!(classify("agent.close"), Some(Action::AgentCancel));
+        assert_eq!(classify("resume_agent_request"), Some(Action::AgentResume));
         assert_eq!(classify("stash_save_request"), Some(Action::GitChange));
         assert_eq!(
             classify("checkout.rename_branch.request"),

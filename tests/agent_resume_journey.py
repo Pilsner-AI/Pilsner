@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Resume and cancel a saved conversation without reloading its provider."""
+import argparse
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -13,7 +15,7 @@ from mcp_voice_journey import Wire
 from prompt_journey import PNG, THREAD, eventually
 
 
-def exercise(binary, root):
+def exercise(binary, root, sdk):
     home = root / "home"
     home.mkdir(mode=0o700)
     checkout = root / "checkout"
@@ -74,7 +76,8 @@ def exercise(binary, root):
             assert original["agent"]["persistence"] == {"provider": "codex", "sessionId": THREAD}, original
 
         cli("rpc", "agent.archive", json.dumps({"id": agent}))
-        with connect(host.restart()) as wire:
+        endpoint = host.restart()
+        with connect(endpoint) as wire:
             restored = resume(wire)
             assert restored["agentId"] == agent and restored["agent"]["archivedAt"] is None, restored
             assert restored["timelineSize"] == original["timelineSize"] >= 2, restored
@@ -97,12 +100,25 @@ def exercise(binary, root):
             refreshed = exchange(wire, "refresh_agent_request", "status", agentId=agent)
             assert refreshed["status"] == "agent_refreshed" and refreshed["agentId"] == agent, refreshed
             assert prompts() == ["Initial fixture history", "Hold for CLI timeout"]
+        if sdk:
+            node = shutil.which("node")
+            assert node, "Node required for the pinned SDK checks"
+            credential = (home / "runtime/local-credential").read_text().strip()
+            subprocess.run([node, Path(__file__).with_name("agent_resume_codec.mjs"), *sdk,
+                            endpoint["listen"], agent, THREAD],
+                           env={**env, "RESUME_FIXTURE_CREDENTIAL": credential}, check=True, timeout=180)
+            assert cli("queue", "list", agent) == queue
+            assert prompts() == ["Initial fixture history", "Hold for CLI timeout"]
     print("PASS: saved resume and archived restore, typed and legacy cancel, queue and history preservation")
 
 
 if __name__ == "__main__":
-    if not __debug__ or len(sys.argv) != 2:
-        raise SystemExit("usage: python3 -B tests/agent_resume_journey.py /absolute/path/to/pilsner")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("--sdk", type=Path, nargs=3)
+    args = parser.parse_args()
+    if not __debug__:
+        parser.error("Python assertions required")
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix="pilsner-agent-resume-") as temp:
-        exercise(Path(sys.argv[1]).resolve(strict=True), Path(temp).resolve())
+        exercise(args.binary.resolve(strict=True), Path(temp).resolve(), args.sdk)

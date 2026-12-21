@@ -154,7 +154,9 @@ async fn legacy_lifecycle_checks_resolved_grants_and_replays_without_disk_deleti
     let id = workspace["id"]
         .as_str()
         .context("missing managed workspace")?;
-    let cwd = workspace["workspaceDirectory"].as_str().context("missing worktree cwd")?;
+    let cwd = workspace["workspaceDirectory"]
+        .as_str()
+        .context("missing worktree cwd")?;
     let path = Path::new(cwd);
     assert!(path.starts_with(home.join("worktrees")));
     assert_eq!(

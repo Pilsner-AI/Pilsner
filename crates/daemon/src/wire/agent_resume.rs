@@ -37,7 +37,8 @@ fn selector(value: &str) -> bool {
 }
 
 fn scope(agent: &Agent) -> Value {
-    json!({"id":agent.id,"agentId":agent.id,"workspaceId":agent.workspace_id})
+    json!({"id":agent.id,"agentId":agent.id,"workspaceId":agent.workspace_id,
+        "provider":agent.provider,"model":agent.model})
 }
 
 fn authorize_resume(
