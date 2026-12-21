@@ -1,4 +1,4 @@
-//! Owner Hub status and disconnect, bound to an observation on the same socket.
+//! Hub registration changes require a recent observation on the same owner socket.
 use super::{Host, session_frame};
 use crate::access::{Origin, Principal};
 #[cfg(unix)]
@@ -13,6 +13,9 @@ use tokio::task::JoinSet;
 
 pub(super) const REQUEST: &str = "hub.management.daemon.get_status.request";
 pub(super) const DISCONNECT: &str = "hub.management.daemon.disconnect.request";
+pub(super) const PERMISSIONS: &str = "hub.management.daemon.permissions.update.request";
+#[cfg(unix)]
+const UPDATED: &str = "hub.management.daemon.permissions.update.response";
 const RESPONSE: &str = "hub.management.daemon.get_status.response";
 const DISCONNECTED: &str = "hub.management.daemon.disconnect.response";
 const UNAVAILABLE: &str = "Could not verify the saved Hub registration.";
@@ -38,18 +41,35 @@ pub(super) fn authorized(host: &Host, actor: &Principal, local_owner: bool) -> b
         })
 }
 
-fn may_disconnect(host: &Host, actor: &Principal, local_owner: bool, input: &Value) -> bool {
+fn may_change(
+    host: &Host,
+    actor: &Principal,
+    local_owner: bool,
+    method: &str,
+    input: &Value,
+) -> bool {
     authorized(host, actor, local_owner)
         && matches!(actor.origin, Origin::Local | Origin::ManagedLocal)
-        && actor.check(host.policy.as_ref(), DISCONNECT, input).is_ok()
+        && actor.check(host.policy.as_ref(), method, input).is_ok()
 }
 
 pub(super) fn advertise_disconnect(host: &Host, actor: &Principal, local_owner: bool) -> bool {
-    may_disconnect(
+    may_change(
         host,
         actor,
         local_owner,
+        DISCONNECT,
         &json!({"type":DISCONNECT,"force":false}),
+    )
+}
+
+pub(super) fn advertise_revoke(host: &Host, actor: &Principal, local_owner: bool) -> bool {
+    may_change(
+        host,
+        actor,
+        local_owner,
+        PERMISSIONS,
+        &json!({"type":PERMISSIONS,"grant":[],"revoke":["hub.execute"]}),
     )
 }
 
@@ -112,10 +132,10 @@ impl Requests {
                 "Invalid Hub management request.",
             ));
         }
-        let allowed = if kind == DISCONNECT {
-            may_disconnect(host, actor, local_owner, request)
-        } else {
-            authorized(host, actor, local_owner)
+        let allowed = match kind {
+            DISCONNECT => may_change(host, actor, local_owner, DISCONNECT, request),
+            PERMISSIONS => advertise_revoke(host, actor, local_owner),
+            _ => authorized(host, actor, local_owner),
         };
         if !allowed {
             return Some(forbidden(kind, id));
@@ -124,16 +144,34 @@ impl Requests {
             fields.keys().all(|key| {
                 matches!(key.as_str(), "type" | "requestId")
                     || (kind == DISCONNECT && key == "force")
+                    || (kind == PERMISSIONS && matches!(key.as_str(), "grant" | "revoke"))
             })
         }) || request
             .get("force")
             .is_some_and(|force| !force.is_boolean())
+            || ["grant", "revoke"].iter().any(|key| {
+                request.get(*key).is_some_and(|v| {
+                    !v.as_array()
+                        .is_some_and(|xs| xs.iter().all(Value::is_string))
+                })
+            })
         {
             return Some(error(
                 kind,
                 id,
                 "invalid_request",
                 "Invalid Hub management request.",
+            ));
+        }
+        if kind == PERMISSIONS
+            && (request.get("grant").is_some_and(|v| v != &json!([]))
+                || request["revoke"] != json!(["hub.execute"]))
+        {
+            return Some(error(
+                kind,
+                id,
+                "unsupported",
+                "Only removal of Hub execution is supported. Use the local CLI to approve workspace grants.",
             ));
         }
         if !self.jobs.is_empty() {
@@ -165,19 +203,23 @@ impl Requests {
                     kind,
                     id,
                     "hub_status_required",
-                    "Read fresh Hub status before disconnecting and reuse its request ID on this connection.",
+                    "Read fresh Hub status and reuse its request ID on this connection.",
                 ));
             }
             let selected = self.observation.take().expect("validated");
             self.used_ids.insert(selected.request_id.clone());
             let id = id.clone();
-            // Once admitted, finish checking and reconciling even if the socket closes after sending DELETE.
+            // Finish the registration change even if the socket closes after the remote effect.
             let effect_request = request.clone();
+            let permissions = kind == PERMISSIONS;
             let task = tokio::spawn(async move {
-                disconnect(host, actor, local_owner, &effect_request, selected).await
+                change(host, actor, local_owner, &effect_request, selected).await
             });
             self.jobs.spawn(async move {
                 let result = task.await.unwrap_or_else(|_| {
+                    if permissions {
+                        return permission_uncertain(&id);
+                    }
                     error(
                         DISCONNECT,
                         &id,
@@ -205,8 +247,8 @@ impl Requests {
     ) -> anyhow::Result<()> {
         let kind = reply.request["type"].as_str().unwrap_or_default();
         let id = &reply.request["requestId"];
-        if kind == DISCONNECT {
-            let frame = if may_disconnect(host, actor, local_owner, &reply.request) {
+        if matches!(kind, DISCONNECT | PERMISSIONS) {
+            let frame = if may_change(host, actor, local_owner, kind, &reply.request) {
                 reply.result
             } else {
                 forbidden(kind, id)
@@ -296,7 +338,7 @@ async fn read_status(_: &Host) -> (Value, Option<Target>) {
 }
 
 #[cfg(unix)]
-async fn disconnect(
+async fn change(
     host: Arc<Host>,
     actor: Principal,
     local_owner: bool,
@@ -304,7 +346,12 @@ async fn disconnect(
     selected: Observation,
 ) -> Value {
     let id = &request["requestId"];
-    let fail = |code, text| error(DISCONNECT, id, code, text);
+    let kind = if request["type"] == PERMISSIONS {
+        PERMISSIONS
+    } else {
+        DISCONNECT
+    };
+    let fail = |code, text| error(kind, id, code, text);
     let home = host.home.clone();
     let Ok(Ok((guard, current))) = tokio::task::spawn_blocking(move || {
         let guard = RegistrationGuard::acquire(&home)?;
@@ -321,11 +368,30 @@ async fn disconnect(
     if Instant::now() >= selected.expires_at || current != selected.target {
         return fail(
             "hub_status_required",
-            "Hub status changed or expired. Read fresh Hub status before disconnecting.",
+            "Hub status changed or expired. Read fresh Hub status before continuing.",
         );
     }
-    if !may_disconnect(&host, &actor, local_owner, request) {
-        return forbidden(DISCONNECT, id);
+    if !may_change(&host, &actor, local_owner, kind, request) {
+        return forbidden(kind, id);
+    }
+    if kind == PERMISSIONS {
+        let Some(saved) = current else {
+            return fail(
+                "hub_status_required",
+                "Check the current Hub registration first.",
+            );
+        };
+        let expires = selected.expires_at;
+        let allowed =
+            move || Instant::now() < expires && advertise_revoke(&host, &actor, local_owner);
+        return match status::revoke_execution(guard, saved, allowed).await {
+            Ok(worker) => session_frame(
+                UPDATED,
+                json!({"requestId":id,
+                "status":project("connected",Some(worker.id),Some(&worker.origin),false,None)}),
+            ),
+            Err(_) => permission_uncertain(id),
+        };
     }
     let Some(saved) = current else {
         return session_frame(
@@ -351,7 +417,7 @@ async fn disconnect(
     // The same storage lock spans the remote effect and local commit.
     let input = request.clone();
     let removed = tokio::task::spawn_blocking(move || {
-        if !may_disconnect(&host, &actor, local_owner, &input) {
+        if !may_change(&host, &actor, local_owner, DISCONNECT, &input) {
             return None;
         }
         Some(guard.remove_snapshot(&saved).is_ok())
@@ -374,8 +440,20 @@ async fn disconnect(
 }
 
 #[cfg(not(unix))]
-async fn disconnect(_: Arc<Host>, _: Principal, _: bool, request: &Value, _: Observation) -> Value {
-    forbidden(DISCONNECT, &request["requestId"])
+async fn change(_: Arc<Host>, _: Principal, _: bool, request: &Value, _: Observation) -> Value {
+    forbidden(
+        request["type"].as_str().unwrap_or_default(),
+        &request["requestId"],
+    )
+}
+
+fn permission_uncertain(id: &Value) -> Value {
+    error(
+        PERMISSIONS,
+        id,
+        "hub_permissions_unconfirmed",
+        "Could not confirm Hub permissions. Check status and reconcile the grant before resuming execution.",
+    )
 }
 
 fn not_connected() -> Value {

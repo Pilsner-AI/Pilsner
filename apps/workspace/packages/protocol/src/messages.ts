@@ -4656,6 +4656,7 @@ export const ServerInfoStatusPayloadSchema = z
         // Pilsner verifies a saved registration and binds removal to a status read.
         pilsnerHubStatus: z.boolean().optional(),
         pilsnerHubDisconnectAfterStatus: z.boolean().optional(),
+        pilsnerHubRevokeExecutionAfterStatus: z.boolean().optional(),
         // COMPAT(relayProtectedSecurity): added in v0.13.0. A capable daemon always advertises
         // it; relay clients that negotiated legacy security reject the connection on seeing it.
         relayProtectedSecurity: z.boolean().optional(),

@@ -90,7 +90,8 @@ export function HubRegistration({ serverId, canDisconnect, canRevokeExecution }:
           : await client.disconnectHub(false, review.requestId);
         if (current !== generation.current) return;
         if (revoke && (result.status.state !== "connected" ||
-            result.status.hubOrigin !== origin || result.status.permissions.length !== 0)) {
+            result.status.hubOrigin !== origin || result.status.daemonId !== status?.daemonId ||
+            result.status.permissions.length !== 0)) {
           throw new Error("Unexpected Hub permissions receipt");
         }
         // Receipts describe the result but never authorize the next operation.

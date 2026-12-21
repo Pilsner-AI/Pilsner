@@ -174,7 +174,8 @@ def exercise(binary, root, sdk):
                 cwd=root, env=env, capture_output=True, timeout=15,
             )
             assert launch.returncode != 0
-            assert b"needs reconciliation" in launch.stderr
+            # The connector intentionally hides private registration error details.
+            assert b"Saved Hub registration changed or is unavailable; connector stopped" in launch.stderr
             assert not any(secret.encode() in launch.stdout + launch.stderr
                            for secret in (password, bearer, credential))
 

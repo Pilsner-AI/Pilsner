@@ -7135,8 +7135,13 @@ export class DaemonClientCore {
     requestId?: string,
   ) {
     this.requireHubRelationshipSupport();
-    if (this.lastServerInfoMessage?.features?.pilsnerHubStatus) {
-      throw new Error("Use pilsner hub permissions on this host to change workspace access.");
+    const features = this.lastServerInfoMessage?.features;
+    if (features?.pilsnerHubStatus) {
+      if (!features.pilsnerHubRevokeExecutionAfterStatus || (input.grant?.length ?? 0) !== 0 ||
+          input.revoke?.length !== 1 || input.revoke[0] !== "hub.execute") {
+        throw new Error("Use pilsner hub permissions on this host to change workspace access.");
+      }
+      if (!requestId) throw new Error("Review the current Hub registration before revoking execution.");
     }
     return this.sendCorrelatedSessionRequest({
       requestId,

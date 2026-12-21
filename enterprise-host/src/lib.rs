@@ -503,6 +503,7 @@ fn classify(method: &str) -> Option<Action> {
         | "agent.skills.import_legacy_selection.request"
         | "agent.skills.reconcile.request"
         | "agent.skills.uninstall.request"
+        | "hub.management.daemon.permissions.update.request"
         | "hub.management.daemon.disconnect.request" => Action::PolicyChange,
         "file.upload.request"
         | "fs.file.write.request"
@@ -741,6 +742,7 @@ mod tests {
         );
         for method in [
             "hub.management.daemon.disconnect.request",
+            "hub.management.daemon.permissions.update.request",
             "set_daemon_config_request",
             "agent.skills.save_selection.request",
             "agent.skills.import_legacy_selection.request",
