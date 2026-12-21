@@ -23,6 +23,18 @@ struct ScopedSend {
 // Bound the expensive work independently of the database actor and network tasks.
 pub(super) static DECODERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
+// Creation receipts can identify rejected media without persisting parser details.
+#[derive(Debug)]
+pub(super) struct ImageInputError(anyhow::Error);
+
+impl std::fmt::Display for ImageInputError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.0, f)
+    }
+}
+
+impl std::error::Error for ImageInputError {}
+
 pub(super) async fn prepare(host: &Host, actor: &Principal, args: &Value) -> Result<PromptParts> {
     if let Some(schema) = args.get("outputSchema") {
         ensure!(
@@ -58,7 +70,9 @@ pub(super) async fn prepare(host: &Host, actor: &Principal, args: &Value) -> Res
     } else {
         (attachments::normalize(raw)?, vec![])
     };
-    let images = uploads::resolve(host, actor, &args["images"], uploaded.clone()).await?;
+    let images = uploads::resolve(host, actor, &args["images"], uploaded.clone())
+        .await
+        .map_err(ImageInputError)?;
     // Retain only receipts validated by the private store. The bytes in
     // queue_images remain sufficient to dispatch after a cold restore.
     attachments.extend(uploaded);

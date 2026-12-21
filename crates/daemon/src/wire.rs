@@ -8,6 +8,7 @@ pub(super) mod background_work;
 mod branches;
 mod checkout;
 mod checkout_status;
+pub(crate) mod creation;
 pub(super) mod directory;
 mod directory_live;
 pub(super) mod directory_sync;
@@ -365,6 +366,8 @@ async fn authenticate(
         "pilsnerManagedWorktrees",
         "selectiveAgentTimeline",
         "workspaceMultiplicity",
+        "creationLifecycle",
+        "agentRequestReceipts",
         "projectList",
         "projectAdd",
         "projectCreateDirectory",
@@ -875,45 +878,26 @@ async fn handle(
             Ok(frame(kind, managed::setup(h, m).await?))
         }
         "workspace.create.request" => {
-            if m["source"]["kind"] == "worktree" {
-                let result = managed::create(h, principal, m, &key, true).await.unwrap_or_else(
-                    |e| json!({"workspace":null,"setupTerminalId":null,"error":format!("{e:#}")}),
-                );
-                return Ok(frame("workspace.create.response", result));
-            }
-            ensure!(
-                m["source"]["kind"] == "directory",
-                "use worktree.create for an isolated checkout"
+            let mut result = creation::provision(h, principal, m, &key).await.unwrap_or_else(
+                |error| json!({"workspace":null,"setupTerminalId":null,"error":error.to_string()}),
             );
-            let mut args = json!({"cwd":m["source"]["path"],"name":m["title"],"background":m["background"],"metadata":m["metadata"]});
-            if let Some(project) = m["source"].get("projectId") {
-                args["projectId"] = project.clone();
-            }
-            let w: Workspace = match h
-                .dispatch(principal, "workspace.create", args, key.clone())
-                .await
+            if m["agent"].is_object()
+                && result["error"].is_null()
+                && result["setupSkippedReason"].is_null()
+                && let Some(id) = result["workspace"]["id"].as_str()
             {
-                Ok(value) => serde_json::from_value(value)?,
-                Err(error) => {
-                    return Ok(frame(
-                        "workspace.create.response",
-                        json!({
-                            "workspace":null,"setupTerminalId":null,"error":error.to_string()
-                        }),
-                    ));
+                principal.check(h.policy.as_ref(), "agent.create.request", &m["agent"])?;
+                let initial_key = if m["source"]["kind"] == "worktree" {
+                    format!("initial-{}", managed::operation_key(&key)?)
+                } else {
+                    key
+                };
+                match directory::create(h, principal, &m["agent"], Some(id), &initial_key).await {
+                    Ok(agent) => result["agent"] = agent,
+                    Err(error) => result["error"] = json!(error.to_string()),
                 }
-            };
-            let pid = w.project_id.clone();
-            let id = w.id.clone();
-            let (parent, fields) =
-                h.db.call(move |db| Ok((db.project(&pid)?, db.workspace_fields(&id)?)))
-                    .await?;
-            let mut response = json!({"workspace":managed::descriptor(&w,&parent,Some(&fields)),"setupTerminalId":null,"error":null});
-            if m["agent"].is_object() {
-                response["agent"] =
-                    directory::create(h, principal, &m["agent"], Some(&w.id), &key).await?;
             }
-            Ok(frame("workspace.create.response", response))
+            Ok(frame("workspace.create.response", result))
         }
         "agent.provider.switch.request" => {
             let mut payload = match h.switch_provider(principal, m).await {
@@ -1057,6 +1041,7 @@ pub(super) async fn session(
     let mut managed_files = pilsner_workspace_bridge::Session::default();
     let mut queues = queue::Queues::default();
     let mut incoming = upload_frames::Uploads::default();
+    let mut creations = creation::Requests::new();
     let mut waits = finish::Waits::default();
     let mut archives = archive::Archives::default();
     let mut refresh = tokio::time::interval(Duration::from_secs(2));
@@ -1165,6 +1150,9 @@ pub(super) async fn session(
                 };
                 if authorized("connect",&Value::Null).is_err() || send(&mut ws,frame).await.is_err(){break;}
             },
+            frame=creations.next()=>{
+                if !creation::may_deliver(&h,&principal,&frame) || send(&mut ws,frame).await.is_err(){break;}
+            }
             result=project_requests.join_next(),if !project_requests.is_empty()=>{
                 let Some(Ok(frame))=result else{break};
                 if authorized("connect", &Value::Null).is_err() || send(&mut ws,frame).await.is_err(){break;}
@@ -1198,6 +1186,10 @@ pub(super) async fn session(
             },
             next=updates.recv()=>{
                 let Ok(ev)=next else{break};
+                if let Some(progress)=ev.get("creationProgress") {
+                    if subs.creations.publish(&h,&principal,&mut ws,progress).await.is_err(){break;}
+                    continue;
+                }
                 if ev["passwordChanged"] == true {
                     if subs.listeners("status.server_info").next().is_some(){
                         if authorized("connect",&Value::Null).is_err(){break;}
@@ -1643,6 +1635,16 @@ pub(super) async fn session(
                                 }
                                 continue;
                             }
+                            Some(creation::SUBSCRIBE) => {
+                                if text.len() > 8192 || !creation::valid_request(m) {
+                                    if send(&mut ws,protocol_error(&Value::Null,"Invalid creation subscription")).await.is_err(){break;}
+                                } else {
+                                    let full=subs.full();
+                                    let reply=subs.creations.subscribe(&h,&principal,m,full).await;
+                                    if send(&mut ws,reply).await.is_err(){break;}
+                                }
+                                continue;
+                            }
                             Some(password_management::REQUEST) => {
                                 if let Some(frame)=password_management::start(&mut reloads,&h,&principal,m,text.len())
                                     && send(&mut ws,frame).await.is_err(){break;}
@@ -1717,6 +1719,11 @@ pub(super) async fn session(
                             continue;
                         }
                         let kind=m["type"].as_str().unwrap_or("");
+                        if matches!(kind,creation::WORKSPACE | creation::AGENT) && m.get("idempotencyKey").is_some() {
+                            if let Some(frame)=creations.start(&h,&principal,m)
+                                && send(&mut ws,frame).await.is_err(){break;}
+                            continue;
+                        }
                         // A provider history read must not block this socket's
                         // subscriptions, control replies or heartbeat.
                         let importing = kind=="import_agent_request" || (rpc && method=="agent.import");

@@ -123,7 +123,7 @@ class Wire:
             else:
                 assert first != 0x88, f"Fixture WebSocket rejected or closed: {data!r}"
 
-    def send(self, kind, **fields):
+    def send(self, kind, /, **fields):
         frame = {"type": "session", "message": {"type": kind, **fields}}
         self._send_json(frame)
         if self.capture is not None and kind in self.capture_inbound:

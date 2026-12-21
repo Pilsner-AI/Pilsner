@@ -18,6 +18,7 @@ pub(super) struct Subscriptions {
     pub timelines: HashMap<String, HashMap<String, TimelineHead>>,
     pub directories: directory_live::Directories,
     pub events: HashMap<String, HashSet<String>>,
+    pub(super) creations: creation::Observers,
 }
 pub(super) struct SetupSubscription {
     workspace: String,
@@ -490,6 +491,7 @@ impl Subscriptions {
         self.timelines.remove(id);
         self.directories.release(id);
         self.events.remove(id);
+        self.creations.release(id);
         self.setups.remove(id);
     }
 
@@ -497,6 +499,7 @@ impl Subscriptions {
         self.timelines.len()
             + self.directories.len()
             + self.events.len()
+            + self.creations.len()
             + self.labels.len()
             + self.provider_updates.len()
             + self.setups.len()

@@ -15,6 +15,7 @@ JOURNEYS = (
     "hub_onboarding_journey",
     "daemon_status_cli_journey", "daemon_config_cli_journey",
     "daemon_password_journey", "password_management_journey", "editor_bridge_journey", "hooks_cli_journey",
+    "creation_journey", "creation_disconnect_journey",
     "agent_delete_journey", "agent_resume_journey", "provider_children_journey",
     "upload_retention_journey",
     "daemon_reload_cli_journey", "daemon_lifecycle_cli_journey", "workspace_setup_cli_journey",

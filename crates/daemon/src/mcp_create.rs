@@ -20,6 +20,7 @@ struct Request {
 /// Values derived from a resolved launch, separate from public create arguments.
 #[derive(Default)]
 pub(super) struct Attribution {
+    pub(super) registration: Option<oneshot::Sender<wire::creation::Registered>>,
     pub(super) parent_id: Option<String>,
     pub(super) notify: Option<agent_completion::Request>,
     pub(super) environment: Option<BTreeMap<String, String>>,
@@ -31,6 +32,7 @@ impl Attribution {
             notify: notifying.then(|| agent_completion::Request::from_agent(&parent)),
             parent_id: Some(parent.id),
             environment: None,
+            registration: None,
         }
     }
 }
@@ -475,6 +477,7 @@ impl Host {
             parent_id: parent.map(|p| p.id),
             notify: None,
             environment,
+            registration: None,
         });
         let agent =
             Box::pin(self.dispatch_with_attribution(actor, "agent.create", args, key, attribution))

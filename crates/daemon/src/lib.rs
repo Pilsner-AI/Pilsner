@@ -161,6 +161,8 @@ struct Host {
     terminal_activity: Arc<terminal_activity::Monitor>,
     script_ports: Arc<Mutex<scripts::Ports>>,
     project_edits: Arc<tokio::sync::Semaphore>,
+    creation_slots: Arc<tokio::sync::Semaphore>,
+    creation_starts: wire::creation::Starts,
     project_clones: tokio::sync::Semaphore,
     setup_runs: workspace_setup::Runs,
     watches: change_request_watches::Watches,
@@ -248,6 +250,7 @@ pub async fn serve_with_policy(
     let listener = tokio::net::TcpListener::bind(addr).await?;
     let bound = listener.local_addr()?;
     let server_id = store.server_id()?;
+    store.recover_creations()?;
     let count = store.recover()?;
     if count > 0 {
         operational_log::agents_recovered(count);
@@ -304,6 +307,8 @@ pub async fn serve_with_policy(
         terminal_activity: Default::default(),
         script_ports: Default::default(),
         project_edits: Arc::new(tokio::sync::Semaphore::new(8)),
+        creation_slots: Arc::new(tokio::sync::Semaphore::new(wire::creation::LIMIT as usize)),
+        creation_starts: Default::default(),
         project_clones: tokio::sync::Semaphore::new(project_clone::LIMIT as usize),
         setup_runs: Default::default(),
         health: Default::default(),
@@ -411,6 +416,12 @@ pub async fn serve_with_policy(
         host.project_clones.acquire_many(project_clone::LIMIT),
     )
     .await;
+    // Detached creation jobs must publish completion or an uncertain outcome
+    // before this home can admit a replacement daemon.
+    let _creation_guard = host
+        .creation_slots
+        .acquire_many(wire::creation::LIMIT)
+        .await?;
     host.terminal_activity.shutdown().await;
     host.setup_runs.shutdown().await;
     completion_monitor.await?;

@@ -495,7 +495,9 @@ fn classify(method: &str) -> Option<Action> {
         | "workspace.script.stop.request"
         | "write_project_config_request"
         | "start_workspace_script_request" => Action::WorkspaceSetup,
-        "reload" | "daemon.auth.password.set.request" => Action::PolicyChange,
+        "reload" | "daemon.auth.password.set.request" | "daemon.get_pairing_offer.request" => {
+            Action::PolicyChange
+        }
         "file.upload.request"
         | "fs.file.write.request"
         | "file.write"
@@ -541,6 +543,7 @@ fn classify(method: &str) -> Option<Action> {
         | "workspace.list"
         | "workspace.get"
         | "list_available_editors_request"
+        | "creation.subscribe.request"
         | "workspace.inspect"
         | "workspace.discover"
         | "agent.discover"
@@ -677,6 +680,7 @@ mod tests {
         for method in [
             "workspace.discover",
             "list_available_editors_request",
+            "creation.subscribe.request",
             "tunnel.providers.list.request",
             "workspace.github.search_repositories.request",
             "provider.diagnostic",
@@ -710,6 +714,10 @@ mod tests {
         }
         assert_eq!(
             classify("daemon.auth.password.set.request"),
+            Some(Action::PolicyChange)
+        );
+        assert_eq!(
+            classify("daemon.get_pairing_offer.request"),
             Some(Action::PolicyChange)
         );
         assert_eq!(classify("agent.close"), Some(Action::AgentCancel));

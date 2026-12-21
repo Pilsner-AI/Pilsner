@@ -220,7 +220,6 @@ pub(crate) async fn create_bound(
         archived: false,
         background: m["background"] == true,
     };
-    let agent_key = format!("initial-{key}");
     let (w, fields) =
         h.db.call(move |db| {
             let w = db.publish_worktree(&key, w, &fields)?;
@@ -234,14 +233,7 @@ pub(crate) async fn create_bound(
     match ready.setup {
         SetupState::Blocked { reason } => reply["setupSkippedReason"] = json!(reason),
         SetupState::Failed { error } => reply["error"] = json!(error),
-        SetupState::Completed if m["agent"].is_object() => {
-            principal.check(h.policy.as_ref(), "agent.create.request", &m["agent"])?;
-            match directory::create(h, principal, &m["agent"], Some(&w.id), &agent_key).await {
-                Ok(agent) => reply["agent"] = agent,
-                Err(e) => reply["error"] = json!(e.to_string()),
-            }
-        }
-        _ => (),
+        SetupState::Completed | SetupState::Running => (),
     }
     Ok(reply)
 }

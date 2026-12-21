@@ -120,6 +120,14 @@ pub(super) async fn create(
     workspace: Option<&str>,
     key: &str,
 ) -> Result<Value> {
+    let args = creation_args(req, workspace)?;
+    let result = h
+        .dispatch(principal, "agent.create", args, key.to_owned())
+        .await?;
+    timeline::snapshot_for(h, string(&result, "id")?).await
+}
+
+pub(super) fn creation_args(req: &Value, workspace: Option<&str>) -> Result<Value> {
     let c = &req["config"];
     ensure!(
         !req["internal"].as_bool().unwrap_or_default(),
@@ -144,8 +152,5 @@ pub(super) async fn create(
     if let Some(text) = c.get("systemPrompt").filter(|text| !text.is_null()) {
         args["systemPrompt"] = text.clone();
     }
-    let result = h
-        .dispatch(principal, "agent.create", args, key.to_owned())
-        .await?;
-    timeline::snapshot_for(h, string(&result, "id")?).await
+    Ok(args)
 }

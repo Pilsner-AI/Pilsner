@@ -426,6 +426,12 @@ impl Host {
                         continue;
                     }
                 };
+                if let RuntimeEvent::TurnStarted { id: started } = &ev
+                    && *started == runtime_id
+                {
+                    self.creation_starts.report(&claim.id, true);
+                    continue;
+                }
                 let RuntimeEvent::Provider {
                     id: event_id,
                     event,
@@ -435,6 +441,10 @@ impl Host {
                 };
                 if event_id != runtime_id {
                     continue;
+                }
+                if event.is_terminal() {
+                    // A failed launch emits a terminal event without TurnStarted.
+                    self.creation_starts.report(&claim.id, false);
                 }
                 let sample = event.usage().as_ref().and_then(crate::usage::agent_usage);
                 let kind = match &event {

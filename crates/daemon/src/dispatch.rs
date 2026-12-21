@@ -640,6 +640,7 @@ impl Host {
                     parent_id,
                     notify,
                     environment,
+                    registration,
                 } = attribution.unwrap_or_default();
                 let provider = string(&args, "provider")?;
                 let instructions = args
@@ -699,6 +700,7 @@ impl Host {
                 let start = prompt.is_some();
                 let events = self.events.clone();
                 let completion = self.completion.clone();
+                let starts = self.creation_starts.clone();
                 let wants_notice = notify.is_some();
                 let (a, new) = self
                     .db
@@ -785,6 +787,7 @@ impl Host {
                                 environment: environment.as_ref(),
                             },
                         )?;
+                        let mut first_turn = None;
                         if start && created {
                             let msg = db
                                 .pending(&agent.id)?
@@ -800,7 +803,16 @@ impl Host {
                                     permit,
                                 );
                             }
+                            if registration.is_some() {
+                                first_turn = Some(starts.watch(&msg.id));
+                            }
                             grants.assign(&agent.id, &msg.id, principal);
+                        }
+                        if let Some(registration) = registration {
+                            let _ = registration.send(wire::creation::Registered {
+                                id: agent.id.clone(),
+                                start: first_turn,
+                            });
                         }
                         Ok((agent, created))
                     })

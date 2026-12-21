@@ -190,6 +190,34 @@ def exercise(binary, root, sdk):
                            env=env | {"CREATION_FIXTURE_CREDENTIAL": credential()})
             assert len(cli("workspace", "list")) == 3 and len(cli("agent", "list")) == 3
             assert initial_turns() == [prompt]
+
+        # The profile is disabled. Registration and the initial queue transaction
+        # can commit, but the owning client must never see a started prompt.
+        unavailable = {
+            "workspaceId": workspace,
+            "agentId": str(uuid4()),
+            "config": {"provider": "claude", "title": "Saved after launch refusal", "cwd": str(checkout)},
+            "idempotencyKey": "disabled-launch",
+            "initialPrompt": "A disabled provider must not run",
+        }
+        captured = []
+        with wire("disabled", captured) as peer:
+            failed = call(peer, "agent.create.request", "agent.create.response",
+                          subscribe=True, **unavailable)
+            assert failed["error"] and failed["agent"]["id"] == unavailable["agentId"], failed
+            receipt = failed["creation"]
+            assert receipt["phase"] == "failed" and receipt["failedStage"] == "prompt", receipt
+            assert [frame["message"]["payload"]["phase"] for _, frame in captured] == [
+                "accepted", "agent_ready", "failed",
+            ]
+        endpoint = host.restart()
+        with wire("after-refusal") as peer:
+            replay = call(peer, "agent.create.request", "agent.create.response", **unavailable)
+            assert replay["creation"] == receipt
+            assert subscribe(peer, "agent", "disabled-launch", updates=False)["snapshot"] == receipt
+        assert sum(row["id"] == unavailable["agentId"] for row in cli("agent", "list")) == 1
+        assert initial_turns() == [prompt]
+        print("PASS: disabled provider preserved the registered agent without claiming prompt startup")
     print("PASS: creation observations, replay, restart, exact IDs and a single initial prompt")
 
 
