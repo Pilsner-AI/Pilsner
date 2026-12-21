@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Qualify repository-bound MCP watches through the real local host."""
+"""Qualify repository-bound MCP watches and their graphical inventory."""
+from contextlib import ExitStack
 import json
 import os
 from datetime import datetime, timedelta, timezone
@@ -8,14 +9,23 @@ import subprocess
 import sys
 import tempfile
 import time
+from uuid import uuid4
 
 from mcp_fixture import FixtureHost
+from mcp_voice_journey import Wire
 
 
 URL = "https://github.com/fixture/watch/pull/7"
 SUB = "subscribe_change_request"
 UNSUB = "unsubscribe_change_request"
 SHA = "a" * 40
+WATCH_ID = "daemon:change-request-watch:" + URL
+LIST = "agent.background_work.list"
+STOP = "agent.background_work.stop"
+UPDATE = "agent.background_work.update"
+STOP_ERROR = "Background work is no longer available to stop"
+PRIVATE_CHECK = "private background fixture check"
+PRIVATE_ACTIVITY = "private background activity text"
 FORGE = """
 import json, os, sys
 from pathlib import Path
@@ -78,6 +88,159 @@ def eventually(predicate, seconds=70):
             return result
         time.sleep(0.25)
     raise AssertionError("condition did not become true")
+
+
+def wire_call(wire, method, **fields):
+    request = str(uuid4())
+    wire.send(method + ".request", requestId=request, **fields)
+    return wire.receive(method + ".response", request, timeout=15)
+
+
+def subscribe(wire):
+    result = wire_call(wire, "session.events.set_subscription", events=[UPDATE])
+    assert result["subscriptionId"], result
+    return result["subscriptionId"]
+
+
+def release(wire, subscription):
+    result = wire_call(wire, "subscription.release", subscriptionId=subscription)
+    assert result["subscriptionId"] == subscription, result
+
+
+def quiet_barrier(wire):
+    request = str(uuid4())
+    wire.send("ping", requestId=request)
+    wire.receive("pong", request, timeout=15, reject_unexpected=(UPDATE,))
+
+
+def stop(wire, agent, item, error=None):
+    result = wire_call(wire, STOP, agentId=agent, itemId=item["id"], stopToken=item["stopToken"])
+    assert result["agentId"] == agent and result["itemId"] == item["id"], result
+    assert result["error"] == error, result
+
+
+def monitor(items):
+    item, = items
+    assert item["id"] == WATCH_ID and item["kind"] == "monitor", item
+    assert item["canStop"] is True and isinstance(item["stopToken"], str) and item["stopToken"], item
+    assert datetime.fromisoformat(item["startedAt"]).tzinfo, item
+    assert set(item) == {"id", "kind", "description", "startedAt", "canStop", "stopToken"}, item
+    for fragment in (PRIVATE_CHECK, PRIVATE_ACTIVITY, SHA, "Pilsner change request update"):
+        assert fragment not in json.dumps(item), item
+    return item
+
+
+def inventory(wire, agent):
+    body = wire_call(wire, LIST, agentId=agent)
+    assert body["agentId"] == agent and body["error"] is None, body
+    return body["items"]
+
+
+def update(wire, subscription, agent):
+    body = wire.receive(UPDATE, timeout=15)
+    assert body["subscriptionId"] == subscription and body["agentId"] == agent, body
+    return body["items"]
+
+
+def exercise_inventory(daemon, endpoint, home, config, calls, cli, mcp, change, watches,
+                       context, peer, outside_agent):
+    agent, workspace = context["agent"], context["workspace"]
+    change(state="OPEN", decision="", check="PENDING", check_name=PRIVATE_CHECK,
+           activity_pages={}, comments=[], inline=[], reviews=[])
+
+    def connect(record, name):
+        credential = (home / "runtime/local-credential").read_text().strip()
+        wire = Wire(record["listen"], credential, name)
+        try:
+            features = wire.server_info["features"]
+            assert features["agentBackgroundWork"] is True and features["agentBackgroundWorkStop"] is True
+        except Exception:
+            wire.close()
+            raise
+        return wire
+
+    with ExitStack() as stack:
+        owner = stack.enter_context(connect(endpoint, "watch-owner"))
+        observer = stack.enter_context(connect(endpoint, "watch-observer"))
+        owner_id, observer_id = subscribe(owner), subscribe(observer)
+        assert inventory(owner, agent) == []
+        assert inventory(owner, outside_agent) == []
+        denied = wire_call(owner, LIST, agentId="agt_fixture_missing")
+        assert denied["error"] and denied["items"] == [], denied
+
+        assert mcp(SUB, **context)["subscribed"]
+        original = monitor(inventory(owner, agent))
+        assert update(owner, owner_id, agent) == [original]
+        assert update(observer, observer_id, agent) == [original]
+        assert inventory(owner, peer) == [] and inventory(owner, outside_agent) == []
+
+        assert mcp(SUB, workspace=workspace, agent=peer)["subscribed"]
+        neighbor = monitor(inventory(owner, peer))
+        assert neighbor["stopToken"] != original["stopToken"]
+        assert update(owner, owner_id, peer) == [neighbor]
+        assert update(observer, observer_id, peer) == [neighbor]
+        stop(owner, peer, original, error=STOP_ERROR)
+        stop(owner, outside_agent, original, error=STOP_ERROR)
+        assert inventory(owner, peer) == [neighbor]
+
+        assert mcp(UNSUB, **context) == {"url": URL, "removed": True}
+        assert update(owner, owner_id, agent) == []
+        assert update(observer, observer_id, agent) == []
+        release(observer, observer_id)
+
+        assert mcp(SUB, **context)["subscribed"]
+        replacement = monitor(inventory(owner, agent))
+        assert replacement["stopToken"] != original["stopToken"]
+        assert update(owner, owner_id, agent) == [replacement]
+        quiet_barrier(observer)
+        stop(owner, agent, original, error=STOP_ERROR)
+        assert inventory(owner, agent) == [replacement] and inventory(owner, peer) == [neighbor]
+
+        assert mcp(UNSUB, workspace=workspace, agent=peer) == {"url": URL, "removed": True}
+        assert update(owner, owner_id, peer) == []
+        quiet_barrier(observer)
+
+    # Keep an actual watch notice in the queue behind a synthetic provider turn.
+    cli("rpc", "agent.send", json.dumps({"id": agent, "prompt": "hold"}))
+    eventually(lambda: any(row["kind"] == "user_message" and row["data"].get("text") == "hold"
+                           for row in cli("logs", agent)), seconds=20)
+    unrelated = cli("rpc", "agent.send", json.dumps({
+        "id": agent, "prompt": "Unrelated queued prompt", "activeTurnBehavior": "queue",
+    }))["messageId"]
+    change(check="FAILURE", comments=[{
+        "id": 3, "created_at": (datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat(),
+        "body": PRIVATE_ACTIVITY,
+    }])
+
+    def queue():
+        return cli("rpc", "queue.list", json.dumps({"id": agent}))
+
+    notice_ids = eventually(lambda: [row["id"] for row in queue()
+                                    if row["prompt"].startswith("Pilsner change request update")])
+    assert len(notice_ids) == 1 and len(watches()) == 1
+    daemon.stop()
+    settings = json.loads(config.read_text())
+    settings["forge"]["allowNetwork"] = False
+    config.write_text(json.dumps(settings))
+    before = calls.read_bytes()
+
+    restarted = daemon.start()
+    with connect(restarted, "watch-offline-owner") as owner:
+        current = monitor(inventory(owner, agent))
+        assert current["startedAt"] == replacement["startedAt"]
+        assert inventory(owner, peer) == [] and inventory(owner, outside_agent) == []
+        assert {unrelated, *notice_ids} <= {row["id"] for row in queue()}
+        owner_id = subscribe(owner)
+        stop(owner, agent, original, error=STOP_ERROR)
+        stop(owner, agent, current)
+        assert update(owner, owner_id, agent) == []
+        assert inventory(owner, agent) == []
+        remaining = {row["id"] for row in queue()}
+        assert watches() == [] and set(notice_ids).isdisjoint(remaining) and unrelated in remaining
+        assert mcp(UNSUB, **context) == {"url": URL, "removed": False}
+        release(owner, owner_id)
+        quiet_barrier(owner)
+    assert calls.read_bytes() == before, "Listing or stopping contacted the forge"
 
 
 def exercise(binary, root):
@@ -252,12 +415,20 @@ def exercise(binary, root):
         eventually(lambda: any("Change request closed" in n["text"] for n in watches()[0]["notices"]), seconds=30)
         assert call(UNSUB, **context) == {"url": URL, "removed": True}
         assert call(UNSUB, **context) == {"url": URL, "removed": False}
-        daemon.restart()
+        endpoint = daemon.restart()
         closed = call(SUB, **context)
         assert closed["state"] == "closed" and not closed["subscribed"] and not closed["stale"]
         assert watches() == [] and len(messages(agent)) == 2
+        outside_agent = cli("rpc", "agent.create", json.dumps({
+            "workspaceId": outside, "provider": "codex", "model": "fixture/base",
+        }))["id"]
+        exercise_inventory(daemon, endpoint, home, config, calls, cli, call, change, watches,
+                           context, peer, outside_agent)
+        assert len(messages(agent)) == 2
+
 
     print("PASS: agent-scoped forge watch admission, paged activity, stale limits, checks, restart, deduplication and unsubscribe")
+    print("PASS: graphical watch inventory, scoped stops, replacement tokens, owned updates and offline queue removal")
 
 
 if __name__ == "__main__":
