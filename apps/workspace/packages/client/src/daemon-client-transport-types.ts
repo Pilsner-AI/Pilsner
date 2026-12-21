@@ -1,6 +1,8 @@
 export interface DaemonTransport {
   /** False when the underlying socket cannot report write drain. */
   supportsDrain?: boolean;
+  /** Actual URL reported by the opened socket, if available. */
+  peerUrl?: string;
   maxFrameBytes?: number;
   /** True when bytes never leave this machine (loopback TCP, Unix socket, named pipe). */
   local?: boolean;
@@ -27,6 +29,7 @@ export interface WebSocketFactory {
 }
 
 export interface WebSocketLike {
+  url?: string;
   bufferedAmount?: number;
   readyState: number;
   send: (data: string | Uint8Array | ArrayBuffer) => void;

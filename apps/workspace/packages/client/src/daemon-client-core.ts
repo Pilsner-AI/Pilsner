@@ -491,6 +491,32 @@ function helloRejectionFromLegacyClose(event: unknown): DaemonHelloRejection | n
   return null;
 }
 
+function localOwnerPeerUrl(config: DaemonClientConfig, url: string): string {
+  // Match before URL parsing: the parser accepts aliases such as 127.1, hex
+  // addresses, whitespace and dot segments that should not carry this token.
+  const exact = /^ws:\/\/(?:127\.0\.0\.1|\[::1\]):([1-9][0-9]{0,4})\/ws$/.exec(
+    url
+  );
+  if (
+    typeof config.localOwnerCredential !== "function" ||
+    !exact ||
+    exact[0] !== url ||
+    Number(exact[1]) > 65535 ||
+    config.password !== undefined ||
+    config.authHeader !== undefined ||
+    config.localCredential !== undefined ||
+    config.transportFactory !== undefined ||
+    config.webSocketFactory !== undefined ||
+    config.e2ee !== undefined ||
+    config.hostLink
+  ) {
+    throw new Error(
+      "Local owner authentication requires a direct numeric loopback WebSocket and no other authentication or transport options."
+    );
+  }
+  return new URL(url).href;
+}
+
 function hasPasswordFallbackAuth(config: DaemonClientConfig): boolean {
   return normalizePassword(config.password) !== null || Boolean(config.authHeader);
 }
@@ -670,6 +696,7 @@ export interface DaemonClientConfig {
   runtimeGeneration?: number | null;
   password?: string;
   localCredential?: () => string | undefined | Promise<string | undefined>;
+  localOwnerCredential?: () => string | Promise<string>;
   authHeader?: string;
   suppressSendErrors?: boolean;
   transportFactory?: DaemonTransportFactory;
@@ -1862,6 +1889,7 @@ export class DaemonClientCore {
   private consecutiveLivenessFailures = 0;
 
   constructor(private config: DaemonClientConfig) {
+    if (config.localOwnerCredential !== undefined) localOwnerPeerUrl(config, config.url);
     this.codec = config.protocolCodec ?? leanProtocolCodec;
     this.syncStores = new SyncedStoreRegistry({
       host: {
@@ -2032,6 +2060,10 @@ export class DaemonClientCore {
         });
       }
       const transportUrl = this.resolveTransportUrlForAttempt();
+      const ownerPeer =
+        this.config.localOwnerCredential !== undefined
+          ? localOwnerPeerUrl(this.config, transportUrl)
+          : undefined;
       const transport = transportFactory({
         url: transportUrl,
         headers: selected.headers,
@@ -2061,37 +2093,57 @@ export class DaemonClientCore {
             this.pendingGenericTransportErrorTimeout = null;
           }
           this.lastErrorValue = null;
-          void this.sendHelloMessage();
+          void this.sendHelloMessage(ownerPeer);
         }),
         transport.onClose((event) => {
           this.traceInstant("paseo.connection.close", {
             code: String(
-              event && typeof event === "object" && "code" in event ? event.code : "unknown",
+              event && typeof event === "object" && "code" in event
+                ? event.code
+                : "unknown"
             ),
           });
           if (this.pendingGenericTransportErrorTimeout) {
             clearTimeout(this.pendingGenericTransportErrorTimeout);
             this.pendingGenericTransportErrorTimeout = null;
           }
-          const rejection = this.helloRejectionValue ?? helloRejectionFromLegacyClose(event);
+          const rejection =
+            this.helloRejectionValue ??
+            (ownerPeer === undefined
+              ? helloRejectionFromLegacyClose(event)
+              : null);
           this.helloRejectionValue ??= rejection;
           if (this.tryFallbackFromRejectedLocalCredential(rejection)) {
             return;
           }
           // An endpoint security policy close cannot be fixed by retrying.
-          const securityFailure = describeEndpointSecurityClose(event);
+          const securityFailure =
+            ownerPeer === undefined
+              ? describeEndpointSecurityClose(event)
+              : null;
           if (securityFailure) this.setReconnectEnabled(false);
           // A transport error may already have scheduled this socket's retry before its close.
-          if (this.reconnectTimeout && !securityFailure && !this.helloRejectionValue) return;
+          if (
+            this.reconnectTimeout &&
+            !securityFailure &&
+            !this.helloRejectionValue
+          )
+            return;
           const reason = this.helloRejectionValue
             ? describeHelloRejection(this.helloRejectionValue)
-            : (securityFailure ?? describeTransportClose(event));
+            : securityFailure ??
+              (ownerPeer === undefined
+                ? describeTransportClose(event)
+                : "Local owner WebSocket closed");
           if (reason) {
             this.lastErrorValue = reason;
           }
           this.scheduleReconnect({
             reason,
-            failure: event instanceof Error ? event : undefined,
+            failure:
+              ownerPeer === undefined && event instanceof Error
+                ? event
+                : undefined,
             event: "TRANSPORT_CLOSE",
             reasonCode: "transport_closed",
           });
@@ -2099,7 +2151,10 @@ export class DaemonClientCore {
         transport.onError((event) => {
           this.traceInstant("paseo.connection.error");
           this.clearConnectionAttempt();
-          const reason = describeTransportError(event);
+          const reason =
+            ownerPeer === undefined
+              ? describeTransportError(event)
+              : "Transport error";
           const isGeneric = reason === "Transport error";
           // Browser WebSocket.onerror often provides no useful details and is followed
           // by a close event (often with code 1006). Prefer surfacing the close details
@@ -2116,7 +2171,10 @@ export class DaemonClientCore {
                   this.lastErrorValue = reason;
                   this.scheduleReconnect({
                     reason,
-                    failure: event instanceof Error ? event : undefined,
+                    failure:
+                      ownerPeer === undefined && event instanceof Error
+                        ? event
+                        : undefined,
                     event: "TRANSPORT_ERROR",
                     reasonCode: "transport_error",
                   });
@@ -2133,7 +2191,10 @@ export class DaemonClientCore {
           this.lastErrorValue = reason;
           this.scheduleReconnect({
             reason,
-            failure: event instanceof Error ? event : undefined,
+            failure:
+              ownerPeer === undefined && event instanceof Error
+                ? event
+                : undefined,
             event: "TRANSPORT_ERROR",
             reasonCode: "transport_error",
           });
@@ -8514,7 +8575,7 @@ export class DaemonClientCore {
     return this.config.url;
   }
 
-  private async sendHelloMessage(): Promise<void> {
+  private async sendHelloMessage(ownerPeer?: string): Promise<void> {
     const transport = this.transport;
     if (!transport) {
       this.scheduleReconnect({
@@ -8527,7 +8588,21 @@ export class DaemonClientCore {
 
     try {
       if (this.transport !== transport) return;
-      const auth = this.helloAuth;
+      let auth = this.helloAuth;
+      if (ownerPeer !== undefined) {
+        if (transport.peerUrl !== ownerPeer)
+          throw new Error("Local owner WebSocket endpoint changed");
+        const token = await this.config.localOwnerCredential?.();
+        if (this.transport !== transport) return;
+        if (
+          transport.peerUrl !== ownerPeer ||
+          typeof token !== "string" ||
+          !token.trim()
+        ) {
+          throw new Error("Local owner credential unavailable");
+        }
+        auth = { kind: "localCredential", token };
+      }
       const capabilities: Record<string, unknown> = {
         ...DEFAULT_CLIENT_CAPABILITIES,
         ...this.config.capabilities,
@@ -8535,13 +8610,15 @@ export class DaemonClientCore {
       const advertised = this.advertisedFrameCodecs();
       if (this.config.capabilities?.[CLIENT_CAPS.frameCodecs] === false) {
         delete capabilities[CLIENT_CAPS.frameCodecs];
-      } else if (Array.isArray(this.config.capabilities?.[CLIENT_CAPS.frameCodecs])) {
+      } else if (
+        Array.isArray(this.config.capabilities?.[CLIENT_CAPS.frameCodecs])
+      ) {
         capabilities[CLIENT_CAPS.frameCodecs] = Array.from(
-          new Set(advertised.map((codec) => codec.id)),
+          new Set(advertised.map((codec) => codec.id))
         );
       } else if (advertised.length > 0) {
         capabilities[CLIENT_CAPS.frameCodecs] = Array.from(
-          new Set(advertised.map((codec) => codec.id)),
+          new Set(advertised.map((codec) => codec.id))
         );
       }
       this.sendJsonMessage("hello", "hello", {
@@ -8554,12 +8631,26 @@ export class DaemonClientCore {
         protocolVersion: 1,
         ...(auth ? { auth } : {}),
         capabilities,
-        ...(this.config.appVersion ? { appVersion: this.config.appVersion } : {}),
-        ...(this.config.clientInfo ? { clientInfo: this.config.clientInfo } : {}),
+        ...(this.config.appVersion
+          ? { appVersion: this.config.appVersion }
+          : {}),
+        ...(this.config.clientInfo
+          ? { clientInfo: this.config.clientInfo }
+          : {}),
         ...(this.config.hostLink ? { hostLink: true } : {}),
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to send hello message";
+      if (this.transport !== transport) return;
+      const message =
+        ownerPeer !== undefined
+          ? "Could not authenticate as a local owner"
+          : error instanceof Error
+          ? error.message
+          : "Failed to send hello message";
+      if (ownerPeer !== undefined) {
+        this.disposeTransport(1000, "Local owner authentication failed");
+        this.rejectConnect(new Error(message));
+      }
       this.lastErrorValue = message;
       this.scheduleReconnect({
         reason: message,
@@ -8737,7 +8828,13 @@ export class DaemonClientCore {
     }
 
     if (parsed.data.type === "hello.rejected") {
-      const rejection = normalizeHelloRejection(parsed.data);
+      // A local-owner peer can see the credential. Keep its free-form
+      // rejection fields out of logs and the public connection error.
+      const rejection = normalizeHelloRejection(
+        this.config.localOwnerCredential === undefined
+          ? parsed.data
+          : { reason: "local_owner_refused", accepts: [] }
+      );
       this.traceInstant("paseo.connection.rejected", { reason: rejection.reason });
       this.helloRejectionValue = rejection;
       this.lastErrorValue = describeHelloRejection(rejection);

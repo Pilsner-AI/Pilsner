@@ -142,6 +142,12 @@ export interface PaseoClientConfig {
   appVersion?: string;
   runtimeGeneration?: number | null;
   password?: string;
+  /**
+   * Authenticate as a local Pilsner owner. Only supported for an explicit
+   * numeric loopback ws:// address with a port and the /ws path. The callback
+   * runs after the direct WebSocket opens, including on reconnect.
+   */
+  localOwnerCredential?: () => string | Promise<string>;
   authHeader?: string;
   suppressSendErrors?: boolean;
   logger?: PaseoLogger;

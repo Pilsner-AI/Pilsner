@@ -56,6 +56,9 @@ export function createWebSocketTransportFactory(factory: WebSocketFactory): Daem
     }
     return {
       supportsDrain: factory.supportsDrain !== false,
+      get peerUrl() {
+        return ws.url;
+      },
       local: isLocalWebSocketUrl(url),
       send: (data) => {
         if (typeof ws.readyState === "number" && ws.readyState !== 1) {
