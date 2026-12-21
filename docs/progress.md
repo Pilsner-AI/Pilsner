@@ -5,8 +5,19 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
-Run 50706326770 at 242b6b9 passed core, Community, browser, Enterprise
-and packages, including the same-size edit regression on the CI filesystem.
+The local merge journey exercised a registered linked topic checkout and
+its base. Both SDKs replayed ordinary and squash merges, a merge from
+base and a conflict after restart and later commits, without changing
+files or Git refs. Revoking either checkout blocked a new write and
+replay (merge-integrated-45-01.log); all six managed-host tests and
+strict Clippy passed (merge-managed-45-01.log). An ignored-file collision
+reproduced with Git's ort strategy despite `--no-overwrite-ignore`. Both
+directions now preflight the two trees against untracked and ignored paths.
+The shared guard passed all eleven native merge cases, both policy tests,
+the two SDK replays and strict Clippy (merge-shared-guard-45-02.log).
+
+All ten jobs in run 50706326770 at 242b6b9 passed, including packaging
+and the same-size edit regression on the CI filesystem.
 
 Graphical GitHub creation, merge and the two auto-merge routes passed
 offline with synthetic command tools. Both SDKs exercised all three merge

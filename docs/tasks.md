@@ -10,7 +10,8 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M2.20, M3.10 Forge reads | Verified locally | Coordinator and forge workers | Both SDKs, six reads, manual refresh, live revocation, configuration changes and control replies on a delayed read passed. See forge-wire-42-02.log. |
 | M2.20, M3.10 Pull request controls | Verified locally | Coordinator, adapter and fixture workers | Synthetic GitHub create, merge and both auto-merge routes passed both pinned SDKs, policy revocation and replay (forge-integrated-44-01.log). Live service qualification pending. |
 | M1.03, M4.13 Forge receipts | Verified locally | Coordinator | Schema 24 to 25 upgrade and pre-upgrade rollback passed in forge-merge-43-01.log. The staged importer and all nine import cases passed in migration-forge-44-02.log. |
-| M3.10 Local checkout merges | In progress | Coordinator and Git workers | Test merge-from-base, ordinary and squash merge to a registered base, both sets of grants, conflicts, dirty protections and replay after restart. |
+| M3.10 Local checkout merges | Verified locally | Coordinator and Git workers | Policy checks on both roots, conflicts, ordinary/squash merges and both SDK replays passed (merge-integrated-45-01.log). |
+| M3.10 Discard changes | In progress | Coordinator and Git workers | Preserve recovery stashes, refuse unsafe selections without partial changes, check per-path policy and replay after restart. |
 | M2.12 Upload retention | Verified locally | Coordinator | Stopped-home lock, live and backup references, aggregate dry runs, explicit pruning, malformed snapshots and repeat verified. See upload-retention-27-02.log. |
 | M2.11, M2.16 Muse Code | Verified locally | Coordinator and provider, catalog and usage workers | Native MSP opt-in, model discovery, effort, text, resume, duplicate prevention and synthetic quota reports. See native-muse-28-01.log and muse-cli-28-01.log. Interactive permissions and live qualification remain. |
 | M2.08, M2.11 Bundled ACP adapters | Verified locally | Coordinator, runtime and catalog workers | Hoplite workspace-scoped discovery and progress, Antigravity skills, per-model effort and terminal errors passed synthetic peers and CLI/graphical checks. |
@@ -43,7 +44,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M2.16 OpenCode Go and OpenRouter | Verified locally | Coordinator | Fractional usage, fallback and separate credit and key projections passed with synthetic responses. |
 | M4.01 Manual Git schedules | Verified locally | Coordinator | Late receipt and restart replay retained a single invocation. See onboarding-schedule-25-01.log. |
 | M9.10 Community export | Verified locally | Coordinator | Export 59 at 72a3bb1 passed 622 Rust tests, 81 offline journeys and 6,794 source checksums. |
-| M0.08 GitHub Actions | In progress | Coordinator | Community and core passed in 49935855783 at 6b1006d. Check the remaining jobs and the next integrated build. |
+| M0.08 GitHub Actions | Verified on runner | Coordinator | All ten jobs passed in run 50706326770 at 242b6b9. Check the next integration separately. |
 | M2.17 Single-agent deletion | Verified locally | Coordinator | Local owner grants, live and replayed removal, heartbeat references, queued/active work and operation keys. See delete-receipts-26-01.log. |
 | M2.14 Codex history | Verified locally | Coordinator | Up to six public summaries with ordered IDs and part boundaries. Concurrent import and divergent reload passed, history-journeys-24-01.log. |
 | M2.14, M3.07 Shared checkout selection | Verified locally | Coordinator | A third session attached to the selected one of two workspaces with matching directories in Chrome. See workspace-scope-chrome-24-01.log. |

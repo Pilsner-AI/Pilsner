@@ -173,7 +173,10 @@ async fn refuses_dirty_targets_and_preserves_ignored_collisions() -> Result<()> 
     file(&repo.base, "untracked", "keep\n")?;
     let prepared = prepare(&repo.topic, Some("main"), None).await?;
     assert!(execute(&prepared, &[], &[], false, true).await.is_err());
-    assert!(execute(&prepared, &[], &[], false, false).await.is_err());
+    assert_eq!(
+        execute(&prepared, &[], &[], false, false).await?,
+        MergeResult::Applied
+    );
     for name in ["ignored-safe", "untracked"] {
         assert_eq!(fs::read_to_string(repo.base.join(name))?, "keep\n");
     }
@@ -183,6 +186,24 @@ async fn refuses_dirty_targets_and_preserves_ignored_collisions() -> Result<()> 
 #[tokio::test]
 async fn binds_both_checkouts_and_refuses_external_commands() -> Result<()> {
     let repo = setup()?;
+    git(
+        &repo.base,
+        &["update-ref", "refs/remotes/origin/main", &repo.original],
+    )?;
+    git(
+        &repo.base,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    )?;
+    assert_eq!(
+        prepare(&repo.topic, Some("refs/remotes/origin/HEAD"), Some("main"))
+            .await?
+            .target(),
+        repo.base
+    );
     git(&repo.base, &["branch", "unoccupied"])?;
     assert!(
         prepare(&repo.topic, None, Some("unoccupied"))

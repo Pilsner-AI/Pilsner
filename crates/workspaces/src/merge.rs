@@ -126,7 +126,7 @@ pub async fn from_base(
     }
 }
 
-async fn protect_untracked(root: &Path, head: &str, base: &str) -> Result<()> {
+pub(crate) async fn protect_untracked(root: &Path, head: &str, base: &str) -> Result<()> {
     // Without exclusion rules Git lists ignored paths along with untracked paths.
     // Ort does not honor --no-overwrite-ignore in every checkout path.
     let others = git::git_text(root, &["ls-files", "--others", "--directory", "-z"])

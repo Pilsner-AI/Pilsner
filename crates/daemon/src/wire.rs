@@ -15,6 +15,7 @@ mod forge;
 mod forge_write;
 mod hello;
 mod labels;
+mod local_merge;
 pub(super) mod managed;
 mod onboarding;
 mod project_clone;
@@ -1338,6 +1339,17 @@ pub(super) async fn session(
                                     if send(&mut ws,protocol_error(id,"Forge request too large or busy")).await.is_err(){break;}
                                 } else {
                                     forge_reads.spawn(forge::read(h.clone(),principal.clone(),password_lease.clone(),m.clone()));
+                                }
+                                continue;
+                            }
+                            Some(local_merge::TO | local_merge::FROM) => {
+                                let id=&m["requestId"];
+                                if !id.as_str().is_some_and(|id| !id.is_empty() && id.len()<=256) || text.len()>16*1024 {
+                                    if send(&mut ws,protocol_error(&Value::Null,"Invalid merge request")).await.is_err(){break;}
+                                } else if project_requests.len()>=4 {
+                                    if send(&mut ws,local_merge::busy(m)).await.is_err(){break;}
+                                } else {
+                                    project_requests.spawn(local_merge::reply(h.clone(),principal.clone(),password_lease.clone(),m.clone()));
                                 }
                                 continue;
                             }

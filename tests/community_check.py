@@ -27,6 +27,7 @@ JOURNEYS = (
     "checkout_history_journey",
     "checkout_stash_journey",
     "checkout_branch_journey",
+    "checkout_merge_journey",
     "forge_read_journey",
     "forge_merge_journey",
     "forge_create_journey",

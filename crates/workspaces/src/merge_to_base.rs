@@ -23,11 +23,7 @@ impl Prepared {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum MergeResult {
-    Applied,
-    Conflict,
-}
+pub use crate::merge::MergeResult;
 
 /// Inspect only the source repository. The caller must authorize the discovered
 /// target before executing any command in it.
@@ -72,6 +68,22 @@ fn local_base(value: &str) -> Option<&str> {
 }
 
 async fn select_base(root: &Path, stored: Option<&str>, requested: Option<&str>) -> Result<String> {
+    let resolved;
+    let stored = if stored == Some("refs/remotes/origin/HEAD") {
+        resolved = git_text(
+            root,
+            &["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"],
+        )
+        .await?;
+        let name = resolved.trim_end_matches(['\r', '\n']);
+        ensure!(
+            name.starts_with(ORIGIN) && name != "refs/remotes/origin/HEAD",
+            "Missing default branch"
+        );
+        Some(name)
+    } else {
+        stored
+    };
     if let (Some(stored), Some(requested)) = (stored, requested) {
         ensure!(
             stored == requested || local_base(stored) == Some(requested),
@@ -184,7 +196,7 @@ async fn git_path(root: &Path, flag: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-async fn guard_target(target: &Path, git_dir: &Path) -> Result<()> {
+async fn guard_target(target: &Path, git_dir: &Path, require_clean: bool) -> Result<()> {
     reject_external_filters(target).await?;
     let keys = git_text(target, &["config", "--null", "--name-only", "--list"]).await?;
     ensure!(
@@ -239,14 +251,16 @@ async fn guard_target(target: &Path, git_dir: &Path) -> Result<()> {
             "status",
             "--porcelain=v1",
             "-z",
-            "--untracked-files=all",
-            "--ignored=matching",
+            if require_clean {
+                "--untracked-files=all"
+            } else {
+                "--untracked-files=no"
+            },
             "--ignore-submodules=all",
             "--no-renames",
         ],
     )
     .await?;
-    // Git may overwrite ignored paths despite --no-overwrite-ignore.
     ensure!(
         status.is_empty(),
         "The base checkout has uncommitted or local files"
@@ -261,7 +275,7 @@ pub async fn execute(
     source_blocked: &[PathBuf],
     target_blocked: &[PathBuf],
     squash: bool,
-    _require_clean: bool,
+    require_clean: bool,
 ) -> Result<MergeResult> {
     let source = &prepared.source;
     let target = &prepared.target;
@@ -276,7 +290,8 @@ pub async fn execute(
     check_checkout(source, &source_blocked).await?;
     check_checkout(target, &target_blocked).await?;
     let target_dir = git_path(target, "--absolute-git-dir").await?;
-    guard_target(target, &target_dir).await?;
+    guard_target(target, &target_dir, require_clean).await?;
+    crate::merge::protect_untracked(target, &prepared.base_oid, &prepared.source_oid).await?;
     ensure!(
         git_path(source, "--absolute-git-dir").await? == prepared.source_dir
             && git_path(source, "--git-common-dir").await? == prepared.common_dir
@@ -307,6 +322,8 @@ pub async fn execute(
         &[
             "-c",
             "rerere.enabled=false",
+            "-c",
+            "merge.directoryRenames=false",
             "merge",
             "-s",
             "ort",

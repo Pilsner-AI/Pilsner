@@ -30,7 +30,12 @@ Qualify the 128 MiB content guard for both operations on the runner
 and native Linux filesystems. The last digest check cannot prevent an
 external process from continuing to write through an open descriptor.
 
-Git: qualify larger commit histories, multiple remotes on live checkouts
+Git: qualify local merges in installed clients, unusual checkout layouts
+and concurrent changes outside the daemon. Merge to a base currently
+requires that branch to be checked out in a separate, registered worktree.
+The local collision check refuses ambiguous path overlaps and disables
+directory rename inference. Remote Git pull and push still need integration.
+Qualify larger commit histories, multiple remotes on live checkouts
 and patches above the 256 KiB display limit. Verify the installed UI and multi-root
 binary stream routing beyond the two pinned SDK fixtures.
 Verify stash selection in installed clients and concurrent external

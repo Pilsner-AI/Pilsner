@@ -704,6 +704,24 @@ without an error. Text patches are limited to 256 KiB. Four history reads
 can run on a host at once. Changes to the active registration, exclusions
 or policy during a read invalidate its result.
 
+## Local merges
+
+`checkout_merge_from_base_request` merges a local or cached base commit
+into the selected checkout without fetching. It checks cleanliness by
+default. `checkout_merge_request` merges the source branch into a separate,
+registered checkout of the local base. Use `strategy: "squash"` for a
+single-parent commit. Both routes accept `cwd`, optional `baseRef`,
+optional `requireCleanTarget` and a stable `requestId`. A stored worktree
+base must agree with the selection. A matching display name is accepted.
+
+Merging into the base requires current write authority for both checkouts,
+including on replay. It refuses tracked edits or staged work in the target;
+with `requireCleanTarget: false`, unrelated untracked files may remain.
+Both directions reject overlapping ignored and untracked paths. Neither
+direction switches branches. A `MERGE_CONFLICT` leaves the unresolved
+index and files in the target for review. Use the same request ID after
+disconnect; a pending result does not reissue Git.
+
 ## Checkout forge reads
 
 With an active registered checkout, use `checkout_pr_status_request`,

@@ -7,6 +7,7 @@ use serde_json::Value;
 pub enum CheckoutEdit {
     Stash,
     Rename,
+    Merge,
 }
 
 impl CheckoutEdit {
@@ -14,6 +15,7 @@ impl CheckoutEdit {
         match self {
             Self::Stash => "stash",
             Self::Rename => "checkout_rename",
+            Self::Merge => "checkout_merge",
         }
     }
 }

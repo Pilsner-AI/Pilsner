@@ -12317,9 +12317,14 @@
     "capability": "checkout_merge_from_base_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/checkout_merge_codec.mjs",
+      "tests/checkout_merge_journey.py",
+      "crates/daemon/src/wire/local_merge.rs",
+      "crates/workspaces/tests/merge.rs"
+    ]
   },
   {
     "id": "WIRE-45B05BFC5B39",
@@ -13096,9 +13101,14 @@
     "capability": "checkout_merge_from_base_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/checkout_merge_codec.mjs",
+      "tests/checkout_merge_journey.py",
+      "crates/daemon/src/wire/local_merge.rs",
+      "crates/workspaces/tests/merge.rs"
+    ]
   },
   {
     "id": "WIRE-637594E04C89",
@@ -13179,9 +13189,15 @@
     "capability": "checkout_merge_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/checkout_merge_codec.mjs",
+      "tests/checkout_merge_journey.py",
+      "crates/daemon/src/wire/local_merge.rs",
+      "crates/workspaces/tests/merge_to_base.rs",
+      "crates/daemon/tests/checkout_policy.rs"
+    ]
   },
   {
     "id": "WIRE-654F5208C59B",
@@ -16359,9 +16375,15 @@
     "capability": "checkout_merge_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/checkout_merge_codec.mjs",
+      "tests/checkout_merge_journey.py",
+      "crates/daemon/src/wire/local_merge.rs",
+      "crates/workspaces/tests/merge_to_base.rs",
+      "crates/daemon/tests/checkout_policy.rs"
+    ]
   },
   {
     "id": "WIRE-EB57695F3FC9",
