@@ -117,7 +117,7 @@ fn encode_registration_edit(
     metadata.map(encode_metadata).transpose()
 }
 
-fn read_summaries(db: &Connection, version: u32) -> Result<Vec<RegistrationSummary>> {
+pub(super) fn read_summaries(db: &Connection, version: u32) -> Result<Vec<RegistrationSummary>> {
     let columns = match version {
         1 => "id,NULL,1,NULL,NULL,'{}'",
         2 => "id,label,1,observation,observed_at,'{}'",
@@ -155,6 +155,28 @@ fn read_summaries(db: &Connection, version: u32) -> Result<Vec<RegistrationSumma
 }
 
 impl Registry {
+    /// Add only, never replace. Recheck local authority before dialing and at commit.
+    pub async fn add_reviewed(
+        &self,
+        review: PairingReview,
+        device_name: &str,
+        label: Option<&str>,
+        check: impl Fn(&str) -> Result<()>,
+    ) -> Result<RegistrationSummary> {
+        let saved = self
+            .register(&review.0, device_name, label, Some("{}"), check)
+            .await?;
+        Ok(RegistrationSummary {
+            registration_id: registration_id(&saved.id, &saved.device_id),
+            server_id: saved.id,
+            label: saved.label,
+            metadata: BTreeMap::new(),
+            enabled: true,
+            reachability: None,
+            observed_at: None,
+        })
+    }
+
     /// Connect using the enabled credentials of one exact local device grant.
     pub async fn connect_registration(&self, registration_id: &str) -> Result<LinkClient> {
         check_registration_id(registration_id)?;

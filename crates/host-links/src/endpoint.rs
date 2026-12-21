@@ -8,6 +8,10 @@ use url::{Host, Url};
 pub struct RelayEndpoint(Url);
 
 impl RelayEndpoint {
+    pub(crate) fn origin(&self) -> String {
+        self.0.origin().ascii_serialization()
+    }
+
     pub fn parse(value: &str) -> Result<Self> {
         value.parse()
     }

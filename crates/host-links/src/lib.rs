@@ -10,6 +10,6 @@ pub use metadata::MetadataPatch;
 pub use protocol::{Operation, Scope};
 pub use service::{LinkClient, RelayHost, RequestContext};
 pub use state::{
-    Destination, Device, HostDetails, Owner, Reachability, RegisteredHost, RegistrationSummary,
-    Registry,
+    Destination, Device, HostDetails, Owner, PairingReview, Reachability, RegisteredHost,
+    RegistrationSummary, Registry,
 };

@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::{sync::Arc, time::Duration};
 use tokio::{task::JoinSet, time::Instant};
 
+pub(super) mod join;
 pub(super) mod probe;
 
 const LIST: &str = "hosts.list.request";
@@ -20,11 +21,7 @@ const PERIOD: Duration = Duration::from_secs(1);
 pub(super) fn handles(kind: &str) -> bool {
     matches!(
         kind,
-        LIST | UPDATE
-            | REMOVE
-            | "hosts.add.request"
-            | "hosts.route.open.request"
-            | "hosts.link.open.request"
+        LIST | UPDATE | REMOVE | "hosts.route.open.request" | "hosts.link.open.request"
     )
 }
 

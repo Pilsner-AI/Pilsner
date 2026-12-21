@@ -20,6 +20,34 @@ use uuid::Uuid;
 mod registration;
 pub use registration::RegistrationSummary;
 
+/// An untrusted invitation parsed without dialing or touching a registry.
+/// Only the non-secret destination fields are available for owner review.
+pub struct PairingReview(Invitation);
+
+impl PairingReview {
+    pub fn parse(token: &str) -> Result<Self> {
+        let invite = Invitation::decode(token)?;
+        let remaining = invite.expires.saturating_sub(now()?);
+        ensure!(
+            (1..=MAX_TTL.as_secs() as i64).contains(&remaining),
+            "invalid invitation expiry"
+        );
+        Ok(Self(invite))
+    }
+
+    pub fn server_id(&self) -> &str {
+        &self.0.host_id
+    }
+
+    pub fn relay_origin(&self) -> String {
+        self.0.relay.origin()
+    }
+
+    pub fn expires_ms(&self) -> i64 {
+        self.0.expires.saturating_mul(1000)
+    }
+}
+
 const MAX_LABELS: i64 = 1024;
 const MAX_TTL: Duration = Duration::from_secs(7 * 24 * 3600);
 const OBSERVATION_TTL_MS: i64 = 60_000;
@@ -692,7 +720,14 @@ impl Registry {
         device_name: &str,
         label: Option<&str>,
     ) -> Result<RegisteredHost> {
-        self.register(token, device_name, label, None).await
+        self.register(
+            &Invitation::decode(token)?,
+            device_name,
+            label,
+            None,
+            |_| Ok(()),
+        )
+        .await
     }
 
     /// Redeem a one-time invitation and save a new host and its display information.
@@ -707,7 +742,13 @@ impl Registry {
         let mut metadata = BTreeMap::new();
         let encoded = patch.apply(&mut metadata)?;
         let registration = self
-            .register(token, device_name, label, Some(&encoded))
+            .register(
+                &Invitation::decode(token)?,
+                device_name,
+                label,
+                Some(&encoded),
+                |_| Ok(()),
+            )
             .await?;
         Ok(HostDetails {
             registration,
@@ -717,14 +758,14 @@ impl Registry {
 
     async fn register(
         &self,
-        token: &str,
+        invite: &Invitation,
         device_name: &str,
         label: Option<&str>,
         new_metadata: Option<&str>,
+        check: impl Fn(&str) -> Result<()>,
     ) -> Result<RegisteredHost> {
         check_name(device_name)?;
         check_label(label)?;
-        let invite = Invitation::decode(token)?;
         ensure!(invite.expires > now()?, "invitation has expired");
         // Keep this inode in place. The OS releases its lock on close or process exit,
         // and no SQLite transaction needs to live across redemption.
@@ -733,12 +774,14 @@ impl Registry {
             tokio::task::spawn_blocking(move || registration_lock(&directory)).await??;
         {
             let db = lock(&self.db)?;
-            check_registration(&db, &invite, new_metadata.is_some())?;
+            check_registration(&db, invite, new_metadata.is_some())?;
         }
-        let mut saved = LinkClient::redeem(&invite, device_name).await?;
+        ensure!(invite.expires > now()?, "invitation has expired");
+        check(&invite.host_id)?;
+        let mut saved = LinkClient::redeem(invite, device_name).await?;
         let mut db = lock(&self.db)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        check_registration(&tx, &invite, new_metadata.is_some())?;
+        check_registration(&tx, invite, new_metadata.is_some())?;
         saved.info.label = tx.query_row(
             "INSERT INTO hosts(id,relay,key,device_id,scope,secret,label,metadata)
              VALUES (?1,?2,?3,?4,?5,?6,?7,COALESCE(?8,'{}'))
@@ -751,6 +794,8 @@ impl Registry {
                 saved.info.scope.name(),saved.secret,label,new_metadata],
             |row| row.get(0),
         )?;
+        registration::read_summaries(&tx, REGISTRY_VERSION)?;
+        check(&saved.info.id)?;
         tx.commit()?;
         Ok(saved.info)
     }

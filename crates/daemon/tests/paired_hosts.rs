@@ -10,7 +10,7 @@ use pilsner_daemon::{
     access::{AccessPolicy, Origin},
     init_home, serve_with_policy,
 };
-use pilsner_host_links::Registry;
+use pilsner_host_links::{Owner, Registry, RelayEndpoint, Scope};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -38,6 +38,7 @@ const PRIVATE: [&str; 6] = [
 struct Policy {
     revoke: AtomicBool,
     deny_probe: AtomicBool,
+    deny_add: AtomicBool,
     deny_list: AtomicBool,
     deny_mutations: AtomicBool,
     mutations: Mutex<Vec<Value>>,
@@ -53,6 +54,20 @@ impl AccessPolicy for Policy {
     ) -> Result<()> {
         if method == "host.directory" {
             ensure!(!self.revoke.load(Ordering::SeqCst), "private policy denial");
+        }
+        if matches!(
+            method,
+            "hosts.add.request" | "hosts.invitation.review.request"
+        ) && !input.is_null()
+        {
+            ensure!(
+                input == &json!({"serverId":SERVER}),
+                "unexpected pairing context"
+            );
+            ensure!(
+                !self.deny_add.load(Ordering::SeqCst),
+                "private policy denial"
+            );
         }
         if method == "hosts.probe.request" && !input.is_null() {
             ensure!(
@@ -178,7 +193,9 @@ async fn paired_hosts_owner_policy_and_socket_observation_revocation() -> Result
     policy.deny_list.store(false, Ordering::SeqCst);
     assert_eq!(owner.info["features"]["pilsnerPairedHosts"], true);
     assert_eq!(owner.info["features"]["pilsnerPairedHostProbe"], true);
+    assert_eq!(owner.info["features"]["pilsnerPairedHostJoin"], true);
     for client in [&visitor, &blocked] {
+        assert_ne!(client.info["features"]["pilsnerPairedHostJoin"], true);
         assert_ne!(client.info["features"]["pilsnerPairedHosts"], true);
         assert_ne!(client.info["features"]["pilsnerPairedHostProbe"], true);
     }
@@ -305,5 +322,37 @@ async fn paired_hosts_owner_policy_and_socket_observation_revocation() -> Result
         "hosts.probe.request",
         Some("host_unknown"),
     );
+    // A review never contacts the relay or exposes its private path. Policy
+    // can still change after the owner has seen the target and before adding it.
+    let remote = Owner::open(&dir.path().join("remote"), SERVER)?;
+    let relay = RelayEndpoint::parse("ws://127.0.0.1:1/private-key-fixture")?;
+    let invite = remote.invite(&relay, Scope::Observe, Duration::from_secs(180))?;
+    let preview = json!({"type":"hosts.invitation.review.request", "invitation":invite});
+    refused(
+        &request(&mut visitor, preview.clone()).await?,
+        "hosts.invitation.review.request",
+        Some("forbidden"),
+    );
+    let review = request(&mut owner, preview).await?;
+    assert_eq!(review["type"], "hosts.invitation.review.response");
+    assert_eq!(review["payload"]["relayOrigin"], "ws://127.0.0.1:1");
+    assert!(!review.to_string().contains(&invite));
+    let confirm = json!({"type":"hosts.add.request","input":{
+        "connection":review["payload"]["reviewId"],"deviceName":"fixture-reader"
+    }});
+    policy.deny_add.store(true, Ordering::SeqCst);
+    refused(
+        &request(&mut owner, confirm.clone()).await?,
+        "hosts.add.request",
+        Some("forbidden"),
+    );
+    policy.deny_add.store(false, Ordering::SeqCst);
+    refused(
+        &request(&mut owner, confirm).await?,
+        "hosts.add.request",
+        Some("review_expired"),
+    );
+    assert!(Registry::summaries(&registry)?.is_empty());
+    assert!(remote.devices()?.is_empty());
     daemon.stop(&mut owner).await
 }

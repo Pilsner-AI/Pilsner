@@ -176,6 +176,41 @@ try {
     assert.deepEqual(await owner.hosts.list(), empty);
     assert.deepEqual(cli(local, ["host", "list"]), []);
     await live.subscription.release();
+
+    const ticket = cli(destination, ["host", "invite"]).invitation;
+    secrets.push(ticket);
+    const devicesBefore = cli(destination, ["host", "devices"]).length;
+    await assert.rejects(visitor.hosts.reviewPairedHostInvitation(ticket), unsupported);
+    await assert.rejects(other.hosts.reviewPairedHostInvitation("not-an-invitation"));
+    const review = () => owner.hosts.reviewPairedHostInvitation(ticket);
+    const dismissed = await review();
+    assert.equal(dismissed.serverId, remoteId);
+    assert.equal(dismissed.relayOrigin, relay);
+    assert.ok(dismissed.expiresAt > Date.now() && dismissed.expiresAt <= Date.now() + 120000);
+    assert.deepEqual(Object.keys(dismissed).sort(), ["expiresAt", "relayOrigin", "reviewId", "serverId"]);
+    assert.ok(!JSON.stringify(dismissed).includes(ticket));
+    await owner.hosts.dismissPairedHostReview(dismissed.reviewId);
+    const add = (api, id) => api.hosts.addReviewedHost(id, "fixture-device-reviewed", "Added by SDK");
+    await assert.rejects(add(owner, dismissed.reviewId));
+    const stale = await review();
+    const current = await review();
+    assert.notEqual(stale.reviewId, current.reviewId);
+    await assert.rejects(add(owner, stale.reviewId));
+    await assert.rejects(add(other, current.reviewId));
+    await assert.rejects(add(visitor, current.reviewId), unsupported);
+    assert.deepEqual(await other.hosts.list(), empty);
+    assert.equal(cli(destination, ["host", "devices"]).length, devicesBefore);
+    const saved = await add(owner, current.reviewId);
+    publicOnly(saved);
+    assert.equal(saved.serverId, remoteId);
+    assert.equal(saved.label, "Added by SDK");
+    await assert.rejects(add(owner, current.reviewId));
+    assert.deepEqual((await other.hosts.list()).hosts, [saved]);
+    assert.equal(cli(destination, ["host", "devices"]).length, devicesBefore + 1);
+    const duplicate = await owner.hosts.reviewPairedHostInvitation(cli(destination, ["host", "invite"]).invitation);
+    await assert.rejects(add(owner, duplicate.reviewId));
+    assert.equal(cli(destination, ["host", "devices"]).length, devicesBefore + 1);
+    await owner.hosts.remove(saved.registrationId);
   }
 } finally {
   await Promise.all([owner.close(), other.close(), visitor.close()]);
