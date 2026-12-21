@@ -1,11 +1,14 @@
 //! Local persisted schedules executed through the host's authenticated CLI.
+mod backup;
 mod cadence;
 mod edits;
+mod heartbeats;
 mod history;
 pub mod imports;
 pub mod local_cli;
 pub use cadence::interval_cron;
 pub use edits::NewAgentEdit;
+pub use heartbeats::BackgroundHeartbeat;
 pub use history::{Invocation, Limits, Run};
 
 use anyhow::{Context, Result, ensure};
@@ -24,6 +27,7 @@ use std::{
 };
 use uuid::Uuid;
 
+const SCHEMA_VERSION: i64 = 5;
 const MAX_JOBS: i64 = 1000;
 const MISSED_AFTER: i64 = 15;
 
@@ -306,11 +310,21 @@ impl Store {
         if let Ok(meta) = path.symlink_metadata() {
             ensure!(meta.is_file(), "automation database must be a regular file");
         }
-        let mut db = Connection::open(path)?;
+        let mut db = Connection::open_with_flags(
+            &path,
+            rusqlite::OpenFlags::default() | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
         db.busy_timeout(Duration::from_secs(5))?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        ensure!(version <= 4, "automation database requires a newer version");
+        ensure!(
+            version <= SCHEMA_VERSION,
+            "automation database requires a newer version"
+        );
+        if (1..SCHEMA_VERSION).contains(&version) {
+            backup::before_upgrade(&path, &dir, version)
+                .context("could not preserve automation ledger before upgrading")?;
+        }
         if version == 0 {
             tx.execute_batch(
                 "CREATE TABLE schedules(
@@ -340,6 +354,9 @@ impl Store {
                  );
                  PRAGMA user_version=4;",
             )?;
+        }
+        if version < 5 {
+            tx.execute_batch(include_str!("005-heartbeats.sql"))?;
         }
         tx.commit()?;
         Ok(Self { db, dir })
@@ -479,7 +496,8 @@ impl Store {
             let next = spec.trigger.next(now)?;
             tx.execute(
                 "UPDATE schedules SET spec=?1,enabled=1,next_at=?2,updated_at=?3,
-                    paused_at=NULL,max_runs=?4,expires_at=?5 WHERE id=?6",
+                    paused_at=NULL,max_runs=?4,expires_at=?5,
+                    heartbeat_generation=heartbeat_generation+1 WHERE id=?6",
                 params![
                     serde_json::to_string(&spec)?,
                     next,
