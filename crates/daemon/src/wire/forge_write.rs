@@ -1,20 +1,35 @@
-//! Host-owned, replayable changes to the pull request at a registered checkout.
-use super::{Host, forge, session_frame};
+//! Host-owned, replayable remote operations on a registered checkout.
+use super::{Host, directory, forge, session_frame};
 use crate::{access::Principal, checkout_scope::Scope, password};
 use anyhow::{Context, Result, ensure};
 use pilsner_forge::{CreateOutcomeUnknown, ForgeBridge, MergeOutcomeUnknown};
 use pilsner_storage::{ForgeClaim, ForgeOutcome};
+use pilsner_workspaces::remote_sync::{self, Direction};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+pub(super) const PUSH: &str = "checkout_push_request";
+pub(super) const PULL: &str = "checkout_pull_request";
 pub(super) const CREATE: &str = "checkout_pr_create_request";
 pub(super) const MERGE: &str = "checkout_pr_merge_request";
 pub(super) const AUTO: &str = "checkout.forge.set_auto_merge.request";
 pub(super) const LEGACY_AUTO: &str = "checkout.github.set_auto_merge.request";
 
 fn response(m: &Value, result: ForgeOutcome) -> Value {
+    let transfer = matches!(m["type"].as_str(), Some(PUSH | PULL));
     let error = match &result {
         ForgeOutcome::Applied | ForgeOutcome::Created { .. } => None,
+        ForgeOutcome::Denied if transfer => {
+            Some(("NOT_ALLOWED", "Remote Git is unavailable for this checkout"))
+        }
+        ForgeOutcome::Failed if transfer => Some((
+            "UNKNOWN",
+            "Git transfer failed; check the branch, origin and local changes",
+        )),
+        ForgeOutcome::Uncertain if transfer => Some((
+            "UNKNOWN",
+            "Transfer outcome unknown; inspect the local and remote branch before retrying",
+        )),
         ForgeOutcome::Denied => Some((
             "NOT_ALLOWED",
             "Pull request operation not authorized for this checkout",
@@ -40,7 +55,7 @@ fn response(m: &Value, result: ForgeOutcome) -> Value {
         payload["url"] = json!(url);
     } else {
         payload["success"] = json!(error.is_none());
-        if m["type"] != MERGE {
+        if matches!(m["type"].as_str(), Some(AUTO | LEGACY_AUTO)) {
             payload["enabled"] = json!(m["enabled"] == true);
         }
     }
@@ -100,14 +115,22 @@ impl Write<'_> {
         );
         let config = self.host.config.read().await;
         ensure!(
-            config.forge.writes_enabled()
+            config.forge.watch_enabled()
+                && (self.request["type"] == PULL || config.forge.writes_enabled())
                 && self.bridge.same_configuration(&config.forge)
                 && config.trusted_workspaces.contains(&self.scope.id),
             "Untrusted checkout"
         );
         forge::authorize(self.host, self.actor, self.lease, &self.access)?;
-        self.actor
-            .check(self.host.policy.as_ref(), "forge.edit", &self.access)
+        self.actor.check(
+            self.host.policy.as_ref(),
+            if self.request["type"] == PULL {
+                "git.fetch"
+            } else {
+                "forge.edit"
+            },
+            &self.access,
+        )
     }
 
     async fn bind(&mut self, identity: Value) -> Result<()> {
@@ -120,8 +143,45 @@ impl Write<'_> {
         self.check().await
     }
 
+    async fn transfer(&mut self, direction: Direction) -> Result<ForgeOutcome> {
+        let Ok(edit) = self.host.files.try_edit() else {
+            return Ok(ForgeOutcome::Failed);
+        };
+        let (url, repository) = self.bridge.transfer_origin(&self.scope.root).await?;
+        let Ok(prepared) = remote_sync::prepare(
+            &self.scope.root,
+            &self.scope.blocked,
+            &url,
+            repository.host(),
+            repository.project_path(),
+            direction,
+        )
+        .await
+        else {
+            return Ok(ForgeOutcome::Failed);
+        };
+        self.bind(prepared.identity()).await?;
+        if remote_sync::recheck(&prepared).await.is_err() {
+            return Ok(ForgeOutcome::Failed);
+        }
+        self.check().await?;
+        let outcome = match remote_sync::execute(&prepared).await {
+            Ok(()) => ForgeOutcome::Applied,
+            Err(e) if e.is::<remote_sync::TransferOutcomeUnknown>() => ForgeOutcome::Uncertain,
+            Err(_) => ForgeOutcome::Failed,
+        };
+        drop(edit);
+        Ok(outcome)
+    }
+
     async fn execute(&mut self) -> Result<ForgeOutcome> {
         self.check().await?;
+        if self.request["type"] == PUSH {
+            return self.transfer(Direction::Push).await;
+        }
+        if self.request["type"] == PULL {
+            return self.transfer(Direction::Pull).await;
+        }
         if self.request["type"] == CREATE {
             let Ok(prepared) = self
                 .bridge
@@ -189,6 +249,14 @@ async fn run(
     request: &Value,
 ) -> Result<ForgeOutcome> {
     let _permit = host.forge_reads.try_acquire()?;
+    if matches!(request["type"].as_str(), Some(PUSH | PULL)) {
+        ensure!(
+            request.as_object().is_some_and(|map| map
+                .keys()
+                .all(|k| matches!(k.as_str(), "type" | "requestId" | "cwd"))),
+            "Unexpected transfer fields"
+        );
+    }
     let key = request["requestId"]
         .as_str()
         .context("Missing request ID")?;
@@ -238,6 +306,18 @@ async fn run(
             }
             if outcome != ForgeOutcome::Denied {
                 op.check().await?;
+            }
+            if outcome == ForgeOutcome::Applied
+                && matches!(request["type"].as_str(), Some(PUSH | PULL))
+                && actor
+                    .check(host.policy.as_ref(), "checkout_status_request", &op.access)
+                    .is_ok()
+                && let Ok(status) = directory::checkout(host, &op.access).await
+                && op.check().await.is_ok()
+            {
+                let _ = host
+                    .events
+                    .send(json!({"checkoutChanged":status,"checkoutWorkspace":op.scope.id}));
             }
             Ok(outcome)
         }

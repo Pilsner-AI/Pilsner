@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const [depsArg, releaseArg, mainArg, listen, cwd] = process.argv.slice(2);
+const [depsArg, releaseArg, mainArg, listen, cwd, mode] = process.argv.slice(2);
 const credential = process.env.FORGE_FIXTURE_CREDENTIAL;
 assert.ok(depsArg && releaseArg && mainArg && listen && cwd && credential);
 assert.match(listen, /^127\.0\.0\.1:\d+$/);
@@ -22,7 +22,10 @@ const require = createRequire(resolve(depsArg, "package.json"));
 const { build } = require("esbuild");
 const { WebSocket } = require("ws");
 const scratch = mkdtempSync(join(tmpdir(), "pilsner-forge-merge-codec-"));
-const calls = [
+const calls = mode === "--remote" ? [
+  ["checkout_push_request", (client, id) => client.checkoutPush(cwd, id)],
+  ["checkout_pull_request", (client, id) => client.checkoutPull(cwd, id)],
+] : [
   ["checkout_pr_merge_request", (client, id) => client.checkoutPrMerge(cwd, { method: "squash" }, id)],
   ["checkout.forge.set_auto_merge.request",
     (client, id) => client.checkoutForgeSetAutoMerge(cwd, { enabled: true, method: "rebase" }, id), true],
@@ -102,7 +105,8 @@ async function runSdk(label, { DaemonClient, WSInboundMessageSchema, WSOutboundM
         cwd, requestId: id, success: true, error: null, ...(enabled === undefined ? {} : { enabled }),
       });
     }
-    console.log("PASS: " + label + " SDK exercised all three forge write routes");
+    console.log("PASS: " + label + " SDK exercised " +
+      (mode === "--remote" ? "Git push and pull" : "all three forge write routes"));
   } finally {
     await client.close();
   }

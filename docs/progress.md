@@ -5,6 +5,16 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+The two pinned SDKs pushed and pulled an exact ref against a disposable
+bare Git repository (remote-journey-47-01.log). A fixture executable
+substituted a file transport for an approved HTTPS URL. A dropped reply
+after a successful push remained uncertain across restart and never
+sent the next commit. Dirty work, a different push URL and divergence
+were rejected. Five transfer tests, four forge policy cases, the locked
+build and strict Clippy passed (remote-integrated-47-01.log), along with
+the six managed-host tests (remote-managed-47-01.log). This does not
+qualify authentication against a live SSH or HTTPS origin.
+
 Run 50709665874 at 4a61e2b passed all ten jobs.
 Client graph 7cacdb4, integrated at f89f564, moves the three archive
 consumers to tar 8.1.10, EAS to diff 8.0.4 and legacy UUID consumers

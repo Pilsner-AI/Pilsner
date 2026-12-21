@@ -13631,9 +13631,14 @@
     "capability": "checkout_push_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/checkout_remote_journey.py",
+      "tests/forge_merge_codec.mjs",
+      "crates/workspaces/src/remote_sync_fixture.rs",
+      "crates/daemon/src/wire/forge_write.rs"
+    ]
   },
   {
     "id": "WIRE-7849B1C4CEAE",
@@ -14668,9 +14673,14 @@
     "capability": "checkout_push_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/checkout_remote_journey.py",
+      "tests/forge_merge_codec.mjs",
+      "crates/workspaces/src/remote_sync_fixture.rs",
+      "crates/daemon/src/wire/forge_write.rs"
+    ]
   },
   {
     "id": "WIRE-A52946FCA1B8",
@@ -15596,9 +15606,14 @@
     "capability": "checkout_pull_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/checkout_remote_journey.py",
+      "tests/forge_merge_codec.mjs",
+      "crates/workspaces/src/remote_sync_fixture.rs",
+      "crates/daemon/src/wire/forge_write.rs"
+    ]
   },
   {
     "id": "WIRE-C4C8B4C43629",
@@ -15730,9 +15745,14 @@
     "capability": "checkout_pull_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/checkout_remote_journey.py",
+      "tests/forge_merge_codec.mjs",
+      "crates/workspaces/src/remote_sync_fixture.rs",
+      "crates/daemon/src/wire/forge_write.rs"
+    ]
   },
   {
     "id": "WIRE-CB3AF48C8042",

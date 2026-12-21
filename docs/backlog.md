@@ -37,7 +37,9 @@ Qualify local merges in installed clients, unusual checkout layouts
 and concurrent changes outside the daemon. Merge to a base currently
 requires that branch to be checked out in a separate, registered worktree.
 The local collision check refuses ambiguous path overlaps and disables
-directory rename inference. Remote Git pull and push still need integration.
+directory rename inference. Qualify remote Git on live SSH and HTTPS origins. The first push/pull
+path requires the same branch on origin and refuses non-fast-forward
+pulls, submodule updates, URL rewrites and private HTTPS helper setups.
 Qualify larger commit histories, multiple remotes on live checkouts
 and patches above the 256 KiB display limit. Verify the installed UI and multi-root
 binary stream routing beyond the two pinned SDK fixtures.

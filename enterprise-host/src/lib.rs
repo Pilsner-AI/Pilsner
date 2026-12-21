@@ -465,6 +465,8 @@ fn classify(method: &str) -> Option<Action> {
         | "checkout_switch_branch_request"
         | "checkout_merge_request"
         | "checkout_merge_from_base_request"
+        | "checkout_pull_request"
+        | "checkout_push_request"
         | "checkout_pr_create_request"
         | "checkout_pr_merge_request"
         | "checkout.forge.set_auto_merge.request"
@@ -700,6 +702,8 @@ mod tests {
             "checkout.discard_changes.request",
             "checkout_merge_request",
             "checkout_merge_from_base_request",
+            "checkout_pull_request",
+            "checkout_push_request",
             "checkout_pr_create_request",
             "checkout_pr_merge_request",
             "checkout.forge.set_auto_merge.request",

@@ -704,6 +704,20 @@ without an error. Text patches are limited to 256 KiB. Four history reads
 can run on a host at once. Changes to the active registration, exclusions
 or policy during a read invalidate its result.
 
+## Remote Git
+
+`checkout_push_request` and `checkout_pull_request` take only the checkout
+`cwd` and a stable `requestId`. The host resolves the current branch and
+the sole HTTPS or SSH origin locally. It requires an active, trusted
+registration, configured Git, `forge.allowNetwork` and current access.
+Push additionally needs `forge.allowWrites` and edit authority. No request
+can supply a remote URL or refspec. Push sends only the prepared commit to
+the same branch, without force or tags. Pull requires a clean tracked
+checkout and permits only a fast-forward to the verified origin commit.
+On a lost response, repeat the identical ID and fields. An unconfirmed
+outcome never initiates another transfer. Inspect both refs before retrying
+with a fresh ID.
+
 ## Local merges
 
 `checkout_merge_from_base_request` merges a local or cached base commit

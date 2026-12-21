@@ -159,6 +159,38 @@ impl ForgeBridge {
         crate::repository_search::search(&self.client, cwd, query, limit).await
     }
 
+    /// Only the host's configured Git may choose a transfer endpoint. The
+    /// workspace layer independently checks this against the effective URL.
+    pub async fn transfer_origin(&self, cwd: &Path) -> Result<(String, Repository)> {
+        ensure!(
+            self.network && cwd.is_absolute(),
+            "Forge networking is unavailable"
+        );
+        let git = self
+            .client
+            .tools
+            .git
+            .as_deref()
+            .context("No configured Git")?;
+        let result = self
+            .client
+            .command(
+                git,
+                cwd,
+                crate::strings(["config", "--local", "--get-all", "remote.origin.url"]),
+                None,
+            )
+            .await?;
+        ensure!(result.status.success(), "Origin unavailable");
+        let raw = std::str::from_utf8(&result.stdout)?;
+        let url = raw
+            .strip_suffix("\r\n")
+            .or_else(|| raw.strip_suffix('\n'))
+            .unwrap_or(raw);
+        let repo = self.client.parse_remote(url)?;
+        Ok((url.to_owned(), repo))
+    }
+
     pub async fn watch_repository(&self, cwd: &Path) -> Result<Repository> {
         self.client
             .discover(cwd)

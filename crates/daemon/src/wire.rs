@@ -1320,7 +1320,7 @@ pub(super) async fn session(
                             continue;
                         }
                         match m["type"].as_str() {
-                            Some(forge_write::CREATE | forge_write::MERGE | forge_write::AUTO | forge_write::LEGACY_AUTO) => {
+                            Some(forge_write::PULL | forge_write::PUSH | forge_write::CREATE | forge_write::MERGE | forge_write::AUTO | forge_write::LEGACY_AUTO) => {
                                 let id=&m["requestId"];
                                 if !id.as_str().is_some_and(|id| !id.is_empty() && id.len()<=256) || text.len()>80*1024 {
                                     if send(&mut ws,protocol_error(&Value::Null,"Invalid pull request operation")).await.is_err(){break;}
