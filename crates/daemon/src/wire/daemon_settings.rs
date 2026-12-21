@@ -1,0 +1,303 @@
+//! Present a narrow, live view of host configuration. Never serialize launch settings.
+mod providers;
+
+use super::*;
+use crate::access::{Origin, Principal};
+use tokio::sync::{OwnedSemaphorePermit, mpsc};
+
+pub(super) const GET: &str = "get_daemon_config_request";
+pub(super) const SET: &str = "set_daemon_config_request";
+pub(super) const EVENT: &str = "status.daemon_config_changed";
+const DENIED: Problem = Problem("forbidden", "Local owner settings access is required.");
+const INVALID: Problem = Problem("invalid_request", "Unsupported or invalid host settings.");
+const BUSY: Problem = Problem("busy", "Host settings are busy. Try again.");
+#[cfg(unix)]
+const CONFLICT: Problem = Problem(
+    "config_conflict",
+    "The saved configuration changed. Reload before editing.",
+);
+const FAILED: Problem = Problem(
+    "handler_error",
+    "Could not confirm the settings change. Check the saved configuration.",
+);
+
+#[derive(Debug, Clone, Copy)]
+struct Problem(&'static str, &'static str);
+type Edit<T> = std::result::Result<T, Problem>;
+
+impl Problem {
+    fn frame(self, method: &str, id: &Value) -> Value {
+        session_frame(
+            "rpc_error",
+            json!({"requestType":method,"requestId":id,
+            "code":self.0,"error":self.1}),
+        )
+    }
+}
+
+fn reader(h: &Host, actor: &Principal) -> bool {
+    !*h.stop.borrow()
+        && ["connect", GET]
+            .into_iter()
+            .all(|method| actor.check(h.policy.as_ref(), method, &Value::Null).is_ok())
+}
+
+fn owner(h: &Host, actor: &Principal, local: bool) -> bool {
+    local
+        && h.listen.ip().is_loopback()
+        && !h.remote_listener
+        && actor.session.is_none()
+        && matches!(actor.origin, Origin::Local | Origin::ManagedLocal)
+        && reader(h, actor)
+        && actor
+            .check(h.policy.as_ref(), "provider.tools.profiles", &Value::Null)
+            .is_ok()
+}
+
+pub(super) fn editable(h: &Host, actor: &Principal, local: bool) -> bool {
+    cfg!(unix)
+        && owner(h, actor, local)
+        && actor.check(h.policy.as_ref(), SET, &Value::Null).is_ok()
+}
+
+async fn view(h: &Host, actor: &Principal, local: bool) -> Edit<Value> {
+    let settings = h.config.read().await;
+    if !reader(h, actor) {
+        return Err(DENIED);
+    }
+    let mut result = json!({"mcp":{"injectIntoAgents":false}, "browserTools":{"enabled":false},
+        // Older SDKs apply these defaults to correlated replies, but pass status events through.
+        "appendSystemPrompt":"", "autoArchiveAfterMerge":false, "enableTerminalAgentHooks":false,
+        "metadataGeneration":{"providers":[]}, "pluginsEnabled":false, "providers":{},
+        "idleRuntimeCleanup": settings.idle_runtime_cleanup});
+    if owner(h, actor, local) {
+        result["providers"] = providers::project(&settings.config);
+        result["agentProfiles"] = json!(settings.agent_profiles);
+    }
+    Ok(result)
+}
+
+pub(super) async fn read(h: &Host, actor: &Principal, local: bool, m: &Value) -> Value {
+    let id = &m["requestId"];
+    if !pairing::valid_id(id) {
+        return INVALID.frame(GET, &Value::Null);
+    }
+    match view(h, actor, local).await {
+        Ok(config) => session_frame(
+            "get_daemon_config_response",
+            json!({"requestId":id,"config":config}),
+        ),
+        Err(problem) => problem.frame(GET, id),
+    }
+}
+
+pub(super) async fn changed(h: &Host, actor: &Principal, local: bool) -> Option<Value> {
+    if !owner(h, actor, local) {
+        return None;
+    }
+    let config = view(h, actor, local).await.ok()?;
+    Some(session_frame(
+        "status",
+        json!({"status":"daemon_config_changed","config":config}),
+    ))
+}
+
+struct Work {
+    id: Value,
+    patch: Value,
+    slot: OwnedSemaphorePermit,
+}
+
+struct Completion {
+    id: Value,
+    outcome: Edit<()>,
+    _slot: OwnedSemaphorePermit,
+}
+
+pub(super) struct Edits {
+    send: Option<mpsc::Sender<Work>>,
+    completed: mpsc::Receiver<Completion>,
+    replies: mpsc::Sender<Completion>,
+}
+
+impl Default for Edits {
+    fn default() -> Self {
+        let (replies, completed) = mpsc::channel(4);
+        Self {
+            send: None,
+            completed,
+            replies,
+        }
+    }
+}
+
+impl Edits {
+    pub(super) fn enqueue(
+        &mut self,
+        host: &Arc<Host>,
+        actor: &Principal,
+        local: bool,
+        m: &Value,
+        length: usize,
+    ) -> Option<Value> {
+        let id = &m["requestId"];
+        if !pairing::valid_id(id) {
+            return Some(INVALID.frame(SET, &Value::Null));
+        }
+        if !editable(host, actor, local) {
+            return Some(DENIED.frame(SET, id));
+        }
+        if length > 256 * 1024
+            || !m["config"].as_object().is_some_and(|patch| {
+                !patch.is_empty()
+                    && patch.keys().all(|key| {
+                        matches!(
+                            key.as_str(),
+                            "agentProfiles" | "providers" | "idleRuntimeCleanup"
+                        )
+                    })
+            })
+            || !m.as_object().is_some_and(|map| map.len() == 3)
+        {
+            return Some(INVALID.frame(SET, id));
+        }
+        let Ok(slot) = host.settings_slots.clone().try_acquire_owned() else {
+            return Some(BUSY.frame(SET, id));
+        };
+        // Serialize edits in arrival order on this socket. An admitted write
+        // finishes its disk and live update even after the reply socket closes.
+        let sender = self.send.get_or_insert_with(|| {
+            let (tx, mut rx) = mpsc::channel::<Work>(4);
+            let replies = self.replies.clone();
+            let host = host.clone();
+            let actor = actor.clone();
+            tokio::spawn(async move {
+                while let Some(Work { id, patch, slot }) = rx.recv().await {
+                    let h = host.clone();
+                    let p = actor.clone();
+                    let outcome =
+                        tokio::task::spawn_blocking(move || commit(&h, &p, local, &patch))
+                            .await
+                            .unwrap_or(Err(FAILED));
+                    let _ = replies
+                        .send(Completion {
+                            id,
+                            outcome,
+                            _slot: slot,
+                        })
+                        .await;
+                }
+            });
+            tx
+        });
+        sender
+            .try_send(Work {
+                id: id.clone(),
+                patch: m["config"].clone(),
+                slot,
+            })
+            .err()
+            .map(|_| BUSY.frame(SET, id))
+    }
+
+    pub(super) async fn next(&mut self) -> Reply {
+        Reply(self.completed.recv().await.expect("socket retains sender"))
+    }
+}
+
+pub(super) struct Reply(Completion);
+
+impl Reply {
+    pub(super) async fn frame(self, host: &Host, actor: &Principal, local: bool) -> Value {
+        let Completion { id, outcome, .. } = self.0;
+        if !editable(host, actor, local) {
+            return DENIED.frame(SET, &id);
+        }
+        if let Err(reason) = outcome {
+            return reason.frame(SET, &id);
+        }
+        match view(host, actor, local).await {
+            Ok(config) => session_frame(
+                "set_daemon_config_response",
+                json!({"requestId":id,"config":config}),
+            ),
+            Err(reason) => reason.frame(SET, &id),
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn commit(_: &Host, _: &Principal, _: bool, _: &Value) -> Edit<()> {
+    Err(DENIED)
+}
+
+#[cfg(unix)]
+fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
+    let _reload = h.reload_lock.blocking_lock();
+    if !editable(h, actor, local) {
+        return Err(DENIED);
+    }
+    let home = config_home::Home::open(&h.home)
+        .map_err(|_| FAILED)?
+        .ok_or(FAILED)?;
+    let _lock = home.lock().map_err(|_| BUSY)?;
+    let saved = home.read().map_err(|_| FAILED)?;
+    let bytes = saved.as_deref().unwrap_or(b"{}");
+    let disk: config::Config = serde_json::from_slice(bytes).map_err(|_| FAILED)?;
+    let mut document: Value = serde_json::from_slice(bytes).map_err(|_| FAILED)?;
+    if let Some(profiles) = patch.get("agentProfiles") {
+        document["agentProfiles"] = profiles.clone();
+    }
+    if let Some(cleanup) = patch.get("idleRuntimeCleanup") {
+        document["idleRuntimeCleanup"] = cleanup.clone();
+    }
+    if let Some(entries) = patch.get("providers") {
+        providers::apply(&mut document, entries).map_err(|_| INVALID)?;
+    }
+    let next: config::Config = serde_json::from_value(document.clone()).map_err(|_| INVALID)?;
+    profiles::validate(&next.agent_profiles).map_err(|_| INVALID)?;
+    let provider_change = next.providers != disk.providers;
+    let catalog = provider_change
+        .then(|| next.catalog())
+        .transpose()
+        .map_err(|_| INVALID)?;
+    let mut live = h.config.blocking_write();
+    if disk.providers != live.providers
+        || disk.agent_profiles != live.agent_profiles
+        || disk.idle_runtime_cleanup != live.idle_runtime_cleanup
+        || home.read().map_err(|_| FAILED)? != saved
+    {
+        return Err(CONFLICT);
+    }
+    if !editable(h, actor, local) {
+        return Err(DENIED);
+    }
+    if !provider_change
+        && next.agent_profiles == disk.agent_profiles
+        && next.idle_runtime_cleanup == disk.idle_runtime_cleanup
+    {
+        return Ok(());
+    }
+    let mut bytes = serde_json::to_vec_pretty(&document).map_err(|_| FAILED)?;
+    bytes.push(b'\n');
+    let confirmed = home.replace(&bytes).is_ok();
+    // A directory sync can fail after publication. Keep the host consistent
+    // with a visible replacement without acknowledging it as durable.
+    if !confirmed && home.read().ok().flatten().as_ref() != Some(&bytes) {
+        return Err(FAILED);
+    }
+    // Preserve the active listener, credential generation, and any tunnel
+    // leases. Unrelated edits in the saved document still require reload.
+    if let Some(catalog) = catalog {
+        live.config.providers = next.providers;
+        live.catalog = catalog;
+        live.launch_revision = Arc::new(());
+    }
+    live.config.agent_profiles = next.agent_profiles;
+    live.config.idle_runtime_cleanup = next.idle_runtime_cleanup;
+    h.publish_idle_runtime_cleanup(live.idle_runtime_cleanup);
+    let _ = h
+        .events
+        .send(json!({"daemonSettingsChanged":true,"catalogChanged":provider_change}));
+    confirmed.then_some(()).ok_or(FAILED)
+}

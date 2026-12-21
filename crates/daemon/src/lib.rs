@@ -183,6 +183,7 @@ struct Host {
     script_ports: Arc<Mutex<scripts::Ports>>,
     project_edits: Arc<tokio::sync::Semaphore>,
     creation_slots: Arc<tokio::sync::Semaphore>,
+    settings_slots: Arc<tokio::sync::Semaphore>,
     #[cfg(target_os = "linux")]
     skill_jobs: skills::Jobs,
     creation_starts: wire::creation::Starts,
@@ -348,6 +349,7 @@ pub async fn serve_with_policy(
         script_ports: Default::default(),
         project_edits: Arc::new(tokio::sync::Semaphore::new(8)),
         creation_slots: Arc::new(tokio::sync::Semaphore::new(wire::creation::LIMIT as usize)),
+        settings_slots: Arc::new(tokio::sync::Semaphore::new(16)),
         #[cfg(target_os = "linux")]
         skill_jobs: Default::default(),
         creation_starts: Default::default(),

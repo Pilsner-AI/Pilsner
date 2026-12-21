@@ -107,6 +107,13 @@ impl Host {
             || next.password_verifier != current.password_verifier;
         *current = next;
         self.publish_idle_runtime_cleanup(current.idle_runtime_cleanup);
+        if applied
+            .iter()
+            .any(|key| matches!(*key, "idleRuntimeCleanup" | "agentProfiles" | "providers"))
+        {
+            let _ = self.events.send(json!({"daemonSettingsChanged":true,
+                "catalogChanged":applied.contains(&"providers")}));
+        }
         let disconnected = if changed {
             let count = self.password_sessions.revoke(current.file_revision.clone());
             let _ = self.events.send(json!({"passwordChanged":true}));

@@ -9,6 +9,7 @@ mod branches;
 mod checkout;
 mod checkout_status;
 pub(crate) mod creation;
+mod daemon_settings;
 pub(super) mod directory;
 mod directory_live;
 pub(super) mod directory_sync;
@@ -422,6 +423,15 @@ async fn authenticate(
     if pairing::authorized(host, &actor, local_owner) {
         info["features"]["pilsnerPairingInvitations"] = json!(true);
     }
+    if daemon_settings::editable(host, &actor, local_owner) {
+        for feature in [
+            "pilsnerDaemonSettings",
+            "agentProfiles",
+            "idleRuntimeCleanupSetting",
+        ] {
+            info["features"][feature] = json!(true);
+        }
+    }
     #[cfg(target_os = "linux")]
     if crate::skills::enabled(host, &actor, local_owner) {
         info["features"]["skillManagement"] = json!(true);
@@ -570,10 +580,6 @@ async fn handle(
                 json!({"diagnostic":serde_json::to_string_pretty(&summary)?}),
             ))
         }
-        "get_daemon_config_request" => Ok(frame(
-            "get_daemon_config_response",
-            json!({"config":{"mcp":{"injectIntoAgents":false},"pluginsEnabled":false,"browserTools":{"enabled":false},"providers":{},"idleRuntimeCleanup":true}}),
-        )),
         "workspace.script.list.request"
         | "workspace.script.start.request"
         | "workspace.script.stop.request"
@@ -1081,6 +1087,7 @@ pub(super) async fn session(
     let mut probes = tokio::task::JoinSet::<Value>::new();
     let mut project_requests = tokio::task::JoinSet::<Value>::new();
     let mut hub_requests = hub_status::Requests::default();
+    let mut settings_edits = daemon_settings::Edits::default();
     let mut forge_reads = tokio::task::JoinSet::<Result<forge::Read, Value>>::new();
     let mut reloads = tokio::task::JoinSet::<Value>::new();
     let mut project_list = tokio::task::JoinSet::<Value>::new();
@@ -1180,6 +1187,10 @@ pub(super) async fn session(
             frame=creations.next()=>{
                 if !creation::may_deliver(&h,&principal,&frame) || send(&mut ws,frame).await.is_err(){break;}
             }
+            reply=settings_edits.next()=>{
+                let frame = reply.frame(&h,&principal,local_owner).await;
+                if send(&mut ws,frame).await.is_err(){break;}
+            },
             result=hub_requests.jobs.join_next(),if !hub_requests.jobs.is_empty()=>{
                 let Some(Ok(reply))=result else{break};
                 if hub_requests.deliver(&h,&principal,local_owner,&mut ws,reply).await.is_err(){break;}
@@ -1219,6 +1230,27 @@ pub(super) async fn session(
                 let Ok(ev)=next else{break};
                 if let Some(progress)=ev.get("creationProgress") {
                     if subs.creations.publish(&h,&principal,&mut ws,progress).await.is_err(){break;}
+                    continue;
+                }
+                if ev["daemonSettingsChanged"] == true {
+                    if subs.listeners(daemon_settings::EVENT).next().is_some()
+                        && let Some(frame)=daemon_settings::changed(&h,&principal,local_owner).await {
+                        for id in subs.listeners(daemon_settings::EVENT) {
+                            if subscriptions::deliver(&mut ws,frame.clone(),id).await.is_err(){return;}
+                        }
+                    }
+                    if ev["catalogChanged"] == true && probes.len()<8
+                        && subs.listeners("providers_snapshot_update").next().is_some()
+                        && authorized("get_providers_snapshot_request",&Value::Null).is_ok() {
+                        let host=h.clone();
+                        probes.spawn(async move {
+                            let request=json!({});
+                            match host.provider_snapshot(&request,Discovery::Cached).await {
+                                Ok(snapshot)=>catalog_frame("providers_snapshot_update",&request,snapshot,catalog_caps),
+                                Err(_)=>protocol_error(&Value::Null,"Could not read the updated provider catalog"),
+                            }
+                        });
+                    }
                     continue;
                 }
                 if ev["passwordChanged"] == true {
@@ -1567,6 +1599,16 @@ pub(super) async fn session(
                                 } else {
                                     project_requests.spawn(crate::skills::handle(h.clone(),principal.clone(),local_owner,m.clone()));
                                 }
+                                continue;
+                            }
+                            Some(daemon_settings::GET) => {
+                                let reply=daemon_settings::read(&h,&principal,local_owner,m).await;
+                                if send(&mut ws,reply).await.is_err(){break;}
+                                continue;
+                            }
+                            Some(daemon_settings::SET) => {
+                                if let Some(reply)=settings_edits.enqueue(&h,&principal,local_owner,m,text.len())
+                                    && send(&mut ws,reply).await.is_err(){break;}
                                 continue;
                             }
                             Some(hub_status::REQUEST | hub_status::DISCONNECT) => {

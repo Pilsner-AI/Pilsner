@@ -498,6 +498,7 @@ fn classify(method: &str) -> Option<Action> {
         "reload"
         | "daemon.auth.password.set.request"
         | "daemon.get_pairing_offer.request"
+        | "set_daemon_config_request"
         | "agent.skills.save_selection.request"
         | "agent.skills.import_legacy_selection.request"
         | "agent.skills.reconcile.request"
@@ -739,6 +740,7 @@ mod tests {
         );
         for method in [
             "hub.management.daemon.disconnect.request",
+            "set_daemon_config_request",
             "agent.skills.save_selection.request",
             "agent.skills.import_legacy_selection.request",
             "agent.skills.reconcile.request",
