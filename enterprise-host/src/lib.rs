@@ -495,9 +495,10 @@ fn classify(method: &str) -> Option<Action> {
         | "workspace.script.stop.request"
         | "write_project_config_request"
         | "start_workspace_script_request" => Action::WorkspaceSetup,
-        "reload" | "daemon.auth.password.set.request" | "daemon.get_pairing_offer.request" => {
-            Action::PolicyChange
-        }
+        "reload"
+        | "daemon.auth.password.set.request"
+        | "daemon.get_pairing_offer.request"
+        | "hub.management.daemon.disconnect.request" => Action::PolicyChange,
         "file.upload.request"
         | "fs.file.write.request"
         | "file.write"
@@ -536,6 +537,7 @@ fn classify(method: &str) -> Option<Action> {
         | "provider.installation.update.subscribe.request"
         | "provider.tools.list"
         | "provider.tools.profiles"
+        | "hub.management.daemon.get_status.request"
         | "host.directory"
         | "provider.tools.models"
         | "provider.tools.inspect"
@@ -689,6 +691,7 @@ mod tests {
             "provider.installation.check_updates.request",
             "provider.installation.update.subscribe.request",
             "provider.tools.profiles",
+            "hub.management.daemon.get_status.request",
             "host.directory",
             "workspace.inspect",
             "file_download_token_request",
@@ -718,6 +721,10 @@ mod tests {
         );
         assert_eq!(
             classify("daemon.get_pairing_offer.request"),
+            Some(Action::PolicyChange)
+        );
+        assert_eq!(
+            classify("hub.management.daemon.disconnect.request"),
             Some(Action::PolicyChange)
         );
         assert_eq!(classify("agent.close"), Some(Action::AgentCancel));

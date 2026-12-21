@@ -528,6 +528,45 @@ test("Hub management requires daemon support before dispatching requests", async
   expect(mock.sent).toEqual([]);
 });
 
+test("Pilsner Hub changes require a reviewed status without sending unsupported credentials", async () => {
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "hub-review",
+    transportFactory: () => mock.transport,
+    reconnect: { enabled: false },
+  });
+  clients.push(client);
+  const connecting = client.connect();
+  mock.triggerOpen({ features: {
+    hubRelationship: true, pilsnerHubStatus: true, pilsnerHubDisconnectAfterStatus: true,
+  } });
+  await connecting;
+  await expect(client.connectHub("https://hub.invalid", "fixture")).rejects.toThrow("hub connect");
+  await expect(client.updateHubPermissions({ grant: ["hub.execute"] })).rejects.toThrow("permissions");
+  await expect(client.disconnectHub()).rejects.toThrow("Review");
+  expect(mock.sent).toEqual([]);
+  const read = client.getHubStatus();
+  const { requestId } = parseSentFrame(mock.sent[0]);
+  const status = {
+    state: "connected", daemonId: "worker", hubOrigin: "https://hub.invalid",
+    permissions: [], connectedAt: null, lastError: null,
+  };
+  mock.triggerMessage(wrapSessionMessage({
+    type: "hub.management.daemon.get_status.response", payload: { requestId, status },
+  }));
+  const disconnect = client.disconnectHub(false, (await read).requestId);
+  expect(parseSentFrame(mock.sent[1])).toEqual({
+    type: "hub.management.daemon.disconnect.request", force: false, requestId,
+  });
+  mock.triggerMessage(wrapSessionMessage({
+    type: "hub.management.daemon.disconnect.response",
+    payload: { requestId, status: { ...status, state: "not_connected", hubOrigin: null, daemonId: null } },
+  }));
+  await expect(disconnect).resolves.toMatchObject({ status: { state: "not_connected" } });
+  expect(mock.sent).toHaveLength(2);
+});
+
 test("timeline observation consumes broadcasts from a host without selective delivery", async () => {
   const mock = createMockTransport();
   const client = new DaemonClient({

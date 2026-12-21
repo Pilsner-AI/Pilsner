@@ -2305,6 +2305,7 @@ dependencies = [
  "pilsner-domain",
  "pilsner-forge",
  "pilsner-host-links",
+ "pilsner-hub-connector",
  "pilsner-indexer",
  "pilsner-providers",
  "pilsner-runtime",
@@ -2389,6 +2390,22 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.30.0",
  "url",
+ "uuid",
+]
+
+[[package]]
+name = "pilsner-hub-connector"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cap-fs-ext",
+ "cap-std",
+ "clap",
+ "libc",
+ "reqwest 0.13.5",
+ "serde",
+ "serde_json",
+ "tokio",
  "uuid",
 ]
 
@@ -3001,6 +3018,8 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "rustls-platform-verifier",
+ "serde",
+ "serde_json",
  "sync_wrapper",
  "tokio",
  "tokio-rustls",

@@ -1,4 +1,4 @@
-// Modified for Pilsner: describes password access in the device settings.
+// Modified for Pilsner: host password access and owner Hub registration.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
@@ -30,6 +30,7 @@ import {
 } from "./device-display";
 import { formatConnectedDuration, summarizePermissions } from "./scope-summary";
 import { DaemonPasswordSheet } from "./daemon-password-sheet";
+import { HubRegistration } from "./hub-registration";
 
 const UPDATES_DOCS_URL = "https://paseo.sh/docs/updates";
 const RELATIVE_TIME_REFRESH_MS = 60_000;
@@ -616,6 +617,13 @@ export function ConnectedDevicesView({ serverId }: { serverId: string }) {
   return (
     <View>
       <DevicesAccessSection serverId={serverId} isOnline={isOnline} serverInfo={serverInfo} />
+      {isOnline && serverInfo?.features?.pilsnerHubStatus ? (
+        <HubRegistration
+          key={serverId}
+          serverId={serverId}
+          canDisconnect={serverInfo.features.pilsnerHubDisconnectAfterStatus === true}
+        />
+      ) : null}
 
       <SettingsSection title={t("devices.connected.title")}>
         <SettingsCard testID="devices-connected-clients-card">

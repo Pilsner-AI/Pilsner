@@ -7120,6 +7120,9 @@ export class DaemonClientCore {
     requestId?: string,
   ) {
     this.requireHubRelationshipSupport();
+    if (this.lastServerInfoMessage?.features?.pilsnerHubStatus) {
+      throw new Error("Use pilsner hub connect on this host to register a Hub.");
+    }
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: { type: "hub.management.daemon.connect.request", hubUrl, token, permissions },
@@ -7132,6 +7135,9 @@ export class DaemonClientCore {
     requestId?: string,
   ) {
     this.requireHubRelationshipSupport();
+    if (this.lastServerInfoMessage?.features?.pilsnerHubStatus) {
+      throw new Error("Use pilsner hub permissions on this host to change workspace access.");
+    }
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
@@ -7154,6 +7160,11 @@ export class DaemonClientCore {
 
   async disconnectHub(force = false, requestId?: string) {
     this.requireHubRelationshipSupport();
+    // Never refresh automatically: a new read might authorize a different registration.
+    const features = this.lastServerInfoMessage?.features;
+    if (features?.pilsnerHubStatus && (!features.pilsnerHubDisconnectAfterStatus || !requestId)) {
+      throw new Error("Review the current Hub registration before disconnecting.");
+    }
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: { type: "hub.management.daemon.disconnect.request", force },
