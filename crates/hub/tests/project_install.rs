@@ -2940,3 +2940,351 @@ async fn postgres_project_workflow_values_evaluate_and_replay() {
     )
     .await;
 }
+
+async fn execution_rpc(
+    app: &Router,
+    path: &str,
+    token: &str,
+    id: u64,
+    method: &str,
+    params: Value,
+) -> (StatusCode, Value) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post(path)
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::ACCEPT, "application/json, text/event-stream")
+                .header("mcp-protocol-version", "2025-03-26")
+                .body(Body::from(
+                    json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let (parts, body) = response.into_parts();
+    let bytes = to_bytes(body, 64 * 1024).await.unwrap();
+    let value: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    if parts.status.is_success() {
+        assert_eq!(value["jsonrpc"], "2.0");
+        assert_eq!(value["id"], id);
+    }
+    (parts.status, value)
+}
+
+async fn execute_finish(
+    app: &Router,
+    path: &str,
+    token: &str,
+    id: u64,
+    args: Value,
+) -> (StatusCode, Value) {
+    execution_rpc(
+        app,
+        path,
+        token,
+        id,
+        "tools/call",
+        json!({"name":"finish_execution","arguments":args}),
+    )
+    .await
+}
+
+fn execution_access(job: &Value) -> (&str, &str) {
+    let run = job["run_id"].as_str().unwrap();
+    let access = job["execution_mcp"]
+        .as_object()
+        .expect("missing job MCP capability");
+    assert_eq!(access.len(), 2);
+    let path = access["path"].as_str().unwrap();
+    assert_eq!(path, format!("/agent-executions/{run}/mcp"));
+    let token = access["token"].as_str().expect("missing MCP token");
+    assert!(!token.is_empty() && token != job["lease_token"].as_str().unwrap());
+    (path, token)
+}
+
+fn execution_result(call: (StatusCode, Value), error: bool) {
+    assert_eq!(call.0, StatusCode::OK);
+    let result = call.1["result"]
+        .as_object()
+        .expect("missing MCP tool result");
+    assert_eq!(
+        result
+            .get("isError")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        error
+    );
+    assert!(result.get("content").and_then(Value::as_array).is_some());
+}
+
+async fn assert_execution_mcp(open: impl Fn() -> Store) {
+    const BASE: &[&str] = &[PROJECT_BINDING, "x-pilsner-step-output"];
+    const CAPS: &[&str] = &[
+        PROJECT_BINDING,
+        "x-pilsner-step-output",
+        "x-pilsner-execution-mcp",
+    ];
+    const PRIVATE: &str = "private-execution-output-fixture";
+    const REMOVED_WORKSPACE: &str = "ws_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let temp = tempfile::tempdir().unwrap();
+    let grants = temp.path().join("execution-grants.json");
+    let org = format!("execution-mcp-{}", uuid::Uuid::new_v4().simple());
+    let store = open();
+    store.create_org(&org, &org).unwrap();
+    let configure = store
+        .issue_key(&org, vec!["configure".into(), "activity".into()])
+        .unwrap()
+        .token;
+    let dispatch = store
+        .issue_key(&org, vec!["runs:dispatch".into()])
+        .unwrap()
+        .token;
+    let worker = store
+        .enroll(&org, "primary", [WORKSPACE.into()].into())
+        .unwrap();
+    let hub = format!("{HUB}  reviewer: {{provider: codex, model: fixture-review-model}}\n");
+    let flow = TYPED_SEQUENCE.replace(
+        "  - id: review\n    environment: runner\n    agent: default",
+        "  - id: review\n    environment: runner\n    agent: reviewer",
+    );
+    let first_app = application(store, &grants, &org, WORKSPACE);
+    let revision = install_reply(
+        request(&first_app, INSTALL, &configure, Some(bundle(&hub, &flow))).await,
+        1,
+    );
+    assert!(claim_json(&first_app, &worker, CAPS).await.is_null());
+
+    let baseline = manual(&revision["versionId"], "execution-mcp-without-capability");
+    assert_eq!(
+        request(&first_app, MANUAL, &dispatch, Some(baseline.clone()))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let ordinary = claim_json(&first_app, &worker, BASE).await;
+    assert!(ordinary.get("execution_mcp").is_none_or(Value::is_null));
+    assert_eq!(
+        worker_report(
+            &first_app,
+            &worker,
+            ordinary["run_id"].as_str().unwrap(),
+            json!({"lease_token":ordinary["lease_token"],"status":"failed"})
+        )
+        .await,
+        StatusCode::NO_CONTENT,
+    );
+
+    let run = manual(&revision["versionId"], "execution-mcp-finish");
+    let accepted = request(&first_app, MANUAL, &dispatch, Some(run.clone())).await;
+    assert_eq!(accepted.0, StatusCode::OK);
+    assert_eq!(accepted.1["workflowStatus"], "running");
+    let producer = claim_json(&first_app, &worker, CAPS).await;
+    let (path, token) = execution_access(&producer);
+    let initialize = execution_rpc(
+        &first_app,
+        path,
+        token,
+        1,
+        "initialize",
+        json!({"protocolVersion":"2025-03-26","capabilities":{},
+               "clientInfo":{"name":"synthetic-hub-fixture","version":"1"}}),
+    )
+    .await;
+    assert_eq!(initialize.0, StatusCode::OK);
+    assert!(initialize.1["result"]["protocolVersion"].as_str().is_some());
+    assert!(initialize.1["result"]["capabilities"]["tools"].is_object());
+    let listed = execution_rpc(&first_app, path, token, 2, "tools/list", json!({})).await;
+    assert_eq!(listed.0, StatusCode::OK);
+    let [tool] = listed.1["result"]["tools"].as_array().unwrap().as_slice() else {
+        panic!("the execution capability must expose only its completion tool");
+    };
+    assert_eq!(tool["name"], "finish_execution");
+    let mut output_schema = producer["output_schema"].clone();
+    output_schema["$id"] = json!("urn:paseo:hub:finish-execution-output");
+    assert_eq!(
+        tool["inputSchema"],
+        json!({"type":"object","additionalProperties":false,
+        "required":["output"],"properties":{"output":output_schema}})
+    );
+
+    let valid = json!({"output":{"repo":PRIVATE,"detail":{"count":3}}});
+    for wrong in [&worker.token, producer["lease_token"].as_str().unwrap()] {
+        assert_eq!(
+            execute_finish(&first_app, path, wrong, 3, valid.clone())
+                .await
+                .0,
+            StatusCode::UNAUTHORIZED,
+        );
+    }
+    let wrong_path = format!(
+        "/agent-executions/{}/mcp",
+        ordinary["run_id"].as_str().unwrap()
+    );
+    assert_eq!(
+        execute_finish(&first_app, &wrong_path, token, 4, valid.clone())
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED,
+    );
+    for (id, bad) in [
+        (5, json!({})),
+        (6, json!({"output":{"repo":7,"detail":{"count":3}}})),
+    ] {
+        execution_result(execute_finish(&first_app, path, token, id, bad).await, true);
+        assert!(claim_json(&first_app, &worker, CAPS).await.is_null());
+        let still_running = request(&first_app, MANUAL, &dispatch, Some(run.clone())).await;
+        same_sequence_receipt(&still_running.1, &accepted.1);
+        assert_eq!(still_running.1["workflowStatus"], "running");
+    }
+
+    execution_result(
+        execute_finish(&first_app, path, token, 7, valid.clone()).await,
+        false,
+    );
+    drop(first_app);
+    let reopened = application(open(), &grants, &org, WORKSPACE);
+    execution_result(
+        execute_finish(&reopened, path, token, 8, valid.clone()).await,
+        false,
+    );
+    execution_result(
+        execute_finish(
+            &reopened,
+            path,
+            token,
+            9,
+            json!({"output":{"repo":"changed","detail":{"count":3}}}),
+        )
+        .await,
+        true,
+    );
+    let final_job = claim_json(&reopened, &worker, CAPS).await;
+    assert_eq!(final_job["prompt"], format!("Review {PRIVATE} count=3"));
+    assert_eq!(final_job["agent"]["model"], "fixture-review-model");
+    let (final_path, final_token) = execution_access(&final_job);
+    assert_ne!(token, final_token);
+    assert_eq!(
+        execute_finish(&reopened, final_path, token, 10, json!({}))
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED,
+    );
+    assert!(claim_json(&reopened, &worker, CAPS).await.is_null());
+    let list = execution_rpc(
+        &reopened,
+        final_path,
+        final_token,
+        11,
+        "tools/list",
+        json!({}),
+    )
+    .await;
+    assert_eq!(list.0, StatusCode::OK);
+    assert_eq!(
+        list.1["result"]["tools"][0]["inputSchema"]["type"],
+        "object"
+    );
+    assert!(list.1["result"]["tools"][0]["inputSchema"]["properties"]["output"].is_null());
+
+    execution_result(
+        execute_finish(&reopened, final_path, final_token, 12, json!({})).await,
+        false,
+    );
+    assert!(claim_json(&reopened, &worker, CAPS).await.is_null());
+
+    let completed = request(&reopened, MANUAL, &dispatch, Some(run)).await;
+    assert_eq!(completed.0, StatusCode::OK);
+    same_sequence_receipt(&completed.1, &accepted.1);
+    assert_eq!(completed.1["workflowStatus"], "succeeded");
+    let summary = serde_json::to_string(&open().activity(&org, 30, 0, None).unwrap()).unwrap();
+    assert!(summary.contains(completed.1["triggerRunId"].as_str().unwrap()));
+    let detail_path = format!(
+        "/v1/organizations/{org}/activity/runs/{}",
+        completed.1["triggerRunId"].as_str().unwrap()
+    );
+    let detail = request(&reopened, &detail_path, &configure, None).await;
+    assert_eq!(detail.0, StatusCode::OK);
+    let detail = detail.1.to_string();
+    for projection in [&summary, &detail, &completed.1.to_string()] {
+        for secret in [PRIVATE, token, final_token, "execution_mcp"] {
+            assert!(!projection.contains(secret));
+        }
+    }
+
+    let interrupted = manual(&revision["versionId"], "finish-after-grant-loss");
+    let admitted = request(&reopened, MANUAL, &dispatch, Some(interrupted.clone())).await;
+    assert_eq!(admitted.0, StatusCode::OK);
+    let job = claim_json(&reopened, &worker, CAPS).await;
+    let (grant_path, grant_token) = execution_access(&job);
+    let ungranted = application(open(), &grants, &org, REMOVED_WORKSPACE);
+    let denied = execute_finish(&ungranted, grant_path, grant_token, 13, valid.clone()).await;
+    if denied.0.is_success() {
+        execution_result(denied, true);
+    } else {
+        assert!(matches!(
+            denied.0,
+            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::CONFLICT
+        ));
+    }
+    let restored = application(open(), &grants, &org, WORKSPACE);
+    let failed = request(&restored, MANUAL, &dispatch, Some(interrupted.clone())).await;
+    assert_eq!(failed.0, StatusCode::OK);
+    same_sequence_receipt(&failed.1, &admitted.1);
+    assert_eq!(failed.1["workflowStatus"], "failed");
+    let replay = execute_finish(&restored, grant_path, grant_token, 14, valid).await;
+    if replay.0.is_success() {
+        execution_result(replay, true);
+    } else {
+        assert!(!replay.0.is_server_error());
+    }
+    assert!(claim_json(&restored, &worker, CAPS).await.is_null());
+    assert_eq!(
+        request(&restored, MANUAL, &dispatch, Some(interrupted)).await,
+        failed
+    );
+
+    let standalone = request(
+        &restored,
+        "/api/v1/triggers/install",
+        &configure,
+        Some(json!({"yaml":STANDALONE})),
+    )
+    .await;
+    assert_eq!(standalone.0, StatusCode::CREATED);
+    let deployed = request(
+        &restored,
+        MANUAL,
+        &dispatch,
+        Some(manual(
+            &standalone.1["revisionId"],
+            "no-execution-mcp-for-standalone",
+        )),
+    )
+    .await;
+    assert_eq!(deployed.0, StatusCode::OK);
+    let standalone_job = claim_json(&restored, &worker, CAPS).await;
+    assert_eq!(standalone_job["prompt"], "Standalone fixture");
+    assert!(
+        standalone_job
+            .get("execution_mcp")
+            .is_none_or(Value::is_null)
+    );
+}
+
+#[tokio::test]
+async fn sqlite_execution_mcp_finishes_scoped_sequence_steps() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("execution-mcp.sqlite");
+    assert_execution_mcp(|| Store::open(&path, BOOTSTRAP).unwrap()).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
+async fn postgres_execution_mcp_finishes_scoped_sequence_steps() {
+    let dsn =
+        std::env::var("PILSNER_TEST_POSTGRES_URL").expect("set an isolated test database URL");
+    assert_execution_mcp(|| Store::open_postgres(&dsn, BOOTSTRAP).unwrap()).await;
+}
