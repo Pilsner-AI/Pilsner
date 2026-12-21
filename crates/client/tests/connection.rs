@@ -1,7 +1,12 @@
 use futures_util::{SinkExt, StreamExt};
 use pilsner_client::{Auth, Client, ConnectionError, Incoming};
+use pilsner_frame_transport::{Decoder, Frame, Framing};
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
+use tokio::{
+    net::TcpListener,
+    sync::oneshot,
+    time::{Duration, timeout},
+};
 use tokio_tungstenite::{
     accept_async, accept_hdr_async,
     tungstenite::{
@@ -12,9 +17,13 @@ use tokio_tungstenite::{
 };
 
 fn info(version: u64, release: &str) -> Message {
+    server_info(version, release, json!({"providersSnapshot":true}))
+}
+
+fn server_info(version: u64, release: &str, features: Value) -> Message {
     Message::Text(json!({"type":"session","message":{"type":"status","payload":{
         "status":"server_info","protocolVersion":version,"serverId":"fixture","hostname":"Fixture","version":release,
-        "features":{"providersSnapshot":true}
+        "features":features
     }}}).to_string().into())
 }
 
@@ -36,7 +45,7 @@ async fn direct_frames_preserve_binary_order_and_legacy_json_reads() {
             ws.next().await.unwrap().unwrap(),
             Message::Binary(vec![2, 9, 0, 255].into())
         );
-        ws.send(Message::Binary(vec![1, 9, 0, 255].into()))
+        ws.send(Message::Binary(vec![0x31, 1, 1, 3, 9, 0, 255].into()))
             .await
             .unwrap();
         ws.send(Message::Ping(vec![7].into())).await.unwrap();
@@ -58,7 +67,7 @@ async fn direct_frames_preserve_binary_order_and_legacy_json_reads() {
     client.send_binary(vec![2, 9, 0, 255]).await.unwrap();
     assert_eq!(
         client.recv_frame().await.unwrap(),
-        Incoming::Binary(vec![1, 9, 0, 255].into())
+        Incoming::Binary(vec![0x31, 1, 1, 3, 9, 0, 255].into())
     );
     assert_eq!(
         client.recv_frame().await.unwrap(),
@@ -97,7 +106,11 @@ async fn pinned_hello_negotiates_both_paseo_releases_and_pilsner() {
             assert_eq!(hello["protocolVersion"], 1);
             assert_eq!(hello["capabilities"]["hello_rejection"], true);
             assert_eq!(hello["capabilities"]["evolvable_hello_rejection"], true);
-            assert!(hello["capabilities"].get("frame_codecs").is_none());
+            assert_eq!(hello["capabilities"]["binary_chunking_v1"], true);
+            assert_eq!(
+                hello["capabilities"]["frame_codecs"],
+                json!(["deflate-raw"])
+            );
             assert!(hello["clientInfo"]["platform"].is_string());
             if bearer {
                 assert_eq!(hello["auth"]["password"], "fixture-safe");
@@ -130,6 +143,115 @@ async fn pinned_hello_negotiates_both_paseo_releases_and_pilsner() {
             .unwrap();
         server.await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn negotiated_frames_resume_after_cancelled_read_and_preserve_wire_order() {
+    let (listener, url) = listener().await;
+    let (received_ping, ping_seen) = oneshot::channel();
+    let (continue_server, send_end) = oneshot::channel();
+    let server = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut ws = accept_async(socket).await.unwrap();
+        let hello = read_frame(&mut ws).await;
+        assert_eq!(hello["type"], "hello");
+        ws.send(server_info(
+            1,
+            "0.21.3",
+            json!({"binaryChunkingV1":true,"frameCodecs":["unknown","deflate-raw"]}),
+        ))
+        .await
+        .unwrap();
+        let mut first = vec![0x31, 1, 0, 1];
+        first.extend_from_slice(b"{\"part");
+        ws.send(Message::Binary(first.into())).await.unwrap();
+        ws.send(Message::Ping(vec![77].into())).await.unwrap();
+        assert_eq!(
+            ws.next().await.unwrap().unwrap(),
+            Message::Pong(vec![77].into())
+        );
+        received_ping.send(()).unwrap();
+        send_end.await.unwrap();
+        let mut last = vec![0x31, 1, 0, 2];
+        last.extend_from_slice(b"s\":2}");
+        ws.send(Message::Binary(last.into())).await.unwrap();
+        // Raw DEFLATE of {"compressed":true}, generated independently with zlib.
+        ws.send(Message::Binary(
+            vec![
+                0x31, 1, 0, 7, 171, 86, 74, 206, 207, 45, 40, 74, 45, 46, 78, 77, 81, 178, 42, 41,
+                42, 77, 173, 5, 0,
+            ]
+            .into(),
+        ))
+        .await
+        .unwrap();
+        ws.send(Message::Binary(vec![4, 0, 255].into()))
+            .await
+            .unwrap();
+        let Message::Binary(bytes) = ws.next().await.unwrap().unwrap() else {
+            panic!("expected encoded binary message");
+        };
+        assert_eq!(&bytes[..4], &[0x31, 1, 1, 7]);
+        let mut decoder = Decoder::new(Framing {
+            chunking: true,
+            deflate: true,
+        });
+        decoder.push(Frame::Binary(bytes)).unwrap();
+        assert!(
+            matches!(decoder.take().await.unwrap(), Some(Frame::Binary(body)) if body.as_ref() == vec![42; 8192])
+        );
+    });
+    let mut client = Client::connect(&url, Auth::None).await.unwrap();
+    timeout(Duration::from_secs(5), async {
+        tokio::select! {
+            result = client.recv_frame() => panic!("incomplete frame was delivered: {result:?}"),
+            result = ping_seen => result.unwrap(),
+        }
+        continue_server.send(()).unwrap();
+        assert_eq!(client.recv().await.unwrap(), json!({"parts":2}));
+        assert_eq!(client.recv().await.unwrap(), json!({"compressed":true}));
+        assert_eq!(
+            client.recv_frame().await.unwrap(),
+            Incoming::Binary(vec![4, 0, 255].into())
+        );
+        client.send_binary(vec![42; 8192]).await.unwrap();
+        server.await.unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn cancelling_admitted_write_requires_a_new_socket() {
+    let (listener, url) = listener().await;
+    let (first_chunk, first_seen) = oneshot::channel();
+    let (release_server, released) = oneshot::channel();
+    let server = tokio::spawn(async move {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut ws = accept_async(socket).await.unwrap();
+        let _ = read_frame(&mut ws).await;
+        ws.send(server_info(1, "0.20.1", json!({"binaryChunkingV1":true})))
+            .await
+            .unwrap();
+        let Message::Binary(bytes) = ws.next().await.unwrap().unwrap() else {
+            panic!("expected first chunk");
+        };
+        assert_eq!(&bytes[..4], &[0x31, 1, 1, 1]);
+        first_chunk.send(()).unwrap();
+        released.await.unwrap();
+    });
+    let mut client = Client::connect(&url, Auth::None).await.unwrap();
+    timeout(Duration::from_secs(5), async {
+        tokio::select! {
+            result = client.send_binary(vec![42; 32 * 1024 * 1024]) => panic!("write completed unexpectedly: {result:?}"),
+            result = first_seen => result.unwrap(),
+        }
+        let error = client.send_binary(vec![2, 3]).await.unwrap_err();
+        assert!(error.to_string().contains("reconnect"), "{error:#}");
+        assert!(client.recv_frame().await.is_err());
+        release_server.send(()).unwrap();
+        server.await.unwrap();
+    }).await.unwrap();
 }
 
 async fn reject(frame: Message, auth: Auth) -> anyhow::Error {

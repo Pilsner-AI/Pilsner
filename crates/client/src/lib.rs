@@ -1,4 +1,5 @@
 //! Rust SDK for Pilsner's direct development host protocol.
+mod direct;
 mod finish;
 mod hello;
 mod ssh;
@@ -10,19 +11,19 @@ pub use stream::AgentStreamDisconnected;
 pub use tokio_tungstenite::tungstenite::Bytes;
 
 use anyhow::{Context, Result, ensure};
-use futures_util::{SinkExt, StreamExt};
+use pilsner_frame_transport::Frame;
 use serde_json::{Value, json};
 use tokio::{
     net::TcpStream,
     time::{Duration, timeout},
 };
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, tungstenite::Message};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use uuid::Uuid;
 
 type Direct = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 enum Transport {
-    Direct(Box<Direct>),
+    Direct(Box<direct::Session>),
     Ssh(Box<ssh::Channel>),
 }
 
@@ -47,8 +48,9 @@ pub enum Incoming {
 impl Client {
     pub async fn connect(url: &str, auth: Auth) -> Result<Self> {
         let (ws, info, id) = hello::connect(url, auth).await?;
+        let framing = hello::framing(&info);
         Ok(Self {
-            transport: Transport::Direct(Box::new(ws)),
+            transport: Transport::Direct(Box::new(direct::Session::new(ws, framing))),
             direct_id: Some(id),
             info,
         })
@@ -98,8 +100,8 @@ impl Client {
 
     pub async fn close(mut self) -> Result<()> {
         match &mut self.transport {
-            Transport::Direct(ws) => {
-                timeout(Duration::from_secs(2), ws.as_mut().close(None)).await??
+            Transport::Direct(session) => {
+                timeout(Duration::from_secs(2), session.close()).await??
             }
             Transport::Ssh(channel) => channel.close().await?,
         }
@@ -107,13 +109,13 @@ impl Client {
     }
     async fn send(&mut self, v: Value) -> Result<()> {
         match &mut self.transport {
-            Transport::Direct(ws) => {
+            Transport::Direct(session) => {
                 let text = v.to_string();
                 ensure!(
                     text.len() <= hello::MAX_MESSAGE_SIZE,
                     "session message exceeds the 100 MiB WebSocket limit"
                 );
-                ws.send(Message::Text(text.into())).await?;
+                session.send(Frame::Text(text)).await?;
             }
             Transport::Ssh(channel) => channel.send(&v).await?,
         }
@@ -140,36 +142,27 @@ impl Client {
     /// Send a binary protocol message. Negotiated SSH sessions accept terminal input and resize.
     pub async fn send_binary(&mut self, frame: impl Into<Bytes>) -> Result<()> {
         let frame = frame.into();
-        let ws = match &mut self.transport {
+        let session = match &mut self.transport {
             Transport::Ssh(channel) => return channel.send_binary(&frame).await,
-            Transport::Direct(ws) => ws,
+            Transport::Direct(session) => session,
         };
         ensure!(
             frame.len() <= hello::MAX_MESSAGE_SIZE,
             "binary message exceeds the 100 MiB WebSocket limit"
         );
-        ws.send(Message::Binary(frame))
-            .await
-            .map_err(hello::transport_error)?;
-        Ok(())
+        session.send(Frame::Binary(frame)).await
     }
 
     /// Read JSON and binary messages in wire order without copying binary payloads.
     /// Use a dedicated connection for streams: JSON-only RPC helpers consume intervening frames.
     pub async fn recv_frame(&mut self) -> Result<Incoming> {
-        let ws = match &mut self.transport {
-            Transport::Ssh(channel) => return channel.receive().await,
-            Transport::Direct(ws) => ws,
-        };
-        while let Some(m) = ws.next().await {
-            match m.map_err(hello::transport_error)? {
-                Message::Text(t) => return Ok(Incoming::Json(serde_json::from_str(&t)?)),
-                Message::Binary(bytes) => return Ok(Incoming::Binary(bytes)),
-                Message::Close(_) => break,
-                _ => {}
-            }
+        match &mut self.transport {
+            Transport::Ssh(channel) => channel.receive().await,
+            Transport::Direct(session) => match session.receive().await? {
+                Frame::Text(text) => Ok(Incoming::Json(serde_json::from_str(&text)?)),
+                Frame::Binary(bytes) => Ok(Incoming::Binary(bytes)),
+            },
         }
-        anyhow::bail!("host disconnected")
     }
 
     /// Read the next JSON message, discarding binary payloads for legacy callers.

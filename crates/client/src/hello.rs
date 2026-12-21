@@ -1,5 +1,6 @@
 use crate::{Auth, Direct};
 use futures_util::{SinkExt, StreamExt};
+use pilsner_frame_transport::Framing;
 use serde_json::{Value, json};
 use std::{fmt, time::Duration};
 use tokio::time::timeout;
@@ -12,6 +13,7 @@ use tokio_tungstenite::tungstenite::{
 use uuid::Uuid;
 
 const VERSION: u64 = 1;
+const DEFLATE_RAW: &str = "deflate-raw";
 pub(crate) const MAX_MESSAGE_SIZE: usize = 100 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -119,7 +121,8 @@ pub(crate) async fn connect(
     let client_id = Uuid::new_v4();
     let mut hello = json!({"type":"hello","clientId":client_id,"clientType":"cli","protocolVersion":VERSION,
         "appVersion":env!("CARGO_PKG_VERSION"),"clientInfo":{"name":"Pilsner CLI","platform":platform()},
-        "capabilities":{"hello_rejection":true,"evolvable_hello_rejection":true}});
+        "capabilities":{"hello_rejection":true,"evolvable_hello_rejection":true,
+            "binary_chunking_v1":true,"frame_codecs":[DEFLATE_RAW]}});
     let (credentials, secret) = match &auth {
         Auth::None => (None, None),
         Auth::Local(token) => (
@@ -144,6 +147,18 @@ pub(crate) async fn connect(
     .await
     .map_err(|_| ConnectionError::HelloTimeout)??;
     Ok((ws, info, client_id))
+}
+
+// Paseo 0.20.1 (ccec0727) and 0.21.3 (78ce8ef3) negotiate these independently.
+// The plain server_info frame is the boundary; version strings are informational.
+pub(crate) fn framing(info: &Value) -> Framing {
+    let features = &info["features"];
+    Framing {
+        chunking: features["binaryChunkingV1"] == true,
+        deflate: features["frameCodecs"]
+            .as_array()
+            .is_some_and(|codecs| codecs.iter().any(|codec| codec == DEFLATE_RAW)),
+    }
 }
 
 fn bearer_safe(b: u8) -> bool {
