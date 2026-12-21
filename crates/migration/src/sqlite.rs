@@ -95,8 +95,8 @@ fn import_timeline(
         let seq_end: i64 = row.get(3)?;
         let kind: String = row.get(4)?;
         let raw: String = row.get(5)?;
-        let record: Value = serde_json::from_str(&raw)
-            .map_err(|_| anyhow::anyhow!("invalid JSON in Paseo timeline row"))?;
+        let (record, mut replaced) =
+            js_json(&raw).map_err(|_| anyhow::anyhow!("invalid JSON in Paseo timeline row"))?;
         let timestamp = record["timestamp"]
             .as_str()
             .context("Paseo timeline row has no timestamp")?;
@@ -118,8 +118,8 @@ fn import_timeline(
             }
             if any {
                 joined.push('"');
-                let (content, replaced) = js_string(&joined)?;
-                lossy += usize::from(replaced);
+                let (content, text_replaced) = js_string(&joined)?;
+                replaced |= text_replaced;
                 payload["text"] = json!(content);
             }
         }
@@ -127,6 +127,7 @@ fn import_timeline(
             "seqEnd": seq_end, "provider": record["provider"], "turnId": record["turnId"]
         });
         insert.execute(params![agent, seq, kind, payload.to_string(), timestamp])?;
+        lossy += usize::from(replaced);
         report.timeline_items += 1;
     }
     warn_count(
@@ -290,6 +291,42 @@ fn json_string_body(value: &str) -> Result<&str> {
         .context("expected a JSON string in Paseo database")
 }
 
+fn js_json(raw: &str) -> Result<(Value, bool)> {
+    if let Ok(value) = serde_json::from_str(raw) {
+        return Ok((value, false));
+    }
+    // JSON.stringify can emit lone surrogate escapes inside a timeline row,
+    // for example in a user message. Repair only affected string tokens and
+    // use serde_json to validate the resulting document's structure.
+    let mut bytes = raw.bytes().enumerate();
+    let mut repaired = String::new();
+    let mut copied = 0;
+    while let Some((start, b)) = bytes.next() {
+        if b != b'"' {
+            continue;
+        }
+        let end = loop {
+            match bytes.next() {
+                Some((end, b'"')) => break end + 1,
+                Some((_, b'\\')) => {
+                    bytes.next().context("incomplete Paseo JSON escape")?;
+                }
+                Some(_) => (),
+                None => anyhow::bail!("unterminated Paseo JSON string"),
+            }
+        };
+        let (text, replaced) = js_string(&raw[start..end])?;
+        if replaced {
+            repaired.push_str(&raw[copied..start]);
+            repaired.push_str(&serde_json::to_string(&text)?);
+            copied = end;
+        }
+    }
+    ensure!(copied != 0, "invalid Paseo JSON");
+    repaired.push_str(&raw[copied..]);
+    Ok((serde_json::from_str(&repaired)?, true))
+}
+
 /// SQLite preserves JSON escape bytes even when the JS string was not valid
 /// Unicode. Decode the string locally without discarding the source record.
 fn js_string(value: &str) -> Result<(String, bool)> {
@@ -304,7 +341,10 @@ fn js_string(value: &str) -> Result<(String, bool)> {
             '\\' => match chars.next().context("incomplete Paseo JSON escape")? {
                 'u' => {
                     let hex: String = chars.by_ref().take(4).collect();
-                    ensure!(hex.len() == 4, "incomplete Paseo JSON unicode escape");
+                    ensure!(
+                        hex.len() == 4 && hex.bytes().all(|b| b.is_ascii_hexdigit()),
+                        "invalid Paseo JSON unicode escape"
+                    );
                     units.push(
                         u16::from_str_radix(&hex, 16)
                             .context("invalid Paseo JSON unicode escape")?,

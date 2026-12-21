@@ -384,6 +384,134 @@ fn imports_actual_records_and_live_committed_wal_without_source_changes_or_repla
 }
 
 #[test]
+fn imports_queue_and_timeline_ecmascript_strings_without_resuming_creation() {
+    let root = TempDir::new().unwrap();
+    let opts = fixture(root.path());
+    let key = "fixture-interrupted-creation";
+    let receipt_id =
+        base16ct::lower::encode_string(&sha2::Sha256::digest(json!(["agent", key]).to_string()));
+    write(
+        &opts.source_home,
+        &format!("creations/{receipt_id}.json"),
+        json!({
+            "fingerprint": base16ct::lower::encode_string(&sha2::Sha256::digest(b"{}")),
+            "inFlight": "prompt",
+            "snapshot": {
+                "kind": "agent", "idempotencyKey": key, "revision": 1,
+                "phase": "agent_ready", "error": null,
+                "workspaceId": "wks_source", "agentId": "agt_a",
+            }
+        }),
+    );
+    let source = db_fixture(&opts.source_home, false);
+    let raw_id = r#""zz-\udc00""#;
+    let raw_text = concat!(
+        r#""before\u0000\ud800 \\ud800 \n\"quoted\" "#,
+        "\u{1f680}\""
+    );
+    source
+        .execute(
+            "UPDATE agent_message_queue_items SET id_json=?1,text_json=?2
+             WHERE recipient_id='agt_a' AND seq=2",
+            params![raw_id, raw_text],
+        )
+        .unwrap();
+    let prefix = r#"{"item":{"type":"user_message","messageId":"history-1","text":"#;
+    let suffix = format!(",\"timestamp\":\"{NOW}\",\"seqStart\":10,\"seqEnd\":10}}");
+    let update_history = |db: &Connection, text: &str| {
+        db.execute(
+            "INSERT OR REPLACE INTO timeline_rows VALUES
+             (1,10,10,NULL,10,NULL,1,NULL,1,'user_message',NULL,?1)",
+            [format!("{prefix}{text}}}{suffix}")],
+        )
+        .unwrap();
+    };
+    update_history(&source, r#""bad \ud800 \u+123""#);
+    drop(source);
+    let malformed_source = fixture_bytes(&opts.source_home);
+    assert!(
+        format!("{:#}", migrate(&opts).unwrap_err()).contains("invalid JSON in Paseo timeline row")
+    );
+    assert!(!opts.destination.exists());
+    assert_eq!(fixture_bytes(&opts.source_home), malformed_source);
+
+    let source = Connection::open(opts.source_home.join("paseo.db")).unwrap();
+    update_history(&source, raw_text);
+    drop(source);
+    let original_source = fixture_bytes(&opts.source_home);
+    let report = migrate(&opts).unwrap();
+    assert_eq!(
+        (
+            report.timeline_items,
+            report.queued_held,
+            report.dispatching_held,
+            report.queue_orphans_held
+        ),
+        (2, 3, 1, 1)
+    );
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.contains("in 1 timeline items"))
+    );
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.contains("1 queued prompts with unpaired"))
+    );
+    let target = Connection::open(&opts.destination).unwrap();
+    let content: String = target
+        .query_row(
+            "SELECT data FROM timeline WHERE agent_id='agt_a' AND seq=10",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let content: Value = serde_json::from_str(&content).unwrap();
+    let display = "before\0\u{fffd} \\ud800 \n\"quoted\" \u{1f680}";
+    assert_eq!(content["text"], display);
+    let mut queue = target
+        .prepare(
+            "SELECT q.id,q.prompt,q.held,q.dispatch,m.source_seq,m.original_id_json,
+                m.original_text_json,m.original_held,m.original_state,m.dispatch_attempted_at
+         FROM queue q JOIN paseo_import_queue_metadata m ON q.id=m.queue_id
+         WHERE q.agent_id='agt_a' ORDER BY q.ordinal",
+        )
+        .unwrap();
+    let mut rows = queue.query([]).unwrap();
+    let first = rows.next().unwrap().unwrap();
+    assert!(first.get::<_, String>(0).unwrap().starts_with("msg_paseo_"));
+    assert_eq!(first.get::<_, String>(1).unwrap(), display);
+    assert!(first.get::<_, bool>(2).unwrap());
+    assert_eq!(first.get::<_, String>(3).unwrap(), "imported");
+    assert_eq!(first.get::<_, i64>(4).unwrap(), 2);
+    assert_eq!(first.get::<_, String>(5).unwrap(), raw_id);
+    assert_eq!(first.get::<_, String>(6).unwrap(), raw_text);
+    assert!(first.get::<_, bool>(7).unwrap());
+    assert_eq!(first.get::<_, String>(8).unwrap(), "dispatching");
+    assert_eq!(first.get::<_, String>(9).unwrap(), NOW);
+    let second = rows.next().unwrap().unwrap();
+    assert_eq!(second.get::<_, String>(0).unwrap(), "msg_next");
+    assert!(second.get::<_, bool>(2).unwrap());
+    assert_eq!(second.get::<_, String>(3).unwrap(), "imported");
+    assert_eq!(second.get::<_, i64>(4).unwrap(), 5);
+    assert!(!second.get::<_, bool>(7).unwrap());
+    assert!(rows.next().unwrap().is_none());
+    let (next, receipts): (i64, i64) = target
+        .query_row(
+            "SELECT source_next_seq, (SELECT count(*) FROM wire_creations)
+         FROM paseo_import_queue_recipients WHERE recipient_id='agt_a'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((next, receipts), (9, 0));
+    assert_eq!(fixture_bytes(&opts.source_home), original_source);
+}
+
+#[test]
 fn rejected_ancestry_does_not_hide_imported_history_or_held_work() {
     let scratch = tempfile::tempdir().unwrap();
     let options = fixture(scratch.path());
