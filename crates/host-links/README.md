@@ -22,6 +22,23 @@ peer. Use **Check connection** to test a saved pairing. Disabling a pairing
 stops new local requests. Forgetting it removes only this machine's copy;
 revoke the device on the granting host to end the remote grant.
 
+In **Devices**, expand the paired host and choose **View agents** to see
+active agents. Select one to read recent conversation text, and use
+**Refresh** for a new snapshot. Only an Interact pairing with a compatible
+destination offers **Queue prompt**. Closing the view clears its text and
+unsent draft without canceling a submitted turn.
+
+For an explicit queue receipt from the CLI:
+
+~~~sh
+pilsner host send HOST AGENT "Review the last change" --message-id review-17
+~~~
+
+Choose a new ID per prompt. If the response is lost, reuse the exact ID,
+agent and text on the same pairing. The receipt confirms admission, not
+provider completion. An ID is local to one device grant. To check the
+result after a grant change, inspect the agent before submitting new work.
+
 - On a host, open `Owner::open(private_directory, server_id)` with its stable
   Pilsner server ID. Parse the chosen relay using `RelayEndpoint::parse` and
   run `RelayHost::new(owner.clone(), relay.clone()).serve(shutdown, handler)`.

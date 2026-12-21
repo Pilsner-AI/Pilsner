@@ -1478,11 +1478,12 @@ The host rechecks directory access at delivery and checks the stored server
 ID before committing a change. Observation is per socket, limited to four
 streams, with a one-second poll for external updates while observed. An
 unavailable or revoked observation closes the socket for reconciliation.
-Last contact is a timestamp, not a persistent connection. Devices does not
-open a route. This capability grants neither `connectedHosts` nor multiplexing.
+Last contact is a timestamp, not a persistent connection. Only **View
+agents** opens a route from Devices. Directory access alone grants neither
+`connectedHosts` nor multiplexing.
 
 With `pilsnerPairedHostRoutes`, `hosts.client(serverId)` may explicitly
-open one read-only channel to a saved, enabled grant. The local socket
+open a channel to a saved, enabled grant. The local socket
 owns its route ID, with at most four channels per socket and 32 per
 process. The relay authenticates the pinned device before the nested
 hello; the nested session accepts no credentials or secondary hop.
@@ -1490,12 +1491,24 @@ Closing the child, its parent or the grant ends that session. Observe
 `routeSignal` on the child to discard its contents. A replacement grant
 requires an explicit new open.
 
-Only agent and workspace list and detail, projected timeline pages and
-ping are available. Directory queries are capped at 4 KiB and pages at
+Observe permits active agent and workspace list and detail, projected
+timeline pages and ping. Directory queries are capped at 4 KiB and pages at
 100 entries, subject to the 96 KiB protected record limit. No subscriptions,
-canonical history, management or mutations cross this channel. Binary
+canonical history or management requests cross this channel. Binary
 envelopes are decoded separately from local terminal and upload frames;
 an unsupported payload closes only the addressed child channel.
+
+An Interact grant with a destination advertising `pairedQueuePrompt`
+also permits `send_agent_message_request` with `activeTurnBehavior: "queue"`,
+an exact agent ID, nonempty plain text (12 KiB maximum, no NUL), a request
+ID and a stable message ID. The message ID accepts 1-128 ASCII letters,
+digits, hyphens or underscores. The destination checks the device again
+inside queue admission. A receipt binds its device, message ID, agent,
+queue intent and text; it confirms admission only. An exact retry on the
+same grant returns that acceptance even after restart. A different body
+conflicts. A broken connection can leave delivery unknown. Never retry
+automatically under another ID or a new grant. There is no sender override,
+attachment, steering, interruption or wait-for-finish on this channel.
 
 With `pilsnerPairedHostJoin`, the local owner calls
 `client.hosts.reviewPairedHostInvitation(invitation)` to prepare an

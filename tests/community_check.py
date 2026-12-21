@@ -18,7 +18,7 @@ JOURNEYS = (
     "daemon_catalog_race_journey",
     "daemon_password_journey", "password_management_journey", "editor_bridge_journey", "hooks_cli_journey",
     "creation_journey", "creation_disconnect_journey",
-    "pairing_offer_journey",
+    "pairing_offer_journey", "paired_route_wire_journey",
     "agent_skills_journey",
     "agent_delete_journey", "agent_resume_journey", "provider_children_journey",
     "upload_retention_journey",

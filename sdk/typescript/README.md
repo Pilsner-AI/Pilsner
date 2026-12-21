@@ -24,6 +24,28 @@ relay settings, or a different WebSocket destination. Keep credentials
 out of browser code, URLs and logs. A password client can read a limited
 configuration but cannot change owner settings.
 
+An owner with a saved pairing can explicitly open another host. The child
+uses the paired device grant; do not pass credentials to it. Use one stable
+message ID for the original request and any manual retry on that same grant.
+
+~~~ts
+const peer = await client.hosts.client(serverId);
+try {
+  const page = await peer.agents.list({ scope: "active", page: { limit: 20 } });
+  const selected = page.entries.find(({ agent }) => agent.id === agentId);
+  if (selected && peer.canQueuePrompt) {
+    await peer.agents.ref(agentId).send(text, { messageId, activeTurnBehavior: "queue" });
+  }
+} finally {
+  await peer.dispose();
+}
+~~~
+
+The send acknowledges durable admission. Use a projected timeline read
+to check the result. A paired route cannot wait for completion via
+`agent.run()`. Drop any displayed remote content when `peer.routeSignal`
+aborts, and open a new view explicitly after a grant or connection change.
+
 With an authenticated client, request
 `agent.timeline.refetch({ direction: "tail", limit: 1, wholeTurns: true })`
 for the latest complete turn. Backward reads expand the selected turn;

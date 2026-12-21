@@ -24,7 +24,8 @@ class Routing(unittest.TestCase):
 
     def test_node_journeys_run_in_the_node_enabled_job(self):
         scripts = Path(__file__).resolve().parent
-        for name in ("index", "project_suggestions", "project_clone"):
+        for name in ("index", "project_suggestions", "project_clone", "sdk_hosts",
+                     "sdk_paired_send", "paired_route_wire"):
             path = f"tests/{name}_journey.py"
             with self.subTest(path=path):
                 self.assertTrue(select([path])["web"])

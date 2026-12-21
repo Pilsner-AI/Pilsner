@@ -31,7 +31,8 @@ def select(paths):
                 enable("packages")
         elif path.startswith("tests/"):
             enable("core", "export")
-            if path in {
+            if path.startswith("tests/sdk_") or path in {
+                "tests/paired_route_wire_journey.py",
                 "tests/index_journey.py", "tests/project_suggestions_journey.py",
                 "tests/project_clone_journey.py",
                 "tests/cli_deadlines.py", "tests/rewind_provider.py",
