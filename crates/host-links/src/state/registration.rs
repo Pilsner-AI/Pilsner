@@ -117,7 +117,32 @@ fn encode_registration_edit(
     metadata.map(encode_metadata).transpose()
 }
 
+struct Directory {
+    rows: Vec<RegistrationSummary>,
+    reserved_bytes: usize,
+}
+
+fn check_bytes(bytes: usize, limit: usize) -> Result<()> {
+    ensure!(bytes <= limit, "host registry directory exceeds size limit");
+    Ok(())
+}
+
+fn evidence_bytes(status: Option<Reachability>, at: Option<i64>) -> Result<usize> {
+    Ok(serde_json::to_vec(&(status, at))?.len() - b"[null,null]".len())
+}
+
+fn reserved_size(item: &RegistrationSummary, actual: usize) -> Result<usize> {
+    // Reserve the longest evidence and boolean regardless of current state.
+    let evidence = evidence_bytes(item.reachability, item.observed_at)?;
+    let allowance = evidence_bytes(Some(Reachability::RecentAttemptFailed), Some(i64::MIN))?;
+    Ok(actual - evidence + allowance + usize::from(item.enabled))
+}
+
 pub(super) fn read_summaries(db: &Connection, version: u32) -> Result<Vec<RegistrationSummary>> {
+    Ok(read_directory(db, version)?.rows)
+}
+
+fn read_directory(db: &Connection, version: u32) -> Result<Directory> {
     let columns = match version {
         1 => "id,NULL,1,NULL,NULL,'{}'",
         2 => "id,label,1,observation,observed_at,'{}'",
@@ -134,6 +159,8 @@ pub(super) fn read_summaries(db: &Connection, version: u32) -> Result<Vec<Regist
     let now = observation_time().ok();
     let mut directory = Vec::new();
     let mut bytes = 2; // JSON array delimiters.
+    let mut mandatory = 2;
+    let mut reserved_bytes = 2;
     while let Some(row) = rows.next()? {
         ensure!(
             directory.len() < MAX_LABELS as usize,
@@ -144,14 +171,78 @@ pub(super) fn read_summaries(db: &Connection, version: u32) -> Result<Vec<Regist
         valid_id(server)?;
         valid_id(device)?;
         let item = summary(row, registration_id(server, device), now)?;
-        bytes += serde_json::to_vec(&item)?.len() + usize::from(!directory.is_empty());
-        ensure!(
-            bytes <= MAX_DIRECTORY_BYTES,
-            "host registry directory exceeds size limit"
-        );
+        let actual = serde_json::to_vec(&item)?.len();
+        let comma = usize::from(!directory.is_empty());
+        bytes += actual + comma;
+        reserved_bytes += reserved_size(&item, actual)? + comma;
+        mandatory += actual + comma;
+        if item.enabled {
+            mandatory -= evidence_bytes(item.reachability, item.observed_at)?;
+        }
+        check_bytes(mandatory, MAX_DIRECTORY_BYTES)?;
         directory.push(item);
     }
-    Ok(directory)
+    // Older rows may use the full budget without reserving room for optional
+    // observations. Keep their management fields readable and omit only the
+    // evidence needed to fit, without changing any stored state.
+    for item in directory.iter_mut().rev() {
+        if bytes <= MAX_DIRECTORY_BYTES {
+            break;
+        }
+        if item.enabled {
+            bytes -= evidence_bytes(item.reachability, item.observed_at)?;
+            item.reachability = None;
+            item.observed_at = None;
+        }
+    }
+    Ok(Directory {
+        rows: directory,
+        reserved_bytes,
+    })
+}
+
+pub(super) fn directory_budget(db: &Connection) -> Result<usize> {
+    Ok(read_directory(db, REGISTRY_VERSION)?.reserved_bytes)
+}
+
+pub(super) fn check_directory_change(db: &Connection, before: usize) -> Result<()> {
+    check_bytes(directory_budget(db)?, MAX_DIRECTORY_BYTES.max(before))
+}
+
+pub(super) fn check_pair_budget(
+    db: &Connection,
+    server: &str,
+    label: Option<&str>,
+    metadata: Option<&str>,
+) -> Result<()> {
+    let Directory {
+        rows,
+        reserved_bytes: before,
+    } = read_directory(db, REGISTRY_VERSION)?;
+    let (old, added) = if let Some(mut item) = rows.iter().find(|r| r.server_id == server).cloned()
+    {
+        let old = reserved_size(&item, serde_json::to_vec(&item)?.len())?;
+        if let Some(label) = label {
+            item.label = Some(label.to_owned());
+        }
+        // Registration IDs have the same encoded size for all device grants.
+        (old, reserved_size(&item, serde_json::to_vec(&item)?.len())?)
+    } else {
+        let item = RegistrationSummary {
+            registration_id: registration_id(server, ""),
+            server_id: server.to_owned(),
+            label: label.map(str::to_owned),
+            metadata: decode_metadata(Some(metadata.unwrap_or("{}").to_owned()))?,
+            enabled: true,
+            reachability: None,
+            observed_at: None,
+        };
+        (
+            0,
+            reserved_size(&item, serde_json::to_vec(&item)?.len())? + usize::from(!rows.is_empty()),
+        )
+    };
+    check_bytes(before - old + added, MAX_DIRECTORY_BYTES.max(before))
 }
 
 impl Registry {
@@ -211,6 +302,7 @@ impl Registry {
             return Ok(None);
         };
         if label.is_some() || metadata.is_some() || enabled.is_some() {
+            let before = directory_budget(&tx)?;
             tx.execute(
                 "UPDATE hosts SET label=CASE WHEN ?1 THEN ?2 ELSE label END,
                     metadata=coalesce(?3,metadata),enabled=coalesce(?4,enabled),
@@ -218,6 +310,7 @@ impl Registry {
                     observed_at=CASE WHEN enabled!=?4 THEN NULL ELSE observed_at END WHERE id=?5",
                 params![label.is_some(), label.flatten(), metadata, enabled, id],
             )?;
+            check_directory_change(&tx, before)?;
         }
         let item = read_summaries(&tx, REGISTRY_VERSION)?
             .into_iter()
@@ -441,7 +534,7 @@ mod tests {
         let rows = Registry::summaries(&dir).unwrap();
         let target = rows.last().unwrap();
         let id = &target.registration_id;
-        let room = MAX_DIRECTORY_BYTES - serde_json::to_vec(&rows).unwrap().len();
+        let room = MAX_DIRECTORY_BYTES - directory_budget(&db).unwrap();
         let mut fits = BTreeMap::new();
         for (key, value) in full {
             fits.insert(key.clone(), String::new());
@@ -457,10 +550,7 @@ mod tests {
             .edit_registration(id, None, Some(fits.clone()), None, |_| Ok(()))
             .unwrap();
         let at_limit = Registry::summaries(&dir).unwrap();
-        assert_eq!(
-            serde_json::to_vec(&at_limit).unwrap().len(),
-            MAX_DIRECTORY_BYTES
-        );
+        assert_eq!(directory_budget(&db).unwrap(), MAX_DIRECTORY_BYTES);
         let key = fits.last_key_value().unwrap().0.clone();
         fits.get_mut(&key).unwrap().push('x');
         Registry::validate_registration_edit(None, Some(&fits)).unwrap();
@@ -477,6 +567,56 @@ mod tests {
         );
         assert_eq!(fs::read(file).unwrap(), before);
         assert_eq!(Registry::summaries(&dir).unwrap(), at_limit);
+        assert!(
+            registry
+                .set_label(&target.server_id, Some("too large"))
+                .is_err()
+        );
+        assert!(
+            registry
+                .update(
+                    &target.server_id,
+                    Some(Some("too large")),
+                    MetadataPatch::default(),
+                )
+                .is_err()
+        );
+        assert_eq!(Registry::summaries(&dir).unwrap(), at_limit);
+
+        let at = observation_time().unwrap();
+        for row in &at_limit {
+            Observation {
+                db: registry.db.clone(),
+                id: row.server_id.clone(),
+                device_id: "dev_fixture".into(),
+            }
+            .record_at(Reachability::RecentAttemptFailed, at)
+            .unwrap();
+        }
+        let observed = Registry::summaries(&dir).unwrap();
+        assert_eq!(
+            observed
+                .iter()
+                .filter(|item| item.observed_at == Some(at))
+                .count(),
+            observed.len()
+        );
+        assert!(serde_json::to_vec(&observed).unwrap().len() <= MAX_DIRECTORY_BYTES);
+
+        // Simulate a boundary-near directory admitted by an older writer.
+        let row = at_limit.last().unwrap();
+        let spare = MAX_DIRECTORY_BYTES - serde_json::to_vec(&at_limit).unwrap().len();
+        let mut metadata = row.metadata.clone();
+        metadata.insert("legacy".into(), "a".repeat(spare - 12));
+        db.execute(
+            "UPDATE hosts SET metadata=?1,observation=NULL,observed_at=NULL WHERE id=?2",
+            params![encode_metadata(&metadata).unwrap(), row.server_id],
+        )
+        .unwrap();
+        let legacy = Registry::summaries(&dir).unwrap();
+        assert_eq!(legacy.last().unwrap().metadata, metadata);
+        assert!(legacy.iter().any(|item| item.observed_at.is_none()));
+        assert!(serde_json::to_vec(&legacy).unwrap().len() <= MAX_DIRECTORY_BYTES);
         assert!(Registry::validate_registration_edit(Some(Some(" ")), None).is_err());
         assert!(
             Registry::validate_registration_edit(

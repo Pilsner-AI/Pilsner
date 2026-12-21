@@ -639,3 +639,94 @@ async fn changing_local_or_remote_authority_discards_an_inflight_reply() {
         relay.abort();
     }
 }
+
+#[tokio::test]
+async fn over_budget_pairing_preserves_the_invitation() {
+    let root = TempDir::new().unwrap();
+    let path = root.path().join("registry");
+    let registry = Registry::open(&path).unwrap();
+    let (endpoint, relay) = relay().await;
+    let owner = Owner::open(&root.path().join("owner"), "srv_budget").unwrap();
+    let service = Running::start(
+        owner.clone(),
+        endpoint.clone(),
+        Arc::new(AtomicUsize::new(0)),
+    );
+    let token = owner
+        .invite(&endpoint, Scope::Observe, Duration::from_secs(600))
+        .unwrap();
+
+    let metadata = |bytes: usize| {
+        let mut fields = std::collections::BTreeMap::new();
+        for n in 0..16 {
+            let key = format!("m{n:02}");
+            fields.insert(key.clone(), String::new());
+            let overhead = serde_json::to_vec(&fields).unwrap().len();
+            let added = (bytes - overhead).min(4096);
+            fields.insert(key, "x".repeat(added));
+            if overhead + added == bytes {
+                break;
+            }
+        }
+        let encoded = serde_json::to_string(&fields).unwrap();
+        assert_eq!(encoded.len(), bytes);
+        encoded
+    };
+    let mut db = rusqlite::Connection::open(path.join("registry.db")).unwrap();
+    let tx = db.transaction().unwrap();
+    let full = metadata(64 * 1024);
+    for n in 0..32 {
+        tx.execute(
+            "INSERT INTO hosts(id,relay,key,device_id,scope,secret,metadata)
+             VALUES (?1,?2,zeroblob(32),'dev_fixture','observe','private fixture',?3)",
+            rusqlite::params![
+                format!("srv_fixture_{n:02}"),
+                endpoint.to_string(),
+                if n == 31 { "{}" } else { &full }
+            ],
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+    let rows = Registry::summaries(&path).unwrap();
+    let used = serde_json::to_vec(&rows).unwrap().len();
+    let cap = 2 * 1024 * 1024;
+    let filler = metadata(cap - used + 2 - 16);
+    db.execute(
+        "UPDATE hosts SET metadata=?1 WHERE id='srv_fixture_31'",
+        [filler],
+    )
+    .unwrap();
+    let before = Registry::summaries(&path).unwrap();
+    assert_eq!(serde_json::to_vec(&before).unwrap().len(), cap - 16);
+
+    let err = registry.pair(&token, "cannot fit").await.unwrap_err();
+    assert!(
+        err.to_string().contains("directory exceeds size limit"),
+        "{err}"
+    );
+    assert!(owner.devices().unwrap().is_empty());
+    assert_eq!(Registry::summaries(&path).unwrap(), before);
+    let err = registry
+        .add(
+            &token,
+            "cannot fit",
+            Some("fixture"),
+            MetadataPatch::default(),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("directory exceeds size limit"),
+        "{err}"
+    );
+    assert!(owner.devices().unwrap().is_empty());
+    assert_eq!(Registry::summaries(&path).unwrap(), before);
+
+    assert!(registry.remove("srv_fixture_31").unwrap());
+    let paired = registry.pair(&token, "fits now").await.unwrap();
+    assert_eq!(paired.id, "srv_budget");
+    assert_eq!(owner.devices().unwrap().len(), 1);
+    service.stop().await;
+    relay.abort();
+}

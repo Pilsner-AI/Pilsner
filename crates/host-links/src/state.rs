@@ -656,10 +656,12 @@ impl Registry {
             details.registration.label = label.map(str::to_owned);
         }
         let encoded = patch.apply(&mut details.metadata)?;
+        let before = registration::directory_budget(&tx)?;
         tx.execute(
             "UPDATE hosts SET label=?1,metadata=?2 WHERE id=?3",
             params![details.registration.label, encoded, id],
         )?;
+        registration::check_directory_change(&tx, before)?;
         tx.commit()?;
         Ok(Some(details))
     }
@@ -667,8 +669,15 @@ impl Registry {
     pub fn set_label(&self, id: &str, label: Option<&str>) -> Result<bool> {
         valid_id(id)?;
         check_label(label)?;
-        let db = lock(&self.db)?;
-        Ok(db.execute("UPDATE hosts SET label=?1 WHERE id=?2", params![label, id])? != 0)
+        let mut db = lock(&self.db)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let before = registration::directory_budget(&tx)?;
+        let updated = tx.execute("UPDATE hosts SET label=?1 WHERE id=?2", params![label, id])? != 0;
+        if updated {
+            registration::check_directory_change(&tx, before)?;
+        }
+        tx.commit()?;
+        Ok(updated)
     }
 
     pub fn remove(&self, id: &str) -> Result<bool> {
@@ -685,10 +694,12 @@ impl Registry {
             return Ok(None);
         };
         if details.registration.enabled != enabled {
+            let before = registration::directory_budget(&tx)?;
             tx.execute(
                 "UPDATE hosts SET enabled=?1,observation=NULL,observed_at=NULL WHERE id=?2",
                 params![enabled, id],
             )?;
+            registration::check_directory_change(&tx, before)?;
             details.registration.enabled = enabled;
         }
         tx.commit()?;
@@ -773,8 +784,11 @@ impl Registry {
         let _admission =
             tokio::task::spawn_blocking(move || registration_lock(&directory)).await??;
         {
-            let db = lock(&self.db)?;
-            check_registration(&db, invite, new_metadata.is_some())?;
+            let mut db = lock(&self.db)?;
+            let tx = db.transaction()?;
+            check_registration(&tx, invite, new_metadata.is_some())?;
+            registration::check_pair_budget(&tx, &invite.host_id, label, new_metadata)?;
+            tx.commit()?;
         }
         ensure!(invite.expires > now()?, "invitation has expired");
         check(&invite.host_id)?;
@@ -782,6 +796,7 @@ impl Registry {
         let mut db = lock(&self.db)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         check_registration(&tx, invite, new_metadata.is_some())?;
+        let before = registration::directory_budget(&tx)?;
         saved.info.label = tx.query_row(
             "INSERT INTO hosts(id,relay,key,device_id,scope,secret,label,metadata)
              VALUES (?1,?2,?3,?4,?5,?6,?7,COALESCE(?8,'{}'))
@@ -794,7 +809,7 @@ impl Registry {
                 saved.info.scope.name(),saved.secret,label,new_metadata],
             |row| row.get(0),
         )?;
-        registration::read_summaries(&tx, REGISTRY_VERSION)?;
+        registration::check_directory_change(&tx, before)?;
         check(&saved.info.id)?;
         tx.commit()?;
         Ok(saved.info)
