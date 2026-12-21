@@ -365,16 +365,16 @@ def workload(args, evidence, root, metrics):
                 started = time.monotonic()
                 previous = endpoint
                 endpoint = host.restart()
-                if args.checkpoint_diagnostics:
-                    evidence.write("checkpoint_diagnostics", epoch=epoch,
-                                   **checkpoint_summary(host.log, diagnostic_offset))
-                    diagnostic_offset = host.log.stat().st_size
                 require(endpoint["serverId"] == identity and endpoint["pid"] != previous["pid"],
                         "restart_identity")
                 old_credential, credential = credential, credential_file.read_text().strip()
                 require(old_credential != credential, "credential_not_rotated")
                 metrics.mark("restart", started)
                 evidence.write("restart", epoch=epoch + 1, **metrics.snapshot())
+                if args.checkpoint_diagnostics:
+                    evidence.write("checkpoint_diagnostics", epoch=epoch,
+                                   **checkpoint_summary(host.log, diagnostic_offset))
+                    diagnostic_offset = host.log.stat().st_size
                 for index, agent in enumerate(agents):
                     ping(index, endpoint, credential, "restart_ping")
                     replay(index, sequence[index] - 1, agent, endpoint, credential, epoch + 1, "restart_replay")
