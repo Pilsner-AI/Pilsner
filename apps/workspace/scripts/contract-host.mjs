@@ -126,8 +126,13 @@ try{
   for(const privateText of [home,fixture,hello.auth.token,"PILSNER_PERMISSION_FIXTURE"]){
     assert.ok(!statusEncoded.includes(privateText));
   }
-  for(const field of ["relay","tailscale","extraListeners","terminalCleanupUnconfirmed","terminalsUnavailable"]){
-    assert.ok(!(field in daemonStatus));
+  // A supervised Unix owner gets a definitive cleanup state even without provider discovery.
+  for(const status of [statusWithoutProviders,daemonStatus]){
+    if(process.platform==="win32") assert.ok(!("terminalCleanupUnconfirmed" in status));
+    else assert.deepEqual(status.terminalCleanupUnconfirmed,[]);
+    for(const field of ["relay","tailscale","extraListeners","terminalsUnavailable"]){
+      assert.ok(!(field in status),field);
+    }
   }
   console.log("PASS: pinned daemon status identity, actual bound listener, and redacted provider availability.");
   await rpc("get_daemon_config_request");
