@@ -236,8 +236,10 @@ project workflow and cancels at the menu and required input prompts.
 The same receipt replays through explicit flags and a dispatch-only key.
 The project activity
 contract also checks an offline worker beside an available worker.
-`tests/hub_sequence_journey.py` exercises an ordered pair of jobs and
-fresh agents with one public receipt, including replays across restart.
+`tests/hub_sequence_journey.py` exercises ordered jobs and fresh agents
+with one public receipt, including replays across restart. It checks
+conditional execution from typed inputs and prior results, exact worker
+journals, and an all-skipped success with no extra provider calls.
 The Hub project tests exercise mixed workers, expiration, invalidated
 grants, aggregate prompt limits and missing successor records. The
 activity browser fixture checks redacted progress at desktop and phone

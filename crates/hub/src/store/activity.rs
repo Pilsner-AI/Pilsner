@@ -434,7 +434,8 @@ impl Store {
              LEFT JOIN run_idle i ON i.run_id=r.id
              LEFT JOIN workers w ON w.id=r.worker AND w.org=r.org
              LEFT JOIN reply_outbox o ON o.run_id=r.id AND o.org=r.org
-             LEFT JOIN project_run_sequences q ON q.run_id=r.id AND q.step_count>1
+             LEFT JOIN project_run_sequences q ON q.run_id=r.id
+               AND (q.step_count>1 OR q.resolved_inputs IS NOT NULL)
              LEFT JOIN project_run_steps s ON s.run_id=q.run_id
              WHERE r.org=?1 AND r.id=?2 ORDER BY s.position", duration_sql(3)),
             params![org, id, now_ms()],

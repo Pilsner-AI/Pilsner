@@ -2113,6 +2113,9 @@ async fn assert_conditional_manual_workflows(open: impl Fn() -> Store) {
     }
 
     for invalid in [
+        ALL_SKIPPED.replace("if: 'false'", "if: false"),
+        ALL_SKIPPED.replace("if: 'false'", "if: null"),
+        ALL_SKIPPED.replace("if: 'false'", "if: 'paseo.inputs.undeclared'"),
         CONDITIONAL_FLOW.replace(
             "steps.before.outputs.flag",
             "steps.before.outputs.undeclared",
@@ -2133,9 +2136,14 @@ async fn assert_conditional_manual_workflows(open: impl Fn() -> Store) {
         "prompt: 'Review ${{ steps.middle.outputs.flag }}'",
     );
     let sensitive = "private-condition-output-fixture";
+    let unresolved = CONDITIONAL_FLOW.replace(
+        "if: 'steps.prepare.outputs.detail.count == 8'",
+        "if: 'steps.middle.outputs.flag == true'",
+    );
     for (index, flow, key) in [
         (3, CONDITIONAL_FLOW, "ordered-conditionals"),
         (4, missing.as_str(), "skipped-output-reference"),
+        (5, unresolved.as_str(), "skipped-condition-reference"),
     ] {
         let revision = install_reply(
             request(&app, INSTALL, &configure, Some(bundle(HUB, flow))).await,
@@ -2231,7 +2239,7 @@ async fn sqlite_project_install_and_manual_dispatch() {
         || Store::open(&path, BOOTSTRAP).unwrap(),
         || {
             // This temporary fixture now has a queued single-workflow delivery.
-            // Remove the v12 through v15 additions to recreate the previous layout.
+            // Remove the v12 through v16 additions to recreate the previous layout.
             rusqlite::Connection::open(&path)
                 .unwrap()
                 .execute_batch(

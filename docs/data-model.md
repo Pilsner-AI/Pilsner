@@ -313,6 +313,14 @@ stored for later interpolation. The public activity details never contain
 step results. The next prompt resolves against successful earlier jobs in
 this run, never a redeployed workflow or another run's output.
 
+Hub schema 16 adds nullable `condition_source` to each step and
+`resolved_inputs` to the run sequence. Old sequences do not need either
+column populated. A guarded run pins its typed inputs, including defaults,
+and reads its original request from the receipt. Evaluation, skipping,
+enabling at most one job and completing a run with no more work use one
+transaction. Skipped jobs have no result, completion fingerprint or lease.
+Older readers must refuse this schema: ignoring a guard could run a job.
+
 For graphical Git creation the operation row binds a workspace ID to the
 normalized request before touching Git. Its phase changes from reserved to
 created in the transaction publishing the workspace and its metadata. A

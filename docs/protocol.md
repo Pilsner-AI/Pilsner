@@ -1267,6 +1267,16 @@ later conversation text. The server checks the contract before making
 the next job available. Direct paths in subsequent prompts resolve once;
 job routing and authorization never use result fields.
 
+Manual workflow steps can set `if` to an expression string. Only declared
+inputs, the manual prompt and context, and earlier schema-declared outputs
+are addressable. Both the raw expression and the `${{ ... }}` form are
+accepted. The evaluator limits source to 4,096 bytes, 512 tokens and depth
+32. A false condition skips prompt rendering and dispatch. Reading a missing
+output fails the step without disclosing the value; short-circuited operands
+are not read. An all-skipped run succeeds with zero attempts. Its receipt
+replays like any other run. Activity exposes step IDs and states, including
+one guarded step, and omits conditional expressions and input values.
+
 A connector advertises `x-pilsner-project-binding: 1` on its authenticated
 claim. Only such a worker can receive a project job. Hub sends the
 operator-provided `expected_cwd` in the job, and the connector compares it

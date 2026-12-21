@@ -429,6 +429,20 @@ A malformed result, missing field or oversized rendered prompt stops the
 workflow. Activity shows the step status, never the returned object. Result
 data is private to the Hub database and to the jobs that use it.
 
+To run a step only for search failures, add this field to `inspect`:
+
+~~~yaml
+    if: "steps.classify.outputs.area == 'search'"
+~~~
+
+Quote the condition as a string. Use `!`, `==`, `!=`, `&&`, `||`, `??`
+and parentheses with scalar values, named inputs, the prompt, the context
+or earlier output fields. For example, `paseo.inputs.review && steps.classify.outputs.area == 'maps'`
+checks the area only when the declared review input is truthy. A skipped
+step has no outputs: reading one stops the run. If all steps are skipped,
+the run succeeds without starting an agent. Hub still checks the configured
+workers and their grants at admission.
+
 Named agents may set `model`, `mode` and `thinkingOptionId` alongside
 `provider`. Each queued job keeps the settings of its installed revision.
 For example, this agent requires a connector that allows Codex, the

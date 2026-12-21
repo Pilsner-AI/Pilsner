@@ -130,6 +130,8 @@ fn workflow_inputs<'de, D: serde::Deserializer<'de>>(
 #[serde(deny_unknown_fields)]
 struct Step<P, S> {
     id: String,
+    #[serde(rename = "if", default, deserialize_with = "condition_source")]
+    condition: Option<String>,
     environment: S,
     agent: S,
     max_runtime: Option<String>,
@@ -137,6 +139,15 @@ struct Step<P, S> {
     prompt: P,
     #[serde(default, deserialize_with = "declared_output")]
     output: Option<DeclaredOutput>,
+}
+
+fn condition_source<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<String>, D::Error> {
+    match serde_yaml::Value::deserialize(input)? {
+        serde_yaml::Value::String(source) => Ok(Some(source)),
+        _ => Err(serde::de::Error::custom("Expected a workflow expression.")),
+    }
 }
 
 #[derive(Deserialize)]
@@ -386,6 +397,7 @@ fn install_spec(hub: &Hub, workflow: &Workflow, project: &Project) -> Result<Ins
     let spec = |(index, step): (usize, &Step<String, Selector>)| {
         Ok::<_, Issue>(StepSpec {
             id: step.id.clone(),
+            condition: step.condition.clone(),
             routing: step_routing(hub, workflow, project, true, index, step)?,
             prompt: step.prompt.clone(),
             max_runtime: step
@@ -398,11 +410,15 @@ fn install_spec(hub: &Hub, workflow: &Workflow, project: &Project) -> Result<Ins
         })
     };
     let first = spec(steps.next().expect("compiler requires at least one step"))?;
-    let sequence = if workflow.steps.len() == 1 && first.output_schema.is_none() {
+    let sequence = if workflow.steps.len() == 1
+        && first.output_schema.is_none()
+        && first.condition.is_none()
+    {
         None
     } else {
         let steps = std::iter::once(Ok(StepSpec {
             id: first.id.clone(),
+            condition: first.condition.clone(),
             routing: first.routing.clone(),
             prompt: first.prompt.clone(),
             max_runtime: first.max_runtime.clone(),
@@ -553,6 +569,7 @@ fn compile_workflow(
         };
         let Step {
             id,
+            condition,
             environment,
             agent,
             max_runtime,
@@ -567,6 +584,10 @@ fn compile_workflow(
         })?;
         if !valid_slug(&id) || !ids.insert(id.clone()) {
             return Err(field("id", "Each step needs a unique, valid ID."));
+        }
+        if let Some(source) = &condition {
+            crate::model::condition::validate(source, &workflow.inputs, &schemas)
+                .map_err(|message| field("if", message))?;
         }
         let prompt = prompt
             .resolve(partials, used)
@@ -617,6 +638,7 @@ fn compile_workflow(
         };
         steps.push(Step {
             id,
+            condition,
             environment: selector("environment", &environment)?,
             agent: selector("agent", &agent)?,
             max_runtime,

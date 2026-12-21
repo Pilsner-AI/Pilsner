@@ -13,6 +13,8 @@ pub(crate) struct Sequence {
 #[derive(Deserialize, Serialize)]
 pub(crate) struct StepSpec {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<String>,
     pub routing: Routing,
     pub prompt: String,
     pub max_runtime: String,
@@ -25,6 +27,14 @@ struct Selected {
     binding: Binding,
     worker: String,
     spec: model::RunSpec,
+}
+
+struct Plan {
+    id: String,
+    job: Selected,
+    schema: Option<String>,
+    deferred: Option<String>,
+    condition: Option<String>,
 }
 
 pub(super) fn load(
@@ -121,6 +131,12 @@ impl Sequence {
         };
         let now = now_ms();
         let deadline = now + model::runtime_ms(&self.max_runtime).map_err(Fault::Invalid)?;
+        let resolved_inputs = self
+            .steps
+            .iter()
+            .any(|step| step.condition.is_some())
+            .then(|| serde_json::to_string(&inputs))
+            .transpose()?;
         let mut steps = Vec::with_capacity(self.steps.len());
         let mut bytes = 0;
         let mut renderer = trigger.clone();
@@ -150,8 +166,8 @@ impl Sequence {
             if bytes > 512 * 1024 {
                 return Ok(Outcome::InvalidInput);
             }
-            let (prompt, deferred) = if prepared.deferred() {
-                if steps.is_empty() {
+            let (prompt, deferred) = if prepared.deferred() || step.condition.is_some() {
+                if steps.is_empty() && prepared.deferred() {
                     return Err(Fault::Internal);
                 }
                 (String::new(), Some(serde_json::to_string(&prepared)?))
@@ -173,21 +189,23 @@ impl Sequence {
                 reply: false,
                 continuation: model::Continuation::New,
             };
-            steps.push((
-                step.id,
-                Selected {
+            steps.push(Plan {
+                id: step.id,
+                job: Selected {
                     binding,
                     worker,
                     spec,
                 },
-                step.output_schema.map(|value| value.to_string()),
+                schema: step.output_schema.map(|value| value.to_string()),
                 deferred,
-            ));
+                condition: step.condition,
+            });
         }
         let (route, delivery) = manual_receipt_key(input);
         let receipt = id();
         let run = id();
-        let first = &steps[0].1;
+        let guarded = steps[0].condition.is_some();
+        let first = &steps[0].job;
         let until = first.until(now, deadline)?;
         tx.execute(
             "INSERT INTO receipts(id,org,source,route,delivery_key,received_ms,request)
@@ -207,25 +225,42 @@ impl Sequence {
              VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'queued',?9,?10,?9,?11,FALSE,
              (SELECT COALESCE(MAX(run_order),0)+1 FROM runs))",
             params![run,org,receipt,trigger.name,version,first.binding.workspace,
-                serde_json::to_string(&first.spec.agent)?,first.spec.prompt,now,until,first.worker])?;
+                serde_json::to_string(&first.spec.agent)?,first.spec.prompt,now,until,
+                (!guarded).then_some(first.worker.as_str())])?;
         tx.execute(
             "INSERT INTO project_run_workflows(run_id,org,project,version,workflow) VALUES(?1,?2,?3,?4,?5)",
             params![run,org,input.project,version,input.name])?;
         tx.execute(
-            "INSERT INTO project_run_sequences(run_id,position,deadline_ms,step_count,prompt_bytes)
-             VALUES(?1,0,?2,?3,?4)",
-            params![run, deadline, steps.len() as i64, bytes as i64],
+            "INSERT INTO project_run_sequences(run_id,position,deadline_ms,step_count,prompt_bytes,resolved_inputs)
+             VALUES(?1,0,?2,?3,?4,?5)",
+            params![run, deadline, steps.len() as i64, bytes as i64, resolved_inputs],
         )?;
-        idle::register(tx, &run, &first.spec)?;
-        for (index, (name, selected, schema, deferred)) in steps.into_iter().enumerate() {
-            let state = if index == 0 { "active" } else { "waiting" };
-            tx.execute("INSERT INTO project_run_steps(job_id,run_id,position,step_name,worker,workspace,binding,spec,state,output_schema,deferred_prompt)
-                        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",params![id(),run,index as i64,name,
+        if !guarded {
+            idle::register(tx, &run, &first.spec)?;
+        }
+        for (index, plan) in steps.into_iter().enumerate() {
+            let state = if index == 0 && !guarded {
+                "active"
+            } else {
+                "waiting"
+            };
+            let selected = plan.job;
+            tx.execute("INSERT INTO project_run_steps(job_id,run_id,position,step_name,worker,workspace,binding,spec,state,output_schema,deferred_prompt,condition_source)
+                        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",params![id(),run,index as i64,plan.id,
                             selected.worker,selected.binding.workspace,serde_json::to_string(&selected.binding)?,
-                            serde_json::to_string(&selected.spec)?,state,schema,deferred])?;
+                            serde_json::to_string(&selected.spec)?,state,plan.schema,plan.deferred,plan.condition])?;
         }
         audit(tx, org, "project_dispatch", &run, now)?;
-        public_manual::outcome(receipt, run, "queued")
+        if guarded {
+            advance(tx, &run, org, input.grants, now, 0)?;
+            let status: String =
+                tx.query_row("SELECT state FROM runs WHERE id=?1", params![run], |r| {
+                    r.get(0)
+                })?;
+            public_manual::outcome(receipt, run, &status)
+        } else {
+            public_manual::outcome(receipt, run, "queued")
+        }
     }
 }
 
@@ -314,12 +349,12 @@ pub(in crate::store) fn finish(
     grants: &ProjectGrants,
     now: i64,
 ) -> Result<()> {
-    let (position, deadline, count, schema): (i64, i64, i64, Option<String>) = tx.query_row(
-        "SELECT q.position,q.deadline_ms,q.step_count,s.output_schema FROM project_run_sequences q
+    let (position, count, schema): (i64, i64, Option<String>) = tx.query_row(
+        "SELECT q.position,q.step_count,s.output_schema FROM project_run_sequences q
          JOIN project_run_steps s ON s.run_id=q.run_id AND s.position=q.position
          WHERE q.run_id=?1 AND s.state='active'",
         params![run],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
     let mut status = report.status.as_str();
     let mut result = None;
@@ -351,100 +386,175 @@ pub(in crate::store) fn finish(
     if position + 1 == count {
         return Ok(());
     }
-    let next = tx
+    advance(tx, run, org, grants, now, position + 1)
+}
+
+// Admission and completion use the same transaction as the skip decisions.
+// No waiting job can acquire a lease between evaluation and activation.
+fn advance(
+    tx: &Transaction<'_>,
+    run: &str,
+    org: &str,
+    grants: &ProjectGrants,
+    now: i64,
+    start: i64,
+) -> Result<()> {
+    let (count, deadline, frozen, request): (i64, i64, Option<String>, Option<String>) = tx
         .query_row(
-            "SELECT worker,binding,spec,deferred_prompt FROM project_run_steps
+            "SELECT q.step_count,q.deadline_ms,q.resolved_inputs,
+                CASE WHEN q.resolved_inputs IS NOT NULL THEN e.request END
+         FROM project_run_sequences q JOIN runs r ON r.id=q.run_id
+         JOIN receipts e ON e.id=r.receipt AND e.org=r.org
+         WHERE q.run_id=?1 AND r.org=?2",
+            params![run, org],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )?;
+    if !(1..=16).contains(&count) || !(0..count).contains(&start) {
+        return Err(Fault::Internal);
+    }
+    let inputs: Option<BTreeMap<&str, Value>> =
+        frozen.as_deref().map(serde_json::from_str).transpose()?;
+    let event: Option<Event> = request.as_deref().map(serde_json::from_str).transpose()?;
+    let outputs = prior_outputs(tx, run, start)?;
+    for position in start..count {
+        let next = tx
+            .query_row(
+                "SELECT worker,binding,spec,deferred_prompt,condition_source FROM project_run_steps
             WHERE run_id=?1 AND position=?2 AND state='waiting'",
-            params![run, position + 1],
-            |r| {
-                Ok((
-                    r.get::<String>(0)?,
-                    r.get::<String>(1)?,
-                    r.get::<String>(2)?,
-                    r.get::<Option<String>>(3)?,
-                ))
-            },
-        )
-        .optional()?;
-    let (worker, raw, spec, deferred) = next.ok_or(Fault::Internal)?;
-    let mut step = Selected {
-        worker,
-        binding: serde_json::from_str(&raw)?,
-        spec: serde_json::from_str(&spec)?,
-    };
-    let binding = &step.binding;
-    let allowed:Option<String>=tx.query_row(
+                params![run, position],
+                |r| {
+                    Ok((
+                        r.get::<String>(0)?,
+                        r.get::<String>(1)?,
+                        r.get::<String>(2)?,
+                        r.get::<Option<String>>(3)?,
+                        r.get::<Option<String>>(4)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let (worker, raw, spec, deferred, condition) = next.ok_or(Fault::Internal)?;
+        if let Some(source) = condition {
+            let inputs = inputs.as_ref().ok_or(Fault::Internal)?;
+            let event = event.as_ref().ok_or(Fault::Internal)?;
+            match model::condition::evaluate(&source, inputs, event, &outputs) {
+                Ok(true) => {}
+                Ok(false) => {
+                    transition(tx, run, position, "skipped")?;
+                    continue;
+                }
+                Err(_) => {
+                    transition(tx, run, position, "failed")?;
+                    return fail_resolution(
+                        tx,
+                        org,
+                        run,
+                        now,
+                        "step condition could not be resolved",
+                    );
+                }
+            }
+        }
+        let mut step = Selected {
+            worker,
+            binding: serde_json::from_str(&raw)?,
+            spec: serde_json::from_str(&spec)?,
+        };
+        let binding = &step.binding;
+        let allowed:Option<String>=tx.query_row(
         "SELECT workspaces FROM workers WHERE org=?1 AND id=?2 AND name=?3 AND revoked_ms IS NULL",
         params![org,step.worker,binding.daemon],|r|r.get(0)).optional()?;
-    if !binding.permits(grants, org)
-        || !allowed
-            .map(|raw| serde_json::from_str::<BTreeSet<String>>(&raw))
-            .transpose()?
-            .is_some_and(|ids| ids.contains(&binding.workspace))
-    {
-        return interrupt_project(tx, org, run, now);
-    }
-    if step.spec.target.workspace != binding.workspace
-        || step.spec.agent.provider != binding.provider
-    {
-        return Err(Fault::Internal);
-    }
-    if let Some(raw) = deferred {
-        let template = serde_json::from_str(&raw)?;
-        let Some(prompt) = resolve_prompt(tx, run, template)? else {
-            return fail_resolution(tx, org, run, now, "step prompt could not be resolved");
-        };
-        step.spec.prompt = prompt;
-    }
-    if step.spec.prompt.trim().is_empty() {
-        return Err(Fault::Internal);
-    }
-    let until = step.until(now, deadline)?;
-    // Persist the finished receipt, retire its lease and make only its successor
-    // eligible in this transaction. Never carry a local session into the next step.
-    tx.execute(
-        "UPDATE project_run_sequences SET position=?2 WHERE run_id=?1",
-        params![run, position + 1],
-    )?;
-    tx.execute(
-        "UPDATE project_run_steps SET state='active' WHERE run_id=?1 AND position=?2",
-        params![run, position + 1],
-    )?;
-    tx.execute(
-        "UPDATE runs SET worker=?2,workspace=?3,agent=?4,prompt=?5,state='queued',
+        if !binding.permits(grants, org)
+            || !allowed
+                .map(|raw| serde_json::from_str::<BTreeSet<String>>(&raw))
+                .transpose()?
+                .is_some_and(|ids| ids.contains(&binding.workspace))
+        {
+            return interrupt_project(tx, org, run, now);
+        }
+        if step.spec.target.workspace != binding.workspace
+            || step.spec.agent.provider != binding.provider
+        {
+            return Err(Fault::Internal);
+        }
+        if let Some(raw) = deferred {
+            let template = serde_json::from_str(&raw)?;
+            let Some(prompt) = resolve_prompt(tx, run, template, &outputs)? else {
+                transition(tx, run, position, "failed")?;
+                return fail_resolution(tx, org, run, now, "step prompt could not be resolved");
+            };
+            step.spec.prompt = prompt;
+        }
+        if step.spec.prompt.trim().is_empty() {
+            return Err(Fault::Internal);
+        }
+        let until = step.until(now, deadline)?;
+        // Persist the finished receipt, retire its lease and make only its successor
+        // eligible in this transaction. Never carry a local session into the next step.
+        tx.execute(
+            "UPDATE project_run_sequences SET position=?2 WHERE run_id=?1",
+            params![run, position],
+        )?;
+        transition(tx, run, position, "active")?;
+        tx.execute(
+            "UPDATE runs SET worker=?2,workspace=?3,agent=?4,prompt=?5,state='queued',
                 deadline_ms=?6,status_changed_ms=?7,attempts=0,details=NULL,lease_verifier=NULL,
                 lease_until_ms=NULL,local_agent_id=NULL,resume_agent_id=NULL,session_available=FALSE
                 WHERE id=?1",
-        params![
-            run,
-            step.worker,
-            binding.workspace,
-            serde_json::to_string(&step.spec.agent)?,
-            step.spec.prompt,
-            until,
-            now
-        ],
+            params![
+                run,
+                step.worker,
+                binding.workspace,
+                serde_json::to_string(&step.spec.agent)?,
+                step.spec.prompt,
+                until,
+                now
+            ],
+        )?;
+        idle::register(tx, run, &step.spec)?;
+        return audit(tx, org, "project_step_advanced", run, now);
+    }
+    // A workflow can succeed without executing any of its candidate jobs.
+    tx.execute(
+        "UPDATE runs SET state='succeeded',status_changed_ms=?2 WHERE id=?1",
+        params![run, now],
     )?;
-    idle::register(tx, run, &step.spec)?;
-    audit(tx, org, "project_step_advanced", run, now)
+    audit(tx, org, "project_steps_skipped", run, now)
 }
 
-fn resolve_prompt(
-    tx: &Transaction<'_>,
-    run: &str,
-    template: model::StepPrompt,
-) -> Result<Option<String>> {
+fn transition(tx: &Transaction<'_>, run: &str, position: i64, status: &str) -> Result<()> {
+    if tx.execute(
+        "UPDATE project_run_steps SET state=?3
+         WHERE run_id=?1 AND position=?2 AND state='waiting'",
+        params![run, position, status],
+    )? != 1
+    {
+        return Err(Fault::Internal);
+    }
+    Ok(())
+}
+
+fn prior_outputs(tx: &Transaction<'_>, run: &str, start: i64) -> Result<BTreeMap<String, Value>> {
     let rows = tx.query(
         "SELECT step_name,output_json FROM project_run_steps
-         WHERE run_id=?1 AND state='succeeded' AND output_schema IS NOT NULL",
-        params![run],
+         WHERE run_id=?1 AND position<?2 AND state='succeeded' AND output_schema IS NOT NULL",
+        params![run, start],
         |r| Ok((r.get::<String>(0)?, r.get::<String>(1)?)),
     )?;
     let mut outputs = BTreeMap::new();
     for (name, json) in rows {
         outputs.insert(name, serde_json::from_str(&json)?);
     }
-    let Ok(prompt) = template.render(&outputs) else {
+    Ok(outputs)
+}
+
+fn resolve_prompt(
+    tx: &Transaction<'_>,
+    run: &str,
+    template: model::StepPrompt,
+    outputs: &BTreeMap<String, Value>,
+) -> Result<Option<String>> {
+    let Ok(prompt) = template.render(outputs) else {
         return Ok(None);
     };
     if prompt.trim().is_empty() || prompt.contains('\0') {

@@ -278,7 +278,7 @@ async fn sqlite_v5_keeps_trigger_identity_after_backfill_and_update() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 15);
+    assert_eq!(version, 16);
 }
 
 #[tokio::test]
@@ -343,7 +343,7 @@ fn postgres_v5_preserves_trigger_revisions_across_backfill_pages() {
             "SELECT version, (SELECT count(*) FROM trigger_revisions) FROM pilsner_hub_schema_version",
             &[],
         ).unwrap();
-        assert_eq!(totals.get::<_, i64>(0), 15);
+        assert_eq!(totals.get::<_, i64>(0), 16);
         assert_eq!(totals.get::<_, i64>(1), 520);
     }
 }

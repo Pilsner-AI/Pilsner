@@ -5,6 +5,19 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Hub schema 16 passed 97 local Hub tests, strict Clippy and all 27
+isolated PostgreSQL tests, including upgrades from version 14. Two Linux
+CLI/connector journeys checked ordered delivery, conditional execution,
+private result fields and exact receipt replay across restart. Chromium
+checked skipped and mixed workflows, zero attempts on an all-skipped
+run, and legacy single-job details. See hub-conditions-100-01.log,
+hub-conditions-postgres-100-01.log and hub-conditions-browser-100-01.log.
+
+The fifth 24-hour run failed before the first restart: 19 timeouts at
+32,528 confirmed turns. The ledgers retained every confirmed turn plus
+19 further dispatches. Both integrity checks passed. See performance.md
+and host-97-24h-01.jsonl for the split commit timings.
+
 Pilsner invitation QR codes from the Rust CLI and the rendered app were
 decoded with ZXing. Both app widths (1380 and 390) matched the privately
 copied token. Only the first redemption succeeded. All 10 invitation and

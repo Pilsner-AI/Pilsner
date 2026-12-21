@@ -28,10 +28,20 @@ This measures the splitter alone; the render and scrolling targets are open.
 The b9c2f964 release passed the 180-second rehearsal with 3,380 turns,
 834 same-epoch replays, 40 post-restart replays, two restarts and clean
 integrity. The largest split commit measurement reached 8.634 seconds.
-This does not establish the cause of the earlier run's stall. The fifth
-24-hour attempt uses the same binary and 25-second operation deadlines.
-Check host-97-24h-01.jsonl before accepting the gate. Its release digest is
+The fifth 24-hour attempt used the same binary with 25-second deadlines.
+See host-97-24h-01.jsonl. Its release digest is
 9db8adf242c368fc7bad382dc49b8e972c61098a67065060d907cda508e998f8.
+
+At 1,790.742 seconds the first timeout occurred. Ten CLI and nine direct
+requests timed out before the first planned restart. All 32,528 confirmed
+turns were in the twenty contiguous provider ledgers, plus 19 unconfirmed
+dispatches. There were 8,121 same-epoch replays, no unresolved queue rows,
+and both stopped-state integrity checks passed. Two consecutive slow
+terminal writes spent 13,378,602 and 5,230,611 microseconds in commit,
+270 and 287 in SQL, and 109 and 99 after commit. Maximum writer queue
+delay reached 23.726 seconds. These measurements locate the delay but do
+not identify which work inside SQLite commit was responsible. The
+24-hour, restart, latency and full-delivery gates remain open.
 
 The release at eea203a5 passed a 180-second mixed rehearsal with 20 workers,
 2,426 turns, 598 same-epoch replays and 40 restart replays across two restarts

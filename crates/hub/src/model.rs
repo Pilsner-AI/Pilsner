@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) mod condition;
 mod manual;
 mod step_prompt;
 pub(crate) use step_prompt::{StepPrompt, validate_step_prompt};

@@ -233,8 +233,8 @@ Typed inputs and interactive discovery are available for project prompts.
 Direct references and bounded concatenations of finite choices can select
 a complete named agent or registered environment. General computed
 expressions and routing by prior results remain unsupported. Direct
-previous-step fields work in prompts. Complete upstream finish_execution
-MCP parity, richer schemas, conditional workflows, external
+previous-step fields work in prompts and scalar step conditions. Complete
+upstream finish_execution MCP parity, richer schemas, values expressions, external
 catalog synchronization, live daemon validation and the remaining project
 lifecycle. Integration metadata currently comes from the operator, not
 provider OAuth discovery. Qualify Hub login, logout and trigger export on

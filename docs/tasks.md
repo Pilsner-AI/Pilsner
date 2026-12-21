@@ -7,7 +7,12 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M9.10 Community export 99 | In progress | Coordinator | 78b59362: independently resolve all 28 manifests including qrcodegen, run offline Rust and CLI checks and verify exact exported contents. |
+| M5.05, M5.07 Conditional workflows | Verified locally | Coordinator and Hub workers | Schema 16, typed inputs, nested results and skipped steps. Both CLI journeys, Chromium, Clippy and all 27 isolated PostgreSQL cases passed (hub-conditions-100-01.log, hub-conditions-postgres-100-01.log). |
+| M9.03 Checkpoint scheduling | Experiment | Storage worker and coordinator | Compare frame-aware wakeups and worker fallback with the same release, workload and operation deadlines. Keep the shipping defaults until there is evidence. |
+| M2.13 Muse interactive questions | In progress | Provider worker and coordinator | Verify native request, answer, cancellation, privacy and stage boundaries against a synthetic MSP peer and real CLI. |
+| M5.05 Finite output routing | In progress | Routing worker and coordinator | Bound correlated prior output choices, pin all allowed destinations and recheck the chosen grant before dispatch. |
+| M2.11 Muse summaries | In progress | Provider worker and coordinator | Compare native reasoning summary events to the frozen implementation and verify streaming with a synthetic MSP peer. |
+| M9.10 Community export 99 | Retesting | Coordinator | 78b59362: 885 Rust passes, 29 ignored. Initial service relisten HTTP assertion failed. Isolated replay passed delivery but cleanup timed out. Full unchanged retry: community-99-78b59362-retry-01.log. |
 | M4.07 QR invitations | Verified with fixtures | Coordinator and mobile workers | Independent decoder read the CLI code and the rendered 1380/390 px app codes. One-use redemption, scanner mocks, copy and expiry checks passed (qr-decode-99-02.log). Physical devices remain. |
 | M4.04, M4.07 Reviewed pairings | Verified locally | Coordinator, SDK and app workers | Owner review, cancellation, offline preview, peer confirmation, disabled and stale grant refusal, label and removal checks with a real relay. See paired-join-web-98-01.log and paired-join-policy-98-02.log. |
 | M4.04 Registry budget | Verified locally | Registry worker and coordinator | Reserve observation overhead, enforce CLI and SDK writes and preflight before redemption. All 17 tests, owner policy and real daemon journeys passed (pair-registry-integrated-99-01.log). |
@@ -59,7 +64,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M2.02 Legacy worktrees | Verified locally | Coordinator and workers | Actual local Git create, scoped list, archive and restart replay passed with both SDKs. See legacy-pinned-51-06.log. HTTPS change requests have separate coverage; destructive options remain. |
 | M2.05 Agent resume | Verified locally | Coordinator and runtime worker | Saved resume and cancellation passed both SDKs, retained queues, restart and policy checks. See legacy-combined-51-04.log and legacy-pinned-51-06.log. |
 | M9.03 Writer diagnostics | Verified locally | Coordinator and stability worker | b9c2f964: 3,380 turns, 834 same-epoch and 40 restart replays with integrity, split SQL and commit timings. See host-97-rehearsal-01.log. |
-| M9.03 Stability attempt 97 | Running | Coordinator | b9c2f964, 20 mixed workers, 86,400 active seconds. Require all restarts, replay, exact delivery, bounded memory and final integrity. See host-97-24h-01.jsonl. |
+| M9.03 Stability attempt 97 | Failed qualification | Coordinator | b9c2f964: 32,528 confirmed turns present, 19 extra, 19 timeouts before restart. Clean integrity, empty queue. Two serial SQLite commits took 13.379 s and 5.231 s. See host-97-24h-01.jsonl. |
 | M9.03 Stability attempt 92 | Failed qualification | Coordinator and stability worker | eea203a5: 24,140 turns matched; all 20 workers timed out after one 27.281 s writer job. 19 pending and 1 extra provider record. Improve post-stop integrity evidence and isolate the writer cause. See host-92-24h-01.jsonl. |
 | M9.10 Community export 72 | Verified locally | Coordinator | At 739ad11: 788 Rust tests (24 ignored), 115 journeys and 6,952 checksums on unchanged retry. |
 | M9.10 Community export 71 | Verified locally | Coordinator | At 8c512ee: 784 Rust tests (24 ignored), 113 journeys, 28 independent manifests, 6,947 exact checksums. |
