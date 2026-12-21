@@ -79,7 +79,7 @@ async fn resolved(events: &mut mpsc::Receiver<PermissionEvent>) -> PermissionRes
 async fn rejected_or_uncorrelated_claude_init_never_submits_the_prompt() {
     for (mode, expected) in [
         ("init-error", "refused stream initialization"),
-        ("init-mismatch", "timed out"),
+        ("init-mismatch", "before its deadline"),
     ] {
         let tmp = tempfile::tempdir().unwrap();
         let (mut run, mut permissions) = observe(
@@ -256,7 +256,7 @@ async fn claude_turn_cancel_and_turn_deadline_settle_one_pending_callback() {
             assert_eq!(events, [ProviderEvent::Cancelled]);
         } else {
             assert!(
-                matches!(&events[..], [ProviderEvent::Failed { message }] if message.contains("timed out"))
+                matches!(&events[..], [ProviderEvent::Failed { message }] if message.contains("before its deadline"))
             );
         }
         let input = frames(tmp.path());
