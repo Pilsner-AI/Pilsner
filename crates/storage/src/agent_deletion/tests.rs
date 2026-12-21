@@ -41,6 +41,7 @@ fn deletion_removes_only_target_data_and_keeps_all_receipts_across_restart() -> 
     candidate.id.clear();
     let env = BTreeMap::from([("FIXTURE_SETTING".into(), "fixture-value".into())]);
     let launch = || LaunchSettings {
+        tool_policy: None,
         instructions: Some("fixture instructions"),
         environment: Some(&env),
     };

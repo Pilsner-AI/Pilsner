@@ -1,12 +1,34 @@
 use super::*;
+use pilsner_domain::tool_policy::{ToolPolicy, inherit_tool_policy};
 use serde_json::json;
 use std::collections::BTreeMap;
 
 /// Private provider inputs never appear in serialized agent records.
 #[derive(Default)]
 pub struct LaunchSettings<'a> {
+    pub tool_policy: Option<&'a ToolPolicy>,
     pub instructions: Option<&'a str>,
     pub environment: Option<&'a BTreeMap<String, String>>,
+}
+
+fn stored_policy(db: &Connection, id: &str, provider: Option<&str>) -> Result<Option<ToolPolicy>> {
+    let saved = db
+        .query_row(
+            "SELECT provider,settings FROM agent_tool_policy WHERE agent_id=?1",
+            [id],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )
+        .optional()?;
+    let Some((bound, settings)) = saved else {
+        return Ok(None);
+    };
+    ensure!(
+        provider.is_none_or(|p| p == bound),
+        "tool policy belongs to a different provider"
+    );
+    Ok(Some(serde_json::from_str(&settings).map_err(|_| {
+        anyhow::anyhow!("invalid saved tool policy")
+    })?))
 }
 
 pub struct DispatchHead {
@@ -362,8 +384,13 @@ impl Store {
             LaunchSettings {
                 instructions,
                 environment: None,
+                tool_policy: None,
             },
         )
+    }
+
+    pub fn agent_tool_policy(&self, id: &str, provider: &str) -> Result<Option<ToolPolicy>> {
+        stored_policy(&self.0, id, Some(provider))
     }
 
     pub fn agent_environment(&self, id: &str, provider: &str) -> Result<BTreeMap<String, String>> {
@@ -415,6 +442,7 @@ impl Store {
     ) -> Result<(Agent, bool)> {
         let key = identity.key;
         let LaunchSettings {
+            tool_policy,
             instructions,
             environment,
         } = launch;
@@ -423,6 +451,11 @@ impl Store {
             "missing initial prompt"
         );
         let mut body = json!([agent, initial]);
+        if let Some(policy) = tool_policy {
+            body.as_array_mut()
+                .unwrap()
+                .push(json!({"toolPolicy":policy}));
+        }
         if let Some(values) = environment {
             let mut digest = Sha256::new();
             update_json_digest(&mut digest, values)?;
@@ -465,6 +498,19 @@ impl Store {
             tx.execute("INSERT INTO agents(id,workspace_id,provider,model,title,status,parent_id,background,mode_id,thinking_option_id,provider_options,metadata,labels)
                 VALUES(?1,?2,?3,?4,?5,'idle',?6,?7,?8,?9,?10,?11,?12)",
                 params![id,agent.workspace_id,agent.provider,agent.model,agent.title,agent.parent_id,agent.background,agent.mode_id,agent.thinking_option_id,serde_json::to_string(&agent.provider_options)?,serde_json::to_string(&agent.metadata)?,serde_json::to_string(&agent.labels)?])?;
+            let parent_policy = agent
+                .parent_id
+                .as_deref()
+                .map(|parent| stored_policy(&tx, parent, None))
+                .transpose()?
+                .flatten();
+            if let Some(policy) = inherit_tool_policy(tool_policy.cloned(), parent_policy.as_ref())
+            {
+                tx.execute(
+                    "INSERT INTO agent_tool_policy(agent_id,provider,settings) VALUES(?1,?2,?3)",
+                    params![id, agent.provider, serde_json::to_string(&policy)?],
+                )?;
+            }
             if let Some(text) = instructions {
                 tx.execute(
                     "INSERT INTO agent_instructions(agent_id,provider,instructions) VALUES(?1,?2,?3)",
