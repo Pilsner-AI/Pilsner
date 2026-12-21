@@ -29,8 +29,9 @@ still needs coverage. The terminal fixture checks the
 public handle and uses the internal client for resize and live bytes.
 The CLI allows terminal creation only inside the selected workspace.
 The host fixture requires a sibling pilsner-relay executable. The directory
-is scoped to saved Pilsner pairings; unrestricted host addition, arbitrary
-connection updates and forwarded WebSocket channels are still outstanding.
+covers reviewed Pilsner invitations, exact registrations and explicit
+checks. Arbitrary connection descriptors, identity replacement, and
+forwarded WebSocket channels are still outstanding.
 Tests with the frozen packages are separate from these direct SDK checks.
 
 The supervised local host contract requires an explicit empty cleanup
@@ -153,8 +154,10 @@ CLIs available alongside their own terminal workers.
 Run `node apps/workspace/scripts/smoke-pairing-offer.mjs target/debug/pilsner`
 with the adjacent relay executable and a production web build. The test
 uses an isolated browser clipboard, explicit invitation generation and
-stdin redemption in a second home. This checks Pilsner invitations, not
-QR codes or legacy Paseo pairing links.
+stdin redemption in a second home. An independent decoder reads the
+terminal code and the actual rendered app codes at 1380 and 390 pixels.
+The scanner tests use simulated camera events. Native device qualification
+and legacy Paseo pairing links remain open.
 
 The password settings smoke uses two Chromium pages with distinct one-use
 desktop tickets. Run `node apps/workspace/scripts/smoke-password-settings.mjs target/debug/pilsner`

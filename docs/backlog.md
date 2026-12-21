@@ -201,7 +201,9 @@ tunnel messages in the frozen protocol module.
 The Unix password command uses a private terminal and Pilsner verifier;
 upstream password-file migration, OS credential-store support and native
 Windows entry still need qualification. Pairing uses a scoped invitation
-with a configured relay. QR codes and Paseo pairing links remain open.
+with a configured relay. Verify Pilsner invitation QR scans with real cameras
+on iOS and Android. The CLI and rendered app codes passed offline decoding.
+Paseo pairing links and direct mobile relay sessions remain open.
 Verify provider hook installation on real terminals and add cancellable
 non-Unix input for payload-based Claude notification events.
 Linux packaged startup, reattachment and a changed port on restart passed.

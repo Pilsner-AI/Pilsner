@@ -1636,7 +1636,9 @@
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/daemon_pair.rs",
-      "tests/pairing.py"
+      "tests/pairing.py",
+      "apps/workspace/scripts/smoke-pairing-offer.mjs",
+      "apps/workspace/packages/app/src/devices/paired-host-join-scanner.test.tsx"
     ]
   },
   {
@@ -6115,7 +6117,8 @@
       "crates/hub/src/store/projects/sequence.rs",
       "tests/hub_sequence_journey.py",
       "crates/hub/src/step_output.rs",
-      "crates/hub/src/model/step_prompt.rs"
+      "crates/hub/src/model/step_prompt.rs",
+      "crates/hub/src/store/projects/sequence/tests.rs"
     ]
   },
   {
@@ -6787,7 +6790,8 @@
     "evidence": [
       "crates/daemon/tests/paired_hosts.rs",
       "tests/sdk_hosts_journey.py",
-      "apps/workspace/scripts/smoke-paired-hosts.mjs"
+      "apps/workspace/scripts/smoke-paired-hosts.mjs",
+      "crates/daemon/src/wire/paired_hosts/join.rs"
     ]
   },
   {
@@ -6927,7 +6931,9 @@
       "tests/sdk_tool_policy_journey.py",
       "tests/sdk_acp_policy_journey.py",
       "crates/daemon/tests/tool_policy.rs",
-      "crates/storage/tests/tool_policy.rs"
+      "crates/storage/tests/tool_policy.rs",
+      "crates/providers/src/permission.rs",
+      "crates/providers/tests/permissions.rs"
     ]
   },
   {
@@ -12724,7 +12730,10 @@
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "tests/pairing_offer_journey.py",
-      "tests/pairing_offer_codec.mjs"
+      "tests/pairing_offer_codec.mjs",
+      "apps/workspace/scripts/smoke-pairing-offer.mjs",
+      "crates/cli/src/daemon_pair.rs",
+      "apps/workspace/packages/app/src/devices/paired-host-join-scanner.test.tsx"
     ]
   },
   {
@@ -13073,7 +13082,10 @@
     "test": "Cross-version codec roundtrip",
     "evidence": [
       "tests/pairing_offer_journey.py",
-      "tests/pairing_offer_codec.mjs"
+      "tests/pairing_offer_codec.mjs",
+      "apps/workspace/scripts/smoke-pairing-offer.mjs",
+      "crates/cli/src/daemon_pair.rs",
+      "apps/workspace/packages/app/src/devices/paired-host-join-scanner.test.tsx"
     ]
   },
   {
@@ -16937,9 +16949,14 @@
     "capability": "hosts.add.request",
     "source": "paseo/packages/protocol/src/hosts.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Host directory, owned observation and routed connection contracts",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/wire/paired_hosts/join.rs",
+      "crates/daemon/tests/paired_hosts.rs",
+      "tests/sdk_hosts_journey.py",
+      "apps/workspace/scripts/smoke-paired-hosts.mjs"
+    ]
   },
   {
     "id": "WIRE-DFF5E25F7178",
@@ -17654,9 +17671,14 @@
     "capability": "hosts.add.response",
     "source": "paseo/packages/protocol/src/hosts.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Host directory, owned observation and routed connection contracts",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/wire/paired_hosts/join.rs",
+      "crates/daemon/tests/paired_hosts.rs",
+      "tests/sdk_hosts_journey.py",
+      "apps/workspace/scripts/smoke-paired-hosts.mjs"
+    ]
   },
   {
     "id": "WIRE-FA682865512D",

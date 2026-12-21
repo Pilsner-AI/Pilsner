@@ -25,6 +25,14 @@ This measures the splitter alone; the render and scrolling targets are open.
 
 ## Concurrent agent recovery
 
+The b9c2f964 release passed the 180-second rehearsal with 3,380 turns,
+834 same-epoch replays, 40 post-restart replays, two restarts and clean
+integrity. The largest split commit measurement reached 8.634 seconds.
+This does not establish the cause of the earlier run's stall. The fifth
+24-hour attempt uses the same binary and 25-second operation deadlines.
+Check host-97-24h-01.jsonl before accepting the gate. Its release digest is
+9db8adf242c368fc7bad382dc49b8e972c61098a67065060d907cda508e998f8.
+
 The release at eea203a5 passed a 180-second mixed rehearsal with 20 workers,
 2,426 turns, 598 same-epoch replays and 40 restart replays across two restarts
 (host-92-rehearsal-01.jsonl). The 86,400-second qualification uses this same

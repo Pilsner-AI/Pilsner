@@ -446,7 +446,8 @@ the resources and queue before starting any new operation.
 When `pilsnerPairingInvitations` is advertised, the local owner may request
 `daemon.get_pairing_offer.request` with a fresh request ID and no options.
 The response uses the legacy `url` field for an opaque `pilsner-invite-v1.`
-invitation, not a browser address. The QR field is null. A disabled relay
+invitation, not a browser address. The QR field is null; clients render the
+invitation locally on demand. A disabled relay
 returns `relayEnabled:false` and no invitation. Check `error` before
 interpreting the relay state. Use `pilsner host add -` to redeem via stdin.
 
@@ -800,7 +801,11 @@ Each approved request receives a one-time decision. Native tool names match
 exactly. An MCP rule uses `{"kind":"mcp","server":"example","tool":"read"}`
 and requires a trusted server and tool identity. A displayed name never
 authorizes a request. The current Codex adapter identifies `CodexBash` and
-`CodexFileChange`. Generic ACP titles, questions and unidentified calls use
+`CodexFileChange`. Command approval requires an identified current turn,
+item and concrete command. Network or expanded permissions do not qualify.
+File approval requires a single matching in-progress patch from the same
+thread and turn. A reason or grant root cannot supply that evidence.
+Generic ACP titles, questions and unidentified calls use
 `unmatched`: ask a person by default, or decline with `"deny"`. An optional
 `denyMessage` cannot change a provider's decision-only wire format. These
 rules govern callbacks only; they cannot intercept actions that the provider
@@ -1410,6 +1415,20 @@ streams, with a one-second poll for external updates while observed. An
 unavailable or revoked observation closes the socket for reconciliation.
 Last contact is a timestamp, not a persistent connection. Devices does not
 open a route. This capability grants neither `connectedHosts` nor multiplexing.
+
+With `pilsnerPairedHostJoin`, the local owner calls
+`client.hosts.reviewPairedHostInvitation(invitation)` to prepare an
+invitation without dialing. The `hosts.invitation.review.request` frame
+takes `invitation` and `requestId`; the response carries that request ID,
+`serverId`, `relayOrigin`, `expiresAt` (Unix milliseconds) and a one-use
+`reviewId`. A new review replaces the previous one. The earlier of the
+invitation expiry and two minutes limits this socket's review.
+`dismissPairedHostReview(reviewId)` discards it. On explicit confirmation,
+`addReviewedHost(reviewId, deviceName, label?)` sends `hosts.add.request`
+with `input.connection` set to the review ID, a device name and optional
+local label. This cannot replace a grant. A disconnected caller must
+reconcile the directory before another attempt. Generic upstream
+connection descriptors remain unsupported.
 
 If `pilsnerPairedHostProbe` is advertised, an owner can call
 `client.hosts.probePairedHost(registrationId)` to test one enabled pairing.

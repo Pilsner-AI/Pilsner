@@ -5,6 +5,31 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Pilsner invitation QR codes from the Rust CLI and the rendered app were
+decoded with ZXing. Both app widths (1380 and 390) matched the privately
+copied token. Only the first redemption succeeded. All 10 invitation and
+scanner tests passed with simulated camera events. Real-device qualification
+remains open. See qr-web-99-01.log and qr-decode-99-02.log.
+
+Devices and the SDK passed offline review and cancellation, confirmation
+after reconnecting the peer, stale reviews and duplicate rejection, owner
+policy revocation, rename, clear, disable, enable and forget. App types,
+1,211 protocol tests and 481 client tests passed (paired-join-web-98-01.log,
+paired-join-policy-98-02.log). Registry checks reserve space for observations
+and decline known oversized additions without consuming an invitation.
+See pair-registry-integrated-99-01.log.
+
+The synthetic Codex callback suite now checks current-turn patch evidence
+and excludes network and permission expansions from command preapproval.
+All 67 provider tests, the daemon policy fixture, and SDK Codex and ACP
+journeys passed (provider-identity-98-suite-01.log and
+provider-identity-integrated-98-02.log).
+
+Hub schema 14 queued jobs, active leases, one-step reinstall and the same
+delivery receipts survived the upgrade to 15 in SQLite and PostgreSQL.
+A simulated newer schema was refused. All 26 isolated PostgreSQL cases
+and cleanup passed in hub-upgrade-postgres-98-01.log.
+
 The owner's paired-host connection check passed against a loopback relay
 and two local daemons. Chromium observed no automatic probe, a reachable
 peer and a failed attempt after stopping it. The SDK refused stale IDs,

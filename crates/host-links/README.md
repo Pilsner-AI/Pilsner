@@ -13,6 +13,15 @@ and provide it on standard input to `pilsner host add - --name Laptop`
 on the other device. The command neither enables a relay nor changes
 the saved host configuration.
 
+For a terminal code use `pilsner daemon pair --scope observe --qr`.
+Show it only to the intended recipient. Omit `--qr` to pipe an invitation
+into another CLI. In Devices, choose **Add paired host** and paste the
+invitation or use **Scan QR code** on supported native builds. Verify the
+server ID and relay before confirming. Reviewing alone does not contact the
+peer. Use **Check connection** to test a saved pairing. Disabling a pairing
+stops new local requests. Forgetting it removes only this machine's copy;
+revoke the device on the granting host to end the remote grant.
+
 - On a host, open `Owner::open(private_directory, server_id)` with its stable
   Pilsner server ID. Parse the chosen relay using `RelayEndpoint::parse` and
   run `RelayHost::new(owner.clone(), relay.clone()).serve(shutdown, handler)`.

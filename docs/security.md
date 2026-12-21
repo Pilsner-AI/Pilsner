@@ -65,6 +65,19 @@ observation, expires after ten minutes and can be redeemed once. Treat it
 as a secret even though the compatibility field is called `url`. The screen
 keeps it in memory for explicit copy; closing the screen does not erase an
 already copied value from the operating system clipboard or revoke it.
+The QR image encodes this same invitation. It is generated locally and
+only appears on request. Hide it before sharing the screen.
+
+A local owner can paste an invitation or scan it on a supported device.
+The daemon parses the invitation before contacting any relay. The preview
+shows the proposed server ID and relay origin. Confirm these with the
+issuer; the preview alone does not prove the peer's identity. One review
+is retained per socket for at most two minutes. Confirmation spends the
+review and authenticates the pinned peer. The device name is shared with
+that peer; the label is local. Policy is checked before redemption and at
+local commit. If the result is unclear, inspect the saved host directory
+and the granting host's devices before retrying. Removing the local copy
+does not revoke an already issued device grant on the other machine.
 
 An idempotency key is not a resource grant. Creation observations and
 replays check the caller's current workspace and agent access. A socket
