@@ -20,7 +20,7 @@ ALLOW = [
     "tests/hub_onboarding_journey.py",
     "tests/daemon_status_cli_journey.py",
     "tests/daemon_config_cli_journey.py",
-    "tests/daemon_settings_journey.py",
+    "tests/daemon_settings_journey.py", "tests/daemon_catalog_race_journey.py",
     "tests/daemon_password_journey.py", "tests/password_management_journey.py",
     "tests/editor_bridge_journey.py",
     "tests/creation_journey.py", "tests/creation_disconnect_journey.py",

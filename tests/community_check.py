@@ -14,6 +14,7 @@ JOURNEYS = (
     "hub_connection_journey", "hub_status_journey", "hub_help_journey", "hub_init_journey", "hub_run_journey",
     "hub_onboarding_journey",
     "daemon_status_cli_journey", "daemon_config_cli_journey", "daemon_settings_journey",
+    "daemon_catalog_race_journey",
     "daemon_password_journey", "password_management_journey", "editor_bridge_journey", "hooks_cli_journey",
     "creation_journey", "creation_disconnect_journey",
     "pairing_offer_journey",

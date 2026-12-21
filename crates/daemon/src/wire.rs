@@ -1084,7 +1084,8 @@ pub(super) async fn session(
     let mut dictation = dictation::Session::default();
     let mut tunnel_exposures = tunnel_exposures::Socket::default();
     let mut speech = tokio::task::JoinSet::<Value>::new();
-    let mut probes = tokio::task::JoinSet::<Value>::new();
+    let mut probes = tokio::task::JoinSet::<(Arc<()>, Value)>::new();
+    let mut catalog_dirty = false;
     let mut project_requests = tokio::task::JoinSet::<Value>::new();
     let mut hub_requests = hub_status::Requests::default();
     let mut settings_edits = daemon_settings::Edits::default();
@@ -1203,9 +1204,33 @@ pub(super) async fn session(
                 let Some(Ok(frame))=result else{break};
                 if authorized("connect", &Value::Null).is_err() || send(&mut ws,frame).await.is_err(){break;}
             },
+            _=std::future::ready(()),if catalog_dirty && probes.len()<8=>{
+                catalog_dirty=false;
+                if subs.listeners("providers_snapshot_update").next().is_some()
+                    && authorized("get_providers_snapshot_request",&Value::Null).is_ok() {
+                    let host=h.clone();
+                    probes.spawn(async move {
+                        let revision=host.config.read().await.launch_revision.clone();
+                        let request=json!({});
+                        let frame=match host.provider_snapshot(&request,Discovery::Cached).await {
+                            Ok(snapshot)=>catalog_frame("providers_snapshot_update",&request,snapshot,catalog_caps),
+                            Err(_)=>protocol_error(&Value::Null,"Could not read the updated provider catalog"),
+                        };
+                        (revision,frame)
+                    });
+                }
+            },
             result=probes.join_next(),if !probes.is_empty()=>{
-                let Some(Ok(frame))=result else{break};
+                let Some(Ok((revision,frame)))=result else{break};
                 if authorized("get_providers_snapshot_request",&Value::Null).is_err(){break;}
+                // A slow discovery using a replaced catalog must not undo a later settings edit.
+                if !Arc::ptr_eq(&revision,&h.config.read().await.launch_revision) {
+                    if frame["message"]["type"]=="providers_snapshot_update" {
+                        catalog_dirty=true;
+                    } else if send(&mut ws,protocol_error(&frame["message"]["payload"]["requestId"],
+                        "Provider configuration changed; retry the request")).await.is_err(){break;}
+                    continue;
+                }
                 if subs.owned && frame["message"]["type"]=="providers_snapshot_update" {
                     for sub in subs.listeners("providers_snapshot_update") {
                         if subscriptions::deliver(&mut ws,frame.clone(),sub).await.is_err(){return;}
@@ -1239,18 +1264,7 @@ pub(super) async fn session(
                             if subscriptions::deliver(&mut ws,frame.clone(),id).await.is_err(){return;}
                         }
                     }
-                    if ev["catalogChanged"] == true && probes.len()<8
-                        && subs.listeners("providers_snapshot_update").next().is_some()
-                        && authorized("get_providers_snapshot_request",&Value::Null).is_ok() {
-                        let host=h.clone();
-                        probes.spawn(async move {
-                            let request=json!({});
-                            match host.provider_snapshot(&request,Discovery::Cached).await {
-                                Ok(snapshot)=>catalog_frame("providers_snapshot_update",&request,snapshot,catalog_caps),
-                                Err(_)=>protocol_error(&Value::Null,"Could not read the updated provider catalog"),
-                            }
-                        });
-                    }
+                    catalog_dirty |= ev["catalogChanged"] == true;
                     continue;
                 }
                 if ev["passwordChanged"] == true {
@@ -1906,10 +1920,12 @@ pub(super) async fn session(
                                 Discovery::WarmConfigured
                             } else { Discovery::Cached };
                             probes.spawn(async move {
-                                match host.provider_snapshot(&msg,discovery).await {
+                                let revision=host.config.read().await.launch_revision.clone();
+                                let frame=match host.provider_snapshot(&msg,discovery).await {
                                     Ok(snapshot)=>catalog_frame("get_providers_snapshot_response",&msg,snapshot,catalog_caps),
                                     Err(e)=>protocol_error(&msg["requestId"],&e.to_string()),
-                                }
+                                };
+                                (revision,frame)
                             });
                             continue;
                         }
@@ -1919,10 +1935,12 @@ pub(super) async fn session(
                                 let host=h.clone();
                                 let msg=m.clone();
                                 probes.spawn(async move {
-                                    match host.provider_snapshot(&msg,Discovery::Refresh).await {
+                                    let revision=host.config.read().await.launch_revision.clone();
+                                    let frame=match host.provider_snapshot(&msg,Discovery::Refresh).await {
                                         Ok(snapshot)=>catalog_frame("providers_snapshot_update",&msg,snapshot,catalog_caps),
                                         Err(e)=>protocol_error(&msg["requestId"],&e.to_string()),
-                                    }
+                                    };
+                                    (revision,frame)
                                 });
                             }
                             if send(&mut ws,session_frame("refresh_providers_snapshot_response",json!({"requestId":m["requestId"],"acknowledged":admitted}))).await.is_err(){break;}
