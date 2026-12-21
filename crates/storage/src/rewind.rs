@@ -24,6 +24,22 @@ pub enum RewindOutcome<'a> {
 }
 
 impl Store {
+    /// Count committed retirements up to and including the supplied sequence.
+    pub fn retirement_count(&self, agent: &str, through: Option<i64>) -> Result<u64> {
+        // Confirmation, its timeline marker, and retirement commit together.
+        // The receipt's primary key narrows the count to this agent without scanning history.
+        let count: i64 = self
+            .0
+            .prepare_cached(
+                "SELECT count(*) FROM rewinds
+             WHERE agent_id=?1 AND status='confirmed' AND marker<=?2",
+            )?
+            .query_row(params![agent, through.unwrap_or(i64::MAX)], |row| {
+                row.get(0)
+            })?;
+        Ok(u64::try_from(count)?)
+    }
+
     /// A matching confirmed receipt needs no further provider work.
     pub fn reserve_rewind(
         &mut self,

@@ -847,6 +847,7 @@ fn interrupted_rewind_never_redispatches_and_cannot_race_new_work() -> anyhow::R
     db.record(id, "session_started", json!({"session_id":"native-01"}))?;
     db.record(id, "completed", json!({}))?;
     let pending = db.reserve_rewind(id, "request", 1)?.unwrap();
+    assert_eq!(db.retirement_count(id, None)?, 0);
     assert!(db.enqueue(id, "later", "more").is_err());
     assert!(db.archive_agent(id, true).is_err());
     let blocked = db
@@ -876,8 +877,12 @@ fn interrupted_rewind_never_redispatches_and_cannot_race_new_work() -> anyhow::R
     assert!(db.enqueue(id, "later", "more").is_err());
     let unresolved = db.uncertain_rewind(id)?.unwrap();
     assert_eq!(unresolved.source, "native-01");
+    assert_eq!(db.retirement_count(id, None)?, 0);
     db.finish_rewind(&unresolved, RewindOutcome::KeepSource)?;
     assert_eq!(db.timeline(id, 0, 10)?.len(), 3);
+    let rejected = db.reserve_rewind(id, "rejected", 1)?.unwrap();
+    db.finish_rewind(&rejected, RewindOutcome::Rejected)?;
+    assert_eq!(db.retirement_count(id, None)?, 0);
     assert!(db.enqueue(id, "later", "more")?.1);
     Ok(())
 }
@@ -931,6 +936,9 @@ fn rewind_retires_rows_but_keeps_monotonic_cursors_and_clean_indexes() -> anyhow
     assert_eq!(marker.seq, prior.seq + 1);
     drop(db);
     let mut db = Store::open(&path)?;
+    assert_eq!(db.retirement_count(id, Some(prior.seq))?, 0);
+    assert_eq!(db.retirement_count(id, Some(marker.seq))?, 1);
+    assert_eq!(db.retirement_count(id, None)?, 1);
     assert_eq!(db.agent(id)?.session_id.as_deref(), Some("fork"));
     assert_eq!(
         db.agent(id)?.last_usage,
@@ -954,6 +962,26 @@ fn rewind_retires_rows_but_keeps_monotonic_cursors_and_clean_indexes() -> anyhow
     assert_eq!(search.messages[0].text, "review");
     db.enqueue(id, "again", "next prompt")?;
     assert_eq!(db.claim(id)?.unwrap().1.seq, marker.seq + 1);
+    db.record(id, "completed", json!({}))?;
+    let nested = db.reserve_rewind(id, "nested", 1)?.unwrap();
+    let second = db
+        .finish_rewind(
+            &nested,
+            RewindOutcome::Confirmed {
+                session: "nested-fork",
+                before: 2,
+                after: 0,
+            },
+        )?
+        .unwrap();
+    assert!(db.reserve_rewind(id, "nested", 1)?.is_none());
+    drop(db);
+    let db = Store::open(&path)?;
+    assert_eq!(db.retirement_count(id, Some(marker.seq))?, 1);
+    assert_eq!(db.retirement_count(id, Some(second.seq - 1))?, 1);
+    assert_eq!(db.retirement_count(id, Some(second.seq))?, 2);
+    assert_eq!(db.retirement_count(id, None)?, 2);
+    assert_eq!(db.retirement_count("other-agent", None)?, 0);
     Ok(())
 }
 
