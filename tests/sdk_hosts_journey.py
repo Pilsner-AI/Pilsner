@@ -144,6 +144,13 @@ try {
     assert.deepEqual((await owner.hosts.list()).hosts, [amended]);
     assert.equal(released.updates.length, releasedCount);
 
+    // Pairing is disabled while the existing registration is disabled.
+    const enabled = await other.hosts.update(first.registrationId, { enabled: true });
+    assert.equal(enabled.enabled, true);
+    assert.equal(enabled.registrationId, first.registrationId);
+    await changed(live, d => d.hosts[0]?.registrationId === first.registrationId &&
+      d.hosts[0]?.enabled === true && d.hosts[0]?.label === "Disabled fixture");
+
     const replacementDevice = pair("fixture-device-second", "Replacement build host");
     assert.notEqual(device, replacementDevice);
     const replacement = inspect(await changed(live, d => d.hosts[0]?.label === "Replacement build host"),
