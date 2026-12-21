@@ -101,6 +101,7 @@ pub struct Config {
     #[serde(skip_serializing)]
     pub(crate) dictation: Option<super::voice::Command>,
     pub dictation_partials: bool,
+    pub idle_runtime_cleanup: bool,
     pub voice_input: bool,
     pub providers: BTreeMap<String, ProviderConfig>,
     #[serde(default, skip_serializing)]
@@ -120,6 +121,7 @@ impl Default for Config {
             voice: None,
             dictation: None,
             dictation_partials: false,
+            idle_runtime_cleanup: true,
             voice_input: false,
             providers: BTreeMap::new(),
             agent_profiles: Vec::new(),

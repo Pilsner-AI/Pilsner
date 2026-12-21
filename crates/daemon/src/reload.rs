@@ -75,6 +75,10 @@ impl Host {
             ),
             ("forge", next.config.forge != current.config.forge),
             (
+                "idleRuntimeCleanup",
+                next.idle_runtime_cleanup != current.idle_runtime_cleanup,
+            ),
+            (
                 "passwordFile",
                 next.password_file != current.password_file
                     || next.file_revision != current.file_revision,
@@ -102,6 +106,7 @@ impl Host {
             || self.password_sessions.changed(&next.file_revision)
             || next.password_verifier != current.password_verifier;
         *current = next;
+        self.publish_idle_runtime_cleanup(current.idle_runtime_cleanup);
         let disconnected = if changed {
             let count = self.password_sessions.revoke(current.file_revision.clone());
             let _ = self.events.send(json!({"passwordChanged":true}));

@@ -3,7 +3,19 @@ use pilsner_providers::{LaunchRequest, ProviderEvent};
 use pilsner_runtime::{AgentRuntime, RuntimeEvent, SendBehavior};
 use pilsner_storage::Agent;
 use std::sync::atomic::{AtomicBool, Ordering};
-use tokio::sync::Notify;
+use tokio::{sync::Notify, time::Instant};
+
+#[cfg(not(test))]
+const IDLE_RUNTIME_TIMEOUT: Duration = Duration::from_secs(3600);
+#[cfg(test)]
+const IDLE_RUNTIME_TIMEOUT: Duration = Duration::from_secs(1);
+
+enum IdleRetirement {
+    Retry,
+    Disabled,
+    Finished,
+}
+
 #[derive(Clone)]
 pub(super) struct Worker {
     pub wake: Arc<Notify>,
@@ -49,6 +61,45 @@ async fn wait_for_close(closing: &mut watch::Receiver<bool>) {
 }
 
 impl Host {
+    // Publish while holding the live config write guard so observers see updates in order.
+    pub(super) fn publish_idle_runtime_cleanup(&self, enabled: bool) {
+        self.idle_runtime_cleanup.send_if_modified(|current| {
+            let changed = *current != enabled;
+            *current = enabled;
+            changed
+        });
+    }
+
+    async fn retire_idle_worker(&self, id: &str, worker: &Worker) -> Result<IdleRetirement> {
+        let mut workers = self.workers.lock().await;
+        let Ok(_dispatch) = worker.dispatch.try_lock() else {
+            return Ok(IdleRetirement::Retry);
+        };
+        if *worker.closing.borrow()
+            || !workers
+                .get(id)
+                .is_some_and(|current| Arc::ptr_eq(&current.dispatch, &worker.dispatch))
+        {
+            return Ok(IdleRetirement::Finished);
+        }
+        let key = id.to_owned();
+        if self
+            .db
+            .call(move |db| Ok(db.next_pending(&key)?.is_some()))
+            .await?
+        {
+            return Ok(IdleRetirement::Retry);
+        }
+        // Keep the live decision stable through removal. Lock order matches kick.
+        let config = self.config.read().await;
+        if !config.idle_runtime_cleanup {
+            return Ok(IdleRetirement::Disabled);
+        }
+        worker.retired.store(true, Ordering::Release);
+        workers.remove(id);
+        Ok(IdleRetirement::Finished)
+    }
+
     pub(super) async fn launch_spec(&self, a: &Agent) -> Result<LaunchRequest> {
         let wid = a.workspace_id.clone();
         let id = a.id.clone();
@@ -295,7 +346,8 @@ impl Host {
     ) -> Result<()> {
         let mut shutdown = self.stop.subscribe();
         let mut closing = worker.closing.subscribe();
-        while !*shutdown.borrow() {
+        let mut cleanup = self.idle_runtime_cleanup.subscribe();
+        'dispatch: while !*shutdown.borrow() {
             let dispatch = tokio::select! {
                 biased;
                 _ = wait_for_close(&mut closing) => return Ok(()),
@@ -331,22 +383,21 @@ impl Host {
             };
             let Some((claim, actor)) = ready else {
                 drop(dispatch);
-                tokio::select! {
-                    _=worker.wake.notified()=>continue,
-                    _=wait_for_close(&mut closing)=>return Ok(()),
-                    _=shutdown.changed()=>break,
-                    _=tokio::time::sleep(Duration::from_secs(3600))=>{
-                        // Remove the idle worker only if no prompt arrived during the timeout.
-                        let mut workers=self.workers.lock().await;
-                        let Ok(_dispatch) = worker.dispatch.try_lock() else { continue };
-                        let key=id.to_owned();
-                        if self.db.call(move|db|Ok(db.pending(&key)?.iter().any(|m|!m.held))).await?{continue}
-                        if !*worker.closing.borrow()
-                            && workers.get(id).is_some_and(|current| Arc::ptr_eq(&current.dispatch, &worker.dispatch))
-                        {
-                            workers.remove(id);
+                let deadline = Instant::now() + IDLE_RUNTIME_TIMEOUT;
+                loop {
+                    let enabled = *cleanup.borrow_and_update();
+                    tokio::select! {
+                        _ = worker.wake.notified() => continue 'dispatch,
+                        _ = wait_for_close(&mut closing) => return Ok(()),
+                        _ = shutdown.changed() => break 'dispatch,
+                        _ = cleanup.changed() => (),
+                        _ = tokio::time::sleep_until(deadline), if enabled => {
+                            match self.retire_idle_worker(id, worker).await? {
+                                IdleRetirement::Retry => continue 'dispatch,
+                                IdleRetirement::Disabled => (),
+                                IdleRetirement::Finished => return Ok(()),
+                            }
                         }
-                        return Ok(())
                     }
                 }
             };
@@ -544,6 +595,155 @@ impl Host {
                 }
             }
         }
+        Ok(())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use pilsner_client::{Auth, Client};
+    use std::path::Path;
+
+    async fn wait_until(
+        client: &mut Client,
+        action: &str,
+        args: Value,
+        matches: impl Fn(&Value) -> bool,
+    ) -> Result<Value> {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let response = client.request(action, args.clone()).await?;
+                if matches(&response) {
+                    return Ok(response);
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .with_context(|| format!("timed out waiting for {action}"))?
+    }
+
+    async fn reload(
+        client: &mut Client,
+        path: &Path,
+        config: &mut Value,
+        enabled: bool,
+    ) -> Result<()> {
+        config["idleRuntimeCleanup"] = json!(enabled);
+        fs::write(path, serde_json::to_vec(config)?)?;
+        let report = client.request("reload", json!({"details":true})).await?;
+        assert_eq!(report["appliedPaths"], json!(["idleRuntimeCleanup"]));
+        assert_eq!(report["restartRequiredPaths"], json!([]));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn idle_runtime_cleanup_keeps_work_and_resumes_on_reload() -> Result<()> {
+        assert!(serde_json::from_value::<Config>(json!({}))?.idle_runtime_cleanup);
+        assert_eq!(
+            serde_json::to_value(Config::default())?["idleRuntimeCleanup"],
+            true
+        );
+
+        let directory = tempfile::tempdir()?;
+        let home = directory.path().join("home");
+        init_home(&home)?;
+        let provider =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../providers/tests/provider_fixture.py");
+        let config_path = home.join("config.json");
+        let mut config = json!({
+            "listen":"127.0.0.1:0", "idleRuntimeCleanup":false,
+            "providers":{
+                "codex":{"command":"python3","args":[provider,"codex"],"probe":false},
+                "claude":{"disabled":true}, "copilot":{"disabled":true},
+                "opencode":{"disabled":true}, "omp":{"disabled":true}, "pi":{"disabled":true}
+            }
+        });
+        fs::write(&config_path, serde_json::to_vec(&config)?)?;
+        let daemon = tokio::spawn(serve(home.clone(), None, None));
+        let endpoint = tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                if let Ok(endpoint) = read_endpoint(&home) {
+                    break endpoint;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await?;
+        let token = fs::read_to_string(home.join("runtime/local-credential"))?;
+        let mut client =
+            Client::connect(&format!("ws://{}/ws", endpoint.listen), Auth::Local(token)).await?;
+        let agent = client
+            .request(
+                "agent.create",
+                json!({
+                    "cwd":directory.path(), "provider":"codex", "prompt":"hold"
+                }),
+            )
+            .await?;
+        let id = &agent["id"];
+        let target = json!({"id":id});
+        wait_until(&mut client, "agent.logs", target.clone(), |logs| {
+            logs.as_array()
+                .is_some_and(|rows| rows.iter().any(|row| row["kind"] == "text_delta"))
+        })
+        .await?;
+        let queued = client
+            .request(
+                "agent.send",
+                json!({"id":id,"prompt":"second","activeTurnBehavior":"queue"}),
+            )
+            .await?;
+        reload(&mut client, &config_path, &mut config, true).await?;
+        let elapsed = IDLE_RUNTIME_TIMEOUT + Duration::from_millis(125);
+        tokio::time::sleep(elapsed).await;
+        assert_eq!(
+            client.request("agent.get", target.clone()).await?["status"],
+            "running"
+        );
+        assert_eq!(
+            client.request("queue.list", target.clone()).await?[0]["id"],
+            queued["messageId"]
+        );
+        reload(&mut client, &config_path, &mut config, false).await?;
+        client
+            .request(
+                "agent.send",
+                json!({"id":id,"prompt":"finish","activeTurnBehavior":"steer"}),
+            )
+            .await?;
+        let completed = wait_until(&mut client, "agent.logs", target.clone(), |logs| {
+            logs.as_array().is_some_and(|rows| {
+                rows.iter().filter(|row| row["kind"] == "completed").count() == 2
+            })
+        })
+        .await?;
+        assert!(
+            completed
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| { row["kind"] == "text_delta" && row["data"]["text"] == "second" })
+        );
+        tokio::time::sleep(elapsed).await;
+        assert_eq!(
+            client.request("daemon.diagnostics", json!({})).await?["runtime"]["agentWorkers"],
+            1
+        );
+        assert_eq!(
+            client.request("queue.list", target.clone()).await?,
+            json!([])
+        );
+
+        reload(&mut client, &config_path, &mut config, true).await?;
+        wait_until(&mut client, "daemon.diagnostics", json!({}), |info| {
+            info["runtime"]["agentWorkers"] == 0
+        })
+        .await?;
+        assert_eq!(client.request("agent.get", target).await?["status"], "idle");
+        client.request("daemon.stop", json!({})).await?;
+        tokio::time::timeout(Duration::from_secs(30), daemon).await???;
         Ok(())
     }
 }
