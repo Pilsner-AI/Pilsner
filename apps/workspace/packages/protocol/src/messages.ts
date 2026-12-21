@@ -4569,6 +4569,7 @@ export const ServerInfoStatusPayloadSchema = z
         idleRuntimeCleanupSetting: z.boolean().optional(),
         // Pilsner only accepts safe settings, never arbitrary launch configuration.
         pilsnerDaemonSettings: z.boolean().optional(),
+        pilsnerShutdownKeepTerminals: z.boolean().optional(),
         // COMPAT(restartRecovery): added in v0.14.0, remove gate after 2027-04-28.
         resumeOnStartupSetting: z.boolean().optional(),
         // COMPAT(metadataGenerationInstructions): added in v0.18.0, remove gate after 2027-06-01.

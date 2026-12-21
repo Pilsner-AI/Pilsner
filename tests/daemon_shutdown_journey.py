@@ -82,6 +82,7 @@ def exercise(binary, root, sdk):
             refused(visitor, SHUTDOWN, "access_denied", keepTerminals=True)
         client_id = str(uuid4())
         with Wire(listen, initial_token, client_id) as owner:
+            assert owner.server_info["features"]["pilsnerShutdownKeepTerminals"] is True
             refused(owner, SHUTDOWN, "invalid_request", keepTerminals="true")
             refused(owner, SHUTDOWN, "unsupported")
             refused(owner, SHUTDOWN, "unsupported", keepTerminals=False)

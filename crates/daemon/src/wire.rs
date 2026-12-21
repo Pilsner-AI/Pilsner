@@ -23,6 +23,7 @@ mod hello;
 mod hub_status;
 mod labels;
 mod legacy_worktrees;
+mod lifecycle;
 mod local_merge;
 pub(super) mod managed;
 mod onboarding;
@@ -194,6 +195,7 @@ async fn send(ws: &mut WebSocket, frame: Value) -> Result<()> {
     Ok(())
 }
 struct Admission {
+    client_id: String,
     server_info: Value,
     password_socket: Option<Arc<()>>,
     capabilities: Value,
@@ -423,6 +425,9 @@ async fn authenticate(
     if pairing::authorized(host, &actor, local_owner) {
         info["features"]["pilsnerPairingInvitations"] = json!(true);
     }
+    if lifecycle::authorized(host, &actor, local_owner) {
+        info["features"]["pilsnerShutdownKeepTerminals"] = json!(true);
+    }
     if daemon_settings::editable(host, &actor, local_owner) {
         for feature in [
             "pilsnerDaemonSettings",
@@ -447,6 +452,10 @@ async fn authenticate(
     password_management::update_info(host, &actor, &mut info).await;
     send(ws, session_frame("status", info.clone())).await?;
     Ok(Admission {
+        client_id: hello["clientId"]
+            .as_str()
+            .context("missing client ID")?
+            .to_owned(),
         server_info: info,
         password_socket,
         capabilities: hello["capabilities"].clone(),
@@ -1047,6 +1056,7 @@ pub(super) async fn session(
         return;
     }
     let Ok(Admission {
+        client_id,
         mut server_info,
         password_socket: _password_socket,
         capabilities,
@@ -1614,6 +1624,12 @@ pub(super) async fn session(
                                     project_requests.spawn(crate::skills::handle(h.clone(),principal.clone(),local_owner,m.clone()));
                                 }
                                 continue;
+                            }
+                            Some(lifecycle::SHUTDOWN | lifecycle::RESTART) => {
+                                match lifecycle::request(&h,&principal,local_owner,&client_id,&mut ws,m,text.len()).await {
+                                    Ok(false) => continue,
+                                    Ok(true) | Err(_) => break,
+                                }
                             }
                             Some(daemon_settings::GET) => {
                                 let reply=daemon_settings::read(&h,&principal,local_owner,m).await;
