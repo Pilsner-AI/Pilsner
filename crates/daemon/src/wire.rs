@@ -12,6 +12,7 @@ pub(super) mod directory;
 mod directory_live;
 pub(super) mod directory_sync;
 mod directory_versions;
+mod editors;
 mod file_stream;
 mod finish;
 mod forge;
@@ -194,6 +195,7 @@ struct Admission {
     origin: Origin,
     identity: Option<String>,
     desktop_issuer: bool,
+    editor_owner: bool,
     password_lease: Option<password::Lease>,
 }
 
@@ -415,6 +417,7 @@ async fn authenticate(
         origin,
         identity: session,
         desktop_issuer,
+        editor_owner: loopback && local && origin == Origin::Local,
         password_lease,
     })
 }
@@ -1037,6 +1040,7 @@ pub(super) async fn session(
         origin,
         identity,
         desktop_issuer,
+        editor_owner,
         mut password_lease,
     }) = authenticate(&mut ws, &h, upgrade).await
     else {
@@ -1586,6 +1590,20 @@ pub(super) async fn session(
                                     if send(&mut ws,reply).await.is_err(){break;}
                                 } else {
                                     project_requests.spawn(project_config::reply(h.clone(), principal.clone(), m.clone()));
+                                }
+                                continue;
+                            }
+                            Some(editors::LIST | editors::OPEN) => {
+                                if text.len() > 16 * 1024 || project_requests.len() >= 4 {
+                                    let reply = editors::failure(m, "Editor request limit reached");
+                                    if send(&mut ws, reply).await.is_err() { break; }
+                                } else {
+                                    let host = h.clone();
+                                    let principal = principal.clone();
+                                    let request = m.clone();
+                                    project_requests.spawn(async move {
+                                        editors::reply(&host, &principal, editor_owner, &request).await
+                                    });
                                 }
                                 continue;
                             }
