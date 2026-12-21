@@ -1,9 +1,13 @@
-//! Read-only checkout commit history for the file explorer.
+//! Read-only checkout commit history and branch facts.
+
+#[path = "checkout_facts.rs"]
+mod checkout_facts;
 use crate::{
     diff::{git, git_result, resolve},
     permit, relative,
 };
 use anyhow::{Context, Result, bail, ensure};
+pub use checkout_facts::checkout_facts;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
@@ -243,6 +247,7 @@ async fn collect(root: &Path, blocked: &[PathBuf], base_hint: Option<&str>) -> R
 struct Ref {
     sha: String,
     upstream: Option<String>,
+    actual_upstream: Option<String>,
 }
 
 struct Refs {
@@ -293,6 +298,7 @@ impl Refs {
                 Ref {
                     sha: (*sha).into(),
                     upstream: (!upstream.is_empty() && source == name).then(|| (*upstream).into()),
+                    actual_upstream: upstream.starts_with("refs/").then(|| (*upstream).into()),
                 },
             );
         }
@@ -428,7 +434,17 @@ impl Refs {
         let selected = match (local, origin) {
             (Some(local), Some(origin)) => {
                 let range = format!("{}...{}", local.1, origin.1);
-                let counts = git(root, &["rev-list", "--left-right", "--count", &range]).await?;
+                let counts = git(
+                    root,
+                    &[
+                        "--no-replace-objects",
+                        "rev-list",
+                        "--left-right",
+                        "--count",
+                        &range,
+                    ],
+                )
+                .await?;
                 let mut counts = counts.split_whitespace().map(str::parse::<u64>);
                 match (counts.next(), counts.next()) {
                     (Some(Ok(left)), Some(Ok(right))) if right > left => Some(origin),
