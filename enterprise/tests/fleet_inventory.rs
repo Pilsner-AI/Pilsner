@@ -9,6 +9,7 @@ use pilsner_enterprise::{
     Domain,
     enrollment::{EnrollmentProof, enrollment_message},
     fleet::MachineProof,
+    gate::{Restriction, Scope},
     http::{Management, Role, ScopedCredential},
     license::{LicenseTerms, LicenseVerifier},
     policy::{Effect, PolicyLease, PolicyVerifier, Rule},
@@ -31,6 +32,10 @@ const INVENTORY: &str = "/v1/organizations/inventory-fixture/machines";
 const AUDIT: &str = "/v1/organizations/inventory-fixture/audit";
 const ROLLOUT: &str = "/v1/organizations/inventory-fixture/policy-rollouts";
 const PREVIEW: &str = "/v1/organizations/inventory-fixture/policy-rollouts/preview";
+const HISTORY: &str = "/v1/organizations/inventory-fixture/machines/alpha/policy/history";
+const ROLLBACK: &str = "/v1/organizations/inventory-fixture/machines/alpha/policy/rollback";
+const ROLLBACK_PREVIEW: &str =
+    "/v1/organizations/inventory-fixture/machines/alpha/policy/rollback/preview";
 const GROUP: &str = "/v1/organizations/inventory-fixture/machine-groups/canary";
 const GROUP_ROLLOUT: &str =
     "/v1/organizations/inventory-fixture/machine-groups/canary/policy-rollouts";
@@ -160,7 +165,13 @@ async fn send(
         && (method == Method::GET && path != AUDIT
             || matches!(
                 path,
-                PREVIEW | ROLLOUT | GROUP | GROUP_PREVIEW | GROUP_ROLLOUT
+                PREVIEW
+                    | ROLLOUT
+                    | GROUP
+                    | GROUP_PREVIEW
+                    | GROUP_ROLLOUT
+                    | ROLLBACK
+                    | ROLLBACK_PREVIEW
             ))
     {
         assert_eq!(parts.headers[header::CACHE_CONTROL], "no-store");
@@ -176,6 +187,285 @@ async fn send(
         );
         Value::Null
     })
+}
+
+async fn seed_policy_history(
+    fixture: &Fixture,
+    app: &Router,
+    now: i64,
+) -> (PolicyLease, PolicyLease) {
+    let mut license = license(ORG, 1, ["alpha".to_owned()]);
+    license.not_before = now - 1;
+    license.expires_at = now + 600;
+    fixture.install_license(app, &license, ADMIN).await;
+    enroll(app, "alpha", &SigningKey::from_bytes(&[79; 32])).await;
+    let first = PolicyLease {
+        schema: 1,
+        organization_id: ORG.into(),
+        machine_id: "alpha".into(),
+        license_id: license.license_id,
+        license_revision: 1,
+        revision: 1,
+        issued_at: now - 1,
+        expires_at: now + 300,
+        rules: vec![Rule {
+            subject: "fixture-private-subject".into(),
+            action: "workspace_create".into(),
+            resource: "repo/private/workspace".into(),
+            effect: Effect::Allow,
+        }],
+        restrictions: vec![Restriction {
+            scope: Scope::Organization,
+            rule: Rule {
+                subject: "*".into(),
+                action: "workspace_delete".into(),
+                resource: "*".into(),
+                effect: Effect::Deny,
+            },
+            live_approval: false,
+        }],
+    };
+    let mut second = first.clone();
+    second.revision = 2;
+    second.rules[0].effect = Effect::Deny;
+    second.restrictions.clear();
+    fixture.install_policy(app, &first).await;
+    fixture.install_policy(app, &second).await;
+    (first, second)
+}
+
+fn rollback_input(
+    fixture: &Fixture,
+    expected_revision: u64,
+    source_revision: u64,
+    policy: &PolicyLease,
+) -> Value {
+    json!({"expected_revision":expected_revision,"source_revision":source_revision,
+        "signed":envelope(Domain::PolicyLease, &fixture.policy_key, policy)})
+}
+
+fn rollback_report(preview: bool, changed: bool) -> Value {
+    json!({"organization_id":ORG,"machine_id":"alpha","source_revision":1,"revision":3,
+        "preview":preview,"changed":changed})
+}
+
+#[tokio::test]
+async fn policy_history_and_signed_rollback_are_private_atomic_and_restart_safe() {
+    let fixture = Fixture::new();
+    let app = fixture.router();
+    let (mut first, second) = seed_policy_history(&fixture, &app, START).await;
+    let history = |query: &str| format!("{HISTORY}{query}");
+    let read = async |app: &Router, query: &str| {
+        send(
+            app,
+            Method::GET,
+            &history(query),
+            Some(READER),
+            Value::Null,
+            StatusCode::OK,
+        )
+        .await
+    };
+    let rollback = async |app: &Router, path: &str, body, expected| {
+        send(app, Method::POST, path, Some(ADMIN), body, expected).await
+    };
+    let revision = |lease: &PolicyLease, installed_at, restored_from: Option<u64>| {
+        json!({"revision":lease.revision,"license_revision":lease.license_revision,"issued_at":lease.issued_at,
+            "expires_at":lease.expires_at,"installed_at":installed_at,"rule_count":lease.rules.len(),
+            "restriction_count":lease.restrictions.len(),"restored_from":restored_from})
+    };
+    let before = read(&app, "").await;
+    assert_eq!(
+        before,
+        json!({"organization_id":ORG,"machine_id":"alpha","current_revision":2,
+        "revisions":[revision(&second, START, None), revision(&first, START, None)],"next_before":null})
+    );
+    assert_eq!(read(&app, "?limit=1").await["next_before"], 2);
+    assert_eq!(
+        read(&app, "?limit=1&before=2").await["revisions"],
+        json!([revision(&first, START, None)])
+    );
+    assert_eq!(read(&app, "?before=1").await["revisions"], json!([]));
+    for query in [
+        "?limit=0",
+        "?limit=101",
+        "?before=oops",
+        "?limit=1&limit=2",
+        "?unexpected=1",
+    ] {
+        send(
+            &app,
+            Method::GET,
+            &history(query),
+            Some(READER),
+            Value::Null,
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
+    for token in [PROVISIONER, ADMIN_OTHER] {
+        send(
+            &app,
+            Method::GET,
+            HISTORY,
+            Some(token),
+            Value::Null,
+            StatusCode::FORBIDDEN,
+        )
+        .await;
+    }
+
+    first.revision = 3;
+    first.issued_at = fixture.at(1);
+    let proposed = rollback_input(&fixture, 2, 1, &first);
+    let mut mismatched = first.clone();
+    mismatched.restrictions.clear();
+    let mut wrong_rule = first.clone();
+    wrong_rule.rules[0].effect = Effect::Deny;
+    let audit_before = audit(&app).await;
+    let inventory_before = inventory(&app, "").await;
+    for path in [ROLLBACK_PREVIEW, ROLLBACK] {
+        for (token, error) in [
+            (None, StatusCode::UNAUTHORIZED),
+            (Some(READER), StatusCode::FORBIDDEN),
+            (Some(ADMIN_OTHER), StatusCode::FORBIDDEN),
+        ] {
+            send(&app, Method::POST, path, token, proposed.clone(), error).await;
+        }
+        for (input, error) in [
+            (rollback_input(&fixture, 1, 1, &first), StatusCode::CONFLICT),
+            (
+                rollback_input(&fixture, 2, 99, &first),
+                StatusCode::CONFLICT,
+            ),
+            (
+                rollback_input(&fixture, 2, 1, &mismatched),
+                StatusCode::CONFLICT,
+            ),
+            (
+                rollback_input(&fixture, 2, 1, &wrong_rule),
+                StatusCode::CONFLICT,
+            ),
+            (
+                json!({"expected_revision":2,"source_revision":1,"signed":proposed["signed"],"extra":true}),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                json!({"expected_revision":2,"source_revision":1,"signed":"x".repeat(2 * 1024 * 1024)}),
+                StatusCode::PAYLOAD_TOO_LARGE,
+            ),
+        ] {
+            rollback(&app, path, input, error).await;
+        }
+    }
+    assert_eq!(
+        rollback(&app, ROLLBACK_PREVIEW, proposed.clone(), StatusCode::OK).await,
+        rollback_report(true, true)
+    );
+    assert_eq!(read(&app, "").await, before);
+    assert_eq!(inventory(&app, "").await, inventory_before);
+    assert_eq!(audit(&app).await, audit_before);
+    assert_eq!(
+        rollback(&app, ROLLBACK, proposed.clone(), StatusCode::OK).await,
+        rollback_report(false, true)
+    );
+    let published = audit(&app).await;
+    assert!(published.len() > audit_before.len());
+    drop(app);
+
+    let app = fixture.router();
+    assert_eq!(
+        read(&app, "?limit=1").await,
+        json!({"organization_id":ORG,"machine_id":"alpha",
+        "current_revision":3,"revisions":[revision(&first, START + 1, Some(1))],"next_before":3})
+    );
+    assert_eq!(
+        inventory(&app, "").await["machines"][0]["policy_revision"],
+        3
+    );
+    assert_eq!(
+        rollback(&app, ROLLBACK, proposed.clone(), StatusCode::OK).await,
+        rollback_report(false, false)
+    );
+    assert_eq!(audit(&app).await, published);
+    first.revision = 4;
+    first.expires_at = START + 10;
+    fixture.at(10);
+    rollback(
+        &app,
+        ROLLBACK,
+        rollback_input(&fixture, 3, 1, &first),
+        StatusCode::UNPROCESSABLE_ENTITY,
+    )
+    .await;
+    assert_eq!(read(&app, "").await["current_revision"], 3);
+}
+
+#[cfg(feature = "sso")]
+#[tokio::test]
+async fn policy_history_and_rollback_cli_require_explicit_apply() {
+    use std::process::Command;
+
+    let fixture = Fixture::new();
+    let now = pilsner_enterprise::http::utc_seconds();
+    fixture.now.store(now, SeqCst);
+    let app = fixture.router();
+    let (mut first, _) = seed_policy_history(&fixture, &app, now).await;
+    first.revision = 3;
+    first.issued_at = now;
+    let trust = fixture.dir.path().join("trust.json");
+    let input = fixture.dir.path().join("rollback.json");
+    let db = fixture.dir.path().join("inventory.sqlite");
+    let public = |key: &SigningKey| {
+        key.verifying_key()
+            .to_bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    std::fs::write(&trust, json!({"license_keys":{"fixture":public(&fixture.license_key)},"policy_keys":{"fixture":public(&fixture.policy_key)}}).to_string()).unwrap();
+    std::fs::write(&input, rollback_input(&fixture, 2, 1, &first).to_string()).unwrap();
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_pilsner-enterprise"))
+            .arg("--db")
+            .arg(&db)
+            .arg("--trust-file")
+            .arg(&trust)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}: {}",
+            args[0],
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let history = ["policy-history", ORG, "alpha", "--limit", "1"];
+    let mut rollback = vec!["rollback-policy", ORG, "alpha", input.to_str().unwrap()];
+    let before = run(&history);
+    assert_eq!(before["current_revision"], 2);
+    assert_eq!(
+        run(&[
+            "policy-history",
+            ORG,
+            "alpha",
+            "--before",
+            "2",
+            "--limit",
+            "1"
+        ])["revisions"][0]["revision"],
+        1
+    );
+    assert_eq!(run(&rollback), rollback_report(true, true));
+    assert_eq!(run(&history), before);
+    rollback.push("--apply");
+    assert_eq!(run(&rollback), rollback_report(false, true));
+    assert_eq!(run(&history)["revisions"][0]["restored_from"], 1);
+    let published = audit(&app).await;
+    assert_eq!(run(&rollback), rollback_report(false, false));
+    assert_eq!(audit(&app).await, published);
 }
 
 async fn audit(app: &Router) -> Vec<Value> {

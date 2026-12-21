@@ -320,9 +320,10 @@ function rolloutControls() {
   el("rollout-group").textContent = groupReady()
     ? "Group " + group.loaded.group_id + " / group revision " + group.loaded.revision
     : "Load a current, nonempty machine group to preview this target.";
-  el("rollout-preview").disabled = !connected || !ready || !rolloutFile.files.length || !!rollout.busy || !!scope.installing;
-  el("rollout-publish").disabled = !rollout.body || !ready || !!rollout.busy || !!scope.installing;
+  el("rollout-preview").disabled = !connected || !ready || !rolloutFile.files.length || !!rollout.busy || !!scope.installing || restore.busy === "publishing";
+  el("rollout-publish").disabled = !rollout.body || !ready || !!rollout.busy || !!scope.installing || restore.busy === "publishing";
   groupControls();
+  historyControls();
   el("rollout-review").setAttribute("aria-busy", String(!!rollout.busy));
 }
 
@@ -427,7 +428,7 @@ action("rollout-form", async (_, session) => {
 
 action("rollout-publish", async (_, session) => {
   const current = rollout;
-  if (!current.body || rolloutFile.files[0] !== current.file || current.busy || session.installing) return;
+  if (!current.body || rolloutFile.files[0] !== current.file || current.busy || session.installing || restore.busy === "publishing") return;
   if (current.target && (!groupReady() || group.loaded !== current.target)) {
     resetRollout("Reload the group and preview again before publishing.");
     return;
@@ -441,6 +442,8 @@ action("rollout-publish", async (_, session) => {
     const result = await request(current.endpoint, { method: "POST", body }, session);
     if (current !== rollout) return;
     reviewRollout(result, current, false);
+    clearHistory("Reload policy history after the policy rollout.");
+    void loadHistory();
     rolloutNote("Policy batch published. The fleet will show a policy as served after management returns it to a machine.");
     resetFleet();
     void loadFleet();
@@ -462,6 +465,229 @@ action("rollout-publish", async (_, session) => {
   }
 });
 
+const HISTORY_LIMIT = 25;
+const restoreFile = el("restore-file");
+const revisionNumber = (value) => Number.isSafeInteger(value) && value > 0;
+const policyPath = (session) => machine(session) + "/policy";
+let historyView = {};
+let restore = {};
+
+function historyNote(value, error = false) {
+  el("history-note").textContent = value;
+  el("history-note").classList.toggle("error", error);
+}
+
+function restoreNote(value, error = false) {
+  el("restore-note").textContent = value;
+  el("restore-note").classList.toggle("error", error);
+}
+
+function historyControls() {
+  const connected = Boolean(scope.org && scope.token);
+  const locked = restore.busy === "publishing" || scope.installing || rollout.busy === "publishing";
+  el("history-rows").setAttribute("aria-busy", String(!!historyView.busy));
+  el("history-latest").disabled = !connected || !!historyView.busy || !!locked;
+  el("history-older").disabled = !historyView.next || !!historyView.busy || !!locked;
+  for (const button of el("history-rows").querySelectorAll("button")) button.disabled = !!locked;
+  restoreFile.disabled = !historyView.source || !!locked;
+  el("restore-preview").disabled = !historyView.source || !restoreFile.files.length || !!restore.busy || !!locked;
+  el("restore-publish").disabled = !restore.body || !!restore.busy || !!locked;
+}
+
+function resetRestore(value = "") {
+  restore = {};
+  restoreNote(value);
+  el("restore-source").textContent = historyView.source
+    ? "Selected historical revision " + historyView.source + "."
+    : "No historical revision selected.";
+  historyControls();
+}
+
+function clearHistory(note, clearFile = false) {
+  historyView = {};
+  el("history-rows").replaceChildren();
+  historyNote(note);
+  if (clearFile) el("restore-form").reset();
+  resetRestore();
+}
+
+restoreFile.addEventListener("change", () => resetRestore("Preview the signed restore file before installing it."));
+
+function policyHistoryRow(row, current) {
+  const item = element("li", undefined, "policy-history-row");
+  const label = element("strong", "Revision " + row.revision);
+  const title = element("div", undefined, "fleet-identity");
+  title.append(label);
+  if (row.revision === current) title.append(element("span", "Current", "fleet-state served"));
+  if (row.restored_from != null) title.append(element("span", "Restored from revision " + row.restored_from, "fleet-state"));
+  item.append(title);
+  const facts = element("dl", undefined, "fleet-machine-facts");
+  for (const [key, value] of [
+    ["License revision", row.license_revision], ["Issued (UTC)", utc(row.issued_at)],
+    ["Expires (UTC)", utc(row.expires_at)], ["Installed (UTC)", utc(row.installed_at)],
+    ["Rules", row.rule_count], ["Restrictions", row.restriction_count],
+  ]) {
+    const fact = element("div");
+    fact.append(element("dt", key), element("dd", text(value)));
+    facts.append(fact);
+  }
+  item.append(facts);
+  if (row.revision !== current && current != null) {
+    const select = element("button", "Select revision " + row.revision, "secondary");
+    select.type = "button";
+    select.setAttribute("aria-pressed", "false");
+    select.addEventListener("click", () => {
+      historyView.source = row.revision;
+      for (const button of el("history-rows").querySelectorAll("button")) {
+        button.setAttribute("aria-pressed", String(button === select));
+      }
+      resetRestore("Choose a signed restore file and preview it for this revision.");
+    });
+    item.append(select);
+  }
+  return item;
+}
+
+async function loadHistory(before = "") {
+  if (!scope.org || !scope.machine || !scope.token || historyView.busy || restore.busy === "publishing") return;
+  clearHistory("Loading machine policy history...");
+  const view = historyView;
+  const session = scope;
+  view.busy = true;
+  historyControls();
+  try {
+    const query = new URLSearchParams({ limit: String(HISTORY_LIMIT) });
+    if (before) query.set("before", before);
+    const result = await request(policyPath(session) + "/history?" + query, {}, session);
+    if (view !== historyView) return;
+    const rows = result?.revisions;
+    let ceiling = before || Infinity;
+    if (result?.organization_id !== session.org || result.machine_id !== session.machine ||
+        (result.current_revision !== null && !revisionNumber(result.current_revision)) ||
+        !Array.isArray(rows) || rows.length > HISTORY_LIMIT ||
+        !rows.every((row) => {
+          if (!row || !revisionNumber(row.revision) || row.revision >= ceiling ||
+              !revisionNumber(row.license_revision) ||
+              ![row.rule_count, row.restriction_count].every((count) => Number.isSafeInteger(count) && count >= 0)) return false;
+          ceiling = row.revision;
+          return true;
+        }) || (result.next_before !== null && result.next_before !== ceiling)) {
+      throw new Error("Invalid policy history response");
+    }
+    view.current = result.current_revision;
+    view.next = result.next_before;
+    el("history-rows").replaceChildren(...rows.map((row) => policyHistoryRow(row, view.current)));
+    historyNote(rows.length ? "Showing policy revisions for " + session.machine +
+      ". Current revision: " + text(view.current) + "." : "No policy revisions on this page.");
+  } catch {
+    if (view === historyView) historyNote("Could not load policy history. Check your management access and try again.", true);
+  } finally {
+    if (view === historyView) {
+      view.busy = false;
+      historyControls();
+    }
+  }
+}
+
+action("history-latest", () => loadHistory());
+action("history-older", () => { if (historyView.next) return loadHistory(historyView.next); });
+
+function restoreReply(result, session, intent, preview) {
+  if (result?.organization_id !== session.org || result.machine_id !== session.machine ||
+      result.source_revision !== intent.source || !revisionNumber(result.revision) ||
+      result.revision <= intent.expected || result.preview !== preview ||
+      typeof result.changed !== "boolean" || (!preview && result.revision !== intent.revision)) {
+    throw new Error("Invalid restore response");
+  }
+  return result.revision;
+}
+
+function restoreError(error, duringPublish) {
+  const messages = {
+    401: "Only a management administrator can restore a policy.",
+    403: "Only a management administrator can restore a policy.",
+    409: "The current policy changed. Reload history and preview a fresh signed restore.",
+    422: "The signed restore is expired or invalid. Check the revisions and policy contents, then preview a fresh file.",
+  };
+  resetRestore();
+  if (error.status === 409) {
+    clearHistory("Policy history changed. Load the latest revisions.");
+  }
+  restoreNote(messages[error.status] ?? (duringPublish
+    ? "Could not confirm the restore. Reload history before retrying."
+    : "Could not preview this restore. Check the file and try again."), true);
+}
+
+action("restore-form", async (_, session) => {
+  if (!historyView.source || restore.busy || session.installing || rollout.busy === "publishing") return;
+  resetRestore("Reading signed restore file...");
+  const job = restore;
+  job.busy = "previewing";
+  historyControls();
+  try {
+    const file = restoreFile.files[0];
+    if (!file?.size || file.size > MAX_BATCH) {
+      restoreNote("Choose a nonempty JSON restore file no larger than 2 MiB.", true);
+      return;
+    }
+    const body = await file.text();
+    if (job !== restore) return;
+    let input;
+    try { input = JSON.parse(body); } catch { /* Never include signed content in the error. */ }
+    const { expected_revision: expected, source_revision: source, signed } = input ?? {};
+    if (expected !== historyView.current || source !== historyView.source || typeof signed !== "string" || !signed ||
+        Object.keys(input).length !== 3) {
+      restoreNote("The file must match the selected historical revision and the current revision.", true);
+      return;
+    }
+    const result = await request(policyPath(session) + "/rollback/preview", { method: "POST", body }, session);
+    if (job !== restore) return;
+    const revision = restoreReply(result, session, { expected, source }, true);
+    Object.assign(job, { body, expected, source, revision, file });
+    restoreNote("Preview: restore revision " + source + " as revision " + revision + ". Review and install when ready.");
+  } catch (error) {
+    if (job === restore) restoreError(error, false);
+  } finally {
+    if (job === restore) {
+      job.busy = null;
+      historyControls();
+    }
+  }
+});
+
+action("restore-publish", async (_, session) => {
+  const job = restore;
+  if (!job.body || job.busy || job.source !== historyView.source || job.expected !== historyView.current ||
+      job.file !== restoreFile.files[0] || session.installing || rollout.busy === "publishing") return;
+  const body = job.body;
+  job.body = null;
+  job.busy = "publishing";
+  restoreNote("Installing restored policy...");
+  historyControls();
+  rolloutControls();
+  try {
+    const result = await request(policyPath(session) + "/rollback", { method: "POST", body }, session);
+    if (job !== restore) return;
+    restoreReply(result, session, job, false);
+    clearHistory("Refreshing policy history...", true);
+    void loadHistory().then(() => {
+      if (session === scope && !restore.busy && !historyView.source) {
+        restoreNote("Restored policy installed as revision " + job.revision + ".");
+      }
+    });
+    resetFleet();
+    void loadFleet();
+  } catch (error) {
+    if (job === restore) restoreError(error, true);
+  } finally {
+    if (job === restore) {
+      job.busy = null;
+      historyControls();
+    }
+    if (session === scope) rolloutControls();
+  }
+});
+
 action("scope", async (values) => {
   scope.abort.abort();
   const session = {
@@ -472,6 +698,8 @@ action("scope", async (values) => {
   };
   scope = session;
   el("scope").elements.token.value = "";
+  clearHistory("Connect to view this machine\x27s policy history.", true);
+  void loadHistory();
   const chosenTarget = rolloutTarget.value;
   el("rollout-form").reset();
   rolloutTarget.value = chosenTarget;
@@ -493,23 +721,24 @@ action("scope", async (values) => {
 action("install", async (values, session) => {
   const doc = values.get("document");
   if (doc.size <= 0 || doc.size > 256 * 1024) throw new Error("Choose a signed JSON document under 256 KiB.");
-  if (session.installing || rollout.busy === "publishing") {
+  if (session.installing || rollout.busy === "publishing" || restore.busy === "publishing") {
     throw new Error("Wait for the current policy operation to finish.");
   }
   const path = values.get("kind") === "policy" ? machine(session) + "/policy" : "/license";
   session.installing = true;
+  clearHistory("Reload policy history after the signed document installation.");
   if (values.get("kind") === "license") resetGroup("Reload the group after installing the license.");
   resetRollout("Preview the batch again after the signed document installation.");
   try {
     await request(path, { method: "PUT", body: JSON.stringify({ signed: await doc.text() }) }, session);
     el("install").reset();
     resetFleet();
-    await Promise.all([refresh(session), loadFleet()]);
+    await Promise.all([refresh(session), loadFleet(), loadHistory()]);
     session.abort.signal.throwIfAborted();
     message("Signed document installed.");
   } finally {
     session.installing = false;
-    if (session === scope) rolloutControls();
+    if (session === scope) { rolloutControls(); historyControls(); }
   }
 });
 

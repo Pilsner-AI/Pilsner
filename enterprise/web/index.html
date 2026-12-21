@@ -10,7 +10,7 @@
 <body>
 <header class="masthead">
   <a class="brand" href="/console"><span class="seal" aria-hidden="true">P</span> Pilsner <small>Enterprise</small></a>
-  <nav aria-label="Console sections"><a href="#fleet">Fleet</a><a href="#license">License</a><a href="#machine-groups">Machine groups</a><a href="#rollout">Rollout</a><a href="#directory">Directory</a><a href="#audit">Audit</a></nav>
+  <nav aria-label="Console sections"><a href="#fleet">Fleet</a><a href="#license">License</a><a href="#policy-history">Policy history</a><a href="#machine-groups">Machine groups</a><a href="#rollout">Rollout</a><a href="#directory">Directory</a><a href="#audit">Audit</a></nav>
 </header>
 <main>
 <section class="intro">
@@ -61,8 +61,29 @@
     </form>
   </section>
 
+  <section id="policy-history" class="panel fleet rollout" aria-labelledby="history-title">
+    <div class="fleet-heading">
+      <div><p class="eyebrow">03 / Policy history</p><h2 id="history-title">Machine policy history</h2></div>
+      <button type="button" class="secondary" id="history-latest" aria-controls="history-rows" disabled>Load latest revisions</button>
+    </div>
+    <p id="history-note" class="notice" role="status">Connect to view this machine's policy history.</p>
+    <ul id="history-rows" class="fleet-rows" aria-label="Policy revisions"></ul>
+    <button type="button" class="secondary" id="history-older" aria-controls="history-rows" disabled>Load older revisions</button>
+    <form id="restore-form">
+      <h3>Restore a historical policy</h3>
+      <p id="restore-help">Select a historical revision, then upload a signed JSON restore file (up to 2 MiB). The restored policy is installed as a new revision.</p>
+      <p id="restore-source">No historical revision selected.</p>
+      <label>Signed restore file<input id="restore-file" type="file" accept="application/json,.json" aria-describedby="restore-help restore-source" disabled></label>
+      <div class="actions">
+        <button type="submit" class="secondary" id="restore-preview" aria-controls="restore-note" disabled>Preview restore</button>
+        <button type="button" id="restore-publish" aria-controls="restore-note" disabled>Install restored policy</button>
+      </div>
+    </form>
+    <p id="restore-note" class="notice" role="status"></p>
+  </section>
+
   <section id="machine-groups" class="panel fleet rollout" aria-labelledby="machine-groups-title">
-    <p class="eyebrow">03 / Machine groups</p>
+    <p class="eyebrow">04 / Machine groups</p>
     <h2 id="machine-groups-title">Manage machine groups</h2>
     <p>Load a group by name to review its members or create it if missing. Use up to 100 distinct enrolled machine IDs with the current license revision. Saving an empty list disables the group.</p>
     <form id="group-load">
@@ -79,7 +100,7 @@
   </section>
 
   <section id="rollout" class="panel fleet rollout" aria-labelledby="rollout-title">
-    <p class="eyebrow">04 / Policy rollout</p>
+    <p class="eyebrow">05 / Policy rollout</p>
     <h2 id="rollout-title">Roll out signed policies</h2>
     <p id="rollout-help">Select one signed policy batch in JSON (up to 2 MiB). Preview which machines will change, then publish that same file when ready.</p>
     <form id="rollout-form">
@@ -100,7 +121,7 @@
   </section>
 
   <section id="directory" class="panel">
-    <p class="eyebrow">05 / Identity</p>
+    <p class="eyebrow">06 / Identity</p>
     <h2>Directory</h2>
     <p>Look up users and groups, or revoke a user's current sessions by directory ID.</p>
     <div class="actions"><button type="button" class="secondary" id="users">Load users</button><button type="button" class="secondary" id="groups">Load groups</button></div>
@@ -119,7 +140,7 @@
   </section>
 
   <section id="audit" class="panel audit">
-    <p class="eyebrow">06 / Activity</p>
+    <p class="eyebrow">07 / Activity</p>
     <h2>Audit trail</h2>
     <div class="audit-wrap"><table><thead><tr><th scope="col">Sequence</th><th scope="col">Time (UTC)</th><th scope="col">Event</th><th scope="col">Object</th></tr></thead><tbody id="audit-rows"></tbody></table></div>
     <button type="button" class="secondary" id="more">Load audit events</button>

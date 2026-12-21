@@ -14,10 +14,13 @@ use std::{net::IpAddr, time::Duration};
 use url::Url;
 
 mod groups;
+mod history;
 mod inventory;
 mod refresh;
 mod rollout;
 pub use groups::{GroupPolicyRollout, MachineGroup, MachineGroupUpdate};
+pub use history::{PolicyHistory, PolicyRevision, PolicyRollback, PolicyRollbackResult};
+pub(crate) use history::{backfill_policy_history, record_policy_history};
 pub use inventory::{FleetInventory, FleetMachine, FleetMachineState};
 pub use refresh::{RefreshEvent, RefreshLock, RefreshSchedule};
 pub use rollout::{

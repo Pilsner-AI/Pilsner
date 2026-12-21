@@ -134,6 +134,10 @@ impl Store {
         // Schema creation and legacy cursor migration must succeed together.
         // Keep FULL durability without a separate commit for every table.
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let has_policy_history: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='policy_history')",
+            [], |row| row.get(0),
+        )?;
         tx.execute_batch(
             "CREATE TABLE IF NOT EXISTS licenses (
                 organization_id TEXT PRIMARY KEY NOT NULL,
@@ -144,6 +148,21 @@ impl Store {
                 machine_id TEXT NOT NULL,
                 signed TEXT NOT NULL,
                 PRIMARY KEY (organization_id, machine_id)
+             ) STRICT;
+             CREATE TABLE IF NOT EXISTS policy_history (
+                organization_id TEXT NOT NULL,
+                machine_id TEXT NOT NULL,
+                revision INTEGER NOT NULL CHECK (revision > 0),
+                license_revision INTEGER NOT NULL,
+                issued_at INTEGER NOT NULL,
+                expires_at INTEGER NOT NULL,
+                installed_at INTEGER,
+                rule_count INTEGER NOT NULL,
+                restriction_count INTEGER NOT NULL,
+                restored_from INTEGER,
+                restore_expected_revision INTEGER,
+                signed TEXT NOT NULL,
+                PRIMARY KEY (organization_id,machine_id,revision)
              ) STRICT;
              CREATE TABLE IF NOT EXISTS live_approvals (
                 token_hash BLOB PRIMARY KEY, organization_id TEXT NOT NULL,
@@ -288,6 +307,9 @@ impl Store {
         if legacy {
             tx.execute_batch("INSERT OR IGNORE INTO audit_offsets SELECT organization_id,sink,sequence FROM audit_checkpoints;
                 DROP TABLE audit_checkpoints;")?;
+        }
+        if !has_policy_history {
+            crate::fleet::backfill_policy_history(&tx, &policy)?;
         }
         tx.commit()?;
         Ok(Self::from_connection(db, license, policy))
@@ -539,6 +561,7 @@ impl Store {
              ON CONFLICT (organization_id, machine_id) DO UPDATE SET signed = excluded.signed",
             params![org_id, machine_id, signed],
         )?;
+        crate::fleet::record_policy_history(tx, incoming, signed, Some(now))?;
         Self::audit(
             tx,
             now,

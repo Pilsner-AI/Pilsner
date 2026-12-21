@@ -30,10 +30,22 @@ The dba46778 release with the standard checkpoint schedule completed the
 replays, 40 restart replays, two restarts and clean integrity. The three
 epochs recorded 33, 61 and 41 slow admissions; the longest measured
 admission commit was 2.030 seconds. See host-126-rehearsal-01.jsonl.
-The 24-hour run started 2026-12-21 at 15:11 UTC with the same SHA-256
+The seventh 24-hour attempt started 2026-12-21 at 15:11 UTC with SHA-256
 5bebbba0583cea251f9abfa1d72b75cef00fcc511f886848f597e45db303d539.
-See host-126-24h-01.jsonl. Require a passing final record, 86,400 active
-seconds, three restarts and unchanged 25-second operation deadlines.
+It failed on all 20 workers before the first restart at 2,151.837 seconds.
+It completed 34,360 turns and 8,581 same-epoch replays. The stopped
+provider ledgers contained all confirmations plus 13 more records; this
+run did not establish their per-turn database outcomes. The queue was
+empty, all 20 agents were idle and the full SQLite integrity check passed.
+The quick check exceeded its budget. See host-126-24h-01.jsonl.
+
+The slowest observed nonterminal write took 73 microseconds in SQL and
+22.464 seconds in commit. The longest recorded admission commit took
+4.196 seconds; writer queue delay reached 23.865 seconds. The slowest
+completed PASSIVE checkpoint took 32.112 seconds; the maximum successful
+foreground trim was 18.999 ms. Checkpoint maxima alone cannot show
+overlap with the timed commit. Keep the 25-second deadlines, SQLite
+durability and three planned restarts for future 86,400-active-second runs.
 
 The sixth long-run attempt used the experimental checkpoint worker on
 the exact binary from the paired runs below. At 8,884.604 seconds the first

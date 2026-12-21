@@ -71,6 +71,23 @@ enum Command {
         machine: String,
         signed: PathBuf,
     },
+    /// List recent policy revision metadata, newest first.
+    PolicyHistory {
+        organization: String,
+        machine: String,
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..=i64::MAX as u64))]
+        before: Option<u64>,
+        #[arg(long, default_value_t = 25, value_parser = clap::value_parser!(u16).range(1..=100))]
+        limit: u16,
+    },
+    /// Preview a freshly signed restoration of a previous policy. Publish only with --apply.
+    RollbackPolicy {
+        organization: String,
+        machine: String,
+        request_file: PathBuf,
+        #[arg(long)]
+        apply: bool,
+    },
     ReconcilePolicy {
         organization: String,
         machine: String,
@@ -376,6 +393,7 @@ async fn main() -> Result<()> {
             | Command::SimulateDraftPolicy { .. }
             | Command::Fleet { .. }
             | Command::MachineGroup { .. }
+            | Command::PolicyHistory { .. }
     ) {
         Store::open_read_only(&database, license, policy)?
     } else {
@@ -442,6 +460,29 @@ async fn main() -> Result<()> {
             machine,
             signed,
         } => print(store.install_policy(&organization, &machine, &read(&signed)?, now)?),
+        Command::PolicyHistory {
+            organization,
+            machine,
+            before,
+            limit,
+        } => {
+            print(store.policy_history(&organization, &machine, before, usize::from(limit), now)?)
+        }
+        Command::RollbackPolicy {
+            organization,
+            machine,
+            request_file,
+            apply,
+        } => {
+            let request = policy_input(request_file, fleet::MAX_ROLLOUT_BYTES, "rollback")?;
+            print(store.rollback_policy(
+                &organization,
+                &machine,
+                &request,
+                !apply,
+                utc_seconds(),
+            )?)
+        }
         Command::ReconcilePolicy {
             organization,
             machine,

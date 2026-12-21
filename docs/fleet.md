@@ -166,3 +166,42 @@ pilsner-enterprise --db management.sqlite --trust-file trust.json machine-group 
 pilsner-enterprise --db management.sqlite --trust-file trust.json rollout-policies ORG grouped.json --group canary
 pilsner-enterprise --db management.sqlite --trust-file trust.json rollout-policies ORG grouped.json --group canary --apply
 ```
+
+## Restore a policy as a new revision
+
+Open **Policy history** for a licensed, enrolled machine. The service
+retains the newest 100 installed policy revisions per organization and
+machine, including changes made through individual or group batches.
+The first database upgrade records the verified current policy with an
+unknown install time. It cannot reconstruct already superseded leases.
+History lists timestamps, counts and restore provenance. It does not return
+the signed envelope, subjects, rules or resources. Protect database backups
+like the policy files; stored history includes the original signed policies.
+
+Select the earlier revision. Use the organization's independent policy
+signer to issue the same ordered rules and restrictions at a higher
+revision, bound to the current machine, license and validity window. The
+historical signing key must still be trusted. Do not reinstall an old
+envelope. For example, to restore the behavior of revision 5 over 8,
+put the newly signed revision 9 in restore.json:
+
+```json
+{"expected_revision":8,"source_revision":5,"signed":"<new signed envelope>"}
+```
+
+Upload the file, choose **Preview restore**, check the machine and
+revisions, then **Install restored policy**. The CLI also previews by default:
+
+```sh
+pilsner-enterprise --db management.sqlite --trust-file trust.json policy-history ORG build-01 --limit 25
+pilsner-enterprise --db management.sqlite --trust-file trust.json rollback-policy ORG build-01 restore.json
+pilsner-enterprise --db management.sqlite --trust-file trust.json rollback-policy ORG build-01 restore.json --apply
+```
+
+Under `/v1/organizations/{org}/machines/{machine}/policy`, readers use
+`GET /history?limit=25` and the exclusive `before` cursor from
+`next_before`. Administrators POST the same request to `/rollback/preview`
+and `/rollback`. A different head or mismatched policy is a conflict.
+Refresh and review again. An expired lease cannot be published. Replaying
+the same successful restore while it is current and valid is a no-op.
+Check fleet delivery separately; publication does not confirm host adoption.

@@ -178,6 +178,18 @@ impl Management {
                 post(fetch_machine_policy).layer(DefaultBodyLimit::max(4_096)),
             )
             .route(
+                "/v1/organizations/{org}/machines/{machine}/policy/history",
+                get(policy_history),
+            )
+            .route(
+                "/v1/organizations/{org}/machines/{machine}/policy/rollback/preview",
+                post(rollback_policy::<true>).layer(DefaultBodyLimit::max(MAX_ROLLOUT_BYTES)),
+            )
+            .route(
+                "/v1/organizations/{org}/machines/{machine}/policy/rollback",
+                post(rollback_policy::<false>).layer(DefaultBodyLimit::max(MAX_ROLLOUT_BYTES)),
+            )
+            .route(
                 "/v1/organizations/{org}/machines/{machine}/evaluate",
                 post(evaluate),
             )
@@ -571,6 +583,41 @@ async fn policy_rollout<const PREVIEW: bool>(
     let batch: PolicyRollout = admin_input(&state, &org, request).await?;
     let result = state
         .db(move |store, now| store.rollout_policies(&org, &batch, PREVIEW, now))
+        .await?;
+    Ok(([(axum::http::header::CACHE_CONTROL, "no-store")], result))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HistoryPage {
+    before: Option<u64>,
+    limit: Option<usize>,
+}
+
+async fn policy_history(
+    State(state): State<Management>,
+    Path((org, machine)): Path<(String, String)>,
+    headers: HeaderMap,
+    query: Result<Query<HistoryPage>, axum::extract::rejection::QueryRejection>,
+) -> Result<impl IntoResponse, ApiError> {
+    state.authorize(&headers, &org, false)?;
+    let Query(page) = query.map_err(|_| ApiError::Store(StoreError::InvalidPaging))?;
+    let result = state
+        .db(move |store, now| {
+            store.policy_history(&org, &machine, page.before, page.limit.unwrap_or(25), now)
+        })
+        .await?;
+    Ok(([(axum::http::header::CACHE_CONTROL, "no-store")], result))
+}
+
+async fn rollback_policy<const PREVIEW: bool>(
+    State(state): State<Management>,
+    Path((org, machine)): Path<(String, String)>,
+    request: Request,
+) -> Result<impl IntoResponse, ApiError> {
+    let change: crate::fleet::PolicyRollback = admin_input(&state, &org, request).await?;
+    let result = state
+        .db(move |store, now| store.rollback_policy(&org, &machine, &change, PREVIEW, now))
         .await?;
     Ok(([(axum::http::header::CACHE_CONTROL, "no-store")], result))
 }

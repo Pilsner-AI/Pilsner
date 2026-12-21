@@ -5,6 +5,15 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+At the paid-through instant, reset enrollment, revoke approvals and audit
+settings updates now return 422 and preserve stored state. History retains
+the newest 100 revisions per machine. Preview and exact replay did not
+change history or the audit sequence. The first integration returned 409
+for an expired proposed lease; it now returns 422 while revision conflicts
+remain 409. CLI, HTTP, Chromium (synthetic and live loopback), 47 Enterprise
+tests, formatting and strict Clippy passed. Two opt-in tests were ignored.
+See policy-history-133-integrated-02.log and [fleet operations](fleet.md).
+
 Machine groups passed the CLI, HTTP, and both Chromium fixtures. In the
 real service exercise a group changed between preview and publish. The
 old batch was refused without installing policy; reload, review and a new

@@ -43,6 +43,11 @@ is 24 hours, clipped to the license end. The installation receives verification
 keys, never the commercial signing key. Test issuer, management and host packages
 independently before a deployment rehearsal.
 
+Use [machine groups and policy history](fleet.md) to stage changes and
+restore earlier rules with a new signature. At the exact license boundary
+administrators can no longer reset enrollment, revoke approval records or
+change audit settings. Existing data remains available for recovery.
+
 Run the machine refresh process under a supervisor as described in
 [fleet refresh](fleet-refresh.md). Recurring fetches and retries use stable
 machine-specific offsets; the first fetch remains immediate. See

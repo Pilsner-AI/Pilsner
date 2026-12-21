@@ -294,6 +294,23 @@ try {
   await refresh.click();
   await row(machine).getByText("Served", { exact: true }).waitFor();
 
+  const history = page.getByRole("region", { name: "Machine policy history" });
+  await history.getByRole("button", { name: "Load latest revisions" }).click();
+  await history.getByRole("button", { name: "Select revision 2" }).click();
+  const restore = join(temp, "restore.json");
+  await privateFile(restore, JSON.stringify({ expected_revision: 3, source_revision: 2, signed: policy(2, 4) }));
+  await history.getByLabel("Signed restore file").setInputFiles(restore);
+  await history.getByRole("button", { name: "Preview restore" }).click();
+  await history.locator("#restore-note").getByText("Preview: restore revision 2 as revision 4.").waitFor();
+  const beforeRestore = await cli(managementDb, "fleet", org, "--limit", "1");
+  assert.equal(beforeRestore.machines[0].policy_revision, 3);
+  await history.getByRole("button", { name: "Install restored policy" }).click();
+  await history.locator("#restore-note").getByText("Restored policy installed as revision 4.").waitFor();
+  await history.getByText("Restored from revision 2").waitFor();
+  const restored = await cli(machineDb, "reconcile-policy", org, machine,
+    "--management-origin", origin, "--key-file", keyFile);
+  assert.equal(restored.policy_revision, 4);
+
   await connect(org, reader);
   await notice("Showing 2 machines for " + org + ".");
   await connect("denied-organization", reader);

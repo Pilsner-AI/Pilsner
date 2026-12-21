@@ -16,6 +16,9 @@ const batch = (machine) => JSON.stringify({
   license_revision: 7, policies: [{ machine_id: machine, signed: rawPolicy }],
 }, null, 2);
 let rolloutOutcome = 200;
+let latestPolicy = 3;
+let restoreStatus = 200;
+const restores = [];
 let savedGroup;
 const groupWrites = [];
 let delayGroup = false;
@@ -58,6 +61,33 @@ const server = createServer(async (req, res) => {
   }
   if (url.pathname === "/favicon.ico") {
     res.writeHead(204).end();
+    return;
+  }
+  if (url.pathname.startsWith("/v1/organizations/alpha/machines/node/policy/")) {
+    res.setHeader("Content-Type", "application/json");
+    if (url.pathname.endsWith("/history")) {
+      const before = url.searchParams.get("before");
+      const entries = before ? [1] : [latestPolicy, 2];
+      res.end(JSON.stringify({ organization_id: "alpha", machine_id: "node", current_revision: latestPolicy,
+        revisions: entries.map((revision) => ({ revision, license_revision: 7, issued_at: start,
+          expires_at: start + 120, installed_at: start, rule_count: 2, restriction_count: 0,
+          restored_from: revision === 4 ? 1 : null })),
+        next_before: before ? null : 2 }));
+    } else {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = Buffer.concat(chunks).toString("utf8");
+      const fields = JSON.parse(body);
+      const preview = url.pathname.endsWith("/preview");
+      restores.push({ preview, body });
+      if (restoreStatus !== 200) {
+        res.writeHead(restoreStatus).end(JSON.stringify({ detail: rawPolicy }));
+      } else {
+        if (!preview) latestPolicy = 4;
+        res.end(JSON.stringify({ organization_id: "alpha", machine_id: "node",
+          source_revision: fields.source_revision, revision: 4, preview, changed: true }));
+      }
+    }
     return;
   }
   const group = /^\/v1\/organizations\/(alpha|beta)\/machine-groups\/([a-z-]+)$/.exec(url.pathname);
@@ -279,6 +309,51 @@ try {
   assert.ok(pendingPreview, "preview did not reach the fixture");
   pendingPreview();
   holdPreview = false;
+
+  const history = page.getByRole("region", { name: "Machine policy history" });
+  const historyStatus = history.locator("#history-note");
+  const restoreNote = history.locator("#restore-note");
+  const latestHistory = history.getByRole("button", { name: "Load latest revisions" });
+  const olderHistory = history.getByRole("button", { name: "Load older revisions" });
+  const restorePreview = history.getByRole("button", { name: "Preview restore" });
+  const installRestore = history.getByRole("button", { name: "Install restored policy" });
+  const restoreFile = history.getByLabel("Signed restore file");
+  function selectRestore(source_revision) {
+    return restoreFile.setInputFiles({ name: "restore.json", mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify({ expected_revision: 3, source_revision, signed: rawPolicy })) });
+  }
+  await historyStatus.getByText("Current revision: 3.").waitFor();
+  await history.getByRole("button", { name: "Select revision 2" }).click();
+  await selectRestore(2);
+  await restorePreview.click();
+  await restoreNote.getByText("Preview: restore revision 2 as revision 4.").waitFor();
+  assert.deepEqual(restores.map(({ preview }) => preview), [true]);
+  await olderHistory.click();
+  await history.getByRole("button", { name: "Select revision 1" }).waitFor();
+  assert.ok(await installRestore.isDisabled());
+  await history.getByRole("button", { name: "Select revision 1" }).click();
+  await selectRestore(1);
+  restoreStatus = 422;
+  await restorePreview.click();
+  await restoreNote.getByText("The signed restore is expired or invalid.").waitFor();
+  restoreStatus = 200;
+  await restorePreview.click();
+  await restoreNote.getByText("Preview: restore revision 1 as revision 4.").waitFor();
+  restoreStatus = 409;
+  await installRestore.click();
+  await restoreNote.getByText("The current policy changed.").waitFor();
+  assert.ok(await installRestore.isDisabled());
+  restoreStatus = 200;
+  await latestHistory.click();
+  await olderHistory.click();
+  await history.getByRole("button", { name: "Select revision 1" }).click();
+  await restorePreview.click();
+  await restoreNote.getByText("Preview: restore revision 1 as revision 4.").waitFor();
+  await installRestore.click();
+  await restoreNote.getByText("Restored policy installed as revision 4.").waitFor();
+  await history.getByText("Restored from revision 1").waitFor();
+  assert.equal(restores.at(-1).body, restores.at(-2).body);
+  assert.ok(!(await history.innerText()).includes(rawPolicy));
 
   const groups = page.getByRole("region", { name: "Manage machine groups" });
   const groupName = groups.getByLabel("Group ID");
