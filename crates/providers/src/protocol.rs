@@ -57,6 +57,7 @@ pub struct Session {
     claude_interactive: bool,
     claude_init: Option<Instant>,
     claude_private_tools: HashSet<String>,
+    claude_question_snapshots: HashSet<String>,
 }
 
 enum CodexSetup {
@@ -154,6 +155,7 @@ impl Session {
             claude_interactive,
             claude_init: None,
             claude_private_tools: HashSet::new(),
+            claude_question_snapshots: HashSet::new(),
         }
     }
 
@@ -810,7 +812,26 @@ impl Session {
         Ok(())
     }
 
-    fn claude_private_echo(&mut self, frame: &Value, kind: &str) -> Result<bool, ProviderError> {
+    fn claude_assistant_text(&mut self, frame: &Value, next: &mut Step) {
+        if !self.has_delta
+            && let Some(content) = frame.pointer("/message/content").and_then(Value::as_array)
+        {
+            for item in content {
+                if item["type"] == "text"
+                    && let Some(text) = item["text"].as_str()
+                {
+                    self.text(text, next);
+                }
+            }
+        }
+    }
+
+    fn claude_private_echo(
+        &mut self,
+        frame: &Value,
+        kind: &str,
+        next: &mut Step,
+    ) -> Result<bool, ProviderError> {
         let private =
             |item: &Value| item["type"] == "tool_use" && item["name"] == "AskUserQuestion";
         let block = &frame["event"]["content_block"];
@@ -829,6 +850,33 @@ impl Session {
             }
         }
         if saw_private {
+            // Only top-level narration before the question is public. A child
+            // echo or a replayed snapshot must never append a second copy.
+            let expected = self
+                .session_id
+                .as_deref()
+                .or(self.request.session_id.as_deref());
+            if kind == "assistant"
+                && frame["parent_tool_use_id"].is_null()
+                && expected.is_some()
+                && frame["session_id"].as_str() == expected
+                && let Some(items) = content
+                && let Some(index) = items.iter().position(private)
+                && let Some(id) = items[index]["id"].as_str()
+                && self.claude_question_snapshots.insert(id.to_owned())
+            {
+                if !self.has_delta {
+                    for item in &items[..index] {
+                        if item["type"] == "text"
+                            && let Some(text) = item["text"].as_str()
+                        {
+                            self.text(text, next);
+                        }
+                    }
+                }
+                // The response after the question is a new assistant message.
+                self.has_delta = false;
+            }
             return Ok(true);
         }
         if kind == "stream_event" && frame["event"]["delta"]["type"] == "input_json_delta" {
@@ -902,7 +950,7 @@ impl Session {
             }
             _ => {}
         }
-        if self.claude_interactive && self.claude_private_echo(frame, kind)? {
+        if self.claude_interactive && self.claude_private_echo(frame, kind, next)? {
             return Ok(None);
         }
 
@@ -948,17 +996,7 @@ impl Session {
                 }
                 _ => {}
             },
-            "assistant" if !self.has_delta => {
-                if let Some(content) = frame.pointer("/message/content").and_then(Value::as_array) {
-                    for item in content {
-                        if str_at(item, &["/type"]) == Some("text")
-                            && let Some(text) = str_at(item, &["/text"])
-                        {
-                            self.text(text, next);
-                        }
-                    }
-                }
-            }
+            "assistant" => self.claude_assistant_text(frame, next),
             "result" => {
                 let sample = usage::claude(
                     frame,

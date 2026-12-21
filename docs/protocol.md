@@ -812,7 +812,7 @@ rules govern callbacks only; they cannot intercept actions that the provider
 performs on its own. Schedules do not accept the option.
 
 With `pilsnerPermissionOptions`, the local permission listing can opt in
-to per-request `acceptsInput` and `acceptsMessage` flags. For Codex and Muse public
+to per-request `acceptsInput` and `acceptsMessage` flags. For Codex, Claude and Muse public
 questions only, an explicit allow uses `updatedInput.answers` keyed by
 question header. The adapter resolves the native IDs in memory. Other
 approvals cannot change tool inputs. Denial notes are for the authorized
@@ -836,6 +836,15 @@ Only live public requests carry `metadata.pilsnerQuestion: true`. This
 marker appears in both pending snapshots and permission events. Inspecting
 never resolves a permission. A subsequent `agent_permission_response` uses
 the permission ID, not the lookup correlation ID.
+
+With a listener, Claude uses `--permission-prompt-tool=stdio` and a
+correlated initialization exchange before the first user frame. A
+`can_use_tool` request receives one decision for the matching tool-use ID.
+The native input remains on the host. An answer to `AskUserQuestion`
+uses normalized headers in Pilsner and full question text in the native
+response. An explicit denial can include a message. Withdrawals retire
+the corresponding request. A display name alone never grants access.
+Without a listener the one-shot launch closes stdin after the prompt.
 
 `pilsnerManagedWorktrees` enables local-session `managed.worktree.create`,
 `managed.worktree.list` and `managed.worktree.archive`. These use the same

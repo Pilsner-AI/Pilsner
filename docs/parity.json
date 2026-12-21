@@ -6632,9 +6632,16 @@
     "capability": "claude-code.md",
     "source": "paseo/public-docs/supported-providers/claude-code.md",
     "target": "providers",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Discovery, run, stream, cancel, resume",
-    "evidence": []
+    "evidence": [
+      "crates/providers/src/permission/claude.rs",
+      "crates/providers/tests/claude_controls.rs",
+      "crates/providers/tests/streams.rs",
+      "tests/claude_permissions_journey.py",
+      "tests/provider_logs_cli_journey.py",
+      "tests/provider_jobs_journey.py"
+    ]
   },
   {
     "id": "PROVIDER-88210B01BD2D",
@@ -6668,9 +6675,16 @@
     "capability": "claude-code.zh-CN.md",
     "source": "paseo/public-docs/supported-providers/claude-code.zh-CN.md",
     "target": "providers",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Discovery, run, stream, cancel, resume",
-    "evidence": []
+    "evidence": [
+      "crates/providers/src/permission/claude.rs",
+      "crates/providers/tests/claude_controls.rs",
+      "crates/providers/tests/streams.rs",
+      "tests/claude_permissions_journey.py",
+      "tests/provider_logs_cli_journey.py",
+      "tests/provider_jobs_journey.py"
+    ]
   },
   {
     "id": "PROVIDER-A0DCCD2167C4",

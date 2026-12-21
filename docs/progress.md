@@ -5,6 +5,15 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Claude's interactive stream passed synthetic initialization, allow, deny,
+question, withdrawal, timeout, cancellation and restart cases. The initial
+one-shot process test exposed a retained stdin handle. Closing it restored
+EOF while preserving native result delivery. The mixed-message fixture
+retained the active session's pre-question explanation exactly once and
+omitted private tool echoes. All 82 provider tests, strict Clippy, six
+CLI journeys and two Chromium checks passed in claude-integrated-103-03.log.
+An installed Claude version and authenticated account remain unqualified.
+
 The desktop owner and password WebSocket fixtures checked the new public
 question lookup, stale and wrong-agent IDs, and refusal after restart.
 Chromium inspected Codex questions explicitly and returned exactly one

@@ -7,7 +7,8 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M2.07, M2.13 Claude interactive permissions | In progress | Coordinator, transport, provider and journey workers | Verify the SDK initialization, can_use_tool request, denial, question inspection and cancellation with an isolated stream-JSON process. |
+| M5.05, M5.07 Named workflow values | In progress | Coordinator, expression and fixture workers | Validate indirect references, skip lazily, pin declarations across restart and store a bounded final result privately. |
+| M2.07, M2.13 Claude interactive permissions | Verified with fixtures | Coordinator, transport, provider and journey workers | 82 Rust provider tests, CLI owner decisions, private questions, withdrawal and restart, job roster and Chromium permissions passed (claude-integrated-103-03.log). |
 | M2.13, M3.08 Graphical questions | Verified locally | Coordinator, SDK, UI and fixture workers | Owner scope, live and snapshot redaction, protected refusal, explicit reveal and exactly one answer per turn at 1380/390 px passed (questions-rust-102-01.log, questions-web-102-02.log). |
 | M5.05, M5.07 Conditional workflows | Verified locally | Coordinator and Hub workers | Schema 16, typed inputs, nested results and skipped steps. Both CLI journeys, Chromium, Clippy and all 27 isolated PostgreSQL cases passed (hub-conditions-100-01.log, hub-conditions-postgres-100-01.log). |
 | M9.03 Checkpoint scheduling | Experiment | Storage worker and coordinator | Compare frame-aware wakeups and worker fallback with the same release, workload and operation deadlines. Keep the shipping defaults until there is evidence. |
@@ -201,7 +202,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M5.14 Calendar presets | Verified locally | Coordinator | Minute and hour previews, DST gaps and folds, interval phase and saved schedule review passed 18 Rust tests and Chromium. |
 | M2.16 Grok and Kimi usage | Pending | Coordinator | Native Grok and Kimi transport passed offline. Qualify with separate accounts. Kimi CLI discovery and automatic renewal are not implemented. |
 | M2.17 Run isolation and output | Verified locally | Coordinator | Native Codex schema forwarding, private queue migration, bounded retries, interrupted waiting and replay after unrelated messages passed locally. Verify vendor-specific schema support on dedicated accounts. |
-| M2.13, M2.17 Permission options | Pending | Coordinator | Qualify live vendors and additional providers. Protect secret entries; Claude interactive permission support is separate. |
+| M2.13, M2.17 Permission options | Pending | Coordinator | Qualify live vendors and additional providers. Verify interactive Claude on supported installed versions. |
 | M8.12 Payment qualification | Deferred | Owner / coordinator | Use Stripe test mode only when the purchasing flow needs it; no production charges. |
 
 ## Recently verified

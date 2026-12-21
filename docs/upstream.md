@@ -26,3 +26,9 @@ Project cloning uses the behavior in the pinned Paseo
 and `packages/server/src/server/session.ts` as references. The Rust host
 adds durable operation keys, an explicit GitHub host allowlist, no-follow
 directory traversal and a no-replace publication step.
+
+The Rust Claude transport uses the stream JSON contract from
+`@anthropic-ai/claude-agent-sdk` 0.3.326, verified against the
+v0.21.3 Paseo npm lockfile's SHA-512 digest. The pinned Claude provider's
+`question-response.test.ts` and `agent.progress-updates.real.e2e.test.ts`
+are behavioral references. The SDK archive is not part of the Rust build.

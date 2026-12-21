@@ -354,6 +354,12 @@ elif provider == "claude":
     if os.environ.get("THINKING_FIXTURE"):
         assert argv[argv.index("--effort") + 1] == "high"
     req = read()
+    if "--permission-prompt-tool=stdio" in argv:
+        assert req["type"] == "control_request" and req["request"]["subtype"] == "initialize"
+        out({"type": "control_response", "response": {
+            "subtype": "success", "request_id": req["request_id"], "response": {},
+        }})
+        req = read()
     assert req["type"] == "user" and req["message"]["content"][0]["text"] == "hello"
     out({"type": "system", "subtype": "init", "session_id": "existing"})
     out({"type": "stream_event", "event": {"delta": {"type": "text_delta", "text": "hello"}}})

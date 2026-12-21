@@ -52,7 +52,7 @@ JOURNEYS = (
     "acp_owner_journey",
     "acp_bundled_journey",
     "acp_models_journey",
-    "muse_journey",
+    "claude_permissions_journey", "muse_journey",
     "muse_images_journey",
     "agent_mode_cli_journey", "usage_cli_journey", "terminal_cli_journey",
     "agent_list_cli_journey", "project_cli_journey",

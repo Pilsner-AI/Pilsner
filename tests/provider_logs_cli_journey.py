@@ -101,7 +101,12 @@ def provider(adapter, args):
             })
         emit(type="step_finish", sessionID=session)
     elif adapter == "claude":
-        assert "--include-partial-messages" in args, args
+        assert "--include-partial-messages" in args and "--permission-prompt-tool=stdio" in args
+        init = read()
+        assert init["type"] == "control_request" and init["request"]["subtype"] == "initialize"
+        emit(type="control_response", response={
+            "subtype": "success", "request_id": init["request_id"], "response": {},
+        })
         prompt = read()["message"]["content"][0]["text"]
         assert prompt in ("show tool activity", "show more tool activity")
         run = 1 if prompt == "show tool activity" else 2

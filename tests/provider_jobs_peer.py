@@ -105,7 +105,12 @@ def reply(request, **data):
 def main(root, adapter, args):
     session = "fixture-" + adapter + "-jobs"
     if adapter == "claude":
-        assert "--include-partial-messages" in args
+        assert "--include-partial-messages" in args and "--permission-prompt-tool=stdio" in args
+        init = read()
+        assert init["type"] == "control_request" and init["request"]["subtype"] == "initialize"
+        emit(type="control_response", response={
+            "subtype": "success", "request_id": init["request_id"], "response": {},
+        })
         prompt = read()["message"]["content"][0]["text"]
         assert prompt in (LIVE, QUIET)
         emit(type="system", subtype="init", session_id=session)

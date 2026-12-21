@@ -18,6 +18,7 @@ PRIVATE = "CLAUDE-FIXTURE-PRIVATE-"
 NATIVE = "claude-fixture-native-"
 DENIAL = "Synthetic owner denial"
 QUESTION = "Which " + PRIVATE + "color?"
+NARRATION = "The blue plan costs less. Please choose a color."
 NOTE = "What " + PRIVATE + "note?"
 ANSWER = PRIVATE + "chosen-note"
 READ_INPUT = {"file_path": "/fixture/" + PRIVATE + "file"}
@@ -91,6 +92,15 @@ def peer(root):
         (root / f"{case}.settled").touch()
 
     if case == "question":
+        emit({"type": "system", "subtype": "init", "session_id": SESSION})
+        mixed = {"type": "assistant", "session_id": SESSION, "message": {"content": [
+            {"type": "text", "text": NARRATION},
+            {"type": "tool_use", "id": NATIVE + case + "-use", "name": "AskUserQuestion",
+             "input": QUESTION_INPUT},
+            {"type": "text", "text": PRIVATE + "untrusted-suffix"},
+        ]}}
+        emit(mixed)
+        emit(mixed)
         ident = request(case, "AskUserQuestion", QUESTION_INPUT)
         expect_response(ident, behavior="allow", updatedInput={
             **QUESTION_INPUT, "answers": {QUESTION: "Blue, Red", NOTE: ANSWER},
@@ -234,6 +244,9 @@ def exercise(binary, root):
         done(agent, "question")
         cli("permit", "inspect", ref, req, fail=True)
         history = cli("logs", agent)
+        assert [row["data"]["text"] for row in history if row["kind"] == "text_delta"] == [
+            NARRATION, "Synthetic turn settled",
+        ]
 
         cancelled_agent = create()
         cli("send", cancelled_agent, "cancel")
