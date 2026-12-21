@@ -1,6 +1,7 @@
 use serde_json::{Map, Value, json};
 
 const MAX_ID: usize = 256;
+const MAX_SERVER_ID: usize = 128;
 const MAX_TITLE: usize = 256;
 const MAX_PATH: usize = 4096;
 const MAX_QUERY: usize = 1024;
@@ -10,6 +11,13 @@ const MAX_LABEL_VALUE: usize = 256;
 const MAX_METADATA_BYTES: usize = 16 * 1024;
 const MAX_METADATA_DEPTH: usize = 12;
 const AGENT_STATUSES: [&str; 5] = ["initializing", "idle", "running", "error", "closed"];
+
+pub(super) fn allows_paired(name: &str) -> bool {
+    matches!(
+        name,
+        "list_agents" | "list_workspaces" | "inspect_workspace" | "get_agent_status"
+    )
+}
 
 pub(super) fn definitions() -> Vec<Value> {
     let text = |max| json!({"type":"string","maxLength":max,"minLength":1});
@@ -120,9 +128,17 @@ fn definition(
     one_of: &[&str],
     read_only: bool,
 ) -> Value {
+    let paired = allows_paired(name);
     let mut schema = json!({
         "type":"object","properties":properties,"required":required,"additionalProperties":false
     });
+    if paired {
+        schema["properties"]["serverId"] = json!({
+            "type":"string","minLength":1,"maxLength":MAX_SERVER_ID,
+            "pattern":"^[A-Za-z0-9_-]{1,128}$",
+            "description":"Exact paired host ID from list_hosts. Host-level calls only. Remote inspection requires the full workspace or agent ID."
+        });
+    }
     if !one_of.is_empty() {
         schema["anyOf"] = Value::Array(
             one_of
@@ -133,7 +149,7 @@ fn definition(
     }
     json!({
         "name":name,"description":description,"inputSchema":schema,
-        "annotations":{"readOnlyHint":read_only,"destructiveHint":false,"openWorldHint":false}
+        "annotations":{"readOnlyHint":read_only,"destructiveHint":false,"openWorldHint":paired}
     })
 }
 
@@ -264,6 +280,40 @@ pub(super) fn prepare(name: &str, mut args: Value) -> Result<(&'static str, Valu
         }
     }
     Ok((rpc, args))
+}
+
+pub(super) fn prepare_paired(
+    name: &str,
+    mut input: Value,
+) -> Result<(&'static str, Value), &'static str> {
+    let selector = input
+        .as_object_mut()
+        .and_then(|args| args.remove("serverId"))
+        .ok_or("serverId is required for a paired host read")?;
+    let server_id = selector
+        .as_str()
+        .filter(|id| {
+            !id.is_empty()
+                && id.len() <= MAX_SERVER_ID
+                && id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+        })
+        .ok_or("invalid serverId")?;
+    if input.get("archived").is_some() || input.get("labels").is_some() {
+        return Err("paired host reads do not support archived or label filters");
+    }
+    let (method, args) = prepare(name, input)?;
+    if args["includeArchived"] == true || args["includeBackground"] == true {
+        return Err("paired host reads are limited to active foreground records");
+    }
+    if method == "workspace.inspect" && args.get("workspaceId").is_none() {
+        return Err("workspaceId is required for a paired host read");
+    }
+    Ok((
+        "mcp.host.read",
+        json!({"serverId":server_id,"method":method,"args":args}),
+    ))
 }
 
 fn validate_settings(settings: &Value) -> Result<(), &'static str> {

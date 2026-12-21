@@ -73,6 +73,18 @@ impl Call {
         agent: Option<&str>,
     ) -> Result<Self, &'static str> {
         let key = request_key(name, &mut input, workspace, agent)?;
+        if workspaces::allows_paired(name) && input.get("serverId").is_some() {
+            if workspace.is_some() || agent.is_some() {
+                return Err("paired host reads are unavailable in a launch scope");
+            }
+            let (method, args) = workspaces::prepare_paired(name, input)?;
+            return Ok(Self {
+                method,
+                args,
+                key,
+                reply: Reply::Direct,
+            });
+        }
         let legacy_listing =
             matches!(name, "list_workspaces" | "list_agents") && input.get("archived").is_some();
         let mut reply = Reply::Direct;
@@ -225,5 +237,114 @@ mod tests {
             modern.render(response.clone(), true).unwrap()["structuredContent"],
             response
         );
+    }
+    #[test]
+    fn paired_reads_route_normalized_public_arguments_without_a_local_fallback() {
+        for (tool, method, input, normalized) in [
+            (
+                "list_agents",
+                "agent.discover",
+                json!({"query":"  fixture  ","statuses":["idle"],"limit":4}),
+                json!({"query":"fixture","statuses":["idle"],"limit":4,"includeArchived":false,"includeBackground":false}),
+            ),
+            (
+                "list_workspaces",
+                "workspace.discover",
+                json!({"projectId":" project "}),
+                json!({"projectId":"project","includeBackground":false,"limit":20}),
+            ),
+            (
+                "inspect_workspace",
+                "workspace.inspect",
+                json!({"workspaceId":" ws_fixture "}),
+                json!({"workspaceId":"ws_fixture"}),
+            ),
+            (
+                "get_agent_status",
+                "agent.status",
+                json!({"agentId":" agt_fixture "}),
+                json!({"agentId":"agt_fixture"}),
+            ),
+        ] {
+            let mut selected = input.clone();
+            selected["serverId"] = json!("srv_Paired-1");
+            let call = Call::prepare(tool, selected, None, None).unwrap();
+            assert_eq!(call.method, "mcp.host.read");
+            assert_eq!(
+                call.args,
+                json!({"serverId":"srv_Paired-1","method":method,"args":normalized}),
+            );
+            let direct = json!({"serverId":"srv_Paired-1","fixture":true});
+            assert_eq!(
+                call.render(direct.clone(), true).unwrap()["structuredContent"],
+                direct
+            );
+            assert_eq!(
+                Call::prepare(tool, input, None, None).unwrap().method,
+                method
+            );
+        }
+    }
+
+    #[test]
+    fn paired_reads_reject_scope_crossings_mutations_and_unsupported_filters() {
+        for id in [
+            json!(""),
+            json!(null),
+            json!(1),
+            json!("a".repeat(129)),
+            json!("srv x"),
+            json!(" srv_fixture"),
+            json!("srv_fixture "),
+            json!("srv/fixture"),
+            json!("srv.fixture"),
+            json!("srv_\u{00e9}"),
+        ] {
+            assert!(Call::prepare("list_agents", json!({"serverId":id}), None, None).is_err());
+        }
+        for (tool, mut args) in [
+            ("list_agents", json!({"archived":false})),
+            ("list_workspaces", json!({"archived":true})),
+            ("list_agents", json!({"labels":{}})),
+            ("list_agents", json!({"includeArchived":true})),
+            ("list_workspaces", json!({"includeBackground":true})),
+            ("list_agents", json!({"includeBackground":true})),
+            ("inspect_workspace", json!({})),
+            ("get_agent_status", json!({})),
+            (
+                "send_agent_prompt",
+                json!({"agentId":"agt_fixture","prompt":"fixture"}),
+            ),
+            (
+                "rename_workspace",
+                json!({"workspaceId":"ws_fixture","title":"fixture"}),
+            ),
+        ] {
+            args["serverId"] = json!("srv_fixture");
+            assert!(Call::prepare(tool, args, None, None).is_err(), "{tool}");
+        }
+        for (workspace, agent) in [(Some("ws_fixture"), None), (None, Some("agt_fixture"))] {
+            assert!(
+                Call::prepare(
+                    "list_agents",
+                    json!({"serverId":"srv_fixture"}),
+                    workspace,
+                    agent
+                )
+                .is_err()
+            );
+        }
+        let definitions = workspaces::definitions();
+        for tool in definitions {
+            let paired = workspaces::allows_paired(tool["name"].as_str().unwrap());
+            assert_eq!(
+                !tool["inputSchema"]["properties"]["serverId"].is_null(),
+                paired
+            );
+            assert_eq!(tool["annotations"]["openWorldHint"], paired);
+            if paired {
+                assert_eq!(tool["annotations"]["readOnlyHint"], true);
+            }
+        }
     }
 }
