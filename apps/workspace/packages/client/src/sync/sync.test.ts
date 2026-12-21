@@ -1,34 +1,19 @@
+import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { SyncResponsePayload } from "@getpaseo/protocol/sync/descriptor";
+import type { QueuedAgentMessagePayload } from "@getpaseo/protocol/messages";
+import {
+  defineSyncCollection,
+  defineSyncStream,
+  type SyncRequest,
+  type SyncResponsePayload,
+  type SyncDescriptor,
+} from "@getpaseo/protocol/sync/descriptor";
 import { AgentQueueCollection } from "@getpaseo/protocol/sync/resources";
 import { afterEach, describe, expect, test } from "vitest";
-// The daemon side of these proofs is the server's own sync code; the client never ships it.
-import type { PersistedQueuedMessage } from "../../../server/src/server/agent/agent-messages/store.js";
-import { createAgentQueueBackend } from "../../../server/src/server/session/agent-queue-source.js";
-import {
-  createDirectoryBackend,
-  createDirectorySource,
-  type DirectoryAgent,
-  directoryProjection,
-  TestDirectory,
-} from "../../../server/src/server/sync/test-utils/directory.js";
-import {
-  createSyncTestHost,
-  type SyncTestConnection,
-  type SyncTestHost,
-  type SyncTestRoute,
-  syncRoute,
-} from "../../../server/src/server/sync/test-utils/host.js";
-import {
-  createMemoryTimelineStore,
-  createTimelineBackend,
-  TestTimeline,
-  type TimelineStore,
-  timelineReducer,
-} from "../../../server/src/server/sync/test-utils/timeline.js";
-import { openSqliteTimelineStore } from "../../../server/src/server/sync/test-utils/sqlite-timeline.js";
+import type { DaemonTransport, DaemonTransportFactory } from "../daemon-client-transport-types.js";
 import { DaemonClientCore, type Logger } from "../daemon-client-core.js";
 import {
   createMemorySyncPersistence,
@@ -117,7 +102,7 @@ function currentConnection<TSession>(host: SyncTestHost<TSession>): SyncTestConn
 
 describe("agent queue", () => {
   function createQueueSource() {
-    const records = new Map<string, PersistedQueuedMessage>();
+    const records = new Map<string, QueuedAgentMessagePayload>();
     const listeners = new Set<(agentId: string) => void>();
     let held = false;
     let seq = 0;
@@ -129,15 +114,11 @@ describe("agent queue", () => {
         seq += 1;
         records.set(id, {
           id,
-          recipientId: "agent-1",
           seq,
           enqueuedAt: `2026-11-30T08:00:0${seq}.000Z`,
           text,
           attachments: [],
-          source: null,
-          unarchive: false,
-          clearPendingPermissions: false,
-          urgency: null,
+          sender: { kind: "user" },
           held: false,
           state: "queued",
         });
@@ -156,7 +137,7 @@ describe("agent queue", () => {
         changed();
       },
       agentMessages: {
-        list: async () => ({ held, items: Array.from(records.values()) }),
+        list: () => ({ meta: { held }, items: Array.from(records.values()) }),
         onChange: (listener: (agentId: string) => void) => {
           listeners.add(listener);
           return () => {
@@ -168,7 +149,11 @@ describe("agent queue", () => {
   }
 
   function startQueueHost(source: ReturnType<typeof createQueueSource>) {
-    const backend = createAgentQueueBackend({ agentMessages: source.agentMessages });
+    const backend = collectionPeer({
+      key: (args) => (args as { agentId: string }).agentId,
+      select: (_args, _filter, state) => state,
+      source: source.agentMessages,
+    });
     cleanups.push(() => backend.close());
     return startHost([syncRoute({ resource: AgentQueueCollection, backend })], {
       agentMessageQueue: true,
@@ -364,7 +349,7 @@ describe("agent directory", () => {
       syncRoute({
         resource: TestDirectory,
         backend,
-        project: (session) => directoryProjection(session.providers),
+        project: (session) => session.providers,
       }),
     ]);
     return { source, backend, host };
@@ -407,6 +392,11 @@ describe("agent directory", () => {
         ["foreground", true],
         ["foreground", false],
       ]);
+
+    const otherClient = await connect(host, { providers: new Set(["codex"]) });
+    const other = watch(otherClient.sync(TestDirectory, {}));
+    await other.ready();
+    expect(titles(other)).toEqual(["b", "c"]);
   });
 
   test("a reconnect catches up with upserts and removals", async () => {
@@ -684,3 +674,323 @@ describe("optimistic overlays", () => {
     expect(directory.snapshot().pending).toEqual(new Set());
   });
 });
+// The peer speaks only the sync contract exercised here. All requests and live
+// updates still pass through the client's transport, subscriptions, and reducers.
+type Message = { type: string; payload?: unknown };
+type Filter = ReadonlySet<string> | undefined;
+type Request = SyncRequest<unknown>;
+type Read = Omit<SyncResponsePayload<unknown, unknown>, "requestId" | "error">;
+type Emit = (epoch: string, seq: number, event: unknown) => void;
+type Peer = {
+  read(request: Request, filter: Filter): Read;
+  listen(args: unknown, filter: Filter, emit: Emit): () => void;
+};
+type SyncTestRoute<Session> = {
+  resource: SyncDescriptor;
+  backend: Peer;
+  project?: (session: Session) => Filter;
+  authorize?: () => void;
+};
+const syncRoute = <Session,>(route: SyncTestRoute<Session>) => route;
+
+type SyncTestConnection = {
+  sent: Message[];
+  received: Array<Message & Partial<Request>>;
+  drop(): Promise<void>;
+  rewriteNext(match: (message: Message) => boolean, rewrite: (message: Message) => Message | null): void;
+};
+type SyncTestHost<Session> = {
+  connections: SyncTestConnection[];
+  transportFactory(session: Session): DaemonTransportFactory;
+  received(type: string): Message[];
+  close(): Promise<void>;
+};
+
+function createSyncTestHost<Session>(options: {
+  routes: SyncTestRoute<Session>[]; features?: Record<string, boolean>;
+}): SyncTestHost<Session> {
+  const connections: SyncTestConnection[] = [];
+  let id = 0;
+  return {
+    connections,
+    received: (type) => connections.flatMap((wire) => wire.received.filter((msg) => msg.type === type)),
+    async close() { await Promise.all(connections.map((wire) => wire.drop())); },
+    transportFactory: (session) => () => {
+      const sent: Message[] = [];
+      const received: SyncTestConnection["received"] = [];
+      const rewriteRules: Array<{
+        match: (msg: Message) => boolean; rewrite: (msg: Message) => Message | null;
+      }> = [];
+      const subs = new Map<string, () => void>();
+      let open: () => void = () => {};
+      let close: (event?: unknown) => void = () => {};
+      let message: Parameters<DaemonTransport["onMessage"]>[0] = () => {};
+      let closed = false;
+      const reply = (type: string, payload: unknown) => {
+        const frame = { type, payload };
+        const index = rewriteRules.findIndex((rule) => rule.match(frame));
+        const rewritten = index < 0 ? frame : rewriteRules.splice(index, 1)[0]!.rewrite(frame);
+        if (!rewritten || closed) return;
+        sent.push(rewritten);
+        void message(JSON.stringify({ type: "session", message: rewritten }), false);
+      };
+      const drop = () => {
+        if (closed) return;
+        closed = true;
+        for (const stop of subs.values()) stop();
+        subs.clear();
+        close({ code: 1001 });
+      };
+      const transport: DaemonTransport = {
+        onOpen: (handler) => { open = handler; return () => {}; },
+        onClose: (handler) => { close = handler; return () => {}; },
+        onMessage: (handler) => { message = handler; return () => {}; },
+        onError: () => () => {},
+        close: drop,
+        send(data) {
+          if (typeof data !== "string") return;
+          const frame = JSON.parse(data);
+          queueMicrotask(() => {
+            if (closed) return;
+            if (frame.type === "hello") {
+              reply("status", { status: "server_info", serverId: "sync-test-peer", hostname: null,
+                version: null, features: { ownedSubscriptions: true, ...options.features } });
+              return;
+            }
+            if (frame.type !== "session") return;
+            const req = frame.message as Message & Request & { subscriptionId?: string };
+            received.push(req);
+            if (req.type === "subscription.release.request") {
+              const key = req.subscriptionId ?? "";
+              const stop = subs.get(key);
+              stop?.();
+              subs.delete(key);
+              reply("subscription.release.response",
+                { requestId: req.requestId, subscriptionId: key, released: Boolean(stop) });
+              return;
+            }
+            const route = options.routes.find(({ resource }) => resource.requestType === req.type);
+            if (!route) return;
+            const { resource, backend } = route;
+            try {
+              route.authorize?.();
+              const filter = route.project?.(session);
+              const result = backend.read(req, filter);
+              let subscriptionId: string | undefined;
+              if (req.subscribe && result.sync) {
+                subscriptionId = "fixture-sub-" + ++id;
+                let previous = result.sync.headSeq;
+                subs.set(subscriptionId, backend.listen(req.args, filter, (epoch, seq, event) => {
+                  const prevSeq = previous;
+                  previous = seq;
+                  reply(resource.updateType, { subscriptionId, epoch, seq, prevSeq, event });
+                }));
+              }
+              reply(resource.responseType, { ...result, requestId: req.requestId, subscriptionId, error: null });
+            } catch (error) {
+              reply(resource.responseType, { requestId: req.requestId, error: (error as Error).message });
+            }
+          });
+        },
+      };
+      connections.push({ sent, received, async drop() { drop(); }, rewriteNext(match, rewrite) {
+        rewriteRules.push({ match, rewrite });
+      } });
+      queueMicrotask(() => { if (!closed) open(); });
+      return transport;
+    },
+  };
+}
+
+type Collection<T, Meta> = { items: T[]; meta: Meta };
+function collectionPeer<T extends { id: string }, Meta>(options: {
+  key: (args: unknown) => string;
+  select: (args: unknown, filter: Filter, state: Collection<T, Meta>) => Collection<T, Meta>;
+  source: { list(): Collection<T, Meta>; onChange(listener: () => void): () => void };
+  maxRetainedPartitions?: number;
+  onActiveChange?: (args: unknown, active: boolean) => void;
+}): Peer & { close(): void } {
+  const partitions = new Map<string, {
+    epoch: string; history: Collection<T, Meta>[]; listeners: Set<() => void>;
+  }>();
+  const partition = (args: unknown) => {
+    const key = options.key(args);
+    let view = partitions.get(key);
+    if (!view) {
+      view = { epoch: randomUUID(), history: [options.source.list()], listeners: new Set() };
+      partitions.set(key, view);
+    }
+    return view;
+  };
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const delta = (before: Collection<T, Meta>, after: Collection<T, Meta>, seq: number) => ({
+    upserts: after.items.filter((row) => !same(row, before.items.find((item) => item.id === row.id)))
+      .map((value) => ({ seq, value })),
+    removals: before.items.filter((row) => !after.items.some((item) => item.id === row.id))
+      .map(({ id }) => ({ id, seq })),
+    ...(!same(before.meta, after.meta) ? { meta: after.meta } : {}),
+  });
+  const close = options.source.onChange(() => {
+    for (const view of partitions.values()) {
+      view.history.push(options.source.list());
+      for (const listener of view.listeners) listener();
+    }
+  });
+  return {
+    close,
+    read(request, filter) {
+      const view = partition(request.args);
+      const headSeq = view.history.length;
+      const current = options.select(request.args, filter, view.history.at(-1)!);
+      const cursor = request.sync;
+      const old = cursor?.epoch === view.epoch ? view.history[cursor.afterSeq - 1] : undefined;
+      const meta = { epoch: view.epoch, headSeq };
+      if (old) return { sync: { ...meta, mode: "changes" },
+        delta: delta(options.select(request.args, filter, old), current, headSeq) };
+      return {
+        sync: { ...meta, mode: "snapshot", reason: cursor ? "epoch_changed" : "no_cursor" },
+        snapshot: { items: current.items.map((value) => ({ seq: headSeq, value })), meta: current.meta },
+      };
+    },
+    listen(args, filter, emit) {
+      const view = partition(args);
+      if (!view.listeners.size) options.onActiveChange?.(args, true);
+      let previous = options.select(args, filter, view.history.at(-1)!);
+      const listener = () => {
+        const next = options.select(args, filter, view.history.at(-1)!);
+        if (!same(previous, next)) emit(view.epoch, view.history.length, delta(previous, next, view.history.length));
+        previous = next;
+      };
+      view.listeners.add(listener);
+      return () => {
+        view.listeners.delete(listener);
+        if (!view.listeners.size) options.onActiveChange?.(args, false);
+        const limit = options.maxRetainedPartitions ?? Infinity;
+        for (const [key, cached] of partitions) {
+          if (partitions.size <= limit) break;
+          if (!cached.listeners.size) partitions.delete(key);
+        }
+      };
+    },
+  };
+}
+
+type DirectoryAgent = { id: string; title: string; provider: string; background?: boolean };
+type DirectoryArgs = { includeBackground?: boolean };
+const TestDirectory = defineSyncCollection<"test.directory", DirectoryArgs, DirectoryAgent, Record<string, never>>({
+  prefix: "test.directory", key: ({ includeBackground }) => includeBackground ? "all" : "foreground",
+  itemId: (item) => item.id, compare: (a, b) => a.title.localeCompare(b.title),
+});
+
+function createDirectorySource(initial: DirectoryAgent[]) {
+  const rows = new Map(initial.map((row) => [row.id, row]));
+  const listeners = new Set<() => void>();
+  const notify = () => { for (const listener of listeners) listener(); };
+  return {
+    reads: 0,
+    list() { this.reads++; return { items: [...rows.values()], meta: {} }; },
+    set(row: DirectoryAgent) { rows.set(row.id, row); notify(); },
+    delete(id: string) { rows.delete(id); notify(); },
+    onChange(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+  };
+}
+function createDirectoryBackend(source: ReturnType<typeof createDirectorySource>, options: {
+  onActiveChange?: (args: DirectoryArgs, active: boolean) => void;
+  maxRetainedPartitions?: number;
+} = {}) {
+  return collectionPeer({
+    key: (args) => TestDirectory.key(args as DirectoryArgs),
+    select: (args, providers, { items, meta }) => ({
+      items: items.filter((row) => ((args as DirectoryArgs).includeBackground || !row.background)
+        && (!providers || providers.has(row.provider))),
+      meta,
+    }),
+    source,
+    maxRetainedPartitions: options.maxRetainedPartitions,
+    onActiveChange: (args, active) => options.onActiveChange?.(args as DirectoryArgs, active),
+  });
+}
+
+type TimelineRow = { id: string; seq: number; text: string };
+type TimelineState = { rows: TimelineRow[] };
+type TimelineEvent = { kind: "put"; row: TimelineRow } | { kind: "retire"; fromSeq: number };
+type TimelineStore = { epoch: string; events(): TimelineEvent[]; append(event: TimelineEvent): void; close(): void };
+type TimelineArgs = { agentId: string };
+const TestTimeline = defineSyncStream<"test.timeline", TimelineArgs, TimelineState, TimelineEvent[], TimelineEvent>({
+  prefix: "test.timeline", key: (args) => args.agentId,
+});
+
+function applyEvent(state: TimelineState, event: TimelineEvent): TimelineState {
+  if (event.kind === "retire") return { rows: state.rows.filter((row) => row.seq < event.fromSeq) };
+  return mergePage(state, { rows: [event.row] });
+}
+function mergePage(state: TimelineState, page: TimelineState): TimelineState {
+  return { rows: [...new Map([...state.rows, ...page.rows].map((row) => [row.id, row])).values()]
+    .sort((a, b) => a.seq - b.seq) };
+}
+const timelineReducer = {
+  applySnapshot: (snapshot: TimelineState) => snapshot,
+  applyDelta: (state: TimelineState, events: TimelineEvent[]) => events.reduce(applyEvent, state),
+  applyLive: applyEvent,
+  applyOlderPage: mergePage,
+};
+
+function createMemoryTimelineStore(): TimelineStore {
+  const events: TimelineEvent[] = [];
+  return { epoch: randomUUID(), events: () => events.slice(), append: (event) => { events.push(event); }, close() {} };
+}
+function openSqliteTimelineStore(path: string): TimelineStore {
+  const db = new DatabaseSync(path);
+  db.exec("CREATE TABLE IF NOT EXISTS identity (id INTEGER PRIMARY KEY, epoch TEXT NOT NULL);"
+    + "CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, body TEXT NOT NULL);");
+  db.prepare("INSERT OR IGNORE INTO identity VALUES (1, ?)").run(randomUUID());
+  const epoch = db.prepare("SELECT epoch FROM identity WHERE id = 1").get()!.epoch as string;
+  return {
+    epoch,
+    events: () => db.prepare("SELECT body FROM events ORDER BY seq").all()
+      .map(({ body }) => JSON.parse(body as string) as TimelineEvent),
+    append: (event) => { db.prepare("INSERT INTO events (body) VALUES (?)").run(JSON.stringify(event)); },
+    close: () => db.close(),
+  };
+}
+function createTimelineBackend(store: TimelineStore): Peer & {
+  append(id: string, text: string): void;
+  update(id: string, text: string): void;
+  retire(fromSeq: number): void;
+} {
+  const listeners = new Set<Emit>();
+  const rows = () => store.events().reduce<TimelineState>(applyEvent, { rows: [] }).rows;
+  const append = (event: TimelineEvent) => {
+    store.append(event);
+    const seq = store.events().length;
+    for (const emit of listeners) emit(store.epoch, seq, event);
+  };
+  return {
+    append(id, text) { append({ kind: "put", row: { id, seq: store.events().length + 1, text } }); },
+    update(id, text) {
+      const existing = rows().find((row) => row.id === id);
+      if (!existing) throw new Error("No such fixture timeline row");
+      append({ kind: "put", row: { ...existing, text } });
+    },
+    retire(fromSeq) { append({ kind: "retire", fromSeq }); },
+    read(request) {
+      const events = store.events();
+      const { page, sync } = request;
+      const limit = page?.limit ?? 100;
+      const meta = { epoch: store.epoch, headSeq: events.length };
+      if (page?.direction !== "before" && sync?.epoch === store.epoch) {
+        const delta = events.slice(sync.afterSeq, sync.afterSeq + limit);
+        const headSeq = sync.afterSeq + delta.length;
+        return { sync: { ...meta, mode: "changes", headSeq, hasNewer: headSeq < events.length }, delta };
+      }
+      const candidates = events.reduce<TimelineState>(applyEvent, { rows: [] }).rows
+        .filter((row) => page?.direction !== "before" || row.seq < (page.cursor ?? Infinity));
+      const pageRows = candidates.slice(-limit);
+      return {
+        sync: { ...meta, mode: "snapshot", startSeq: pageRows[0]?.seq, hasOlder: candidates.length > limit },
+        snapshot: { rows: pageRows },
+      };
+    },
+    listen(_args, _filter, emit) { listeners.add(emit); return () => { listeners.delete(emit); }; },
+  };
+}
