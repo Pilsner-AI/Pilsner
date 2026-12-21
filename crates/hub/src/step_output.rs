@@ -1,4 +1,7 @@
 //! Validates direct, bounded Draft 7 contracts for project workflow results.
+mod normalize;
+
+pub(crate) use normalize::normalize_schema;
 use serde_json::{Map, Value};
 use std::{collections::BTreeSet, io};
 
@@ -10,6 +13,7 @@ const MAX_ENUM_VALUES: usize = 32;
 
 const INVALID: &str = "Invalid step output schema.";
 const UNSUPPORTED: &str = "Unsupported step output schema.";
+const SIZE_LIMIT: &str = "Step output schema exceeds its size or depth limit.";
 
 pub(crate) fn validate_schema(schema: &Value) -> Result<(), &'static str> {
     compile(schema).map(|_| ())
@@ -23,7 +27,7 @@ pub(crate) fn accepts(schema: &Value, output: &Value) -> bool {
 
 fn compile(schema: &Value) -> Result<jsonschema::Validator, &'static str> {
     if !bounded(schema, MAX_SCHEMA_BYTES) {
-        return Err("Step output schema exceeds its size or depth limit.");
+        return Err(SIZE_LIMIT);
     }
     if schema.get("type").and_then(Value::as_str) != Some("object") {
         return Err("Step output schema must declare an object.");
@@ -51,6 +55,28 @@ fn check_schema(schema: &Value, depth: usize) -> Result<(), &'static str> {
         return Err("Step output schema is too deeply nested.");
     }
     let schema = schema.as_object().ok_or(INVALID)?;
+    match check_node(schema, false)? {
+        Children::Properties(properties) => {
+            for property in properties.values() {
+                check_schema(property, depth + 1)?;
+            }
+        }
+        Children::Items(items) => check_schema(items, depth + 1)?,
+        Children::None => {}
+    }
+    Ok(())
+}
+
+enum Children<'a> {
+    Properties(&'a Map<String, Value>),
+    Items(&'a Value),
+    None,
+}
+
+fn check_node(
+    schema: &Map<String, Value>,
+    declarations: bool,
+) -> Result<Children<'_>, &'static str> {
     let kind = schema.get("type").and_then(Value::as_str).ok_or(INVALID)?;
     let specific: &[&str] = match kind {
         "object" => &["properties", "required", "additionalProperties"],
@@ -63,6 +89,7 @@ fn check_schema(schema: &Value, depth: usize) -> Result<(), &'static str> {
     for (key, value) in schema {
         match key.as_str() {
             "type" => {}
+            "definitions" | "$defs" if declarations => {}
             "title" | "description" if value.is_string() => {}
             "title" | "description" => return Err(INVALID),
             "const" if scalar_matches(kind, value) => {}
@@ -82,18 +109,24 @@ fn check_schema(schema: &Value, depth: usize) -> Result<(), &'static str> {
         }
     }
     match kind {
-        "object" => check_object(schema, depth),
+        "object" => Ok(Children::Properties(check_object(schema)?)),
         "array" => {
             check_lengths(schema, "minItems", "maxItems")?;
-            check_schema(schema.get("items").ok_or(INVALID)?, depth + 1)
+            Ok(Children::Items(schema.get("items").ok_or(INVALID)?))
         }
-        "string" => check_lengths(schema, "minLength", "maxLength"),
-        "integer" | "number" => check_numbers(schema),
-        _ => Ok(()),
+        "string" => {
+            check_lengths(schema, "minLength", "maxLength")?;
+            Ok(Children::None)
+        }
+        "integer" | "number" => {
+            check_numbers(schema)?;
+            Ok(Children::None)
+        }
+        _ => Ok(Children::None),
     }
 }
 
-fn check_object(schema: &Map<String, Value>, depth: usize) -> Result<(), &'static str> {
+fn check_object(schema: &Map<String, Value>) -> Result<&Map<String, Value>, &'static str> {
     let properties = schema
         .get("properties")
         .and_then(Value::as_object)
@@ -113,10 +146,7 @@ fn check_object(schema: &Map<String, Value>, depth: usize) -> Result<(), &'stati
             }
         }
     }
-    for property in properties.values() {
-        check_schema(property, depth + 1)?;
-    }
-    Ok(())
+    Ok(properties)
 }
 
 fn scalar_matches(kind: &str, value: &Value) -> bool {
