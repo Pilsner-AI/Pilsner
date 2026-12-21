@@ -1,5 +1,5 @@
 // Modified for Pilsner: host password access and owner Hub registration.
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
@@ -33,6 +33,7 @@ import { formatConnectedDuration, summarizePermissions } from "./scope-summary";
 import { DaemonPasswordSheet } from "./daemon-password-sheet";
 import { HubRegistration } from "./hub-registration";
 import { PairedHostControls } from "./paired-host-controls";
+import { PairedHostJoin } from "./paired-host-join";
 
 const UPDATES_DOCS_URL = "https://paseo.sh/docs/updates";
 const RELATIVE_TIME_REFRESH_MS = 60_000;
@@ -403,9 +404,11 @@ function useConnectedClients(serverId: string, enabled: boolean): ConnectedClien
   return state;
 }
 
-function useOutboundHosts(serverId: string, enabled: boolean): HostDirectory | null {
+function useOutboundHosts(serverId: string, enabled: boolean) {
   const client = useHostRuntimeClient(serverId);
   const [directory, setDirectory] = useState<HostDirectory | null>(null);
+  const refresh = useRef<(() => Promise<void>) | null>(null);
+  const reconcile = useCallback(async () => { await refresh.current?.(); }, []);
 
   useEffect(() => {
     if (!enabled || !client) {
@@ -417,6 +420,13 @@ function useOutboundHosts(serverId: string, enabled: boolean): HostDirectory | n
     const apply = (next: HostDirectory) => {
       if (active) setDirectory(next);
     };
+    refresh.current = async () => {
+      try {
+        apply(await client.listHosts());
+      } catch {
+        // The live directory will refresh when the session reconnects.
+      }
+    };
     const unsubscribe = observation.subscribe({
       snapshot: apply,
       update: (message) => {
@@ -427,12 +437,13 @@ function useOutboundHosts(serverId: string, enabled: boolean): HostDirectory | n
 
     return () => {
       active = false;
+      refresh.current = null;
       unsubscribe();
       void observation.release();
     };
   }, [client, enabled]);
 
-  return directory;
+  return { directory, reconcile };
 }
 
 const EMPTY_SESSIONS: readonly DaemonSessionSummary[] = [];
@@ -601,7 +612,10 @@ export function ConnectedDevicesView({ serverId }: { serverId: string }) {
     serverId,
     isOnline && supportsConnectedClients && canViewClients,
   );
-  const outboundDirectory = useOutboundHosts(serverId, isOnline && supportsHostDirectory);
+  const { directory: outboundDirectory, reconcile } = useOutboundHosts(
+    serverId,
+    isOnline && supportsHostDirectory,
+  );
 
   const sessions =
     clientsState.status === "ready" ? clientsState.snapshot.sessions : EMPTY_SESSIONS;
@@ -631,6 +645,7 @@ export function ConnectedDevicesView({ serverId }: { serverId: string }) {
   const outboundHosts = outboundDirectory?.hosts ?? [];
   const ownerClient =
     isOnline && canViewClients && serverInfo?.features?.pilsnerPairedHosts === true ? client : null;
+  const joinClient = serverInfo?.features?.pilsnerPairedHostJoin === true ? ownerClient : null;
   const hasConnectedHosts = inboundDaemons.length > 0 || outboundHosts.length > 0;
 
   return (
@@ -662,9 +677,10 @@ export function ConnectedDevicesView({ serverId }: { serverId: string }) {
         </SettingsCard>
       </SettingsSection>
 
-      {isOnline && hasConnectedHosts ? (
+      {isOnline && (hasConnectedHosts || joinClient) ? (
         <SettingsSection title={t("devices.hosts.title")}>
-          <SettingsCard testID="devices-connected-hosts-card">
+          {joinClient ? <PairedHostJoin client={joinClient} reconcile={reconcile} /> : null}
+          {hasConnectedHosts ? <SettingsCard testID="devices-connected-hosts-card">
             {inboundDaemons.map((daemon) => (
               <InboundDaemonRow
                 key={daemon.sessionId}
@@ -682,7 +698,7 @@ export function ConnectedDevicesView({ serverId }: { serverId: string }) {
                 canProbe={serverInfo?.features?.pilsnerPairedHostProbe === true}
               />
             ))}
-          </SettingsCard>
+          </SettingsCard> : null}
         </SettingsSection>
       ) : null}
     </View>

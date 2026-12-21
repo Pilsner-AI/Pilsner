@@ -63,9 +63,11 @@ try {
   let routeRequests = 0;
   const probeRequests = [];
   const mutations = [];
+  const joins = [];
   let observed = 0;
   let advertised;
   let registrationId;
+  let joinInvitation;
   const sockets = new Set();
   const errors = [];
   const scan = text => { leaked ||= secrets.some(secret => text.includes(secret)); };
@@ -76,8 +78,25 @@ try {
     sockets.add(ws.url());
     ws.on("framesent", ({ payload }) => {
       if (typeof payload !== "string" || !payload.startsWith("{")) return;
-      scan(payload);
       const { message } = JSON.parse(payload);
+      if (message?.type === "hosts.invitation.review.request") {
+        // The pasted invitation belongs only in this explicit owner request.
+        const { invitation: pasted, ...redacted } = message;
+        assert.ok(pasted === joinInvitation, "Expected the explicit invitation review");
+        scan(JSON.stringify(redacted));
+        joins.push({ type: message.type });
+      } else {
+        scan(payload);
+      }
+      if (message?.type === "hosts.invitation.dismiss.request") {
+        joins.push({ type: message.type });
+      }
+      if (message?.type === "hosts.add.request") {
+        const { connection, ...fields } = message.input;
+        assert.equal(typeof connection, "string");
+        assert.ok(connection.length > 0 && connection !== joinInvitation);
+        joins.push({ type: message.type, fields });
+      }
       if (message?.type === "hosts.list.request" && message.observe === true) observed++;
       if (message?.type === "hosts.probe.request") probeRequests.push(message.registrationId);
       if (message?.type === "hosts.update.request" || message?.type === "hosts.remove.request") {
@@ -100,6 +119,7 @@ try {
         advertised = {
           paired: features?.pilsnerPairedHosts === true,
           probe: features?.pilsnerPairedHostProbe === true,
+          join: features?.pilsnerPairedHostJoin === true,
           full: features?.connectedHosts === true,
         };
       }
@@ -114,7 +134,7 @@ try {
   const row = card.getByTestId("devices-outbound-host-" + registrationId);
   await expect(row).toContainText("Assembly fixture", { timeout: 20000 });
   await expect(row).toContainText("Paired host (on demand)");
-  assert.deepEqual(advertised, { paired: true, probe: true, full: false });
+  assert.deepEqual(advertised, { paired: true, probe: true, join: true, full: false });
   assert.ok(ticketCount() > 0 && observed > 0);
   // Merely opening the Devices view or expanding the row must not contact the peer.
   assert.equal(routeRequests, 0);
@@ -186,6 +206,41 @@ try {
     { type: "hosts.remove.request", registrationId },
   ]);
 
+  remote("daemon", "start");
+  const otherServer = snapshot(peer).serverId;
+  joinInvitation = remote("daemon", "pair", "--scope", "observe").invitation;
+  secrets.push(joinInvitation);
+  remote("daemon", "stop");
+  const exactButton = name => page.getByRole("button", { name, exact: true });
+  async function previewJoin() {
+    await exactButton("Add paired host").click();
+    const paste = page.getByLabel("Invitation", { exact: true });
+    await paste.fill(joinInvitation);
+    await exactButton("Review invitation").click();
+    await expect(page.getByText("Server ID: " + otherServer, { exact: true })).toBeVisible();
+    await expect(page.getByText("Relay: ws://" + address, { exact: true })).toBeVisible();
+    await expect(paste).toHaveCount(0);
+    assert.ok(!view("host", "list").some(host => host.id === otherServer));
+  }
+  assert.deepEqual(joins, []);
+  await previewJoin();
+  await exactButton("Cancel").click();
+  await expect(exactButton("Add paired host")).toBeVisible();
+  assert.deepEqual(joins.map(entry => entry.type), [
+    "hosts.invitation.review.request", "hosts.invitation.dismiss.request",
+  ]);
+  remote("daemon", "start");
+  await previewJoin();
+  await page.getByRole("textbox", { name: "Device name", exact: true }).fill("Browser fixture");
+  await page.getByRole("textbox", { name: "Local label (optional)", exact: true }).fill("Joined from Devices");
+  await exactButton("Confirm pairing").click();
+  await expect(card.getByText("Joined from Devices", { exact: true })).toBeVisible({ timeout: 25000 });
+  assert.equal(view("host", "inspect", otherServer).label, "Joined from Devices");
+  assert.deepEqual(joins.slice(2), [
+    { type: "hosts.invitation.review.request" },
+    { type: "hosts.add.request", fields: { deviceName: "Browser fixture", label: "Joined from Devices" } },
+  ]);
+
   const storage = await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]));
   scan(storage);
   scan(await page.locator("body").innerText());
@@ -193,7 +248,7 @@ try {
   assert.equal(routeRequests, 0);
   assert.deepEqual([...sockets], ["ws://" + endpoint.listen + "/ws"]);
   assert.deepEqual(errors, []);
-  console.log("PASS: Chromium Devices checked and managed a saved pairing without routing.");
+  console.log("PASS: Chromium Devices checked, managed and added paired hosts without routing.");
 } finally {
   try {
     await browser?.close();
