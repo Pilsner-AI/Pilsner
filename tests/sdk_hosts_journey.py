@@ -22,6 +22,26 @@ import { pathToFileURL } from "node:url";
 const [, sdk, binary, local, destination, listen, localId, remoteId, relay, phase,
   localAgentId, remoteAgentId, remoteWorkspaceId] = process.argv;
 const { createPaseoClient } = await import(pathToFileURL(sdk).href);
+// Record only route IDs and closure from the real outer transport. A disconnected
+// SDK request may wait for its reconnect deadline, even after the route is closed.
+const openedRoutes = [];
+const closedRoutes = new Set();
+const NativeWebSocket = globalThis.WebSocket;
+globalThis.WebSocket = class extends NativeWebSocket {
+  constructor(...args) {
+    super(...args);
+    this.addEventListener("message", event => {
+      if (typeof event.data !== "string") return;
+      const frame = JSON.parse(event.data);
+      if (frame.type !== "session") return;
+      const { type, payload } = frame.message;
+      if (type === "hosts.route.open.response" && typeof payload.routeId === "string") {
+        openedRoutes.push(payload.routeId);
+      }
+      if (type === "hosts.route.closed") closedRoutes.add(payload.subscriptionId);
+    });
+  }
+};
 const options = { url: "ws://" + listen + "/ws", reconnect: { enabled: false }, connectTimeoutMs: 3000 };
 const owner = createPaseoClient({ ...options, localOwnerCredential: () => process.env.SDK_LOCAL_OWNER });
 const other = createPaseoClient({ ...options, localOwnerCredential: () => process.env.SDK_LOCAL_OWNER });
@@ -46,7 +66,7 @@ async function until(label, test) {
   assert.fail(label);
 }
 const secrets = [process.env.SDK_FIXTURE_PASSWORD, process.env.SDK_LOCAL_OWNER, relay];
-const routes = new Set();
+const routes = new Map();
 const timeout = Symbol("deadline");
 async function deadline(label, operation) {
   const stop = new AbortController();
@@ -63,8 +83,10 @@ async function refuse(label, operation) {
     error?.code !== "ERR_ASSERTION" && error?.name !== "AbortError");
 }
 async function routed(origin = owner) {
+  const count = openedRoutes.length;
   const route = await deadline("could not open paired route", origin.hosts.client(remoteId));
-  routes.add(route);
+  assert.equal(openedRoutes.length, count + 1);
+  routes.set(route, openedRoutes[count]);
   return route;
 }
 async function checkRemote(route) {
@@ -90,7 +112,9 @@ async function checkLocal() {
   return listing;
 }
 async function routeEnded(route) {
-  await refuse("read from closed route", route.agents.list({ scope: "active" }));
+  await until("expected the exact paired route to close", () => closedRoutes.has(routes.get(route)));
+  await route.dispose();
+  routes.delete(route);
 }
 function publicOnly(data) {
   const wire = JSON.stringify(data);
@@ -187,7 +211,8 @@ try {
     await refuse("nested paired route", primary.hosts.client(localId));
     await checkRemote(independent);
     await independent.dispose();
-    await routeEnded(independent);
+    routes.delete(independent);
+    await refuse("read from disposed route", independent.agents.list({ scope: "active" }));
     await checkRemote(primary);
     await checkLocal();
 
@@ -290,7 +315,7 @@ try {
     await owner.hosts.remove(saved.registrationId);
   }
 } finally {
-  await Promise.allSettled([...routes].map(route => route.dispose()));
+  await Promise.allSettled([...routes.keys()].map(route => route.dispose()));
   await Promise.all([owner.close(), other.close(), visitor.close()]);
 }
 """
