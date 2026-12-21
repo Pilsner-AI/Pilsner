@@ -321,32 +321,75 @@ pub fn import(
         ));
     }
 
+    const PARENT_AGENT: &str = "paseo.parent-agent-id";
+    const PARENT_SERVER: &str = "paseo.parent-server-id";
+    let parents: HashMap<&str, &str> = agents
+        .values()
+        .filter_map(|agent| {
+            let parent = agent.labels.get(PARENT_AGENT)?;
+            (parent != &agent.id
+                && agents.contains_key(parent)
+                && agent
+                    .labels
+                    .get(PARENT_SERVER)
+                    .is_none_or(|id| id == host_id))
+            .then_some((agent.id.as_str(), parent.as_str()))
+        })
+        .collect();
+    let cycles = cyclic_parent_links(&parents);
     let mut skipped_parents = 0;
     for agent in agents.values() {
-        let Some(parent) = agent.labels.get("paseo.parent-agent-id") else {
-            continue;
-        };
-        if parent != &agent.id
-            && agents.contains_key(parent)
-            && agent
-                .labels
-                .get("paseo.parent-server-id")
-                .is_none_or(|id| id == host_id)
+        if let Some(parent) = parents.get(agent.id.as_str())
+            && !cycles.contains(agent.id.as_str())
         {
             tx.execute(
                 "UPDATE agents SET parent_id=?1 WHERE id=?2",
                 params![parent, agent.id],
             )?;
-        } else {
+        } else if agent.labels.contains_key(PARENT_AGENT)
+            || agent.labels.contains_key(PARENT_SERVER)
+        {
+            // The directory also checks the legacy labels. Keeping them here would hide the
+            // conversation from root views even though the relational parent was rejected.
+            let mut labels = agent.labels.clone();
+            labels.remove(PARENT_AGENT);
+            labels.remove(PARENT_SERVER);
+            tx.execute(
+                "UPDATE agents SET labels=?1 WHERE id=?2",
+                params![serde_json::to_string(&labels)?, agent.id],
+            )?;
             skipped_parents += 1;
         }
     }
     if skipped_parents > 0 {
         report.warnings.push(format!(
-            "Skipped {skipped_parents} missing, external or invalid agent parent links"
+            "Skipped {skipped_parents} missing, external or invalid agent parent links ({} cyclic)",
+            cycles.len()
         ));
     }
     Ok(())
+}
+
+fn cyclic_parent_links<'a>(parents: &HashMap<&'a str, &'a str>) -> HashSet<&'a str> {
+    let mut visited = HashSet::new();
+    let mut cycles = HashSet::new();
+    for &start in parents.keys() {
+        let mut path = Vec::new();
+        let mut current = start;
+        while let Some(&parent) = parents.get(current) {
+            if !visited.insert(current) {
+                // Drop each participating edge, but preserve descendants that point to a
+                // recovered root. The result is independent of registry iteration order.
+                if let Some(index) = path.iter().position(|&agent| agent == current) {
+                    cycles.extend(path[index..].iter().copied());
+                }
+                break;
+            }
+            path.push(current);
+            current = parent;
+        }
+    }
+    cycles
 }
 
 pub(super) fn import_project_names(snapshot: &Snapshot, tx: &Transaction<'_>) -> Result<()> {

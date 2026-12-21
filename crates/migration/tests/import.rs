@@ -384,6 +384,103 @@ fn imports_actual_records_and_live_committed_wal_without_source_changes_or_repla
 }
 
 #[test]
+fn rejected_ancestry_does_not_hide_imported_history_or_held_work() {
+    let scratch = tempfile::tempdir().unwrap();
+    let options = fixture(scratch.path());
+    let source = &options.source_home;
+    let template: Value =
+        serde_json::from_slice(&fs::read(source.join("agents/agt_a.json")).unwrap()).unwrap();
+    for (id, parent, server) in [
+        ("agt_a", Some("missing-agent"), None),
+        ("agt_c", Some("agt_a"), Some("foreign-server")),
+        ("agt_d", Some("agt_e"), None),
+        ("agt_e", Some("agt_d"), Some("srv_upstream")),
+        ("agt_f", Some("agt_d"), Some("srv_upstream")),
+        ("agt_g", None, Some("srv_upstream")),
+        ("agt_h", Some("agt_h"), None),
+    ] {
+        let path = if id == "agt_c" {
+            format!("agents/project-digest/{id}.json")
+        } else {
+            format!("agents/{id}.json")
+        };
+        let mut agent = template.clone();
+        agent["id"] = json!(id);
+        if id != "agt_a" {
+            agent["persistence"] = Value::Null;
+            agent["runtimeInfo"] = Value::Null;
+        }
+        let mut labels = json!({"fixture": "keep this label"});
+        if let Some(parent) = parent {
+            labels["paseo.parent-agent-id"] = json!(parent);
+        }
+        if let Some(server) = server {
+            labels["paseo.parent-server-id"] = json!(server);
+        }
+        agent["labels"] = labels;
+        write(source, &path, agent);
+    }
+    drop(db_fixture(source, false));
+    let old_labels = fs::read(source.join("agents/agt_a.json")).unwrap();
+    let report = migrate(&options).unwrap();
+    assert!(report.warnings.iter().any(|warning| {
+        warning == "Skipped 6 missing, external or invalid agent parent links (2 cyclic)"
+    }));
+    assert_eq!(
+        fs::read(source.join("agents/agt_a.json")).unwrap(),
+        old_labels
+    );
+
+    let target = Connection::open(&options.destination).unwrap();
+    // Match the history directory's root filter: an orphan must pass both checks.
+    let roots = target
+        .prepare(
+            r#"SELECT id FROM agents WHERE parent_id IS NULL
+                  AND trim(coalesce(json_extract(labels,'$."paseo.parent-agent-id"'),''))=''
+                  ORDER BY id"#,
+        )
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(
+        roots,
+        ["agt_a", "agt_c", "agt_d", "agt_e", "agt_g", "agt_h"]
+    );
+    for id in roots {
+        let labels: String = target
+            .query_row("SELECT labels FROM agents WHERE id=?1", [id], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&labels).unwrap(),
+            json!({"fixture": "keep this label"})
+        );
+    }
+    for (id, expected_parent) in [("agt_b", "agt_a"), ("agt_f", "agt_d")] {
+        let parent: String = target
+            .query_row("SELECT parent_id FROM agents WHERE id=?1", [id], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(parent, expected_parent);
+    }
+    let work: (i64, i64) = target
+        .query_row("SELECT
+               (SELECT count(*) FROM timeline WHERE agent_id='agt_a'),
+               (SELECT count(*) FROM queue WHERE agent_id='agt_a' AND held=1 AND dispatch='imported')",
+             [], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap();
+    assert!(
+        work.0 > 0 && work.1 > 0,
+        "Recovered root has no imported history or held work"
+    );
+    assert_eq!(report.queued_held, 3);
+}
+
+#[test]
 fn refuses_unknown_schema_source_overlap_and_non_import_rollback() {
     let root = TempDir::new().unwrap();
     let mut opts = fixture(root.path());
