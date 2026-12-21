@@ -23,21 +23,37 @@ pub enum RewindOutcome<'a> {
     KeepSource,
 }
 
+/// Legacy client epoch suffix for the supplied number of committed retirements.
+pub fn retirement_suffix(count: u64) -> String {
+    if count == 0 {
+        String::new()
+    } else {
+        format!(".r{count}")
+    }
+}
+
+pub(super) fn retirement_count_in(
+    db: &Connection,
+    agent: &str,
+    through: Option<i64>,
+) -> Result<u64> {
+    // Confirmation, its timeline marker, and retirement commit together.
+    // The receipt's primary key narrows the count to this agent without scanning history.
+    let count: i64 = db
+        .prepare_cached(
+            "SELECT count(*) FROM rewinds
+             WHERE agent_id=?1 AND status='confirmed' AND marker<=?2",
+        )?
+        .query_row(params![agent, through.unwrap_or(i64::MAX)], |row| {
+            row.get(0)
+        })?;
+    Ok(u64::try_from(count)?)
+}
+
 impl Store {
     /// Count committed retirements up to and including the supplied sequence.
     pub fn retirement_count(&self, agent: &str, through: Option<i64>) -> Result<u64> {
-        // Confirmation, its timeline marker, and retirement commit together.
-        // The receipt's primary key narrows the count to this agent without scanning history.
-        let count: i64 = self
-            .0
-            .prepare_cached(
-                "SELECT count(*) FROM rewinds
-             WHERE agent_id=?1 AND status='confirmed' AND marker<=?2",
-            )?
-            .query_row(params![agent, through.unwrap_or(i64::MAX)], |row| {
-                row.get(0)
-            })?;
-        Ok(u64::try_from(count)?)
+        retirement_count_in(&self.0, agent, through)
     }
 
     /// A matching confirmed receipt needs no further provider work.

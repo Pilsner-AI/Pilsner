@@ -1370,13 +1370,28 @@ impl Store {
         query: Option<&str>,
         cursor: i64,
     ) -> Result<Value> {
+        Self::find_for(path, id, query, cursor, true)
+    }
+
+    pub fn find_for(
+        path: &std::path::Path,
+        id: &str,
+        query: Option<&str>,
+        cursor: i64,
+        rewind: bool,
+    ) -> Result<Value> {
         use pilsner_client_engine::Finder;
         let mut db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         db.busy_timeout(std::time::Duration::from_secs(3))?;
         let tx = db.transaction()?;
         let version: i64 =
             tx.query_row("SELECT epoch FROM agents WHERE id=?1", [id], |r| r.get(0))?;
-        let epoch = format!("ep-{id}-{version}");
+        let mut epoch = format!("ep-{id}-{version}");
+        if !rewind {
+            epoch.push_str(&retirement_suffix(super::rewind::retirement_count_in(
+                &tx, id, None,
+            )?));
+        }
         if let Some(query) = query {
             let mut finder =
                 Finder::new(query).context("query must contain between 1 and 1024 characters")?;

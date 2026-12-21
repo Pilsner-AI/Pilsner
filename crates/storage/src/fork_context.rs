@@ -22,13 +22,26 @@ impl Store {
         agent: &str,
         request: &Value,
     ) -> Result<Value> {
+        Self::read_fork_context_for(path, agent, request, true)
+    }
+
+    pub fn read_fork_context_for(
+        path: &std::path::Path,
+        agent: &str,
+        request: &Value,
+        rewind: bool,
+    ) -> Result<Value> {
         let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         conn.busy_timeout(std::time::Duration::from_secs(2))?;
-        Self(conn).fork_context(agent, request)
+        Self(conn).fork_context_for(agent, request, rewind)
     }
 
     /// Build chat history from a consistent view of the visible, non-retired timeline.
     pub fn fork_context(&self, agent: &str, request: &Value) -> Result<Value> {
+        self.fork_context_for(agent, request, true)
+    }
+
+    fn fork_context_for(&self, agent: &str, request: &Value, rewind: bool) -> Result<Value> {
         ensure!(request.is_object(), "Invalid fork context request.");
         let cursor = request
             .get("boundaryCursor")
@@ -51,7 +64,13 @@ impl Store {
             )
             .context("Source agent not found.")?;
         if let Some((supplied, _)) = cursor {
-            ensure!(supplied == format!("ep-{agent}-{epoch}"), CURSOR_ERROR);
+            let mut current = format!("ep-{agent}-{epoch}");
+            if !rewind {
+                current.push_str(&super::retirement_suffix(
+                    super::rewind::retirement_count_in(&tx, agent, None)?,
+                ));
+            }
+            ensure!(supplied == current, CURSOR_ERROR);
         }
         let prompt = if cursor.is_none() {
             message

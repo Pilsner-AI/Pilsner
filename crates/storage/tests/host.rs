@@ -921,6 +921,15 @@ fn rewind_retires_rows_but_keeps_monotonic_cursors_and_clean_indexes() -> anyhow
     let old_cursor = indexed.messages.last().unwrap().cursor.clone();
     assert!(old_cursor.seq >= target.seq);
     let tail = db.window(id, "tail", None, None, 5)?;
+    assert_eq!(
+        Store::find_for(&path, id, None, 0, false)?,
+        Store::find(&path, id, None, 0)?
+    );
+    let boundary = |epoch: &str, seq: i64| json!({"boundaryCursor":{"epoch":epoch,"seq":seq}});
+    assert_eq!(
+        Store::read_fork_context_for(&path, id, &boundary(&tail.epoch, 1), false)?,
+        Store::read_fork_context(&path, id, &boundary(&tail.epoch, 1))?,
+    );
     let pending = db.reserve_rewind(id, "cut", target.seq)?.unwrap();
     assert_eq!((pending.before, pending.remove), (2, 1));
     let marker = db
@@ -956,6 +965,35 @@ fn rewind_retires_rows_but_keeps_monotonic_cursors_and_clean_indexes() -> anyhow
         Store::find(&path, id, Some("discarded"), 0)?["locations"],
         json!([])
     );
+    let legacy = format!("{}.r1", tail.epoch);
+    let found = Store::find_for(&path, id, Some("review"), 0, false)?;
+    let modern = Store::find(&path, id, Some("review"), 0)?;
+    assert_eq!(found["epoch"], legacy);
+    assert_eq!(modern["epoch"], tail.epoch);
+    assert_eq!(found["locations"], modern["locations"]);
+    assert_eq!(found["locations"][0]["seq"], 1);
+    let prompts = Store::find_for(&path, id, None, 0, false)?;
+    assert_eq!(prompts["epoch"], legacy);
+    assert_eq!(prompts["prompts"].as_array().unwrap().len(), 1);
+    assert_eq!(prompts["prompts"][0]["preview"], "review");
+    let checkpoint = boundary(&legacy, 1);
+    let fork = Store::read_fork_context_for(&path, id, &checkpoint, false)?;
+    assert_eq!(fork["boundaryCursor"], checkpoint["boundaryCursor"]);
+    assert!(
+        fork["attachment"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("review")
+    );
+    assert!(
+        Store::read_fork_context_for(&path, id, &boundary(&legacy, target.seq), false).is_err()
+    );
+    assert!(Store::read_fork_context_for(&path, id, &boundary(&tail.epoch, 1), false).is_err());
+    assert!(
+        Store::read_fork_context_for(&path, id, &boundary("ep-foreign-1.r1", 1), false).is_err()
+    );
+    assert!(Store::read_fork_context(&path, id, &checkpoint).is_err());
+    assert!(Store::read_fork_context(&path, id, &boundary(&tail.epoch, 1)).is_ok());
     let search = Store::index_replay(&path, &a.workspace_id, &[old_cursor])?;
     assert_eq!(search.active[0].seq, 0);
     assert_eq!(search.messages.len(), 1);
@@ -982,6 +1020,9 @@ fn rewind_retires_rows_but_keeps_monotonic_cursors_and_clean_indexes() -> anyhow
     assert_eq!(db.retirement_count(id, Some(second.seq))?, 2);
     assert_eq!(db.retirement_count(id, None)?, 2);
     assert_eq!(db.retirement_count("other-agent", None)?, 0);
+    let prompts = Store::find_for(&path, id, None, 0, false)?;
+    assert_eq!(prompts["epoch"], format!("{}.r2", tail.epoch));
+    assert_eq!(prompts["prompts"], json!([]));
     Ok(())
 }
 

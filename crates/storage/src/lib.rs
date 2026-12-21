@@ -36,7 +36,7 @@ pub use prompt_parts::{ClaimedPrompt, PromptParts};
 mod records;
 mod rewind;
 mod scheduled_runs;
-pub use rewind::{Rewind, RewindOutcome};
+pub use rewind::{Rewind, RewindOutcome, retirement_suffix};
 mod checkout_edits;
 mod creations;
 pub use creations::CreationClaim;
