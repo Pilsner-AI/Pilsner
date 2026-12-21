@@ -28,6 +28,9 @@ if args == ["workspace", "inspect", "--", ws]:
               "kind": "directory", "archived": (home / "archived").exists(),
               "background": False}
 elif step is not None and args[0] == "run":
+    if step.get("trackCreate"):
+        with (home / "create-attempts").open("a") as log:
+            print("create", file=log)
     assert args[:6] == ["run", "--no-wait", "--workspace", ws, "--provider", "fixture"]
     if step["schema"] is not None:
         assert args[6] == "--hub-output-schema-json"
