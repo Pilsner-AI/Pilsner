@@ -107,6 +107,7 @@ ALLOW = [
     "benchmarks/host_soak_provider.py",
     "benchmarks/terminal_load.py", "benchmarks/terminal_browser.py",
     "benchmarks/terminal_browser.mjs", "benchmarks/terminal_stream_provider.py",
+    "benchmarks/terminal_raw.py",
 ]
 FORBIDDEN = {"enterprise", "commercial", "enterprise-host", ".github", ".git", ".env", "node_modules"}
 

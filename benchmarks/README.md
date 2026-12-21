@@ -68,6 +68,17 @@ package. Compare the web, CLI and worker hashes in both reports. The desktop
 report also identifies Electron, its archive and both client engines. Check
 the recorded viewport: the app window can be smaller than the display.
 
+To measure the host path independently, omit the distribution directory:
+
+    python3 -B benchmarks/terminal_browser.py /path/to/release/pilsner \
+      /path/to/new-raw-report.json --raw --build-revision REV --samples 150 --streams 0 20
+
+This control uses the same text input protocol, a raw PTY and numbered
+binary replies, without browser keyboard handling, rendering, or a frame
+clock. Each key waits 35–51 ms after the prior reply. Compare only
+`roundTripMs` across modes. The two clients do not dispatch events on the
+same schedule; subtracting percentiles cannot attribute the difference.
+
 Use Linux, Python 3, Node, Playwright and Chrome. Set `PILSNER_BROWSER_PATH`
 if Chrome is not at /usr/bin/google-chrome. A separate Playwright installation
 can be selected with `PILSNER_PLAYWRIGHT_MODULE`. Use an isolated profile,
