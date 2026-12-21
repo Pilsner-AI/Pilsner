@@ -41,6 +41,7 @@ ALLOW = [
     "tests/host_upgrade.py",
     "tests/prompt_journey.py", "tests/prompt_provider.py",
     "tests/wait_cli_journey.py", "tests/send_cli_journey.py", "tests/agent_attach_cli_journey.py",
+    "tests/stream_burst_journey.py",
     "tests/workspace_annotations.py", "tests/mcp_fixture.py",
     "tests/explorer_entries_journey.py",
     "tests/file_download_journey.py",

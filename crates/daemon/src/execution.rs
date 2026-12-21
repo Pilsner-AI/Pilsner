@@ -1,3 +1,4 @@
+mod deltas;
 use super::*;
 use pilsner_providers::{LaunchRequest, ProviderEvent};
 use pilsner_runtime::{AgentRuntime, RuntimeEvent, SendBehavior};
@@ -400,6 +401,7 @@ impl Host {
         mut events: mpsc::Receiver<RuntimeEvent>,
     ) -> Result<()> {
         let mut shutdown = self.stop.subscribe();
+        let mut buffered = deltas::ReadyDeltas::default();
         let mut closing = worker.closing.subscribe();
         let mut cleanup = self.idle_runtime_cleanup.subscribe();
         'dispatch: while !*shutdown.borrow() {
@@ -529,7 +531,7 @@ impl Host {
             let mut turn_usage = None;
             loop {
                 let ev = tokio::select! {
-                    v=events.recv()=>match v {
+                    v=buffered.recv(&mut events)=>match v {
                         Some(event) => event,
                         None if *closing.borrow() => return Ok(()),
                         None => anyhow::bail!("provider runtime closed"),
@@ -558,6 +560,27 @@ impl Host {
                     continue;
                 };
                 if event_id != runtime_id {
+                    continue;
+                }
+                let extra = buffered.drain(&mut events, runtime_id, &event);
+                if !extra.is_empty() {
+                    let agent = id.to_owned();
+                    let mut items = Vec::with_capacity(extra.len() + 1);
+                    for delta in std::iter::once(event).chain(extra) {
+                        let kind = match delta {
+                            ProviderEvent::TextDelta { .. } => "text_delta",
+                            ProviderEvent::ReasoningDelta { .. } => "reasoning_delta",
+                            _ => unreachable!("only adjacent deltas are buffered"),
+                        };
+                        items.push((kind, serde_json::to_value(delta)?));
+                    }
+                    let rows = self
+                        .db
+                        .call(move |db| db.record_deltas(&agent, items))
+                        .await?;
+                    for row in rows {
+                        let _ = self.events.send(serde_json::to_value(row)?);
+                    }
                     continue;
                 }
                 if event.is_terminal() {
