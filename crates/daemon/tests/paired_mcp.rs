@@ -10,7 +10,7 @@ use pilsner_daemon::{
     access::{AccessPolicy, Origin},
     init_home, serve_with_policy,
 };
-use pilsner_host_links::{Registry, Scope};
+use pilsner_host_links::{Owner, Registry, RelayEndpoint, Scope};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -25,6 +25,10 @@ use tokio::time::timeout;
 
 const ACTION: &str = "mcp.host.read";
 const ROUTE: &str = "hosts.route.open.request";
+const QUEUE: &str = "mcp.host.queue";
+const QUEUE_ROUTE: &str = "hosts.route.queue";
+const BLOCK: &str = "Hold the synthetic turn";
+const PROMPT: &str = "paired-mcp-fixture-private-queued-prompt";
 const PASSWORD: &str = "paired-mcp-fixture-password";
 const POLICY_ERROR: &str = "paired-mcp-fixture-private-policy-error";
 const TITLE: &str = "Paired MCP fixture";
@@ -35,6 +39,8 @@ struct ManagerPolicy {
     server: String,
     revoked: Arc<AtomicBool>,
     checks: Mutex<Vec<(Origin, Value, bool)>>,
+    queue_revoked: Arc<AtomicBool>,
+    queue_checks: Mutex<Vec<(Origin, Value, bool)>>,
 }
 
 impl AccessPolicy for ManagerPolicy {
@@ -55,6 +61,18 @@ impl AccessPolicy for ManagerPolicy {
             ensure!(input == &json!({"serverId":self.server}), "{POLICY_ERROR}");
             ensure!(!revoked, "{POLICY_ERROR}");
         }
+        if method == QUEUE_ROUTE {
+            let revoked = self.queue_revoked.load(Ordering::SeqCst);
+            self.queue_checks
+                .lock()
+                .unwrap()
+                .push((origin, input.clone(), revoked));
+            ensure!(
+                origin == Origin::Local && input["serverId"] == self.server,
+                "{POLICY_ERROR}"
+            );
+            ensure!(!revoked, "{POLICY_ERROR}");
+        }
         Ok(())
     }
 }
@@ -70,11 +88,14 @@ struct DestinationRules {
     revoke_manager_on_agent: bool,
     seen_agent: bool,
     denied_workspace: bool,
+    revoke_manager_on_send: bool,
+    sends: usize,
 }
 
 struct DestinationPolicy {
     rules: Mutex<DestinationRules>,
     manager_revoked: Arc<AtomicBool>,
+    queue_revoked: Arc<AtomicBool>,
 }
 
 impl AccessPolicy for DestinationPolicy {
@@ -85,6 +106,20 @@ impl AccessPolicy for DestinationPolicy {
         method: &str,
         input: &Value,
     ) -> Result<()> {
+        if origin == Origin::Device && method == "agent.send" && input["prompt"] == PROMPT {
+            let mut rules = self.rules.lock().unwrap();
+            ensure!(
+                session == Some(rules.device.as_str())
+                    && input["agentId"] == rules.agent
+                    && input["workspaceId"] == rules.workspace
+                    && input["activeTurnBehavior"] == "queue",
+                "{POLICY_ERROR}"
+            );
+            rules.sends += 1;
+            if rules.revoke_manager_on_send {
+                self.queue_revoked.store(true, Ordering::SeqCst);
+            }
+        }
         if !matches!(method, "agent.get" | "workspace.get" | "agent.logs") {
             return Ok(());
         }
@@ -168,20 +203,43 @@ async fn correlated(client: &mut Client, mut request: Value) -> Result<Value> {
 }
 
 async fn read(client: &mut Client, args: Value, credentials: &[&str]) -> Result<Value> {
+    host_rpc(
+        client,
+        ACTION,
+        &uuid::Uuid::new_v4().to_string(),
+        args,
+        credentials,
+    )
+    .await
+}
+
+async fn host_rpc(
+    client: &mut Client,
+    action: &str,
+    key: &str,
+    args: Value,
+    credentials: &[&str],
+) -> Result<Value> {
     let reply = correlated(
         client,
-        json!({"type":"pilsner.request","action":ACTION,"args":args,
-            "idempotencyKey":uuid::Uuid::new_v4().to_string()}),
+        json!({"type":"pilsner.request","action":action,"args":args,"idempotencyKey":key}),
     )
     .await?;
     let encoded = reply.to_string();
-    for private in [POLICY_ERROR, PRIVATE_DATA, PASSWORD, "pilsner-invite-v1."]
-        .iter()
-        .chain(credentials)
+    for private in [
+        POLICY_ERROR,
+        PRIVATE_DATA,
+        PASSWORD,
+        PROMPT,
+        key,
+        "pilsner-invite-v1.",
+    ]
+    .iter()
+    .chain(credentials)
     {
         ensure!(
             !encoded.contains(private),
-            "paired read exposed a private value"
+            "paired RPC exposed a private value"
         );
     }
     Ok(reply)
@@ -213,7 +271,7 @@ fn refused(reply: &Value, case: &str) -> Result<()> {
 }
 
 #[tokio::test]
-async fn paired_mcp_reads_enforce_manager_and_destination_policy() -> Result<()> {
+async fn paired_mcp_enforces_manager_and_destination_policy() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let manager_home = dir.path().join("manager");
     let destination_home = dir.path().join("destination");
@@ -231,12 +289,28 @@ async fn paired_mcp_reads_enforce_manager_and_destination_policy() -> Result<()>
             .await
     });
 
-    configure(&destination_home, json!({"relayUrl":relay_url}))?;
+    let provider =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/sdk_paired_send_journey.py");
+    let providers = ["claude", "copilot", "omp", "opencode", "pi"]
+        .into_iter()
+        .map(|name| (name.into(), json!({"disabled":true,"probe":false})))
+        .chain([(
+            "codex".into(),
+            json!({"command":"python3","probe":false,
+            "args":["-B",provider,"--provider",dir.path()]}),
+        )])
+        .collect::<serde_json::Map<_, _>>();
+    configure(
+        &destination_home,
+        json!({"relayUrl":relay_url,"providers":providers}),
+    )?;
     configure(&manager_home, json!({"passwordFile":password_file}))?;
     let revoked = Arc::new(AtomicBool::new(false));
+    let queue_revoked = Arc::new(AtomicBool::new(false));
     let destination_policy = Arc::new(DestinationPolicy {
         rules: Mutex::default(),
         manager_revoked: revoked.clone(),
+        queue_revoked: queue_revoked.clone(),
     });
     let destination = DaemonFixture::start(
         &destination_home,
@@ -253,6 +327,8 @@ async fn paired_mcp_reads_enforce_manager_and_destination_policy() -> Result<()>
         server: server.clone(),
         revoked: revoked.clone(),
         checks: Mutex::default(),
+        queue_revoked: queue_revoked.clone(),
+        queue_checks: Mutex::default(),
     });
     let manager = DaemonFixture::start(
         &manager_home,
@@ -447,6 +523,168 @@ async fn paired_mcp_reads_enforce_manager_and_destination_policy() -> Result<()>
         &read(&mut owner, status, &credentials).await?,
         "route still revoked on the next read",
     )?;
+
+    revoked.store(false, Ordering::SeqCst);
+    destination_policy
+        .rules
+        .lock()
+        .unwrap()
+        .revoke_manager_on_agent = false;
+    let queue_args = json!({"serverId":server,"agentId":agent_id,"prompt":PROMPT,
+        "activeTurnBehavior":"queue"});
+    let key = format!("mcp-v1-{}", "a".repeat(64));
+    refused(
+        &host_rpc(&mut owner, QUEUE, &key, queue_args.clone(), &credentials).await?,
+        "Observe queue",
+    )?;
+    ensure!(
+        destination_policy.rules.lock().unwrap().sends == 0,
+        "Observe reached queue admission"
+    );
+
+    let issuer = Owner::open(&destination_home.join("identities/links"), server)?;
+    let interact_token = issuer.invite(
+        &RelayEndpoint::parse(&relay_url)?,
+        Scope::Interact,
+        DEADLINE,
+    )?;
+    let interact = timeout(
+        DEADLINE,
+        registry.pair(&interact_token, "MCP queue fixture"),
+    )
+    .await?
+    .map_err(|_| anyhow::anyhow!("Interact pairing failed"))?;
+    ensure!(
+        interact.id == *server && interact.scope == Scope::Interact,
+        "unexpected queue pairing"
+    );
+    destination_policy
+        .rules
+        .lock()
+        .unwrap()
+        .device
+        .clone_from(&interact.device_id);
+    let credentials = [
+        credentials.as_slice(),
+        &[interact_token.as_str(), interact.device_id.as_str()],
+    ]
+    .concat();
+
+    queue_revoked.store(true, Ordering::SeqCst);
+    refused(
+        &host_rpc(&mut owner, QUEUE, &key, queue_args.clone(), &credentials).await?,
+        "queue denied before handoff",
+    )?;
+    ensure!(
+        destination_policy.rules.lock().unwrap().sends == 0,
+        "early denial reached queue admission"
+    );
+
+    queue_revoked.store(false, Ordering::SeqCst);
+    destination_owner
+        .request("agent.send", json!({"id":agent_id,"prompt":BLOCK}))
+        .await?;
+    let journal = dir.path().join("turns.jsonl");
+    timeout(DEADLINE, async {
+        while !journal.metadata().is_ok_and(|meta| meta.len() > 0) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .context("synthetic turn did not start")?;
+    manager_policy.queue_checks.lock().unwrap().clear();
+    destination_policy
+        .rules
+        .lock()
+        .unwrap()
+        .revoke_manager_on_send = true;
+    refused(
+        &host_rpc(&mut owner, QUEUE, &key, queue_args.clone(), &credentials).await?,
+        "queue denied after handoff",
+    )?;
+    {
+        let checks = manager_policy.queue_checks.lock().unwrap();
+        let scope = json!({"serverId":server,"agentId":agent_id,"activeTurnBehavior":"queue"});
+        ensure!(
+            checks.first().is_some_and(|(_, _, denied)| !denied)
+                && checks.last().is_some_and(|(_, _, denied)| *denied)
+                && checks
+                    .iter()
+                    .all(|(origin, input, _)| *origin == Origin::Local && input == &scope),
+            "manager did not recheck the exact queue scope after handoff"
+        );
+    }
+    ensure!(
+        destination_policy.rules.lock().unwrap().sends == 1,
+        "destination did not check queue admission"
+    );
+    let pending = destination_owner
+        .request("queue.list", json!({"id":agent_id}))
+        .await?;
+    ensure!(
+        pending.as_array().is_some_and(|rows| rows.len() == 1) && pending[0]["held"] == false,
+        "destination did not persist one unheld prompt"
+    );
+
+    refused(
+        &host_rpc(&mut owner, QUEUE, &key, queue_args.clone(), &credentials).await?,
+        "uncertain queue still denied",
+    )?;
+    destination_policy
+        .rules
+        .lock()
+        .unwrap()
+        .revoke_manager_on_send = false;
+    queue_revoked.store(false, Ordering::SeqCst);
+    let reply = host_rpc(&mut owner, QUEUE, &key, queue_args, &credentials).await?;
+    let receipt = result(&reply, server, QUEUE)?;
+    ensure!(
+        receipt["success"] == true
+            && receipt["agentId"] == agent_id
+            && receipt["activeTurnBehavior"] == "queue"
+            && receipt["deliveryStatus"] == "queued"
+            && receipt["messageId"]
+                .as_str()
+                .is_some_and(|id| !id.is_empty())
+            && receipt["guidance"]
+                .as_str()
+                .is_some_and(|text| !text.is_empty()),
+        "exact retry did not return a queue receipt"
+    );
+    let after = destination_owner
+        .request("queue.list", json!({"id":agent_id}))
+        .await?;
+    ensure!(pending == after, "retry changed the destination queue");
+
+    fs::write(dir.path().join("release-blocker"), [])?;
+    timeout(DEADLINE, async {
+        loop {
+            let timeline = destination_owner
+                .request("agent.logs", json!({"id":agent_id}))
+                .await?;
+            let events = timeline.as_array().context("missing fixture timeline")?;
+            let prompts: Vec<_> = events
+                .iter()
+                .filter(|item| item["kind"] == "user_message")
+                .filter_map(|item| item["data"]["text"].as_str())
+                .collect();
+            ensure!(
+                prompts.len() <= 2,
+                "retry produced a duplicate destination user message"
+            );
+            if prompts == [BLOCK, PROMPT] {
+                let agent = destination_owner
+                    .request("agent.get", json!({"id":agent_id}))
+                    .await?;
+                if agent["status"] == "idle" {
+                    return Ok::<_, anyhow::Error>(());
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .context("queued synthetic prompt did not complete")??;
 
     drop(visitor);
     manager.stop(&mut owner).await?;
