@@ -56,6 +56,12 @@ physical connection with the same logical client ID. It exercises both
 inclusive scopes, default and exact-ID reads, one-row pages, sync resets,
 live membership and release. The storage tests also check cursor binding.
 
+Pass the CLI and a fresh capture path to `tests/workspace_waiting_journey.py`.
+Run `node tests/workspace_waiting_codec.mjs DEPS PASEO_0201 PASEO_0213 CAPTURE`
+with that file. The test compares waiting workspace descriptors with the
+0.21.3 compatibility function and both schemas. The 0.20.1 pin predates
+the exact workspace response, so only its descriptor is checked there.
+
 Run `tests/frame_transport.mjs` with Node, the CLI and the two pinned checkout
 paths (0.20.1 first). Set PILSNER_ESBUILD_MODULE to the installed application
 esbuild module. Each pin uses its own protocol implementation against an

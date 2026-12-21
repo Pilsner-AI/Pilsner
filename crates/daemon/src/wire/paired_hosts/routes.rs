@@ -320,6 +320,7 @@ impl Peer {
         self.check()?;
         self.emit(Event::Ready).await?;
         let mut hello = true;
+        let mut waiting_status = false;
         let until = Instant::now() + Duration::from_secs(15);
         let mut recheck = tokio::time::interval(Duration::from_secs(3));
         recheck.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -332,8 +333,9 @@ impl Peer {
             };
             self.check()?;
             let frame: Value = serde_json::from_str(&data).map_err(|_| BAD_FRAME)?;
-            let reply = if hello {
+            let mut reply = if hello {
                 hello = false;
+                waiting_status = frame["capabilities"]["workspace_waiting_status"] == true;
                 server_info(&self.server, &frame, queue)?
             } else {
                 let Some(reply) = self.handle(&mut link, frame, queue).await? else {
@@ -342,6 +344,9 @@ impl Peer {
                 reply
             };
             self.check()?;
+            if !waiting_status {
+                super::super::directory::legacy_status(&mut reply);
+            }
             self.emit(Event::Data(reply.to_string())).await?;
         }
     }

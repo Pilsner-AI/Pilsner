@@ -223,7 +223,10 @@ async fn reload_reply(h: &Host, principal: &access::Principal, m: &Value) -> Val
     }
 }
 
-async fn send(ws: &mut WebSocket, frame: Value) -> Result<()> {
+async fn send(ws: &mut WebSocket, mut frame: Value) -> Result<()> {
+    if !ws.waiting_status {
+        directory::legacy_status(&mut frame);
+    }
     let bytes = serde_json::to_string(&frame)?;
     tokio::time::timeout(Duration::from_secs(10), ws.send_text(bytes)).await??;
     Ok(())

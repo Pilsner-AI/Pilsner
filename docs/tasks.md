@@ -7,10 +7,11 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M4.10 Workspace status 127 | Running | Journey, pinned schema workers and coordinator | Preserve waiting for modern clients and map to running for earlier ones on snapshots, exact reads and updates. |
+| M2.14, M4.10 Rewind epochs 128 | Running | Storage, wire, pinned validator workers and coordinator | Preserve modern epochs, invalidate legacy cursors on confirmed rewinds and verify replacement through restart. |
+| M4.10 Workspace status 127 | Verified locally | Journey, pinned schema workers and coordinator | Legacy and modern direct and paired replies, both pinned schemas, updates, heartbeat and status transition passed (workspace-127-integrated-01.log, workspace-127-paired-02.log). |
 | M4.10 Background visibility 125 | Verified locally | Storage, wire, fixture workers and coordinator | Reproduced on baseline; corrected paging, sync and ownership across two sockets. Four Rust tests, five journeys and strict Clippy passed (visibility-integrated-125-01.log). |
 | M0.08 Integration 123 | Running | Coordinator | 8b5e9140: GitHub run 50825149908, graph submission 50825150018. |
-| M9.03 Admission timing 126 | Running | Storage and harness workers, coordinator | Measure queue admission SQL, commit and post-commit independently on long writes, without logging user data. |
+| M9.03 Admission timing 126 | Rehearsing | Storage and harness workers, coordinator | Five Rust and five Python tests, formatting and strict Clippy passed. Release dba46778: host-126-rehearsal-01.jsonl. |
 | M1.09, M4.10 Frame transport 124 | Verified locally | Rust codec and SDK workers, pinned journey worker, coordinator | Both pins in both directions, rejection, fallback, 184 Rust passes, six journeys, formatting and strict Clippy. See frame-integrated-124-01.log and frame-frozen-124-01.log. |
 | M7.16 Canary recovery 123 | Verified locally | Fleet worker and coordinator | Eight and 1,000 machines, all inventory pages through preview, selected publication, outage and recovery (fleet-canary-123-release-01.log). |
 | M1.13 Crash evidence 123 | Diagnostics verified | Recovery worker and coordinator | Both scenarios and synthetic startup failures passed with the 12-second bound; original cause unknown. See 1a201356. |

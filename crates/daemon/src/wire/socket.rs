@@ -9,6 +9,7 @@ pub(super) struct WebSocket {
     raw: RawSocket,
     framing: Framing,
     decoder: Option<Decoder>,
+    pub(super) waiting_status: bool,
 }
 
 impl WebSocket {
@@ -17,6 +18,7 @@ impl WebSocket {
             raw,
             framing: Framing::default(),
             decoder: None,
+            waiting_status: false,
         }
     }
 
@@ -26,6 +28,7 @@ impl WebSocket {
 
     // Activate only after the unframed server_info has been flushed.
     pub(super) fn negotiate(&mut self, capabilities: &Value) {
+        self.waiting_status = capabilities["workspace_waiting_status"] == true;
         self.framing = Framing {
             chunking: capabilities["binary_chunking_v1"] == true,
             deflate: capabilities["frame_codecs"]

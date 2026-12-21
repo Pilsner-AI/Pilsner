@@ -366,9 +366,15 @@
     "capability": "workspace_waiting_status",
     "source": "paseo/packages/protocol/src/client-capabilities.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Old and new handshake",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/wire/directory.rs",
+      "crates/daemon/src/wire/paired_hosts/routes.rs",
+      "tests/workspace_waiting_journey.py",
+      "tests/workspace_waiting_codec.mjs",
+      "tests/paired_route_wire_journey.py"
+    ]
   },
   {
     "id": "CAP-5D7EEA9119CA",

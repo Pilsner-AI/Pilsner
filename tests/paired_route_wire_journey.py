@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Verify owner-paired route isolation and bounded cleanup on disposable loopback hosts."""
 
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 import json
 import os
 from pathlib import Path
 import selectors
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -69,12 +70,12 @@ def hello(wire, route, **extra):
                        "protocolVersion": 1, **extra})
 
 
-def ready(wire, server, rid, *, send_hello=True):
+def ready(wire, server, rid, *, send_hello=True, **extra):
     opened = wire.receive(OPENED, timeout=12, reject_unexpected=(FRAME, CLOSED, "rpc_error"))
     assert opened["requestId"] == rid, opened
     route = opened["routeId"]
     if send_hello:
-        hello(wire, route)
+        hello(wire, route, **extra)
         frame = receive_frame(wire, route)
         assert frame["type"] == "session" and frame["message"]["type"] == "status", frame
         info = frame["message"]["payload"]
@@ -152,8 +153,22 @@ def exercise(binary_path, root):
             return host, host.start()
 
         _, manager = start(local, passwordFile=str(password_file))
-        remote, peer = start(destination, relayUrl="ws://" + listening)
+        remote, peer = start(destination, relayUrl="ws://" + listening, providers={
+            "codex": {"command": "/bin/false", "probe": False},
+            **{name: {"disabled": True, "probe": False}
+               for name in ("claude", "copilot", "omp", "opencode", "pi")},
+        })
         remote_id = peer["serverId"]
+        checkout = root / "waiting"
+        checkout.mkdir()
+        workspace = cli(destination, "workspace", "create", checkout)["id"]
+        agent = cli(destination, "rpc", "agent.create",
+                    json.dumps({"workspaceId": workspace, "provider": "codex"}))["id"]
+        remote.stop()
+        # Seed the same durable waiting state used by the direct socket fixture.
+        with closing(sqlite3.connect(destination / "data/pilsner.db")) as db, db:
+            assert db.execute("UPDATE agents SET status='waiting' WHERE id=?", (agent,)).rowcount == 1
+        assert remote.start()["serverId"] == remote_id
         invitation = cli(destination, "host", "invite")["invitation"]
         entry = cli(local, "host", "pair", "--name", "wire-fixture-owner", source=invitation)
         assert entry["id"] == remote_id and entry["scope"] == "observe", "Expected an Observe pairing"
@@ -179,7 +194,20 @@ def exercise(binary_path, root):
             replacement = opening(first, remote_id, "pending")
         active = ready(first, remote_id, replacement)
         assert cancelled != replacement
-        sibling = ready(second, remote_id, opening(second, remote_id, "second"))
+        sibling = ready(second, remote_id, opening(second, remote_id, "second"),
+                        capabilities={"workspace_waiting_status": True})
+        for wire, route, expected in [(first, active, "running"), (second, sibling, "waiting")]:
+            for method in ("fetch_workspace", "fetch_workspaces"):
+                message = {"type": method + "_request", "requestId": uuid4().hex}
+                if method == "fetch_workspace":
+                    message["workspaceId"] = workspace
+                text(wire, route, {"type": "session", "message": message})
+                reply = receive_frame(wire, route)["message"]
+                assert reply["type"] == method + "_response"
+                payload = reply["payload"]
+                assert payload["requestId"] == message["requestId"]
+                row = payload["workspace"] if method == "fetch_workspace" else payload["entries"][0]
+                assert row["id"] == workspace and row["status"] == expected
 
         extra = [ready(first, remote_id, opening(first, remote_id, f"extra-{i}")) for i in range(3)]
         assert len({active, sibling, *extra}) == 5

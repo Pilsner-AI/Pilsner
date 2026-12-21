@@ -48,6 +48,11 @@ post-commit handling for up to 64 slow, successfully committed turn writes.
 It uses the same per-epoch clock. A failed commit can still appear in the
 general writer samples. The reader accepts hosts without this array.
 
+The optional `recentSlowEnqueue` array records up to 64 prompt admission
+transactions taking at least 16 ms across SQL, commit and the rest of
+the writer job. Its timestamps share the same clock. The harness rejects
+malformed samples and copies no prompt text, identifiers or SQL.
+
 A failed run attempts a read-only check after the host has stopped.
 `stopped_state` reports separate SQLite quick and full integrity checks,
 plus aggregate agent, queue and synthetic provider counts. The checks

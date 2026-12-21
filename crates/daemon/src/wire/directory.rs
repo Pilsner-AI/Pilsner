@@ -3,6 +3,33 @@ use super::*;
 use crate::dispatch::string;
 use pilsner_storage::{HistoryRow, WorkspaceRow};
 
+/// Project only the outgoing descriptor. Shared directory fingerprints and
+/// sequence numbers must always refer to the canonical status.
+pub(super) fn legacy_status(frame: &mut Value) {
+    fn adapt(workspace: &mut Value) {
+        if workspace["status"] == "waiting" {
+            workspace["status"] = json!("running");
+        }
+    }
+
+    if frame["type"] != "session" {
+        return;
+    }
+    let message = &mut frame["message"];
+    match message["type"].as_str() {
+        Some("fetch_workspaces_response") => {
+            if let Some(rows) = message["payload"]["entries"].as_array_mut() {
+                rows.iter_mut().for_each(adapt);
+            }
+        }
+        Some("fetch_workspace_response") => adapt(&mut message["payload"]["workspace"]),
+        Some("workspace_update") if message["payload"]["kind"] == "upsert" => {
+            adapt(&mut message["payload"]["workspace"]);
+        }
+        _ => {}
+    }
+}
+
 pub(super) fn workspace_item(row: WorkspaceRow) -> Value {
     let mut item = managed::descriptor(&row.workspace, &row.project, row.fields.as_ref());
     item["activityAt"] = json!(row.activity_at);

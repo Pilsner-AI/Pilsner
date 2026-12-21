@@ -370,6 +370,10 @@ both exclude background workspaces and background agents.
 
 An outstanding permission moves an agent into requiresAttention and an
 active workspace into needs_input. Internal helpers remain hidden.
+Clients advertising `workspace_waiting_status` see a waiting workspace as
+`waiting`. Older clients receive `running` in lists, exact reads and live
+upserts. This translation happens after assigning directory revisions and
+uses the inner hello for a routed connection. Other statuses are unchanged.
 Workspace status uses stored activity and live permissions, without probing
 providers. Without a sync argument, reconnect by fetching fresh pages.
 

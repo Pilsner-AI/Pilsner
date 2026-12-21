@@ -5,6 +5,14 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Workspace waiting state previously failed a legacy exact-read assertion.
+Both direct sockets now preserve the same canonical directory revisions
+through a rename and transition to done, with different waiting labels.
+The two pinned validators agreed. The paired fixture now creates a real
+agent through the API before seeding its stopped-state status, replacing
+an invalid partial SQL row. Both routed views passed. See
+workspace-127-integrated-01.log and workspace-127-paired-02.log.
+
 The old daemon exposed individually backgrounded agents in a legacy
 inclusive view. Two sockets sharing a client ID now see the correct
 pages, sync generations and live updates independently, including after
