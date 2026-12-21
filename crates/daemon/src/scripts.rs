@@ -1,8 +1,12 @@
 //! Workspace-local PTY scripts. Configuration is data until the host grants trust.
+mod listener;
+mod tunnel;
+
 use super::*;
 use crate::{access::Principal, dispatch::string};
 use pilsner_storage::Workspace;
 use pilsner_terminal::{CreateTerminal, ScriptInfo};
+use pilsner_tunnels::ScriptTarget;
 use pilsner_workspaces::config::{self, AutomationTrust, ScriptKind, WorkspaceConfig};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -10,8 +14,14 @@ use std::{
     path::Path,
 };
 
+pub(super) use tunnel::{TUNNEL_CLOSE, TUNNEL_OPEN, tunnel_reply};
+use tunnel::{target, tunnel_row, tunnel_scope, workspace_access};
+
 #[derive(Default)]
-pub(super) struct Ports(HashMap<(String, String), u16>);
+pub(super) struct Ports {
+    ports: HashMap<(String, String), u16>,
+    receipts: tunnel::Receipts,
+}
 
 impl Ports {
     fn environment(
@@ -29,7 +39,7 @@ impl Ports {
         if config.scripts[script].kind != ScriptKind::Service {
             return Ok((None, env));
         }
-        self.0
+        self.ports
             .retain(|(id, name), _| id != &w.id || config.scripts.contains_key(name));
         let mut assigned = HashSet::new();
         let mut names = HashSet::new();
@@ -56,7 +66,7 @@ impl Ports {
                 .and_then(|s| s.port);
             let port = if let Some(port) = active
                 .or(definition.port)
-                .or_else(|| self.0.get(&key).copied())
+                .or_else(|| self.ports.get(&key).copied())
             {
                 port
             } else {
@@ -89,16 +99,16 @@ impl Ports {
                 );
             }
             ensure!(
-                self.0.len() < 4096 || self.0.contains_key(&key),
+                self.ports.len() < 4096 || self.ports.contains_key(&key),
                 "workspace service port limit reached"
             );
-            self.0.insert(key, port);
+            self.ports.insert(key, port);
         }
         Ok((own, env))
     }
 
     pub(super) fn clear(&mut self, id: &str) {
-        self.0.retain(|(ws, _), _| ws != id);
+        self.ports.retain(|(ws, _), _| ws != id);
     }
 }
 
@@ -126,6 +136,20 @@ impl Host {
                 principal.check(self.policy.as_ref(), "terminal.close", &ctx)?;
                 let terminal = self.terminal().await?;
                 monitor_supported = terminal.supports_script_inventory();
+                if let Some(run) = terminal
+                    .list_scripts(&id)
+                    .await?
+                    .into_iter()
+                    .find(|run| run.name == name)
+                    && let Some(target) = target(&id, &run)
+                {
+                    self.config
+                        .read()
+                        .await
+                        .tunnels
+                        .close_script(&target, None)
+                        .await;
+                }
                 terminal.stop_script(&id, &name).await?;
             } else {
                 let settings = self.config.read().await;
@@ -191,11 +215,13 @@ impl Host {
             }
             // Capture the exact outcome before another launch can replace the
             // terminal registered for this name.
-            let (inventory, outcome) = self.script_inventory_for(&id, Some(&name)).await?;
+            let (inventory, outcome) = self
+                .script_inventory_for(principal, &id, Some(&name))
+                .await?;
             result["script"] = outcome;
             inventory
         } else {
-            self.script_inventory(id).await?
+            self.script_inventory(principal, id).await?
         };
         result["scripts"] = inventory["scripts"].clone();
         result["error"] = inventory["config"]["error"].clone();
@@ -209,12 +235,17 @@ impl Host {
         Ok(self.terminal().await?.list_scripts(workspace).await?)
     }
 
-    pub(super) async fn script_inventory(&self, id: String) -> Result<Value> {
-        Ok(self.script_inventory_for(&id, None).await?.0)
+    pub(super) async fn script_inventory(
+        &self,
+        principal: &Principal,
+        id: String,
+    ) -> Result<Value> {
+        Ok(self.script_inventory_for(principal, &id, None).await?.0)
     }
 
     async fn script_inventory_for(
         &self,
+        principal: &Principal,
         id: &str,
         requested: Option<&str>,
     ) -> Result<(Value, Value)> {
@@ -228,6 +259,9 @@ impl Host {
             .as_array_mut()
             .context("script inventory unavailable")?;
         let mut outcome = Value::Null;
+        let settings = self.config.read().await;
+        let show_tunnels = settings.trusted_workspaces.contains(&w.id)
+            && workspace_access(principal, self.policy.as_ref(), &w).is_ok();
         for run in live {
             let mut removed;
             let row = if let Some(row) = rows.iter_mut().find(|row| row["scriptName"] == run.name) {
@@ -252,6 +286,19 @@ impl Host {
             row["health"] = json!(self.health.health(&w.id, &run).await);
             if run.running {
                 row["port"] = json!(run.port);
+                if show_tunnels
+                    && let Some(target) = target(&w.id, &run)
+                    && let Some(exposure) = settings.tunnels.script(&target).await
+                    && principal
+                        .check(
+                            self.policy.as_ref(),
+                            "tunnel.status",
+                            &tunnel_scope(&w, &target, &exposure.profile),
+                        )
+                        .is_ok()
+                {
+                    row["tunnel"] = tunnel_row(exposure);
+                }
             }
             if requested == Some(&run.name) {
                 outcome = row.clone();

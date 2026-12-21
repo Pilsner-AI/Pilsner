@@ -228,7 +228,10 @@ impl Host {
         let bool_opt = |key: &str| args[key].as_bool().unwrap_or_default();
         match action {
             "host.directory" => self.host_directory(&principal, &args).await,
-            "script.list" => self.script_inventory(string(&args, "workspaceId")?).await,
+            "script.list" => {
+                self.script_inventory(&principal, string(&args, "workspaceId")?)
+                    .await
+            }
             "script.start" | "script.stop" => {
                 let method = if action == "script.start" {
                     "workspace.script.start.request"

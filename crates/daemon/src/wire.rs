@@ -276,17 +276,19 @@ async fn authenticate(
         hello::reject(ws, &hello, "unsupported_session", false).await;
         anyhow::bail!("restricted sessions require scoped credentials");
     }
-    let (voice_output, dictation, voice_input) = {
+    let (voice_output, dictation, voice_input, script_tunnels) = {
         let config = host.config.read().await;
         (
             config.voice.is_some(),
             config.dictation.is_some(),
             config.voice_input,
+            config.tunnels.scripts_supported(),
         )
     };
     let mut features = json!({
         "pilsnerDesktopTickets":desktop_issuer,
         "pilsnerVoiceOutput":voice_output,
+        "workspaceScriptTunnels":script_tunnels,
         "uploadedImageAttachments":cfg!(unix),
         "diffSubscription":hello["capabilities"]["binary_chunking_v1"]==true,
         "checkoutDiffAll":true,
@@ -1297,7 +1299,7 @@ pub(super) async fn session(
                 if let Some(id)=ev["scriptChanged"].as_str(){
                     for sub in subs.listeners("script_status_update"){
                         if authorized("workspace.script.list.request",&json!({"workspaceId":id})).is_ok()
-                          && let Ok(list)=h.script_inventory(id.to_owned()).await
+                          && let Ok(list)=h.script_inventory(&principal,id.to_owned()).await
                           && send(&mut ws,session_frame("script_status_update",json!({"subscriptionId":sub,"workspaceId":id,"scripts":list["scripts"]}))).await.is_err(){return;}
                     }
                     continue;
@@ -1383,6 +1385,27 @@ pub(super) async fn session(
                                     if send(&mut ws,protocol_error(id,"Forge request too large or busy")).await.is_err(){break;}
                                 } else {
                                     forge_reads.spawn(forge::read(h.clone(),principal.clone(),password_lease.clone(),m.clone()));
+                                }
+                                continue;
+                            }
+                            Some(kind @ (scripts::TUNNEL_OPEN | scripts::TUNNEL_CLOSE)) => {
+                                let id=&m["requestId"];
+                                if !id.as_str().is_some_and(|id| !id.is_empty() && id.len()<=256) || text.len()>8192 {
+                                    if send(&mut ws,protocol_error(&Value::Null,"Invalid workspace service tunnel request")).await.is_err(){break;}
+                                } else if project_requests.len()>=4 {
+                                    let reply=scripts::tunnel_reply(m,Err(anyhow::anyhow!("Workspace service tunnels are busy")));
+                                    if send(&mut ws,reply).await.is_err(){break;}
+                                } else {
+                                    let host=h.clone();
+                                    let actor=principal.clone();
+                                    let request=m.clone();
+                                    let lease=password_lease.clone();
+                                    let opening=kind==scripts::TUNNEL_OPEN;
+                                    project_requests.spawn(async move {
+                                        let method=if opening {scripts::TUNNEL_OPEN} else {scripts::TUNNEL_CLOSE};
+                                        let result=host.script_tunnel_action(&actor,method,&request,lease.as_ref()).await;
+                                        scripts::tunnel_reply(&request,result)
+                                    });
                                 }
                                 continue;
                             }

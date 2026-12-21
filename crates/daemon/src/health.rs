@@ -146,6 +146,7 @@ impl Host {
         let mut ticks = tokio::time::interval(PERIOD);
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut active = true;
+        let mut exposures = HashSet::<pilsner_tunnels::ScriptTarget>::new();
         while !*stop.borrow() {
             tokio::select! {
                 _ = stop.changed() => return,
@@ -153,22 +154,33 @@ impl Host {
                 _ = self.health.wake.notified() => {},
             }
             let poll = async {
-                let inventory = match self.worker_inventory().await {
-                    Ok(inventory) => inventory,
+                let (mut changed, running) = match self.worker_inventory().await {
+                    Ok(inventory) => {
+                        let running = inventory.values().flatten().any(|run| run.running);
+                        (self.health.reconcile(inventory).await, running)
+                    }
                     Err(err) => {
-                        // Retry transient worker loss, but do not repeatedly call
-                        // an endpoint a previous worker version cannot provide.
-                        return !matches!(
+                        // Retry transient worker loss, but don't poll an endpoint
+                        // a previous worker version cannot provide.
+                        let retry = !matches!(
                             err.downcast_ref::<pilsner_terminal::TerminalError>(),
                             Some(pilsner_terminal::TerminalError::ScriptUnavailable)
                         );
+                        (HashSet::new(), retry)
                     }
                 };
-                let running = inventory.values().flatten().any(|run| run.running);
-                for id in self.health.reconcile(inventory).await {
+                if let Some(current) = self.reconcile_script_tunnels().await {
+                    changed.extend(
+                        exposures
+                            .symmetric_difference(&current)
+                            .map(|target| target.workspace.clone()),
+                    );
+                    exposures = current;
+                }
+                for id in changed {
                     let _ = self.events.send(json!({"scriptChanged":id}));
                 }
-                running
+                running || !exposures.is_empty()
             };
             tokio::select! {
                 _=stop.changed()=>return,

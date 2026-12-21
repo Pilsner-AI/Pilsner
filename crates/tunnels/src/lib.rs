@@ -6,9 +6,12 @@ use std::{
     collections::{BTreeMap, HashSet},
     fs::OpenOptions,
     io::{ErrorKind, Read},
-    net::IpAddr,
+    net::{IpAddr, Ipv4Addr},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex as StdMutex},
+    sync::{
+        Arc, Mutex as StdMutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
     time::Duration,
 };
 use thiserror::Error;
@@ -17,6 +20,7 @@ use tokio::sync::{Mutex, watch};
 const CONFIG_BYTES: u64 = 64 * 1024;
 const STARTUP: Duration = Duration::from_secs(25);
 const FUNNEL_PORTS: [u16; 3] = [443, 8443, 10000];
+static SCRIPT_EXPOSURES: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -99,8 +103,58 @@ impl Profile {
     }
 }
 
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct ScriptTarget {
+    pub workspace: String,
+    pub name: String,
+    pub terminal: String,
+    pub port: u16,
+}
+
+pub struct ScriptOpen {
+    pending: PendingOpen,
+}
+
+impl ScriptOpen {
+    pub fn commit(self) {
+        self.pending.commit();
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ScriptExposure {
+    pub id: String,
+    pub profile: String,
+    pub status: TunnelStatus,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum Owner {
+    Workspace(String),
+    Script(ScriptTarget),
+}
+
+fn exposure_id(target: &ScriptTarget, generation: u64) -> String {
+    format!(
+        "script:{}:{}:{generation}",
+        std::process::id(),
+        target.terminal
+    )
+}
+
+impl Owner {
+    fn workspace(&self) -> &str {
+        match self {
+            Self::Workspace(workspace) => workspace,
+            Self::Script(target) => &target.workspace,
+        }
+    }
+}
+
 struct Session {
-    workspace: String,
+    owner: Owner,
+    exposure_generation: Option<u64>,
+    published: Arc<AtomicBool>,
     stop: watch::Sender<bool>,
     state: watch::Receiver<TunnelStatus>,
 }
@@ -213,16 +267,139 @@ impl TunnelManager {
             .collect()
     }
 
+    pub fn scripts_supported(&self) -> bool {
+        cfg!(target_os = "linux")
+            && self
+                .profiles
+                .values()
+                .any(|profile| profile.local_host == Ipv4Addr::LOCALHOST)
+    }
+
+    pub fn approves_script(&self, target: &ScriptTarget, trusted: bool, profile: &str) -> bool {
+        self.profiles.get(profile).is_some_and(|p| {
+            trusted
+                && p.workspace_ids.contains(&target.workspace)
+                && p.local_host == Ipv4Addr::LOCALHOST
+                && p.local_port == target.port
+        })
+    }
+
+    pub async fn open_script(
+        &self,
+        target: &ScriptTarget,
+        trusted: bool,
+        profile: &str,
+    ) -> Result<ScriptOpen, TunnelError> {
+        if !self.approves_script(target, trusted, profile) {
+            return Err(TunnelError::Denied);
+        }
+        let (status, pending) = self
+            .open_owned(Owner::Script(target.clone()), trusted, profile)
+            .await?;
+        debug_assert!(matches!(status, TunnelStatus::Ready { .. }));
+        Ok(ScriptOpen { pending })
+    }
+
+    pub async fn script(&self, target: &ScriptTarget) -> Option<ScriptExposure> {
+        let sessions = self.sessions.lock().await;
+        let (profile, session) = sessions.iter().find(|(_, session)| {
+            matches!(&session.owner, Owner::Script(current) if current == target)
+                && !session.state.borrow().terminal()
+                && !*session.stop.borrow()
+                && session.published.load(Ordering::Acquire)
+        })?;
+        Some(ScriptExposure {
+            id: exposure_id(target, session.exposure_generation?),
+            profile: profile.clone(),
+            status: session.state.borrow().clone(),
+        })
+    }
+
+    pub async fn script_binding(&self, target: &ScriptTarget) -> Option<(String, String)> {
+        self.sessions.lock().await.iter()
+            .filter(|(_, session)| matches!(&session.owner, Owner::Script(current) if current == target))
+            .max_by_key(|(_, session)| (!session.state.borrow().terminal(), session.exposure_generation))
+            .and_then(|(profile, session)| Some((profile.clone(), exposure_id(target, session.exposure_generation?))))
+    }
+
+    pub async fn close_script(&self, target: &ScriptTarget, expected_profile: Option<&str>) {
+        let state = {
+            let sessions = self.sessions.lock().await;
+            sessions
+                .iter()
+                .find(|(profile, session)| {
+                    expected_profile.is_none_or(|id| id == *profile)
+                        && matches!(&session.owner, Owner::Script(current) if current == target)
+                        && !session.state.borrow().terminal()
+                })
+                .map(|(_, session)| {
+                    session.stop.send_replace(true);
+                    session.state.clone()
+                })
+        };
+        if let Some(state) = state {
+            wait_closed(state).await;
+        }
+    }
+
+    pub async fn live_scripts(&self) -> HashSet<ScriptTarget> {
+        self.sessions
+            .lock()
+            .await
+            .values()
+            .filter_map(|session| {
+                if let Owner::Script(target) = &session.owner
+                    && !session.state.borrow().terminal()
+                    && !*session.stop.borrow()
+                    && session.published.load(Ordering::Acquire)
+                {
+                    Some(target.clone())
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+
+    /// Reconcile only service-owned sessions against a fresh worker snapshot.
+    pub async fn retain_scripts(&self, running: &HashSet<ScriptTarget>) -> HashSet<String> {
+        let sessions = self.sessions.lock().await;
+        let mut changed = HashSet::new();
+        for session in sessions.values() {
+            if let Owner::Script(target) = &session.owner
+                && !running.contains(target)
+                && !session.state.borrow().terminal()
+                && !session.stop.send_replace(true)
+            {
+                changed.insert(target.workspace.clone());
+            }
+        }
+        changed
+    }
+
     pub async fn open(
         &self,
         workspace_id: &str,
         trusted: bool,
         profile_id: &str,
     ) -> Result<TunnelStatus, TunnelError> {
+        let (status, pending) = self
+            .open_owned(Owner::Workspace(workspace_id.into()), trusted, profile_id)
+            .await?;
+        pending.commit();
+        Ok(status)
+    }
+
+    async fn open_owned(
+        &self,
+        owner: Owner,
+        trusted: bool,
+        profile_id: &str,
+    ) -> Result<(TunnelStatus, PendingOpen), TunnelError> {
         let profile = self
             .profiles
             .get(profile_id)
-            .filter(|p| trusted && p.workspace_ids.contains(workspace_id))
+            .filter(|p| trusted && p.workspace_ids.contains(owner.workspace()))
             .ok_or(TunnelError::Denied)?
             .clone();
         if !cfg!(target_os = "linux") {
@@ -230,23 +407,47 @@ impl TunnelManager {
         }
         let (stop, stop_rx) = watch::channel(false);
         let (status, mut state) = watch::channel(TunnelStatus::Connecting);
+        let published = Arc::new(AtomicBool::new(false));
         {
             let mut sessions = self.sessions.lock().await;
             if let Some(existing) = sessions.get(profile_id)
                 && !existing.state.borrow().terminal()
             {
+                let status = existing.state.borrow().clone();
+                if matches!(owner, Owner::Script(_))
+                    && owner == existing.owner
+                    && !*existing.stop.borrow()
+                    && existing.published.load(Ordering::Acquire)
+                    && matches!(status, TunnelStatus::Ready { .. })
+                {
+                    return Ok((status, PendingOpen(None, existing.published.clone())));
+                }
                 return Err(TunnelError::Busy);
             }
+            let exposure_generation = if let Owner::Script(target) = &owner {
+                if sessions.values().any(|session| {
+                    matches!(&session.owner, Owner::Script(current)
+                        if current.workspace == target.workspace && current.name == target.name)
+                        && !session.state.borrow().terminal()
+                }) {
+                    return Err(TunnelError::Busy);
+                }
+                Some(SCRIPT_EXPOSURES.fetch_add(1, Ordering::Relaxed))
+            } else {
+                None
+            };
             sessions.insert(
                 profile_id.into(),
                 Session {
-                    workspace: workspace_id.into(),
+                    owner,
+                    exposure_generation,
+                    published: published.clone(),
                     stop: stop.clone(),
                     state: state.clone(),
                 },
             );
         }
-        let mut pending = PendingOpen(Some(stop));
+        let pending = PendingOpen(Some(stop), published);
         let ports = self.ports.clone();
         let allocation = self.allocation.clone();
         tokio::spawn(async move {
@@ -262,10 +463,7 @@ impl TunnelManager {
             let current = state.borrow_and_update().clone();
             match current {
                 TunnelStatus::Connecting => {}
-                TunnelStatus::Ready { .. } => {
-                    pending.0 = None;
-                    return Ok(current);
-                }
+                TunnelStatus::Ready { .. } => return Ok((current, pending)),
                 TunnelStatus::Closed => return Err(failure("Tunnel was closed during startup.")),
                 TunnelStatus::Error { message } => return Err(failure(&message)),
             }
@@ -280,7 +478,7 @@ impl TunnelManager {
         let sessions = self.sessions.lock().await;
         let session = sessions
             .get(profile_id)
-            .filter(|s| s.workspace == workspace_id)?;
+            .filter(|s| matches!(&s.owner, Owner::Workspace(id) if id == workspace_id))?;
         Some(session.state.borrow().clone())
     }
 
@@ -289,7 +487,7 @@ impl TunnelManager {
             let sessions = self.sessions.lock().await;
             let session = sessions
                 .get(profile_id)
-                .filter(|s| s.workspace == workspace_id)
+                .filter(|s| matches!(&s.owner, Owner::Workspace(id) if id == workspace_id))
                 .ok_or(TunnelError::Denied)?;
             session.stop.send_replace(true);
             session.state.clone()
@@ -304,7 +502,7 @@ impl TunnelManager {
             .lock()
             .await
             .values()
-            .filter(|s| s.workspace == workspace_id)
+            .filter(|s| s.owner.workspace() == workspace_id)
             .map(|s| {
                 s.stop.send_replace(true);
                 s.state.clone()
@@ -324,7 +522,14 @@ async fn wait_closed(mut state: watch::Receiver<TunnelStatus>) {
     }
 }
 
-struct PendingOpen(Option<watch::Sender<bool>>);
+struct PendingOpen(Option<watch::Sender<bool>>, Arc<AtomicBool>);
+
+impl PendingOpen {
+    fn commit(mut self) {
+        self.1.store(true, Ordering::Release);
+        self.0 = None;
+    }
+}
 
 impl Drop for PendingOpen {
     fn drop(&mut self) {

@@ -1,6 +1,6 @@
 #![cfg(target_os = "linux")]
 
-use pilsner_tunnels::{Stability, TunnelError, TunnelManager, TunnelStatus};
+use pilsner_tunnels::{ScriptTarget, Stability, TunnelError, TunnelManager, TunnelStatus};
 use serde_json::{Value, json};
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, time::Duration};
 use tempfile::TempDir;
@@ -287,4 +287,127 @@ while :; do /bin/sleep 1; done
         .to_string();
     assert!(error.contains("exited before"));
     assert!(!error.contains("sensitive fixture output"));
+}
+
+#[tokio::test]
+async fn script_exposures_are_exact_and_separate_from_manual_tunnels() {
+    let home = TempDir::new().unwrap();
+    let tool = executable(
+        &home,
+        "script-quick-tunnel",
+        r#"
+test "$*" = 'tunnel --no-autoupdate --config /dev/null --url http://127.0.0.1:4207'
+printf '%s\n' 'https://script-fixture.trycloudflare.com'
+exec /bin/sleep 30
+"#,
+    );
+    let mut ipv6 = profile("ipv6", "cloudflared", tool.clone(), 4207);
+    ipv6["localHost"] = json!("::1");
+    config(
+        &home,
+        true,
+        json!([
+            profile("first", "cloudflared", tool.clone(), 4207),
+            profile("other", "cloudflared", tool, 4207),
+            ipv6
+        ]),
+    );
+    let manager = TunnelManager::load(home.path()).unwrap();
+    assert!(manager.scripts_supported());
+    let target = ScriptTarget {
+        workspace: "w_fixture".into(),
+        name: "web".into(),
+        terminal: "terminal-original".into(),
+        port: 4207,
+    };
+    let new_terminal = ScriptTarget {
+        terminal: "terminal-replacement".into(),
+        ..target.clone()
+    };
+    let wrong_port = ScriptTarget {
+        port: 4210,
+        ..target.clone()
+    };
+    let wrong_workspace = ScriptTarget {
+        workspace: "w_other".into(),
+        ..target.clone()
+    };
+    for (target, trusted, profile) in [
+        (&target, false, "first"),
+        (&target, true, "ipv6"),
+        (&wrong_port, true, "first"),
+        (&wrong_workspace, true, "first"),
+    ] {
+        assert!(matches!(
+            manager.open_script(target, trusted, profile).await,
+            Err(TunnelError::Denied)
+        ));
+    }
+
+    manager.open("w_fixture", true, "first").await.unwrap();
+    assert!(matches!(
+        manager.open_script(&target, true, "first").await,
+        Err(TunnelError::Busy)
+    ));
+    manager.close_script(&target, None).await;
+    assert!(matches!(
+        manager.status("w_fixture", "first").await,
+        Some(TunnelStatus::Ready { .. })
+    ));
+    manager.close("w_fixture", "first").await.unwrap();
+
+    let pending = manager.open_script(&target, true, "first").await.unwrap();
+    assert!(manager.script(&target).await.is_none());
+    pending.commit();
+    let owned = manager.script(&target).await.unwrap();
+    assert_eq!(owned.profile, "first");
+    manager
+        .open_script(&target, true, "first")
+        .await
+        .unwrap()
+        .commit();
+    assert_eq!(manager.script(&target).await.unwrap().id, owned.id);
+    assert!(matches!(
+        manager.open_script(&target, true, "other").await,
+        Err(TunnelError::Busy)
+    ));
+    assert!(matches!(
+        manager.open_script(&new_terminal, true, "other").await,
+        Err(TunnelError::Busy)
+    ));
+    assert!(manager.status("w_fixture", "first").await.is_none());
+    assert!(matches!(
+        manager.close("w_fixture", "first").await,
+        Err(TunnelError::Denied)
+    ));
+    manager.close_script(&target, Some("other")).await;
+    manager.close_script(&new_terminal, None).await;
+    assert_eq!(manager.script(&target).await.unwrap().id, owned.id);
+
+    manager.close_script(&target, Some("first")).await;
+    manager.close_script(&target, Some("first")).await;
+    assert!(manager.script(&target).await.is_none());
+    manager
+        .open_script(&target, true, "other")
+        .await
+        .unwrap()
+        .commit();
+    let replacement = manager.script(&target).await.unwrap();
+    assert_ne!(replacement.id, owned.id);
+    assert_eq!(
+        manager
+            .script_binding(&target)
+            .await
+            .map(|binding| binding.0)
+            .as_deref(),
+        Some("other")
+    );
+    assert_eq!(
+        manager
+            .retain_scripts(&[new_terminal].into_iter().collect())
+            .await,
+        ["w_fixture".to_string()].into_iter().collect()
+    );
+    manager.close_workspace("w_fixture").await;
+    assert!(manager.script(&target).await.is_none());
 }
