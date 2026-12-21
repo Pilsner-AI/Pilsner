@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure input to xterm DOM output in Chromium or packaged Electron on an isolated host."""
+"""Measure isolated terminal echo through Chromium, packaged Electron, or a raw WebSocket."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
@@ -18,6 +18,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "tests"))
 from mcp_fixture import FixtureHost
 from service_journey import stop_owned_worker
+from terminal_raw import measure as measure_raw
 
 # Shell echo cannot satisfy the probe: the response includes an increasing sequence.
 PULSE = r"""
@@ -79,7 +80,7 @@ def desktop_artifacts(desktop, binary, dist):
     return {name: checksum(path) for name, path in artifacts.items()}
 
 
-def trial(binary, dist, samples, streams, desktop=None):
+def trial(binary, dist, samples, streams, desktop=None, *, raw=False):
     with tempfile.TemporaryDirectory(prefix="term-ui-") as scratch:
         root = Path(scratch).resolve()
         home = root / "home"
@@ -119,7 +120,8 @@ def trial(binary, dist, samples, streams, desktop=None):
             node_env.pop("PILSNER_TEST_DESKTOP_NO_SANDBOX", None)
 
         try:
-            with FixtureHost(binary, home, env, run_args=("--web", str(dist))) as host:
+            run_args = () if raw else ("--web", str(dist))
+            with FixtureHost(binary, home, env, run_args=run_args) as host:
                 endpoint = host.start()
                 workspace = cli("workspace", "create", repo, "--name", "Timing session")["id"]
                 slots = [f"{i:02}" for i in range(streams)]
@@ -142,23 +144,28 @@ def trial(binary, dist, samples, streams, desktop=None):
                         "Benchmark host is no longer the authenticated fixture process"
                     )
 
-                if desktop is not None:
+                if raw:
                     verify_host()
-                record = json.loads(subprocess.check_output(
-                    ["node", HERE / "terminal_browser.mjs", root, str(samples), str(streams)],
-                    cwd=root, timeout=130, env=node_env,
-                ))
-                if desktop is not None:
+                    record = measure_raw(root, endpoint, samples, streams)
                     verify_host()
-                    assert record["client"] == "electron" and record["electron"], (
-                        "Packaged trial did not identify an Electron renderer"
-                    )
                 else:
-                    # Retain support for the original Chromium harness output.
-                    assert record.setdefault("client", "chromium") == "chromium"
-                    assert record.setdefault("electron", None) is None
-                assert record["browser"] and record["renderer"] == "xterm-dom"
-                assert all(record["viewport"][key] > 0 for key in ("width", "height"))
+                    if desktop is not None:
+                        verify_host()
+                    record = json.loads(subprocess.check_output(
+                        ["node", HERE / "terminal_browser.mjs", root, str(samples), str(streams)],
+                        cwd=root, timeout=130, env=node_env,
+                    ))
+                    if desktop is not None:
+                        verify_host()
+                        assert record["client"] == "electron" and record["electron"], (
+                            "Packaged trial did not identify an Electron renderer"
+                        )
+                    else:
+                        # Retain support for the original Chromium harness output.
+                        assert record.setdefault("client", "chromium") == "chromium"
+                        assert record.setdefault("electron", None) is None
+                    assert record["browser"] and record["renderer"] == "xterm-dom"
+                    assert all(record["viewport"][key] > 0 for key in ("width", "height"))
                 assert len(record["samples"]) == samples and record["streams"] == streams
                 start, finish = [int((root / tag).read_text()) for tag in ("measuring", "measured")]
                 record["durationMs"] = (finish - start) / 1e6
@@ -191,13 +198,15 @@ def trial(binary, dist, samples, streams, desktop=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
-    parser.add_argument("dist", type=Path)
+    parser.add_argument("dist", type=Path, nargs="?", help="web distribution (required for browser trials)")
     parser.add_argument("output", type=Path)
     parser.add_argument("--samples", type=int, default=100)
     parser.add_argument("--streams", type=int, nargs="+", default=[0, 20])
-    parser.add_argument("--desktop", type=Path, metavar="EXECUTABLE",
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--raw", action="store_true", help="measure text input to binary echo without a browser")
+    mode.add_argument("--desktop", type=Path, metavar="EXECUTABLE",
                         help="Qualify packaged Electron using this unpacked pilsner-desktop executable")
-    parser.add_argument("--build-revision", help="Source revision of the host, worker and web build")
+    parser.add_argument("--build-revision", help="source revision of the host, worker and optional web build")
     args = parser.parse_args()
     if not sys.platform.startswith("linux") or not 1 <= args.samples <= 1000:
         parser.error("use Linux with 1 to 1000 samples")
@@ -206,7 +215,9 @@ def main():
     if args.output.exists() or args.output.is_symlink():
         parser.error("use a new output path")
     binary = args.binary.resolve(strict=True)
-    dist = args.dist.resolve(strict=True)
+    if not args.raw and args.dist is None:
+        parser.error("browser trials require the web distribution")
+    dist = args.dist.resolve(strict=True) if not args.raw else None
     desktop = None
     desktop_hashes = None
     if args.desktop is not None:
@@ -218,22 +229,28 @@ def main():
     report = {
         "schema": 2, "platform": platform.platform(), "cpuCount": os.cpu_count(),
         "revision": revision(), "buildRevision": args.build_revision,
-        "web": {p.relative_to(dist).as_posix(): checksum(p)
-                for p in sorted(dist.rglob("*")) if p.is_file()},
         "cpu": next((line.split(":", 1)[1].strip()
                      for line in Path("/proc/cpuinfo").read_text().splitlines()
                      if line.startswith("model name")), platform.machine()),
         "memoryKiB": int(Path("/proc/meminfo").read_text().splitlines()[0].split()[1]),
         "sha256": {p.name: checksum(p) for p in (
-            binary, binary.with_name("pilsner-terminal-worker"), dist / "index.html",
-            HERE / "terminal_stream_provider.py", HERE / "terminal_browser.mjs", Path(__file__),
+            binary, binary.with_name("pilsner-terminal-worker"), HERE / "terminal_stream_provider.py",
+            Path(__file__),
         )}, "trials": [],
     }
+    if args.raw:
+        report["sha256"]["terminal_raw.py"] = checksum(HERE / "terminal_raw.py")
+    else:
+        report["web"] = {p.relative_to(dist).as_posix(): checksum(p)
+                         for p in sorted(dist.rglob("*")) if p.is_file()}
+        report["sha256"]["index.html"] = checksum(dist / "index.html")
+        report["sha256"]["terminal_browser.mjs"] = checksum(HERE / "terminal_browser.mjs")
     if desktop_hashes is not None:
         report["desktop"] = {"sha256": desktop_hashes}
+    stages = ("roundTripMs",) if args.raw else ("toSendMs", "roundTripMs", "renderMs", "domMs", "nextFrameMs")
     for count in args.streams:
-        record = trial(binary, dist, args.samples, count, desktop)
-        for key in ("toSendMs", "roundTripMs", "renderMs", "domMs", "nextFrameMs"):
+        record = trial(binary, dist, args.samples, count, desktop, raw=args.raw)
+        for key in stages:
             ordered = sorted(row[key] for row in record["samples"])
             record[key] = {f"p{q}": ordered[ceil(q * len(ordered) / 100) - 1] for q in (50, 95, 99)}
         report["trials"].append(record)
