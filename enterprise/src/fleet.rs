@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 use std::{net::IpAddr, time::Duration};
 use url::Url;
 
+mod inventory;
 mod refresh;
+pub use inventory::{FleetInventory, FleetMachine, FleetMachineState};
 pub use refresh::{RefreshEvent, RefreshLock, RefreshSchedule};
 
 const PROOF_SKEW: i64 = 60;
@@ -131,17 +133,33 @@ impl Store {
             [org],
             |row| row.get(0),
         )?;
-        let signed_policy = match self.read_policy(&tx, org, machine) {
-            Ok(Some(policy)) if lease_matches_license(&policy, &license, now) => {
+        let (signed_policy, policy_revision) = match self.read_policy(&tx, org, machine) {
+            Ok(Some(policy)) if lease_matches_license(&policy, &license, now) => (
                 Some(tx.query_row(
                     "SELECT signed FROM policies WHERE organization_id=?1 AND machine_id=?2",
                     params![org, machine],
                     |row| row.get(0),
-                )?)
-            }
-            Ok(_) | Err(StoreError::Signature(_) | StoreError::WrongScope) => None,
+                )?),
+                Some(policy.revision),
+            ),
+            Ok(_) | Err(StoreError::Signature(_) | StoreError::WrongScope) => (None, None),
             Err(error) => return Err(error),
         };
+        tx.execute(
+            "INSERT INTO machine_policy_fetches
+                 (organization_id,machine_id,fetched_at,license_revision,policy_revision)
+             VALUES (?1,?2,?3,?4,?5)
+             ON CONFLICT (organization_id,machine_id) DO UPDATE SET
+                 fetched_at=excluded.fetched_at,license_revision=excluded.license_revision,
+                 policy_revision=excluded.policy_revision",
+            params![
+                org,
+                machine,
+                now,
+                license.revision as i64,
+                policy_revision.map(|revision| revision as i64)
+            ],
+        )?;
         tx.commit()?;
         Ok(PolicyBundle {
             signed_license,

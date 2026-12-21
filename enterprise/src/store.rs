@@ -63,7 +63,7 @@ pub enum StoreError {
     EnterpriseInactive,
     #[error("policy lease exceeds license bounds or is not in effect")]
     LeaseOutOfBounds,
-    #[error("invalid audit paging request")]
+    #[error("invalid paging request")]
     InvalidPaging,
     #[error(
         "audit outbox capacity exhausted; drain a required stream or raise its organization limit"
@@ -168,6 +168,16 @@ impl Store {
                 public_key TEXT NOT NULL,
                 enrolled_at INTEGER NOT NULL,
                 PRIMARY KEY (organization_id, machine_id)
+             ) STRICT;
+             CREATE TABLE IF NOT EXISTS machine_policy_fetches (
+                organization_id TEXT NOT NULL,
+                machine_id TEXT NOT NULL,
+                fetched_at INTEGER NOT NULL,
+                license_revision INTEGER NOT NULL CHECK (license_revision > 0),
+                policy_revision INTEGER CHECK (policy_revision > 0),
+                PRIMARY KEY (organization_id, machine_id),
+                FOREIGN KEY (organization_id, machine_id)
+                    REFERENCES machines(organization_id, machine_id) ON DELETE CASCADE
              ) STRICT;
              CREATE TABLE IF NOT EXISTS policy_proofs (
                 org TEXT NOT NULL, machine TEXT NOT NULL, nonce TEXT NOT NULL,
