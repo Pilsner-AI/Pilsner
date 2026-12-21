@@ -371,6 +371,15 @@ export class TerminalEmulatorRuntime {
     this.findOutputAnchor = undefined;
   }
 
+  private refreshFindAfterReset(): void {
+    if (!this.findQuery) return;
+    // The add-on caches matches for the last query across buffer resets.
+    // Rebuild only after the replacement buffer has finished parsing.
+    this.searchAddon?.dispose();
+    this.searchAddon = null;
+    this.find.search(this.findQuery);
+  }
+
   private preserveFindViewport(terminal: Terminal): void {
     if (!this.findQuery || this.findResult.resultCount === 0 || this.findOutputAnchor) return;
     const buffer = terminal.buffer.active;
@@ -1287,6 +1296,7 @@ export class TerminalEmulatorRuntime {
         const resize = this.replayResize ?? { shouldClaim: false };
         this.replayResize = null;
         this.fitAndEmitResize?.(resize);
+        this.refreshFindAfterReset();
         finalizeOperation(operation);
       });
       return;
@@ -1297,6 +1307,7 @@ export class TerminalEmulatorRuntime {
       this.inputModeTracker.reset();
       this.emitInputModeChange();
       terminal.reset();
+      this.refreshFindAfterReset();
       if (!this.replayResize) {
         finalizeOperation(operation);
         return;

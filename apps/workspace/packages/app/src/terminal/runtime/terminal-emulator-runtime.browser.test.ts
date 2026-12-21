@@ -1,4 +1,5 @@
-import { page, userEvent } from "@vitest/browser/context";
+// Modified for Pilsner: use the Vitest browser context provided by the installed runner.
+import { page, userEvent } from "vitest/browser";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TerminalInputModeState } from "@getpaseo/protocol/terminal-input-mode";
 import type { TerminalFile } from "../file-paste";
@@ -924,6 +925,7 @@ describe("incremental replay lifecycle", () => {
 
     const baseY = terminal.buffer.active.baseY;
     expect(baseY).toBeGreaterThan(0);
+    expect(results.at(-1)).toMatchObject({ resultCount: 0, resultIndex: -1 });
     runtime.find.search(stale);
     expect(results.at(-1)).toMatchObject({ resultCount: 0, resultIndex: -1 });
 
