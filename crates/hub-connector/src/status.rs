@@ -94,3 +94,8 @@ pub async fn revoke(worker: &Registration) -> Result<()> {
     ensure!(response.status() == StatusCode::NO_CONTENT, "{UNKNOWN}");
     Ok(())
 }
+
+#[cfg(unix)]
+mod execution;
+#[cfg(unix)]
+pub use execution::revoke_execution;
