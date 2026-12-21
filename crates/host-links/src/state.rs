@@ -17,6 +17,9 @@ use std::{
 };
 use uuid::Uuid;
 
+mod registration;
+pub use registration::RegistrationSummary;
+
 const MAX_LABELS: i64 = 1024;
 const MAX_TTL: Duration = Duration::from_secs(7 * 24 * 3600);
 const OBSERVATION_TTL_MS: i64 = 60_000;

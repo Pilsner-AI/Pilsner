@@ -36,14 +36,18 @@ impl MetadataPatch {
     pub(crate) fn apply(self, metadata: &mut BTreeMap<String, String>) -> Result<String> {
         metadata.extend(self.set);
         metadata.retain(|key, _| !self.remove.contains(key));
-        ensure!(metadata.len() <= MAX_ENTRIES, "too many host metadata keys");
-        let encoded = serde_json::to_string(metadata)?;
-        ensure!(
-            encoded.len() <= MAX_METADATA_BYTES,
-            "host metadata is too large"
-        );
-        Ok(encoded)
+        encode(metadata)
     }
+}
+
+pub(crate) fn encode(metadata: &BTreeMap<String, String>) -> Result<String> {
+    check_entries(metadata)?;
+    let encoded = serde_json::to_string(metadata)?;
+    ensure!(
+        encoded.len() <= MAX_METADATA_BYTES,
+        "host metadata is too large"
+    );
+    Ok(encoded)
 }
 
 pub(crate) fn decode(encoded: Option<String>) -> Result<BTreeMap<String, String>> {
@@ -54,15 +58,17 @@ pub(crate) fn decode(encoded: Option<String>) -> Result<BTreeMap<String, String>
     );
     let parsed: BTreeMap<String, String> = serde_json::from_str(&encoded)
         .map_err(|_| anyhow::anyhow!("invalid stored host metadata"))?;
-    ensure!(
-        parsed.len() <= MAX_ENTRIES,
-        "too many stored host metadata keys"
-    );
-    for (key, value) in &parsed {
+    check_entries(&parsed)?;
+    Ok(parsed)
+}
+
+fn check_entries(metadata: &BTreeMap<String, String>) -> Result<()> {
+    ensure!(metadata.len() <= MAX_ENTRIES, "too many host metadata keys");
+    for (key, value) in metadata {
         check_key(key)?;
         check_value(value)?;
     }
-    Ok(parsed)
+    Ok(())
 }
 
 fn check_key(key: &str) -> Result<()> {

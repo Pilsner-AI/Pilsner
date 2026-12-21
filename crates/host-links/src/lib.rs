@@ -9,4 +9,7 @@ pub use endpoint::RelayEndpoint;
 pub use metadata::MetadataPatch;
 pub use protocol::{Operation, Scope};
 pub use service::{LinkClient, RelayHost, RequestContext};
-pub use state::{Destination, Device, HostDetails, Owner, Reachability, RegisteredHost, Registry};
+pub use state::{
+    Destination, Device, HostDetails, Owner, Reachability, RegisteredHost, RegistrationSummary,
+    Registry,
+};
