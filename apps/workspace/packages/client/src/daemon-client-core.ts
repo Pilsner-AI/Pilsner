@@ -7120,8 +7120,12 @@ export class DaemonClientCore {
     requestId?: string,
   ) {
     this.requireHubRelationshipSupport();
-    if (this.lastServerInfoMessage?.features?.pilsnerHubStatus) {
-      throw new Error("Use pilsner hub connect on this host to register a Hub.");
+    const features = this.lastServerInfoMessage?.features;
+    if (features?.pilsnerHubStatus) {
+      if (!features.pilsnerHubEnrollAfterStatus || permissions.length !== 0) {
+        throw new Error("Use pilsner hub connect on this host to register a Hub with workspace access.");
+      }
+      if (!requestId) throw new Error("Review Hub status before enrolling.");
     }
     return this.sendCorrelatedSessionRequest({
       requestId,

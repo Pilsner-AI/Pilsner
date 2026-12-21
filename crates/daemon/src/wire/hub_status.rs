@@ -14,6 +14,9 @@ use tokio::task::JoinSet;
 pub(super) const REQUEST: &str = "hub.management.daemon.get_status.request";
 pub(super) const DISCONNECT: &str = "hub.management.daemon.disconnect.request";
 pub(super) const PERMISSIONS: &str = "hub.management.daemon.permissions.update.request";
+pub(super) const CONNECT: &str = "hub.management.daemon.connect.request";
+#[cfg(unix)]
+const CONNECTED: &str = "hub.management.daemon.connect.response";
 #[cfg(unix)]
 const UPDATED: &str = "hub.management.daemon.permissions.update.response";
 const RESPONSE: &str = "hub.management.daemon.get_status.response";
@@ -71,6 +74,28 @@ pub(super) fn advertise_revoke(host: &Host, actor: &Principal, local_owner: bool
         PERMISSIONS,
         &json!({"type":PERMISSIONS,"grant":[],"revoke":["hub.execute"]}),
     )
+}
+
+pub(super) fn advertise_enroll(host: &Host, actor: &Principal, local_owner: bool) -> bool {
+    may_change(host, actor, local_owner, CONNECT, &json!({"type":CONNECT}))
+}
+
+struct Enrollment {
+    origin: String,
+    token: String,
+}
+
+fn enrollment(input: &Value) -> Option<Enrollment> {
+    let raw = input["hubUrl"].as_str()?;
+    let origin = pilsner_hub_connector::origin(raw).ok()?;
+    if raw.strip_suffix('/').unwrap_or(raw) != origin {
+        return None;
+    }
+    let token = input["token"].as_str()?;
+    (token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit())).then(|| Enrollment {
+        origin,
+        token: token.to_owned(),
+    })
 }
 
 fn error(kind: &str, id: &Value, code: &str, text: &str) -> Value {
@@ -135,6 +160,7 @@ impl Requests {
         let allowed = match kind {
             DISCONNECT => may_change(host, actor, local_owner, DISCONNECT, request),
             PERMISSIONS => advertise_revoke(host, actor, local_owner),
+            CONNECT => advertise_enroll(host, actor, local_owner),
             _ => authorized(host, actor, local_owner),
         };
         if !allowed {
@@ -145,11 +171,13 @@ impl Requests {
                 matches!(key.as_str(), "type" | "requestId")
                     || (kind == DISCONNECT && key == "force")
                     || (kind == PERMISSIONS && matches!(key.as_str(), "grant" | "revoke"))
+                    || (kind == CONNECT
+                        && matches!(key.as_str(), "hubUrl" | "token" | "permissions"))
             })
         }) || request
             .get("force")
             .is_some_and(|force| !force.is_boolean())
-            || ["grant", "revoke"].iter().any(|key| {
+            || ["grant", "revoke", "permissions"].iter().any(|key| {
                 request.get(*key).is_some_and(|v| {
                     !v.as_array()
                         .is_some_and(|xs| xs.iter().all(Value::is_string))
@@ -177,7 +205,32 @@ impl Requests {
         if !self.jobs.is_empty() {
             return Some(error(kind, id, "busy", "Hub management is busy."));
         }
-        let (host, actor, request) = (host.clone(), actor.clone(), request.clone());
+        // Only the effect task needs the one-use credential. Never forward it to policy or the reply queue.
+        let (request, enrollment) = if kind == CONNECT {
+            let Some(grant) = enrollment(request) else {
+                return Some(error(
+                    CONNECT,
+                    id,
+                    "invalid_request",
+                    "Invalid Hub origin or enrollment token.",
+                ));
+            };
+            if request["permissions"]
+                .as_array()
+                .is_some_and(|xs| !xs.is_empty())
+            {
+                return Some(error(
+                    CONNECT,
+                    id,
+                    "unsupported",
+                    "Enroll without execution access. Approve workspaces separately.",
+                ));
+            }
+            (json!({"type":CONNECT,"requestId":id}), Some(grant))
+        } else {
+            (request.clone(), None)
+        };
+        let (host, actor) = (host.clone(), actor.clone());
         if kind == REQUEST {
             self.observation = None;
             self.jobs.spawn(async move {
@@ -212,11 +265,23 @@ impl Requests {
             // Finish the registration change even if the socket closes after the remote effect.
             let effect_request = request.clone();
             let permissions = kind == PERMISSIONS;
+            let connecting = kind == CONNECT;
             let task = tokio::spawn(async move {
-                change(host, actor, local_owner, &effect_request, selected).await
+                change(
+                    host,
+                    actor,
+                    local_owner,
+                    &effect_request,
+                    selected,
+                    enrollment,
+                )
+                .await
             });
             self.jobs.spawn(async move {
                 let result = task.await.unwrap_or_else(|_| {
+                    if connecting {
+                        return enrollment_uncertain(&id);
+                    }
                     if permissions {
                         return permission_uncertain(&id);
                     }
@@ -247,7 +312,7 @@ impl Requests {
     ) -> anyhow::Result<()> {
         let kind = reply.request["type"].as_str().unwrap_or_default();
         let id = &reply.request["requestId"];
-        if matches!(kind, DISCONNECT | PERMISSIONS) {
+        if matches!(kind, DISCONNECT | PERMISSIONS | CONNECT) {
             let frame = if may_change(host, actor, local_owner, kind, &reply.request) {
                 reply.result
             } else {
@@ -344,13 +409,12 @@ async fn change(
     local_owner: bool,
     request: &Value,
     selected: Observation,
+    enrollment: Option<Enrollment>,
 ) -> Value {
     let id = &request["requestId"];
-    let kind = if request["type"] == PERMISSIONS {
-        PERMISSIONS
-    } else {
-        DISCONNECT
-    };
+    let kind = request["type"]
+        .as_str()
+        .expect("validated management request");
     let fail = |code, text| error(kind, id, code, text);
     let home = host.home.clone();
     let Ok(Ok((guard, current))) = tokio::task::spawn_blocking(move || {
@@ -373,6 +437,25 @@ async fn change(
     }
     if !may_change(&host, &actor, local_owner, kind, request) {
         return forbidden(kind, id);
+    }
+    if let Some(Enrollment { origin, token }) = enrollment {
+        if current.is_some() {
+            return fail(
+                "hub_status_required",
+                "A Hub registration already exists. Check its status first.",
+            );
+        }
+        let expires = selected.expires_at;
+        let allowed =
+            move || Instant::now() < expires && advertise_enroll(&host, &actor, local_owner);
+        return match status::enroll_presence(guard, origin, token, allowed).await {
+            Ok(worker) => session_frame(
+                CONNECTED,
+                json!({"requestId":id,
+                "status":project("connected",Some(worker.id),Some(&worker.origin),false,None)}),
+            ),
+            Err(_) => enrollment_uncertain(id),
+        };
     }
     if kind == PERMISSIONS {
         let Some(saved) = current else {
@@ -440,10 +523,26 @@ async fn change(
 }
 
 #[cfg(not(unix))]
-async fn change(_: Arc<Host>, _: Principal, _: bool, request: &Value, _: Observation) -> Value {
+async fn change(
+    _: Arc<Host>,
+    _: Principal,
+    _: bool,
+    request: &Value,
+    _: Observation,
+    _: Option<Enrollment>,
+) -> Value {
     forbidden(
         request["type"].as_str().unwrap_or_default(),
         &request["requestId"],
+    )
+}
+
+fn enrollment_uncertain(id: &Value) -> Value {
+    error(
+        CONNECT,
+        id,
+        "hub_enrollment_unconfirmed",
+        "Could not confirm Hub enrollment. Check Hub for the worker before starting a new enrollment.",
     )
 }
 

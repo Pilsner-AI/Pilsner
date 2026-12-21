@@ -459,6 +459,9 @@ async fn authenticate(
     if hub_status::advertise_revoke(host, &actor, local_owner) {
         info["features"]["pilsnerHubRevokeExecutionAfterStatus"] = json!(true);
     }
+    if hub_status::advertise_enroll(host, &actor, local_owner) {
+        info["features"]["pilsnerHubEnrollAfterStatus"] = json!(true);
+    }
     password_management::update_info(host, &actor, &mut info).await;
     send(ws, session_frame("status", info.clone())).await?;
     Ok(Admission {
@@ -1677,7 +1680,7 @@ pub(super) async fn session(
                                     && send(&mut ws,reply).await.is_err(){break;}
                                 continue;
                             }
-                            Some(hub_status::REQUEST | hub_status::DISCONNECT | hub_status::PERMISSIONS) => {
+                            Some(hub_status::REQUEST | hub_status::DISCONNECT | hub_status::PERMISSIONS | hub_status::CONNECT) => {
                                 if let Some(reply)=hub_requests.start(&h,&principal,local_owner,m,text.len())
                                     && send(&mut ws,reply).await.is_err(){break;}
                                 continue;
