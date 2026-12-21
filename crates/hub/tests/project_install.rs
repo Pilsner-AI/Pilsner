@@ -2267,3 +2267,229 @@ async fn postgres_project_install_and_manual_dispatch() {
     assert_project_install(open, || {}).await;
     assert_project_routing(open).await;
 }
+
+const OUTPUT_ROUTE_FLOW: &str = r#"
+name: deploy
+on: manual.run
+steps:
+  - id: choose
+    environment: runner
+    agent: agent-runner
+    prompt: Pick a destination
+    output:
+      schema:
+        type: object
+        required: [target]
+        properties:
+          target:
+            type: object
+            required: [route]
+            properties:
+              route: {type: string, enum: [runner, archive]}
+  - id: work
+    environment: '${{ steps.choose.outputs.target.route }}'
+    agent: 'agent-${{ steps.choose.outputs.target.route }}'
+    prompt: Process the chosen destination
+"#;
+
+async fn assert_output_project_routing(open: impl Fn() -> Store) {
+    const VALIDATE: &str = "/api/v1/configurations/validate";
+    const ARCHIVE: &str = "ws_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    const CAPS: &[&str] = &[PROJECT_BINDING, "x-pilsner-step-output"];
+    let dir = tempfile::tempdir().unwrap();
+    let org = format!("output-routes-{}", uuid::Uuid::new_v4().simple());
+    let store = open();
+    store.create_org(&org, &org).unwrap();
+    let configure = store
+        .issue_key(&org, vec!["configure".into()])
+        .unwrap()
+        .token;
+    let dispatch = store
+        .issue_key(&org, vec!["runs:dispatch".into()])
+        .unwrap()
+        .token;
+    let primary = store
+        .enroll(&org, "primary", [WORKSPACE.into()].into())
+        .unwrap();
+    let secondary = store
+        .enroll(&org, "secondary", [ARCHIVE.into()].into())
+        .unwrap();
+    drop(store);
+
+    let app = |archive_provider| {
+        let path = dir.path().join("route-grants.json");
+        std::fs::write(
+            &path,
+            json!({"version":1,"projects":[{
+                "organization":org,"projectSlug":PROJECT,"environments":{
+                    "runner":{"daemon":"primary","cwd":"/workspace/payments",
+                        "workspaceId":WORKSPACE,"providers":["codex"]},
+                    "archive":{"daemon":"secondary","cwd":"/workspace/archive",
+                        "workspaceId":ARCHIVE,"providers":[archive_provider]},
+                },
+            }]})
+            .to_string(),
+        )
+        .unwrap();
+        router_with_project_grants(
+            AppState {
+                store: open(),
+                integration: None,
+            },
+            NativeIngress::default(),
+            ProjectGrants::open(&path).unwrap(),
+        )
+    };
+    let hub = ROUTED_HUB
+        .replace("  default:", "  agent-runner:")
+        .replace("  reviewer:", "  agent-archive:");
+    let (header, steps) = OUTPUT_ROUTE_FLOW.split_once("  - id: choose\n").unwrap();
+    let (producer, consumer) = steps.split_once("  - id: work\n").unwrap();
+    let invalid = [
+        OUTPUT_ROUTE_FLOW.replace("[runner, archive]", "[runner, archive, unknown]"),
+        OUTPUT_ROUTE_FLOW.replace(", enum: [runner, archive]", ""),
+        OUTPUT_ROUTE_FLOW.replace("required: [route]", "required: []"),
+        OUTPUT_ROUTE_FLOW.replace("required: [target]", "required: []"),
+        OUTPUT_ROUTE_FLOW.replace("outputs.target.route", "outputs.target.unknown"),
+        format!("{header}  - id: work\n{consumer}  - id: choose\n{producer}"),
+    ];
+    let first_app = app("claude");
+    for route in [VALIDATE, INSTALL] {
+        for flow in &invalid {
+            let result = request(&first_app, route, &configure, Some(bundle(&hub, flow))).await;
+            assert_eq!(result.0, StatusCode::UNPROCESSABLE_ENTITY, "{:?}", result.1);
+        }
+    }
+    // Each environment permits only its paired provider. Cross-product validation
+    // would refuse this otherwise valid configuration.
+    let revision = install_reply(
+        request(
+            &first_app,
+            INSTALL,
+            &configure,
+            Some(bundle(&hub, OUTPUT_ROUTE_FLOW)),
+        )
+        .await,
+        1,
+    );
+    assert!(claim_with(&first_app, &primary, CAPS).await.is_none());
+    let body = manual(&revision["versionId"], "valid-output-route");
+    expect_error(
+        request(&first_app, MANUAL, &dispatch, Some(body.clone())).await,
+        StatusCode::CONFLICT,
+        "daemon_offline",
+    );
+    assert!(claim_with(&first_app, &secondary, CAPS).await.is_none());
+    let admitted = request(&first_app, MANUAL, &dispatch, Some(body.clone())).await;
+    assert_eq!(admitted.0, StatusCode::OK, "{:?}", admitted.1);
+    assert_eq!(admitted.1["workflowStatus"], "running");
+    let first = claim_with(&first_app, &primary, CAPS).await.unwrap();
+    assert!(claim_with(&first_app, &secondary, CAPS).await.is_none());
+    assert_eq!(
+        first.output_schema.as_ref().unwrap()["properties"]["target"]["properties"]["route"]["enum"],
+        json!(["runner", "archive"])
+    );
+
+    let success = |job: &Job, route: &str| {
+        json!({
+            "lease_token":job.lease_token,"status":"succeeded",
+            "output":{"target":{"route":route}},
+        })
+    };
+    drop(first_app);
+    let restarted = app("claude");
+    assert_eq!(
+        worker_report(
+            &restarted,
+            &primary,
+            &first.run_id,
+            success(&first, "archive")
+        )
+        .await,
+        StatusCode::NO_CONTENT
+    );
+    drop(restarted);
+    let restarted = app("claude");
+    assert_eq!(
+        worker_report(
+            &restarted,
+            &primary,
+            &first.run_id,
+            success(&first, "archive")
+        )
+        .await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        worker_report(
+            &restarted,
+            &primary,
+            &first.run_id,
+            success(&first, "runner")
+        )
+        .await,
+        StatusCode::CONFLICT
+    );
+    assert!(claim_with(&restarted, &primary, CAPS).await.is_none());
+    let chosen = claim_with(&restarted, &secondary, CAPS).await.unwrap();
+    assert_ne!(chosen.run_id, first.run_id);
+    assert_eq!(chosen.workspace, ARCHIVE);
+    assert_eq!(chosen.expected_cwd.as_deref(), Some("/workspace/archive"));
+    assert_eq!(chosen.agent.provider, "claude");
+    assert_eq!(chosen.agent.mode.as_deref(), Some("review"));
+    assert_eq!(chosen.prompt, "Process the chosen destination");
+    assert_eq!(
+        report(&restarted, &secondary, &chosen, "succeeded").await,
+        StatusCode::NO_CONTENT
+    );
+    let replayed = request(&restarted, MANUAL, &dispatch, Some(body)).await;
+    assert_eq!(replayed.0, StatusCode::OK, "{:?}", replayed.1);
+    same_sequence_receipt(&replayed.1, &admitted.1);
+    assert_eq!(replayed.1["workflowStatus"], "succeeded");
+    assert!(claim_with(&restarted, &secondary, CAPS).await.is_none());
+
+    for (key, output, archive_provider) in [
+        ("invalid-output-route", "unknown", "claude"),
+        ("narrowed-output-route", "archive", "codex"),
+    ] {
+        let body = manual(&revision["versionId"], key);
+        let admitted = request(&restarted, MANUAL, &dispatch, Some(body.clone())).await;
+        assert_eq!(admitted.0, StatusCode::OK, "{:?}", admitted.1);
+        let first = claim_with(&restarted, &primary, CAPS).await.unwrap();
+        let completion_app = app(archive_provider);
+        assert_eq!(
+            worker_report(
+                &completion_app,
+                &primary,
+                &first.run_id,
+                success(&first, output)
+            )
+            .await,
+            StatusCode::NO_CONTENT
+        );
+        // Restoring the original grant cannot revive the successor or pick the
+        // still-permitted runner/agent-runner pair.
+        let restored = app("claude");
+        assert!(claim_with(&restored, &primary, CAPS).await.is_none());
+        assert!(claim_with(&restored, &secondary, CAPS).await.is_none());
+        let replayed = request(&restored, MANUAL, &dispatch, Some(body)).await;
+        assert_eq!(replayed.0, StatusCode::OK, "{:?}", replayed.1);
+        same_sequence_receipt(&replayed.1, &admitted.1);
+        assert_eq!(replayed.1["workflowStatus"], "failed");
+    }
+}
+
+#[tokio::test]
+async fn sqlite_project_output_routes_validate_exact_pairs_and_replay() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("output-routes.sqlite");
+    assert_output_project_routing(|| Store::open(&path, BOOTSTRAP).unwrap()).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
+async fn postgres_project_output_routes_validate_exact_pairs_and_replay() {
+    let dsn =
+        std::env::var("PILSNER_TEST_POSTGRES_URL").expect("set an isolated test database URL");
+    assert_output_project_routing(|| Store::open_postgres(&dsn, BOOTSTRAP).unwrap()).await;
+}
