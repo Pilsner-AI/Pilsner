@@ -2228,6 +2228,10 @@ export const ru: TranslationResources = {
         label: "Локальная метка (необязательно)",
         confirm: "Подтвердить сопряжение",
         invitation: "Приглашение",
+        scan: "Сканировать QR-код",
+        scanHint: "Наведите камеру на приглашение Pilsner.",
+        scanUnavailable: "Камера недоступна. Вставьте приглашение вручную.",
+        scanInvalid: "Это не приглашение Pilsner.",
         invitationHint: "Вставьте приглашение от другого хоста. Предпросмотр не устанавливает соединение.",
         message: {
           expired: "Срок предпросмотра истёк. Вставьте приглашение снова.",
@@ -2494,6 +2498,9 @@ export const ru: TranslationResources = {
       pilsnerTitle: "Приглашение Pilsner",
       pilsnerDescription:
         "Создайте одноразовое приглашение для доступа только на чтение. Оно действует 10 минут.",
+      pilsnerShowQr: "Показать QR-код",
+      pilsnerHideQr: "Скрыть QR-код",
+      pilsnerQrHint: "Показывайте этот код только тому, кого хотите пригласить.",
       pilsnerGenerate: "Создать приглашение",
       pilsnerCopy: "Скопировать приглашение",
       pilsnerPrivate: "Передайте это приглашение лично тому, кого хотите пригласить.",

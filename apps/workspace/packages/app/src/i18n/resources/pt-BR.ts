@@ -2223,6 +2223,10 @@ export const ptBR: TranslationResources = {
         label: "Rótulo local (opcional)",
         confirm: "Confirmar pareamento",
         invitation: "Convite",
+        scan: "Ler código QR",
+        scanHint: "Aponte a câmera para um convite do Pilsner.",
+        scanUnavailable: "Câmera indisponível. Cole o convite.",
+        scanInvalid: "Este código não é um convite do Pilsner.",
         invitationHint: "Cole o convite do outro host. A prévia não estabelece conexão.",
         message: {
           expired: "A prévia expirou. Cole o convite novamente.",
@@ -2489,6 +2493,9 @@ export const ptBR: TranslationResources = {
       pilsnerTitle: "Convite do Pilsner",
       pilsnerDescription:
         "Crie um convite de uso único com acesso somente para leitura. Ele expira em 10 minutos.",
+      pilsnerShowQr: "Mostrar código QR",
+      pilsnerHideQr: "Ocultar código QR",
+      pilsnerQrHint: "Mostre este código apenas à pessoa que deseja convidar.",
       pilsnerGenerate: "Criar convite",
       pilsnerCopy: "Copiar convite",
       pilsnerPrivate: "Compartilhe este convite em particular com a pessoa que deseja convidar.",

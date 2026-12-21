@@ -49,6 +49,7 @@ case "$mode" in
                 node ../../node_modules/vitest/vitest.mjs run --project unit --maxWorkers=2 \
                     src/stores/draft-store src/components/markdown/streaming.test.ts \
                     src/components/markdown/streaming-rust.test.ts \
+                    src/devices/paired-host-join-scanner.test.tsx src/devices/pilsner-pairing-invitation.test.ts \
                     src/timeline/session-stream-reducers.test.ts src/timeline/viewed-timeline-sync.test.ts \
                     src/screens/settings/daemon-lifecycle.test.ts
             PILSNER_BROWSER_PATH=/usr/bin/chromium \

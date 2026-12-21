@@ -2204,6 +2204,10 @@ export const ja: TranslationResources = {
         label: "ローカルラベル（任意）",
         confirm: "ペアリングを確定",
         invitation: "招待",
+        scan: "QR コードをスキャン",
+        scanHint: "Pilsner の招待コードにカメラを向けてください。",
+        scanUnavailable: "カメラを使用できません。招待コードを貼り付けてください。",
+        scanInvalid: "Pilsner の招待コードではありません。",
         invitationHint: "相手側ホストの招待を貼り付けてください。プレビューでは接続しません。",
         message: {
           expired: "プレビューの期限が切れました。招待を再度貼り付けてください。",
@@ -2468,6 +2472,9 @@ export const ja: TranslationResources = {
     device: {
       pilsnerTitle: "Pilsner の招待",
       pilsnerDescription: "読み取り専用のアクセスを許可する、1 回限りの招待を作成します。有効期限は 10 分です。",
+      pilsnerShowQr: "QR コードを表示",
+      pilsnerHideQr: "QR コードを隠す",
+      pilsnerQrHint: "このコードは招待する相手にだけ見せてください。",
       pilsnerGenerate: "招待を作成",
       pilsnerCopy: "招待をコピー",
       pilsnerPrivate: "招待する相手だけに、この招待を共有してください。",

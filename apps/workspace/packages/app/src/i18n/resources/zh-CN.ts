@@ -2161,6 +2161,10 @@ export const zhCN: TranslationResources = {
         label: "本地标签（选填）",
         confirm: "确认配对",
         invitation: "邀请",
+        scan: "扫描二维码",
+        scanHint: "将摄像头对准 Pilsner 邀请二维码。",
+        scanUnavailable: "摄像头不可用，请粘贴邀请。",
+        scanInvalid: "这不是 Pilsner 邀请。",
         invitationHint: "粘贴另一台主机发出的邀请。预览不会建立连接。",
         message: {
           expired: "预览已过期。请重新粘贴邀请。",
@@ -2419,6 +2423,9 @@ export const zhCN: TranslationResources = {
     device: {
       pilsnerTitle: "Pilsner 邀请",
       pilsnerDescription: "创建一次性邀请，仅授予只读访问权限。邀请将在 10 分钟后过期。",
+      pilsnerShowQr: "显示二维码",
+      pilsnerHideQr: "隐藏二维码",
+      pilsnerQrHint: "请仅向受邀人显示此二维码。",
       pilsnerGenerate: "创建邀请",
       pilsnerCopy: "复制邀请",
       pilsnerPrivate: "请私下将此邀请分享给你想邀请的人。",

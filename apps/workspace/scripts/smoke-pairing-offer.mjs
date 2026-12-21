@@ -26,6 +26,43 @@ const relay = spawn(join(dirname(binary), "pilsner-relay"), ["--listen", "127.0.
   cwd: root, env, stdio: ["ignore", "ignore", "pipe"],
 });
 let browser;
+
+async function checkTerminalQr(home) {
+  const pair = ["--home", home, "daemon", "pair", "--scope", "observe", "--qr"];
+  const unsupported = spawnSync(binary, ["--json", ...pair], options);
+  assert.ok(unsupported.status !== 0 && !unsupported.stdout && !unsupported.stderr.includes("pilsner-invite-v1."));
+  const rendered = spawnSync(binary, pair, options);
+  assert.ok(rendered.status === 0 && !rendered.stderr && !rendered.stdout.includes("pilsner-invite-v1."));
+  const rows = rendered.stdout.replace(/\n$/, "").split("\n");
+  const columns = rows[0].length;
+  assert.ok(columns > 8 && rows.every(row => row.length === columns));
+  // Reconstruct the two square pixels in each half-block character. Decode
+  // with a separate implementation; never persist or print the resulting image.
+  const scale = 6;
+  const width = columns * scale;
+  const height = rows.length * 2 * scale;
+  const data = new Uint8ClampedArray(width * height * 4).fill(255);
+  const cells = [" ", "\u2580", "\u2584", "\u2588"];
+  for (let y = 0; y < height; y++) {
+    const line = Math.floor(y / scale);
+    for (let x = 0; x < width; x++) {
+      const mask = cells.indexOf(rows[line >> 1][Math.floor(x / scale)]);
+      assert.ok(mask >= 0);
+      if ((mask & (1 << (line % 2))) === 0) continue;
+      const offset = (y * width + x) * 4;
+      data.fill(0, offset, offset + 3);
+    }
+  }
+  const [code] = await readBarcodes({ width, height, data }, { formats: ["QRCode"] });
+  assert.ok(code?.text.startsWith("pilsner-invite-v1."), "The CLI QR could not be decoded");
+  const add = (viewer) => spawnSync(binary, [
+    "--home", join(root, viewer), "--json", "host", "add", "-", "--name", "Terminal viewer",
+  ], { ...options, input: code.text });
+  const redeemed = add("terminal-viewer");
+  assert.ok(redeemed.status === 0 && JSON.parse(redeemed.stdout).scope === "observe");
+  assert.ok(add("duplicate-viewer").status !== 0, "Reused terminal invitation");
+}
+
 async function exercise(address, width = 1380) {
   const home = join(root, address ? "owner-" + width : "offline");
   const workspace = join(root, address ? "api-" + width : "local");
@@ -123,6 +160,7 @@ async function exercise(address, width = 1380) {
     assert.ok(viewer.status === 0, "The copied invitation could not be redeemed");
     assert.equal(JSON.parse(viewer.stdout).scope, "observe");
     assert.ok(redeem("other").status !== 0, "Invitation was reusable");
+    if (width === 1380) await checkTerminalQr(home);
     await toggleQr.click();
     await expect(qr).toBeVisible();
     await page.keyboard.press("Escape");

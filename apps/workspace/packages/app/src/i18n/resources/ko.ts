@@ -2211,6 +2211,10 @@ export const ko: TranslationResources = {
         label: "로컬 라벨 (선택 사항)",
         confirm: "페어링 확인",
         invitation: "초대",
+        scan: "QR 코드 스캔",
+        scanHint: "Pilsner 초대 코드에 카메라를 맞추세요.",
+        scanUnavailable: "카메라를 사용할 수 없습니다. 초대 코드를 붙여넣으세요.",
+        scanInvalid: "Pilsner 초대 코드가 아닙니다.",
         invitationHint: "상대 호스트의 초대를 붙여넣으세요. 미리보기에서는 연결하지 않습니다.",
         message: {
           expired: "미리보기가 만료되었습니다. 초대를 다시 붙여넣으세요.",
@@ -2473,6 +2477,9 @@ export const ko: TranslationResources = {
     device: {
       pilsnerTitle: "Pilsner 초대",
       pilsnerDescription: "읽기 전용으로 접근할 수 있는 일회용 초대를 만드세요. 10분 후 만료됩니다.",
+      pilsnerShowQr: "QR 코드 표시",
+      pilsnerHideQr: "QR 코드 숨기기",
+      pilsnerQrHint: "초대하려는 사람에게만 이 코드를 보여 주세요.",
       pilsnerGenerate: "초대 만들기",
       pilsnerCopy: "초대 복사",
       pilsnerPrivate: "초대하려는 사람에게만 이 초대를 공유하세요.",

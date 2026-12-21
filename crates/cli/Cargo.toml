@@ -30,6 +30,7 @@ pilsner-daemon = {path="../daemon"}
 pilsner-client = {path="../client"}
 tokio-tungstenite = {version="0.30.0", features=["rustls-tls-webpki-roots"]}
 pilsner-migration = {path="../migration"}
+qrcodegen = "=1.8.0"
 fs2 = "0.4"
 tempfile.workspace = true
 zeroize = "1"

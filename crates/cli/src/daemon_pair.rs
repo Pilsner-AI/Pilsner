@@ -7,8 +7,15 @@ use anyhow::{Context, Result, ensure};
 use clap::{Args, ValueEnum};
 use pilsner_client::{Auth, Client};
 use pilsner_host_links::{Owner, RelayEndpoint, Scope};
+use qrcodegen::{QrCode, QrCodeEcc};
 use serde_json::json;
-use std::{fs, io::Write, net::SocketAddr, path::Path, time::Duration};
+use std::{
+    fs,
+    io::{IsTerminal, Write},
+    net::SocketAddr,
+    path::Path,
+    time::Duration,
+};
 
 #[derive(Args)]
 pub(crate) struct Options {
@@ -18,6 +25,9 @@ pub(crate) struct Options {
     /// Invitation lifetime in seconds, from 1 through 604800 (seven days).
     #[arg(long, default_value_t = 600, value_parser = clap::value_parser!(u64).range(1..=604800))]
     ttl: u64,
+    /// Show a scannable terminal QR code instead of the invitation text.
+    #[arg(long)]
+    qr: bool,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -40,6 +50,10 @@ pub(crate) async fn execute(
         "daemon pairing requires a direct local owner outside an agent launch context"
     );
     ensure!(!has_key, "daemon pairing does not accept --key");
+    ensure!(
+        !options.qr || matches!(output, Output::Table),
+        "--qr cannot be combined with structured output"
+    );
     let config = pilsner_daemon::Config::read(home)
         .map_err(|_| anyhow::anyhow!("could not read the local daemon configuration"))?;
     let relay = RelayEndpoint::parse(
@@ -91,6 +105,7 @@ pub(crate) async fn execute(
         .invite(&relay, scope, Duration::from_secs(options.ttl))
         .map_err(|_| anyhow::anyhow!("could not issue a local pairing invitation"))?;
     let body = match output {
+        Output::Table if options.qr => terminal_qr(&invitation, std::io::stdout().is_terminal())?,
         Output::Table => invitation,
         Output::Json | Output::Yaml => structured(
             output,
@@ -101,4 +116,33 @@ pub(crate) async fn execute(
     };
     writeln!(std::io::stdout().lock(), "{body}")
         .map_err(|_| anyhow::anyhow!("could not write the invitation to standard output"))
+}
+
+fn terminal_qr(invitation: &str, terminal: bool) -> Result<String> {
+    let code = QrCode::encode_binary(invitation.as_bytes(), QrCodeEcc::Medium)
+        .or_else(|_| QrCode::encode_binary(invitation.as_bytes(), QrCodeEcc::Low))
+        .map_err(|_| anyhow::anyhow!("invitation too long for a QR code; omit --qr"))?;
+    // Two modules per cell preserve square pixels. Out-of-bounds modules
+    // are white and supply the scanner's four-module quiet zone.
+    let mut result = String::new();
+    for y in (-4..code.size() + 4).step_by(2) {
+        if y != -4 {
+            result.push('\n');
+        }
+        if terminal {
+            result.push_str("\x1b[30;107m");
+        }
+        for x in -4..code.size() + 4 {
+            result.push(match (code.get_module(x, y), code.get_module(x, y + 1)) {
+                (true, true) => '\u{2588}',
+                (true, false) => '\u{2580}',
+                (false, true) => '\u{2584}',
+                (false, false) => ' ',
+            });
+        }
+        if terminal {
+            result.push_str("\x1b[0m");
+        }
+    }
+    Ok(result)
 }

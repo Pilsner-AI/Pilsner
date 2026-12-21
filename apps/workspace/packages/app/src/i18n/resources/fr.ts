@@ -2237,6 +2237,10 @@ export const fr: TranslationResources = {
         label: "Libellé local (facultatif)",
         confirm: "Confirmer l’association",
         invitation: "Invitation",
+        scan: "Scanner un code QR",
+        scanHint: "Pointez la caméra vers une invitation Pilsner.",
+        scanUnavailable: "Caméra indisponible. Collez plutôt l’invitation.",
+        scanInvalid: "Ce code ne correspond pas à une invitation Pilsner.",
         invitationHint: "Collez l’invitation de l’autre hôte. L’aperçu n’établit aucune connexion.",
         message: {
           expired: "L’aperçu a expiré. Collez de nouveau l’invitation.",
@@ -2503,6 +2507,9 @@ export const fr: TranslationResources = {
       pilsnerTitle: "Invitation Pilsner",
       pilsnerDescription:
         "Créez une invitation à usage unique avec un accès en lecture seule. Elle expire au bout de 10 minutes.",
+      pilsnerShowQr: "Afficher le code QR",
+      pilsnerHideQr: "Masquer le code QR",
+      pilsnerQrHint: "Ne montrez ce code qu’à la personne que vous souhaitez inviter.",
       pilsnerGenerate: "Créer une invitation",
       pilsnerCopy: "Copier l’invitation",
       pilsnerPrivate: "Partagez cette invitation en privé avec la personne que vous souhaitez inviter.",

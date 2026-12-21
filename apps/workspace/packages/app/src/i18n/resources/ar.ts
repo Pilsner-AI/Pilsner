@@ -2200,6 +2200,10 @@ export const ar: TranslationResources = {
         label: "تسمية محلية (اختيارية)",
         confirm: "تأكيد الاقتران",
         invitation: "الدعوة",
+        scan: "مسح رمز QR",
+        scanHint: "وجّه الكاميرا نحو دعوة Pilsner.",
+        scanUnavailable: "الكاميرا غير متاحة. ألصق الدعوة بدلاً من ذلك.",
+        scanInvalid: "هذه ليست دعوة Pilsner.",
         invitationHint: "ألصق الدعوة من المضيف الآخر. لا تبدأ المعاينة اتصالًا.",
         message: {
           expired: "انتهت صلاحية المعاينة. ألصق الدعوة مرة أخرى.",
@@ -2462,6 +2466,9 @@ export const ar: TranslationResources = {
     device: {
       pilsnerTitle: "دعوة Pilsner",
       pilsnerDescription: "أنشئ دعوة للاستخدام مرة واحدة مع صلاحية القراءة فقط. تنتهي صلاحيتها بعد 10 دقائق.",
+      pilsnerShowQr: "إظهار رمز QR",
+      pilsnerHideQr: "إخفاء رمز QR",
+      pilsnerQrHint: "اعرض هذا الرمز للشخص الذي تريد دعوته فقط.",
       pilsnerGenerate: "إنشاء دعوة",
       pilsnerCopy: "نسخ الدعوة",
       pilsnerPrivate: "شارك هذه الدعوة بشكل خاص مع الشخص الذي تريد دعوته فقط.",

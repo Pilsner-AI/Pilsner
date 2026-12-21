@@ -2216,6 +2216,10 @@ export const en = {
         label: "Local label (optional)",
         confirm: "Confirm pairing",
         invitation: "Invitation",
+        scan: "Scan QR code",
+        scanHint: "Point the camera at a Pilsner invitation.",
+        scanUnavailable: "Camera unavailable. Paste the invitation instead.",
+        scanInvalid: "This is not a Pilsner invitation.",
         invitationHint: "Paste the invitation from the other host. Preview does not connect.",
         message: {
           expired: "The preview expired. Paste the invitation again.",
@@ -2479,6 +2483,9 @@ export const en = {
     device: {
       pilsnerTitle: "Pilsner invitation",
       pilsnerDescription: "Create a one-use invitation for read-only access. It expires after 10 minutes.",
+      pilsnerShowQr: "Show QR code",
+      pilsnerHideQr: "Hide QR code",
+      pilsnerQrHint: "Only show this code to the person you want to invite.",
       pilsnerGenerate: "Create invitation",
       pilsnerCopy: "Copy invitation",
       pilsnerPrivate: "Share this invitation privately with the person you want to invite.",
