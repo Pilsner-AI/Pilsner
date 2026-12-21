@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify supervised graphical restart, terminal preservation, and explicit teardown."""
+"""Verify supervised graphical and CLI lifecycle modes with real terminals."""
 
 import argparse
 import fcntl
@@ -55,10 +55,15 @@ def exercise(binary, root, sdk):
            "TOKIO_WORKER_THREADS": "2", "SHELL": "/bin/sh", "ENV": os.devnull,
            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
 
-    def cli(*args):
-        call = subprocess.run([binary, "--home", home, "--json", *args],
+    def cli(*args, view=False, error=None):
+        format_flags = ("--format", "json") if view else ("--json",)
+        call = subprocess.run([binary, "--home", home, *format_flags, *args],
                               cwd=workspace, env=env, stdin=subprocess.DEVNULL,
                               capture_output=True, timeout=70)
+        if error is not None:
+            assert call.returncode != 0 and not call.stdout, f"Fixture command {args[:2]} should refuse"
+            assert json.loads(call.stderr)["error"]["code"] == error
+            return None
         assert call.returncode == 0, (
             f"Fixture command {args[:2]} returned {call.returncode}"
         )
@@ -270,6 +275,75 @@ def exercise(binary, root, sdk):
             return cli("terminal", "create", "--workspace", workspace_id, "--name", "Close fixture")
 
         processes = live_processes(terminal)
+        cli("daemon", "restart", "--kill-terminals", "--listen", endpoint["listen"],
+            view=True, error="DAEMON_INVALID_OPTIONS")
+        verify_unchanged("cli-conflicting-listen")
+
+        unbound = cli("terminal", "create", "--program", "/bin/sh", "--cwd", str(workspace))["id"]
+        def terminal_processes():
+            return {row["id"]: (row["pid"], row.get("workspace"))
+                    for row in cli("rpc", "terminal.list", "{}")}
+
+        inventory = terminal_processes()
+        refuse_pid, bound_workspace = inventory[unbound]
+        assert bound_workspace is None
+        unbound_identity = proc_identity(refuse_pid)
+        assert unbound_identity is not None
+        waiting_for = endpoint["pid"]
+        cli("daemon", "restart", "--kill-terminals", view=True, error="TERMINAL_CLEANUP_UNAVAILABLE")
+        waiting_for = None
+        verify_unchanged("cli-unbound-shell")
+        assert proc_identity(refuse_pid) == unbound_identity
+        assert live_processes(terminal) == processes
+        assert terminal_processes() == inventory
+        unbound_marker = "fixture-unbound-" + uuid4().hex
+        cli("terminal", "input", unbound, "printf '\\n%s\\n' " + unbound_marker, "--enter")
+        eventually("the refused drain leaves the unbound shell responsive",
+                   lambda: cli("terminal", "capture", unbound)["text"].splitlines(),
+                   lambda lines: unbound_marker in lines)
+        cli("terminal", "close", unbound)
+
+        original_daemon = proc_identity(endpoint["pid"])
+        assert original_daemon is not None
+        stopped = cli("daemon", "stop", "--keep-terminals", view=True)
+        assert stopped["action"] == "stopped" and stopped["pid"] == endpoint["pid"]
+        assert stopped["keepTerminals"] is True and stopped["usedLifecycleRpc"] is True
+        assert stopped["forced"] is False
+        assert read_endpoint() is None
+        eventually("the preserved shutdown daemon exits", lambda: proc_identity(original_daemon[0]),
+                   lambda current: current != original_daemon)
+        for identity in processes:
+            assert proc_identity(identity[0]) == identity, "Keep mode stopped a terminal process"
+        assert json.loads(worker_file.read_text())["pid"] == worker_pid
+
+        # A plain start with :0 may choose a new port. Reuse the stopped listener
+        # explicitly to test reconnect to the same origin.
+        cli("daemon", "start", "--listen", endpoint["listen"])
+        kept_listener = endpoint["listen"]
+        endpoint, local = verify_replacement(endpoint, local, "cli-stop-start")
+        assert endpoint["listen"] == kept_listener
+        assert live_processes(terminal) == processes
+
+        second_terminal = create_terminal()
+        second_processes = live_processes(second_terminal)
+        assert second_processes[0] != processes[0] and second_processes[1] == processes[1]
+        original_daemon = proc_identity(endpoint["pid"])
+        assert original_daemon is not None
+        waiting_for = endpoint["pid"]
+        restarted = cli("daemon", "restart", "--kill-terminals", view=True)
+        assert restarted["action"] == "restarted" and restarted["acknowledged"] is True
+        assert restarted["killTerminals"] is True
+        assert restarted["previousWorkerPid"] == original_daemon[0]
+        assert restarted["serverId"] == server and restarted["listen"] == endpoint["listen"]
+        for tracked_processes in (processes, second_processes):
+            verified_cleanup(tracked_processes)
+        killed_listener = endpoint["listen"]
+        endpoint, local = verify_replacement(endpoint, local)
+        assert endpoint["listen"] == killed_listener and restarted["workerPid"] == endpoint["pid"]
+        waiting_for = None
+
+        terminal = create_terminal()
+        processes = live_processes(terminal)
         waiting_for = endpoint["pid"]
         close_over_wire(RESTART, processes, killTerminals=True)
         endpoint, local = verify_replacement(endpoint, local)
@@ -315,7 +389,7 @@ def exercise(binary, root, sdk):
                 stop_owned_worker(worker_file)
                 eventually("fixture worker removes its record", worker_file.exists, lambda exists: not exists)
 
-    print("PASS: graphical lifecycle refusal, terminal preservation, explicit teardown, and verified replacement")
+    print("PASS: graphical and CLI lifecycle refusal, terminal preservation, explicit teardown, and verified replacement")
 
 
 if __name__ == "__main__":
