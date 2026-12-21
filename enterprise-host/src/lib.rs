@@ -462,6 +462,10 @@ fn classify(method: &str) -> Option<Action> {
         | "stash_save_request"
         | "stash_pop_request"
         | "checkout_switch_branch_request"
+        | "checkout_pr_create_request"
+        | "checkout_pr_merge_request"
+        | "checkout.forge.set_auto_merge.request"
+        | "checkout.github.set_auto_merge.request"
         | "forge.edit"
         | "forge.close"
         | "forge.reopen" => Action::GitChange,
@@ -688,7 +692,15 @@ mod tests {
             classify("checkout.rename_branch.request"),
             Some(Action::GitChange)
         );
-        assert_eq!(classify("stash_pop_request"), Some(Action::GitChange));
+        for method in [
+            "stash_pop_request",
+            "checkout_pr_create_request",
+            "checkout_pr_merge_request",
+            "checkout.forge.set_auto_merge.request",
+            "checkout.github.set_auto_merge.request",
+        ] {
+            assert_eq!(classify(method), Some(Action::GitChange), "{method}");
+        }
         assert_eq!(classify("agent.detach.request"), Some(Action::AgentDetach));
         assert_eq!(
             classify("provider.installation.update.request"),

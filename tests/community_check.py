@@ -28,6 +28,8 @@ JOURNEYS = (
     "checkout_stash_journey",
     "checkout_branch_journey",
     "forge_read_journey",
+    "forge_merge_journey",
+    "forge_create_journey",
     "mcp_scripts_journey", "script_cli_journey", "mcp_provider_journey", "mcp_activity_journey",
     "mcp_schedules_journey", "mcp_terminal_journey", "prompt_journey",
     "wait_cli_journey", "send_cli_journey", "agent_attach_cli_journey",

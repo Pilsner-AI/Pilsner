@@ -5,6 +5,27 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Run 50706326770 at 242b6b9 passed core, Community, browser, Enterprise
+and packages, including the same-size edit regression on the CI filesystem.
+
+Graphical GitHub creation, merge and the two auto-merge routes passed
+offline with synthetic command tools. Both SDKs exercised all three merge
+operations and replayed a PR create after a branch switch and host restart.
+A late authorization denial prevented the write; missing acknowledgments,
+changed input and revoked replay did not send an additional mutation.
+Both merge capability envelopes were checked against trusted and untrusted
+registrations (forge-facts-44-01.log). The forge tests, four daemon policy cases, pinned SDKs, independent
+journeys and strict Clippy passed (forge-integrated-44-01.log). Six managed
+host tests and strict Clippy passed separately (forge-managed-44-01.log).
+
+Schema 25 was exercised against a preserved schema 24 binary, including
+pre-upgrade restoration and the original host and workspace receipt
+(forge-merge-43-01.log). The simulated v21 fixture needed to remove the
+newer table. Storage passed after that correction (forge-receipts-43-03.log).
+The independent staging path initially stopped at v24; all nine import
+cases and strict Clippy passed after including migration 25
+(migration-forge-44-02.log).
+
 Export 65 at 242b6b9 passed 694 Rust tests (24 ignored), all 92 offline
 journeys and 6,840 source checksums (community-65-242b6b9.log). GitHub
 run 49945771831 passed browser, packages and private jobs. The core and

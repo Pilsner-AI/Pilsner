@@ -12,6 +12,7 @@ mod directory_versions;
 mod file_stream;
 mod finish;
 mod forge;
+mod forge_write;
 mod hello;
 mod labels;
 pub(super) mod managed;
@@ -281,6 +282,11 @@ async fn authenticate(
         "diffSubscription":hello["capabilities"]["binary_chunking_v1"]==true,
         "checkoutDiffAll":true,
         "checkoutRefresh":true,
+        "forgeSearch":true,
+        "githubCheckDetails":true,
+        "forgeCheckDetails":true,
+        "checkoutForgeSetAutoMerge":true,
+        "checkoutGithubSetAutoMerge":true,
         "workspaceBaseBranch":true,
         "commitsList":true,
         "commitBaseClassification":true,
@@ -1313,6 +1319,17 @@ pub(super) async fn session(
                             continue;
                         }
                         match m["type"].as_str() {
+                            Some(forge_write::CREATE | forge_write::MERGE | forge_write::AUTO | forge_write::LEGACY_AUTO) => {
+                                let id=&m["requestId"];
+                                if !id.as_str().is_some_and(|id| !id.is_empty() && id.len()<=256) || text.len()>80*1024 {
+                                    if send(&mut ws,protocol_error(&Value::Null,"Invalid pull request operation")).await.is_err(){break;}
+                                } else if project_requests.len()>=4 {
+                                    if send(&mut ws,forge_write::busy(m)).await.is_err(){break;}
+                                } else {
+                                    project_requests.spawn(forge_write::reply(h.clone(),principal.clone(),password_lease.clone(),m.clone()));
+                                }
+                                continue;
+                            }
                             Some(kind) if pilsner_forge::ForgeBridge::handles_wire(kind) => {
                                 let id=&m["requestId"];
                                 if !id.as_str().is_some_and(|s| !s.is_empty() && s.len()<=512) {

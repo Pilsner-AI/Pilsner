@@ -41,8 +41,12 @@ Branch rename and managed base selection passed both pinned SDKs
 locally. Check remote tracking, concurrent external edits and installed
 clients. Configured GitHub refresh and six read requests passed with
 a synthetic CLI. Qualify live accounts and other forge families, review
-threads and larger timelines. Verify PR mutations and auto-merge with
-opt-in writes, policy changes and lost acknowledgments.
+threads and larger timelines. GitHub create, merge and auto-merge passed
+synthetic CLI and replay checks. Qualify on separate test accounts, including
+GitHub Enterprise, busy repositories (100 open PRs currently refuses merge),
+merge queues, branch protections and partial provider outages. Verify
+provider-specific operations on other forges. Creation currently requires
+an already-pushed branch; no automatic push or fork creation is attempted.
 
 Bundled ACP: qualify Hoplite installation and provisioning on a dedicated
 test workspace. Qualify Goose configured inventory, switching and native

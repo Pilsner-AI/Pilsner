@@ -130,6 +130,19 @@ impl ForgeBridge {
         })
     }
 
+    fn set_github_facts(status: &mut Value, facts: Option<Value>) {
+        let mut facts = facts.unwrap_or_else(crate::github_facts::github_merge_facts_defaults);
+        status["github"] = facts.clone();
+        facts["forge"] = json!("github");
+        status["forgeSpecific"] = facts;
+    }
+
+    pub fn hide_merge_actions(status: &mut Value) {
+        if status["forge"] == "github" {
+            Self::set_github_facts(status, None);
+        }
+    }
+
     pub fn repository_search_enabled(&self) -> bool {
         self.network && self.client.tools.gh.is_some()
     }
@@ -258,12 +271,20 @@ impl ForgeBridge {
                     _ => Ok(None),
                 };
                 let (status, error) = match attempt {
-                    Ok(item) => (
-                        item.map(|item| {
-                            status_value(item, repository.as_ref().expect("status has repo"))
-                        }),
-                        status_error,
-                    ),
+                    Ok(Some(item)) => {
+                        let repo = repository.as_ref().expect("status has repo");
+                        let facts = if self.writes && repo.forge() == Forge::Github {
+                            self.client.github_merge_facts(repo, cwd, &item).await.ok()
+                        } else {
+                            None
+                        };
+                        let mut value = status_value(item, repo);
+                        if repo.forge() == Forge::Github {
+                            Self::set_github_facts(&mut value, facts);
+                        }
+                        (Some(value), status_error)
+                    }
+                    Ok(None) => (None, status_error),
                     Err(_) => (
                         None,
                         Some(checkout_error(

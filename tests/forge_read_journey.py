@@ -69,6 +69,16 @@ elif args[:6] == ["pr", "view", "9", "--repo", "github.com/" + repo, "--json"]:
           "reviewDecision":"APPROVED","labels":[{"name":"fixture"}],
           "statusCheckRollup":[{"name":"tests","status":"COMPLETED","conclusion":"FAILURE",
                                "detailsUrl":web+"/actions/runs/42/job/55","workflowName":"CI"}]})
+elif args == ["api", "--hostname", "github.com", "--method", "POST", "--input", "-", "graphql"]:
+    request = json.load(sys.stdin)
+    assert request["query"].strip().startswith("query PullRequestStatusFacts(")
+    assert "mutation" not in request["query"]
+    assert request["variables"] == {"owner":"fixture","name":"demo","number":9}
+    emit({"data":{"repository":{"nameWithOwner":repo,"viewerDefaultMergeMethod":"SQUASH",
+        "autoMergeAllowed":True,"squashMergeAllowed":True,
+        "pullRequest":{"number":9,"baseRefName":"main","headRefName":"topic","headRefOid":head(),
+        "mergeStateStatus":"BLOCKED","autoMergeRequest":None,"viewerCanEnableAutoMerge":True,
+        "isMergeQueueEnabled":False,"isInMergeQueue":False}}}})
 elif args[:5] == ["api", "--hostname", "github.com", "--method", "GET"]:
     assert len(args) == 6, args
     if Path("forge-fail").exists():
@@ -181,7 +191,7 @@ def exercise(binary, root):
     write_config(True)
     with FixtureHost(binary, home, env) as host:
         endpoint = host.start()
-        subprocess.run([binary, "--home", home, "--json", "workspace", "create", repo],
+        created = subprocess.run([binary, "--home", home, "--json", "workspace", "create", repo],
                        cwd=repo, env=env, capture_output=True, check=True, timeout=60)
         with connect(endpoint) as wire:
             for method in METHODS:
@@ -241,6 +251,18 @@ def exercise(binary, root):
             assert not legacy["items"] and legacy["authState"] == "unauthenticated", legacy
             (repo / "forge-unauth").unlink()
 
+        workspace_id = json.loads(created.stdout)["id"]
+        for trusted in (False, True):
+            settings = json.loads(config.read_text())
+            settings["forge"]["allowWrites"] = True
+            settings["trustedWorkspaces"] = [workspace_id] if trusted else []
+            config.write_text(json.dumps(settings))
+            with connect(host.restart()) as wire:
+                status = read(wire, METHODS[0], repo)["status"]
+                assert status["github"]["viewerCanEnableAutoMerge"] is trusted, status
+                assert status["github"]["repository"]["squashMergeAllowed"] is trusted, status
+                assert status["forgeSpecific"] == {**status["github"], "forge": "github"}, status
+
         write_config(False)
         seen = len(calls())
         with connect(host.restart()) as wire:
@@ -253,7 +275,8 @@ def exercise(binary, root):
         assert seen == len(calls()), "Network opt-out started a forge tool"
     assert PRIVATE not in host.log.read_text(), "Daemon logs exposed private forge data"
     assert all(args[0] in ("auth", "pr", "api") and
-               (args[0] != "api" or args[4] == "GET") for args in calls())
+               (args[0] != "api" or args[4] == "GET" or
+                args[4:] == ["POST", "--input", "-", "graphql"]) for args in calls())
     print("PASS: six forge reads with local credentials, repository checks, and network opt-out")
 
 

@@ -18,8 +18,9 @@ prompt, shell, network probe of an unknown host, or mutation retry.
   branch, checks and review fields.
 - `with_writes(true)` permits `edit` (title and body) and `act` (close
   or reopen), with a numeric change request and an explicit repository.
-  The library cannot merge, push commits, delete branches or run
-  arbitrary forge commands. Metadata changes go over stdin.
+  The separate GitHub pull request operations below require both host
+  opt-ins. The bridge never pushes commits or deletes branches. Request
+  bodies and metadata changes go over stdin.
 
 GitHub uses `gh api` and `gh pr view`, GitLab uses `glab api` for
 merge requests, approvals and pipeline jobs, and the Gitea family uses
@@ -74,6 +75,25 @@ Call `rpc(cwd, action, args, can_write)` with the host's authorization result
 for that workspace. Mutations require both host configuration and a write
 grant. List accepts optional `state` and `limit`; inspect/close/reopen use a
 numeric `number`; edit takes `number` and optional `title` or `body`.
+
+## GitHub pull request writes
+
+An operator must configure absolute `git` and `gh` paths, set
+`forge.allowNetwork` and `forge.allowWrites`, and trust the workspace ID
+through `trustedWorkspaces`. The daemon authorizes the graphical operation,
+`forge.inspect` and `forge.edit` against the registered checkout before
+discovery and the resolved target before dispatch. A successful request
+does not confer authority to replay it after revocation.
+
+Use `prepare_create` or `prepare_merge`, then the matching `recheck_*` and
+`execute_*` methods with the same checkout and bridge. Creation uses an
+already-pushed branch in the same repository. Merge requires one matching
+open PR and refuses a full 100-result page. Direct merge and enable-auto-merge
+include the expected head SHA. Disable uses the immutable PR node ID;
+GitHub has no expected-head predicate for this action. Neither creation
+nor base retargeting can be guarded atomically by the provider. The host
+treats an unverifiable acknowledgment as uncertain and never repeats it.
+These operations do not bypass branch protection or merge queues.
 
 ## Agent watches
 

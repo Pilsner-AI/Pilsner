@@ -11729,9 +11729,15 @@
     "capability": "checkout.github.set_auto_merge.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/forge_merge_codec.mjs",
+      "tests/forge_merge_journey.py",
+      "crates/forge/tests/merge.rs",
+      "crates/daemon/src/wire/forge_write.rs",
+      "crates/daemon/tests/forge_merge_policy.rs"
+    ]
   },
   {
     "id": "WIRE-24609F012307",
@@ -11791,9 +11797,15 @@
     "capability": "checkout.github.set_auto_merge.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/forge_merge_codec.mjs",
+      "tests/forge_merge_journey.py",
+      "crates/forge/tests/merge.rs",
+      "crates/daemon/src/wire/forge_write.rs",
+      "crates/daemon/tests/forge_merge_policy.rs"
+    ]
   },
   {
     "id": "WIRE-2806B8BD1E9F",
@@ -12359,9 +12371,15 @@
     "capability": "checkout.forge.set_auto_merge.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/forge_merge_codec.mjs",
+      "tests/forge_merge_journey.py",
+      "crates/forge/tests/merge.rs",
+      "crates/daemon/src/wire/forge_write.rs",
+      "crates/daemon/tests/forge_merge_policy.rs"
+    ]
   },
   {
     "id": "WIRE-47836B8054A8",
@@ -13818,9 +13836,14 @@
     "capability": "checkout_pr_create_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/forge_create_codec.mjs",
+      "tests/forge_create_journey.py",
+      "crates/forge/tests/create.rs",
+      "crates/daemon/src/wire/forge_write.rs"
+    ]
   },
   {
     "id": "WIRE-83F533A69893",
@@ -13860,9 +13883,14 @@
     "capability": "checkout_pr_create_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/forge_create_codec.mjs",
+      "tests/forge_create_journey.py",
+      "crates/forge/tests/create.rs",
+      "crates/daemon/src/wire/forge_write.rs"
+    ]
   },
   {
     "id": "WIRE-85712FE357D9",
@@ -15314,9 +15342,15 @@
     "capability": "checkout.forge.set_auto_merge.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/forge_merge_codec.mjs",
+      "tests/forge_merge_journey.py",
+      "crates/forge/tests/merge.rs",
+      "crates/daemon/src/wire/forge_write.rs",
+      "crates/daemon/tests/forge_merge_policy.rs"
+    ]
   },
   {
     "id": "WIRE-BCFDB22D3408",
@@ -16112,9 +16146,15 @@
     "capability": "checkout_pr_merge_response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/forge_merge_codec.mjs",
+      "tests/forge_merge_journey.py",
+      "crates/forge/tests/merge.rs",
+      "crates/daemon/src/wire/forge_write.rs",
+      "crates/daemon/tests/forge_merge_policy.rs"
+    ]
   },
   {
     "id": "WIRE-E01EB8CA0DC9",
@@ -16360,9 +16400,15 @@
     "capability": "checkout_pr_merge_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/forge_merge_codec.mjs",
+      "tests/forge_merge_journey.py",
+      "crates/forge/tests/merge.rs",
+      "crates/daemon/src/wire/forge_write.rs",
+      "crates/daemon/tests/forge_merge_policy.rs"
+    ]
   },
   {
     "id": "WIRE-EDD5B3749BFE",

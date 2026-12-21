@@ -21,6 +21,13 @@ run these against the Rust CLI. The fixture verifies each checkout revision.
     node tests/diff_codec.mjs target/debug/pilsner apps/workspace PASEO_0201 PASEO_0213 --require-modern --require-history --require-stash --require-branches --require-base
     node tests/provider_catalog_codec.mjs target/debug/pilsner apps/workspace PASEO_0201 PASEO_0213
     node tests/forge_codec.mjs target/debug/pilsner apps/workspace PASEO_0201 PASEO_0213
+    python3 -B tests/forge_create_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
+    python3 -B tests/forge_merge_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
+
+The forge journeys use disposable Git checkouts and a synthetic GitHub CLI.
+Both SDKs send merge and auto-merge requests; the creation SDK cases replay
+a successful operation and reject changed input. Omit `--sdk` to run the
+independent raw-socket checks without upstream code.
 
 The explorer checks create, rename, duplicate and delete for files and
 folders, downloads and browser Origin. The diff check runs the actual

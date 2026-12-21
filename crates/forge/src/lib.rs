@@ -1,6 +1,7 @@
 //! Typed change-request access through explicitly configured forge tools.
 mod bridge;
 mod command;
+mod github_facts;
 mod model;
 mod parse;
 mod read;

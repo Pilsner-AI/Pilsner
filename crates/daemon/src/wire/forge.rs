@@ -16,7 +16,7 @@ pub(super) struct Read {
     frame: Value,
 }
 
-fn authorize(
+pub(super) fn authorize(
     host: &Host,
     actor: &Principal,
     lease: Option<&password::Lease>,
@@ -34,6 +34,28 @@ fn authorize(
         request,
     )?;
     actor.check(policy, "forge.inspect", request)
+}
+
+async fn filter_actions(host: &Host, actor: &Principal, request: &Value, status: &mut Value) {
+    if !status.is_object() {
+        return;
+    }
+    let config = host.config.read().await;
+    let trusted = request["workspaceId"]
+        .as_str()
+        .is_some_and(|id| config.trusted_workspaces.iter().any(|entry| entry == id));
+    if !trusted
+        || !config.forge.writes_enabled()
+        || [
+            "forge.edit",
+            super::forge_write::MERGE,
+            super::forge_write::AUTO,
+        ]
+        .iter()
+        .any(|method| actor.check(host.policy.as_ref(), method, request).is_err())
+    {
+        ForgeBridge::hide_merge_actions(status);
+    }
 }
 
 fn status_request(cwd: &Value, id: &Value, workspace: &Value) -> Value {
@@ -134,11 +156,20 @@ impl Read {
     }
 
     pub(super) async fn deliver(
-        self,
+        mut self,
         host: &Host,
         actor: &Principal,
         lease: Option<&password::Lease>,
     ) -> Value {
+        if self.request["type"] == PR {
+            filter_actions(
+                host,
+                actor,
+                &self.request,
+                &mut self.frame["message"]["payload"]["status"],
+            )
+            .await;
+        }
         if self.current(host, actor, lease).await.is_err() {
             return protocol_error(&self.request["requestId"], "Forge access changed");
         }
@@ -194,6 +225,8 @@ pub(super) async fn for_subscriber(
             || authorize(host, actor, lease, &request).is_err())
     {
         status.as_object_mut()?.remove("prStatus");
+    } else if status.get("prStatus").is_some() {
+        filter_actions(host, actor, &request, &mut status["prStatus"]["status"]).await;
     }
     let mut local = request;
     local["type"] = json!("checkout_status_request");

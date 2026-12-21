@@ -722,6 +722,32 @@ can read pull requests. A caller with only local access starts no forge
 tool. Subscription IDs and visibility are specific to each connection.
 An unavailable PR result does not suppress a valid local checkout update.
 
+## GitHub pull request writes
+
+Use a stable `requestId` with each write. All four requests require the
+registered `cwd`, a trusted workspace, explicit forge networking and writes,
+and current permission for the operation, forge inspection and editing.
+
+- `checkout_pr_create_request` accepts `baseRef`, `title` and `body`.
+  The published origin branch must match local HEAD. Base selection
+  defaults to the stored worktree base, then the repository default.
+  The default title is the head branch. A confirmed result includes
+  the PR number and canonical HTTPS URL.
+- `checkout_pr_merge_request` requires `mergeMethod` of `merge`, `rebase`
+  or `squash`. Both the local branch and commit must identify the same PR.
+- `checkout.forge.set_auto_merge.request` and the older
+  `checkout.github.set_auto_merge.request` take `enabled`. Supply the
+  merge method only when enabling. These currently target GitHub.
+
+On a lost reply, reconnect and send the identical request with the same ID.
+A pending or unconfirmed outcome is reported as unknown. Check the actual
+PR before issuing a new operation. An existing ID cannot target new input.
+The host flags `forgeSearch`, `forgeCheckDetails`, `githubCheckDetails`,
+`checkoutForgeSetAutoMerge` and `checkoutGithubSetAutoMerge` signal wire
+support, not permission to access a repository. The status payload includes
+both legacy GitHub fields and `forgeSpecific`. Unavailable merge settings
+and untrusted checkouts do not advertise merge readiness.
+
 ## Stash operations
 
 `stash_list_request` defaults to entries labeled `paseo-auto-stash:` for
