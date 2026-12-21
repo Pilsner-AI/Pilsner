@@ -41,6 +41,10 @@ const requests = [];
 const acknowledgements = [];
 const observedPids = [];
 const pageErrors = [];
+const statusRequests = [];
+const statusErrors = [];
+let settingsReportedMissingStatus = false;
+let settingsReportedFailure = false;
 try {
   mkdirSync(home, { mode: 0o700 });
   writeFileSync(join(home, "config.json"), JSON.stringify({
@@ -68,6 +72,12 @@ try {
   const socketUrls = [];
   page.setDefaultTimeout(15_000);
   page.on("pageerror", error => pageErrors.push(error.name));
+  page.on("console", message => {
+    if (message.type() === "error" && message.text().includes("[HostPage] Daemon restart failed")) {
+      settingsReportedFailure = true;
+      settingsReportedMissingStatus ||= message.text().includes("Update the host to read daemon status.");
+    }
+  });
   page.on("websocket", socket => {
     const slot = socketUrls.push(socket.url()) - 1;
     socket.on("framesent", ({ payload }) => {
@@ -75,14 +85,18 @@ try {
       const { type, auth, clientId, message } = JSON.parse(payload);
       if (type === "hello" && auth?.kind === "localCredential") ticketedSockets.push({ slot, clientId });
       if (message?.type === "restart_server_request") requests.push({ slot, message });
+      if (message?.type === "daemon.get_status.request") statusRequests.push(slot);
     });
     socket.on("framereceived", ({ payload }) => {
       if (typeof payload !== "string" || !payload.startsWith("{")) return;
       const { message } = JSON.parse(payload);
       if (message?.type === "daemon.get_status.response")
         observedPids.push({ slot, pid: message.payload.pid });
+      if (message?.type === "rpc_error" && message.payload?.requestType === "daemon.get_status.request")
+        statusErrors.push(message.payload.code);
       if (message?.type === "status" && message.payload?.status === "server_info")
-        servers.push({ slot, id: message.payload.serverId, supported: message.payload.features?.pilsnerRestartKeepTerminals });
+        servers.push({ slot, id: message.payload.serverId, supported: message.payload.features?.pilsnerRestartKeepTerminals,
+          statusSupported: message.payload.features?.daemonStatusRpc });
       if (message?.type === "status" && message.payload?.status === "restart_requested")
         acknowledgements.push({ slot, payload: message.payload });
     });
@@ -97,6 +111,8 @@ try {
   await expect(toggle).toHaveAttribute("aria-checked", "true");
   await expect.poll(() => servers.some(({ id, supported }) =>
     id === endpoint.serverId && supported === true)).toBe(true);
+  assert.ok(servers.some(({ id, statusSupported }) => id === endpoint.serverId && statusSupported === true),
+    "The host advertises restart but not daemonStatusRpc, which settings needs to verify the replacement PID");
   const ticketsBefore = owner.ticketCount();
   assert.ok(ticketsBefore > 0);
   const documentId = randomUUID();
@@ -165,7 +181,7 @@ try {
   console.log("PASS: Chromium cancelled restart, then reconnected in place to the same host with a fresh ticket and PID.");
 } catch (error) {
   console.error("Phase:", phase, { requests: requests.length, acknowledgements: acknowledgements.length,
-    observedPids, pageErrors });
+    observedPids, pageErrors, statusRequests, statusErrors, settingsReportedFailure, settingsReportedMissingStatus });
   throw error;
 } finally {
   try {
