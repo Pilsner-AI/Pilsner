@@ -110,8 +110,9 @@ def exercise(binary, root):
                 assert probes() == 1, "Cached update launched another probe"
             finally:
                 release.touch()
-            failure = getter.receive("error", waiting, timeout=15)
-            assert failure.get("message") == STALE, "Older discovery did not return a retry error"
+            failure = getter.receive("rpc_error", waiting, timeout=15)
+            assert failure["requestType"] == GET and failure["code"] == "provider_catalog_changed"
+            assert failure["error"] == STALE, "Older discovery did not return a retry error"
 
             disabled(request(getter, GET))
             request(editor, "ping", response="pong")

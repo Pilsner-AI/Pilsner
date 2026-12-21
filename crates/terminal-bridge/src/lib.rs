@@ -264,7 +264,7 @@ impl TerminalBridge {
             "kill_terminal_request" => {
                 let id = field(msg, "terminalId")?;
                 let req = field(msg, "requestId")?;
-                let success = self.client.close(id).await.is_ok();
+                let success = self.client.close_if_present(id).await.is_ok();
                 if success {
                     self.detach_terminal(id, true);
                 }

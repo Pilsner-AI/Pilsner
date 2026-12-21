@@ -173,6 +173,8 @@ enum Request {
     },
     Close {
         id: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        missing_ok: bool,
     },
     StartScript {
         workspace: String,
@@ -755,7 +757,20 @@ impl TerminalClient {
     }
 
     pub async fn close(&self, id: &str) -> Result<(), TerminalError> {
-        self.mutation(Request::Close { id: id.into() }).await
+        self.mutation(Request::Close {
+            id: id.into(),
+            missing_ok: false,
+        })
+        .await
+    }
+
+    /// The graphical protocol treats a terminal already absent from the worker as closed.
+    pub async fn close_if_present(&self, id: &str) -> Result<(), TerminalError> {
+        self.mutation(Request::Close {
+            id: id.into(),
+            missing_ok: true,
+        })
+        .await
     }
 
     async fn mutation(&self, request: Request) -> Result<(), TerminalError> {
@@ -964,7 +979,11 @@ async fn handle(
             .replay(&id)
             .await
             .map(|replay| Response::Replay { replay }),
-        Request::Close { id } => terminals.close(&id).await.map(|()| Response::Ok),
+        Request::Close { id, missing_ok } => match terminals.close(&id).await {
+            Ok(()) => Ok(Response::Ok),
+            Err(TerminalError::NotFound(_)) if missing_ok => Ok(Response::Ok),
+            Err(error) => Err(error),
+        },
         Request::StartScript {
             workspace,
             name,

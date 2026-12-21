@@ -78,6 +78,23 @@ pub(super) async fn commit_project_deletion(
     .await
 }
 
+const CATALOG_GET: &str = "get_providers_snapshot_request";
+
+fn catalog_error(id: &Value, code: &str, message: &str) -> Value {
+    session_frame(
+        "rpc_error",
+        json!({"requestId":id,"requestType":CATALOG_GET,"code":code,"error":message}),
+    )
+}
+
+fn unavailable_catalog(id: &Value) -> Value {
+    catalog_error(
+        id,
+        "provider_catalog_unavailable",
+        "Provider catalog unavailable for this request.",
+    )
+}
+
 fn catalog_frame(
     kind: &str,
     request: &Value,
@@ -98,6 +115,9 @@ fn catalog_frame(
     };
     match compact::payload(&snapshot, caps, scope, delivery) {
         Ok(body) => session_frame(kind, body),
+        Err(_) if kind == "get_providers_snapshot_response" => {
+            unavailable_catalog(&request["requestId"])
+        }
         Err(_) => protocol_error(&request["requestId"], "could not encode provider snapshot"),
     }
 }
@@ -385,6 +405,7 @@ async fn authenticate(
         "pilsnerProjection",
         "providersSnapshot",
         "terminalCollection",
+        "workspaceTerminals",
         "terminal-restore-modes",
     ] {
         features[name] = Value::Bool(true);
@@ -1278,7 +1299,7 @@ pub(super) async fn session(
                 if !Arc::ptr_eq(&revision,&h.config.read().await.launch_revision) {
                     if frame["message"]["type"]=="providers_snapshot_update" {
                         catalog_dirty=true;
-                    } else if send(&mut ws,protocol_error(&frame["message"]["payload"]["requestId"],
+                    } else if send(&mut ws,catalog_error(&frame["message"]["payload"]["requestId"],"provider_catalog_changed",
                         "Provider configuration changed; retry the request")).await.is_err(){break;}
                     continue;
                 }
@@ -1982,7 +2003,7 @@ pub(super) async fn session(
                         }
                         if kind=="get_providers_snapshot_request" {
                             if probes.len() >= 8 {
-                                if send(&mut ws,protocol_error(&m["requestId"],"provider catalog busy")).await.is_err(){break;}
+                                if send(&mut ws,catalog_error(&m["requestId"],"provider_catalog_busy","Provider catalog busy.")).await.is_err(){break;}
                                 continue;
                             }
                             let host = h.clone();
@@ -1995,7 +2016,7 @@ pub(super) async fn session(
                                 let revision=host.config.read().await.launch_revision.clone();
                                 let frame=match host.provider_snapshot(&msg,discovery).await {
                                     Ok(snapshot)=>catalog_frame("get_providers_snapshot_response",&msg,snapshot,catalog_caps),
-                                    Err(e)=>protocol_error(&msg["requestId"],&e.to_string()),
+                                    Err(_)=>unavailable_catalog(&msg["requestId"]),
                                 };
                                 (revision,frame)
                             });
