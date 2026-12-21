@@ -1208,12 +1208,22 @@ allow the requested mode and thinking option for the provider.
 `POST /api/v1/configurations/validate` is read-only. The corresponding
 `/install` endpoint returns one active version UUID for the entire set
 of 1 to 32 manual workflows and their shared Hub configuration. Each
-workflow currently has one step. File paths and declared names must be
+workflow declares 1 to 16 steps with unique IDs. File paths and declared names must be
 unique. File order does not affect version identity. Both endpoints
 accept an organization `configure` key or the respective narrower scope.
 `POST /api/v1/manual-runs` requires a `dispatch` key, accepts that UUID
 as `expectedVersionId` and returns a receipt, run ID and workflow status.
 Reuse one delivery key across retries. A changed body conflicts.
+
+For multiple steps the public identifiers cover the entire sequence. Worker
+claims carry a different, stable job UUID per step in `run_id`. Report using
+that UUID and its lease token, never the public run ID. Identical terminal
+reports are inert; a changed retry conflicts. Only a successful step may
+advance. The earliest of the workflow deadline, step deadline and active
+idle deadline bounds the lease. A workflow deadline wins ties. Run detail
+adds `sequence.steps` (ordered `id` and `status` only) and zero-based
+`sequence.active_position`, null when none is active. List rows and legacy
+single-step details omit this object.
 
 A project step's `prompt` accepts a string or an ordered array of 1–1,024
 objects containing exactly one string field: `text` or `include`. Include
@@ -1236,7 +1246,9 @@ the declared names and default expansion without requiring invocation
 values. Manual dispatch accepts a scalar input object or leading
 `name=value` prompt fields. Rejected project input creates no receipt
 and a corrected request may reuse its delivery key. Environment and agent
-names remain static.
+selectors can use finite string choices, with at most 256 combinations per
+step. The selected bindings and rendered prompts are pinned to the run.
+The combined workflow limit is 512 KiB before and after substitution.
 
 A connector advertises `x-pilsner-project-binding: 1` on its authenticated
 claim. Only such a worker can receive a project job. Hub sends the

@@ -293,6 +293,16 @@ binding and need no additional rows. A routed job with an incomplete
 binding fails closed; subsequent grant checks resolve the selected aliases
 against their original revision and current operator permissions.
 
+Hub schema 14 adds `project_sequences` for compiled ordered steps. A
+`project_run_sequences` row holds the current position, expected count and
+workflow deadline. Each `project_run_steps` row pins one job UUID, worker,
+workspace, binding and run specification. A unique partial index permits
+at most one active step per run. Completion stores a report fingerprint,
+retires the old lease, resets idle state and enables the next eligible
+step in the same transaction. Missing successor data rolls the transaction
+back. A new deployment cannot redirect existing jobs. Single-step revisions
+and receipts need no backfill.
+
 For graphical Git creation the operation row binds a workspace ID to the
 normalized request before touching Git. Its phase changes from reserved to
 created in the transaction publishing the workspace and its metadata. A

@@ -281,7 +281,7 @@ Use an organization `configure` credential and a JSON body with
 `projectSlug` is omitted, the name in `.paseo/hub.yml` selects an existing
 grant. Supply `.paseo/hub.yml` and 1 to 32 direct
 `.paseo/workflows/<slug>.yml` files. Each file declares a unique workflow
-name and one `manual.run` step. Use the declared name for
+name, `on: manual.run` and 1 to 16 steps with distinct IDs. Use the declared name for
 `hub run`; it may differ from the filename. Files are limited to 128 KiB
 each and the entire JSON request to 256 KiB. Environment aliases, daemon,
 cwd and each step's provider must match the organization and project grants.
@@ -304,6 +304,33 @@ already in each block. An included file is text, not another list of blocks.
 The deployed version retains that text until you deploy a change. Use up
 to 100 different partial files per project and 1,024 blocks per prompt.
 The resolved prompt and final rendered message must each fit in 64 KiB.
+The combined limit is 512 KiB per workflow, before and after substitution.
+
+Steps run in declaration order, each with a new agent. For example:
+
+~~~yaml
+name: verify
+on: manual.run
+max_runtime: 20m
+steps:
+  - id: test
+    environment: local
+    agent: dev
+    max_runtime: 10m
+    prompt: Run the tests and save the results in test-results.txt.
+  - id: review
+    environment: local
+    agent: reviewer
+    prompt: Inspect test-results.txt and summarize any failures.
+~~~
+
+Both steps use the same checkout in this example. Separate environments do
+not share files automatically. The second step can start only if the first
+succeeds. Hub checks every selected destination before accepting a run and
+checks authorization again before advancing. A step timeout fails the
+workflow; reaching the overall runtime marks it timed out. Open run details
+to see which step is active and which were skipped. Retrying the same
+delivery returns the original run, even after a new deployment.
 
 Declare input rules next to `steps` and use them in the prompt or an
 included file. For example:

@@ -233,7 +233,12 @@ project workflow and cancels at the menu and required input prompts.
 The same receipt replays through explicit flags and a dispatch-only key.
 The project activity
 contract also checks an offline worker beside an available worker.
-Each workflow currently supports one step. No external service is used.
+`tests/hub_sequence_journey.py` exercises an ordered pair of jobs and
+fresh agents with one public receipt, including replays across restart.
+The Hub project tests exercise mixed workers, expiration, invalidated
+grants, aggregate prompt limits and missing successor records. The
+activity browser fixture checks redacted progress at desktop and phone
+widths. No external service is used.
 The companion `tests/hub_connection_journey.py` checks one-use enrollment,
 private storage, identity-only polling, login isolation, an interrupted
 exchange, and online and local-only disconnects. Both use the native

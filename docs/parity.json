@@ -5996,7 +5996,13 @@
       "crates/hub/src/store/idle.rs",
       "crates/hub/src/store/idle/tests.rs",
       "crates/hub/src/model.rs",
-      "crates/hub/tests/project_configuration.rs"
+      "crates/hub/tests/project_configuration.rs",
+      "crates/hub/src/store/projects/sequence.rs",
+      "tests/hub_sequence_journey.py",
+      "crates/hub/src/project_sequences.sql",
+      "crates/hub/src/store/projects/sequence/tests.rs",
+      "crates/hub/tests/project_activity.rs",
+      "crates/hub/tests/events-browser.mjs"
     ]
   },
   {
@@ -6013,7 +6019,9 @@
       "crates/cli/src/hub/run/catalog.rs",
       "crates/hub/src/store/projects.rs",
       "crates/hub/tests/project_install.rs",
-      "tests/hub_project_journey.py"
+      "tests/hub_project_journey.py",
+      "crates/hub/src/store/projects/sequence.rs",
+      "tests/hub_sequence_journey.py"
     ]
   },
   {
@@ -6032,7 +6040,9 @@
       "crates/hub-bundle/src/lib.rs",
       "crates/hub-bundle/tests/prompts.rs",
       "crates/hub/src/model.rs",
-      "crates/hub/tests/project_install.rs"
+      "crates/hub/tests/project_install.rs",
+      "crates/hub/src/store/projects/sequence.rs",
+      "tests/hub_sequence_journey.py"
     ]
   },
   {
@@ -6095,7 +6105,9 @@
       "crates/hub-bundle/src/lib.rs",
       "crates/hub-bundle/tests/prompts.rs",
       "crates/hub/src/model.rs",
-      "crates/hub/tests/project_configuration.rs"
+      "crates/hub/tests/project_configuration.rs",
+      "crates/hub/src/store/projects/sequence.rs",
+      "tests/hub_sequence_journey.py"
     ]
   },
   {

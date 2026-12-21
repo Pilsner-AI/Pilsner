@@ -48,8 +48,8 @@ Three medium alerts remain: callback-based glob 6/7, GLib and RSA.
 PRs 73 and 74 are merged. The terminal search add-on and matching core
 passed the Linux browser tests. Verify the new native application builds.
 Expo sharing, clipboard and localization require coordinated Expo 58 native
-qualification. PR 72's module scripts change failed the matcher check
-(glob 13.0.7 instead of 14.0.9). Verify parent packages before integration.
+qualification. The #72 module scripts update passes with a scoped glob 14
+override. Eight other callback-based consumers still require parent changes.
 
 Bundled skills: qualify provider discovery in real installations and support
 other native filesystems. Linux does not install automatically, replace
@@ -222,14 +222,15 @@ the automatic scan and cache budgets, supported vector formats and additional
 ICO, GIF and WebP layouts.
 
 Hub standalone triggers use Pilsner YAML. Project installation and dispatch
-support up to 32 named workflows with one manual step each and an
+support up to 32 named manual workflows of 1 to 16 ordered steps with an
 operator-granted environment and provider,
 including optional model, mode and thinking settings. The CLI includes
 referenced prompt files and Hub resolves them at deployment.
 Typed inputs and interactive discovery are available for project prompts.
 Direct references and bounded concatenations of finite choices can select
 a complete named agent or registered environment. General computed
-expressions and prior-step outputs remain unsupported. Finish multi-step workflows, external
+expressions and prior-step outputs remain unsupported. Finish structured
+results and conditional workflows, external
 catalog synchronization, live daemon validation and the remaining project
 lifecycle. Integration metadata currently comes from the operator, not
 provider OAuth discovery. Qualify Hub login, logout and trigger export on

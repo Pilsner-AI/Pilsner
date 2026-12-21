@@ -25,6 +25,22 @@ This measures the splitter alone; the render and scrolling targets are open.
 
 ## Concurrent agent recovery
 
+The release at eea203a5 passed a 180-second mixed rehearsal with 20 workers,
+2,426 turns, 598 same-epoch replays and 40 restart replays across two restarts
+(host-92-rehearsal-01.jsonl). The 86,400-second qualification uses this same
+binary, SHA-256 09327530e74a8531aec650fed60b3aa0ed3b3b1b82aaefa15fef782a994a1b35,
+a 900 ms pause, a replay every fourth turn, three planned restarts and the
+unchanged 25-second deadlines. See host-92-24h-01.jsonl; the run is still
+in progress. Require the final delivery, memory and integrity evidence.
+
+In the two-epoch synthetic burst, 768 exact text and reasoning events
+produced 405 + 403 writer jobs before batching and 45 + 43 after. This
+counts all writer jobs in each epoch, not just provider events. The Rust
+consumer drains only deltas already available, preserving per-event rows,
+native boundaries and live order. See stream-burst-92-baseline-03.log,
+stream-batch-integrated-92-01.log and host-92-rehearsal-01.log. These job
+counts do not measure the elapsed time of general workloads.
+
 The third 24-hour attempt (a24a943, host-72-24h-01.jsonl) timed out before
 the first restart after 175,764 completed turns and 43,934 same-epoch replays.
 At 10,393 seconds, one direct client waiting for acceptance timed out; nine

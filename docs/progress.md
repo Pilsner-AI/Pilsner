@@ -5,6 +5,33 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Ordered manual Hub workflows passed 85 local Hub tests, strict Clippy,
+24 isolated PostgreSQL cases and two real CLI/Hub/connector journeys with
+a synthetic provider. The two-step fixture observed exactly two agent IDs
+and one public run across retry and daemon restart. Other checks covered
+deadline equality, revoked worker and project grants, replaced job IDs,
+changed terminal reports and a missing successor. Chromium showed step
+progress at 1100 and 390 px without exposing prompts, lease tokens or job
+IDs. See hub-integrated-94-01.log and hub-postgres-94-01.log.
+
+The independent Community export at eea203a5 passed 865 Rust tests
+(24 ignored), all 125 offline journeys, 28 independent manifests and
+7,015 exact file checksums (community-92-eea203a5.log). The export
+precedes the ordered Hub workflow work. GitHub run 50776815689 passed
+at 1121a22c, before this export and the Expo change.
+
+The Expo module scripts update (#72, 46d3ca9d) passed strict installation
+and reinstall, matcher checks with glob 14 scoped to the updated parent,
+audio type checking and 33 audio tests. Chromium, packaged Linux desktop,
+profile isolation and draft recovery passed. See expo-client-integrated-91-01.log
+and expo-packaged-linux-91-01.log. Native device qualification remains.
+
+The Rust writer drains already queued adjacent text and reasoning deltas
+without delaying the stream. All 768 events matched across live and stored
+timelines and restart. The SDK and Chromium Markdown journeys passed,
+including a narrow viewport and reload (stream-batch-integrated-92-01.log).
+See performance.md for the workload and ongoing stability qualification.
+
 The a24a943 stability attempt failed after 175,764 completed turns. Eleven
 workers reported timeouts. It did not reach any planned restart or final
 integrity checks. See performance.md and host-72-24h-01.jsonl.
