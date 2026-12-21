@@ -5,6 +5,13 @@ use std::{path::Path, time::Duration};
 
 pub struct WalCheckpoint(Connection);
 
+#[derive(Debug, Eq, PartialEq)]
+pub enum CheckpointOutcome {
+    Complete,
+    Incomplete,
+    Busy,
+}
+
 impl WalCheckpoint {
     /// Attach only to the already-open host database. Do not migrate, create,
     /// change journal mode, or wait for a lock held by another writer.
@@ -29,6 +36,20 @@ impl WalCheckpoint {
     pub fn passive(&self) -> Result<()> {
         self.0.execute_batch("PRAGMA wal_checkpoint(PASSIVE)")?;
         Ok(())
+    }
+    pub fn passive_outcome(&self) -> Result<CheckpointOutcome> {
+        let (busy, frames, copied): (i64, i64, i64) =
+            self.0
+                .query_row("PRAGMA main.wal_checkpoint(PASSIVE)", [], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })?;
+        Ok(if busy != 0 {
+            CheckpointOutcome::Busy
+        } else if frames > copied {
+            CheckpointOutcome::Incomplete
+        } else {
+            CheckpointOutcome::Complete
+        })
     }
 }
 
@@ -116,10 +137,13 @@ mod tests {
             .0
             .execute_batch("INSERT INTO checkpoint_fixture VALUES (zeroblob(65536))")?;
         let wal = path.with_file_name("host.db-wal");
+        let worker = WalCheckpoint::open(&path, &writer.server_id()?)?;
+        assert_eq!(worker.passive_outcome()?, CheckpointOutcome::Incomplete);
         assert!(!writer.trim_wal()?);
         assert!(wal.metadata()?.len() >= 65536);
         assert_eq!(count()?, 1);
         reader.execute_batch("COMMIT")?;
+        assert_eq!(worker.passive_outcome()?, CheckpointOutcome::Complete);
         assert!(writer.trim_wal()?);
         assert_eq!(wal.metadata()?.len(), 0);
         assert_eq!(count()?, 2);

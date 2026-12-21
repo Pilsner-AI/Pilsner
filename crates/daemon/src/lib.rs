@@ -13,6 +13,7 @@ mod attachments;
 mod attention;
 mod change_request_watches;
 mod checkout_scope;
+mod checkpoint_diagnostics;
 mod config;
 #[cfg(unix)]
 #[doc(hidden)]
@@ -90,16 +91,21 @@ pub const DEFAULT_LISTEN: &str = "127.0.0.1:7878";
 type Work = Box<dyn FnOnce(&mut Store) + Send>;
 
 #[derive(Clone)]
-struct Database(mpsc::Sender<Work>);
+struct Database(
+    mpsc::Sender<Work>,
+    Option<Arc<checkpoint_diagnostics::CheckpointDiagnostics>>,
+);
 impl Database {
     fn new(
         mut store: Store,
         db_path: &std::path::Path,
         checkpoint: Option<&db_checkpoint::BackgroundCheckpoint>,
+        diagnostics: Option<Arc<checkpoint_diagnostics::CheckpointDiagnostics>>,
     ) -> Result<Self> {
         let (tx, mut rx) = mpsc::channel::<Work>(256);
         let wake = checkpoint.map(db_checkpoint::BackgroundCheckpoint::notification);
-        let mut schedule = db_checkpoint::CheckpointSchedule::new(&store, db_path, wake)?;
+        let mut schedule =
+            db_checkpoint::CheckpointSchedule::new(&store, db_path, wake, diagnostics.clone())?;
         std::thread::spawn(move || {
             schedule.at_start(&store);
             while let Some(f) = rx.blocking_recv() {
@@ -108,17 +114,29 @@ impl Database {
             }
             let _ = store.checkpoint();
         });
-        Ok(Self(tx))
+        Ok(Self(tx, diagnostics))
     }
     async fn call<R: Send + 'static>(
         &self,
         op: impl FnOnce(&mut Store) -> Result<R> + Send + 'static,
     ) -> Result<R> {
         let (tx, rx) = oneshot::channel();
-        self.0
-            .send(Box::new(move |db| {
+        let work: Work = if let Some(diagnostics) = self.1.clone() {
+            // Include waiting for admission to the bounded writer queue.
+            let queued = std::time::Instant::now();
+            Box::new(move |db| {
+                let started = std::time::Instant::now();
+                let result = op(db);
+                diagnostics.writer(started.duration_since(queued), started.elapsed());
+                let _ = tx.send(result);
+            })
+        } else {
+            Box::new(move |db| {
                 let _ = tx.send(op(db));
-            }))
+            })
+        };
+        self.0
+            .send(work)
             .await
             .map_err(|_| anyhow::anyhow!("host database closed"))?;
         rx.await?
@@ -259,8 +277,13 @@ pub async fn serve_with_policy(
     let token = config::local_token(&runtime)?;
     let (stop, mut stopping) = watch::channel(false);
     let (completion, completion_calls) = agent_completion::Registrations::new();
+    let checkpoint_diagnostics = checkpoint_diagnostics::CheckpointDiagnostics::from_env();
     // Declared after the home lock so early returns also join before releasing it.
-    let mut checkpoint = match db_checkpoint::BackgroundCheckpoint::start(&db_path, &server_id) {
+    let mut checkpoint = match db_checkpoint::BackgroundCheckpoint::start(
+        &db_path,
+        &server_id,
+        checkpoint_diagnostics.clone(),
+    ) {
         Ok(worker) => Some(worker),
         Err(_) => {
             tracing::warn!(
@@ -286,7 +309,12 @@ pub async fn serve_with_policy(
         policy,
         grants: Default::default(),
         completion,
-        db: Database::new(store, &db_path, checkpoint.as_ref())?,
+        db: Database::new(
+            store,
+            &db_path,
+            checkpoint.as_ref(),
+            checkpoint_diagnostics.clone(),
+        )?,
         watches: change_request_watches::Watches::open(&home),
         background: Default::default(),
         voice: Default::default(),
@@ -446,6 +474,9 @@ pub async fn serve_with_policy(
         worker.stop();
     }
     host.db.call(|db| db.checkpoint()).await?;
+    if let Some(diagnostics) = checkpoint_diagnostics {
+        diagnostics.report();
+    }
     let _ = fs::remove_file(runtime.join("endpoint.json"));
     drop(lock);
     result?;

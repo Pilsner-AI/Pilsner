@@ -56,7 +56,7 @@ use pilsner_domain::id;
 pub use pilsner_domain::{Agent, Event, Pending, Project, Workspace};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde_json::Value;
-pub use wal_checkpoint::WalCheckpoint;
+pub use wal_checkpoint::{CheckpointOutcome, WalCheckpoint};
 
 const HOST_SYNCHRONOUS: &str = "NORMAL";
 use sha2::{Digest, Sha256};
