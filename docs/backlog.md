@@ -67,9 +67,16 @@ retained app-server connection and an inventory after verified root turn
 settlement. OpenCode needs the v2 shell events and a session-owned list.
 Check distributed permissions, long-lived updates and native devices.
 
-Graphical lifecycle: support a supervisor-backed restart and explicit
-terminal teardown. Batch close currently archives idle agents only.
+Graphical lifecycle: qualify installed Unix clients and Windows supervisor
+launch, managed and foreground restart, and explicit terminal teardown.
+The background restart preserves the original loopback address; use CLI
+restart to change listeners. Batch close currently archives idle agents only.
 Qualify active agents, larger selections and native desktop windows.
+
+Markdown: verify the renderer on native devices and long conversations.
+The Rust fast path covers top-level fenced code, not arbitrary Markdown.
+Benchmark full rendering, editor interaction and scroll latency. Verify
+recovery through other transports and older daemons without live hints.
 
 Git: qualify cached checkout facts on native clients, shallow histories
 and unusual remote layouts. Status refuses indirect configuration and

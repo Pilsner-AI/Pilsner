@@ -5,6 +5,45 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+At 317d3f0 the release renderer and Rust host passed partial bold, inert
+unfinished links, completed links, exact Unicode code blocks, two independent
+ACP turns and reload in Chromium. The first assistant delta had been filed
+as completed history when provider metadata caused a sequence gap. The host
+now identifies the last live text delta in the same snapshot. A mid-response
+reload at 1440 and 390 px retained bold and continued that exact message.
+See inline-unit-75-01.log (273 tests), inline-web-75-01.log (1,211 protocol,
+476 client tests, bundle budget and typecheck) and inline-reload-75-01.log.
+
+Both source SDKs acknowledged a supervised background restart. Actual PTY
+scrollback and a shell-local variable survived three replacements; the PID
+and credential changed but the server ID and workspace did not. An invalid
+configuration, wildcard bind, busy lifecycle lock, password session and
+kill request were refused. Chromium caught the missing status capability,
+then cancelled and confirmed on the same page with a fresh ticket and new
+worker PID. See restart-integrated-{74,75}-01.log, restart-managed-74-01.log,
+restart-chrome-75-01.log and inline-web-75-01.log.
+
+At 84125c2 GitHub run 50748164686 failed Community qualification. Setting
+umask 022 locally reproduced the same ten connector failures. Creating
+the temporary homes with mode 0700 fixed all ten without changing owner
+checks. See hub-permissions-75-{before,after}.log. The protocol suite also
+caught a strict nested grant schema. Unknown grant options reach the Rust
+host intact and are refused before mutation. See hub-forward-74-01.log and
+hub-restriction-74-01.log.
+
+Community export 73 at a24a943 passed 806 Rust tests (24 ignored),
+121 offline journeys, 28 independent manifests and the exact set of
+6,975 source checksums. See community-73-a24a943.log. All ten jobs in
+GitHub Actions run 50743112287 passed at 00c8917.
+
+The Rust client engine now scans appended lines while a streamed top-level
+code fence remains open. Both runtime bindings agreed on openings, Unicode
+content, closers and refusal paths. The two splitter suites passed all 52
+cases, including edits, malformed responses, interrupted streams and exact
+fallback equivalence. Release web export, bundle budget, app typecheck,
+ten desktop tests and browser startup passed. See md-engine-73-01.log,
+md-wasm-73-02.log, md-production-73-01.log and performance.md.
+
 At 739ad11, Community export 72 passed 788 Rust tests (24 ignored), 115
 offline journeys and all 6,952 source checksums. The first run timed out
 during a Hub HTTP exchange. The unchanged journey and full suite both

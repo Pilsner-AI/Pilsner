@@ -8,6 +8,21 @@ disk activity and main-thread utilization. Check output completeness before
 interpreting latency. Use deterministic local streams to exclude model latency;
 report authenticated vendor runs separately.
 
+## Long streamed code blocks
+
+The unit benchmark in `streaming-rust.test.ts` runs the same 26 incremental
+inputs with the TypeScript parser and the release Rust WebAssembly engine.
+Set `PILSNER_TEST_WORKSPACE_WASM` to the absolute built module and
+`PILSNER_PROFILE_MARKDOWN_FENCE=1` when running the app unit suite.
+Alternate order, warm up twice and take the median of the next five runs.
+Every frame must have exactly the same head parts and tail. On the final
+24,771 UTF-16 unit input, the total full-parser work across all frames
+fell from 602,696 to 46,268 units. Local medians were 81.68 vs 6.75 ms
+before the stricter bridge checks and 147.86 vs 12.10 ms on the repeat
+with those checks. See md-wasm-73-{01,02}.log. The runs were not isolated
+from concurrent builds. CI asserts output and work bounds, not timings.
+This measures the splitter alone; the render and scrolling targets are open.
+
 ## Concurrent agent recovery
 
 The first 24-hour attempt on December 21 failed before a planned restart.

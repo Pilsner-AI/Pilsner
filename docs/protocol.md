@@ -42,7 +42,22 @@ A loopback owner advertising `pilsnerShutdownKeepTerminals` accepts
 `shutdown_server_request` only with explicit `keepTerminals:true`.
 The correlated `shutdown_requested` status includes the authenticated
 hello's client ID. Acknowledgement is not verification of process exit.
-Graphical restart and closing all terminals are not available.
+On a Unix background worker, an authorized loopback owner also receives
+`pilsnerRestartKeepTerminals`. Send `restart_server_request` with no
+`killTerminals` or explicit false. The correlated `restart_requested`
+status echoes a nonblank reason (at most 512 bytes, no control characters).
+Use `daemonStatusRpc` to compare the verified server ID and PID before and
+after reconnect. An acknowledgement alone does not mean a replacement is
+ready. The local supervisor keeps the original endpoint, rotates the local
+credential and preserves the independent terminal worker. Unsupervised
+hosts and requests to close all terminals still refuse the operation.
+
+A timeline response can include `pilsnerLiveAssistantSeq` when the latest
+row of the same active snapshot is an assistant delta. Only move the last
+recovered assistant into the streaming view when epoch, window maximum,
+end cursor, applied cursor and row sequence agree. Ignore it on older or
+partial pages, or when a live overlay already exists. It never advances
+the cursor, changes stored text or declares a turn complete.
 
 `close_items_request` accepts up to 64 total agent and terminal IDs,
 one outstanding selection per socket. One attempt per unique ID yields

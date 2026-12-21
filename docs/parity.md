@@ -28,6 +28,10 @@ run these against the Rust CLI. The fixture verifies each checkout revision.
     python3 -B tests/provider_jobs_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
     python3 -B tests/close_items_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
     python3 -B tests/daemon_shutdown_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
+    python3 -B tests/daemon_restart_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
+    node apps/workspace/scripts/smoke-daemon-restart.mjs target/debug/pilsner
+    node apps/workspace/scripts/smoke-streaming-markdown.mjs target/debug/pilsner
+    node apps/workspace/scripts/smoke-acp-markdown.mjs target/debug/pilsner
     python3 -B tests/daemon_settings_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
     python3 -B tests/daemon_catalog_race_journey.py target/debug/pilsner
     python3 -B tests/password_management_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
@@ -59,6 +63,13 @@ run these against the Rust CLI. The fixture verifies each checkout revision.
     node tests/forge_codec.mjs target/debug/pilsner apps/workspace PASEO_0201 PASEO_0213
     python3 -B tests/forge_create_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
     python3 -B tests/forge_merge_journey.py target/debug/pilsner --sdk apps/workspace PASEO_0201 PASEO_0213
+
+The streaming Markdown scenarios use gated synthetic Codex and bundled ACP
+processes on the real Rust host. Verify live bold, noninteractive unfinished
+links, completed links, Unicode, exact fenced code and separate turns after
+reload. The ACP test covers the upstream rendering behavior without loading
+its test plugin. Run both against the production web export and repeat on
+native devices before platform qualification.
 
 For workspace badges, give `tests/workspace_heartbeat_journey.py` the CLI
 binary. Run `tests/mcp_watches_journey.py` alongside the MCP binary for

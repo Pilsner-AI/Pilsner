@@ -9594,9 +9594,13 @@
     "capability": "streaming-markdown.spec.ts",
     "source": "paseo/packages/app/e2e/browser/streaming-markdown.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-streaming-markdown.mjs",
+      "apps/workspace/scripts/smoke-acp-markdown.mjs",
+      "apps/workspace/packages/app/src/components/markdown/streaming-rust.test.ts"
+    ]
   },
   {
     "id": "WEB-681EF68798B9",
@@ -14976,9 +14980,13 @@
     "capability": "restart_server_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/daemon_restart_journey.py",
+      "tests/daemon_restart_codec.mjs",
+      "apps/workspace/scripts/smoke-daemon-restart.mjs"
+    ]
   },
   {
     "id": "WIRE-A3CA7920B694",

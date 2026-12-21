@@ -7,6 +7,13 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
+| M1.05, M3.18 Graphical restart | Verified locally | Coordinator and lifecycle workers | Background owner only. Both SDKs, fresh credential, lock and invalid-config refusal, retained shell and Chromium reconnect passed in restart-integrated-75-01.log and inline-web-75-01.log. |
+| M3.05, M3.06 Streaming Markdown | Verified locally | Coordinator and client workers | 273 timeline/Markdown tests, Node-API/Wasm, mid-turn and completed Chromium reloads, ACP turns and code fences passed in inline-unit-75-01.log, inline-web-75-01.log and inline-reload-75-01.log. Native device and scroll targets remain open. |
+| M0.08 Hub CI | In qualification | Coordinator | Reproduced all 10 failures in 50748164686 with umask 022. After a128928, 10/10 passed under the same umask. Protocol evolvability fixed at 59bf47e. Check runner at 317d3f0. |
+| M9.10 Community export 75 | In progress | Coordinator | Verify the independent 317d3f0 tree, including the new terminal-preserving restart journey (community-75-317d3f0.log). |
+| M1.05, M2.03 Terminal teardown | In progress | Coordinator and terminal workers | Establish proof of exit, block new launches while draining, verify ownership and policy, then test interrupted handoffs. Implicit shutdown teardown is still refused. |
+| M9.10 Community export 73 | Verified locally | Coordinator | At a24a943: 806 Rust tests passed (24 ignored), 121 offline journeys, 28 manifests, 6,975 checksums. See community-73-a24a943.log. |
+| M0.08 Integrated CI | Verified on runner | Coordinator | All ten jobs passed at 00c8917 in run 50743112287. Hub controls pushed to main at 84125c2. |
 | M2.20, M3.10 Forge reads | Verified locally | Coordinator and forge workers | Both SDKs, six reads, manual refresh, live revocation, configuration changes and control replies on a delayed read passed. See forge-wire-42-02.log. |
 | M2.20, M3.10 Pull request controls | Verified locally | Coordinator, adapter and fixture workers | Synthetic GitHub create, merge and both auto-merge routes passed both pinned SDKs, policy revocation and replay (forge-integrated-44-01.log). Live service qualification pending. |
 | M1.03, M4.13 Forge receipts | Verified locally | Coordinator | Schema 24 to 25 upgrade and pre-upgrade rollback passed in forge-merge-43-01.log. The staged importer and all nine import cases passed in migration-forge-44-02.log. |
@@ -17,7 +24,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M2.02 Legacy worktrees | Verified locally | Coordinator and workers | Actual local Git create, scoped list, archive and restart replay passed with both SDKs. See legacy-pinned-51-06.log. HTTPS change requests have separate coverage; destructive options remain. |
 | M2.05 Agent resume | Verified locally | Coordinator and runtime worker | Saved resume and cancellation passed both SDKs, retained queues, restart and policy checks. See legacy-combined-51-04.log and legacy-pinned-51-06.log. |
 | M9.03 Stability | In progress | Coordinator and fixture worker | Two attempts at 5af5ee4 timed out after 41,446 and 10,643 turns. Writer queue delay reached 28.965 s. Candidate 2a9550d had a higher p95 bound. Retain the stock policy and qualify a24a943 in host-72-24h-01.jsonl. Check final delivery, memory, restarts and integrity. |
-| M9.10 Community export 72 | Verified locally | Coordinator | At 739ad11: 788 Rust tests (24 ignored), 115 journeys and 6,952 checksums on unchanged retry. Export 73 at a24a943 is in qualification. |
+| M9.10 Community export 72 | Verified locally | Coordinator | At 739ad11: 788 Rust tests (24 ignored), 115 journeys and 6,952 checksums on unchanged retry. |
 | M9.10 Community export 71 | Verified locally | Coordinator | At 8c512ee: 784 Rust tests (24 ignored), 113 journeys, 28 independent manifests, 6,947 exact checksums. |
 | M0.08 Runner permissions | Verified on runner | Coordinator | Core and Community passed at 739ad11 (50740239423) after two skills fixtures failed in 50736905269. All 100 daemon tests passed locally under umask 022. |
 | M1.02, M3.18 Graphical daemon settings | Verified locally | Coordinator and test worker | Both SDKs, two owner windows, private projections, disabled providers, conflicting edits, live idle cleanup and delayed catalog reads passed. See settings-integrated-66-02.log and daemon-catalog-race-67-01.log. |
