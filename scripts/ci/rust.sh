@@ -60,6 +60,8 @@ case "$mode" in
         python3 tests/host_journey.py target/debug/pilsner
         python3 -B tests/hub_project_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/hub_sequence_journey.py "$PWD/target/debug/pilsner"
+        python3 -B tests/hub_sequence_journey.py "$PWD/target/debug/pilsner" --finish-execution-mcp
+        python3 -B tests/hub_execution_mcp_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/hub_export_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/hub_help_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/hub_login_journey.py "$PWD/target/debug/pilsner"

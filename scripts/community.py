@@ -14,6 +14,7 @@ ALLOW = [
     "crates", "apps/workspace", "apps/mobile", "apps/desktop",
     "tests/host_journey.py", "tests/index_journey.py", "tests/ssh_journey.py",
     "tests/hub_project_journey.py", "tests/hub_sequence_journey.py", "tests/hub_export_journey.py",
+    "tests/hub_execution_mcp_journey.py",
     "tests/hub_login_journey.py", "tests/hub_help_journey.py",
     "tests/hub_connection_journey.py", "tests/hub_status_journey.py",
     "tests/hub_permissions_journey.py", "tests/hub_enrollment_journey.py",

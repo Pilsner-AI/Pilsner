@@ -13,7 +13,8 @@ JOURNEYS = (
     "host_journey", "hub_project_journey", "hub_sequence_journey", "hub_export_journey", "hub_login_journey",
     "hub_connection_journey", "hub_status_journey", "hub_permissions_journey", "hub_help_journey",
     "hub_enrollment_journey", "hub_workspace_grant_journey", "hub_init_journey", "hub_run_journey",
-    "hub_onboarding_journey",
+    "hub_onboarding_journey", "hub_execution_mcp_journey",
+    "hub_sequence_journey --finish-execution-mcp",
     "daemon_status_cli_journey", "daemon_config_cli_journey", "daemon_settings_journey",
     "daemon_catalog_race_journey",
     "daemon_password_journey", "password_management_journey", "editor_bridge_journey", "hooks_cli_journey",
@@ -115,7 +116,8 @@ def main():
     binary = Path(target) / "debug/pilsner"
     for journey in JOURNEYS:
         print(f"Running {journey}", flush=True)
-        subprocess.run([sys.executable, "-B", ROOT / "tests" / f"{journey}.py", binary],
+        script, *args = journey.split()
+        subprocess.run([sys.executable, "-B", ROOT / "tests" / f"{script}.py", binary, *args],
                        cwd=ROOT, check=True, timeout=240)
     verify_files(manifest)
     print(f"PASS: {len(JOURNEYS)} offline Community journeys", flush=True)
