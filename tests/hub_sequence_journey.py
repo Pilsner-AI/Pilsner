@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise plain, structured, and conditional Hub steps through real connector processes."""
+"""Exercise plain, structured, conditional, and routed Hub steps through real connector processes."""
 import json
 import os
 from pathlib import Path
@@ -19,6 +19,11 @@ PROMPTS = ("Prepare the fixture for prod. Keep line one exactly.",
 MODELS = ("fixture-prepare", "fixture-review")
 SCHEMA = {"type": "object", "properties": {"repo": {"type": "string"}},
           "required": ["repo"], "additionalProperties": False}
+ROUTE_SCHEMA = {
+    **SCHEMA,
+    "properties": {**SCHEMA["properties"], "agent": {"type": "string", "enum": ["prepare", "review"]}},
+    "required": ["repo", "agent"],
+}
 PREPARE = "Choose the fixture repository for ${{ paseo.inputs.stage }}."
 REVIEW = "Review the selected repository: ${{ steps.prepare.outputs.repo }}."
 REPO = "fixtures/example-repository"
@@ -39,7 +44,7 @@ def request(origin, path, token, body=None):
         return json.loads(payload) if payload else None
 
 
-def configure(cwd, count, *, structured=False, conditional=False):
+def configure(cwd, count, *, structured=False, conditional=False, routed=False):
     workflows = cwd / ".paseo/workflows"
     workflows.mkdir(parents=True, exist_ok=True)
     (cwd / ".paseo/hub.yml").write_text(json.dumps({
@@ -68,6 +73,18 @@ def configure(cwd, count, *, structured=False, conditional=False):
             "if": condition(f"{STAGE_IS_PROD} && steps.prepare.outputs.repo == 'fixtures/not-selected'"),
             "prompt": "This unselected repository must never be reviewed.",
         })
+    if routed:
+        inputs["stage"]["choices"].extend(["alt", "skip"])
+        steps[0].update(
+            prompt=PREPARE, output={"schema": ROUTE_SCHEMA},
+        )
+        steps[0]["if"] = condition(f"{STAGE_IS_PROD} || paseo.inputs.stage == 'alt'")
+        steps[1].update(agent=condition("steps.prepare.outputs.agent"), prompt=REVIEW)
+        # "test" reaches routing without reading the skipped result in the condition.
+        steps[1]["if"] = condition(
+            "paseo.inputs.stage != 'skip' && "
+            "(paseo.inputs.stage == 'test' || steps.prepare.outputs.agent != '')"
+        )
     (workflows / "sequence.yml").write_text(json.dumps({
         "name": "sequence", "on": "manual.run",
         "inputs": inputs,
@@ -89,10 +106,16 @@ def exercise(binary, root):
     reviewed = f"Review the selected repository: {REPO}."
     # The daemon preserves the original timeline prompt, but also sends the
     # schema as a text instruction for adapters without native schema support.
-    instruction = "\n\nReturn only JSON matching this schema:\n" + json.dumps(
-        SCHEMA, sort_keys=True, separators=(",", ":"),
-    )
-    prepared_turn, malformed_turn = prepared + instruction, malformed + instruction
+    def schema_turn(prompt, schema):
+        return prompt + "\n\nReturn only JSON matching this schema:\n" + json.dumps(
+            schema, sort_keys=True, separators=(",", ":"),
+        )
+
+    prepared_turn, malformed_turn = (schema_turn(prompt, SCHEMA) for prompt in (prepared, malformed))
+    routed_turns = {
+        stage: schema_turn(PREPARE.replace(condition("paseo.inputs.stage"), stage), ROUTE_SCHEMA)
+        for stage in ("prod", "alt")
+    }
     env = {"HOME": str(root), "PATH": os.defpath, "TMPDIR": str(root), "LANG": "C.UTF-8",
            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
     (home / "config.json").write_text(json.dumps({
@@ -106,6 +129,8 @@ def exercise(binary, root):
                           "CODEX_STRUCTURED_FIXTURE": json.dumps({
                               prepared_turn: json.dumps({"repo": REPO}),
                               malformed_turn: "This fixture does not return JSON.",
+                              routed_turns["prod"]: json.dumps({"repo": REPO, "agent": "review"}),
+                              routed_turns["alt"]: json.dumps({"repo": REPO, "agent": "prepare"}),
                           }),
                       }},
         },
@@ -383,6 +408,61 @@ def exercise(binary, root):
                 poll()
             assert journals() == final_jobs and delivered() == final_turns
             print("PASS: input and prior-output conditions skip jobs, and receipts survive Hub restart")
+
+            configure(cwd, 2, routed=True)
+            assert cli(*deploy_args, "--dry-run", extra=config_env, context="output routing validation") == valid
+            routed = cli(*deploy_args, extra=config_env, context="output routing deploy")
+            assert routed["active"] and routed["version"] == 4, routed
+
+            def routed_args(stage):
+                return ("hub", "run", "sequence", "--project", "atlas", "--actor", "fixture",
+                        "--delivery-key", f"routed-{stage}", "--expected-version-id", routed["versionId"],
+                        "--input", f"stage={stage}")
+
+            expected_jobs, expected_turns = final_jobs, final_turns.copy()
+            terminal = []
+            for stage, selected_model in (("prod", MODELS[1]), ("alt", MODELS[0])):
+                args = routed_args(stage)
+                admitted_route = cli(*args, extra=config_env, context=f"output routed delivery ({stage})")
+                assert admitted_route["workflowStatus"] == "running", admitted_route
+                poll()
+                producer_jobs = journals()
+                producer, = producer_jobs.keys() - expected_jobs.keys()
+                verify_agent(producer_jobs[producer], f"Choose the fixture repository for {stage}.", MODELS[0])
+                expected_turns.append(routed_turns[stage])
+                assert delivered() == expected_turns and turns()[-1]["outputSchema"] == ROUTE_SCHEMA
+                assert cli(*args, extra=config_env) == admitted_route
+
+                poll()
+                expected_jobs = journals()
+                consumer, = expected_jobs.keys() - producer_jobs.keys()
+                assert consumer != admitted_route["triggerRunId"]
+                verify_agent(expected_jobs[consumer], reviewed, selected_model)
+                expected_turns.append(reviewed)
+                assert delivered() == expected_turns and "outputSchema" not in turns()[-1]
+                completed_route = {**admitted_route, "workflowStatus": "succeeded"}
+                assert cli(*args, extra=config_env) == completed_route
+                terminal.append((args, completed_route))
+
+            for stage, run_status, consumer_status in (
+                ("test", "failed", "failed"), ("skip", "succeeded", "skipped"),
+            ):
+                args = routed_args(stage)
+                result = cli(*args, extra=config_env, context=f"skipped route producer ({stage})")
+                assert result["workflowStatus"] == run_status, result
+                assert step_status(result) == [("prepare", "skipped"), ("review", consumer_status)]
+                poll()
+                assert journals() == expected_jobs and delivered() == expected_turns
+                terminal.append((args, result))
+
+            stop_hub(server)
+            server = start_hub(address, bootstrap, grants)
+            assert hub_address(server) == address
+            for args, result in terminal:
+                assert cli(*args, extra=config_env) == result
+                poll()
+            assert journals() == expected_jobs and delivered() == expected_turns
+            print("PASS: prior output selects the granted agent model; skipped outputs never dispatch a job")
         finally:
             stop_hub(server)
 
