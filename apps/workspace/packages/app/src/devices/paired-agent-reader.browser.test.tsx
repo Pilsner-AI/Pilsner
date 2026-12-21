@@ -278,9 +278,9 @@ it("queues exact text only on Interact, preserves a retry ID, and drops the draf
     expect(view.getByText("Queueing…")).toBeVisible();
     await click("Queue message");
     expect(send).toHaveBeenCalledTimes(1);
-    const first = send.mock.calls[0];
-    expect(first[0]).toBe(exact);
-    expect(first[1]).toEqual({
+    const firstSend = send.mock.calls[0];
+    expect(firstSend[0]).toBe(exact);
+    expect(firstSend[1]).toEqual({
       messageId: expect.stringMatching(/^[-_A-Za-z0-9]{1,128}$/),
       activeTurnBehavior: "queue",
     });
@@ -291,7 +291,7 @@ it("queues exact text only on Interact, preserves a retry ID, and drops the draf
     expect(view.getByText(/Could not confirm/)).toBeVisible();
     expect(input().value).toBe(exact);
     await click("Queue message");
-    expect(send.mock.calls[1]).toEqual(first);
+    expect(send.mock.calls[1]).toEqual(firstSend);
     expect(view.getByText("Message queued.")).toBeVisible();
     expect(input().value).toBe("");
 
@@ -337,7 +337,7 @@ it("queues exact text only on Interact, preserves a retry ID, and drops the draf
     expect(input().value).toBe("");
     edit("for agent two");
     await click("Queue message");
-    expect(send.mock.calls[2][1].messageId).not.toBe(first[1].messageId);
+    expect(send.mock.calls[2][1].messageId).not.toBe(firstSend[1].messageId);
     act(() => route.abort());
     expect(view.queryByTestId("devices-paired-agent-queue")).toBeNull();
   } finally {

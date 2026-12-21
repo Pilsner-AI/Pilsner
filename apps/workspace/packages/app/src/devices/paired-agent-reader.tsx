@@ -98,7 +98,7 @@ export function PairedAgentReader({
     scope: Scope,
     selected: string | null,
     options: { directory?: DirectoryPosition; navigation?: Navigation } = {}
-  ) {
+  ): Promise<void> {
     const current = scope.route;
     if (!current || route.current !== scope) return;
     const { directory: position, navigation = { direction: "tail" } } = options;
@@ -141,7 +141,14 @@ export function PairedAgentReader({
             id: agent.id,
             title: agent.title?.slice(0, 256) ?? null,
           }));
-        if (!agents.some((agent) => agent.id === selected)) selected = null;
+        if (selected && !agents.some((agent) => agent.id === selected)) {
+          // Sending a turn can move the selected agent to the front. Recheck
+          // the first page once before dropping its conversation and draft.
+          if (position.cursor) {
+            return await snapshot(scope, selected, { directory: FIRST_PAGE });
+          }
+          selected = null;
+        }
         const next = directory.pageInfo?.hasMore
           ? directory.pageInfo.nextCursor
           : null;

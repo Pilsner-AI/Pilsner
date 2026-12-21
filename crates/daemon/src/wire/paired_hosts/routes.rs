@@ -483,7 +483,8 @@ fn server_info(server: &str, frame: &Value, queue: bool) -> Outcome<Value> {
         "status",
         json!({
             "status":"server_info","serverId":server,"protocolVersion":1,
-            "hostname":"Paired Pilsner host","features":{"nonAgentMessageQueue":queue}
+            "hostname":"Paired Pilsner host",
+            "features":{"nonAgentMessageQueue":queue,"workspaceMultiplicity":true}
         }),
     ))
 }

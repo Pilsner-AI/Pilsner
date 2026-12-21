@@ -79,6 +79,7 @@ def ready(wire, server, rid, *, send_hello=True):
         assert frame["type"] == "session" and frame["message"]["type"] == "status", frame
         info = frame["message"]["payload"]
         assert info["status"] == "server_info" and info["serverId"] == server, info
+        assert info["features"].get("workspaceMultiplicity") is True, info
         assert not info["features"].get("pilsnerPairedHostRoutes"), info
     return route
 
