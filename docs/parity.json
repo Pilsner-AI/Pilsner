@@ -13025,9 +13025,14 @@
     "capability": "checkout.discard_changes.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/checkout_discard_journey.py",
+      "tests/checkout_discard_codec.mjs",
+      "crates/daemon/tests/discard_policy.rs",
+      "crates/workspaces/tests/discard.rs"
+    ]
   },
   {
     "id": "WIRE-62442B36E2B0",
@@ -15059,9 +15064,14 @@
     "capability": "checkout.discard_changes.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/checkout_discard_journey.py",
+      "tests/checkout_discard_codec.mjs",
+      "crates/daemon/tests/discard_policy.rs",
+      "crates/workspaces/tests/discard.rs"
+    ]
   },
   {
     "id": "WIRE-B2868607B328",

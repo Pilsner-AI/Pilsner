@@ -1363,8 +1363,8 @@ pub(super) async fn session(
                                 }
                                 continue;
                             }
-                            Some(stash::LIST | stash::SAVE | stash::POP) => {
-                                if !m["requestId"].as_str().is_some_and(|id| !id.is_empty() && id.len()<=256) || text.len()>16384 {
+                            Some(stash::LIST | stash::SAVE | stash::POP | stash::DISCARD) => {
+                                if !m["requestId"].as_str().is_some_and(|id| !id.is_empty() && id.len()<=256) || text.len()>32*1024 {
                                     if send(&mut ws, protocol_error(&Value::Null,"Invalid stash request")).await.is_err(){break;}
                                 } else if project_requests.len()>=4 {
                                     if send(&mut ws,stash::busy(m)).await.is_err(){break;}

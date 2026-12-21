@@ -30,7 +30,10 @@ Qualify the 128 MiB content guard for both operations on the runner
 and native Linux filesystems. The last digest check cannot prevent an
 external process from continuing to write through an open descriptor.
 
-Git: qualify local merges in installed clients, unusual checkout layouts
+Git: qualify selected discard on installed clients and other platforms.
+Support staged deletions, unrelated staged content, content filters and
+unborn branches only with verified recovery of the original bytes.
+Qualify local merges in installed clients, unusual checkout layouts
 and concurrent changes outside the daemon. Merge to a base currently
 requires that branch to be checked out in a separate, registered worktree.
 The local collision check refuses ambiguous path overlaps and disables

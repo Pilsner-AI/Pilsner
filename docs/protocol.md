@@ -766,6 +766,23 @@ support, not permission to access a repository. The status payload includes
 both legacy GitHub fields and `forgeSpecific`. Unavailable merge settings
 and untrusted checkouts do not advertise merge readiness.
 
+## Discard selected changes
+
+`checkout.discard_changes.request` accepts `cwd`, a stable `requestId`
+and `paths`: 1 to 128 distinct literal checkout-relative filenames (4,096
+bytes per path, 24 KiB combined). The host checks write and delete grants
+for every file. It keeps a recovery stash labeled `pilsner-discard:`.
+An identical replay after a restart cannot discard newer edits. Before
+discarding, unstage unrelated changes. The first implementation refuses
+directories, ignored files, symlinks, staged deletions, conflicting entries,
+nested checkout registrations and content conversion filters. A checkout
+needs an existing commit and a configured Git identity.
+
+To recover, find the entry with `git stash list`, inspect the saved
+paths with `git stash show --include-untracked` and apply the selected
+stash with `git stash apply --index` in a clean checkout at its original
+base. Keep the recovery stash until its contents have been verified.
+
 ## Stash operations
 
 `stash_list_request` defaults to entries labeled `paseo-auto-stash:` for

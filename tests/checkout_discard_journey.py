@@ -117,7 +117,7 @@ def exercise(binary, root, sdk):
 
     with FixtureHost(binary, home, env) as host:
         endpoint = host.start()
-        assert register(repo) != register(nested)
+        workspace_id = register(repo)
         with connect(endpoint) as wire:
             before = snapshot()
             request(wire, repo, selected)
@@ -182,6 +182,13 @@ def exercise(binary, root, sdk):
                 assert (repo / name).read_bytes() == b"base\n", name
             assert (repo / LITERAL).read_bytes() == b"new unstaged edit\n"
             assert (repo / "selected.bin").read_bytes() == b"new untracked data"
+
+        assert register(nested) != workspace_id
+        before = snapshot()
+        with connect(endpoint) as wire:
+            request(wire, repo, ["untouched.txt", "child/secret.txt"])
+            request(wire, repo, ["untouched.txt"])
+        assert snapshot() == before, "Nested registration permitted a whole checkout edit"
 
     print("PASS: literal checkout discard, preserved unrelated data, recoverable selection and durable replay")
 

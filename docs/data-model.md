@@ -71,7 +71,7 @@ the completion phase. Replays check current authority against the original
 target without contacting the forge. An accepted operation with no final
 acknowledgment remains uncertain and cannot trigger another write.
 
-The `stash`, `checkout_merge` and `checkout_rename` operation kinds record a digest of
+The `stash`, `checkout_discard`, `checkout_merge` and `checkout_rename` operation kinds record a digest of
 the selected workspace and requested edit. Each moves from `accepted`
 to `completed` or a fixed failure code. A remaining `accepted` row
 represents an unknown Git outcome on replay. Never retry the command

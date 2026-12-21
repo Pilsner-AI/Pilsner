@@ -5,6 +5,15 @@ build. Do not describe it as release-qualified. See backlog.md for remaining gat
 
 ## What has run
 
+Community export 66 at d97faf6 passed 710 Rust tests (24 ignored), all
+95 offline journeys and 6,854 checksums (community-66-d97faf6.log).
+Discard passed the two pinned SDKs, the independent mixed-selection and
+restart journey, three daemon policy tests, all workspace tests, previous
+stash recovery and strict Clippy (discard-integrated-46-01.log). Six
+managed-host tests and strict Clippy passed (discard-managed-46-01.log).
+An unrelated staged change would enter the stash index parent even if
+not selected, so the host refuses such a batch before mutation.
+
 The local merge journey exercised a registered linked topic checkout and
 its base. Both SDKs replayed ordinary and squash merges, a merge from
 base and a conflict after restart and later commits, without changing

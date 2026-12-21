@@ -8,6 +8,7 @@ pub enum CheckoutEdit {
     Stash,
     Rename,
     Merge,
+    Discard,
 }
 
 impl CheckoutEdit {
@@ -16,6 +17,7 @@ impl CheckoutEdit {
             Self::Stash => "stash",
             Self::Rename => "checkout_rename",
             Self::Merge => "checkout_merge",
+            Self::Discard => "checkout_discard",
         }
     }
 }

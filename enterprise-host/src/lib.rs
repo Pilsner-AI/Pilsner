@@ -459,6 +459,7 @@ fn classify(method: &str) -> Option<Action> {
         | "git.commit"
         | "checkout_commit_request"
         | "checkout.rename_branch.request"
+        | "checkout.discard_changes.request"
         | "stash_save_request"
         | "stash_pop_request"
         | "checkout_switch_branch_request"
@@ -696,6 +697,7 @@ mod tests {
         );
         for method in [
             "stash_pop_request",
+            "checkout.discard_changes.request",
             "checkout_merge_request",
             "checkout_merge_from_base_request",
             "checkout_pr_create_request",

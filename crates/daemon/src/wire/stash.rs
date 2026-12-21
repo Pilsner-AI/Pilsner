@@ -9,11 +9,13 @@ use std::sync::Arc;
 pub(super) const LIST: &str = "stash_list_request";
 pub(super) const SAVE: &str = "stash_save_request";
 pub(super) const POP: &str = "stash_pop_request";
+pub(super) const DISCARD: &str = "checkout.discard_changes.request";
 
 fn frame(request: &Value, payload: Value) -> Value {
     let response = match request["type"].as_str() {
         Some(LIST) => "stash_list_response",
         Some(POP) => "stash_pop_response",
+        Some(DISCARD) => "checkout.discard_changes.response",
         _ => "stash_save_response",
     };
     session_frame(response, payload)
@@ -76,6 +78,25 @@ async fn run(
         tokio::fs::canonicalize(&scope.root).await? == scope.root,
         "Checkout changed"
     );
+    let paths = if request["type"] == DISCARD {
+        let paths = request["paths"]
+            .as_array()
+            .filter(|v| (1..=128).contains(&v.len()))
+            .context("Invalid file selection")?;
+        let paths = paths
+            .iter()
+            .map(|p| {
+                p.as_str()
+                    .filter(|s| !s.is_empty() && s.len() <= 4096)
+                    .map(str::to_owned)
+                    .context("Invalid file path")
+            })
+            .collect::<Result<Vec<_>>>()?;
+        request = json!({"type":DISCARD,"requestId":request["requestId"],"cwd":cwd,"paths":paths});
+        Some(paths)
+    } else {
+        None
+    };
     request["workspaceId"] = json!(scope.id);
     let method = request["type"].as_str().context("Missing method")?;
     let check = || {
@@ -84,7 +105,15 @@ async fn run(
             ensure!(matches!(lease.has_changed(), Ok(false)), "Access changed");
         }
         actor.check(host.policy.as_ref(), "connect", &Value::Null)?;
-        actor.check(host.policy.as_ref(), method, &request)
+        actor.check(host.policy.as_ref(), method, &request)?;
+        if let Some(paths) = &paths {
+            for path in paths {
+                let file = json!({"cwd":scope.root,"workspaceId":scope.id,"path":path});
+                actor.check(host.policy.as_ref(), "fs.file.write.request", &file)?;
+                actor.check(host.policy.as_ref(), "fs.entry.delete.request", &file)?;
+            }
+        }
+        Ok::<(), anyhow::Error>(())
     };
     check()?;
     if method == LIST {
@@ -99,12 +128,22 @@ async fn run(
         .as_str()
         .context("Missing request ID")?
         .to_owned();
-    let intent = json!({"workspace":scope.id,"method":method,"cwd":cwd,
-        "branch":request["branch"],"stashIndex":request["stashIndex"]});
+    let (kind, intent) = if let Some(paths) = &paths {
+        (
+            CheckoutEdit::Discard,
+            json!({"workspace":scope.id,"cwd":cwd,"paths":paths}),
+        )
+    } else {
+        (
+            CheckoutEdit::Stash,
+            json!({"workspace":scope.id,"method":method,"cwd":cwd,
+            "branch":request["branch"],"stashIndex":request["stashIndex"]}),
+        )
+    };
     let claim_key = key.clone();
     let claim = host
         .db
-        .call(move |db| db.reserve_checkout_edit(CheckoutEdit::Stash, &claim_key, &intent))
+        .call(move |db| db.reserve_checkout_edit(kind, &claim_key, &intent))
         .await?;
     match claim {
         CheckoutClaim::Completed(error) => {
@@ -112,7 +151,11 @@ async fn run(
             return Ok(outcome(
                 &request,
                 error.as_deref(),
-                "The original stash operation failed",
+                if method == DISCARD {
+                    "Could not confirm discard; check Git status and recovery stashes"
+                } else {
+                    "The original stash operation failed"
+                },
             ));
         }
         CheckoutClaim::Uncertain => return Ok(uncertain(&request)),
@@ -120,12 +163,25 @@ async fn run(
     }
     let current = Scope::resolve(&host, cwd, Some(scope.id.clone())).await?;
     let payload = if current == scope && check().is_ok() {
-        let Ok(payload) =
-            pilsner_workspaces::stash::execute(&scope.root, &scope.blocked, &request).await
-        else {
-            return Ok(uncertain(&request));
-        };
-        payload
+        if let Some(paths) = &paths {
+            let code = pilsner_workspaces::discard::discard(&scope.root, &scope.blocked, paths)
+                .await
+                .err()
+                .map(|_| "UNKNOWN");
+            outcome(
+                &request,
+                code,
+                "Could not confirm discard; check Git status and recovery stashes",
+            )["message"]["payload"]
+                .clone()
+        } else {
+            let Ok(payload) =
+                pilsner_workspaces::stash::execute(&scope.root, &scope.blocked, &request).await
+            else {
+                return Ok(uncertain(&request));
+            };
+            payload
+        }
     } else {
         let refused = outcome(&request, Some("NOT_ALLOWED"), "Checkout access changed");
         refused["message"]["payload"].clone()
@@ -133,20 +189,23 @@ async fn run(
     let code = payload["error"]["code"].as_str().map(str::to_owned);
     if host
         .db
-        .call(move |db| db.finish_checkout_edit(CheckoutEdit::Stash, &key, code.as_deref()))
+        .call(move |db| db.finish_checkout_edit(kind, &key, code.as_deref()))
         .await
         .is_err()
     {
         return Ok(uncertain(&request));
     }
     drop(edit);
+    check()?;
     if (payload["success"] == true || payload["error"]["code"] == "MERGE_CONFLICT")
         && actor
             .check(host.policy.as_ref(), "checkout_status_request", &request)
             .is_ok()
         && let Ok(status) = directory::checkout(&host, &request).await
     {
-        let _ = host.events.send(json!({"checkoutChanged":status}));
+        let _ = host
+            .events
+            .send(json!({"checkoutChanged":status,"checkoutWorkspace":scope.id}));
     }
     Ok(frame(&request, payload))
 }

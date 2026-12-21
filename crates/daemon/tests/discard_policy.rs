@@ -166,6 +166,8 @@ async fn discard_requires_current_checkout_and_file_permissions_even_for_replay(
     let cwd = root.join("fixture checkout");
     fs::create_dir(&cwd)?;
     git(&cwd, &["init", "-q", "-b", "main"])?;
+    git(&cwd, &["config", "user.name", "Fixture"])?;
+    git(&cwd, &["config", "user.email", "fixture@example.invalid"])?;
     fs::write(cwd.join(TRACKED), ORIGINAL)?;
     git(&cwd, &["add", "--", TRACKED])?;
     git(
