@@ -739,7 +739,26 @@ impl Session {
                 {
                     return Err(ProviderError::Unsupported("ACP image prompts"));
                 }
-                let mut params = json!({"cwd":self.request.cwd, "mcpServers":self.request.mcp_servers.clone().unwrap_or_else(|| json!({}))});
+                let mcp_servers = self
+                    .request
+                    .mcp_servers
+                    .as_ref()
+                    .map(|servers| {
+                        servers
+                            .as_object()
+                            .unwrap_or(&serde_json::Map::new())
+                            .iter()
+                            .map(|(name, config)| {
+                                let mut entry = config.clone();
+                                if let Some(object) = entry.as_object_mut() {
+                                    object.insert("name".into(), json!(name));
+                                }
+                                entry
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                let mut params = json!({"cwd":self.request.cwd, "mcpServers":mcp_servers});
                 let method = if let Some(id) = &self.request.session_id {
                     params["sessionId"] = json!(id);
                     let capabilities = &r["agentCapabilities"];
