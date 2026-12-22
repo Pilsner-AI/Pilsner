@@ -41,6 +41,8 @@ JOURNEYS = (
     "reasoning_projection_journey",
     "provider_visibility_journey",
     "mode_icons_journey",
+    "timeline_notifications_journey",
+    "terminal_reflow_journey",
     "provider_jobs_journey", "daemon_shutdown_journey", "daemon_restart_journey", "close_items_journey",
     "terminal_drain_recovery_journey", "terminal_service_drain_journey",
     "tunnel_exposure_journey",

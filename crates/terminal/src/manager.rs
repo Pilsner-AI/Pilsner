@@ -5,7 +5,7 @@ use crate::{
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     io::{Read, Write},
     num::NonZeroU16,
     path::PathBuf,
@@ -120,6 +120,140 @@ pub struct TerminalReplay {
     pub ansi: Vec<u8>,
 }
 
+impl TerminalReplay {
+    /// Serialize the newest retained rows and the live viewport as one ANSI stream.
+    /// `skip_padding` excludes trailing history rows from an older padded replay.
+    pub fn from_screen(
+        screen: &mut vt100::Screen,
+        revision: u64,
+        history_limit: usize,
+        skip_padding: usize,
+    ) -> Self {
+        let (rows, cols) = screen.size();
+        let (rows, cols) = (rows.get(), cols.get());
+        let height = usize::from(rows);
+        let raw_history = screen.scrollback_len();
+        let history_end = raw_history.saturating_sub(skip_padding);
+
+        screen.set_scrollback(0);
+        let mut formatted = screen.rows_formatted(0, cols);
+        let first_visible = formatted.next().unwrap_or_default();
+        let mut tail = Vec::new();
+        for (index, row) in formatted.enumerate() {
+            // vt100 marks a row as wrapped when it continues the previous row.
+            // The preceding row therefore owns the missing newline.
+            if !screen.row_wrapped(u16::try_from(index).unwrap()) {
+                tail.extend_from_slice(b"\r\n");
+            }
+            tail.extend_from_slice(REPLAY_RESET_ATTRS);
+            tail.extend_from_slice(row.as_bytes());
+        }
+        tail.extend_from_slice(REPLAY_RESET_ATTRS);
+        tail.extend(screen.cursor_state_formatted().into_bytes());
+        tail.extend(screen.attributes_formatted().into_bytes());
+        tail.extend(screen.input_mode_formatted().into_bytes());
+
+        let mut seam = None;
+        if height > 1 && history_end > 0 && skip_padding == 0 && history_limit > 0 {
+            screen.set_scrollback(1);
+            if screen.row_wrapped(0) {
+                seam = screen.rows_formatted(0, cols).nth(1);
+            }
+        }
+        let visible_bytes = REPLAY_CLEAR.len()
+            + REPLAY_RESET_ATTRS.len()
+            + first_visible
+                .len()
+                .max(seam.as_ref().map_or(0, String::len))
+            + tail.len();
+        let history_budget = MAX_REPLAY_BYTES.saturating_sub(visible_bytes);
+
+        // Walk back from the newest row. Include the previous row in each
+        // viewport so vt100 can generate its continuation at the next row.
+        let oldest = history_end.saturating_sub(history_limit);
+        let mut end = history_end;
+        let mut history = VecDeque::new();
+        let mut history_bytes = 0;
+        'history: while end > oldest && history_bytes < history_budget {
+            let start = end.saturating_sub((height - 1).max(1)).max(oldest);
+            let overlap = usize::from(start > 0 && height > 1);
+            screen.set_scrollback(raw_history - start + overlap);
+            let batch: Vec<_> = screen
+                .rows_formatted(0, cols)
+                .enumerate()
+                .skip(overlap)
+                .take(end - start)
+                .map(|(row, data)| {
+                    let continues = if start + row - overlap + 1 == history_end {
+                        seam.is_some()
+                    } else {
+                        screen.row_wrapped(u16::try_from(row + 1).unwrap())
+                    };
+                    (data, continues)
+                })
+                .collect();
+            for (data, continues) in batch.into_iter().rev() {
+                let size = Self::history_row_size(&data, continues);
+                if history_bytes + size > history_budget {
+                    break 'history;
+                }
+                history.push_front((data, continues));
+                history_bytes += size;
+            }
+            end = start;
+        }
+
+        // If we cut away its predecessor the first retained row must start
+        // at column zero on a fresh grid, even if it was a continuation.
+        while !history.is_empty() {
+            screen.set_scrollback(raw_history - (history_end - history.len()));
+            let (first, continues) = history.front_mut().unwrap();
+            let standalone = screen.rows_formatted(0, cols).next().unwrap_or_default();
+            history_bytes = history_bytes - first.len() + standalone.len();
+            if history_bytes <= history_budget {
+                *first = standalone;
+                break;
+            }
+            history_bytes -= Self::history_row_size(&standalone, *continues);
+            history.pop_front();
+        }
+        screen.set_scrollback(0);
+
+        let retained_history = history.len();
+        let mut ansi = Vec::with_capacity(visible_bytes + history_bytes);
+        ansi.extend_from_slice(REPLAY_CLEAR);
+        for (row, continues) in history {
+            ansi.extend_from_slice(REPLAY_RESET_ATTRS);
+            ansi.extend(row.into_bytes());
+            if !continues {
+                ansi.extend_from_slice(b"\r\n");
+            }
+        }
+        let first_visible = if retained_history == 0 {
+            first_visible
+        } else {
+            seam.unwrap_or(first_visible)
+        };
+        ansi.extend_from_slice(REPLAY_RESET_ATTRS);
+        ansi.extend(first_visible.into_bytes());
+        ansi.extend(tail);
+        Self {
+            revision,
+            retained_history,
+            rows,
+            cols,
+            ansi,
+        }
+    }
+
+    fn history_row_size(data: &str, continues: bool) -> usize {
+        REPLAY_RESET_ATTRS.len() + data.len() + if continues { 0 } else { 2 }
+    }
+}
+
+const REPLAY_RESET_ATTRS: &[u8] = b"\x1b[0m";
+const REPLAY_CLEAR: &[u8] = b"\x1b[0m\x1b[H\x1b[J";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TerminalOutput {
     pub revision: u64,
@@ -193,44 +327,7 @@ impl Screen {
     }
 
     fn capture(&mut self) -> TerminalReplay {
-        let (rows, cols) = (self.info.rows, self.info.cols);
-        let screen = self.parser.screen_mut();
-        screen.set_scrollback(usize::MAX);
-        let retained_history = screen.scrollback();
-        let mut ansi = Vec::new();
-        let visible = usize::from(rows);
-        let mut remaining = retained_history;
-        // Take the same cut for busy terminals and quiescent terminals. Do
-        // not hold a second backing grid or log all PTY bytes during output.
-        'history: while remaining > 0 {
-            screen.set_scrollback(remaining);
-            let count = remaining.min(visible);
-            for row in screen.rows_formatted(0, cols).take(count) {
-                if ansi.len() + row.len() + 4 > MAX_REPLAY_BYTES {
-                    break 'history;
-                }
-                ansi.extend_from_slice(b"\x1b[0m");
-                ansi.extend_from_slice(row.as_bytes());
-                ansi.extend_from_slice(b"\r\n");
-            }
-            remaining -= count;
-        }
-        screen.set_scrollback(0);
-        // Push the retained lines out of the grid before restoring the
-        // actual screen, otherwise the serializer's clear erases them.
-        if !ansi.is_empty() {
-            for _ in 0..rows {
-                ansi.extend_from_slice(b"\r\n");
-            }
-        }
-        ansi.extend(screen.state_formatted().into_bytes());
-        TerminalReplay {
-            revision: self.revision,
-            retained_history,
-            rows,
-            cols,
-            ansi,
-        }
+        TerminalReplay::from_screen(self.parser.screen_mut(), self.revision, HISTORY_ROWS, 0)
     }
 }
 
@@ -1366,6 +1463,120 @@ mod resize_tests {
                 .starts_with("HTTP/1.1 403")
         );
         manager.close(&second.id).await.unwrap();
+    }
+
+    #[test]
+    fn replay_preserves_hard_breaks_and_soft_wraps_across_history_and_viewport() {
+        let (_, rows, cols) = dimensions(3, 6).unwrap();
+        let mut source = vt100::Parser::new(rows, cols, 20);
+        source.process(
+            b"hard!!\r\n\r\n00000011111122222233333344444455555566\r\n\
+                \x1b[31;4mABCDE!\x1b[0m\x1b[44m\x1b[?1h\x1b[?25l\x1b[?2004h",
+        );
+        let replay = TerminalReplay::from_screen(source.screen_mut(), 17, 20, 0);
+        assert_eq!(replay.revision, 17);
+        assert_eq!((replay.rows, replay.cols), (3, 6));
+        assert_eq!(replay.retained_history, 7);
+
+        let mut restored = vt100::Parser::new(rows, cols, 20);
+        restored.process(&replay.ansi);
+        assert!(restored.screen().scrollback_len() >= 6);
+        assert_eq!(source.screen().scrollback(), 0);
+        assert!(
+            restored
+                .screen()
+                .contents()
+                .replace('\n', "")
+                .contains("55555566ABCDE!")
+        );
+        assert_eq!(restored.screen().cursor_position(), (2, 6));
+        assert!(restored.screen().application_cursor());
+        assert!(restored.screen().bracketed_paste());
+        assert!(restored.screen().hide_cursor());
+        assert!(restored.screen().cell(2, 5).unwrap().underline());
+        assert_eq!(
+            restored.screen().cell(2, 5).unwrap().fgcolor(),
+            vt100::Color::Idx(1)
+        );
+
+        source.screen_mut().set_scrollback(0);
+        restored.screen_mut().set_scrollback(0);
+        source.process(b"x");
+        restored.process(b"x");
+        assert_eq!(restored.screen().contents(), source.screen().contents());
+        assert_eq!(restored.screen().cursor_position(), (2, 1));
+        assert_eq!(
+            restored.screen().cell(2, 0).unwrap().bgcolor(),
+            vt100::Color::Idx(4)
+        );
+    }
+
+    #[test]
+    fn replay_keeps_wide_cells_and_erased_continuation_cells() {
+        let (_, rows, cols) = dimensions(3, 6).unwrap();
+        let mut source = vt100::Parser::new(rows, cols, 20);
+        source.process("1234界xy\x1b[2;1H\x1b[X\x1b[2;4Hq\r\nlast\r\nmore".as_bytes());
+        assert_eq!(source.screen().scrollback_len(), 1);
+        source.screen_mut().set_scrollback(1);
+        assert!(source.screen().row_wrapped(0));
+        let replay = TerminalReplay::from_screen(source.screen_mut(), 0, 20, 0);
+
+        let mut restored = vt100::Parser::new(rows, cols, 20);
+        restored.process(&replay.ansi);
+        assert_eq!(restored.screen().contents(), " y q\nlast\nmore");
+        assert!(!restored.screen().cell(0, 0).unwrap().has_contents());
+        restored.screen_mut().set_scrollback(1);
+        assert!(restored.screen().row_wrapped(0));
+        assert!(restored.screen().cell(0, 4).unwrap().is_wide());
+        assert!(restored.screen().cell(0, 5).unwrap().is_wide_continuation());
+        assert_eq!(restored.screen().contents(), "1234界 y q\nlast");
+    }
+
+    #[test]
+    fn limited_replay_keeps_the_newest_rows_and_omits_old_padding() {
+        let (_, rows, cols) = dimensions(2, 4).unwrap();
+        let mut source = vt100::Parser::new(rows, cols, 20);
+        source.process(b"old\r\nabcdEFGHijk\r\nlast");
+        let replay = TerminalReplay::from_screen(source.screen_mut(), 0, 1, 0);
+        assert_eq!(replay.retained_history, 1);
+        let mut restored = vt100::Parser::new(rows, cols, 20);
+        restored.process(&replay.ansi);
+        assert_eq!(restored.screen().scrollback_len(), 1);
+        restored.screen_mut().set_scrollback(1);
+        assert_eq!(restored.screen().contents(), "EFGHijk");
+        assert!(restored.screen().row_wrapped(0));
+    }
+
+    #[test]
+    fn replay_byte_limit_keeps_recent_history_and_reports_the_exact_count() {
+        let (_, rows, cols) = dimensions(2, 500).unwrap();
+        let mut source = vt100::Parser::new(rows, cols, 1000);
+        let styled = "\x1b[38;2;100;101;102ma\x1b[38;2;250;251;252mb".repeat(240);
+        for index in 0..500 {
+            let line = format!("\x1b[0mrow-{index:03}:{styled}\r\n");
+            source.process(line.as_bytes());
+        }
+        source.process(b"\x1b[0mvisible\r\ntail");
+        assert_eq!(source.screen().scrollback_len(), 500);
+
+        let replay = TerminalReplay::from_screen(source.screen_mut(), 0, 1000, 0);
+        assert!(replay.ansi.len() <= MAX_REPLAY_BYTES);
+        assert!((1..500).contains(&replay.retained_history));
+        let mut restored = vt100::Parser::new(rows, cols, 1000);
+        restored.process(&replay.ansi);
+        assert_eq!(restored.screen().scrollback_len(), replay.retained_history);
+        assert_eq!(restored.screen().contents(), "visible\ntail");
+        restored
+            .screen_mut()
+            .set_scrollback(replay.retained_history);
+        assert!(
+            restored
+                .screen()
+                .contents()
+                .starts_with(&format!("row-{:03}:", 500 - replay.retained_history))
+        );
+        restored.screen_mut().set_scrollback(1);
+        assert!(restored.screen().contents().starts_with("row-499:"));
     }
 
     #[test]

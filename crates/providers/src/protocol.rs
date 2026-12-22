@@ -19,6 +19,8 @@ use tokio::{sync::oneshot, time::Instant};
 type Reply = oneshot::Sender<Result<(), ProviderError>>;
 const CODEX_CONFIG_ID: u64 = 5;
 const CODEX_CONFIG_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_CODEX_WARNINGS: usize = 64;
+const MAX_CODEX_WARNING_BYTES: usize = 4 * 1024;
 const CLAUDE_INIT_ID: &str = "pilsner-init";
 const CLAUDE_INIT_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CLAUDE_PRIVATE_TOOLS: usize = 256;
@@ -54,6 +56,7 @@ pub struct Session {
     pi_thinking_phase: u8,
     codex_setup: Option<CodexSetup>,
     codex_children: Children,
+    codex_warnings: HashSet<String>,
     claude_interactive: bool,
     claude_init: Option<Instant>,
     claude_private_tools: HashSet<String>,
@@ -152,6 +155,7 @@ impl Session {
             pi_thinking_phase: 0,
             codex_setup,
             codex_children: Children::default(),
+            codex_warnings: HashSet::new(),
             claude_interactive,
             claude_init: None,
             claude_private_tools: HashSet::new(),
@@ -424,6 +428,41 @@ impl Session {
         rpc(2, method, params)
     }
 
+    fn codex_warning(&mut self, params: &Value, next: &mut Step) {
+        let matches_id = |id: &Value, expected: Option<&str>| {
+            id.as_str()
+                .is_some_and(|id| !id.is_empty() && Some(id) == expected)
+        };
+        // Both Paseo pins treat an absent or null thread ID as an unscoped warning.
+        if params
+            .get("threadId")
+            .filter(|id| !id.is_null())
+            .is_some_and(|id| !matches_id(id, self.session_id.as_deref()))
+            || params
+                .get("turnId")
+                .is_some_and(|id| !matches_id(id, self.turn_id.as_deref()))
+        {
+            return;
+        }
+        let Some(message) = params
+            .get("message")
+            .and_then(Value::as_str)
+            .filter(|message| {
+                message.len() <= MAX_CODEX_WARNING_BYTES && !message.trim().is_empty()
+            })
+        else {
+            return;
+        };
+        // Stop at the cap rather than evicting messages that could repeat on later turns.
+        if self.codex_warnings.len() < MAX_CODEX_WARNINGS && !self.codex_warnings.contains(message)
+        {
+            self.codex_warnings.insert(message.into());
+            next.events.push(ProviderEvent::Warning {
+                message: message.into(),
+            });
+        }
+    }
+
     fn jsonrpc(&mut self, frame: &Value, next: &mut Step) -> Result<Option<String>, ProviderError> {
         let codex = self.request.provider == Provider::Codex;
         let private_setup = codex_instructions::custom(&self.request);
@@ -454,8 +493,12 @@ impl Session {
                 if private_setup.is_some()
                     && (self.codex_setup.is_some()
                         || method.starts_with("config/")
-                        || matches!(method, "configWarning" | "error"))
+                        || matches!(method, "configWarning" | "error" | "warning"))
                 {
+                    return Ok(None);
+                }
+                if method == "warning" {
+                    self.codex_warning(p, next);
                     return Ok(None);
                 }
                 if self.session_id.as_deref().is_none_or(|root| {
@@ -1237,6 +1280,182 @@ impl Session {
 mod tests {
     use super::*;
     use tokio::sync::mpsc;
+
+    fn warning(session: &mut Session, params: Value) -> Vec<ProviderEvent> {
+        let step = session.process(notification("warning", params)).unwrap();
+        assert!(step.terminal.is_none() && step.writes.is_empty());
+        step.events
+    }
+
+    #[test]
+    fn codex_warning_deduplicates_across_turns_within_a_provider_session() {
+        let new_session = || {
+            Session::new(
+                LaunchRequest::new(Provider::Codex, ".", "fixture"),
+                None,
+                None,
+            )
+        };
+        let mut session = new_session();
+        let first = json!({"message":"Model metadata missing","private":"discard me"});
+        let expected = [ProviderEvent::Warning {
+            message: "Model metadata missing".into(),
+        }];
+        assert_eq!(warning(&mut session, first.clone()), expected);
+        session
+            .process(json!({"id":2,"result":{"thread":{"id":"root"}}}))
+            .unwrap();
+        for turn in ["initial", "next"] {
+            session
+                .process(notification(
+                    "turn/started",
+                    json!({"threadId":"root","turn":{"id":turn}}),
+                ))
+                .unwrap();
+            assert!(
+                warning(
+                    &mut session,
+                    json!({"threadId":"root","turnId":turn,"message":"Model metadata missing"}),
+                )
+                .is_empty()
+            );
+        }
+        assert_eq!(
+            warning(
+                &mut session,
+                json!({"threadId":null,"message":"Different message"})
+            ),
+            [ProviderEvent::Warning {
+                message: "Different message".into(),
+            }]
+        );
+        assert_eq!(warning(&mut new_session(), first), expected);
+    }
+
+    #[test]
+    fn codex_warning_routes_only_valid_root_notifications() {
+        let mut session = Session::new(
+            LaunchRequest::new(Provider::Codex, ".", "fixture"),
+            None,
+            None,
+        );
+        session
+            .process(json!({"id":2,"result":{"thread":{"id":"root"}}}))
+            .unwrap();
+        assert!(
+            warning(
+                &mut session,
+                json!({"turnId":"turn","message":"Check provenance"})
+            )
+            .is_empty()
+        );
+        session
+            .process(json!({"id":3,"result":{"turn":{"id":"turn"}}}))
+            .unwrap();
+        session
+            .process(notification(
+                "item/started",
+                json!({"threadId":"root","turnId":"turn","item":{"id":"spawn",
+                    "type":"collabAgentToolCall","tool":"spawnAgent","receiverThreadIds":["child"]}}),
+            ))
+            .unwrap();
+
+        for params in [
+            json!({"threadId":"child","message":"Check provenance"}),
+            json!({"threadId":"foreign","message":"Check provenance"}),
+            json!({"threadId":91,"message":"Check provenance"}),
+            json!({"threadId":"","message":"Check provenance"}),
+            json!({"threadId":"root","turnId":"stale","message":"Check provenance"}),
+            json!({"threadId":"root","turnId":false,"message":"Check provenance"}),
+            json!({"threadId":"root","turnId":null,"message":"Check provenance"}),
+            json!({"threadId":"root","message":false}),
+            json!({"threadId":"root"}),
+            json!({"message":"  "}),
+            json!(["unrelated value"]),
+            Value::Null,
+        ] {
+            assert!(warning(&mut session, params).is_empty());
+        }
+        assert_eq!(
+            warning(
+                &mut session,
+                json!({"threadId":"root","turnId":"turn","message":"Check provenance"}),
+            ),
+            [ProviderEvent::Warning {
+                message: "Check provenance".into(),
+            }]
+        );
+
+        let retry = notification(
+            "error",
+            json!({"threadId":"root","turnId":"turn","willRetry":true,"error":{"message":"retry"}}),
+        );
+        let step = session.process(retry.clone()).unwrap();
+        assert_eq!(
+            step.events,
+            [ProviderEvent::Native {
+                kind: "error".into(),
+                payload: retry,
+            }]
+        );
+        assert!(step.terminal.is_none());
+    }
+
+    #[test]
+    fn codex_warning_caps_message_size_and_count() {
+        let mut session = Session::new(
+            LaunchRequest::new(Provider::Codex, ".", "fixture"),
+            None,
+            None,
+        );
+        assert!(
+            warning(
+                &mut session,
+                json!({"message":"x".repeat(MAX_CODEX_WARNING_BYTES + 1)}),
+            )
+            .is_empty()
+        );
+        let boundary = "x".repeat(MAX_CODEX_WARNING_BYTES);
+        assert_eq!(
+            warning(&mut session, json!({"message":boundary})),
+            [ProviderEvent::Warning { message: boundary }]
+        );
+        for index in 1..MAX_CODEX_WARNINGS {
+            let message = format!("warning {index}");
+            assert_eq!(
+                warning(&mut session, json!({"message":message})),
+                [ProviderEvent::Warning { message }]
+            );
+        }
+        for message in ["overflow", "warning 1"] {
+            assert!(warning(&mut session, json!({"message":message})).is_empty());
+        }
+    }
+
+    #[test]
+    fn codex_warning_does_not_expose_private_instructions() {
+        let mut request = LaunchRequest::new(Provider::Codex, ".", "fixture");
+        request.system_prompt = Some("private instructions".into());
+        let mut session = Session::new(request, None, None);
+        let unscoped = json!({"message":"private instructions"});
+        assert!(warning(&mut session, unscoped.clone()).is_empty());
+        session.process(json!({"id":1,"result":{}})).unwrap();
+        assert!(warning(&mut session, unscoped.clone()).is_empty());
+        session
+            .process(json!({"id":CODEX_CONFIG_ID,"result":{"config":{}}}))
+            .unwrap();
+        assert!(warning(&mut session, unscoped).is_empty());
+        session
+            .process(json!({"id":2,"result":{"thread":{"id":"root"}}}))
+            .unwrap();
+        assert!(
+            warning(
+                &mut session,
+                json!({"threadId":"root","message":"private instructions"}),
+            )
+            .is_empty()
+        );
+    }
 
     #[test]
     fn claude_interactive_stream_releases_input_only_after_matching_init() {

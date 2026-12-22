@@ -1,5 +1,7 @@
 # Integration evidence
 
+Terminal replay unit 139 now serializes bounded scrollback without synthetic padding, preserves hard breaks, soft-wrap seams, styles, wide cells, cursor state and input modes, and keeps old padded worker responses compatible in the bridge. The Rust terminal and bridge suites pass (14 terminal unit tests, 4 drain tests, 1 scripts test, 3 graphical bridge tests), the CLI builds, and `terminal_reflow_journey.py` passes a real detached PTY reconnect with live output. The xterm comparator has been added and exercises both frozen serializers, but its cached `@xterm/headless` and `@xterm/addon-serialize` dependencies were absent during the final run.
+
 Development snapshot: 2026-12-21 UTC. The repository is a working development
 build. Do not describe it as release-qualified. See backlog.md for remaining gates.
 

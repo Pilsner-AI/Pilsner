@@ -214,6 +214,9 @@ pub enum ProviderEvent {
     ReasoningDelta {
         text: String,
     },
+    Warning {
+        message: String,
+    },
     Native {
         kind: String,
         payload: Value,

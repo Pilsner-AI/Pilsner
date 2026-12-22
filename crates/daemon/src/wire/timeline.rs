@@ -36,7 +36,33 @@ pub(super) async fn fork(
     Ok(result)
 }
 
-fn item(ev: &Event, provider_switches: bool, provider: &str, log: bool) -> Option<Value> {
+#[derive(Clone, Copy, Default)]
+pub(super) struct ItemCapabilities {
+    switches: bool,
+    notifications: bool,
+}
+
+impl ItemCapabilities {
+    pub(super) fn from_client(caps: &Value) -> Self {
+        Self {
+            switches: caps["timeline_provider_switches"] == true,
+            notifications: caps["timeline_notifications"] == true,
+        }
+    }
+
+    pub(super) fn supports(self, kind: &str) -> bool {
+        match kind {
+            "provider_switch" => self.switches,
+            "notification" => self.notifications,
+            _ => true,
+        }
+    }
+}
+
+fn item(ev: &Event, features: ItemCapabilities, provider: &str, log: bool) -> Option<Value> {
+    if !features.supports(&ev.kind) {
+        return None;
+    }
     let data = &ev.data;
     Some(match ev.kind.as_str() {
         "native" => log_activity::bundled_tool(data, provider, !log)?,
@@ -77,7 +103,13 @@ fn item(ev: &Event, provider_switches: bool, provider: &str, log: bool) -> Optio
         "interrupted" | "failed" | "steer_uncertain" => {
             json!({"type":"error","message":data["message"]})
         }
-        "provider_switch" if provider_switches => json!({
+        "notification" => {
+            let level = data["level"]
+                .as_str()
+                .filter(|level| matches!(*level, "info" | "warning" | "error"))?;
+            json!({"type":"notification","level":level,"message":data["message"].as_str()?})
+        }
+        "provider_switch" => json!({
             "type":"provider_switch","fromProvider":data["fromProvider"],
             "toProvider":data["toProvider"],"fromModel":data["fromModel"],
             "toModel":data["toModel"],"fromSessionId":data["fromSessionId"],
@@ -100,7 +132,12 @@ pub(super) fn legacy_merge_markers(frame: &mut Value) {
     }
 }
 
-pub(super) async fn history(h: &Host, m: &Value, provider_switches: bool, rewind: bool) -> Value {
+pub(super) async fn history(
+    h: &Host,
+    m: &Value,
+    features: ItemCapabilities,
+    rewind: bool,
+) -> Value {
     let direction = m["direction"]
         .as_str()
         .unwrap_or(if m["cursor"].is_object() {
@@ -108,7 +145,7 @@ pub(super) async fn history(h: &Host, m: &Value, provider_switches: bool, rewind
         } else {
             "tail"
         });
-    let mut response = match page(h, m, direction, provider_switches, rewind).await {
+    let mut response = match page(h, m, direction, features, rewind).await {
         Ok(page) => page,
         Err(error) => {
             json!({"agentId":m["agentId"],"agent":null,"direction":direction,"projection":"projected",
@@ -129,7 +166,7 @@ async fn page(
     h: &Host,
     m: &Value,
     direction: &str,
-    provider_switches: bool,
+    features: ItemCapabilities,
     rewind: bool,
 ) -> Result<Value> {
     let agent_id = super::super::dispatch::string(m, "agentId")?;
@@ -186,13 +223,7 @@ async fn page(
             };
             Ok((agent, workspace, window, segment, provider))
         })?;
-        let entries = history_entries(
-            &window.events,
-            &provider,
-            provider_switches,
-            log_activity,
-            live_logs,
-        );
+        let entries = history_entries(&window.events, &provider, features, log_activity, live_logs);
         let entries = if canonical {
             entries
         } else {
@@ -246,7 +277,7 @@ async fn page(
 fn history_entries(
     events: &[Event],
     initial_provider: &str,
-    provider_switches: bool,
+    features: ItemCapabilities,
     log_activity: bool,
     live_logs: bool,
 ) -> Vec<Value> {
@@ -263,7 +294,7 @@ fn history_entries(
                     json!({"type":"user_message","text":event.data["text"]}),
                     Vec::new(),
                 )
-            } else if let Some(it) = item(event, provider_switches, provider, log_activity) {
+            } else if let Some(it) = item(event, features, provider, log_activity) {
                 (it, Vec::new())
             } else if log_activity {
                 log_activity::item(event, provider)?
@@ -309,7 +340,7 @@ pub(super) fn as_frame(
     raw: &Value,
     provider: &str,
     epoch: &str,
-    provider_switches: bool,
+    features: ItemCapabilities,
 ) -> Result<Option<Value>> {
     let e: Event = serde_json::from_value(raw.clone())?;
     let event = match e.kind.as_str() {
@@ -328,7 +359,7 @@ pub(super) fn as_frame(
             json!({"type":"turn_failed","provider":provider,"error":e.data["message"]})
         }
         _ => {
-            let Some(it) = item(&e, provider_switches, provider, false) else {
+            let Some(it) = item(&e, features, provider, false) else {
                 return Ok(None);
             };
             json!({"type":"timeline","provider":provider,"item":it})
@@ -371,18 +402,19 @@ mod tests {
             ),
             ev(5, "text_delta", json!({"text":"after"})),
         ];
-        let legacy = history_entries(&events, "codex", false, false, false);
+        let legacy = history_entries(&events, "codex", Default::default(), false, false);
         assert_eq!(legacy.len(), 2);
         assert_eq!(legacy[0]["provider"], "codex");
         assert_eq!(legacy[1]["provider"], "pi");
-        let modern = history_entries(&events, "codex", true, false, false);
+        let switches = ItemCapabilities::from_client(&json!({"timeline_provider_switches":true}));
+        let modern = history_entries(&events, "codex", switches, false, false);
         assert_eq!(modern.len(), 3);
         assert_eq!(modern[1]["provider"], "pi");
         assert_eq!(modern[1]["item"]["type"], "provider_switch");
         assert!(modern[1]["item"].get("providerPromptText").is_none());
         let marker = serde_json::to_value(&events[1])?;
-        assert!(as_frame(&marker, "pi", "epoch", false)?.is_none());
-        let live = as_frame(&marker, "pi", "epoch", true)?.expect("live marker");
+        assert!(as_frame(&marker, "pi", "epoch", Default::default())?.is_none());
+        let live = as_frame(&marker, "pi", "epoch", switches)?.expect("live marker");
         assert_eq!(live["message"]["payload"]["event"]["provider"], "pi");
         assert_eq!(
             live["message"]["payload"]["event"]["item"],

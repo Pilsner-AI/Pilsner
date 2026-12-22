@@ -619,6 +619,7 @@ impl Host {
                     ProviderEvent::SessionStarted { .. } => "session_started",
                     ProviderEvent::TextDelta { .. } => "text_delta",
                     ProviderEvent::ReasoningDelta { .. } => "reasoning_delta",
+                    ProviderEvent::Warning { .. } => "notification",
                     ProviderEvent::Native { .. } if sample.is_some() => "usage_updated",
                     ProviderEvent::Native { .. } => "native",
                     ProviderEvent::Completed => "completed",
@@ -639,7 +640,12 @@ impl Host {
                 };
                 let replacing = terminal && worker.replacing.swap(false, Ordering::SeqCst);
                 let agent = id.to_owned();
-                let mut data = serde_json::to_value(event)?;
+                let mut data = match event {
+                    ProviderEvent::Warning { message } => {
+                        json!({"level":"warning","message":message})
+                    }
+                    event => serde_json::to_value(event)?,
+                };
                 if let Some(sample) = sample {
                     data["usage"] = sample.clone();
                     turn_usage = Some(sample);

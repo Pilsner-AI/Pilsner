@@ -88,7 +88,7 @@ pub(crate) async fn read(
             directory::fetch(h, &query).await,
         ),
         "fetch_agent_timeline_request" => {
-            let result = timeline::history(h, &query, false, false).await;
+            let result = timeline::history(h, &query, Default::default(), false).await;
             if result["error"].is_null() {
                 ("fetch_agent_timeline_response", Ok(result))
             } else {

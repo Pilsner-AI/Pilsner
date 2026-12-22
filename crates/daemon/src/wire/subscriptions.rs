@@ -45,7 +45,7 @@ pub(super) struct Subscriptions {
     pub project_updates: bool,
     pub(super) notification_owners: HashSet<String>,
     pub rewind: bool,
-    pub provider_switches: bool,
+    pub timeline_items: timeline::ItemCapabilities,
     pub background_agents: bool,
     pub all_providers: bool,
     pub setup_observation: bool,
@@ -509,7 +509,10 @@ impl Subscriptions {
                 continue;
             }
             if let Some(seq) = seq {
-                if ev["kind"] == "provider_switch" && !self.provider_switches {
+                if !self
+                    .timeline_items
+                    .supports(ev["kind"].as_str().unwrap_or_default())
+                {
                     continue;
                 }
                 let provider = if let Some(next) = next {
@@ -528,9 +531,7 @@ impl Subscriptions {
                 } else {
                     provider
                 };
-                if let Some(frame) =
-                    timeline::as_frame(ev, provider, epoch, self.provider_switches)?
-                {
+                if let Some(frame) = timeline::as_frame(ev, provider, epoch, self.timeline_items)? {
                     deliver(ws, frame, sub).await?;
                 }
             }

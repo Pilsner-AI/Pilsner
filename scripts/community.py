@@ -20,6 +20,8 @@ ALLOW = [
     "tests/reasoning_projection_journey.py", "tests/reasoning_projection_codec.mjs",
     "tests/provider_visibility_journey.py", "tests/provider_visibility_codec.mjs",
     "tests/mode_icons_journey.py", "tests/mode_icons_codec.mjs",
+    "tests/timeline_notifications_journey.py", "tests/timeline_notifications_codec.mjs",
+    "tests/terminal_reflow_journey.py", "tests/terminal_reflow_codec.mjs",
     "tests/workspace_waiting_journey.py", "tests/workspace_waiting_codec.mjs", "tests/pinned_clients.mjs",
     "tests/hub_project_journey.py", "tests/hub_sequence_journey.py", "tests/hub_export_journey.py",
     "tests/hub_execution_mcp_journey.py", "tests/hub_schema_reference.mjs",

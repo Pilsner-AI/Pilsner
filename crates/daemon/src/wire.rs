@@ -581,7 +581,7 @@ async fn authenticate(
 struct RequestCapabilities {
     agent_behaviors: bool,
     providers: ProviderView,
-    provider_switches: bool,
+    timeline_items: timeline::ItemCapabilities,
     background_agents: bool,
     rewind: bool,
 }
@@ -760,7 +760,7 @@ async fn handle(
         }
         "fetch_agent_timeline_request" => Ok(frame(
             "fetch_agent_timeline_response",
-            timeline::history(h, m, capabilities.provider_switches, capabilities.rewind).await,
+            timeline::history(h, m, capabilities.timeline_items, capabilities.rewind).await,
         )),
         "provider.installation.inspect.request"
         | "provider.installation.check_updates.request"
@@ -1251,7 +1251,7 @@ pub(super) async fn session(
     let request_caps = RequestCapabilities {
         providers: catalog_caps,
         agent_behaviors: capabilities["agent_active_turn_behaviors"] == true,
-        provider_switches: capabilities["timeline_provider_switches"] == true,
+        timeline_items: timeline::ItemCapabilities::from_client(&capabilities),
         background_agents: capabilities["background_agents"] == true,
         rewind: capabilities["timeline_rewind_operations"] == true,
     };
@@ -1261,7 +1261,7 @@ pub(super) async fn session(
         explicit_events: capabilities["explicit_event_subscriptions"] == true,
         project_updates: capabilities["project_updates"] == true,
         rewind: request_caps.rewind,
-        provider_switches: request_caps.provider_switches,
+        timeline_items: request_caps.timeline_items,
         background_agents: request_caps.background_agents,
         all_providers: catalog_caps.all,
         setup_observation: capabilities["workspace_setup_observation"] == true,

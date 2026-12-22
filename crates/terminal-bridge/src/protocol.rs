@@ -145,32 +145,18 @@ fn limited_replay(
     screen.set_scrollback(usize::MAX);
     // The worker pushes the stored history off the grid before restoring
     // the cursor-addressed visible screen. Exclude the padding it used there.
-    let history = screen
-        .scrollback()
-        .saturating_sub(usize::from(replay.rows))
+    let raw_history = screen.scrollback();
+    // Older workers appended one blank row after saved history. New workers
+    // preserve the scrollback/grid seam directly.
+    let skip_padding = raw_history
+        .saturating_sub(replay.retained_history)
+        .min(usize::from(replay.rows));
+    let history = replay
+        .retained_history
+        .min(raw_history.saturating_sub(skip_padding))
         .min(limit);
-    let mut remaining = history + usize::from(replay.rows);
-    let mut to_copy = history;
-    let mut data = Vec::new();
-    while to_copy != 0 {
-        screen.set_scrollback(remaining);
-        let rows = to_copy.min(usize::from(replay.rows));
-        for row in screen.rows_formatted(0, replay.cols).take(rows) {
-            data.extend_from_slice(b"\x1b[0m");
-            data.extend_from_slice(row.as_bytes());
-            data.extend_from_slice(b"\r\n");
-        }
-        remaining -= rows;
-        to_copy -= rows;
-    }
-    screen.set_scrollback(0);
-    if history > 0 {
-        for _ in 0..replay.rows {
-            data.extend_from_slice(b"\r\n");
-        }
-    }
-    data.extend(screen.state_formatted().into_bytes());
-    (history, data)
+    let replay = TerminalReplay::from_screen(screen, replay.revision, history, skip_padding);
+    (history, replay.ansi)
 }
 
 pub(crate) fn capture(
@@ -191,7 +177,12 @@ pub(crate) fn capture(
     let screen = parser.screen_mut();
     screen.set_scrollback(usize::MAX);
     let raw_history = screen.scrollback();
-    let history = raw_history.saturating_sub(usize::from(replay.rows));
+    let skip_padding = raw_history
+        .saturating_sub(replay.retained_history)
+        .min(usize::from(replay.rows));
+    let history = replay
+        .retained_history
+        .min(raw_history.saturating_sub(skip_padding));
     let total = history + usize::from(replay.rows);
     let index = |idx: Option<i64>, default| {
         let idx = idx.unwrap_or(default);

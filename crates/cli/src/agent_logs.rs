@@ -558,6 +558,12 @@ fn live_item(row: &Value) -> Option<Value> {
         "user_message" => "user_message",
         "text_delta" | "assistant_message" => "assistant_message",
         "reasoning_delta" => "reasoning",
+        "notification" => {
+            let level = row["data"]["level"].as_str()?;
+            let message = row["data"]["message"].as_str()?;
+            return matches!(level, "info" | "warning" | "error")
+                .then(|| json!({"type":"notification","level":level,"message":message}));
+        }
         "failed" | "interrupted" | "steer_uncertain" => {
             return Some(json!({"type":"error","message":row["data"]["message"]}));
         }
@@ -576,6 +582,12 @@ fn print_item(item: &Value, json: bool) -> Result<()> {
             Some("assistant_message") => ("", "text"),
             Some("reasoning") => ("[Thought] ", "text"),
             Some("error") => ("[Error] ", "message"),
+            Some("notification") => match item["level"].as_str() {
+                Some("info") => ("[Info] ", "message"),
+                Some("warning") => ("[Warning] ", "message"),
+                Some("error") => ("[Error] ", "message"),
+                _ => return Ok(()),
+            },
             Some("tool_call") => {
                 let name = terminal_text(item["name"].as_str().unwrap_or("Tool"));
                 let status = terminal_text(item["status"].as_str().unwrap_or("unknown"));
