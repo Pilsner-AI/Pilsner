@@ -8,7 +8,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
 | M2.04, M3.11 Terminal replay 139 | Verified locally | Rust terminal/bridge suite, CLI build, PTY reconnect journey and pinned frame capture pass. Xterm comparator code is present; cached @xterm dependencies were unavailable for the final run. |
-| M0.08 Integration 137 | Running | Coordinator | 80d4a267: GitHub workflow 50845930641. |
+| M0.08 Integration 137 | Running | Coordinator | f9cef550: GitHub workflow 50845930641 was pending at last inspection; monitor without blocking local work. |
 | M2.06, M4.10 Timeline notifications 138 | Verified locally | Modern and legacy live/history/restart captures, CLI rendering, both pinned schemas. See notifications-138-integrated-02.log. |
 | M4.10 Mode icons 137 | Verified locally | Catalog, journey and validator workers and coordinator | Raw, compact, cached and live catalogs and mode responses match both pins. 41 Rust tests, CLI and reload checks, formatting and strict Clippy passed (icons-137-integrated-01.log). |
 | M4.10 Provider visibility 136 | Verified locally | Storage, directory, contract workers and coordinator | 18 Rust passes, six client profiles, both pins, SDK and ACP fixtures, hash isolation, sync and live membership. See provider-136-integrated-01.log and provider-136-catalog-01.log. |
