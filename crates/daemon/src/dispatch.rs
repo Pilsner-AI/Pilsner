@@ -808,7 +808,11 @@ impl Host {
                     .get("toolPolicy")
                     .map(|value| permissions::creation_policy(self, &principal, value))
                     .transpose()?;
-                let mcp_servers = args.get("mcpServers").map(mcp_servers).transpose()?;
+                let mcp_servers = args
+                    .get("mcpServers")
+                    .filter(|v| !v.is_null())
+                    .map(mcp_servers)
+                    .transpose()?;
                 let instructions = args
                     .get("systemPrompt")
                     .map(system_prompt)

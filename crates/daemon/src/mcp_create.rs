@@ -309,6 +309,7 @@ impl Host {
         let text = |name: &str, size| choice(fields.get(name).filter(|v| !v.is_null()), name, size);
         let mcp_servers = fields
             .get("mcpServers")
+            .filter(|v| !v.is_null())
             .map(dispatch::mcp_servers)
             .transpose()?;
         let provider = text("provider", 256)?.context("missing provider")?;
@@ -577,6 +578,7 @@ impl Host {
         let mut instructions = None;
         let mcp_servers = args
             .get("mcpServers")
+            .filter(|v| !v.is_null())
             .map(dispatch::mcp_servers)
             .transpose()?;
         let mut options = Default::default();
