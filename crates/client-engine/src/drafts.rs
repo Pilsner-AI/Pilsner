@@ -14,6 +14,16 @@ pub(crate) fn select(rows: Vec<(Option<Stamp>, Stamp)>) -> Option<Vec<bool>> {
     if rows.len() > 20_000 {
         return None;
     }
+    // A corrupt persisted cache must fall back to the TypeScript merge rather
+    // than letting NaN timestamps silently win on a version tie.
+    if rows.iter().any(|(local, incoming)| {
+        !incoming.updated_at.is_finite()
+            || local
+                .as_ref()
+                .is_some_and(|stamp| !stamp.updated_at.is_finite())
+    }) {
+        return None;
+    }
     Some(
         rows.into_iter()
             .map(|(local, incoming)| {
@@ -40,6 +50,25 @@ mod tests {
             version,
             finalized,
         }
+    }
+
+    #[test]
+    fn corrupt_timestamp_rejects_the_whole_merge_for_safe_fallback() {
+        assert_eq!(select(vec![(None, stamp(f64::NAN, 1, false))]), None);
+        assert_eq!(
+            select(vec![(
+                Some(stamp(1.0, 1, false)),
+                stamp(f64::INFINITY, 2, false)
+            )]),
+            None
+        );
+        assert_eq!(
+            select(vec![(
+                Some(stamp(f64::NEG_INFINITY, 1, false)),
+                stamp(1.0, 2, false)
+            )]),
+            None
+        );
     }
 
     #[test]
