@@ -1,5 +1,7 @@
 # Integration evidence
 
+The independent Community export at d935fab1 passed from a clean allowlisted tree: 7,097 exact source checksums, 29 independent manifests, the complete exported Rust test suite, and 142 offline journeys. It includes terminal replay, timeline notifications, Hub execution MCP, relay, provider, MCP, recovery and backup journeys.
+
 Terminal replay unit 139 now serializes bounded scrollback without synthetic padding, preserves hard breaks, soft-wrap seams, styles, wide cells, cursor state and input modes, and keeps old padded worker responses compatible in the bridge. The Rust terminal and bridge suites pass (14 terminal unit tests, 4 drain tests, 1 scripts test, 3 graphical bridge tests), the CLI builds, and `terminal_reflow_journey.py` passes a real detached PTY reconnect with live output. The xterm comparator has been added and exercises both frozen serializers, but its cached `@xterm/headless` and `@xterm/addon-serialize` dependencies were absent during the final run.
 
 Development snapshot: 2026-12-21 UTC. The repository is a working development
