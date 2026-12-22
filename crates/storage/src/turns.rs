@@ -17,6 +17,7 @@ pub struct TurnWriteTiming {
 pub struct LaunchSettings<'a> {
     pub tool_policy: Option<&'a ToolPolicy>,
     pub instructions: Option<&'a str>,
+    pub mcp_servers: Option<&'a Value>,
     pub environment: Option<&'a BTreeMap<String, String>>,
 }
 
@@ -392,10 +393,30 @@ impl Store {
             parts,
             LaunchSettings {
                 instructions,
+                mcp_servers: None,
                 environment: None,
                 tool_policy: None,
             },
         )
+    }
+
+    pub fn agent_mcp_servers(&self, id: &str, provider: &str) -> Result<Option<Value>> {
+        let row = self
+            .0
+            .query_row(
+                "SELECT provider,settings FROM agent_mcp_servers WHERE agent_id=?1",
+                [id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()?;
+        let Some((owner, settings)) = row else {
+            return Ok(None);
+        };
+        ensure!(
+            owner == provider,
+            "cannot transfer private MCP servers to a different provider"
+        );
+        Ok(Some(serde_json::from_str(&settings)?))
     }
 
     pub fn agent_tool_policy(&self, id: &str, provider: &str) -> Result<Option<ToolPolicy>> {
@@ -453,6 +474,7 @@ impl Store {
         let LaunchSettings {
             tool_policy,
             instructions,
+            mcp_servers,
             environment,
         } = launch;
         ensure!(
@@ -471,6 +493,15 @@ impl Store {
             body.as_array_mut().unwrap().push(json!({
                 "environmentSha256":base16ct::lower::encode_string(&digest.finalize())
             }));
+        }
+        if let Some(servers) = mcp_servers {
+            ensure!(
+                serde_json::to_vec(servers)?.len() <= 128 * 1024,
+                "invalid MCP server configuration"
+            );
+            body.as_array_mut()
+                .unwrap()
+                .push(json!({"mcpServers":servers}));
         }
         if let Some(text) = instructions {
             ensure!(
@@ -518,6 +549,12 @@ impl Store {
                 tx.execute(
                     "INSERT INTO agent_tool_policy(agent_id,provider,settings) VALUES(?1,?2,?3)",
                     params![id, agent.provider, serde_json::to_string(&policy)?],
+                )?;
+            }
+            if let Some(servers) = mcp_servers {
+                tx.execute(
+                    "INSERT INTO agent_mcp_servers(agent_id,provider,settings) VALUES(?1,?2,?3)",
+                    params![id, agent.provider, serde_json::to_string(servers)?],
                 )?;
             }
             if let Some(text) = instructions {

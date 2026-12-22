@@ -283,6 +283,7 @@ impl Host {
                     | "modeId"
                     | "thinkingOptionId"
                     | "providerOptions"
+                    | "mcpServers"
                     | "workspaceId"
                     | "newWorkspace"
                     | "outputSchema"
@@ -306,6 +307,10 @@ impl Host {
             );
         }
         let text = |name: &str, size| choice(fields.get(name).filter(|v| !v.is_null()), name, size);
+        let mcp_servers = fields
+            .get("mcpServers")
+            .map(dispatch::mcp_servers)
+            .transpose()?;
         let provider = text("provider", 256)?.context("missing provider")?;
         let model = text("model", 512)?;
         let mode = text("modeId", 512)?;
@@ -418,6 +423,9 @@ impl Host {
         args["cwd"] = json!(path);
         args["workspaceId"] = json!(workspace);
         args["providerOptions"] = json!(options);
+        if let Some(servers) = mcp_servers {
+            args["mcpServers"] = servers;
+        }
         if parent.is_some() {
             args["modeId"] = json!(mode);
         }
@@ -567,6 +575,10 @@ impl Host {
         let mut mode = None;
         let mut thinking = None;
         let mut instructions = None;
+        let mcp_servers = args
+            .get("mcpServers")
+            .map(dispatch::mcp_servers)
+            .transpose()?;
         let mut options = Default::default();
         if let Some(settings) = args.get("settings") {
             let settings = settings
@@ -629,6 +641,9 @@ impl Host {
             "workspaceId":workspace,"cwd":path,"background":background,
             "labels":labels,"prompt":prompt
         });
+        if let Some(servers) = mcp_servers {
+            request["mcpServers"] = servers;
+        }
         if let Some(text) = instructions {
             request["systemPrompt"] = json!(text);
         }

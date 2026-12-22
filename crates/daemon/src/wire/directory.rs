@@ -213,7 +213,7 @@ pub(super) fn creation_args(req: &Value, workspace: Option<&str>) -> Result<Valu
         "agent parentage is assigned by the host"
     );
     let mut args = json!({"provider":c["provider"],"model":c["model"],"modeId":c["modeId"],"thinkingOptionId":c["thinkingOptionId"],"title":c["title"],"cwd":c["cwd"],
-        "featureValues":c["featureValues"],"providerOptions":c["providerOptions"],
+        "featureValues":c["featureValues"],"providerOptions":c["providerOptions"],"mcpServers":c["mcpServers"],
         "metadata":req["metadata"],"labels":req["labels"],
         "attachments":req["attachments"],"images":req["images"],
         "workspaceId":workspace,"prompt":req["initialPrompt"],"clientMessageId":req["clientMessageId"],"background":req["background"]});

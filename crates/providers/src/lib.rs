@@ -133,6 +133,8 @@ pub struct LaunchRequest {
     pub prompt: String,
     /// Additional developer instructions for the Codex app-server.
     pub system_prompt: Option<String>,
+    /// Explicit, host-validated MCP servers for this session.
+    pub mcp_servers: Option<Value>,
     /// Native output schema for this Codex turn only.
     pub output_schema: Option<Value>,
     pub images: Vec<PromptImage>,
@@ -170,6 +172,7 @@ impl LaunchRequest {
             cwd: cwd.into(),
             prompt: prompt.into(),
             system_prompt: None,
+            mcp_servers: None,
             output_schema: None,
             images: Vec::new(),
             model: None,

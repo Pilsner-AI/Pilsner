@@ -43,6 +43,75 @@ fn name(path: &str) -> String {
         .to_owned()
 }
 
+pub(super) fn mcp_servers(value: &Value) -> Result<Value> {
+    let object = value
+        .as_object()
+        .context("invalid MCP server configuration")?;
+    ensure!(object.len() <= 32, "too many MCP servers");
+    for (name, config) in object {
+        ensure!(
+            !name.is_empty() && name.len() <= 128 && !name.chars().any(char::is_control),
+            "invalid MCP server name"
+        );
+        let cfg = config
+            .as_object()
+            .context("invalid MCP server definition")?;
+        let kind = cfg
+            .get("type")
+            .and_then(Value::as_str)
+            .context("MCP server type is required")?;
+        ensure!(
+            matches!(kind, "stdio" | "http" | "sse"),
+            "unsupported MCP server type"
+        );
+        match kind {
+            "stdio" => {
+                ensure!(
+                    cfg.get("command")
+                        .and_then(Value::as_str)
+                        .is_some_and(|v| !v.is_empty()
+                            && v.len() <= 4096
+                            && !v.chars().any(char::is_control)),
+                    "invalid MCP command"
+                );
+            }
+            "http" | "sse" => {
+                ensure!(
+                    cfg.get("url")
+                        .and_then(Value::as_str)
+                        .is_some_and(|v| v.starts_with("https://")
+                            || v.starts_with("http://127.0.0.1")
+                            || v.starts_with("http://localhost")),
+                    "invalid MCP URL"
+                );
+            }
+            _ => unreachable!(),
+        }
+        if let Some(headers) = cfg.get("headers") {
+            ensure!(
+                headers.is_object() && serde_json::to_vec(headers)?.len() <= 32 * 1024,
+                "invalid MCP headers"
+            );
+        }
+        if let Some(args) = cfg.get("args") {
+            ensure!(
+                args.as_array().is_some_and(|a| a.len() <= 64
+                    && a.iter().all(|v| v
+                        .as_str()
+                        .is_some_and(|s| s.len() <= 4096 && !s.chars().any(char::is_control)))),
+                "invalid MCP args"
+            );
+        }
+        if let Some(env) = cfg.get("env") {
+            ensure!(
+                env.is_object() && serde_json::to_vec(env)?.len() <= 32 * 1024,
+                "invalid MCP environment"
+            );
+        }
+    }
+    Ok(value.clone())
+}
+
 pub(super) fn system_prompt(value: &Value) -> Result<&str> {
     value
         .as_str()
@@ -739,6 +808,7 @@ impl Host {
                     .get("toolPolicy")
                     .map(|value| permissions::creation_policy(self, &principal, value))
                     .transpose()?;
+                let mcp_servers = args.get("mcpServers").map(mcp_servers).transpose()?;
                 let instructions = args
                     .get("systemPrompt")
                     .map(system_prompt)
@@ -881,6 +951,7 @@ impl Host {
                             pilsner_storage::LaunchSettings {
                                 tool_policy: tool_policy.as_ref(),
                                 instructions: instructions.as_deref(),
+                                mcp_servers: mcp_servers.as_ref(),
                                 environment: environment.as_ref(),
                             },
                         )?;

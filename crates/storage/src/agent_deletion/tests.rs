@@ -43,6 +43,7 @@ fn deletion_removes_only_target_data_and_keeps_all_receipts_across_restart() -> 
     let launch = || LaunchSettings {
         tool_policy: None,
         instructions: Some("fixture instructions"),
+        mcp_servers: None,
         environment: Some(&env),
     };
     let args = json!({"newWorkspace":{"path":workspace.cwd}});

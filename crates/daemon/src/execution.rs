@@ -116,12 +116,13 @@ impl Host {
         let wid = a.workspace_id.clone();
         let id = a.id.clone();
         let provider = a.provider.clone();
-        let (ws, instructions, environment, policy) = self
+        let (ws, instructions, mcp_servers, environment, policy) = self
             .db
             .call(move |db| {
                 Ok((
                     db.workspace(&wid)?,
                     db.agent_instructions(&id, &provider)?,
+                    db.agent_mcp_servers(&id, &provider)?,
                     db.agent_environment(&id, &provider)?,
                     db.agent_tool_policy(&id, &provider)?,
                 ))
@@ -152,6 +153,7 @@ impl Host {
             );
             request.system_prompt = instructions;
         }
+        request.mcp_servers = mcp_servers;
         request.select_thinking(a.thinking_option_id.clone())?;
         request.env.extend(environment);
         // CLI commands launched by a provider must address this exact host and

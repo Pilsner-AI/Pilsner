@@ -241,6 +241,7 @@ fn launch_environment_is_bound_to_one_provider_and_one_receipt() -> anyhow::Resu
         &PromptParts::default(),
         LaunchSettings {
             instructions: None,
+            mcp_servers: None,
             environment: Some(&values),
             tool_policy: None,
         },
@@ -1272,6 +1273,7 @@ fn selected_agent_identity_survives_replay_removal_and_legacy_aliases() -> anyho
             &PromptParts::default(),
             LaunchSettings {
                 instructions: None,
+                mcp_servers: None,
                 environment: None,
                 tool_policy: None,
             },
