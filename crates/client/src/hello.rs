@@ -125,7 +125,7 @@ pub(crate) async fn connect(
             "binary_chunking_v1":true,"frame_codecs":[DEFLATE_RAW],
             "owned_subscriptions":true,"explicit_event_subscriptions":true,
             "reasoning_merge_enum":true,"all_providers":true,"custom_mode_icons":true,
-            "timeline_notifications":true,
+            "timeline_notifications":true,"selective_agent_timeline":true,
             "background_agents":true,"workspace_waiting_status":true}});
     let (credentials, secret) = match &auth {
         Auth::None => (None, None),

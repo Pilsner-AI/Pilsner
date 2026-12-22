@@ -605,9 +605,14 @@
     "capability": "selective_agent_timeline",
     "source": "paseo/packages/protocol/src/client-capabilities.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Old and new handshake",
-    "evidence": []
+    "evidence": [
+      "crates/client/src/hello.rs",
+      "crates/daemon/src/wire/subscriptions.rs",
+      "tests/timeline_notifications_journey.py",
+      "tests/background_visibility_journey.py"
+    ]
   },
   {
     "id": "CAP-EEBC5DB4227A",
