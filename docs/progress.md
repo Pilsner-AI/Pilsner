@@ -1,6 +1,6 @@
 # Integration evidence
 
-Unit 140 adds provider-native MCP server configuration to agent creation and restart. The daemon validates bounded stdio/http/sse definitions, stores them in a provider-bound private table, excludes them from directory projections, and forwards them to Codex `thread/start` config and ACP `session/new`/resume requests. Schema migration 29, daemon/provider tests and strict Clippy passed.
+Unit 140 adds provider-native MCP server configuration to agent creation and restart. The daemon validates bounded stdio/http/sse definitions, stores them in a provider-bound private table, excludes them from directory projections, and forwards them to Codex `thread/start` config and ACP `session/new`/resume requests. Schema migration 29, daemon/provider tests and strict Clippy passed. Direct daemon validation tests now cover accepted local HTTP/stdio entries and rejection of remote plain HTTP and malformed names.
 
 The independent Community export at d935fab1 passed from a clean allowlisted tree: 7,097 exact source checksums, 29 independent manifests, the complete exported Rust test suite, and 142 offline journeys. It includes terminal replay, timeline notifications, Hub execution MCP, relay, provider, MCP, recovery and backup journeys.
 

@@ -1237,3 +1237,18 @@ impl Host {
         }
     }
 }
+
+#[cfg(test)]
+mod mcp_server_tests {
+    use super::*;
+    #[test]
+    fn accepts_local_http_and_stdio_servers() {
+        let value = json!({"local":{"type":"http","url":"http://127.0.0.1:8123/mcp"},"tool":{"type":"stdio","command":"/usr/bin/tool","args":["--safe"]}});
+        assert!(mcp_servers(&value).is_ok());
+    }
+    #[test]
+    fn rejects_remote_plain_http_and_unbounded_names() {
+        assert!(mcp_servers(&json!({"x":{"type":"http","url":"http://example.com/mcp"}})).is_err());
+        assert!(mcp_servers(&json!({"bad\n":{"type":"stdio","command":"tool"}})).is_err());
+    }
+}
