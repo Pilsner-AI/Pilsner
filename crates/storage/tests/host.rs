@@ -95,6 +95,48 @@ fn private_instructions_are_atomic_bound_to_the_provider_and_not_projected() -> 
 }
 
 #[test]
+fn private_mcp_servers_survive_backup_restart_and_never_project() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("host.db");
+    let mut db = Store::open(&path)?;
+    let mut draft = prepare(&mut db)?;
+    draft.id.clear();
+    let servers = json!({"local":{"type":"http","url":"http://127.0.0.1:8123/mcp","headers":{"Authorization":"Bearer secret"}}});
+    let launch = LaunchSettings {
+        tool_policy: None,
+        instructions: None,
+        mcp_servers: Some(&servers),
+        environment: None,
+    };
+    let (agent, created) = db.create_agent_with_launch(
+        "mcp-private",
+        draft,
+        Some("hello"),
+        None,
+        &PromptParts::default(),
+        launch,
+    )?;
+    assert!(created);
+    assert_eq!(
+        db.agent_mcp_servers(&agent.id, "codex")?,
+        Some(servers.clone())
+    );
+    let projection = json!([
+        db.agents(false)?,
+        db.agent(&agent.id)?,
+        db.pending(&agent.id)?
+    ]);
+    assert!(!projection.to_string().contains("Bearer secret"));
+    let backup = dir.path().join("mcp-copy.db");
+    db.backup(&backup)?;
+    drop(db);
+    let db = Store::open(&backup)?;
+    assert_eq!(db.agent_mcp_servers(&agent.id, "codex")?, Some(servers));
+    assert!(db.agent_mcp_servers(&agent.id, "other").is_err());
+    Ok(())
+}
+
+#[test]
 fn annotation_receipts_survive_edits_and_limits_leave_prior_state_intact() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("host.db");
