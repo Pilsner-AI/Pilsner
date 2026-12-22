@@ -127,7 +127,7 @@ fn version_27_agent_and_receipt_survive_tool_policy_upgrade() -> Result<()> {
     // row and operation receipt produced by the no-policy creation path.
     let raw = Connection::open(&path)?;
     raw.execute_batch(
-        "DROP TABLE agent_tool_policy;
+        "DROP TABLE agent_mcp_servers; DROP TABLE agent_tool_policy;
          UPDATE host SET min_reader=27;
          PRAGMA user_version=27;",
     )?;
@@ -143,12 +143,12 @@ fn version_27_agent_and_receipt_survive_tool_policy_upgrade() -> Result<()> {
     let raw = Connection::open(&path)?;
     assert_eq!(
         raw.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?,
-        28
+        29
     );
     assert_eq!(
         raw.query_row("SELECT min_reader FROM host", [], |row| row
             .get::<_, i64>(0))?,
-        28
+        29
     );
     assert_eq!(
         raw.query_row("SELECT count(*) FROM agent_tool_policy", [], |row| row
