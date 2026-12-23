@@ -442,9 +442,13 @@
     "capability": "browser_host",
     "source": "paseo/packages/protocol/src/client-capabilities.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Old and new handshake",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/client/src/connection.test.ts",
+      "apps/workspace/packages/protocol/src/messages.browser-automation.test.ts",
+      "apps/workspace/packages/protocol/src/browser-automation/rpc-schemas.test.ts"
+    ]
   },
   {
     "id": "CAP-6D56DDD084F0",

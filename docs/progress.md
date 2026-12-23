@@ -37,6 +37,11 @@ implementation but fails its resize assertion: the current view omits the
 until that pinned compatibility difference is resolved; the Rust and detached
 PTY replay checks remain passing.
 
+The `browser_host` parity row (`CAP-6CD64A953CD7`) is now verified from the
+client handshake tests and 68 browser-automation protocol/schema tests. This
+covers old/new registration compatibility; a real Rust browser automation
+broker is still an implementation gap.
+
 ## What has run
 
 All ten integration jobs for b7af5396 and its dependency submission passed
