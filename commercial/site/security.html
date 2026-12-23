@@ -1,0 +1,36 @@
+<section data-page="/security" hidden class="subpage shell guide" aria-labelledby="security-title">
+  <header class="page-head">
+    <p class="eyebrow"><span></span> TRUST / 07</p>
+    <h1 id="security-title">Security you can inspect<span class="period">.</span></h1>
+    <p class="intro">Pilsner keeps execution on the machines you choose, makes permissions visible, and gives administrators a clear record of managed decisions.</p>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#security-boundaries">01 / Execution boundaries</a>
+      <a href="#security-access">02 / Access and recovery</a>
+      <a href="#security-operations">03 / Operator checklist</a>
+    </nav>
+    <div class="prose">
+    <article id="security-boundaries">
+      <h2>Know where work runs.</h2>
+      <p>The Rust daemon owns agent processes, terminals, Git operations and durable history on its host. Community installations can run without vendor hosting. Connections use direct, SSH, VPN or a self-hosted relay path you control.</p>
+      <p>Model providers still receive prompts, files and tool results according to the provider and account you select. Pilsner does not silently move a workspace to a hosted execution service.</p>
+    </article>
+    <article id="security-access">
+      <h2>Make access explicit.</h2>
+      <p>Pairing, host grants and workspace permissions are scoped and revocable. Enterprise adds OIDC or SAML sign-in, SCIM provisioning, signed policy bundles and a local recovery owner. License expiry returns the installation to Community behavior without deleting its data.</p>
+      <p>Report a suspected vulnerability through the <a href="/contact#security">private contact form</a>. Do not include credentials, private source code or customer data in a first report.</p>
+    </article>
+    <article id="security-operations">
+      <h2>Verify the operation.</h2>
+      <ul>
+        <li>Back up the daemon database before migrations and incompatible upgrades.</li>
+        <li>Keep relay, Hub and management databases on separate service identities.</li>
+        <li>Export audit events to a destination you control and test outage recovery.</li>
+        <li>Review checksums and signatures before installing a release package.</li>
+      </ul>
+      <p>Read the <a href="/docs">documentation</a> for recovery and policy details, or <a href="/contact">ask a question</a> about a deployment.</p>
+    </article>
+    </div>
+  </div>
+</section>

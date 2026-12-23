@@ -6,7 +6,7 @@ async function checkContacts(page, route) {
   const link = company.getByRole("link", { name: "Contact us", exact: true });
   assert(await link.isVisible());
   assert.match(await link.getAttribute("href"), /(?:^|\/)contact(?:\.html)?$/);
-  assert.equal(await company.getByRole("link").count(), 5);
+  assert.equal(await company.getByRole("link").count(), 6);
   if (route !== "/contact") return;
   const form = page.locator("#contact-form");
   const mode = await form.getAttribute("data-contact-mode");

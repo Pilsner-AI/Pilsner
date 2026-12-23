@@ -46,6 +46,24 @@ pub const GUIDES: &[Guide] = &[
         body: include_str!("privacy.html"),
     },
     Guide {
+        path: "/security",
+        title: "Security",
+        description: "Understand Pilsner's execution boundaries, access controls, recovery practices and vulnerability reporting path.",
+        body: include_str!("security.html"),
+    },
+    Guide {
+        path: "/integrations",
+        title: "Integrations",
+        description: "Connect coding agents, Git forges, terminals and self-hosted automation while keeping execution on your chosen machines.",
+        body: include_str!("integrations.html"),
+    },
+    Guide {
+        path: "/changelog",
+        title: "Changelog",
+        description: "Follow Pilsner development releases, qualification evidence, compatibility notes and upcoming packages.",
+        body: include_str!("changelog.html"),
+    },
+    Guide {
         path: "/cli/isolated-runs",
         title: "Run in a separate Git worktree",
         description: "Pick an existing workspace or start an Atlas task on a separate branch from a known commit.",

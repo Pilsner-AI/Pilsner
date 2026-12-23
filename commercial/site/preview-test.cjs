@@ -14,6 +14,8 @@ const publicRoutes = [
   ["/guides", "Pilsner field guides"],
   ["/use-cases", "Start with a real task"],
   ["/contact", "Get in touch"], ["/privacy", "Website privacy"],
+  ["/security", "Security"], ["/integrations", "Bring the tools you already use"],
+  ["/changelog", "A release trail you can follow"],
   ["/workflows"], ["/providers"], ["/self-hosting"], ["/hub"], ["/enterprise"],
   ...["compare", "guides", "providers", "use-cases", "operations", "cli"].flatMap((section) =>
     fs.readdirSync(path.join(__dirname, "articles", section))
