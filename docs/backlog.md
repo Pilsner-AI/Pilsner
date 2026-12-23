@@ -23,6 +23,12 @@ writer transaction volume and recovery of started operations without
 extending the 25-second deadline or inferring failure from a lost reply.
 Require a passing rehearsal before the next long run.
 
+The self-hosted CI run `51378069936` had one non-deterministic daemon unit
+failure in `skills::selection::tests::partial_save_keeps_prior_selection_until_an_explicit_retry`.
+The focused test and the complete 121-test daemon library suite pass locally
+under the guarded Meshify launcher. Keep the next CI result as the recurrence
+check before changing production code.
+
 Subscription compatibility: qualify remaining attention, permission,
 catalog and terminal interactions on older sockets. Keep agent and terminal
 visibility scoped; do not introduce blanket legacy broadcasts. Check
