@@ -148,7 +148,8 @@ Cloudflare bindings successfully. On 2026-12-23 the Worker deployed as version
 `f4ce51b2-7bc2-4490-9d25-0c92d2c6463b` to both custom domains. The first HTTPS
 verification returned 200 for all three new pages, with one GA container and
 no plaintext `@pilsner.app` address; repeated edge probes were stopped after
-Cloudflare began rate limiting the checker.
+Cloudflare began rate limiting the checker. Raw deployment evidence is in
+`/srv/meshify/.meshify-work/build/pilsner/evidence/site-live-deploy-20261223.json`.
 
 The latest self-hosted package run still stopped at Debian image bootstrap
 because Docker Desktop received invalid `InRelease` signatures from the Debian
