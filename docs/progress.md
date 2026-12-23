@@ -45,6 +45,12 @@ worker registration while leaving steady-state terminal operations concurrent.
 Formatting and the full daemon library suite passed for this revision:
 121 tests, zero failures.
 
+The app now carries a small local Lucide context compatibility layer because
+Lucide React Native 1.50.0 does not export the historical `context` subpath.
+The app typecheck no longer reports that missing module; it remains blocked by
+the pre-existing `LayoutValue` React Native style typing family and a few
+third-party prop-version mismatches.
+
 On 2026-12-23, commit `b0bdd543` patched the open JavaScript dependency
 findings in the workspace and frozen Paseo fixtures. The resolved graph uses
 `es-toolkit` 1.53.1, `jsdom` 28.0.0, `@types/jsdom` 30.0.0 and `parse5` 8.1.1.

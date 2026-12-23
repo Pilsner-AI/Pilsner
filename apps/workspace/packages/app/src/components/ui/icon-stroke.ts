@@ -1,4 +1,4 @@
-import { useLucideContext } from "lucide-react-native/context";
+import { useLucideContext } from "@/components/ui/lucide-context";
 
 /** Lucide draws in a 24-unit box scaled to the glyph's size. */
 const ICON_VIEWBOX = 24;

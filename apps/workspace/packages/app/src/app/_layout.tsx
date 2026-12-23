@@ -24,7 +24,7 @@ import { SheetHostScope } from "@/components/ui/isolated-bottom-sheet-modal";
 import "@/styles/unistyles";
 import { BottomSheetModalProvider } from "@gorhom/bottom-sheet";
 import { PortalProvider } from "@gorhom/portal";
-import { LucideProvider } from "lucide-react-native/context";
+import { LucideProvider } from "@/components/ui/lucide-context";
 import * as Linking from "expo-linking";
 import { useNavigationContainerRef, usePathname, useRouter } from "expo-router";
 import {
