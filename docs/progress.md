@@ -48,6 +48,12 @@ attempts. The focused checkpoint test and strict daemon Clippy pass; this is
 an operational improvement and does not by itself qualify the open 24-hour
 stability gate.
 
+The updated release binary passed a fresh 180-active-second mixed soak with
+20 workers and two planned restarts: 3,763 confirmed turns, 933 same-epoch
+replays, 40 restart replays, zero worker errors, exact provider ledgers,
+checkpoint diagnostics and SQLite integrity. This is a passing rehearsal;
+the 24-hour stability qualification remains open.
+
 The `browser_host` parity row (`CAP-6CD64A953CD7`) is now verified from the
 client handshake tests and 68 browser-automation protocol/schema tests. This
 covers old/new registration compatibility; a real Rust browser automation
