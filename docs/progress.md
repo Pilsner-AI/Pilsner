@@ -17,6 +17,11 @@ installs resolved parse5 8.1.1, and the two frozen Paseo CLIs printed help.
 The app typecheck remains blocked by pre-existing React Native layout errors
 unrelated to these packages. GitHub's Dependabot scan has not yet refreshed
 the two fixture alerts.
+Commit `34be01b1` then moved Axios to 1.21.0 in the workspace and desktop
+package. The dependency tree is clean and the same six DOM-heavy suites pass
+25 tests. Domutils remediation is intentionally pending: forcing 4.1.0 into
+css-select 5/React Native SVG causes `adapter.isTag` failures, while css-select
+7 is outside the current native dependency range.
 
 ## What has run
 

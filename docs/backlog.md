@@ -293,6 +293,12 @@ findings in the workspace and frozen fixtures (`es-toolkit` 1.53.1, `jsdom`
 28.0.0, `@types/jsdom` 30.0.0 and `parse5` 8.1.1). Focused DOM tests,
 dependency-tree validation and both fixture CLI smoke checks pass; wait for
 GitHub's next Dependabot scan before treating the remote alerts as closed.
+Commit `34be01b1` updates Axios to 1.21.0 in the workspace and desktop package;
+the same six DOM suites and a clean `npm ls axios` pass. Domutils remains at
+the supported 3.x/4.0.2 branches for css-select 5 and React Native SVG. A
+forced domutils 4.1/css-select 5 combination fails the adapter contract, and
+css-select 7 is not accepted by the current React Native SVG dependency.
+Keep those alerts open until an upstream-compatible release is available.
 Preserve the historical measurements and use the
 separate patched-transport-3 track for new runs. The benchmark alerts cleared
 at c8ad964, before six new SemVer findings across graphs. At 0575683 there
