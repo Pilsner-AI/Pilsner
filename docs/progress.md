@@ -60,6 +60,12 @@ Issuer signing and offline-capacity tests passed. Evidence:
 strict Clippy also passed for all three workspaces. Evidence:
 `/srv/meshify/.meshify-work/build/pilsner/evidence/enterprise-commercial-tests-20261223.log`.
 
+The complete web application export also passed after the Lucide compatibility
+change. Client, protocol, relay, highlight, audio and plugin dependency builds
+passed, and Expo emitted 26 web bundles and 45 assets from 6,326 modules.
+Evidence:
+`/srv/meshify/.meshify-work/build/pilsner/evidence/app-web-build-20261223.log`.
+
 On 2026-12-23, commit `b0bdd543` patched the open JavaScript dependency
 findings in the workspace and frozen Paseo fixtures. The resolved graph uses
 `es-toolkit` 1.53.1, `jsdom` 28.0.0, `@types/jsdom` 30.0.0 and `parse5` 8.1.1.
