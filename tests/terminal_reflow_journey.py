@@ -159,6 +159,7 @@ def exercise(binary, root):
         with FixtureHost(binary, home, env) as daemon:
             worker = home / "runtime" / "worker.json"
             worker.parent.mkdir(parents=True, exist_ok=True)
+            worker.parent.chmod(0o700)
             worker_bin = Path(binary).with_name("pilsner-terminal-worker")
             worker_bin = worker_bin if worker_bin.exists() else Path("/srv/meshify/.meshify-work/build/pilsner/cargo/termfinal/debug/pilsner-terminal-worker")
             assert worker_bin.exists(), f"terminal worker binary missing: {worker_bin}"

@@ -32,6 +32,11 @@ the authorization result, first publication state and second-root state
 separately; use the next runner result to identify the failing invariant before
 changing the publication algorithm.
 
+The same runner run also exposed a separate Docker Desktop permission issue:
+the terminal replay fixture created its runtime directory with mode 0755 and
+the CLI correctly refused it. CI now enforces `umask 077`, uses the Docker
+work volume for Rust tempfiles, and explicitly sets the fixture runtime mode.
+
 Subscription compatibility: qualify remaining attention, permission,
 catalog and terminal interactions on older sockets. Keep agent and terminal
 visibility scoped; do not introduce blanket legacy broadcasts. Check

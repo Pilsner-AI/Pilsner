@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+umask 077
 
 workspace=${1:?expected core, enterprise, managed-host, issuer, or billing}
 mode=${2:?expected prepare or check}
@@ -7,6 +8,10 @@ export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-4}
 export CARGO_INCREMENTAL=0
 export CARGO_PROFILE_DEV_DEBUG=0
 export CARGO_PROFILE_TEST_DEBUG=0
+# Keep tempfile-backed tests on the Docker work volume. Docker Desktop's
+# container overlay can return stale directory metadata after an atomic rename.
+export TMPDIR=${PILSNER_CI_TMPDIR:-"$PWD/.tmp"}
+mkdir -p "$TMPDIR"
 
 workspace_flags=()
 case "$workspace" in
