@@ -167,7 +167,7 @@
     "eslint-config-expo": "57.0.2",
     "expo-gradle-jvmargs": "1.1.2",
     "fake-indexeddb": "6.2.9",
-    "jsdom": "20.0.3",
+    "jsdom": "28.0.0",
     "material-icon-theme": "5.32.0",
     "playwright": "1.66.1",
     "serve-sim": "0.1.40",
