@@ -28,8 +28,13 @@ The release-profile 24-hour stability qualification started on 2026-12-23
 with 20 mixed workers, two planned restarts, nine-second resource samples,
 checkpoint diagnostics and a fresh SSD output at
 `/srv/meshify/.meshify-work/build/pilsner/benchmarks/host-24h-5d481238.jsonl`.
-It remains in progress; no pass is claimed until the harness records a
-`complete` record with `outcome: pass`.
+That attempt stopped at 5,517 seconds with `outcome: fail`: all 20 workers
+hit turn timeouts while the writer queue reached roughly 29 seconds, and the
+shutdown integrity checks exceeded their budget. The failure coincided with a
+foreground workspace compilation, so it is retained as a failed contention
+attempt and is not release evidence. A clean rehearsal and a new long run are
+required; no pass is claimed until the harness records `complete` with
+`outcome: pass`.
 
 The release-profile terminal benchmark passed on the short SSD temp root. Raw
 WebSocket input measured 0.378 ms p50 and 0.576 ms p95 with 20 concurrent
