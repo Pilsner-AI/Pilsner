@@ -83,6 +83,7 @@ import {
   SETTINGS_DESKTOP_SPLIT_MIN_WIDTH,
   useIsCompactFormFactor,
 } from "@/constants/layout";
+import { iconStrokeWidthForLayout } from "@/components/ui/control-geometry";
 import { resolveSidebarActivity } from "@/components/desktop-sidebar-layout";
 import { isWeb } from "@/constants/platform";
 import { HorizontalScrollProvider } from "@/contexts/horizontal-scroll-context";
@@ -144,7 +145,6 @@ import { getDaemonStartService } from "@/runtime/daemon-start-service";
 import { usePanelStore, type LeftSidebarPresentation } from "@/stores/panel-store";
 import { flushDraftPersistStorage } from "@/stores/draft-store";
 import { getNextThemePreference } from "@/styles/theme";
-import { iconStrokeWidthForLayout } from "@/components/ui/control-geometry";
 import { useSessionStore } from "@/stores/session-store";
 import { installWebScrollbarStyles } from "@/styles/install-web-scrollbar-styles";
 import type { HostProfile } from "@/types/host-connection";

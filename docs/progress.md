@@ -66,6 +66,19 @@ passed, and Expo emitted 26 web bundles and 45 assets from 6,326 modules.
 Evidence:
 `/srv/meshify/.meshify-work/build/pilsner/evidence/app-web-build-20261223.log`.
 
+The subsequent browser qualification found and fixed a second web-only startup
+failure. `SheetHostScope` had imported `BottomSheetModalInternalProvider` from
+the public `@gorhom/bottom-sheet` root even though that package does not export
+the provider. The scope now imports Gorhom's compiled context module, preserving
+the same context instance used by `useBottomSheetModalInternal`. The rebuilt
+web export passed the Chromium terminal benchmark with zero and 20 concurrent
+streams; all terminal echoes and synthetic provider output matched. Under 20
+streams, p95 input round-trip was 15.8 ms and p95 DOM delivery was 32.5 ms.
+Evidence:
+`/srv/meshify/.meshify-work/build/pilsner/evidence/terminal-browser-current3.json`.
+The benchmark now uses the stable `welcome-direct-connection` test id rather
+than a localized label.
+
 The 30-pair Linux startup comparison also passed for the release-profile CLI
 against both pinned Paseo hosts. Pilsner's fresh-start median was 127.8 ms
 (p95 1.13 s) with 30,290 KiB median RSS, and warm-start median was 13.2 ms

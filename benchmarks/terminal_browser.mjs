@@ -174,7 +174,7 @@ try {
     assert.ok(localConnection, "Desktop preload is not connected to the fixture listener");
   } else {
     await page.goto(base);
-    await page.getByText("Direct connection", { exact: true }).first().click();
+    await page.getByTestId("welcome-direct-connection").click();
     await page.locator('input[type="url"]').fill("127.0.0.1");
     await page.getByPlaceholder("7878").fill(listen.split(":")[1]);
     await page.locator('input[type="password"]').first().fill(readFileSync(join(home, "pw"), "utf8"));

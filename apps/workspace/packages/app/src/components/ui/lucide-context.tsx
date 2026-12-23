@@ -4,7 +4,7 @@ type LucideContextValue = { strokeWidth?: number };
 
 const LucideContext = createContext<LucideContextValue>({});
 
-/** Small compatibility context for Lucide 1.50, which does not export its old context subpath. */
+/** Compatibility context for Lucide versions that do not export its context subpath. */
 export function LucideProvider({
   strokeWidth,
   children,

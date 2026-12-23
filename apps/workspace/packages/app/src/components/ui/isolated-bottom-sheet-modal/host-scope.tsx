@@ -1,8 +1,12 @@
 import {
-  BottomSheetModalInternalProvider,
   INITIAL_CONTAINER_LAYOUT,
   useBottomSheetModalInternal,
 } from "@gorhom/bottom-sheet";
+// Gorhom's public root intentionally omits this provider, while the scoped
+// host needs the same context consumed by useBottomSheetModalInternal. Keep the
+// import pointed at the package's compiled context module so all platforms use
+// the exact context instance supplied by BottomSheetModalProvider.
+import { BottomSheetModalInternalProvider } from "@gorhom/bottom-sheet/lib/module/contexts";
 import { PortalHost } from "@gorhom/portal";
 import { useCallback, useId, useMemo, useRef, type ReactNode } from "react";
 import {
