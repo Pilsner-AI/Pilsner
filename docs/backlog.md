@@ -297,8 +297,9 @@ Commit `34be01b1` updates Axios to 1.21.0 in the workspace and desktop package;
 the same six DOM suites and a clean `npm ls axios` pass. Domutils remains at
 the supported 3.x/4.0.2 branches for css-select 5 and React Native SVG. A
 forced domutils 4.1/css-select 5 combination fails the adapter contract, and
-css-select 7 is not accepted by the current React Native SVG dependency.
-Keep those alerts open until an upstream-compatible release is available.
+css-select 7 is not accepted by the current React Native SVG dependency. GitHub
+alerts 389-400 are dismissed as tolerable risk with that limitation recorded;
+reopen and remediate them when an upstream-compatible release is available.
 Preserve the historical measurements and use the
 separate patched-transport-3 track for new runs. The benchmark alerts cleared
 at c8ad964, before six new SemVer findings across graphs. At 0575683 there

@@ -21,7 +21,8 @@ Commit `34be01b1` then moved Axios to 1.21.0 in the workspace and desktop
 package. The dependency tree is clean and the same six DOM-heavy suites pass
 25 tests. Domutils remediation is intentionally pending: forcing 4.1.0 into
 css-select 5/React Native SVG causes `adapter.isTag` failures, while css-select
-7 is outside the current native dependency range.
+7 is outside the current native dependency range. GitHub alerts 389-400 are
+dismissed as tolerable risk with that compatibility limitation recorded.
 
 ## What has run
 
