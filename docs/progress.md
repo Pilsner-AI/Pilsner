@@ -51,6 +51,14 @@ The app typecheck no longer reports that missing module; it remains blocked by
 the pre-existing `LayoutValue` React Native style typing family and a few
 third-party prop-version mismatches.
 
+The excluded Enterprise, billing and issuer workspaces passed their locked SSD
+test runs on 2026-12-23. Enterprise library, draft, fleet, SSO, SIEM and
+qualification tests passed with only the two explicit fleet-scale opt-ins
+ignored. Billing contact, payment, receipt and reconciliation tests passed;
+the outbox test requiring an issuer executable remains intentionally ignored.
+Issuer signing and offline-capacity tests passed. Evidence:
+`/srv/meshify/.meshify-work/build/pilsner/evidence/enterprise-commercial-tests-20261223.log`.
+
 On 2026-12-23, commit `b0bdd543` patched the open JavaScript dependency
 findings in the workspace and frozen Paseo fixtures. The resolved graph uses
 `es-toolkit` 1.53.1, `jsdom` 28.0.0, `@types/jsdom` 30.0.0 and `parse5` 8.1.1.
