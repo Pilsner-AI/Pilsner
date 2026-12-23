@@ -162,6 +162,11 @@ client handshake tests and 68 browser-automation protocol/schema tests. This
 covers old/new registration compatibility; a real Rust browser automation
 broker is still an implementation gap.
 
+GitHub Actions run `51431381652` passed the corrected self-hosted core job and
+CI result after the runner filesystem isolation fixes. This verifies the
+private runtime directory, guarded Rust tempfiles and `umask 077` changes on
+the designated runner; the earlier 51391723293 failure remains historical.
+
 Four protocol binary-frame suites then passed 33 tests for diff encoding,
 demultiplexing, terminal frames and file-transfer frames. The three matching
 parity rows are now verified; the ledger has 734 inventoried and 636 verified
