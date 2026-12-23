@@ -30,6 +30,13 @@ css-select 5/React Native SVG causes `adapter.isTag` failures, while css-select
 7 is outside the current native dependency range. GitHub alerts 389-400 are
 dismissed as tolerable risk with that compatibility limitation recorded.
 
+The guarded terminal reflow capture for export 145 passed on the Meshify SSD.
+With xterm dependencies available, the comparator reaches the pinned 0.20.1
+implementation but fails its resize assertion: the current view omits the
+`LIVE-UPDATE` bytes that the reference retains. The comparator remains open
+until that pinned compatibility difference is resolved; the Rust and detached
+PTY replay checks remain passing.
+
 ## What has run
 
 All ten integration jobs for b7af5396 and its dependency submission passed
