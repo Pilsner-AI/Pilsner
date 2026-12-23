@@ -23,10 +23,12 @@ writer transaction volume and recovery of started operations without
 extending the 25-second deadline or inferring failure from a lost reply.
 Require a passing rehearsal before the next long run.
 
-The release-profile 24-hour run for `5d481238` is now active with 20 mixed
-workers, two restarts and checkpoint diagnostics. Its output is
-`/srv/meshify/.meshify-work/build/pilsner/benchmarks/host-24h-5d481238.jsonl`;
-the gate remains open until the final `complete` record is a pass.
+The earlier `5d481238` 24-hour attempt failed under foreground-build
+contention. The current release-profile run is `pilsner-soak-r5.service`, with
+20 mixed workers, two restarts, checkpoint diagnostics, SSD-only temporary
+homes and output at
+`/srv/meshify/.meshify-work/build/pilsner/benchmarks/host-24h-45103492-r5.jsonl`.
+The gate remains open until its final `complete` record is a pass.
 
 The 30-pair release startup comparison passed on Linux for Pilsner and both
 pinned Paseo hosts. Pilsner's fresh and warm medians were 128 ms and 13 ms,
