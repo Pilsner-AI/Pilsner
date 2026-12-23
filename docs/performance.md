@@ -358,6 +358,21 @@ The repeat used unchanged timeouts. This qualifies the fixtures only.
 Evidence: `published-patched-02.json`, SHA-256
 `80713aa5d29d53020da1678af9ded7c91d53b864907fa35dbc45e199f2b84a93`.
 
+The release-profile comparison was repeated on 2026-12-23 with 30 fresh and
+30 warm starts per product using the pinned source workers. Pilsner used the
+`941aeb56` release binary and a loopback-only sandbox.
+
+| Program | Fresh median / p95 ms | Warm median / p95 ms | Fresh / warm median RSS MiB |
+| --- | ---: | ---: | ---: |
+| Pilsner release | 128 / 1,131 | 13 / 29 | 29.6 / 29.6 |
+| Paseo 0.20.1 source | 5,306 / 12,214 | 4,087 / 8,600 | 956.2 / 895.6 |
+| Paseo 0.21.3 source | 5,005 / 17,326 | 3,641 / 7,085 | 728.1 / 682.2 |
+
+The complete raw result is
+`/srv/meshify/.meshify-work/build/pilsner/evidence/host-startup-941aeb56.json`.
+The benchmark includes upstream TypeScript bootstrap helpers and is a Linux
+daemon comparison; it does not qualify packaged desktop startup on other OSes.
+
 The 2026-12-15 Linux run compared that same optimized Community CLI and its
 matching worker with the published npm packages for both pinned versions.
 Each column shows median / p95 / p99 (nearest rank). Nine rotating starts
