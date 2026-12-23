@@ -128,7 +128,7 @@
       "tar": "8.1.10",
       "minimatch@^10": "11.0.13"
     },
-    "axios@^1": "1.20.0",
+    "axios@^1": "1.21.0",
     "brace-expansion@^1": "1.1.21",
     "brace-expansion@^2": "2.1.8",
     "browserslist@^4": "4.28.7",
