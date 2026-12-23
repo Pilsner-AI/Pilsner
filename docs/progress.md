@@ -144,8 +144,11 @@ production analytics validation passed, and Chromium checked every page at
 1440, 1024, 768, 390 and 320 pixels with local assets, links, section anchors
 and the interactive demo. The contact form, mail privacy checks and worker
 tests remain green. The production Wrangler dry run read 80 assets and all
-Cloudflare bindings successfully. A live deploy awaits the new Wrangler OAuth
-authorization for the SSD-backed profile.
+Cloudflare bindings successfully. On 2026-12-23 the Worker deployed as version
+`f4ce51b2-7bc2-4490-9d25-0c92d2c6463b` to both custom domains. The first HTTPS
+verification returned 200 for all three new pages, with one GA container and
+no plaintext `@pilsner.app` address; repeated edge probes were stopped after
+Cloudflare began rate limiting the checker.
 
 The latest self-hosted package run still stopped at Debian image bootstrap
 because Docker Desktop received invalid `InRelease` signatures from the Debian
