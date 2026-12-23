@@ -66,6 +66,13 @@ passed, and Expo emitted 26 web bundles and 45 assets from 6,326 modules.
 Evidence:
 `/srv/meshify/.meshify-work/build/pilsner/evidence/app-web-build-20261223.log`.
 
+The 30-pair Linux startup comparison also passed for the release-profile CLI
+against both pinned Paseo hosts. Pilsner's fresh-start median was 127.8 ms
+(p95 1.13 s) with 30,290 KiB median RSS, and warm-start median was 13.2 ms
+(p95 28.5 ms). Paseo 0.20.1 and 0.21.3 remained in the multi-second startup
+and hundreds-of-megabytes RSS range. Raw evidence is
+`/srv/meshify/.meshify-work/build/pilsner/evidence/host-startup-941aeb56.json`.
+
 On 2026-12-23, commit `b0bdd543` patched the open JavaScript dependency
 findings in the workspace and frozen Paseo fixtures. The resolved graph uses
 `es-toolkit` 1.53.1, `jsdom` 28.0.0, `@types/jsdom` 30.0.0 and `parse5` 8.1.1.
