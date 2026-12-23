@@ -16,6 +16,7 @@ const WAL_RETAINED_BYTES: u64 = 8 * 1024 * 1024;
 const WAL_HIGH_WATER_BYTES: u64 = 16 * 1024 * 1024;
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
 const TRIM_RETRY_INTERVAL: Duration = Duration::from_secs(1);
+const PRESSURE_PAUSE: Duration = Duration::from_millis(25);
 
 #[derive(Clone)]
 pub(super) struct CheckpointWake {
@@ -44,9 +45,15 @@ impl BackgroundCheckpoint {
         let thread = thread::Builder::new()
             .name("pilsner-checkpoint".to_owned())
             .spawn(move || {
-                while pending.recv().is_ok() && !stopping.load(Ordering::Acquire) {
+                while !stopping.load(Ordering::Acquire) {
                     if under_pressure.load(Ordering::Acquire) {
+                        // The writer owns the trim attempt. Do not busy-spin
+                        // while it holds the pressure flag or retries later.
+                        thread::sleep(PRESSURE_PAUSE);
                         continue;
+                    }
+                    if pending.recv().is_err() {
+                        break;
                     }
                     if let Some(diagnostics) = &diagnostics {
                         let start = Instant::now();

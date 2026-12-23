@@ -42,6 +42,12 @@ workspace then passed `cargo test --locked --workspace` with 991 tests across
 179 suites, zero failures and 34 intentional ignores. CI run `51388098884`
 passed all ten jobs for commit `e734351a`.
 
+The WAL checkpoint worker now yields for 25 ms while the writer owns a
+high-pressure trim, avoiding a CPU busy-loop during long or failed trim
+attempts. The focused checkpoint test and strict daemon Clippy pass; this is
+an operational improvement and does not by itself qualify the open 24-hour
+stability gate.
+
 The `browser_host` parity row (`CAP-6CD64A953CD7`) is now verified from the
 client handshake tests and 68 browser-automation protocol/schema tests. This
 covers old/new registration compatibility; a real Rust browser automation
