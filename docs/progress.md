@@ -54,6 +54,11 @@ replays, 40 restart replays, zero worker errors, exact provider ledgers,
 checkpoint diagnostics and SQLite integrity. This is a passing rehearsal;
 the 24-hour stability qualification remains open.
 
+The latest self-hosted package run still stopped at Debian image bootstrap
+because Docker Desktop received invalid `InRelease` signatures from the Debian
+mirrors. Apt verification remains enabled; package qualification is waiting on
+the runner's Docker image or network cache repair.
+
 The `browser_host` parity row (`CAP-6CD64A953CD7`) is now verified from the
 client handshake tests and 68 browser-automation protocol/schema tests. This
 covers old/new registration compatibility; a real Rust browser automation

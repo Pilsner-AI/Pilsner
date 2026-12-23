@@ -37,6 +37,12 @@ the terminal replay fixture created its runtime directory with mode 0755 and
 the CLI correctly refused it. CI now enforces `umask 077`, uses the Docker
 work volume for Rust tempfiles, and explicitly sets the fixture runtime mode.
 
+Package run `51401810919` still failed while building the Community image:
+Debian `InRelease` signatures were invalid even after clearing apt lists,
+enabling retries and switching the image sources to HTTPS. Do not bypass apt
+signature verification; repair or refresh the runner's Docker image/network
+cache before treating package qualification as a source failure.
+
 Subscription compatibility: qualify remaining attention, permission,
 catalog and terminal interactions on older sockets. Keep agent and terminal
 visibility scoped; do not introduce blanket legacy broadcasts. Check
