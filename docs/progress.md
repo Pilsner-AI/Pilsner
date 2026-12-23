@@ -15,6 +15,22 @@ Terminal replay unit 142 now serializes bounded scrollback without synthetic pad
 Development snapshot: 2026-12-21 UTC. The repository is a working development
 build. Do not describe it as release-qualified. See backlog.md for remaining gates.
 
+On 2026-12-23, the independent Community export at
+`/srv/meshify/.meshify-work/build/pilsner/release/community-146-5d481238`
+passed from the clean `5d481238` tree: 7,098 source entries verified with
+zero checksum mismatches, 32 Cargo manifests, 28 npm manifests, the complete
+exported Rust test suite, and 142 offline Community journeys. The export
+contains no private Git history or Enterprise source. A release-profile CLI
+was also built at
+`/srv/meshify/.meshify-work/build/pilsner/cargo/prod-release/release/pilsner`.
+
+The release-profile 24-hour stability qualification started on 2026-12-23
+with 20 mixed workers, two planned restarts, nine-second resource samples,
+checkpoint diagnostics and a fresh SSD output at
+`/srv/meshify/.meshify-work/build/pilsner/benchmarks/host-24h-5d481238.jsonl`.
+It remains in progress; no pass is claimed until the harness records a
+`complete` record with `outcome: pass`.
+
 On 2026-12-23, commit `b0bdd543` patched the open JavaScript dependency
 findings in the workspace and frozen Paseo fixtures. The resolved graph uses
 `es-toolkit` 1.53.1, `jsdom` 28.0.0, `@types/jsdom` 30.0.0 and `parse5` 8.1.1.
