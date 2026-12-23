@@ -23,14 +23,14 @@ writer transaction volume and recovery of started operations without
 extending the 25-second deadline or inferring failure from a lost reply.
 Require a passing rehearsal before the next long run.
 
-The self-hosted CI run `51378069936` had one non-deterministic daemon unit
-failure in `skills::selection::tests::partial_save_keeps_prior_selection_until_an_explicit_retry`.
-The focused test and the complete 121-test daemon library suite pass locally
-under the guarded Meshify launcher, including five consecutive runs with
-default test threading (605/605). Recurrence check `51384880600` passed all
-ten jobs on `2a636b38`, so no publication-code change was needed. Capture the
-individual assertion state and filesystem type before changing the algorithm
-if a future runner failure recurs.
+The self-hosted CI runs `51378069936` and `51391723293` failed in
+`skills::selection::tests::partial_save_keeps_prior_selection_until_an_explicit_retry`,
+while `51384880600` and `51388098884` passed. The focused test and complete
+121-test daemon library suite pass locally under the guarded Meshify launcher,
+including five consecutive default-thread runs (605/605). The test now reports
+the authorization result, first publication state and second-root state
+separately; use the next runner result to identify the failing invariant before
+changing the publication algorithm.
 
 Subscription compatibility: qualify remaining attention, permission,
 catalog and terminal interactions on older sockets. Keep agent and terminal

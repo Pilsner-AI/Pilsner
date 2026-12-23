@@ -234,7 +234,18 @@ mod tests {
             );
             Ok(())
         });
-        assert!(stopped.is_err() && first.is_file() && !second.exists());
+        assert!(
+            stopped.is_err(),
+            "authorization withdrawal unexpectedly succeeded"
+        );
+        assert!(
+            first.is_file(),
+            "first skill publication missing after failed save: {stopped:?}"
+        );
+        assert!(
+            !second.exists(),
+            "second skill was published after authorization withdrawal: {stopped:?}"
+        );
         let cached = fs::read(home.join("skills.json"))?;
         let view = run(Command::Status)?;
         assert_eq!(view["state"], "drift");
