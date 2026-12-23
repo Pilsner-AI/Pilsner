@@ -31,6 +31,20 @@ checkpoint diagnostics and a fresh SSD output at
 It remains in progress; no pass is claimed until the harness records a
 `complete` record with `outcome: pass`.
 
+The release-profile terminal benchmark passed on the short SSD temp root. Raw
+WebSocket input measured 0.378 ms p50 and 0.576 ms p95 with 20 concurrent
+streams. Chromium 155 at 1440x900 measured 9.4 ms p50 and 15.8 ms p95 input
+round-trip, with 26.6 ms p50 and 33.4 ms p95 DOM delivery under the same
+load; all 20 synthetic agent streams delivered their complete output. Full
+results are in
+`/srv/meshify/.meshify-work/build/pilsner/evidence/terminal-browser-5d481238.log`.
+
+The daemon now serializes first-use terminal-worker discovery per host. This
+prevents concurrent list/script/terminal requests from racing on the private
+worker registration while leaving steady-state terminal operations concurrent.
+Formatting and the full daemon library suite passed for this revision:
+121 tests, zero failures.
+
 On 2026-12-23, commit `b0bdd543` patched the open JavaScript dependency
 findings in the workspace and frozen Paseo fixtures. The resolved graph uses
 `es-toolkit` 1.53.1, `jsdom` 28.0.0, `@types/jsdom` 30.0.0 and `parse5` 8.1.1.

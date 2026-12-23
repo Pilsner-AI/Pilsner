@@ -187,6 +187,10 @@ struct Host {
     agent_imports: tokio::sync::Semaphore,
     terminals: pilsner_terminal_bridge::TerminalCatalog,
     terminal_admission: tokio::sync::RwLock<()>,
+    // Only one caller may launch the host terminal worker. Other terminal
+    // operations can continue sharing the admission read lock, but concurrent
+    // first-use launches race on the private worker record.
+    terminal_launch: Mutex<()>,
     terminal_activity: Arc<terminal_activity::Monitor>,
     script_ports: Arc<Mutex<scripts::Ports>>,
     project_edits: Arc<tokio::sync::Semaphore>,
@@ -418,6 +422,7 @@ async fn serve_inner(
         agent_imports: tokio::sync::Semaphore::new(4),
         terminals: Default::default(),
         terminal_admission: tokio::sync::RwLock::new(()),
+        terminal_launch: Mutex::new(()),
         terminal_activity: Default::default(),
         script_ports: Default::default(),
         project_edits: Arc::new(tokio::sync::Semaphore::new(8)),

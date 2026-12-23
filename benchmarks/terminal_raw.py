@@ -68,7 +68,11 @@ def measure(root, endpoint, count, streams):
                    + shlex.join([sys.executable, "-I", "-B", "pulse.py"]))
         wire.send("create_terminal_request", requestId=request, cwd=str(root / "Timing"),
                   command="/bin/sh", args=["-c", command])
-        terminal_id = wire.receive("create_terminal_response", request)["terminal"]["id"]
+        # A fresh host publishes its endpoint before the terminal worker has
+        # necessarily completed its first spawn. Keep benchmark setup bounded
+        # separately from the latency samples instead of treating that startup
+        # window as a terminal round-trip failure.
+        terminal_id = wire.receive("create_terminal_response", request, timeout=30)["terminal"]["id"]
         request = str(uuid4())
         wire.send("subscribe_terminal_request", requestId=request, terminalId=terminal_id,
                   restore={"mode": "live"})

@@ -101,6 +101,9 @@ def desktop_artifacts(desktop, binary, dist):
 
 
 def trial(binary, dist, samples, streams, desktop=None, *, raw=False, pixel=None, typing=False):
+    # The daemon and terminal worker require private homes even when the
+    # benchmark is launched from a shell with a permissive umask.
+    os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix="term-ui-") as scratch:
         root = Path(scratch).resolve()
         home = root / "home"

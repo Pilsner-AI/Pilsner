@@ -330,7 +330,13 @@ impl Host {
             std::env::consts::EXE_SUFFIX
         ));
         let record = self.home.join("runtime/worker.json");
-        let client = TerminalClient::ensure(&record, &path).await?;
+        let client = {
+            // A daemon can receive list, script and terminal requests at the
+            // same time. Serialize only worker discovery/launch so they share
+            // one authenticated record instead of spawning competing workers.
+            let _launch = self.terminal_launch.lock().await;
+            TerminalClient::ensure(&record, &path).await?
+        };
         if self.observe_terminals(&client).await.is_err() {
             tracing::warn!("Terminal activity unavailable; will retry on next attachment");
         }
