@@ -7,6 +7,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
+| M1.09 Binary frame parity | Verified locally | Coordinator | `FRAME-121B620A7910`, `FRAME-1B4E4EA77F63` and `FRAME-E3736820B85B` now reference four protocol suites; 33 binary diff/demux/terminal/file-transfer tests passed. |
 | M1.07 Browser host handshake | Verified protocol compatibility | Coordinator | `CAP-6CD64A953CD7` now has client handshake evidence plus 68 browser-automation schema tests. A real Rust browser broker remains a separate open implementation item. |
 | M9.10 Community export 145 | Verified locally | Coordinator | `a466846b`: 7,098 exact source checksums, 29 independent manifests, full exported Rust workspace test suite, and 142 offline Community journeys. The export includes the corrected schema fixtures and dependency remediation. |
 | M0.09 Dependency alerts 145 | Partial; Axios verified | Coordinator | `34be01b1`: Axios 1.21.0 resolves in workspace and desktop; `npm ls axios` is clean and the six DOM suites (25 tests) pass after generated package builds. Domutils alerts 389-400 are dismissed as tolerable risk because css-select 5 and React Native SVG require the domutils 3 adapter; forcing domutils 4 breaks selector calls. |

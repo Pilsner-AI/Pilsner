@@ -42,6 +42,11 @@ client handshake tests and 68 browser-automation protocol/schema tests. This
 covers old/new registration compatibility; a real Rust browser automation
 broker is still an implementation gap.
 
+Four protocol binary-frame suites then passed 33 tests for diff encoding,
+demultiplexing, terminal frames and file-transfer frames. The three matching
+parity rows are now verified; the ledger has 734 inventoried and 636 verified
+items.
+
 ## What has run
 
 All ten integration jobs for b7af5396 and its dependency submission passed

@@ -6003,18 +6003,18 @@
     "capability": "diff.ts",
     "source": "paseo/packages/protocol/src/binary-frames/diff.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Golden frames and malformed input",
-    "evidence": []
+    "evidence": ["apps/workspace/packages/protocol/src/binary-frames/diff.test.ts"]
   },
   {
     "id": "FRAME-1B4E4EA77F63",
     "capability": "demux.ts",
     "source": "paseo/packages/protocol/src/binary-frames/demux.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Golden frames and malformed input",
-    "evidence": []
+    "evidence": ["apps/workspace/packages/protocol/src/binary-frames/demux.test.ts"]
   },
   {
     "id": "FRAME-2E8F6C27DBAF",
@@ -6073,9 +6073,14 @@
     "capability": "index.ts",
     "source": "paseo/packages/protocol/src/binary-frames/index.ts",
     "target": "transport",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Golden frames and malformed input",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/protocol/src/binary-frames/diff.test.ts",
+      "apps/workspace/packages/protocol/src/binary-frames/demux.test.ts",
+      "apps/workspace/packages/protocol/src/binary-frames/terminal.test.ts",
+      "apps/workspace/packages/protocol/src/binary-frames/file-transfer.test.ts"
+    ]
   },
   {
     "id": "HUB-174224C6D431",
