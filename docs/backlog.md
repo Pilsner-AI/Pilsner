@@ -26,8 +26,11 @@ Require a passing rehearsal before the next long run.
 The self-hosted CI run `51378069936` had one non-deterministic daemon unit
 failure in `skills::selection::tests::partial_save_keeps_prior_selection_until_an_explicit_retry`.
 The focused test and the complete 121-test daemon library suite pass locally
-under the guarded Meshify launcher. Keep the next CI result as the recurrence
-check before changing production code.
+under the guarded Meshify launcher, including five consecutive runs with
+default test threading (605/605). Keep the next CI result as the recurrence
+check before changing production code; if it recurs, capture the individual
+assertion state and filesystem type from the runner before altering the
+publication algorithm.
 
 Subscription compatibility: qualify remaining attention, permission,
 catalog and terminal interactions on older sockets. Keep agent and terminal
