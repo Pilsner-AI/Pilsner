@@ -23,6 +23,16 @@ writer transaction volume and recovery of started operations without
 extending the 25-second deadline or inferring failure from a lost reply.
 Require a passing rehearsal before the next long run.
 
+The release-profile 24-hour run for `5d481238` is now active with 20 mixed
+workers, two restarts and checkpoint diagnostics. Its output is
+`/srv/meshify/.meshify-work/build/pilsner/benchmarks/host-24h-5d481238.jsonl`;
+the gate remains open until the final `complete` record is a pass.
+
+The 30-pair release startup comparison passed on Linux for Pilsner and both
+pinned Paseo hosts. Pilsner's fresh and warm medians were 128 ms and 13 ms,
+with 29.6 MiB median RSS. The raw result is
+`/srv/meshify/.meshify-work/build/pilsner/evidence/host-startup-941aeb56.json`.
+
 The self-hosted CI runs `51378069936` and `51391723293` failed in
 `skills::selection::tests::partial_save_keeps_prior_selection_until_an_explicit_retry`,
 while `51384880600` and `51388098884` passed. The focused test and complete
