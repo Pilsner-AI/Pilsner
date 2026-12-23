@@ -37,6 +37,13 @@ implementation but fails its resize assertion: the current view omits the
 until that pinned compatibility difference is resolved; the Rust and detached
 PTY replay checks remain passing.
 
+On 2026-12-23, the guarded production site export passed the Chromium preview
+matrix on five viewport widths (55 public pages), GA4/CSP/privacy validation
+on 56 pages, and all nine Cloudflare contact-worker tests. The private Rust
+workspace then passed `cargo test --locked --workspace` with 991 tests across
+179 suites, zero failures and 34 intentional ignores. CI run `51388098884`
+passed all ten jobs for commit `e734351a`.
+
 The `browser_host` parity row (`CAP-6CD64A953CD7`) is now verified from the
 client handshake tests and 68 browser-automation protocol/schema tests. This
 covers old/new registration compatibility; a real Rust browser automation
