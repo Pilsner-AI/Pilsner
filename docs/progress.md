@@ -57,6 +57,7 @@ qualification tests passed with only the two explicit fleet-scale opt-ins
 ignored. Billing contact, payment, receipt and reconciliation tests passed;
 the outbox test requiring an issuer executable remains intentionally ignored.
 Issuer signing and offline-capacity tests passed. Evidence:
+strict Clippy also passed for all three workspaces. Evidence:
 `/srv/meshify/.meshify-work/build/pilsner/evidence/enterprise-commercial-tests-20261223.log`.
 
 On 2026-12-23, commit `b0bdd543` patched the open JavaScript dependency
