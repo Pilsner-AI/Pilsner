@@ -111,16 +111,17 @@ await withPinnedClients(deps, release, main, async (label, { WSOutboundMessageSc
     assert.equal(priorState.lines.filter(line => line.text).map(line => line.text).join(""),
       original.lines.filter(line => line.text).map(line => line.text).join(""), `${label}: legacy text survives`);
     assert.ok(priorState.lines.some(line => line.text.includes("VIEW:")));
-    // The consume calls already deliver the live frame to the reattached
-    // terminals. Apply it only to the two independent reference terminals.
-    for (const terminal of [reference, upstream]) {
+    // Apply the validated live frame to every terminal before comparing the
+    // post-resize state. The router callback above only records the frame;
+    // it does not emulate the UI terminal's write call.
+    for (const terminal of [reference, upstream, current, prior]) {
       const live = bytes(liveAnsi);
       await write(terminal, live);
     }
     const currentState = state(current);
     const referenceState = state(reference);
     const logical = value => value.lines.filter(line => line.text).map(line => line.text).join("");
-    assert.equal(logical(currentState), logical(referenceState).replace("LIVE-UPDATE", ""), `${label}: replay before live output`);
+    assert.equal(logical(currentState), logical(referenceState), `${label}: replay and live output`);
     for (const width of [cols * 2, cols]) {
       for (const terminal of [reference, upstream, current]) terminal.resize(width, rows + 2);
       const resized = state(current);

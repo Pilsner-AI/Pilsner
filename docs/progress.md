@@ -10,7 +10,7 @@ manifests, the full exported Rust workspace test suite, and all 142 offline
 Community journeys. The export is stored at
 `/srv/meshify/.meshify-work/build/pilsner/release/community-145-a466846b`.
 
-Terminal replay unit 139 now serializes bounded scrollback without synthetic padding, preserves hard breaks, soft-wrap seams, styles, wide cells, cursor state and input modes, and keeps old padded worker responses compatible in the bridge. The Rust terminal and bridge suites pass (14 terminal unit tests, 4 drain tests, 1 scripts test, 3 graphical bridge tests), the CLI builds, and `terminal_reflow_journey.py` passes a real detached PTY reconnect with live output. The xterm comparator has been added and exercises both frozen serializers, but its cached `@xterm/headless` and `@xterm/addon-serialize` dependencies were absent during the final run.
+Terminal replay unit 142 now serializes bounded scrollback without synthetic padding, preserves hard breaks, soft-wrap seams, styles, wide cells, cursor state and input modes, and keeps old padded worker responses compatible in the bridge. The Rust terminal and bridge suites pass (14 terminal unit tests, 4 drain tests, 1 scripts test, 3 graphical bridge tests), the CLI builds, and `terminal_reflow_journey.py` passes a real detached PTY reconnect with live output. The pinned xterm comparator now passes Paseo 0.20.1 and 0.21.3 after correcting the row wrap boundary and comparator live-frame setup.
 
 Development snapshot: 2026-12-21 UTC. The repository is a working development
 build. Do not describe it as release-qualified. See backlog.md for remaining gates.
@@ -30,12 +30,10 @@ css-select 5/React Native SVG causes `adapter.isTag` failures, while css-select
 7 is outside the current native dependency range. GitHub alerts 389-400 are
 dismissed as tolerable risk with that compatibility limitation recorded.
 
-The guarded terminal reflow capture for export 145 passed on the Meshify SSD.
-With xterm dependencies available, the comparator reaches the pinned 0.20.1
-implementation but fails its resize assertion: the current view omits the
-`LIVE-UPDATE` bytes that the reference retains. The comparator remains open
-until that pinned compatibility difference is resolved; the Rust and detached
-PTY replay checks remain passing.
+The guarded terminal reflow capture for the fixed replay passes on the Meshify
+SSD. Both pinned implementations retain hard breaks, scrollback, live output
+and cursor state through the 32-column resize and return to the original
+width. The Rust and detached PTY replay checks remain passing.
 
 On 2026-12-23, the guarded production site export passed the Chromium preview
 matrix on five viewport widths (55 public pages), GA4/CSP/privacy validation

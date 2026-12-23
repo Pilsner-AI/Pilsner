@@ -187,7 +187,11 @@ impl TerminalReplay {
                     let continues = if start + row - overlap + 1 == history_end {
                         seam.is_some()
                     } else {
-                        screen.row_wrapped(u16::try_from(row + 1).unwrap())
+                        // `row_wrapped` describes whether the current row
+                        // continues the row above it. The formatted row is
+                        // already identified by `row`, so looking ahead would
+                        // lose hard breaks at history boundaries.
+                        screen.row_wrapped(u16::try_from(row).unwrap())
                     };
                     (data, continues)
                 })
