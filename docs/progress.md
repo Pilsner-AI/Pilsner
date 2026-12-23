@@ -9,6 +9,15 @@ Terminal replay unit 139 now serializes bounded scrollback without synthetic pad
 Development snapshot: 2026-12-21 UTC. The repository is a working development
 build. Do not describe it as release-qualified. See backlog.md for remaining gates.
 
+On 2026-12-23, commit `b0bdd543` patched the open JavaScript dependency
+findings in the workspace and frozen Paseo fixtures. The resolved graph uses
+`es-toolkit` 1.53.1, `jsdom` 28.0.0, `@types/jsdom` 30.0.0 and `parse5` 8.1.1.
+Six DOM-heavy suites passed 25 tests, `npm ls` exited cleanly, both fixture
+installs resolved parse5 8.1.1, and the two frozen Paseo CLIs printed help.
+The app typecheck remains blocked by pre-existing React Native layout errors
+unrelated to these packages. GitHub's Dependabot scan has not yet refreshed
+the two fixture alerts.
+
 ## What has run
 
 All ten integration jobs for b7af5396 and its dependency submission passed

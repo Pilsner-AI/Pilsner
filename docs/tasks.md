@@ -7,6 +7,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
+| M0.09 Dependency alerts 144 | Verified locally | Coordinator | `b0bdd543`: workspace resolves `es-toolkit` 1.53.1, `jsdom` 28.0.0, `@types/jsdom` 30.0.0 and `parse5` 8.1.1; both frozen fixture locks use parse5 8.1.1. Six DOM suites (25 tests), `npm ls`, two fixture installs and both Paseo CLI help smoke checks passed. GitHub alert closure is pending Dependabot refresh. |
 | M2.04, M3.11 Terminal replay 139 | Verified locally | Rust terminal/bridge suite, CLI build, PTY reconnect journey and pinned frame capture pass. Xterm comparator code is present; cached @xterm dependencies were unavailable for the final run. |
 | M0.08 Integration 137 | Running | Coordinator | f9cef550: GitHub workflow 50845930641 was pending at last inspection; monitor without blocking local work. |
 | M2.06, M4.10 Timeline notifications 138 | Verified locally | Modern and legacy live/history/restart captures, CLI rendering, both pinned schemas. See notifications-138-integrated-02.log. |

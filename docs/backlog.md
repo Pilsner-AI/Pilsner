@@ -288,7 +288,12 @@ Explicit idle limits use the polling connector's current-turn observations.
 Qualify native daemon event timing, very short windows and slow remote
 connections against the frozen upstream service.
 
-Dependency remediation: preserve the historical measurements and use the
+Dependency remediation: commit `b0bdd543` patches the current JavaScript parser
+findings in the workspace and frozen fixtures (`es-toolkit` 1.53.1, `jsdom`
+28.0.0, `@types/jsdom` 30.0.0 and `parse5` 8.1.1). Focused DOM tests,
+dependency-tree validation and both fixture CLI smoke checks pass; wait for
+GitHub's next Dependabot scan before treating the remote alerts as closed.
+Preserve the historical measurements and use the
 separate patched-transport-3 track for new runs. The benchmark alerts cleared
 at c8ad964, before six new SemVer findings across graphs. At 0575683 there
 were 46 open alerts, none critical. At 7f9044c there were 40 open, none
