@@ -138,6 +138,15 @@ replays, 40 restart replays, zero worker errors, exact provider ledgers,
 checkpoint diagnostics and SQLite integrity. This is a passing rehearsal;
 the 24-hour stability qualification remains open.
 
+The public site now includes dedicated Security, Integrations and Changelog
+pages. The guarded Rust exporter emitted 58 public pages and a 58-URL sitemap;
+production analytics validation passed, and Chromium checked every page at
+1440, 1024, 768, 390 and 320 pixels with local assets, links, section anchors
+and the interactive demo. The contact form, mail privacy checks and worker
+tests remain green. The production Wrangler dry run read 80 assets and all
+Cloudflare bindings successfully. A live deploy awaits the new Wrangler OAuth
+authorization for the SSD-backed profile.
+
 The latest self-hosted package run still stopped at Debian image bootstrap
 because Docker Desktop received invalid `InRelease` signatures from the Debian
 mirrors. Apt verification remains enabled; package qualification is waiting on
