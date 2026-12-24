@@ -196,12 +196,13 @@ pub async fn launch(
     mut request: LaunchRequest,
     listener: Option<PermissionListener>,
 ) -> Result<ProviderRun, ProviderError> {
+    // Apply provider-independent instruction validation before the deterministic mock shortcut.
+    codex_instructions::validate(&request)?;
     if request.provider == Provider::Mock {
         return launch_mock(request);
     }
     crate::codex_controls::validate(&request)?;
     crate::acp_selection::validate_boolean_options(&request)?;
-    codex_instructions::validate(&request)?;
     crate::codex_schema::prepare(&mut request)?;
     request.provider.validate_prompt_images(&request.images)?;
     crate::thinking::prepare(&mut request)?;
