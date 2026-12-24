@@ -437,32 +437,41 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
         }
       }
     };
+    const subscribeWorkspaceArchive = (workspaceId: string) => {
+      if (archiveSubscriptions.has(workspaceId)) return;
+      const observation = client.observeAgentArchive(workspaceId);
+      archiveSubscriptions.set(workspaceId, observation);
+      void observation.ready.catch((error) => {
+        console.warn("[Session] archive subscription failed", { serverId, workspaceId, error });
+      });
+      observation.subscribe({
+        snapshot: (snapshot) => applyArchiveSnapshot({ workspaceId, ...snapshot }),
+        update: (message) => {
+          if (message.type !== "agent.archive.update") return;
+          applyArchiveSnapshot({ workspaceId, delta: message.payload.event });
+        },
+      });
+    };
     const ensureArchiveSubscriptions = (agentIds: string[]) => {
       const session = useSessionStore.getState().sessions[serverId];
       const workspaceIds = new Set<string>();
       for (const agentId of agentIds) {
         const workspaceId = session?.agents.get(agentId)?.workspaceId;
         if (workspaceId) workspaceIds.add(workspaceId);
+        else {
+          // A restored layout can be visible before directory hydration. Fetch the agent once so
+          // this page still subscribes to its workspace archive head.
+          void client
+            .fetchAgent({ agentId })
+            .then((result) => {
+              const workspaceId = result?.agent.workspaceId;
+              if (workspaceId) subscribeWorkspaceArchive(workspaceId);
+            })
+            .catch(() => undefined);
+        }
       }
       for (const workspaceId of session?.workspaces.keys() ?? []) workspaceIds.add(workspaceId);
-      for (const workspaceId of workspaceIds) {
-        if (archiveSubscriptions.has(workspaceId)) continue;
-        const observation = client.observeAgentArchive(workspaceId);
-        archiveSubscriptions.set(workspaceId, observation);
-        void observation.ready.catch((error) => {
-          console.warn("[Session] archive subscription failed", { serverId, workspaceId, error });
-        });
-        observation.subscribe({
-          snapshot: (snapshot) => applyArchiveSnapshot({ workspaceId, ...snapshot }),
-          update: (message) => {
-            if (message.type !== "agent.archive.update") return;
-            applyArchiveSnapshot({
-              workspaceId,
-              delta: message.payload.event,
-            });
-          },
-        });
-      }
+      for (const workspaceId of workspaceIds) subscribeWorkspaceArchive(workspaceId);
     };
     viewedTimelineSyncRef.current = sync;
     setViewedTimelineSync(serverId, sync);
