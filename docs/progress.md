@@ -1,5 +1,16 @@
 # Integration evidence
 
+## Current release evidence (2026-12-24)
+
+The independent Community export from the current `main` commit
+`bf5c0350aaec0dc42edec03174c4147a81c0c200` passed its guarded offline check.
+The export contains 7,099 exact source checksums, 32 Cargo manifests, 28 npm
+manifests and no private or Enterprise paths. `cargo metadata` found 29
+independent workspace packages, the complete exported Rust test suite passed,
+and all 142 offline Community journeys passed. The export is stored at
+`/srv/meshify/.meshify-work/build/pilsner/release/community-149-bf5c0350`.
+Evidence: `/srv/meshify/.meshify-work/build/pilsner/evidence/community-export-149-20261224.json`.
+
 On 2026-12-24, Community export 147 passed from the clean `4e212c9b`
 tree: 7,099 source checksums with zero mismatches, 32 Cargo manifests, 28
 npm manifests, the complete exported Rust test suite, and all 142 offline
