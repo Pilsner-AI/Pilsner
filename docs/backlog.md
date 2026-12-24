@@ -5,9 +5,12 @@ scripts/parity.py --release to see whether the evidence gate is open. One
 row can refer to a protocol frame, screen or entire integration; counts
 are not a percent-complete estimate.
 
-The 2026-12-24 GitHub App review found open Dependabot alerts #293 (`rsa` via
-`openidconnect 4.1.0`) and #268 (`glib` in the GPUI native dependency). The
-currently open Dependabot PRs 40, 41, 71, and 75-83 are not merge-safe because
+The 2026-12-24 GitHub App review found open Dependabot alert #293 (`rsa` via
+`openidconnect 4.1.0`). Alert #268 (`glib` in the GPUI native dependency) was
+dismissed as `not_used` because that experimental renderer is outside the
+Community and Enterprise production builds. Evidence:
+`/srv/meshify/.meshify-work/build/pilsner/evidence/dependabot-alert-268-dismissed-20261224.json`.
+The currently open Dependabot PRs 40, 41, 71, and 75-83 are not merge-safe because
 their browser, Community, package, or native qualification checks are failing
 or historically incomplete. Do not merge them automatically. Evidence:
 `/srv/meshify/.meshify-work/build/pilsner/evidence/dependabot-review-20261224.json`.
