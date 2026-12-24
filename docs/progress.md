@@ -174,6 +174,12 @@ the guarded SSD target. CLI help and an isolated daemon start/status/stop smoke
 passed. Artifact hashes and paths are recorded in
 `/srv/meshify/.meshify-work/build/pilsner/evidence/production-artifacts-20261224.json`.
 
+The same binaries are packaged as the reproducible Linux x86_64 candidate
+`/srv/meshify/.meshify-work/build/pilsner/release/pilsner-linux-x86_64-0.1.0.tar.gz`.
+The archive contains the CLI, terminal worker, README, Apache and FSL licenses,
+and NOTICE; its SHA-256 is
+`fc37e7de6a14e2c82c9dda73853783776ab6bc3b22ffae4938f9b647b36a577f`.
+
 Four protocol binary-frame suites then passed 33 tests for diff encoding,
 demultiplexing, terminal frames and file-transfer frames. The three matching
 parity rows are now verified; the ledger has 734 inventoried and 636 verified
