@@ -2,6 +2,19 @@
 
 ## Current release evidence (2026-12-24)
 
+The isolated service qualification pass completed on the SSD-backed Docker
+engine at commit `f0f8bc3a6dec0c1bb526d9eb1f8bb427fd9ddd21`. Hub PostgreSQL
+passed 31 scenarios; Enterprise management passed its full locked suite plus
+both 1,000-machine fleet tests; managed-host passed six policy/automation
+tests; the issuer passed both signing/capacity tests; and billing passed the
+lost-reply fulfillment test with issuer redelivery. Raw logs and exit markers
+are under `/srv/meshify/.meshify-work/build/pilsner/evidence/`, with the
+structured record at
+`/srv/meshify/.meshify-work/build/pilsner/evidence/hub-enterprise-commercial-20261224.json`.
+This is isolated qualification evidence. External customer Hub deployment,
+identity-provider, Stripe live-mode and native-platform qualification remain
+release gates. The requested 24-hour soak was not restarted.
+
 The independent Community export from the fixed source revision
 `1762b5645fbed1322121976d580f8b65439d6cce` passed its guarded offline check.
 The export contains 7,099 exact source checksums, 32 Cargo manifests, 28 npm
