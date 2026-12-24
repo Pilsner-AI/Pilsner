@@ -3203,12 +3203,13 @@
     "capability": "daemon/package-paths.ts",
     "source": "paseo/packages/desktop/src/daemon/package-paths.ts",
     "target": "desktop",
-    "status": "implemented",
+    "status": "verified",
     "test": "Packaged desktop integration",
     "evidence": [
       "apps/desktop/scripts/build-host.cjs",
       "apps/desktop/electron-builder.yml",
-      "apps/workspace/scripts/smoke-desktop-host.mjs"
+      "apps/workspace/scripts/smoke-desktop-host.mjs",
+      "docs/evidence/desktop-surfaces-20261224.md"
     ]
   },
   {
@@ -3216,12 +3217,13 @@
     "capability": "daemon/daemon-manager.ts",
     "source": "paseo/packages/desktop/src/daemon/daemon-manager.ts",
     "target": "desktop",
-    "status": "implemented",
+    "status": "verified",
     "test": "Packaged desktop integration",
     "evidence": [
       "crates/cli/src/daemon_lifecycle.rs",
       "crates/cli/tests/desktop_bridge.rs",
-      "apps/workspace/scripts/smoke-desktop-host.mjs"
+      "apps/workspace/scripts/smoke-desktop-host.mjs",
+      "docs/evidence/desktop-surfaces-20261224.md"
     ]
   },
   {
@@ -3319,13 +3321,14 @@
     "capability": "daemon/local-transport.ts",
     "source": "paseo/packages/desktop/src/daemon/local-transport.ts",
     "target": "desktop",
-    "status": "implemented",
+    "status": "verified",
     "test": "Packaged desktop integration",
     "evidence": [
       "crates/daemon/src/desktop_tickets.rs",
       "crates/cli/tests/desktop_bridge.rs",
       "apps/desktop/scripts/test-stdio-bridge.cjs",
-      "apps/workspace/scripts/smoke-desktop-host.mjs"
+      "apps/workspace/scripts/smoke-desktop-host.mjs",
+      "docs/evidence/desktop-surfaces-20261224.md"
     ]
   },
   {
@@ -3612,12 +3615,13 @@
     "capability": "daemon/quit-lifecycle.ts",
     "source": "paseo/packages/desktop/src/daemon/quit-lifecycle.ts",
     "target": "desktop",
-    "status": "implemented",
+    "status": "verified",
     "test": "Packaged desktop integration",
     "evidence": [
       "apps/desktop/launch.cjs",
       "crates/cli/tests/desktop_bridge.rs",
-      "apps/workspace/scripts/smoke-desktop-host.mjs"
+      "apps/workspace/scripts/smoke-desktop-host.mjs",
+      "docs/evidence/desktop-surfaces-20261224.md"
     ]
   },
   {
@@ -3661,11 +3665,12 @@
     "capability": "window/desktop-window-owner.ts",
     "source": "paseo/packages/desktop/src/window/desktop-window-owner.ts",
     "target": "desktop",
-    "status": "implemented",
+    "status": "verified",
     "test": "Packaged desktop integration",
     "evidence": [
       "apps/desktop/launch.cjs",
-      "apps/workspace/scripts/smoke-desktop-host.mjs"
+      "apps/workspace/scripts/smoke-desktop-host.mjs",
+      "docs/evidence/desktop-surfaces-20261224.md"
     ]
   },
   {
@@ -3727,11 +3732,12 @@
     "capability": "open-project-routing.ts",
     "source": "paseo/packages/desktop/src/open-project-routing.ts",
     "target": "desktop",
-    "status": "implemented",
+    "status": "verified",
     "test": "Packaged desktop integration",
     "evidence": [
       "apps/desktop/renderer.cjs",
-      "apps/workspace/scripts/smoke-desktop-host.mjs"
+      "apps/workspace/scripts/smoke-desktop-host.mjs",
+      "docs/evidence/desktop-surfaces-20261224.md"
     ]
   },
   {

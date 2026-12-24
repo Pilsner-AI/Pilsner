@@ -24,7 +24,7 @@ and all 142 offline Community journeys passed. The export is stored at
 `/srv/meshify/.meshify-work/build/pilsner/release/community-151-1762b564`.
 Evidence: `/srv/meshify/.meshify-work/build/pilsner/evidence/community-export-151-20261224.json`.
 
-The parity ledger now records 878 verified, 687 inventoried, 8 implemented
+The parity ledger now records 884 verified, 687 inventoried, 2 implemented
 and 96 excluded surfaces. Twenty-one rows were closed or explicitly excluded
 from existing storage, daemon, host-link, relay, Hub reply, configuration/
 journey evidence and the empty upstream speech shell; the release parity
@@ -46,8 +46,9 @@ Four Chromium smoke fixtures then promoted the two UI and three browser rows
 covering session import, project settings, permission/question controls and
 GitHub project onboarding. Evidence is in
 `docs/evidence/ui-web-surfaces-20261224.md`. The remaining implemented rows
-are desktop-only contracts that require an Electron host bridge on this Linux
-runner.
+are the two workspace setup observation/blocked contracts; the Electron
+desktop host smoke itself now passes under Xvfb, with evidence in
+`docs/evidence/desktop-surfaces-20261224.md`.
 
 The SQLite WAL high-water trim now runs on the independent checkpoint
 connection instead of the single writer thread. The writer only sets pressure
