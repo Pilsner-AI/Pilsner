@@ -22,6 +22,10 @@ parity ledger now reports 656 verified, 714 inventoried, 204 implemented and
 95 excluded rows; release parity remains open for the remaining inventoried
 surfaces.
 
+Commit `5516bfc8` adds direct evidence for five wire surfaces and two state
+surfaces. The parity ledger now reports 663 verified, 707 inventoried, 204
+implemented and 95 excluded rows.
+
 The locked Rust workspace Clippy gate also passed with
 `cargo clippy --locked --workspace --all-targets -- -D warnings` under the
 SSD-only Meshify launcher. Evidence is recorded at
