@@ -169,6 +169,11 @@ CI result after the runner filesystem isolation fixes. This verifies the
 private runtime directory, guarded Rust tempfiles and `umask 077` changes on
 the designated runner; the earlier 51391723293 failure remains historical.
 
+On 2026-12-24 the locked release CLI and terminal worker were rebuilt under
+the guarded SSD target. CLI help and an isolated daemon start/status/stop smoke
+passed. Artifact hashes and paths are recorded in
+`/srv/meshify/.meshify-work/build/pilsner/evidence/production-artifacts-20261224.json`.
+
 Four protocol binary-frame suites then passed 33 tests for diff encoding,
 demultiplexing, terminal frames and file-transfer frames. The three matching
 parity rows are now verified; the ledger has 734 inventoried and 636 verified
