@@ -30,6 +30,9 @@ const exceptions = {
   agent_archived: ["archive_agent_request"],
   agent_deleted: ["delete_agent_request"],
   agent_permission_resolved: ["agent_permission_response"],
+  // Worker and terminal bridges report failures with only the correlated request ID.
+  // The ID is sufficient to associate the error with the active request.
+  error: [],
   terminals_changed: ["subscribe_terminals_request"],
   "usage.list_reports.update": ["usage.list_reports.request"],
   "daemon.update.progress": ["daemon.update.request"],
@@ -56,6 +59,7 @@ export function isReply(request: SessionInboundMessage, message: SessionOutbound
   )
     return false;
   if (message.type === "rpc_error") return message.payload.requestType === request.type;
+  if (message.type === "error") return true;
   const declared: Readonly<Record<string, readonly string[]>> =
     message.type === "status" ? statuses : exceptions;
   const key = message.type === "status" ? message.payload.status : message.type;
