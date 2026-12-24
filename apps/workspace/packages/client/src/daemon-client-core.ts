@@ -9035,6 +9035,13 @@ export class DaemonClientCore {
         );
         return;
       }
+      if (message.type === "error" && typeof message.payload.requestId === "string") {
+        this.rejectWaitersForRequestId(
+          message.payload.requestId,
+          new Error(message.payload.error || message.payload.message),
+        );
+        return;
+      }
     }
     this.logSkippedElements(parsed.data, parsed.skipped);
 

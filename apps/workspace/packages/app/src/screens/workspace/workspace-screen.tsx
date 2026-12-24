@@ -1671,6 +1671,18 @@ function WorkspaceScreenContent({
     workspaceAgentVisibility,
   ]);
 
+  useEffect(() => {
+    if (!persistenceKey || !hasHydratedAgents) return;
+    for (const sheet of sheets) {
+      if (sheet.tab.target.kind !== "agent") continue;
+      const agentId = sheet.tab.target.agentId;
+      if (workspaceAgentVisibility.activeAgentIds.has(agentId)) continue;
+      const store = useWorkspaceLayoutStore.getState();
+      store.removeAgentTabsFromHost(normalizedServerId, agentId);
+      store.removeAgentTabs(persistenceKey, agentId);
+    }
+  }, [hasHydratedAgents, normalizedServerId, persistenceKey, sheets, workspaceAgentVisibility]);
+
   const activeTabId = focusedPaneTabState.activeTabId;
   const activeTab = focusedPaneTabState.activeTab;
 

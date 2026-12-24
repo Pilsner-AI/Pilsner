@@ -4822,6 +4822,19 @@ export const RpcErrorMessageSchema = z.object({
   }),
 });
 
+// Terminal and worker bridges can return a correlated session error outside the RPC error shape.
+// Keep it in the session union so the owning request can settle instead of hanging on validation.
+export const ErrorMessageSchema = z.object({
+  type: z.literal("error"),
+  payload: z
+    .object({
+      requestId: z.string().optional(),
+      error: z.string(),
+      message: z.string(),
+    })
+    .passthrough(),
+});
+
 const AgentStatusWithRequestSchema = z.object({
   agentId: z.string(),
   requestId: z.string(),
@@ -8609,6 +8622,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   PongMessageSchema,
   PushUnregisterResponseSchema,
   RpcErrorMessageSchema,
+  ErrorMessageSchema,
   ArtifactMessageSchema,
   AgentUpdateMessageSchema,
   WorkspaceUpdateMessageSchema,
