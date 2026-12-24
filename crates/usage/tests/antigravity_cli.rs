@@ -12,6 +12,7 @@ use tempfile::TempDir;
 fn configure(home: &Path, account: Value) -> std::path::PathBuf {
     fs::set_permissions(home, fs::Permissions::from_mode(0o700)).unwrap();
     fs::create_dir_all(home.join("data")).unwrap();
+    fs::set_permissions(home.join("data"), fs::Permissions::from_mode(0o700)).unwrap();
     let config = home.join("data/usage-sources.json");
     fs::write(
         &config,
