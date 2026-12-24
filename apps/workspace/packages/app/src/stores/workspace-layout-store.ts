@@ -204,6 +204,7 @@ interface WorkspaceLayoutStore {
   convertDraftToAgent: (workspaceKey: string, tabId: string, agentId: string) => string | null;
   reconcileTabs: (workspaceKey: string, snapshot: WorkspaceTabSnapshot) => void;
   removeAgentTabs: (workspaceKey: string, agentId: string) => void;
+  removeAgentTabsFromHost: (serverId: string, agentId: string) => void;
   reorderTabs: (workspaceKey: string, tabIds: string[]) => void;
   getWorkspaceTabs: (workspaceKey: string) => WorkspaceTab[];
   splitPane: (
@@ -1858,6 +1859,41 @@ export function createWorkspaceLayoutStore(
             }
             if (nextLayout === rawLayout) return state;
             return withUpdatedWorkspaceLayout(state, normalizedWorkspaceKey, nextLayout);
+          });
+        },
+        removeAgentTabsFromHost: (serverId, agentId) => {
+          const prefix = `${trimNonEmpty(serverId)}:`;
+          const normalizedAgentId = trimNonEmpty(agentId);
+          if (prefix === ":" || !normalizedAgentId) return;
+          set((state) => {
+            let nextState = state;
+            for (const workspaceKey of Object.keys(state.layoutByWorkspace)) {
+              if (!workspaceKey.startsWith(prefix)) continue;
+              const before = getWorkspaceLayout(nextState.layoutByWorkspace, workspaceKey);
+              let nextLayout = before;
+              const explorerSidebarPaneId = resolveExplorerSidebarPaneId(
+                before,
+                nextState.explorerSidebarPaneIdByWorkspace[workspaceKey],
+              );
+              for (const tab of collectAllTabs(before.root)) {
+                if (tab.target.kind !== "agent" || tab.target.agentId !== normalizedAgentId) continue;
+                nextLayout =
+                  closeTabInLayout({ layout: nextLayout, tabId: tab.tabId, explorerSidebarPaneId }) ??
+                  nextLayout;
+              }
+              if (nextLayout !== before) {
+                nextState = {
+                  ...nextState,
+                  hiddenAgentIdsByWorkspace: addAgentIdToWorkspaceSet(
+                    nextState.hiddenAgentIdsByWorkspace,
+                    workspaceKey,
+                    normalizedAgentId,
+                  ),
+                  ...withUpdatedWorkspaceLayout(nextState, workspaceKey, nextLayout),
+                };
+              }
+            }
+            return nextState;
           });
         },
         reorderTabs: (workspaceKey, tabIds) => {

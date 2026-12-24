@@ -383,6 +383,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       if (!workspaceId) return;
       const session = useSessionStore.getState().sessions[serverId];
       const workspaceKey = `${serverId}:${workspaceId}`;
+      useWorkspaceLayoutStore.getState().removeAgentTabsFromHost(serverId, agentId);
       useWorkspaceLayoutStore.getState().removeAgentTabs(workspaceKey, agentId);
       const activeAgentIds = new Set(
         [...(session?.agents.values() ?? [])]
@@ -492,6 +493,22 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       sync.replaceOpenTabAgentIds(agentIds);
       ensureArchiveSubscriptions(agentIds);
     });
+    // Repair a missed archive delta after a reconnect or a creation/archive race. This is bounded
+    // to currently open tabs and only mutates local layout state when the host reports an archive.
+    const archiveRepairTimer = setInterval(() => {
+      for (const agentId of openAgentIds) {
+        void client
+          .fetchAgent({ agentId })
+          .then((result) => {
+            const snapshot = result?.agent;
+            if (!snapshot?.archivedAt || !snapshot.workspaceId) return;
+            const archivedAt = snapshot.archivedAt;
+            getHostRuntimeStore().archiveAgentSnapshot(serverId, agentId, archivedAt);
+            pruneArchivedAgentTab(snapshot.workspaceId, agentId);
+          })
+          .catch(() => undefined);
+      }
+    }, 2000);
     // Layout restoration often precedes directory hydration. Re-run the subscription lookup when
     // either map arrives so an initially empty workspace/agent map cannot strand archive updates.
     const stopWatchingDirectoryHydration = useSessionStore.subscribe((state, previous) => {
@@ -509,6 +526,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     return () => {
       stopObservingOpenChats();
       stopWatchingDirectoryHydration();
+      clearInterval(archiveRepairTimer);
       for (const subscription of archiveSubscriptions.values()) void subscription.release();
       archiveSubscriptions.clear();
       if (viewedTimelineSyncRef.current === sync) {
