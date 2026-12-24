@@ -24,7 +24,7 @@ and all 142 offline Community journeys passed. The export is stored at
 `/srv/meshify/.meshify-work/build/pilsner/release/community-151-1762b564`.
 Evidence: `/srv/meshify/.meshify-work/build/pilsner/evidence/community-export-151-20261224.json`.
 
-The parity ledger now records 822 verified, 687 inventoried, 64 implemented
+The parity ledger now records 873 verified, 687 inventoried, 13 implemented
 and 96 excluded surfaces. Twenty-one rows were closed or explicitly excluded
 from existing storage, daemon, host-link, relay, Hub reply, configuration/
 journey evidence and the empty upstream speech shell; the release parity
@@ -37,6 +37,10 @@ The durable proof is `docs/evidence/bundled-providers-20261224.md`.
 The implemented CLI and flag rows were then promoted after the independent
 Community export rebuilt the Rust workspace and passed all 142 offline
 journeys. The durable proof is `docs/evidence/cli-parity-20261224.md`.
+
+Seven Rust-backed SDK journeys also passed against the current client package;
+configuration, providers, projects, agents, paired hosts, terminals and tool
+policy are recorded in `docs/evidence/sdk-surfaces-20261224.md`.
 
 The SQLite WAL high-water trim now runs on the independent checkpoint
 connection instead of the single writer thread. The writer only sets pressure

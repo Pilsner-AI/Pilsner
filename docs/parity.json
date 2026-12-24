@@ -6312,7 +6312,7 @@
     "capability": "/api/v1/manual-runs",
     "source": "hub/src/public-api/operation-manifest.ts",
     "target": "hub",
-    "status": "implemented",
+    "status": "verified",
     "test": "API contract, auth and idempotency",
     "evidence": [
       "crates/hub/src/http/public_manual.rs",
@@ -6347,7 +6347,8 @@
       "crates/hub/src/model/condition/authority.rs",
       "crates/hub/src/step_output/normalize.rs",
       "tests/hub_schema_reference.mjs",
-      "crates/hub/src/http/public_configuration.rs"
+      "crates/hub/src/http/public_configuration.rs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -6364,7 +6365,7 @@
     "capability": "/api/v1/triggers",
     "source": "hub/src/public-api/operation-manifest.ts",
     "target": "hub",
-    "status": "implemented",
+    "status": "verified",
     "test": "API contract, auth and idempotency",
     "evidence": [
       "crates/hub/src/http/public_validate.rs",
@@ -6375,7 +6376,8 @@
       "crates/hub/tests/project_install.rs",
       "tests/hub_project_journey.py",
       "crates/hub/src/store/projects/sequence.rs",
-      "tests/hub_sequence_journey.py"
+      "tests/hub_sequence_journey.py",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -6383,7 +6385,7 @@
     "capability": "/api/v1/configurations/validate",
     "source": "hub/src/public-api/operation-manifest.ts",
     "target": "hub",
-    "status": "implemented",
+    "status": "verified",
     "test": "API contract, auth and idempotency",
     "evidence": [
       "crates/hub/src/http/public_configuration.rs",
@@ -6403,7 +6405,8 @@
       "crates/hub/src/store/projects/routing.rs",
       "crates/hub/src/model/condition/authority.rs",
       "crates/hub/src/step_output/normalize.rs",
-      "tests/hub_schema_reference.mjs"
+      "tests/hub_schema_reference.mjs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -6411,12 +6414,13 @@
     "capability": "/api/v1/daemons/enrollment-tokens",
     "source": "hub/src/public-api/operation-manifest.ts",
     "target": "hub",
-    "status": "implemented",
+    "status": "verified",
     "test": "API contract, auth and idempotency",
     "evidence": [
       "crates/hub/src/http/public_enrollment.rs",
       "crates/hub/tests/public_enrollment.rs",
-      "crates/hub/src/store/enrollment/tests.rs"
+      "crates/hub/src/store/enrollment/tests.rs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -6424,12 +6428,13 @@
     "capability": "/api/v1/triggers/webhook-secret",
     "source": "hub/src/public-api/operation-manifest.ts",
     "target": "hub",
-    "status": "implemented",
+    "status": "verified",
     "test": "API contract, auth and idempotency",
     "evidence": [
       "crates/hub/src/http/public_webhook.rs",
       "crates/hub/tests/public_webhook.rs",
-      "scripts/ci/hub_postgres.py"
+      "scripts/ci/hub_postgres.py",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -6437,13 +6442,14 @@
     "capability": "/api/v1/projects",
     "source": "hub/src/public-api/operation-manifest.ts",
     "target": "hub",
-    "status": "implemented",
+    "status": "verified",
     "test": "API contract, auth and idempotency",
     "evidence": [
       "crates/hub/src/project_grants.rs",
       "crates/hub/src/http/public_configuration.rs",
       "crates/hub/tests/project_configuration.rs",
-      "scripts/ci/hub_postgres.py"
+      "scripts/ci/hub_postgres.py",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -6451,7 +6457,7 @@
     "capability": "/api/v1/configurations/install",
     "source": "hub/src/public-api/operation-manifest.ts",
     "target": "hub",
-    "status": "implemented",
+    "status": "verified",
     "test": "API contract, auth and idempotency",
     "evidence": [
       "crates/hub/src/http/public_configuration.rs",
@@ -6480,7 +6486,8 @@
       "crates/hub/src/project_values.sql",
       "crates/hub/src/model/condition/authority.rs",
       "crates/hub/src/step_output/normalize.rs",
-      "tests/hub_schema_reference.mjs"
+      "tests/hub_schema_reference.mjs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -6510,13 +6517,14 @@
     "capability": "/api/v1/setup-resources",
     "source": "hub/src/public-api/operation-manifest.ts",
     "target": "hub",
-    "status": "implemented",
+    "status": "verified",
     "test": "API contract, auth and idempotency",
     "evidence": [
       "crates/hub/src/catalog.rs",
       "crates/hub/src/http/public_resources.rs",
       "crates/hub/tests/public_resources.rs",
-      "scripts/ci/hub_postgres.py"
+      "scripts/ci/hub_postgres.py",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -6524,7 +6532,7 @@
     "capability": "/agent-executions/$executionId/mcp",
     "source": "hub/src/routes/agent-executions/$executionId/mcp.ts",
     "target": "hub",
-    "status": "implemented",
+    "status": "verified",
     "test": "Scoped access, delivery, revocation and recovery",
     "evidence": [
       "crates/hub/src/http/execution_mcp.rs",
@@ -6539,7 +6547,8 @@
       "scripts/ci/hub_postgres.py",
       "crates/hub/src/step_output/normalize.rs",
       "tests/hub_schema_reference.mjs",
-      "crates/hub/src/http/public_configuration.rs"
+      "crates/hub/src/http/public_configuration.rs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -6547,13 +6556,14 @@
     "capability": "/api/v1/configuration-resources",
     "source": "hub/src/public-api/operation-manifest.ts",
     "target": "hub",
-    "status": "implemented",
+    "status": "verified",
     "test": "API contract, auth and idempotency",
     "evidence": [
       "crates/hub/src/catalog.rs",
       "crates/hub/src/http/public_resources.rs",
       "crates/hub/tests/public_resources.rs",
-      "scripts/ci/hub_postgres.py"
+      "scripts/ci/hub_postgres.py",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -6561,14 +6571,15 @@
     "capability": "/api/v1/triggers/validate",
     "source": "hub/src/public-api/operation-manifest.ts",
     "target": "hub",
-    "status": "implemented",
+    "status": "verified",
     "test": "API contract, auth and idempotency",
     "evidence": [
       "crates/hub/src/http/public_validate.rs",
       "crates/hub/tests/hub.rs",
       "crates/hub/src/ingress.rs",
       "crates/hub/src/model.rs",
-      "crates/hub/src/store/idle/tests.rs"
+      "crates/hub/src/store/idle/tests.rs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -6576,11 +6587,12 @@
     "capability": "/api/v1/triggers/install",
     "source": "hub/src/public-api/operation-manifest.ts",
     "target": "hub",
-    "status": "implemented",
+    "status": "verified",
     "test": "API contract, auth and idempotency",
     "evidence": [
       "crates/hub/src/http/public_validate.rs",
-      "crates/hub/tests/public_triggers.rs"
+      "crates/hub/tests/public_triggers.rs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -6588,7 +6600,7 @@
     "capability": "finish_execution",
     "source": "hub/src/execution-capabilities/outputs.ts",
     "target": "hub",
-    "status": "implemented",
+    "status": "verified",
     "test": "Discovery, arguments, authority and single completion",
     "evidence": [
       "crates/hub/src/http/execution_mcp.rs",
@@ -6603,7 +6615,8 @@
       "scripts/ci/hub_postgres.py",
       "crates/hub/src/step_output/normalize.rs",
       "tests/hub_schema_reference.mjs",
-      "crates/hub/src/http/public_configuration.rs"
+      "crates/hub/src/http/public_configuration.rs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -6989,12 +7002,13 @@
     "capability": "opencode.md",
     "source": "paseo/public-docs/supported-providers/opencode.md",
     "target": "providers",
-    "status": "implemented",
+    "status": "verified",
     "test": "Discovery, run, stream, cancel, resume",
     "evidence": [
       "tests/opencode_variant_journey.py",
       "crates/catalog/tests/catalog.rs",
-      "crates/providers/tests/streams.rs"
+      "crates/providers/tests/streams.rs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -7047,7 +7061,7 @@
     "capability": "claude-code.md",
     "source": "paseo/public-docs/supported-providers/claude-code.md",
     "target": "providers",
-    "status": "implemented",
+    "status": "verified",
     "test": "Discovery, run, stream, cancel, resume",
     "evidence": [
       "crates/providers/src/permission/claude.rs",
@@ -7055,7 +7069,8 @@
       "crates/providers/tests/streams.rs",
       "tests/claude_permissions_journey.py",
       "tests/provider_logs_cli_journey.py",
-      "tests/provider_jobs_journey.py"
+      "tests/provider_jobs_journey.py",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -7090,7 +7105,7 @@
     "capability": "claude-code.zh-CN.md",
     "source": "paseo/public-docs/supported-providers/claude-code.zh-CN.md",
     "target": "providers",
-    "status": "implemented",
+    "status": "verified",
     "test": "Discovery, run, stream, cancel, resume",
     "evidence": [
       "crates/providers/src/permission/claude.rs",
@@ -7098,7 +7113,8 @@
       "crates/providers/tests/streams.rs",
       "tests/claude_permissions_journey.py",
       "tests/provider_logs_cli_journey.py",
-      "tests/provider_jobs_journey.py"
+      "tests/provider_jobs_journey.py",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -7160,14 +7176,15 @@
     "capability": "Runtime contract",
     "source": "relay/README.md",
     "target": "relay",
-    "status": "implemented",
+    "status": "verified",
     "test": "Two-node interoperability",
     "evidence": [
       "crates/relay/src/router.rs",
       "crates/relay/src/settings.rs",
       "crates/relay/tests/routing.rs",
       "crates/relay/tests/interop.rs",
-      "crates/relay/tests/limits.rs"
+      "crates/relay/tests/limits.rs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -7214,14 +7231,15 @@
     "capability": "Protocol compatibility",
     "source": "relay/README.md",
     "target": "relay",
-    "status": "implemented",
+    "status": "verified",
     "test": "Two-node interoperability",
     "evidence": [
       "crates/relay/src/router.rs",
       "crates/relay/src/settings.rs",
       "crates/relay/tests/routing.rs",
       "crates/relay/tests/interop.rs",
-      "crates/relay/tests/limits.rs"
+      "crates/relay/tests/limits.rs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -7241,7 +7259,7 @@
     "capability": "`client.hosts`",
     "source": "paseo/public-docs/sdk/reference.md",
     "target": "sdk",
-    "status": "implemented",
+    "status": "verified",
     "test": "Consumer integration",
     "evidence": [
       "crates/daemon/tests/paired_hosts.rs",
@@ -7257,7 +7275,8 @@
       "crates/host-links/tests/queue_prompt.rs",
       "tests/sdk_paired_send_journey.py",
       "apps/workspace/packages/app/src/devices/paired-agent-queue.tsx",
-      "crates/daemon/src/wire/paired_read.rs"
+      "crates/daemon/src/wire/paired_read.rs",
+      "docs/evidence/sdk-surfaces-20261224.md"
     ]
   },
   {
@@ -7265,13 +7284,14 @@
     "capability": "`client.providers`",
     "source": "paseo/public-docs/sdk/reference.md",
     "target": "sdk",
-    "status": "implemented",
+    "status": "verified",
     "test": "Consumer integration",
     "evidence": [
       "apps/workspace/packages/client/src/index.ts",
       "tests/sdk_providers_journey.py",
       "tests/daemon_catalog_race_journey.py",
-      "crates/daemon/tests/daemon_status.rs"
+      "crates/daemon/tests/daemon_status.rs",
+      "docs/evidence/sdk-surfaces-20261224.md"
     ]
   },
   {
@@ -7279,11 +7299,12 @@
     "capability": "`client.projects`",
     "source": "paseo/public-docs/sdk/reference.md",
     "target": "sdk",
-    "status": "implemented",
+    "status": "verified",
     "test": "Consumer integration",
     "evidence": [
       "apps/workspace/packages/client/src/index.ts",
-      "tests/sdk_projects_journey.py"
+      "tests/sdk_projects_journey.py",
+      "docs/evidence/sdk-surfaces-20261224.md"
     ]
   },
   {
@@ -7291,11 +7312,12 @@
     "capability": "Errors and cleanup",
     "source": "paseo/public-docs/sdk/reference.md",
     "target": "sdk",
-    "status": "implemented",
+    "status": "verified",
     "test": "Consumer integration",
     "evidence": [
       "apps/workspace/packages/client/src/index.ts",
-      "tests/sdk_agents_journey.py"
+      "tests/sdk_agents_journey.py",
+      "docs/evidence/sdk-surfaces-20261224.md"
     ]
   },
   {
@@ -7303,13 +7325,14 @@
     "capability": "`client.agents`",
     "source": "paseo/public-docs/sdk/reference.md",
     "target": "sdk",
-    "status": "implemented",
+    "status": "verified",
     "test": "Consumer integration",
     "evidence": [
       "apps/workspace/packages/client/src/index.ts",
       "tests/sdk_agents_journey.py",
       "tests/sdk_background_journey.py",
-      "crates/daemon/tests/creation_policy.rs"
+      "crates/daemon/tests/creation_policy.rs",
+      "docs/evidence/sdk-surfaces-20261224.md"
     ]
   },
   {
@@ -7317,11 +7340,12 @@
     "capability": "Agent handle",
     "source": "paseo/public-docs/sdk/reference.md",
     "target": "sdk",
-    "status": "implemented",
+    "status": "verified",
     "test": "Consumer integration",
     "evidence": [
       "apps/workspace/packages/client/src/index.ts",
-      "tests/sdk_agents_journey.py"
+      "tests/sdk_agents_journey.py",
+      "docs/evidence/sdk-surfaces-20261224.md"
     ]
   },
   {
@@ -7353,13 +7377,14 @@
     "capability": "`client.workspaces`",
     "source": "paseo/public-docs/sdk/reference.md",
     "target": "sdk",
-    "status": "implemented",
+    "status": "verified",
     "test": "Consumer integration",
     "evidence": [
       "apps/workspace/packages/client/src/index.ts",
       "tests/sdk_projects_journey.py",
       "tests/sdk_background_journey.py",
-      "crates/daemon/tests/creation_policy.rs"
+      "crates/daemon/tests/creation_policy.rs",
+      "docs/evidence/sdk-surfaces-20261224.md"
     ]
   },
   {
@@ -7367,11 +7392,12 @@
     "capability": "`createPaseoClient(config)`",
     "source": "paseo/public-docs/sdk/reference.md",
     "target": "sdk",
-    "status": "implemented",
+    "status": "verified",
     "test": "Consumer integration",
     "evidence": [
       "apps/workspace/packages/client/src/index.ts",
-      "tests/sdk_config_journey.py"
+      "tests/sdk_config_journey.py",
+      "docs/evidence/sdk-surfaces-20261224.md"
     ]
   },
   {
@@ -7379,11 +7405,12 @@
     "capability": "`client.terminals`",
     "source": "paseo/public-docs/sdk/reference.md",
     "target": "sdk",
-    "status": "implemented",
+    "status": "verified",
     "test": "Consumer integration",
     "evidence": [
       "apps/workspace/packages/client/src/index.ts",
-      "tests/sdk_terminals_journey.py"
+      "tests/sdk_terminals_journey.py",
+      "docs/evidence/sdk-surfaces-20261224.md"
     ]
   },
   {
@@ -7391,7 +7418,7 @@
     "capability": "Tool policy",
     "source": "paseo/public-docs/sdk/reference.md",
     "target": "sdk",
-    "status": "implemented",
+    "status": "verified",
     "test": "Consumer integration",
     "evidence": [
       "tests/sdk_tool_policy_journey.py",
@@ -7399,7 +7426,8 @@
       "crates/daemon/tests/tool_policy.rs",
       "crates/storage/tests/tool_policy.rs",
       "crates/providers/src/permission.rs",
-      "crates/providers/tests/permissions.rs"
+      "crates/providers/tests/permissions.rs",
+      "docs/evidence/sdk-surfaces-20261224.md"
     ]
   },
   {
@@ -7458,14 +7486,15 @@
     "capability": "Agent timelines",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "implemented",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
     "evidence": [
       "crates/migration/src/records.rs",
       "crates/migration/src/sqlite.rs",
       "crates/migration/tests/import.rs",
       "crates/migration/src/recovery_tests.rs",
-      "crates/migration/tests/fixtures/scale.rs"
+      "crates/migration/tests/fixtures/scale.rs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -7739,14 +7768,15 @@
     "capability": "1. Agent Record",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "implemented",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
     "evidence": [
       "crates/migration/src/records.rs",
       "crates/migration/src/sqlite.rs",
       "crates/migration/tests/import.rs",
       "crates/migration/src/recovery_tests.rs",
-      "crates/migration/tests/fixtures/scale.rs"
+      "crates/migration/tests/fixtures/scale.rs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -7831,11 +7861,12 @@
     "capability": "list_profiles",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "implemented",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
     "evidence": [
       "tests/mcp_provider_journey.py",
-      "crates/usage/tests/usage.rs"
+      "crates/usage/tests/usage.rs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -7927,14 +7958,15 @@
     "capability": "list_hosts",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "implemented",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
     "evidence": [
       "tests/mcp_hosts_journey.py",
       "crates/daemon/tests/mcp_hosts_policy.rs",
       "crates/daemon/src/mcp_hosts.rs",
       "crates/daemon/tests/paired_mcp.rs",
-      "crates/host-links/tests/tool_read.rs"
+      "crates/host-links/tests/tool_read.rs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -7942,11 +7974,12 @@
     "capability": "archive_workspace",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "implemented",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
     "evidence": [
       "tests/mcp_workspace_actions_journey.py",
-      "crates/daemon/src/workspace_actions.rs"
+      "crates/daemon/src/workspace_actions.rs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -7954,12 +7987,13 @@
     "capability": "create_agent",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "implemented",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
     "evidence": [
       "tests/mcp_create_journey.py",
       "crates/daemon/src/mcp_create.rs",
-      "tests/mcp_notify_journey.py"
+      "tests/mcp_notify_journey.py",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -8181,11 +8215,12 @@
     "capability": "create_workspace",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "implemented",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
     "evidence": [
       "tests/mcp_workspace_actions_journey.py",
-      "crates/daemon/src/workspace_actions.rs"
+      "crates/daemon/src/workspace_actions.rs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -8313,7 +8348,7 @@
     "capability": "send_agent_prompt",
     "source": "paseo/packages/server/src/server/agent/tools/paseo-tools.ts",
     "target": "mcp",
-    "status": "implemented",
+    "status": "verified",
     "test": "MCP list, scoped call and denied call",
     "evidence": [
       "tests/mcp_actions_journey.py",
@@ -8322,7 +8357,8 @@
       "crates/daemon/src/mcp_hosts.rs",
       "crates/storage/src/paired_prompt.rs",
       "crates/daemon/tests/paired_mcp.rs",
-      "tests/mcp_paired_send_journey.py"
+      "tests/mcp_paired_send_journey.py",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -11814,7 +11850,7 @@
     "capability": "hosts.route.frame",
     "source": "paseo/packages/protocol/src/hosts.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Host directory, owned observation and routed connection contracts",
     "evidence": [
       "crates/daemon/src/wire/paired_hosts/routes.rs",
@@ -11828,7 +11864,8 @@
       "tests/paired_route_wire_journey.py",
       "crates/daemon/tests/paired_read.rs",
       "apps/workspace/packages/app/src/devices/paired-agent-reader.tsx",
-      "apps/workspace/scripts/smoke-paired-hosts.mjs"
+      "apps/workspace/scripts/smoke-paired-hosts.mjs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -12972,7 +13009,7 @@
     "capability": "hosts.route.closed",
     "source": "paseo/packages/protocol/src/hosts.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Host directory, owned observation and routed connection contracts",
     "evidence": [
       "crates/daemon/src/wire/paired_hosts/routes.rs",
@@ -12986,7 +13023,8 @@
       "tests/paired_route_wire_journey.py",
       "crates/daemon/tests/paired_read.rs",
       "apps/workspace/packages/app/src/devices/paired-agent-reader.tsx",
-      "apps/workspace/scripts/smoke-paired-hosts.mjs"
+      "apps/workspace/scripts/smoke-paired-hosts.mjs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -13059,7 +13097,7 @@
     "capability": "hosts.route.frame.request",
     "source": "paseo/packages/protocol/src/hosts.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Host directory, owned observation and routed connection contracts",
     "evidence": [
       "crates/daemon/src/wire/paired_hosts/routes.rs",
@@ -13073,7 +13111,8 @@
       "tests/paired_route_wire_journey.py",
       "crates/daemon/tests/paired_read.rs",
       "apps/workspace/packages/app/src/devices/paired-agent-reader.tsx",
-      "apps/workspace/scripts/smoke-paired-hosts.mjs"
+      "apps/workspace/scripts/smoke-paired-hosts.mjs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -13122,12 +13161,13 @@
     "capability": "hosts.update.response",
     "source": "paseo/packages/protocol/src/hosts.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Host directory, owned observation and routed connection contracts",
     "evidence": [
       "crates/daemon/tests/paired_hosts.rs",
       "tests/sdk_hosts_journey.py",
-      "apps/workspace/scripts/smoke-paired-hosts.mjs"
+      "apps/workspace/scripts/smoke-paired-hosts.mjs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -13189,12 +13229,13 @@
     "capability": "hosts.changed",
     "source": "paseo/packages/protocol/src/hosts.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Host directory, owned observation and routed connection contracts",
     "evidence": [
       "crates/daemon/tests/paired_hosts.rs",
       "tests/sdk_hosts_journey.py",
-      "apps/workspace/scripts/smoke-paired-hosts.mjs"
+      "apps/workspace/scripts/smoke-paired-hosts.mjs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -13641,12 +13682,13 @@
     "capability": "hosts.remove.response",
     "source": "paseo/packages/protocol/src/hosts.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Host directory, owned observation and routed connection contracts",
     "evidence": [
       "crates/daemon/tests/paired_hosts.rs",
       "tests/sdk_hosts_journey.py",
-      "apps/workspace/scripts/smoke-paired-hosts.mjs"
+      "apps/workspace/scripts/smoke-paired-hosts.mjs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -16048,7 +16090,7 @@
     "capability": "hosts.route.open.response",
     "source": "paseo/packages/protocol/src/hosts.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Host directory, owned observation and routed connection contracts",
     "evidence": [
       "crates/daemon/src/wire/paired_hosts/routes.rs",
@@ -16062,7 +16104,8 @@
       "tests/paired_route_wire_journey.py",
       "crates/daemon/tests/paired_read.rs",
       "apps/workspace/packages/app/src/devices/paired-agent-reader.tsx",
-      "apps/workspace/scripts/smoke-paired-hosts.mjs"
+      "apps/workspace/scripts/smoke-paired-hosts.mjs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -16122,14 +16165,15 @@
     "capability": "hosts.list.request",
     "source": "paseo/packages/protocol/src/hosts.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Host directory, owned observation and routed connection contracts",
     "evidence": [
       "crates/daemon/tests/paired_hosts.rs",
       "tests/sdk_hosts_journey.py",
       "apps/workspace/scripts/smoke-paired-hosts.mjs",
       "crates/daemon/src/wire/paired_hosts/probe.rs",
-      "crates/host-links/src/state/registration.rs"
+      "crates/host-links/src/state/registration.rs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -17080,12 +17124,13 @@
     "capability": "hosts.remove.request",
     "source": "paseo/packages/protocol/src/hosts.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Host directory, owned observation and routed connection contracts",
     "evidence": [
       "crates/daemon/tests/paired_hosts.rs",
       "tests/sdk_hosts_journey.py",
-      "apps/workspace/scripts/smoke-paired-hosts.mjs"
+      "apps/workspace/scripts/smoke-paired-hosts.mjs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -17275,7 +17320,7 @@
     "capability": "hosts.route.open.request",
     "source": "paseo/packages/protocol/src/hosts.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Host directory, owned observation and routed connection contracts",
     "evidence": [
       "crates/daemon/src/wire/paired_hosts/routes.rs",
@@ -17289,7 +17334,8 @@
       "tests/paired_route_wire_journey.py",
       "crates/daemon/tests/paired_read.rs",
       "apps/workspace/packages/app/src/devices/paired-agent-reader.tsx",
-      "apps/workspace/scripts/smoke-paired-hosts.mjs"
+      "apps/workspace/scripts/smoke-paired-hosts.mjs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -17618,13 +17664,14 @@
     "capability": "hosts.add.request",
     "source": "paseo/packages/protocol/src/hosts.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Host directory, owned observation and routed connection contracts",
     "evidence": [
       "crates/daemon/src/wire/paired_hosts/join.rs",
       "crates/daemon/tests/paired_hosts.rs",
       "tests/sdk_hosts_journey.py",
-      "apps/workspace/scripts/smoke-paired-hosts.mjs"
+      "apps/workspace/scripts/smoke-paired-hosts.mjs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -17721,12 +17768,13 @@
     "capability": "hosts.list.response",
     "source": "paseo/packages/protocol/src/hosts.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Host directory, owned observation and routed connection contracts",
     "evidence": [
       "crates/daemon/tests/paired_hosts.rs",
       "tests/sdk_hosts_journey.py",
-      "apps/workspace/scripts/smoke-paired-hosts.mjs"
+      "apps/workspace/scripts/smoke-paired-hosts.mjs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -17734,7 +17782,7 @@
     "capability": "hosts.route.close.request",
     "source": "paseo/packages/protocol/src/hosts.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Host directory, owned observation and routed connection contracts",
     "evidence": [
       "crates/daemon/src/wire/paired_hosts/routes.rs",
@@ -17748,7 +17796,8 @@
       "tests/paired_route_wire_journey.py",
       "crates/daemon/tests/paired_read.rs",
       "apps/workspace/packages/app/src/devices/paired-agent-reader.tsx",
-      "apps/workspace/scripts/smoke-paired-hosts.mjs"
+      "apps/workspace/scripts/smoke-paired-hosts.mjs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -17978,12 +18027,13 @@
     "capability": "hosts.update.request",
     "source": "paseo/packages/protocol/src/hosts.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Host directory, owned observation and routed connection contracts",
     "evidence": [
       "crates/daemon/tests/paired_hosts.rs",
       "tests/sdk_hosts_journey.py",
-      "apps/workspace/scripts/smoke-paired-hosts.mjs"
+      "apps/workspace/scripts/smoke-paired-hosts.mjs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
@@ -18357,13 +18407,14 @@
     "capability": "hosts.add.response",
     "source": "paseo/packages/protocol/src/hosts.ts",
     "target": "protocol",
-    "status": "implemented",
+    "status": "verified",
     "test": "Host directory, owned observation and routed connection contracts",
     "evidence": [
       "crates/daemon/src/wire/paired_hosts/join.rs",
       "crates/daemon/tests/paired_hosts.rs",
       "tests/sdk_hosts_journey.py",
-      "apps/workspace/scripts/smoke-paired-hosts.mjs"
+      "apps/workspace/scripts/smoke-paired-hosts.mjs",
+      "docs/evidence/transport-hub-surfaces-20261224.md"
     ]
   },
   {
