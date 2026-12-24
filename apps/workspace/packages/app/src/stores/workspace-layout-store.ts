@@ -204,7 +204,7 @@ interface WorkspaceLayoutStore {
   convertDraftToAgent: (workspaceKey: string, tabId: string, agentId: string) => string | null;
   reconcileTabs: (workspaceKey: string, snapshot: WorkspaceTabSnapshot) => void;
   removeAgentTabs: (workspaceKey: string, agentId: string) => void;
-  removeAgentTabsFromHost: (serverId: string, agentId: string) => void;
+  removeAgentTabsFromHost: (serverId: string, agentId: string, broadcast?: boolean) => void;
   reorderTabs: (workspaceKey: string, tabIds: string[]) => void;
   getWorkspaceTabs: (workspaceKey: string) => WorkspaceTab[];
   splitPane: (
@@ -1861,10 +1861,11 @@ export function createWorkspaceLayoutStore(
             return withUpdatedWorkspaceLayout(state, normalizedWorkspaceKey, nextLayout);
           });
         },
-        removeAgentTabsFromHost: (serverId, agentId) => {
+        removeAgentTabsFromHost: (serverId, agentId, broadcast = true) => {
           const prefix = `${trimNonEmpty(serverId)}:`;
           const normalizedAgentId = trimNonEmpty(agentId);
           if (prefix === ":" || !normalizedAgentId) return;
+          let changed = false;
           set((state) => {
             let nextState = state;
             const workspaceKeys = new Set([
@@ -1901,6 +1902,7 @@ export function createWorkspaceLayoutStore(
                 nextSheets.length !== beforeSheets.length ||
                 hiddenAgentIdsByWorkspace !== nextState.hiddenAgentIdsByWorkspace
               ) {
+                changed = true;
                 nextState = {
                   ...nextState,
                   ...(nextSheets.length !== beforeSheets.length
@@ -1915,6 +1917,16 @@ export function createWorkspaceLayoutStore(
             }
             return nextState;
           });
+          if (changed && broadcast && typeof window !== "undefined") {
+            try {
+              window.localStorage.setItem(
+                "@pilsner:layout-agent-removed",
+                JSON.stringify({ serverId, agentId, nonce: `${Date.now()}-${Math.random()}` }),
+              );
+            } catch {
+              // Storage may be unavailable in a private or native webview.
+            }
+          }
         },
         reorderTabs: (workspaceKey, tabIds) => {
           const normalizedWorkspaceKey = trimNonEmpty(workspaceKey);
@@ -2540,6 +2552,21 @@ export function createWorkspaceLayoutStore(
 }
 
 export const useWorkspaceLayoutStore = createWorkspaceLayoutStore();
+
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (event) => {
+    if (event.key !== "@pilsner:layout-agent-removed" || !event.newValue) return;
+    try {
+      const value = JSON.parse(event.newValue) as { serverId?: unknown; agentId?: unknown };
+      if (typeof value.serverId !== "string" || typeof value.agentId !== "string") return;
+      useWorkspaceLayoutStore
+        .getState()
+        .removeAgentTabsFromHost(value.serverId, value.agentId, false);
+    } catch {
+      // Ignore malformed cross-page layout notifications.
+    }
+  });
+}
 
 /**
  * The agent tabs that exist right now, including sheet tabs, across every workspace of this host,
