@@ -5111,6 +5111,22 @@ export class DaemonClientCore {
     );
   }
 
+  /** Keep the archived-agent head for one workspace current while it is open. */
+  observeAgentArchive(
+    workspaceId: string,
+    options?: { signal?: AbortSignal; timeout?: number },
+  ): OwnedSubscription<CorrelatedResponsePayload<"agent.archive.sync.response">> {
+    return this.observe(
+      "agent.archive.sync.response",
+      {
+        type: "agent.archive.sync.request",
+        args: { workspaceId },
+        subscribe: {},
+      },
+      options,
+    );
+  }
+
   subscribeAgentTimeline(
     agentId: string,
     handler: (message: TimelineMessage) => void,

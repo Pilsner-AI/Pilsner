@@ -150,6 +150,7 @@ fn spawn_with_permissions(
         Provider::Muse => {
             cmd.args(["serve", "--sandbox-network", "proxy-only"]);
         }
+        Provider::Mock => {}
     }
 
     cmd.spawn()
@@ -195,6 +196,9 @@ pub async fn launch(
     mut request: LaunchRequest,
     listener: Option<PermissionListener>,
 ) -> Result<ProviderRun, ProviderError> {
+    if request.provider == Provider::Mock {
+        return launch_mock(request);
+    }
     crate::codex_controls::validate(&request)?;
     crate::acp_selection::validate_boolean_options(&request)?;
     codex_instructions::validate(&request)?;
@@ -295,6 +299,66 @@ pub async fn launch(
     Ok(ProviderRun {
         events,
         control: ProviderControl(control),
+    })
+}
+
+/// Run the deterministic in-process provider used by isolated browser and protocol fixtures.
+/// It deliberately has no subprocess, network or credential dependencies.
+fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
+    let (event_tx, events) = mpsc::channel(128);
+    let (control_tx, mut control_rx) = mpsc::channel::<Control>(16);
+    let session_id = request
+        .session_id
+        .unwrap_or_else(|| "mock-session".to_owned());
+    let prompt = request.prompt;
+    let response = request
+        .env
+        .get("PILSNER_MOCK_ASSISTANT_RESPONSE")
+        .cloned()
+        .unwrap_or_else(|| format!("Fixture received: {prompt}"));
+    tokio::spawn(async move {
+        if event_tx
+            .send(ProviderEvent::SessionStarted { session_id })
+            .await
+            .is_err()
+        {
+            return;
+        }
+        if !prompt.is_empty() {
+            if event_tx
+                .send(ProviderEvent::TextDelta { text: response })
+                .await
+                .is_err()
+            {
+                return;
+            }
+            if event_tx.send(ProviderEvent::Completed).await.is_err() {
+                return;
+            }
+        }
+        while let Some(control) = control_rx.recv().await {
+            let result = match control.op {
+                Operation::Cancel => {
+                    let _ = event_tx.send(ProviderEvent::Cancelled).await;
+                    Ok(())
+                }
+                Operation::Steer(next) => {
+                    let _ = event_tx
+                        .send(ProviderEvent::TextDelta {
+                            text: format!("Fixture received: {next}"),
+                        })
+                        .await;
+                    let _ = event_tx.send(ProviderEvent::Completed).await;
+                    Ok(())
+                }
+                Operation::Permission(_, _) => Ok(()),
+            };
+            let _ = control.reply.send(result);
+        }
+    });
+    Ok(ProviderRun {
+        events,
+        control: ProviderControl(control_tx),
     })
 }
 

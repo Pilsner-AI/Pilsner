@@ -203,6 +203,7 @@ interface WorkspaceLayoutStore {
   setTabState: (workspaceKey: string, tabId: string, state: JsonValue | undefined) => void;
   convertDraftToAgent: (workspaceKey: string, tabId: string, agentId: string) => string | null;
   reconcileTabs: (workspaceKey: string, snapshot: WorkspaceTabSnapshot) => void;
+  removeAgentTabs: (workspaceKey: string, agentId: string) => void;
   reorderTabs: (workspaceKey: string, tabIds: string[]) => void;
   getWorkspaceTabs: (workspaceKey: string) => WorkspaceTab[];
   splitPane: (
@@ -1833,6 +1834,30 @@ export function createWorkspaceLayoutStore(
               pinnedAgentIdsByWorkspace,
               ...withUpdatedWorkspaceLayout(state, normalizedWorkspaceKey, nextLayout),
             };
+          });
+        },
+        removeAgentTabs: (workspaceKey, agentId) => {
+          const normalizedWorkspaceKey = trimNonEmpty(workspaceKey);
+          const normalizedAgentId = trimNonEmpty(agentId);
+          if (!normalizedWorkspaceKey || !normalizedAgentId) return;
+          set((state) => {
+            const rawLayout = getWorkspaceLayout(state.layoutByWorkspace, normalizedWorkspaceKey);
+            const explorerSidebarPaneId = resolveExplorerSidebarPaneId(
+              rawLayout,
+              state.explorerSidebarPaneIdByWorkspace[normalizedWorkspaceKey],
+            );
+            let nextLayout = rawLayout;
+            for (const tab of collectAllTabs(rawLayout.root)) {
+              if (tab.target.kind !== "agent" || tab.target.agentId !== normalizedAgentId) continue;
+              nextLayout =
+                closeTabInLayout({
+                  layout: nextLayout,
+                  tabId: tab.tabId,
+                  explorerSidebarPaneId,
+                }) ?? nextLayout;
+            }
+            if (nextLayout === rawLayout) return state;
+            return withUpdatedWorkspaceLayout(state, normalizedWorkspaceKey, nextLayout);
           });
         },
         reorderTabs: (workspaceKey, tabIds) => {

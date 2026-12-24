@@ -2,7 +2,10 @@ import { useRef, ReactNode, useCallback, useEffect } from "react";
 import { Buffer } from "buffer";
 import { AppState } from "react-native";
 import { isNative } from "@/constants/platform";
-import { observeOpenWorkspaceAgentIds } from "@/stores/workspace-layout-store";
+import {
+  observeOpenWorkspaceAgentIds,
+  useWorkspaceLayoutStore,
+} from "@/stores/workspace-layout-store";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useClientActivity } from "@/hooks/use-client-activity";
@@ -50,6 +53,7 @@ import { toErrorMessage } from "@/utils/error-messages";
 import { showProviderNoticeToast } from "@/utils/provider-notice-toast";
 import { applyCheckoutStatusUpdateFromEvent } from "@/git/checkout-status-cache";
 import { resyncProviderSubagents, useProviderSubagentStore } from "@/subagents/provider-store";
+import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 
 // Re-export types from session-store and draft-store for backward compatibility
 export type { DraftInput } from "@/stores/draft-store";
@@ -374,17 +378,122 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
         console.warn("[Session] viewed timeline synchronization failed", { serverId, error });
       },
     });
+    const archiveSubscriptions = new Map<string, ReturnType<typeof client.observeAgentArchive>>();
+    const pruneArchivedAgentTab = (workspaceId: string | undefined, agentId: string) => {
+      if (!workspaceId) return;
+      const session = useSessionStore.getState().sessions[serverId];
+      const workspaceKey = `${serverId}:${workspaceId}`;
+      useWorkspaceLayoutStore.getState().removeAgentTabs(workspaceKey, agentId);
+      const activeAgentIds = new Set(
+        [...(session?.agents.values() ?? [])]
+          .filter(
+            (agent) => agent.workspaceId === workspaceId && agent.id !== agentId && !agent.archivedAt,
+          )
+          .map((agent) => agent.id),
+      );
+      useWorkspaceLayoutStore.getState().reconcileTabs(workspaceKey, {
+        agentsHydrated: true,
+        activeAgentIds,
+        autoOpenAgentIds: new Set(),
+        // Mark the archived id as foreign for this reconciliation so a pinned tab cannot
+        // override the authoritative archive state.
+        foreignAgentIds: new Set([agentId]),
+        terminalsHydrated: false,
+        knownTerminalIds: [],
+        standaloneTerminalIds: [],
+        hasActivePendingTerminalCreate: false,
+        hasActivePendingDraftCreate: false,
+      });
+    };
+    const applyArchiveSnapshot = (payload: {
+      workspaceId?: string;
+      snapshot?: { items: Array<{ value: { id: string; archivedAt: string } }> };
+      delta?: { upserts: Array<{ value: { id: string; archivedAt: string } }> };
+    }) => {
+      for (const entry of [...(payload.snapshot?.items ?? []), ...(payload.delta?.upserts ?? [])]) {
+        getHostRuntimeStore().archiveAgentSnapshot(
+          serverId,
+          entry.value.id,
+          entry.value.archivedAt,
+        );
+        pruneArchivedAgentTab(payload.workspaceId, entry.value.id);
+        // Directory subscriptions may remove an archived agent before the archive-head update
+        // arrives. Rehydrate the authoritative snapshot so tab visibility can reconcile it.
+        if (!useSessionStore.getState().sessions[serverId]?.agents.has(entry.value.id)) {
+          void client
+            .fetchAgent({ agentId: entry.value.id })
+            .then((result) => {
+              if (!result) return;
+              const agent = normalizeAgentSnapshot(result.agent, serverId);
+              getHostRuntimeStore().acceptAgentSnapshot(serverId, agent);
+              getHostRuntimeStore().archiveAgentSnapshot(
+                serverId,
+                entry.value.id,
+                entry.value.archivedAt,
+              );
+              pruneArchivedAgentTab(payload.workspaceId, entry.value.id);
+            })
+            .catch(() => undefined);
+        }
+      }
+    };
+    const ensureArchiveSubscriptions = (agentIds: string[]) => {
+      const session = useSessionStore.getState().sessions[serverId];
+      const workspaceIds = new Set<string>();
+      for (const agentId of agentIds) {
+        const workspaceId = session?.agents.get(agentId)?.workspaceId;
+        if (workspaceId) workspaceIds.add(workspaceId);
+      }
+      for (const workspaceId of session?.workspaces.keys() ?? []) workspaceIds.add(workspaceId);
+      for (const workspaceId of workspaceIds) {
+        if (archiveSubscriptions.has(workspaceId)) continue;
+        const observation = client.observeAgentArchive(workspaceId);
+        archiveSubscriptions.set(workspaceId, observation);
+        void observation.ready.catch((error) => {
+          console.warn("[Session] archive subscription failed", { serverId, workspaceId, error });
+        });
+        observation.subscribe({
+          snapshot: (snapshot) => applyArchiveSnapshot({ workspaceId, ...snapshot }),
+          update: (message) => {
+            if (message.type !== "agent.archive.update") return;
+            applyArchiveSnapshot({
+              workspaceId,
+              delta: message.payload.event,
+            });
+          },
+        });
+      }
+    };
     viewedTimelineSyncRef.current = sync;
     setViewedTimelineSync(serverId, sync);
     sync.setActive(getIsAppVisible(appStateRef.current));
     // An online client replacement leaves isConnected unchanged, so seed each new owner.
     sync.setConnected(client.getConnectionState().status === "connected");
-    const stopObservingOpenChats = observeOpenWorkspaceAgentIds(serverId, (agentIds) =>
-      sync.replaceOpenTabAgentIds(agentIds),
-    );
+    let openAgentIds: string[] = [];
+    const stopObservingOpenChats = observeOpenWorkspaceAgentIds(serverId, (agentIds) => {
+      openAgentIds = agentIds;
+      sync.replaceOpenTabAgentIds(agentIds);
+      ensureArchiveSubscriptions(agentIds);
+    });
+    // Layout restoration often precedes directory hydration. Re-run the subscription lookup when
+    // either map arrives so an initially empty workspace/agent map cannot strand archive updates.
+    const stopWatchingDirectoryHydration = useSessionStore.subscribe((state, previous) => {
+      const currentSession = state.sessions[serverId];
+      const previousSession = previous.sessions[serverId];
+      if (
+        currentSession &&
+        (currentSession.agents !== previousSession?.agents ||
+          currentSession.workspaces !== previousSession?.workspaces)
+      ) {
+        ensureArchiveSubscriptions(openAgentIds);
+      }
+    });
 
     return () => {
       stopObservingOpenChats();
+      stopWatchingDirectoryHydration();
+      for (const subscription of archiveSubscriptions.values()) void subscription.release();
+      archiveSubscriptions.clear();
       if (viewedTimelineSyncRef.current === sync) {
         viewedTimelineSyncRef.current = null;
       }

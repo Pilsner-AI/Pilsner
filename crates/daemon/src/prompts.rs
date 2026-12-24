@@ -103,7 +103,8 @@ pub(super) fn check_adapter(catalog: &pilsner_catalog::Catalog, provider: &str) 
             | Adapter::Acp
             | Adapter::Pi
             | Adapter::Omp
-            | Adapter::Muse,
+            | Adapter::Muse
+            | Adapter::Mock,
         ) => Ok(()),
         Some(Adapter::Opencode) => anyhow::bail!("provider does not support image prompts"),
         None => anyhow::bail!("unknown or disabled image provider"),

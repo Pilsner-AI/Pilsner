@@ -176,7 +176,7 @@ async fn spawn(
                 command.arg("--verbose");
             }
         }
-        Adapter::Claude => anyhow::bail!("Claude uses configured catalog models"),
+        Adapter::Claude | Adapter::Mock => anyhow::bail!("provider uses configured catalog models"),
     }
     // A just-installed executable can still have a writer. ETXTBSY means
     // exec never ran; never retry a process after a protocol failure.

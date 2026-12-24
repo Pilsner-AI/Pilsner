@@ -228,6 +228,37 @@ pub struct Config {
 }
 impl Default for Config {
     fn default() -> Self {
+        let providers = if std::env::var_os("PILSNER_E2E_BINARY").is_some() {
+            let mut providers = BTreeMap::new();
+            providers.insert(
+                "mock".into(),
+                ProviderConfig {
+                    adapter: Some("mock".into()),
+                    label: Some("Mock Load Test".into()),
+                    description: Some("Deterministic provider for isolated browser fixtures".into()),
+                    models: vec![ModelConfig {
+                        id: "e2e-fast-stream".into(),
+                        label: Some("E2E fast stream".into()),
+                        description: None,
+                        aliases: Vec::new(),
+                        is_default: true,
+                    }],
+                    modes: vec![ModeConfig {
+                        id: "load-test".into(),
+                        label: "Load Test".into(),
+                        description: Some("Deterministic synthetic stream".into()),
+                        icon: None,
+                        args: Vec::new(),
+                    }],
+                    default_model: Some("e2e-fast-stream".into()),
+                    default_mode_id: Some("load-test".into()),
+                    ..ProviderConfig::default()
+                },
+            );
+            providers
+        } else {
+            BTreeMap::new()
+        };
         Self {
             listen: super::DEFAULT_LISTEN.into(),
             allow_remote: false,
@@ -239,7 +270,7 @@ impl Default for Config {
             dictation_partials: false,
             idle_runtime_cleanup: true,
             voice_input: false,
-            providers: BTreeMap::new(),
+            providers,
             agent_profiles: Vec::new(),
             password_file: None,
             password_verifier: None,

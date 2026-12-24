@@ -13,6 +13,7 @@ pub enum Adapter {
     Omp,
     Muse,
     Opencode,
+    Mock,
 }
 
 impl From<Adapter> for Provider {
@@ -25,6 +26,7 @@ impl From<Adapter> for Provider {
             Adapter::Omp => Self::Omp,
             Adapter::Muse => Self::Muse,
             Adapter::Opencode => Self::OpenCode,
+            Adapter::Mock => Self::Mock,
         }
     }
 }

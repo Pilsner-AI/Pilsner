@@ -193,6 +193,7 @@ impl Session {
             Provider::Pi | Provider::Omp => vec![json!({"type":"get_state","id":"state"})],
             Provider::OpenCode => vec![],
             Provider::Muse => vec![crate::muse::initial(self.permissions.interactive())],
+            Provider::Mock => vec![],
         }
     }
 
@@ -368,6 +369,7 @@ impl Session {
                 )?;
                 None
             }
+            Provider::Mock => None,
         };
         if let Some(kind) = native {
             if self.has_images() {

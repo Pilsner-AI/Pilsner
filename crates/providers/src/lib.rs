@@ -54,10 +54,12 @@ pub enum Provider {
     Pi,
     Omp,
     OpenCode,
+    /// Deterministic in-process provider used only by isolated E2E fixtures.
+    Mock,
 }
 
 impl Provider {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Codex,
         Self::Claude,
         Self::Acp,
@@ -65,6 +67,7 @@ impl Provider {
         Self::Pi,
         Self::Omp,
         Self::OpenCode,
+            Self::Mock,
     ];
 
     pub fn id(self) -> &'static str {
@@ -76,12 +79,13 @@ impl Provider {
             Self::Pi => "pi",
             Self::Omp => "omp",
             Self::OpenCode => "opencode",
+            Self::Mock => "mock",
         }
     }
 
     pub fn default_command(self) -> Option<&'static str> {
         match self {
-            Self::Acp | Self::Muse => None,
+            Self::Acp | Self::Muse | Self::Mock => None,
             _ => Some(self.id()),
         }
     }
@@ -98,6 +102,7 @@ impl std::str::FromStr for Provider {
             "pi" => Ok(Self::Pi),
             "omp" => Ok(Self::Omp),
             "opencode" => Ok(Self::OpenCode),
+            "mock" => Ok(Self::Mock),
             _ => Err(ProviderError::UnknownProvider(value.into())),
         }
     }

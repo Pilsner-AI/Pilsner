@@ -947,7 +947,7 @@ async fn handle(
             Ok(match result {
                 Ok(receipt) => frame(
                     "agent_archived",
-                    json!({"agentId":id, "archivedAt":receipt["archivedAt"]}),
+                    json!({"agentId":id, "archivedAt":receipt["archivedAt"], "requestId":m["requestId"]}),
                 ),
                 Err(e) => frame(
                     "rpc_error",
