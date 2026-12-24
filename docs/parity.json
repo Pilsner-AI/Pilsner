@@ -2433,7 +2433,9 @@
     "target": "configuration",
     "status": "verified",
     "test": "Configuration roundtrip",
-    "evidence": ["tests/daemon_settings_journey.py"]
+    "evidence": [
+      "tests/daemon_settings_journey.py"
+    ]
   },
   {
     "id": "CONFIG-5F31F4457E1A",
@@ -2487,7 +2489,10 @@
     "target": "configuration",
     "status": "verified",
     "test": "Configuration roundtrip",
-    "evidence": ["tests/provider_cli_journey.py", "tests/daemon_catalog_race_journey.py"]
+    "evidence": [
+      "tests/provider_cli_journey.py",
+      "tests/daemon_catalog_race_journey.py"
+    ]
   },
   {
     "id": "CONFIG-76CC1B2B4658",
@@ -2496,7 +2501,10 @@
     "target": "configuration",
     "status": "verified",
     "test": "Configuration roundtrip",
-    "evidence": ["tests/onboard_cli_journey.py", "tests/daemon_lifecycle_cli_journey.py"]
+    "evidence": [
+      "tests/onboard_cli_journey.py",
+      "tests/daemon_lifecycle_cli_journey.py"
+    ]
   },
   {
     "id": "CONFIG-7B2FAF9C7DCE",
@@ -2568,7 +2576,10 @@
     "target": "configuration",
     "status": "verified",
     "test": "Configuration roundtrip",
-    "evidence": ["tests/daemon_settings_journey.py", "tests/daemon_config_cli_journey.py"]
+    "evidence": [
+      "tests/daemon_settings_journey.py",
+      "tests/daemon_config_cli_journey.py"
+    ]
   },
   {
     "id": "CONFIG-B771A6DD996E",
@@ -2604,7 +2615,10 @@
     "target": "configuration",
     "status": "verified",
     "test": "Configuration roundtrip",
-    "evidence": ["tests/daemon_config_cli_journey.py", "tests/daemon_settings_journey.py"]
+    "evidence": [
+      "tests/daemon_config_cli_journey.py",
+      "tests/daemon_settings_journey.py"
+    ]
   },
   {
     "id": "CONFIG-DB01A8C1DD8E",
@@ -2613,7 +2627,10 @@
     "target": "configuration",
     "status": "verified",
     "test": "Configuration roundtrip",
-    "evidence": ["tests/onboard_cli_journey.py", "tests/daemon_config_cli_journey.py"]
+    "evidence": [
+      "tests/onboard_cli_journey.py",
+      "tests/daemon_config_cli_journey.py"
+    ]
   },
   {
     "id": "CONFIG-E1F35DDEAC4D",
@@ -2649,7 +2666,10 @@
     "target": "configuration",
     "status": "verified",
     "test": "Configuration roundtrip",
-    "evidence": ["tests/daemon_password_journey.py", "tests/password_management_journey.py"]
+    "evidence": [
+      "tests/daemon_password_journey.py",
+      "tests/password_management_journey.py"
+    ]
   },
   {
     "id": "CONFIG-F7A69E5673DC",
@@ -6049,7 +6069,9 @@
     "target": "transport",
     "status": "verified",
     "test": "Golden frames and malformed input",
-    "evidence": ["apps/workspace/packages/protocol/src/binary-frames/diff.test.ts"]
+    "evidence": [
+      "apps/workspace/packages/protocol/src/binary-frames/diff.test.ts"
+    ]
   },
   {
     "id": "FRAME-1B4E4EA77F63",
@@ -6058,7 +6080,9 @@
     "target": "transport",
     "status": "verified",
     "test": "Golden frames and malformed input",
-    "evidence": ["apps/workspace/packages/protocol/src/binary-frames/demux.test.ts"]
+    "evidence": [
+      "apps/workspace/packages/protocol/src/binary-frames/demux.test.ts"
+    ]
   },
   {
     "id": "FRAME-2E8F6C27DBAF",
@@ -7237,9 +7261,11 @@
     "capability": "Daemon database",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "crates/storage/tests/upgrades.rs"
+    ]
   },
   {
     "id": "STATE-1437660AAA1E",
@@ -7402,9 +7428,12 @@
     "capability": "Runtime-only Terminal Sessions",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "crates/terminal/tests/drain.rs",
+      "crates/terminal-worker/tests/worker.rs"
+    ]
   },
   {
     "id": "STATE-67F0B2CED87F",
@@ -11712,9 +11741,11 @@
     "capability": "network.tunnel.create_ticket.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/protocol/src/messages.network-tunnel.test.ts"
+    ]
   },
   {
     "id": "WIRE-074201EE9F50",
@@ -14485,9 +14516,11 @@
     "capability": "network.tunnel.create_ticket.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/protocol/src/messages.network-tunnel.test.ts"
+    ]
   },
   {
     "id": "WIRE-79644B3F5198",
@@ -16089,9 +16122,11 @@
     "capability": "uploaded_file",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/protocol/src/messages.attachments.test.ts"
+    ]
   },
   {
     "id": "WIRE-B16AF24A6F79",
@@ -16515,9 +16550,11 @@
     "capability": "agent_stream",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/protocol/src/messages.stream-parsing.test.ts"
+    ]
   },
   {
     "id": "WIRE-BF54035312DD",
@@ -17871,9 +17908,11 @@
     "capability": "permission_requested",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/protocol/src/messages.stream-parsing.test.ts"
+    ]
   },
   {
     "id": "WIRE-F294209E9598",
