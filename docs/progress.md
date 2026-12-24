@@ -40,10 +40,12 @@ The clean replacement rehearsal for release revision `45103492` passed for
 180 active seconds with 20 mixed workers, two restarts, 3,780 turns, 40
 restart replays, exact provider ledgers and zero worker failures. Its evidence
 is `/srv/meshify/.meshify-work/build/pilsner/benchmarks/host-rehearsal-45103492.jsonl`.
-The replacement 24-hour qualification is running as the SSD-backed user unit
+The replacement 24-hour qualification ran as the SSD-backed user unit
 `pilsner-soak-r5.service`, with all temporary homes under
-`/srv/meshify/.meshify-work/build/pilsner/benchmarks/tmp-soak-r5` and output at
-`/srv/meshify/.meshify-work/build/pilsner/benchmarks/host-24h-45103492-r5.jsonl`.
+`/srv/meshify/.meshify-work/build/pilsner/benchmarks/tmp-soak-r5`. It stopped
+at 9,238 seconds with integrity `ok` and 190,690 confirmed turns, but 14
+worker timeouts followed a writer-queue spike up to 13.9 seconds. The soak is
+stopped per operator direction; no stability pass is claimed.
 
 The release-profile terminal benchmark passed on the short SSD temp root. Raw
 WebSocket input measured 0.378 ms p50 and 0.576 ms p95 with 20 concurrent
