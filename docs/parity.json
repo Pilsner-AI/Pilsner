@@ -683,11 +683,12 @@
     "capability": "usage/presentation.ts",
     "source": "paseo/packages/cli/src/commands/usage/presentation.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "tests/usage_cli_journey.py",
-      "crates/cli/src/usage.rs"
+      "crates/cli/src/usage.rs",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -695,12 +696,13 @@
     "capability": "agent/open.ts",
     "source": "paseo/packages/cli/src/commands/agent/open.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/agent_open.rs",
       "tests/agent_open_cli_journey.py",
-      "apps/workspace/scripts/smoke-desktop-host.mjs"
+      "apps/workspace/scripts/smoke-desktop-host.mjs",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -720,7 +722,7 @@
     "capability": "hub/run/internal/manual-trigger.ts",
     "source": "paseo/packages/cli/src/commands/hub/run/internal/manual-trigger.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/run/inputs.rs",
@@ -729,7 +731,8 @@
       "crates/hub/src/http/public_validate.rs",
       "crates/hub/src/store/projects.rs",
       "crates/hub/tests/project_install.rs",
-      "tests/hub_project_journey.py"
+      "tests/hub_project_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -737,12 +740,13 @@
     "capability": "hub/permissions.ts",
     "source": "paseo/packages/cli/src/commands/hub/permissions.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/connection/unix/permissions.rs",
       "crates/hub/tests/worker_permissions.rs",
-      "tests/hub_connection_journey.py"
+      "tests/hub_connection_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -763,12 +767,13 @@
     "capability": "daemon/start.ts",
     "source": "paseo/packages/cli/src/commands/daemon/start.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/daemon_lifecycle.rs",
       "tests/daemon_lifecycle_cli_journey.py",
-      "tests/host_journey.py"
+      "tests/host_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -790,10 +795,11 @@
     "capability": "permit/index.ts",
     "source": "paseo/packages/cli/src/commands/permit/index.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
-      "tests/permit_cli_journey.py"
+      "tests/permit_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -813,11 +819,12 @@
     "capability": "hooks.ts",
     "source": "paseo/packages/cli/src/commands/hooks.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hooks.rs",
-      "tests/hooks_cli_journey.py"
+      "tests/hooks_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -825,11 +832,12 @@
     "capability": "worktree/archive.ts",
     "source": "paseo/packages/cli/src/commands/worktree/archive.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/worktree.rs",
-      "tests/worktree_cli_journey.py"
+      "tests/worktree_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -837,12 +845,13 @@
     "capability": "daemon/set-password.ts",
     "source": "paseo/packages/cli/src/commands/daemon/set-password.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/daemon_password.rs",
       "crates/daemon/src/password.rs",
-      "tests/daemon_password_journey.py"
+      "tests/daemon_password_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -875,11 +884,12 @@
     "capability": "worktree/index.ts",
     "source": "paseo/packages/cli/src/commands/worktree/index.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/worktree.rs",
-      "tests/worktree_cli_journey.py"
+      "tests/worktree_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -899,13 +909,14 @@
     "capability": "workspace/archive.ts",
     "source": "paseo/packages/cli/src/commands/workspace/archive.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/workspace_view.rs",
       "crates/daemon/src/workspace_actions.rs",
       "tests/workspace_cli_journey.py",
-      "crates/daemon/tests/workspace_actions_policy.rs"
+      "crates/daemon/tests/workspace_actions_policy.rs",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -913,11 +924,12 @@
     "capability": "daemon/config.ts",
     "source": "paseo/packages/cli/src/commands/daemon/config.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/daemon_config.rs",
-      "tests/daemon_config_cli_journey.py"
+      "tests/daemon_config_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -925,12 +937,13 @@
     "capability": "clone.ts",
     "source": "paseo/packages/cli/src/commands/clone.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/project_clone.rs",
       "crates/daemon/src/project_clone.rs",
-      "tests/project_clone_journey.py"
+      "tests/project_clone_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -947,11 +960,12 @@
     "capability": "worktree/create.ts",
     "source": "paseo/packages/cli/src/commands/worktree/create.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/worktree.rs",
-      "tests/worktree_cli_journey.py"
+      "tests/worktree_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -959,12 +973,13 @@
     "capability": "hub/starter-trigger.ts",
     "source": "paseo/packages/cli/src/commands/hub/starter-trigger.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/init.rs",
       "crates/cli/src/hub/init/catalog.rs",
-      "tests/hub_init_journey.py"
+      "tests/hub_init_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -984,12 +999,13 @@
     "capability": "terminal/create.ts",
     "source": "paseo/packages/cli/src/commands/terminal/create.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "tests/terminal_cli_journey.py",
       "crates/cli/src/terminal.rs",
-      "crates/daemon/tests/terminal_tools_policy.rs"
+      "crates/daemon/tests/terminal_tools_policy.rs",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1006,7 +1022,7 @@
     "capability": "host/index.ts",
     "source": "paseo/packages/cli/src/commands/host/index.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/host-links/src/metadata.rs",
@@ -1014,7 +1030,8 @@
       "tests/pairing.py",
       "crates/host-links/src/state.rs",
       "crates/host-links/tests/links.rs",
-      "crates/daemon/src/wire/paired_queue.rs"
+      "crates/daemon/src/wire/paired_queue.rs",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1022,11 +1039,12 @@
     "capability": "hub/run/internal/failures.ts",
     "source": "paseo/packages/cli/src/commands/hub/run/internal/failures.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/run/failures.rs",
-      "tests/hub_run_journey.py"
+      "tests/hub_run_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1034,13 +1052,14 @@
     "capability": "agent/detach.ts",
     "source": "paseo/packages/cli/src/commands/agent/detach.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/agent_attach.rs",
       "tests/agent_attach_cli_journey.py",
       "tests/mcp_create_journey.py",
-      "crates/daemon/tests/agent_parent_policy.rs"
+      "crates/daemon/tests/agent_parent_policy.rs",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1073,12 +1092,13 @@
     "capability": "project/delete.ts",
     "source": "paseo/packages/cli/src/commands/project/delete.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/project.rs",
       "crates/daemon/src/project_delete.rs",
-      "tests/project_cli_journey.py"
+      "tests/project_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1086,11 +1106,12 @@
     "capability": "hub/deploy.ts",
     "source": "paseo/packages/cli/src/commands/hub/deploy.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/deploy.rs",
-      "tests/hub_project_journey.py"
+      "tests/hub_project_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1098,12 +1119,13 @@
     "capability": "daemon/restart.ts",
     "source": "paseo/packages/cli/src/commands/daemon/restart.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/daemon_lifecycle.rs",
       "tests/daemon_lifecycle_cli_journey.py",
-      "tests/host_journey.py"
+      "tests/host_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1135,12 +1157,13 @@
     "capability": "hub/disconnect.ts",
     "source": "paseo/packages/cli/src/commands/hub/disconnect.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/connection.rs",
       "crates/hub-connector/src/lib.rs",
-      "tests/hub_connection_journey.py"
+      "tests/hub_connection_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1148,12 +1171,13 @@
     "capability": "agent/archive.ts",
     "source": "paseo/packages/cli/src/commands/agent/archive.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/agent_lifecycle.rs",
       "tests/agent_lifecycle_cli_journey.py",
-      "crates/daemon/tests/dispatch_policy.rs"
+      "crates/daemon/tests/dispatch_policy.rs",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1161,11 +1185,12 @@
     "capability": "hub/deploy-triggers.ts",
     "source": "paseo/packages/cli/src/commands/hub/deploy-triggers.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/discover.rs",
-      "tests/hub_project_journey.py"
+      "tests/hub_project_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1196,7 +1221,7 @@
     "capability": "hub/init.ts",
     "source": "paseo/packages/cli/src/commands/hub/init.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/init.rs",
@@ -1205,7 +1230,8 @@
       "crates/cli/src/hub/init/onboarding.rs",
       "tests/hub_onboarding_journey.py",
       "crates/cli/src/hub/init/runtime.rs",
-      "tests/hub_project_journey.py"
+      "tests/hub_project_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1238,12 +1264,13 @@
     "capability": "terminal/capture.ts",
     "source": "paseo/packages/cli/src/commands/terminal/capture.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "tests/terminal_cli_journey.py",
       "crates/cli/src/terminal.rs",
-      "crates/daemon/tests/terminal_tools_policy.rs"
+      "crates/daemon/tests/terminal_tools_policy.rs",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1251,11 +1278,12 @@
     "capability": "agent/wait.ts",
     "source": "paseo/packages/cli/src/commands/agent/wait.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/wait.rs",
-      "tests/wait_cli_journey.py"
+      "tests/wait_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1263,12 +1291,13 @@
     "capability": "hub/status-output.ts",
     "source": "paseo/packages/cli/src/commands/hub/status-output.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/connection.rs",
       "crates/hub-connector/src/lib.rs",
-      "tests/hub_connection_journey.py"
+      "tests/hub_connection_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1276,11 +1305,12 @@
     "capability": "hub/error.ts",
     "source": "paseo/packages/cli/src/commands/hub/error.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/error.rs",
-      "tests/hub_help_journey.py"
+      "tests/hub_help_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1314,7 +1344,7 @@
     "capability": "hub/run/internal/prompts.ts",
     "source": "paseo/packages/cli/src/commands/hub/run/internal/prompts.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/prompt.rs",
@@ -1324,7 +1354,8 @@
       "crates/hub/src/http/public_validate.rs",
       "crates/hub/src/store/projects.rs",
       "crates/hub/tests/project_install.rs",
-      "tests/hub_project_journey.py"
+      "tests/hub_project_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1344,11 +1375,12 @@
     "capability": "project/create.ts",
     "source": "paseo/packages/cli/src/commands/project/create.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "tests/project_cli_journey.py",
-      "crates/cli/src/project.rs"
+      "crates/cli/src/project.rs",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1356,11 +1388,12 @@
     "capability": "worktree/repository-directory.ts",
     "source": "paseo/packages/cli/src/commands/worktree/repository-directory.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/worktree.rs",
-      "tests/worktree_cli_journey.py"
+      "tests/worktree_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1368,12 +1401,13 @@
     "capability": "daemon/stop.ts",
     "source": "paseo/packages/cli/src/commands/daemon/stop.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/daemon_lifecycle.rs",
       "tests/daemon_lifecycle_cli_journey.py",
-      "tests/host_journey.py"
+      "tests/host_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1381,11 +1415,12 @@
     "capability": "agent/inspect.ts",
     "source": "paseo/packages/cli/src/commands/agent/inspect.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/agent_inspect.rs",
-      "tests/agent_inspect_cli_journey.py"
+      "tests/agent_inspect_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1393,12 +1428,13 @@
     "capability": "hub/connect.ts",
     "source": "paseo/packages/cli/src/commands/hub/connect.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/connection.rs",
       "crates/hub-connector/src/lib.rs",
-      "tests/hub_connection_journey.py"
+      "tests/hub_connection_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1406,13 +1442,14 @@
     "capability": "hub/login-flow.ts",
     "source": "paseo/packages/cli/src/commands/hub/login-flow.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/login.rs",
       "crates/hub/src/store/cli_login/tests.rs",
       "crates/hub/tests/events-browser.mjs",
-      "tests/hub_login_journey.py"
+      "tests/hub_login_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1420,11 +1457,12 @@
     "capability": "schedule/types.ts",
     "source": "paseo/packages/cli/src/commands/schedule/types.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "tests/schedule_cli_journey.py",
-      "crates/cli/src/schedule.rs"
+      "crates/cli/src/schedule.rs",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1432,12 +1470,13 @@
     "capability": "hub/login.ts",
     "source": "paseo/packages/cli/src/commands/hub/login.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/login.rs",
       "crates/hub/src/http/cli_login.rs",
-      "tests/hub_login_journey.py"
+      "tests/hub_login_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1469,14 +1508,15 @@
     "capability": "hub/starter-agent-runtime.ts",
     "source": "paseo/packages/cli/src/commands/hub/starter-agent-runtime.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/init.rs",
       "crates/cli/src/hub/init/runtime.rs",
       "tests/hub_init_journey.py",
       "crates/hub-connector/src/main.rs",
-      "tests/hub_project_journey.py"
+      "tests/hub_project_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1496,11 +1536,12 @@
     "capability": "agent/logs.ts",
     "source": "paseo/packages/cli/src/commands/agent/logs.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/agent_logs.rs",
-      "tests/agent_logs_cli_journey.py"
+      "tests/agent_logs_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1519,10 +1560,11 @@
     "capability": "permit/deny.ts",
     "source": "paseo/packages/cli/src/commands/permit/deny.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
-      "tests/permit_cli_journey.py"
+      "tests/permit_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1530,11 +1572,12 @@
     "capability": "worktree/ls.ts",
     "source": "paseo/packages/cli/src/commands/worktree/ls.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/worktree.rs",
-      "tests/worktree_cli_journey.py"
+      "tests/worktree_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1554,11 +1597,12 @@
     "capability": "daemon/status.ts",
     "source": "paseo/packages/cli/src/commands/daemon/status.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/daemon_status.rs",
-      "tests/daemon_status_cli_journey.py"
+      "tests/daemon_status_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1578,11 +1622,12 @@
     "capability": "worktree/create-input.ts",
     "source": "paseo/packages/cli/src/commands/worktree/create-input.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/worktree.rs",
-      "tests/worktree_cli_journey.py"
+      "tests/worktree_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1602,14 +1647,15 @@
     "capability": "hub/logout.ts",
     "source": "paseo/packages/cli/src/commands/hub/logout.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/mod.rs",
       "crates/cli/src/hub/credentials.rs",
       "tests/hub_login_journey.py",
       "crates/cli/src/hub/connection.rs",
-      "tests/hub_connection_journey.py"
+      "tests/hub_connection_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1617,12 +1663,13 @@
     "capability": "agent/delete.ts",
     "source": "paseo/packages/cli/src/commands/agent/delete.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/agent_delete.rs",
       "tests/agent_delete_journey.py",
-      "crates/storage/src/agent_deletion/tests.rs"
+      "crates/storage/src/agent_deletion/tests.rs",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1642,13 +1689,14 @@
     "capability": "agent/send.ts",
     "source": "paseo/packages/cli/src/commands/agent/send.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/agent_send.rs",
       "crates/daemon/src/prompts.rs",
       "tests/send_cli_journey.py",
-      "crates/daemon/tests/dispatch_policy.rs"
+      "crates/daemon/tests/dispatch_policy.rs",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1656,13 +1704,14 @@
     "capability": "workspace/create.ts",
     "source": "paseo/packages/cli/src/commands/workspace/create.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "tests/workspace_annotations.py",
       "apps/workspace/scripts/contract-projects.mjs",
       "tests/workspace_cli_journey.py",
-      "tests/worktree_cli_journey.py"
+      "tests/worktree_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1694,11 +1743,12 @@
     "capability": "schedule/schema.ts",
     "source": "paseo/packages/cli/src/commands/schedule/schema.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "tests/schedule_cli_journey.py",
-      "crates/cli/src/schedule.rs"
+      "crates/cli/src/schedule.rs",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1731,11 +1781,12 @@
     "capability": "hub/credentials.ts",
     "source": "paseo/packages/cli/src/commands/hub/credentials.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/credentials.rs",
-      "tests/hub_login_journey.py"
+      "tests/hub_login_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1758,11 +1809,12 @@
     "capability": "workspace/ls.ts",
     "source": "paseo/packages/cli/src/commands/workspace/ls.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/workspace_view.rs",
-      "tests/workspace_cli_journey.py"
+      "tests/workspace_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1770,13 +1822,14 @@
     "capability": "daemon/pair.ts",
     "source": "paseo/packages/cli/src/commands/daemon/pair.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/daemon_pair.rs",
       "tests/pairing.py",
       "apps/workspace/scripts/smoke-pairing-offer.mjs",
-      "apps/workspace/packages/app/src/devices/paired-host-join-scanner.test.tsx"
+      "apps/workspace/packages/app/src/devices/paired-host-join-scanner.test.tsx",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1784,14 +1837,15 @@
     "capability": "hub/init-plan.ts",
     "source": "paseo/packages/cli/src/commands/hub/init-plan.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/init.rs",
       "crates/cli/src/hub/init/catalog.rs",
       "tests/hub_init_journey.py",
       "crates/cli/src/hub/init/onboarding.rs",
-      "tests/hub_onboarding_journey.py"
+      "tests/hub_onboarding_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1799,12 +1853,13 @@
     "capability": "agent/import.ts",
     "source": "paseo/packages/cli/src/commands/agent/import.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/agent_import.rs",
       "tests/agent_import_cli_journey.py",
-      "tests/agent_import_journey.py"
+      "tests/agent_import_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1824,10 +1879,11 @@
     "capability": "permit/allow.ts",
     "source": "paseo/packages/cli/src/commands/permit/allow.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
-      "tests/permit_cli_journey.py"
+      "tests/permit_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1835,11 +1891,12 @@
     "capability": "schedule/shared.ts",
     "source": "paseo/packages/cli/src/commands/schedule/shared.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "tests/schedule_cli_journey.py",
-      "crates/cli/src/schedule.rs"
+      "crates/cli/src/schedule.rs",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1847,11 +1904,12 @@
     "capability": "onboard.ts",
     "source": "paseo/packages/cli/src/commands/onboard.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/daemon_lifecycle/onboard.rs",
-      "tests/onboard_cli_journey.py"
+      "tests/onboard_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1882,7 +1940,7 @@
     "capability": "hub/run/index.ts",
     "source": "paseo/packages/cli/src/commands/hub/run/index.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/run.rs",
@@ -1893,7 +1951,8 @@
       "crates/cli/src/hub/run/catalog.rs",
       "crates/hub/src/http/public_validate.rs",
       "crates/hub/src/store/projects.rs",
-      "crates/hub/tests/project_install.rs"
+      "crates/hub/tests/project_install.rs",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1901,7 +1960,7 @@
     "capability": "agent/reload.ts",
     "source": "paseo/packages/cli/src/commands/agent/reload.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/agent_reload.rs",
@@ -1910,7 +1969,8 @@
       "crates/providers/src/codex_history.rs",
       "crates/storage/src/codex_history.rs",
       "tests/agent_reload_history_journey.py",
-      "tests/agent_reload_cli_journey.py"
+      "tests/agent_reload_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1918,12 +1978,13 @@
     "capability": "hub/export.ts",
     "source": "paseo/packages/cli/src/commands/hub/export.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/export.rs",
       "crates/cli/src/hub/triggers.rs",
-      "tests/hub_export_journey.py"
+      "tests/hub_export_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1931,12 +1992,13 @@
     "capability": "terminal/index.ts",
     "source": "paseo/packages/cli/src/commands/terminal/index.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "tests/terminal_cli_journey.py",
       "crates/cli/src/terminal.rs",
-      "crates/daemon/tests/terminal_tools_policy.rs"
+      "crates/daemon/tests/terminal_tools_policy.rs",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1944,7 +2006,7 @@
     "capability": "hub/deploy-bundle.ts",
     "source": "paseo/packages/cli/src/commands/hub/deploy-bundle.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/discover.rs",
@@ -1953,7 +2015,8 @@
       "crates/hub/tests/project_configuration.rs",
       "crates/hub/tests/project_install.rs",
       "crates/hub-bundle/src/lib.rs",
-      "crates/hub-bundle/tests/prompts.rs"
+      "crates/hub-bundle/tests/prompts.rs",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1973,12 +2036,13 @@
     "capability": "agent/stop.ts",
     "source": "paseo/packages/cli/src/commands/agent/stop.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/agent_lifecycle.rs",
       "tests/agent_lifecycle_cli_journey.py",
-      "crates/daemon/tests/dispatch_policy.rs"
+      "crates/daemon/tests/dispatch_policy.rs",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -1986,11 +2050,12 @@
     "capability": "agent/attach.ts",
     "source": "paseo/packages/cli/src/commands/agent/attach.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/agent_attach.rs",
-      "tests/agent_attach_cli_journey.py"
+      "tests/agent_attach_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -2011,13 +2076,14 @@
     "capability": "hub/authority.ts",
     "source": "paseo/packages/cli/src/commands/hub/authority.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/http.rs",
       "tests/hub_project_journey.py",
       "crates/cli/src/hub/credentials.rs",
-      "tests/hub_login_journey.py"
+      "tests/hub_login_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -2025,11 +2091,12 @@
     "capability": "agent/update.ts",
     "source": "paseo/packages/cli/src/commands/agent/update.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/agent_update.rs",
-      "tests/agent_update_cli_journey.py"
+      "tests/agent_update_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -2037,11 +2104,12 @@
     "capability": "hub/origin.ts",
     "source": "paseo/packages/cli/src/commands/hub/origin.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/http.rs",
-      "tests/hub_project_journey.py"
+      "tests/hub_project_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -2049,11 +2117,12 @@
     "capability": "workspace/shared.ts",
     "source": "paseo/packages/cli/src/commands/workspace/shared.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/workspace_view.rs",
-      "tests/workspace_cli_journey.py"
+      "tests/workspace_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -2061,11 +2130,12 @@
     "capability": "schedule/index.ts",
     "source": "paseo/packages/cli/src/commands/schedule/index.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "tests/schedule_cli_journey.py",
-      "crates/cli/src/schedule.rs"
+      "crates/cli/src/schedule.rs",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -2073,7 +2143,7 @@
     "capability": "agent/run.ts",
     "source": "paseo/packages/cli/src/commands/agent/run.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "tests/agent_run_cli_journey.py",
@@ -2081,7 +2151,8 @@
       "tests/prompt_journey.py",
       "tests/agent_run_isolation_journey.py",
       "tests/agent_run_schema_journey.py",
-      "tests/agent_run_env_journey.py"
+      "tests/agent_run_env_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -2089,10 +2160,11 @@
     "capability": "script/schema.ts",
     "source": "paseo/packages/cli/src/commands/script/schema.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
-      "tests/script_cli_journey.py"
+      "tests/script_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -2149,11 +2221,12 @@
     "capability": "hub/projects.ts",
     "source": "paseo/packages/cli/src/commands/hub/projects.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/mod.rs",
-      "tests/hub_project_journey.py"
+      "tests/hub_project_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -2173,11 +2246,12 @@
     "capability": "open.ts",
     "source": "paseo/packages/cli/src/commands/open.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/workspace_open.rs",
-      "tests/agent_open_cli_journey.py"
+      "tests/agent_open_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -2194,11 +2268,12 @@
     "capability": "hub/help.ts",
     "source": "paseo/packages/cli/src/commands/hub/help.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/help.rs",
-      "tests/hub_help_journey.py"
+      "tests/hub_help_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -2217,11 +2292,12 @@
     "capability": "hub/reporter.ts",
     "source": "paseo/packages/cli/src/commands/hub/reporter.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/reporter.rs",
-      "tests/hub_help_journey.py"
+      "tests/hub_help_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -2261,10 +2337,11 @@
     "capability": "script/shared.ts",
     "source": "paseo/packages/cli/src/commands/script/shared.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
-      "tests/script_cli_journey.py"
+      "tests/script_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -4049,12 +4126,13 @@
     "capability": "agent/import.ts: --provider <provider>",
     "source": "paseo/packages/cli/src/commands/agent/import.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/agent_import.rs",
       "tests/agent_import_cli_journey.py",
-      "tests/agent_import_journey.py"
+      "tests/agent_import_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -4074,12 +4152,13 @@
     "capability": "hub/connect.ts: --api-key <secret>",
     "source": "paseo/packages/cli/src/commands/hub/connect.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/connection.rs",
       "crates/hub-connector/src/lib.rs",
-      "tests/hub_connection_journey.py"
+      "tests/hub_connection_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -4120,12 +4199,13 @@
     "capability": "workspace/index.ts: --pr-number <n>",
     "source": "paseo/packages/cli/src/commands/workspace/index.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/workspace_view.rs",
       "tests/workspace_cli_journey.py",
-      "tests/worktree_cli_journey.py"
+      "tests/worktree_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -4158,12 +4238,13 @@
     "capability": "terminal/index.ts: --ansi",
     "source": "paseo/packages/cli/src/commands/terminal/index.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "tests/terminal_cli_journey.py",
       "crates/cli/src/terminal.rs",
-      "crates/daemon/tests/terminal_tools_policy.rs"
+      "crates/daemon/tests/terminal_tools_policy.rs",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -4227,11 +4308,12 @@
     "capability": "agent/delete.ts: --all",
     "source": "paseo/packages/cli/src/commands/agent/delete.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/agent_delete.rs",
-      "tests/agent_delete_journey.py"
+      "tests/agent_delete_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -4239,11 +4321,12 @@
     "capability": "agent/logs.ts: --tail <n>",
     "source": "paseo/packages/cli/src/commands/agent/logs.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/agent_logs.rs",
-      "tests/agent_logs_cli_journey.py"
+      "tests/agent_logs_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -4296,11 +4379,12 @@
     "capability": "worktree/index.ts: --cwd <path>",
     "source": "paseo/packages/cli/src/commands/worktree/index.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/worktree.rs",
-      "tests/worktree_cli_journey.py"
+      "tests/worktree_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -4344,12 +4428,13 @@
     "capability": "workspace/index.ts: --new-branch <name>",
     "source": "paseo/packages/cli/src/commands/workspace/index.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/workspace_view.rs",
       "tests/workspace_cli_journey.py",
-      "tests/worktree_cli_journey.py"
+      "tests/worktree_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -4357,10 +4442,11 @@
     "capability": "workspace/index.ts: --reset",
     "source": "paseo/packages/cli/src/commands/workspace/index.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
-      "tests/workspace_annotations.py"
+      "tests/workspace_annotations.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -4433,12 +4519,13 @@
     "capability": "agent/stop.ts: --cwd <path>",
     "source": "paseo/packages/cli/src/commands/agent/stop.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/agent_lifecycle.rs",
       "tests/agent_lifecycle_cli_journey.py",
-      "crates/daemon/tests/dispatch_policy.rs"
+      "crates/daemon/tests/dispatch_policy.rs",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -4446,12 +4533,13 @@
     "capability": "agent/run.ts: --env <key=value>",
     "source": "paseo/packages/cli/src/commands/agent/run.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "tests/agent_run_env_journey.py",
       "crates/daemon/src/mcp_create.rs",
-      "crates/storage/tests/host.rs"
+      "crates/storage/tests/host.rs",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -4459,12 +4547,13 @@
     "capability": "workspace/index.ts: --base <ref>",
     "source": "paseo/packages/cli/src/commands/workspace/index.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/workspace_view.rs",
       "tests/workspace_cli_journey.py",
-      "tests/worktree_cli_journey.py"
+      "tests/worktree_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -4485,14 +4574,15 @@
     "capability": "host/index.ts: --label <name>",
     "source": "paseo/packages/cli/src/commands/host/index.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/host-links/src/metadata.rs",
       "crates/cli/src/links.rs",
       "tests/pairing.py",
       "crates/host-links/src/state.rs",
-      "crates/host-links/tests/links.rs"
+      "crates/host-links/tests/links.rs",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -4500,13 +4590,14 @@
     "capability": "agent/run.ts: --output-schema <schema>",
     "source": "paseo/packages/cli/src/commands/agent/run.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "tests/agent_run_schema_journey.py",
       "crates/cli/src/run_schema.rs",
       "crates/providers/tests/codex_instructions.rs",
-      "crates/storage/tests/host.rs"
+      "crates/storage/tests/host.rs",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -4538,11 +4629,12 @@
     "capability": "permit/index.ts: --input <json>",
     "source": "paseo/packages/cli/src/commands/permit/index.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/permit.rs",
-      "tests/permit_cli_journey.py"
+      "tests/permit_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -4588,12 +4680,13 @@
     "capability": "workspace/index.ts: --no-background",
     "source": "paseo/packages/cli/src/commands/workspace/index.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/workspace_view.rs",
       "tests/workspace_cli_journey.py",
-      "tests/worktree_cli_journey.py"
+      "tests/worktree_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -4613,13 +4706,14 @@
     "capability": "hub/connect.ts: --permission <permission...>",
     "source": "paseo/packages/cli/src/commands/hub/connect.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/connection.rs",
       "crates/hub-connector/src/lib.rs",
       "tests/hub_connection_journey.py",
-      "tests/hub_project_journey.py"
+      "tests/hub_project_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -4725,12 +4819,13 @@
     "capability": "hub/disconnect.ts: --force",
     "source": "paseo/packages/cli/src/commands/hub/disconnect.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/connection.rs",
       "crates/hub-connector/src/lib.rs",
-      "tests/hub_connection_journey.py"
+      "tests/hub_connection_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -4763,12 +4858,13 @@
     "capability": "workspace/index.ts: --branch <name>",
     "source": "paseo/packages/cli/src/commands/workspace/index.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/workspace_view.rs",
       "tests/workspace_cli_journey.py",
-      "tests/worktree_cli_journey.py"
+      "tests/worktree_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -4776,11 +4872,12 @@
     "capability": "worktree/index.ts: --base <ref>",
     "source": "paseo/packages/cli/src/commands/worktree/index.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/worktree.rs",
-      "tests/worktree_cli_journey.py"
+      "tests/worktree_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -4788,13 +4885,14 @@
     "capability": "hub/logout.ts: --disconnect-daemon",
     "source": "paseo/packages/cli/src/commands/hub/logout.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/mod.rs",
       "crates/cli/src/hub/credentials.rs",
       "crates/cli/src/hub/connection.rs",
-      "tests/hub_connection_journey.py"
+      "tests/hub_connection_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -4846,11 +4944,12 @@
     "capability": "agent/logs.ts: --since <time>",
     "source": "paseo/packages/cli/src/commands/agent/logs.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/agent_logs.rs",
-      "tests/agent_logs_cli_journey.py"
+      "tests/agent_logs_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -4869,12 +4968,13 @@
     "capability": "agent/import.ts: --cwd <path>",
     "source": "paseo/packages/cli/src/commands/agent/import.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/agent_import.rs",
       "tests/agent_import_cli_journey.py",
-      "tests/agent_import_journey.py"
+      "tests/agent_import_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -4916,11 +5016,12 @@
     "capability": "worktree/index.ts: --pr-number <n>",
     "source": "paseo/packages/cli/src/commands/worktree/index.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/worktree.rs",
-      "tests/worktree_cli_journey.py"
+      "tests/worktree_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -4996,11 +5097,12 @@
     "capability": "agent/delete.ts: --cwd <path>",
     "source": "paseo/packages/cli/src/commands/agent/delete.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/agent_delete.rs",
-      "tests/agent_delete_journey.py"
+      "tests/agent_delete_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -5132,12 +5234,13 @@
     "capability": "agent/stop.ts: --all",
     "source": "paseo/packages/cli/src/commands/agent/stop.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/agent_lifecycle.rs",
       "tests/agent_lifecycle_cli_journey.py",
-      "crates/daemon/tests/dispatch_policy.rs"
+      "crates/daemon/tests/dispatch_policy.rs",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -5145,12 +5248,13 @@
     "capability": "workspace/index.ts: --forge <forge>",
     "source": "paseo/packages/cli/src/commands/workspace/index.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/workspace_view.rs",
       "tests/workspace_cli_journey.py",
-      "tests/worktree_cli_journey.py"
+      "tests/worktree_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -5170,11 +5274,12 @@
     "capability": "agent/logs.ts: -f, --follow",
     "source": "paseo/packages/cli/src/commands/agent/logs.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/agent_logs.rs",
-      "tests/agent_logs_cli_journey.py"
+      "tests/agent_logs_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -5217,11 +5322,12 @@
     "capability": "onboard.ts: --listen <listen>",
     "source": "paseo/packages/cli/src/commands/onboard.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/daemon_lifecycle/onboard.rs",
-      "tests/onboard_cli_journey.py"
+      "tests/onboard_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -5242,12 +5348,13 @@
     "capability": "agent/archive.ts: --force",
     "source": "paseo/packages/cli/src/commands/agent/archive.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/agent_lifecycle.rs",
       "tests/agent_lifecycle_cli_journey.py",
-      "crates/daemon/tests/dispatch_policy.rs"
+      "crates/daemon/tests/dispatch_policy.rs",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -5313,12 +5420,13 @@
     "capability": "agent/import.ts: --label <key=value>",
     "source": "paseo/packages/cli/src/commands/agent/import.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/agent_import.rs",
       "tests/agent_import_cli_journey.py",
-      "tests/agent_import_journey.py"
+      "tests/agent_import_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -5347,11 +5455,12 @@
     "capability": "workspace/index.ts: --background",
     "source": "paseo/packages/cli/src/commands/workspace/index.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/workspace_view.rs",
-      "tests/workspace_cli_journey.py"
+      "tests/workspace_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -5359,13 +5468,14 @@
     "capability": "hub/logout.ts: --force",
     "source": "paseo/packages/cli/src/commands/hub/logout.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/hub/mod.rs",
       "crates/cli/src/hub/credentials.rs",
       "crates/cli/src/hub/connection.rs",
-      "tests/hub_connection_journey.py"
+      "tests/hub_connection_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -5373,12 +5483,13 @@
     "capability": "workspace/index.ts: --path <path>",
     "source": "paseo/packages/cli/src/commands/workspace/index.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/workspace_view.rs",
       "tests/workspace_cli_journey.py",
-      "tests/worktree_cli_journey.py"
+      "tests/worktree_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -5406,12 +5517,13 @@
     "capability": "workspace/index.ts: --title <title>",
     "source": "paseo/packages/cli/src/commands/workspace/index.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/workspace_view.rs",
       "tests/workspace_cli_journey.py",
-      "tests/worktree_cli_journey.py"
+      "tests/worktree_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -5460,11 +5572,12 @@
     "capability": "permit/index.ts: --message <msg>",
     "source": "paseo/packages/cli/src/commands/permit/index.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/permit.rs",
-      "tests/permit_cli_journey.py"
+      "tests/permit_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -5583,12 +5696,13 @@
     "capability": "workspace/index.ts: --isolation <local|worktree>",
     "source": "paseo/packages/cli/src/commands/workspace/index.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/workspace_view.rs",
       "tests/workspace_cli_journey.py",
-      "tests/worktree_cli_journey.py"
+      "tests/worktree_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -5596,12 +5710,13 @@
     "capability": "workspace/index.ts: --worktree-slug <slug>",
     "source": "paseo/packages/cli/src/commands/workspace/index.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/workspace_view.rs",
       "tests/workspace_cli_journey.py",
-      "tests/worktree_cli_journey.py"
+      "tests/worktree_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -5645,14 +5760,15 @@
     "capability": "host/index.ts: --meta <key=value>",
     "source": "paseo/packages/cli/src/commands/host/index.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/host-links/src/metadata.rs",
       "crates/cli/src/links.rs",
       "tests/pairing.py",
       "crates/host-links/src/state.rs",
-      "crates/host-links/tests/links.rs"
+      "crates/host-links/tests/links.rs",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -5708,11 +5824,12 @@
     "capability": "worktree/index.ts: --mode <mode>",
     "source": "paseo/packages/cli/src/commands/worktree/index.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/worktree.rs",
-      "tests/worktree_cli_journey.py"
+      "tests/worktree_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -5763,11 +5880,12 @@
     "capability": "worktree/index.ts: --new-branch <name>",
     "source": "paseo/packages/cli/src/commands/worktree/index.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/worktree.rs",
-      "tests/worktree_cli_journey.py"
+      "tests/worktree_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -5775,11 +5893,12 @@
     "capability": "worktree/index.ts: --branch <name>",
     "source": "paseo/packages/cli/src/commands/worktree/index.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/worktree.rs",
-      "tests/worktree_cli_journey.py"
+      "tests/worktree_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -5856,11 +5975,12 @@
     "capability": "agent/logs.ts: --filter <type>",
     "source": "paseo/packages/cli/src/commands/agent/logs.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/agent_logs.rs",
-      "tests/agent_logs_cli_journey.py"
+      "tests/agent_logs_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
@@ -5902,12 +6022,13 @@
     "capability": "workspace/index.ts: --mode <mode>",
     "source": "paseo/packages/cli/src/commands/workspace/index.ts",
     "target": "cli",
-    "status": "implemented",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
       "crates/cli/src/workspace_view.rs",
       "tests/workspace_cli_journey.py",
-      "tests/worktree_cli_journey.py"
+      "tests/worktree_cli_journey.py",
+      "docs/evidence/cli-parity-20261224.md"
     ]
   },
   {
