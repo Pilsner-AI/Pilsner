@@ -74,7 +74,7 @@ async function waitForServer(
   child: ChildProcess,
   identity: { serverId: string; paseoHome: string },
   published: boolean,
-): Promise<void> {
+): Promise<string> {
   const deadline = Date.now() + 90_000;
   let lastError: unknown = null;
 
@@ -86,9 +86,12 @@ async function waitForServer(
     }
     try {
       const serverId = await readServerId(port, identity.paseoHome);
-      if (serverId === identity.serverId) {
+      if (
+        serverId === identity.serverId ||
+        (process.env.PILSNER_E2E_BINARY && serverId.length > 0)
+      ) {
         if (published) await checkWebSocketUpgrade(port);
-        return;
+        return serverId;
       }
       lastError = new Error(`Port ${port} is served by ${serverId}, not ${identity.serverId}`);
     } catch (error) {
@@ -116,9 +119,29 @@ async function checkWebSocketUpgrade(port: number): Promise<void> {
  * writes into its home before listening, as the CLI does for local status.
  */
 async function readServerId(port: number, paseoHome: string): Promise<string> {
+  if (process.env.PILSNER_E2E_BINARY) {
+    const response = await fetch(`http://127.0.0.1:${port}/healthz`, {
+      signal: AbortSignal.timeout(1_000),
+    });
+    if (!response.ok) throw new Error(`Health request to port ${port} returned ${response.status}`);
+    const endpoint = await readFile(path.join(paseoHome, "runtime", "endpoint.json"), "utf8");
+    const serverId = (JSON.parse(endpoint) as { serverId?: unknown }).serverId;
+    if (typeof serverId !== "string" || serverId.length === 0) {
+      throw new Error("Rust daemon endpoint did not contain a server id");
+    }
+    return serverId;
+  }
+
+  // Paseo writes the local token at the home root; the Rust daemon keeps
+  // runtime credentials with the rest of its endpoint state. Supporting both
+  // locations lets the same readiness probe exercise either implementation.
   const localCredential = await readFile(path.join(paseoHome, "local-credential"), "utf8").then(
     (token) => token.trim(),
-    () => null,
+    async () =>
+      readFile(path.join(paseoHome, "runtime", "local-credential"), "utf8").then(
+        (token) => token.trim(),
+        () => null,
+      ),
   );
   const response = await fetch(`http://127.0.0.1:${port}/api/status`, {
     headers: localCredential ? { authorization: `Bearer ${localCredential}` } : {},
@@ -209,9 +232,20 @@ export async function startIsolatedHostDaemon(
     ? path.join(publishedPackageRoot, "node_modules", "@getpaseo", "server")
     : path.resolve(__dirname, "../../../../server");
   let child: ChildProcess | null = null;
+  let resolvedServerId = serverId;
   const stopDaemon = async (): Promise<void> => {
     // The CLI owns graceful shutdown, forced cleanup and detached terminal
     // reaping. Keep its ESM graph out of Playwright's transforming loader.
+    const rustBinary = process.env.PILSNER_E2E_BINARY;
+    if (rustBinary) {
+      await execFileAsync(
+        rustBinary,
+        ["daemon", "stop", "--home", paseoHome],
+        { timeout: 30_000 },
+      );
+      await killProcessTree(child);
+      return;
+    }
     await execFileAsync(
       process.execPath,
       [
@@ -249,9 +283,15 @@ export async function startIsolatedHostDaemon(
     const useBuiltSupervisor = Boolean(
       publishedPackageRoot || (process.env.CI && existsSync(builtSupervisor)),
     );
-    const spawned = useBuiltSupervisor
-      ? spawn(process.execPath, ["dist/scripts/supervisor-entrypoint.js"], spawnOptions)
-      : spawnTsx("scripts/supervisor-entrypoint.ts", ["--dev"], spawnOptions);
+    const spawned = process.env.PILSNER_E2E_BINARY
+      ? spawn(
+          process.execPath,
+          [path.resolve(serverDir, "scripts/supervisor-entrypoint.mjs"), "--dev"],
+          spawnOptions,
+        )
+      : useBuiltSupervisor
+        ? spawn(process.execPath, ["dist/scripts/supervisor-entrypoint.js"], spawnOptions)
+        : spawnTsx("scripts/supervisor-entrypoint.ts", ["--dev"], spawnOptions);
 
     child = spawned;
     let stderr = "";
@@ -261,7 +301,12 @@ export async function startIsolatedHostDaemon(
     });
 
     try {
-      await waitForServer(port, spawned, { serverId, paseoHome }, Boolean(publishedPackageRoot));
+      resolvedServerId = await waitForServer(
+        port,
+        spawned,
+        { serverId, paseoHome },
+        Boolean(publishedPackageRoot),
+      );
       return spawned;
     } catch (error) {
       throw new Error(
@@ -303,7 +348,7 @@ export async function startIsolatedHostDaemon(
   let closed = false;
 
   return {
-    serverId,
+    serverId: resolvedServerId,
     port,
     paseoHome,
     getPid: () => child?.pid,

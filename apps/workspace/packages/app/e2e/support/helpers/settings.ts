@@ -10,9 +10,9 @@ import {
   buildSettingsSectionRoute,
 } from "@/utils/host-routes";
 
-const DISABLE_DEFAULT_SEED_ONCE_KEY = "@paseo:e2e-disable-default-seed-once";
-const SEED_NONCE_KEY = "@paseo:e2e-seed-nonce";
-const REGISTRY_KEY = "@paseo:daemon-registry";
+const DISABLE_DEFAULT_SEED_ONCE_KEY = "@pilsner:e2e-disable-default-seed-once";
+const SEED_NONCE_KEY = "@pilsner:e2e-seed-nonce";
+const REGISTRY_KEY = "@pilsner:daemon-registry";
 
 export async function openSidebarHostPicker(page: Page) {
   await page.getByRole("button", { name: "Hosts", exact: true }).click();
@@ -336,7 +336,7 @@ export async function seedSavedSettingsHosts(
       }
 
       localStorage.setItem(keys.registry, JSON.stringify(storedRegistry));
-      localStorage.setItem("@paseo:create-agent-preferences", JSON.stringify(storedPreferences));
+      localStorage.setItem("@pilsner:create-agent-preferences", JSON.stringify(storedPreferences));
       localStorage.setItem(keys.disableDefaultSeedOnce, nonce);
     },
     {

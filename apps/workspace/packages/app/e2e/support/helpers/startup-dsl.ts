@@ -5,10 +5,10 @@ import { wsRoutePatternForPort } from "./daemon-port";
 import { openPhoneHostsPicker, phoneFloatingControls } from "./phone-sidebar";
 import { readEvaluatedModules, recordModuleEvaluation } from "./module-evaluation";
 
-const DISABLE_DEFAULT_SEED_ONCE_KEY = "@paseo:e2e-disable-default-seed-once";
-const SEED_NONCE_KEY = "@paseo:e2e-seed-nonce";
-const REGISTRY_KEY = "@paseo:daemon-registry";
-const E2E_KEY = "@paseo:e2e";
+const DISABLE_DEFAULT_SEED_ONCE_KEY = "@pilsner:e2e-disable-default-seed-once";
+const SEED_NONCE_KEY = "@pilsner:e2e-seed-nonce";
+const REGISTRY_KEY = "@pilsner:daemon-registry";
+const E2E_KEY = "@pilsner:e2e";
 const STORAGE_SEED_HTML = "<!doctype html><html><body>storage seed</body></html>";
 
 interface SavedHostInput {
@@ -141,7 +141,7 @@ class StartupScenario {
 
         localStorage.setItem(keys.e2e, "1");
         localStorage.setItem(keys.registry, JSON.stringify(storedRegistry));
-        localStorage.setItem("@paseo:create-agent-preferences", JSON.stringify(storedPreferences));
+        localStorage.setItem("@pilsner:create-agent-preferences", JSON.stringify(storedPreferences));
         localStorage.setItem(keys.disableDefaultSeedOnce, nonce);
       },
       {

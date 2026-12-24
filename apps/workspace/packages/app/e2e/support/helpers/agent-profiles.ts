@@ -54,7 +54,7 @@ export async function stageLegacyFavoritesForHostMigration(
   await gotoAppShell(page);
   await page.evaluate(
     ({ favorites: storedFavorites, serverId: hostId }) => {
-      const preferencesKey = "@paseo:create-agent-preferences";
+      const preferencesKey = "@pilsner:create-agent-preferences";
       const raw = localStorage.getItem(preferencesKey);
       const preferences = raw ? JSON.parse(raw) : {};
       localStorage.setItem(
@@ -65,9 +65,9 @@ export async function stageLegacyFavoritesForHostMigration(
 
       // Preserve this upgrade-shaped storage across the fixture's next-page
       // default seed; a reload is the startup boundary under test.
-      const nonce = localStorage.getItem("@paseo:e2e-seed-nonce");
+      const nonce = localStorage.getItem("@pilsner:e2e-seed-nonce");
       if (nonce) {
-        localStorage.setItem("@paseo:e2e-disable-default-seed-once", nonce);
+        localStorage.setItem("@pilsner:e2e-disable-default-seed-once", nonce);
       }
     },
     { favorites, serverId },

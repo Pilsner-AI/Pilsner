@@ -32,7 +32,13 @@ export function getE2EMcpRequestInit(): { headers: Record<string, string> } {
   if (!paseoHome) {
     throw new Error("E2E_PASEO_HOME is not set (expected from the Playwright worker fixture).");
   }
-  const token = readFileSync(path.join(paseoHome, "local-credential"), "utf8").trim();
+  const token = readFileSync(
+    path.join(
+      paseoHome,
+      process.env.PILSNER_E2E_BINARY ? "runtime/local-credential" : "local-credential",
+    ),
+    "utf8",
+  ).trim();
   return {
     headers: {
       Authorization: `Bearer ${token}`,

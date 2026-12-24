@@ -54,7 +54,7 @@ export async function prepareLocalPairingHost(
       events: { on: async () => () => undefined },
       opener: {
         openUrl: async (url: string) => {
-          localStorage.setItem("@paseo:e2e-opened-url", url);
+          localStorage.setItem("@pilsner:e2e-opened-url", url);
         },
       },
     };
@@ -569,9 +569,9 @@ export async function closePairDeviceModal(page: Page): Promise<void> {
 
 export async function reloadAndOpenPairDevice(page: Page): Promise<void> {
   await page.evaluate(() => {
-    const nonce = localStorage.getItem("@paseo:e2e-seed-nonce");
+    const nonce = localStorage.getItem("@pilsner:e2e-seed-nonce");
     if (!nonce) throw new Error("Expected e2e seed nonce");
-    localStorage.setItem("@paseo:e2e-disable-default-seed-once", nonce);
+    localStorage.setItem("@pilsner:e2e-disable-default-seed-once", nonce);
   });
   await page.reload();
   await openPairDeviceModal(page);
@@ -640,7 +640,7 @@ export async function switchPairDeviceToHost(page: Page, serverId: string): Prom
 export async function openRelaySecurityDocs(page: Page): Promise<void> {
   await page.getByRole("link", { name: "Read how Paseo relay works" }).click();
   await expect
-    .poll(() => page.evaluate(() => localStorage.getItem("@paseo:e2e-opened-url")))
+    .poll(() => page.evaluate(() => localStorage.getItem("@pilsner:e2e-opened-url")))
     .toBe("https://paseo.sh/docs/security");
 }
 

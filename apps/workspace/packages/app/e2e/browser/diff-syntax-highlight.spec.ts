@@ -8,7 +8,7 @@ import {
 } from "../support/helpers/file-explorer";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 
-const APP_SETTINGS_KEY = "@paseo:app-settings";
+const APP_SETTINGS_KEY = "@pilsner:app-settings";
 
 const DIFF_FIXTURE = [
   "Here is a diff block:",

@@ -340,7 +340,7 @@ async function expectStoredThemeSnapshotCleared(page: Page): Promise<void> {
   await expect
     .poll(() =>
       page.evaluate(() => {
-        const raw = localStorage.getItem("@paseo:app-settings");
+        const raw = localStorage.getItem("@pilsner:app-settings");
         if (!raw) return null;
         return (JSON.parse(raw) as { pluginThemeSnapshot?: unknown }).pluginThemeSnapshot ?? null;
       }),

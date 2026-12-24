@@ -135,7 +135,7 @@ test("Settings > Chat & panes offers Source in place of a panel no host has, and
 }) => {
   await page.addInitScript(() => {
     localStorage.setItem(
-      "@paseo:app-settings",
+      "@pilsner:app-settings",
       JSON.stringify({ filePanelAssociations: { "ext:pdf": "plugin:none/none" } }),
     );
   });

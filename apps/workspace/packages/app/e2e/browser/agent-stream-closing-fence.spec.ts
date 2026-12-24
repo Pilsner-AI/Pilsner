@@ -267,7 +267,7 @@ test("shows the complete reasoning after a streamed turn finishes", async ({ pag
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.addInitScript(() => {
     localStorage.setItem(
-      "@paseo:app-settings",
+      "@pilsner:app-settings",
       JSON.stringify({ toolCallDetailLevel: "detailed", autoExpandReasoning: true }),
     );
   });
@@ -426,7 +426,7 @@ test("manually expands complete reasoning after leaving output following", async
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.addInitScript(() => {
     localStorage.setItem(
-      "@paseo:app-settings",
+      "@pilsner:app-settings",
       JSON.stringify({ chatDisplay: "full", autoExpandReasoning: false }),
     );
   });

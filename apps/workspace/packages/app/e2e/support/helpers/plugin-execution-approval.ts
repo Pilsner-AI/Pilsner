@@ -270,9 +270,9 @@ export async function expectExecutedPluginMarkersContain(
 
 export async function reloadKeepingPersistedState(page: Page): Promise<void> {
   await page.evaluate(() => {
-    const nonce = localStorage.getItem("@paseo:e2e-seed-nonce");
+    const nonce = localStorage.getItem("@pilsner:e2e-seed-nonce");
     if (!nonce) throw new Error("Expected e2e seed nonce before reload");
-    localStorage.setItem("@paseo:e2e-disable-default-seed-once", nonce);
+    localStorage.setItem("@pilsner:e2e-disable-default-seed-once", nonce);
   });
   await page.reload();
 }

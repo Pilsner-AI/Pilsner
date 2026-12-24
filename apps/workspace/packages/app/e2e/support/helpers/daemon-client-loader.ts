@@ -25,6 +25,7 @@ interface E2EDaemonClientConfig {
   appVersion?: string;
   webSocketFactory?: NodeWebSocketFactory;
   capabilities?: Record<string, unknown>;
+  localCredential?: () => string | undefined;
 }
 
 function resolveDaemonWsUrl(port?: number): string {
@@ -54,6 +55,20 @@ export async function connectDaemonClient<ClientInstance extends { connect(): Pr
     appVersion: options.appVersion ?? loadAppVersion(),
     webSocketFactory: createNodeWebSocketFactory(),
     capabilities: options.capabilities,
+    ...(process.env.PILSNER_E2E_BINARY
+      ? {
+          localCredential: () => {
+            const home = process.env.E2E_PASEO_HOME;
+            if (!home) return undefined;
+            const relative = "runtime/local-credential";
+            try {
+              return readFileSync(path.join(home, relative), "utf8").trim();
+            } catch {
+              return readFileSync(path.join(home, "local-credential"), "utf8").trim();
+            }
+          },
+        }
+      : {}),
   });
   await client.connect();
   return client;

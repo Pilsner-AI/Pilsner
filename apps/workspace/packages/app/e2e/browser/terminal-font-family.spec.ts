@@ -21,8 +21,8 @@ test("terminal text keeps the code font when an interface font is set", async ({
   });
   await page.addInitScript(
     (fonts) => {
-      const saved = JSON.parse(localStorage.getItem("@paseo:app-settings") ?? "{}");
-      localStorage.setItem("@paseo:app-settings", JSON.stringify({ ...saved, ...fonts }));
+      const saved = JSON.parse(localStorage.getItem("@pilsner:app-settings") ?? "{}");
+      localStorage.setItem("@pilsner:app-settings", JSON.stringify({ ...saved, ...fonts }));
     },
     { monoFontFamily: CODE_FONT, uiFontFamily: INTERFACE_FONT },
   );

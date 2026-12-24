@@ -16,7 +16,7 @@ import {
 
 test.use({ e2eInjectPaseoTools: true });
 
-const SETTINGS_KEY = "@paseo:app-settings";
+const SETTINGS_KEY = "@pilsner:app-settings";
 
 async function openParentInRightPane(page: Page, parentId: string, workspaceId: string) {
   await page.setViewportSize({ width: 1400, height: 900 });
@@ -295,7 +295,7 @@ async function openFleetParentWithDirectB(
     nowIso: new Date().toISOString(),
   });
   await page.evaluate((extraHost) => {
-    localStorage.setItem("@paseo:e2e-extra-hosts", JSON.stringify([extraHost]));
+    localStorage.setItem("@pilsner:e2e-extra-hosts", JSON.stringify([extraHost]));
   }, host);
   await openAgentRoute(page, {
     workspaceId: fleet.workspace.workspaceId,

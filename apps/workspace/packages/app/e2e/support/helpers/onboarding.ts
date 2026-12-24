@@ -29,9 +29,9 @@ export async function openAppAsNewUser(
   });
   await page.addInitScript(
     ({ registryHost, preferences }) => {
-      localStorage.setItem("@paseo:e2e", "1");
-      localStorage.setItem("@paseo:daemon-registry", JSON.stringify([registryHost]));
-      localStorage.setItem("@paseo:create-agent-preferences", JSON.stringify(preferences));
+      localStorage.setItem("@pilsner:e2e", "1");
+      localStorage.setItem("@pilsner:daemon-registry", JSON.stringify([registryHost]));
+      localStorage.setItem("@pilsner:create-agent-preferences", JSON.stringify(preferences));
     },
     { registryHost: seededHost, preferences: buildCreateAgentPreferences() },
   );

@@ -37,8 +37,8 @@ async function seedOrphanBeforeUpgrade(page: Page): Promise<void> {
       envelope.state.drafts["agent:old-server:archived-agent"] = makeDraft(archived);
       localStorage.setItem("paseo-drafts", JSON.stringify(envelope));
       localStorage.removeItem("paseo:orphaned-workspace-drafts-swept");
-      const nonce = localStorage.getItem("@paseo:e2e-seed-nonce");
-      if (nonce) localStorage.setItem("@paseo:e2e-disable-default-seed-once", nonce);
+      const nonce = localStorage.getItem("@pilsner:e2e-seed-nonce");
+      if (nonce) localStorage.setItem("@pilsner:e2e-disable-default-seed-once", nonce);
     },
     { orphan: orphanText, archived: existingAgentText },
   );

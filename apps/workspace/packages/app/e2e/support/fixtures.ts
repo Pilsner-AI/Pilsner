@@ -1,4 +1,6 @@
 import { test as base, expect, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { hideDeveloperToasts } from "./developer-ui.mjs";
 import { startMetroServer } from "./global-setup";
 import { startOutdatedDaemon, type OutdatedDaemon } from "./helpers/daemon-update";
@@ -13,7 +15,7 @@ import {
 import { connectSeedClient, type SeedDaemonClient } from "./helpers/seed-client";
 import { createWithWorkspace, type WithWorkspace } from "./helpers/with-workspace";
 
-const EXTRA_HOSTS_KEY = "@paseo:e2e-extra-hosts";
+const EXTRA_HOSTS_KEY = "@pilsner:e2e-extra-hosts";
 
 interface TrackedProjectPickerFixture extends ProjectPickerFixture {
   rememberProjectId: (projectId: string) => void;
@@ -166,12 +168,33 @@ const test = daemonTest.extend<{
         });
         const createAgentPreferences = buildCreateAgentPreferences();
 
+        if (process.env.PILSNER_E2E_BINARY) {
+          const home = process.env.E2E_PASEO_HOME;
+          if (!home) throw new Error("E2E_PASEO_HOME is required for Rust browser auth");
+          const token = (await readFile(path.join(home, "runtime/local-credential"), "utf8")).trim();
+          // The browser registry canonicalizes loopback to localhost. Keep the
+          // injected bridge on that same spelling so its ticket check matches
+          // the connection target before any desktop pinning is applied.
+          const listen = `localhost:${daemonPort}`;
+          await page.addInitScript(
+            ({ listen: target, token: credential }) => {
+              (globalThis as { pilsnerLocalHost?: unknown }).pilsnerLocalHost = {
+                current: () => target,
+                onMove: () => undefined,
+                ticket: async (requested: string) =>
+                  requested === target ? credential : undefined,
+              };
+            },
+            { listen, token },
+          );
+        }
+
         await page.addInitScript(
           ({ daemon, preferences, seedNonce: nonce, extraHostsKey, onboardingCompleted }) => {
             // `addInitScript` runs on every navigation (including reloads). Some tests intentionally
             // override storage and reload; they can opt out of seeding for the *next* navigation by
             // setting this flag before the reload.
-            const disableOnceKey = "@paseo:e2e-disable-default-seed-once";
+            const disableOnceKey = "@pilsner:e2e-disable-default-seed-once";
             const disableValue = localStorage.getItem(disableOnceKey);
             if (disableValue) {
               localStorage.removeItem(disableOnceKey);
@@ -180,25 +203,25 @@ const test = daemonTest.extend<{
               }
             }
 
-            localStorage.setItem("@paseo:e2e", "1");
-            localStorage.setItem("@paseo:e2e-seed-nonce", nonce);
+            localStorage.setItem("@pilsner:e2e", "1");
+            localStorage.setItem("@pilsner:e2e-seed-nonce", nonce);
 
             const rawExtraHosts = localStorage.getItem(extraHostsKey);
             const extraHosts = rawExtraHosts ? JSON.parse(rawExtraHosts) : [];
 
             // Hard-reset anything that could point to a developer's real daemon.
-            localStorage.setItem("@paseo:daemon-registry", JSON.stringify([daemon, ...extraHosts]));
-            localStorage.removeItem("@paseo:settings");
-            localStorage.setItem("@paseo:create-agent-preferences", JSON.stringify(preferences));
+            localStorage.setItem("@pilsner:daemon-registry", JSON.stringify([daemon, ...extraHosts]));
+            localStorage.removeItem("@pilsner:settings");
+            localStorage.setItem("@pilsner:create-agent-preferences", JSON.stringify(preferences));
             // New installs collapse finished turns; specs assert on the rows inside them, so they
             // start from the full chat unless they seed their own settings.
-            if (!localStorage.getItem("@paseo:app-settings")) {
-              localStorage.setItem("@paseo:app-settings", JSON.stringify({ chatDisplay: "full" }));
+            if (!localStorage.getItem("@pilsner:app-settings")) {
+              localStorage.setItem("@pilsner:app-settings", JSON.stringify({ chatDisplay: "full" }));
             }
             // The shared daemon often has no projects, which would open first-run setup over the app.
-            if (onboardingCompleted && !localStorage.getItem("@paseo:onboarding")) {
+            if (onboardingCompleted && !localStorage.getItem("@pilsner:onboarding")) {
               localStorage.setItem(
-                "@paseo:onboarding",
+                "@pilsner:onboarding",
                 JSON.stringify({ completedAt: new Date(0).toISOString() }),
               );
             }

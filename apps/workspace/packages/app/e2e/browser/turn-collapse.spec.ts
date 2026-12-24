@@ -38,7 +38,7 @@ type ChatDisplay = "full" | "collapseToolCalls" | "collapseTurns";
 
 async function useChatDisplay(page: Page, chatDisplay: ChatDisplay): Promise<void> {
   await page.addInitScript((value) => {
-    localStorage.setItem("@paseo:app-settings", JSON.stringify({ chatDisplay: value }));
+    localStorage.setItem("@pilsner:app-settings", JSON.stringify({ chatDisplay: value }));
   }, chatDisplay);
 }
 
@@ -256,7 +256,7 @@ export default function contribute(client) {
 
 test("received messages show their sender and open that agent", async ({ page }) => {
   await page.addInitScript(() =>
-    localStorage.setItem("@paseo:app-settings", JSON.stringify({ theme: "dark" })),
+    localStorage.setItem("@pilsner:app-settings", JSON.stringify({ theme: "dark" })),
   );
   const recipient = await seedMockAgentWorkspace({
     repoPrefix: "sender-attribution-",
@@ -386,7 +386,7 @@ test("a delegated child reports each turn end as a compact tool call until its o
 test("long sender attribution stays on one line in compact chat", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() =>
-    localStorage.setItem("@paseo:app-settings", JSON.stringify({ theme: "dark" })),
+    localStorage.setItem("@pilsner:app-settings", JSON.stringify({ theme: "dark" })),
   );
   const recipient = await seedMockAgentWorkspace({
     repoPrefix: "compact-attribution-",
@@ -712,7 +712,7 @@ test("reasoning follows Expand thinking when opening its turn", async ({ page })
   await page.addInitScript(() => {
     const initialSettings = { autoExpandReasoning: false, chatDisplay: "collapseToolCalls" };
     localStorage.setItem(
-      "@paseo:app-settings",
+      "@pilsner:app-settings",
       sessionStorage.getItem("e2e-thinking-display") ?? JSON.stringify(initialSettings),
     );
   });

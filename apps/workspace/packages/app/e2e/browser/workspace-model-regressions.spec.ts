@@ -224,7 +224,7 @@ test.describe("Workspace model regressions", () => {
 
       await page.addInitScript(() => {
         localStorage.setItem(
-          "@paseo:create-agent-preferences",
+          "@pilsner:create-agent-preferences",
           JSON.stringify({
             provider: "mock",
             providerPreferences: {
