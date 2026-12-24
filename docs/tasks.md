@@ -7,6 +7,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
+| M0.02 GitHub App repository access | Verified on main | Coordinator | Repository-scoped Pilsner GitHub App `pilsner-ai-internal-development` pushed `6a020843` to `Pilsner-AI/Pilsner-Private`; remote verification and permissions are recorded in `/srv/meshify/.meshify-work/build/pilsner/evidence/github-app-push-20261224.json`. |
 | M0.06 configuration parity evidence | Verified locally | Coordinator | Commit `a32ab814` added direct evidence for seven configuration capabilities; `scripts/parity.py` validates 643 verified, 727 inventoried, 95 excluded and 204 implemented entries. |
 | M9.10 Community export 147 | Verified locally | Coordinator | Clean export from `4e212c9b`: 7,099 source checksums with zero mismatches, 32 Cargo manifests, 28 npm manifests, the complete exported Rust test suite, and 142 offline Community journeys. Export: `/srv/meshify/.meshify-work/build/pilsner/release/community-147-4e212c9b`. |
 | M9.10 Community export 146 | Verified locally | Coordinator | Clean export from `5d481238`: 7,098 source checksums with zero mismatches, 32 Cargo manifests, 28 npm manifests, complete exported Rust tests and 142 offline journeys. Export: `/srv/meshify/.meshify-work/build/pilsner/release/community-146-5d481238`. |

@@ -7,6 +7,11 @@ Community journeys. The export contains no private Git history or Enterprise
 source and is stored at
 `/srv/meshify/.meshify-work/build/pilsner/release/community-147-4e212c9b`.
 
+The repository-scoped Pilsner GitHub App `pilsner-ai-internal-development`
+successfully pushed the release evidence commits through `6a020843` to
+`Pilsner-AI/Pilsner-Private`. Remote HEAD verification passed; no GitHub CLI
+login or personal token was used.
+
 Commit `a32ab814` adds direct evidence for seven configuration capabilities
 (idle runtimes, provider configuration, listen addresses, settings writes,
 schema, config location and password authentication). The parity ledger now
