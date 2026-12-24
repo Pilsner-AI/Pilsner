@@ -6340,9 +6340,13 @@
     "capability": "reply",
     "source": "hub/src/execution-capabilities/outputs.ts",
     "target": "hub",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Discovery, arguments, authority and single completion",
-    "evidence": []
+    "evidence": [
+      "crates/hub/src/replies.rs",
+      "crates/hub/src/replies/tests.rs",
+      "tests/hub_execution_mcp_journey.py"
+    ]
   },
   {
     "id": "HUB-CB23193ABF44",
@@ -7014,27 +7018,39 @@
     "capability": "Live settings",
     "source": "relay/README.md",
     "target": "relay",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Two-node interoperability",
-    "evidence": []
+    "evidence": [
+      "crates/relay/src/settings.rs",
+      "crates/relay/tests/limits.rs",
+      "tests/tunnel_journey.py"
+    ]
   },
   {
     "id": "RELAY-418DF4794A82",
     "capability": "Development",
     "source": "relay/README.md",
     "target": "relay",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Two-node interoperability",
-    "evidence": []
+    "evidence": [
+      "crates/relay/src/main.rs",
+      "crates/relay/tests/interop.rs",
+      "tests/tunnel_journey.py"
+    ]
   },
   {
     "id": "RELAY-8D056B9B827C",
     "capability": "Session healing",
     "source": "relay/README.md",
     "target": "relay",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Two-node interoperability",
-    "evidence": []
+    "evidence": [
+      "crates/relay/tests/interop.rs",
+      "crates/relay/tests/routing.rs",
+      "tests/tunnel_journey.py"
+    ]
   },
   {
     "id": "RELAY-B752D577A931",
