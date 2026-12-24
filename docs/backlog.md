@@ -56,13 +56,12 @@ the terminal replay fixture created its runtime directory with mode 0755 and
 the CLI correctly refused it. CI now enforces `umask 077`, uses the Docker
 work volume for Rust tempfiles, and explicitly sets the fixture runtime mode.
 
-The local package qualification on 2026-12-24 rebuilt the Community export and
-Rust release stage successfully, then stopped at the Debian common image:
-`debian:bookworm-slim` had no trusted CA certificates, so HTTPS apt sources
-failed certificate verification before `ca-certificates` could be installed.
-Evidence: `/srv/meshify/.meshify-work/build/pilsner/evidence/package-build-20261224.json`.
-Do not bypass TLS or apt signature verification; refresh the runner's trusted
-base-image/cache path before treating this as a source failure.
+The package qualification passed on 2026-12-24 after bootstrapping trusted CA
+certificates from Debian's signed HTTP metadata and switching subsequent apt
+operations to HTTPS. Community Hub/host/relay and Enterprise management/
+managed-host images all built and passed health, UID and executable smoke
+checks. Evidence:
+`/srv/meshify/.meshify-work/build/pilsner/evidence/package-build-20261224-success.json`.
 
 Subscription compatibility: qualify remaining attention, permission,
 catalog and terminal interactions on older sockets. Keep agent and terminal

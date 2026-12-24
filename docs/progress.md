@@ -31,6 +31,12 @@ The locked workspace test rerun on commit `2df5526f` also passed under the
 SSD-only launcher, including unit, integration and doc-test suites. Evidence:
 `/srv/meshify/.meshify-work/build/pilsner/evidence/workspace-test-20261224.json`.
 
+The full container package qualification passed on commit `55622488`: Helm
+validation, Community Hub/host/relay images, Enterprise management and managed
+host images, non-root UID checks, health endpoints and required executables all
+passed. Evidence:
+`/srv/meshify/.meshify-work/build/pilsner/evidence/package-build-20261224-success.json`.
+
 A candidate manifest now records the Linux package hash, Community export,
 deployed Worker version and the remaining release gates. It is intentionally
 marked non-publishable until parity, native-platform, stability, live

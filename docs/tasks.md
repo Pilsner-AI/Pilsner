@@ -7,6 +7,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
+| M9.15 container package qualification | Verified locally | Coordinator | Community Hub/host/relay and Enterprise management/managed-host images built and smoke-tested after the CA bootstrap fix. Evidence: `/srv/meshify/.meshify-work/build/pilsner/evidence/package-build-20261224-success.json`. |
 | M0.06 CLI parity evidence | Verified locally | Coordinator | Commit `726e1f2d` added direct evidence for 13 CLI aggregator surfaces; `scripts/parity.py` validates 656 verified, 714 inventoried, 95 excluded and 204 implemented entries. |
 | M0.07 workspace test rerun | Verified locally | Coordinator | `cargo test --locked --workspace` passed under `scripts/meshify-run finaltest` on commit `2df5526f`; evidence: `/srv/meshify/.meshify-work/build/pilsner/evidence/workspace-test-20261224.json`. |
 | M0.02 GitHub App repository access | Verified on main | Coordinator | Repository-scoped Pilsner GitHub App `pilsner-ai-internal-development` pushed `6a020843` to `Pilsner-AI/Pilsner-Private`; remote verification and permissions are recorded in `/srv/meshify/.meshify-work/build/pilsner/evidence/github-app-push-20261224.json`. |
