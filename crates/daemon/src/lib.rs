@@ -106,8 +106,7 @@ impl Database {
     ) -> Result<Self> {
         let (tx, mut rx) = mpsc::channel::<Work>(256);
         let wake = checkpoint.map(db_checkpoint::BackgroundCheckpoint::notification);
-        let mut schedule =
-            db_checkpoint::CheckpointSchedule::new(&store, db_path, wake, diagnostics.clone())?;
+        let mut schedule = db_checkpoint::CheckpointSchedule::new(&store, db_path, wake)?;
         std::thread::spawn(move || {
             schedule.at_start(&store);
             while let Some(f) = rx.blocking_recv() {

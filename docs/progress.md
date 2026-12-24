@@ -11,6 +11,13 @@ and all 142 offline Community journeys passed. The export is stored at
 `/srv/meshify/.meshify-work/build/pilsner/release/community-150-3dde19e4`.
 Evidence: `/srv/meshify/.meshify-work/build/pilsner/evidence/community-export-150-20261224.json`.
 
+The SQLite WAL high-water trim now runs on the independent checkpoint
+connection instead of the single writer thread. The writer only sets pressure
+and queues a maintenance wake, so a reader snapshot cannot hold the writer
+queue during `wal_checkpoint(TRUNCATE)`. Focused storage and daemon checkpoint
+tests passed, as did strict Clippy for both crates; the 24-hour stability gate
+remains intentionally unrun after this change.
+
 On 2026-12-24, Community export 147 passed from the clean `4e212c9b`
 tree: 7,099 source checksums with zero mismatches, 32 Cargo manifests, 28
 npm manifests, the complete exported Rust test suite, and all 142 offline

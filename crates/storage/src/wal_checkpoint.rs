@@ -51,6 +51,22 @@ impl WalCheckpoint {
             CheckpointOutcome::Complete
         })
     }
+
+    /// Reclaim a large WAL from the independent maintenance connection.
+    /// Returns false when a reader snapshot still pins frames.
+    pub fn trim(&self) -> Result<bool> {
+        let timeout: i64 = self
+            .0
+            .pragma_query_value(None, "busy_timeout", |row| row.get(0))?;
+        self.0.busy_timeout(Duration::from_millis(25))?;
+        let result = self
+            .0
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                row.get::<_, i64>(0)
+            });
+        self.0.pragma_update(None, "busy_timeout", timeout)?;
+        Ok(result? == 0)
+    }
 }
 
 impl Store {
@@ -139,12 +155,12 @@ mod tests {
         let wal = path.with_file_name("host.db-wal");
         let worker = WalCheckpoint::open(&path, &writer.server_id()?)?;
         assert_eq!(worker.passive_outcome()?, CheckpointOutcome::Incomplete);
-        assert!(!writer.trim_wal()?);
+        assert!(!worker.trim()?);
         assert!(wal.metadata()?.len() >= 65536);
         assert_eq!(count()?, 1);
         reader.execute_batch("COMMIT")?;
         assert_eq!(worker.passive_outcome()?, CheckpointOutcome::Complete);
-        assert!(writer.trim_wal()?);
+        assert!(worker.trim()?);
         assert_eq!(wal.metadata()?.len(), 0);
         assert_eq!(count()?, 2);
         let timeout: i64 = writer

@@ -16,7 +16,6 @@ const WAL_RETAINED_BYTES: u64 = 8 * 1024 * 1024;
 const WAL_HIGH_WATER_BYTES: u64 = 16 * 1024 * 1024;
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
 const TRIM_RETRY_INTERVAL: Duration = Duration::from_secs(1);
-const PRESSURE_PAUSE: Duration = Duration::from_millis(25);
 
 #[derive(Clone)]
 pub(super) struct CheckpointWake {
@@ -46,19 +45,21 @@ impl BackgroundCheckpoint {
             .name("pilsner-checkpoint".to_owned())
             .spawn(move || {
                 while !stopping.load(Ordering::Acquire) {
-                    if under_pressure.load(Ordering::Acquire) {
-                        // The writer owns the trim attempt. Do not busy-spin
-                        // while it holds the pressure flag or retries later.
-                        thread::sleep(PRESSURE_PAUSE);
-                        continue;
-                    }
                     if pending.recv().is_err() {
                         break;
                     }
-                    if let Some(diagnostics) = &diagnostics {
+                    if under_pressure.load(Ordering::Acquire) {
                         let start = Instant::now();
-                        let outcome = connection.passive_outcome();
-                        diagnostics.passive(outcome, start.elapsed());
+                        let outcome = connection.trim();
+                        if let Some(diagnostics) = &diagnostics {
+                            diagnostics.trim(&outcome, start.elapsed());
+                        }
+                        if outcome.as_ref().is_ok_and(|reclaimed| *reclaimed) {
+                            under_pressure.store(false, Ordering::Release);
+                        }
+                    } else if let Some(diagnostics) = &diagnostics {
+                        let start = Instant::now();
+                        diagnostics.passive(connection.passive_outcome(), start.elapsed());
                     } else if connection.passive().is_err() {
                         tracing::debug!("background SQLite checkpoint did not complete");
                     }
@@ -99,16 +100,10 @@ pub(super) struct CheckpointSchedule {
     last_wake: u64,
     next_sample: Instant,
     next_trim: Instant,
-    diagnostics: Option<Arc<CheckpointDiagnostics>>,
 }
 
 impl CheckpointSchedule {
-    pub(super) fn new(
-        store: &Store,
-        path: &Path,
-        wake: Option<CheckpointWake>,
-        diagnostics: Option<Arc<CheckpointDiagnostics>>,
-    ) -> Result<Self> {
+    pub(super) fn new(store: &Store, path: &Path, wake: Option<CheckpointWake>) -> Result<Self> {
         store.limit_reusable_wal(WAL_RETAINED_BYTES)?;
         let mut wal = path.as_os_str().to_owned();
         wal.push("-wal");
@@ -121,7 +116,6 @@ impl CheckpointSchedule {
             last_wake: changes,
             next_sample: now,
             next_trim: now,
-            diagnostics,
         })
     }
 
@@ -147,7 +141,7 @@ impl CheckpointSchedule {
         self.sample(store, Instant::now(), false);
     }
 
-    fn sample(&mut self, store: &Store, now: Instant, passive_due: bool) {
+    fn sample(&mut self, _store: &Store, now: Instant, passive_due: bool) {
         let bytes = match fs::symlink_metadata(&self.wal) {
             Ok(metadata) if metadata.is_file() => metadata.len(),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
@@ -159,28 +153,13 @@ impl CheckpointSchedule {
         let high = bytes >= WAL_HIGH_WATER_BYTES;
         if let Some(wake) = &self.wake {
             wake.pressure.store(high, Ordering::Release);
-            if !high && passive_due {
+            if passive_due || high && now >= self.next_trim {
                 let _ = wake.wake.try_send(());
             }
         }
-        // The actor admits no more work during this attempt. Suspending passive
-        // work also avoids competing for SQLite's checkpoint lock on retries.
+        // Trim on the independent maintenance connection so a reader snapshot
+        // cannot hold up the single writer queue.
         if high && now >= self.next_trim {
-            let started = self.diagnostics.as_ref().map(|_| Instant::now());
-            let outcome = store.trim_wal();
-            if let (Some(diagnostics), Some(started)) = (&self.diagnostics, started) {
-                diagnostics.trim(&outcome, started.elapsed());
-            }
-            match outcome {
-                Ok(true) => {
-                    if let Some(wake) = &self.wake {
-                        wake.pressure.store(false, Ordering::Release);
-                    }
-                    tracing::debug!(bytes, "reclaimed host SQLite WAL");
-                }
-                Ok(false) => tracing::debug!(bytes, "host SQLite WAL still in use"),
-                Err(error) => tracing::debug!(bytes, %error, "could not reclaim host SQLite WAL"),
-            }
             self.next_trim = Instant::now() + TRIM_RETRY_INTERVAL;
         }
     }
