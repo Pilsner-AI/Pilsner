@@ -83,6 +83,12 @@ export async function createIdleAgent(
   client: IdleAgentSeedClient,
   input: { cwd: string; workspaceId: string; title: string },
 ): Promise<ArchiveTabAgent> {
+  // The Rust-backed E2E daemon has a deterministic mock provider but does not
+  // launch a real OpenCode process. Keep the upstream provider fixture for
+  // Paseo runs and use the local mock when qualifying Pilsner.
+  if (process.env.PILSNER_E2E_BINARY) {
+    return createMockIdleAgent(client, input);
+  }
   return seedIdleAgent(client, input, {
     provider: "opencode",
     model: "opencode/gpt-5-nano",

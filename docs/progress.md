@@ -2,6 +2,21 @@
 
 ## Current release evidence (2026-12-24)
 
+The independent Community export from `6dd9b3ddd06010b355a0712b5375effed95b381e`
+passed its guarded offline qualification. It contains 7,100 exact source
+checksums, 32 Cargo manifests, 28 npm manifests and no private or Enterprise
+paths. The complete exported Rust suite and all 142 offline Community journeys
+passed. Export: `/srv/meshify/.meshify-work/build/pilsner/release/community-152-6dd9b3dd`.
+Evidence: `/srv/meshify/.meshify-work/build/pilsner/evidence/community-export-152-20261224.json`.
+
+The full Chromium browser suite was also started against the Rust daemon with
+Playwright Chromium installed under the SSD-backed build volume. The run now
+reaches real UI assertions; it exposed two open client qualification gaps: the
+mock-provider archive fixture does not render its expected assistant response,
+and the archive-tab reconciliation path retains an archived tab even though the
+daemon sends the expected `agent_update` removal frame. These browser rows remain
+open and no additional UI parity is claimed from the partial run.
+
 The isolated service qualification pass completed on the SSD-backed Docker
 engine at commit `f0f8bc3a6dec0c1bb526d9eb1f8bb427fd9ddd21`. Hub PostgreSQL
 passed 31 scenarios; Enterprise management passed its full locked suite plus
