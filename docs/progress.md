@@ -3,13 +3,13 @@
 ## Current release evidence (2026-12-24)
 
 The independent Community export from the current `main` commit
-`3dde19e494b74f0a692f73d7c8218edf1b899fc2` passed its guarded offline check.
+`1762b5645fbed1322121976d580f8b65439d6cce` passed its guarded offline check.
 The export contains 7,099 exact source checksums, 32 Cargo manifests, 28 npm
 manifests and no private or Enterprise paths. `cargo metadata` found 29
 independent workspace packages, the complete exported Rust test suite passed,
 and all 142 offline Community journeys passed. The export is stored at
-`/srv/meshify/.meshify-work/build/pilsner/release/community-150-3dde19e4`.
-Evidence: `/srv/meshify/.meshify-work/build/pilsner/evidence/community-export-150-20261224.json`.
+`/srv/meshify/.meshify-work/build/pilsner/release/community-151-1762b564`.
+Evidence: `/srv/meshify/.meshify-work/build/pilsner/evidence/community-export-151-20261224.json`.
 
 The SQLite WAL high-water trim now runs on the independent checkpoint
 connection instead of the single writer thread. The writer only sets pressure
@@ -17,6 +17,11 @@ and queues a maintenance wake, so a reader snapshot cannot hold the writer
 queue during `wal_checkpoint(TRUNCATE)`. The storage checkpoint tests, all 121
 daemon library tests and strict Clippy for both crates passed; the 24-hour stability gate
 remains intentionally unrun after this change.
+
+The fixed Linux release package was rebuilt from `c2631a0d`, passed CLI help
+and isolated daemon start/status/stop, and is archived at
+`/srv/meshify/.meshify-work/build/pilsner/release/pilsner-linux-x86_64-0.1.0-c2631a0d.tar.gz`.
+Evidence: `/srv/meshify/.meshify-work/build/pilsner/evidence/production-artifacts-20261224-c2631a0d.json`.
 
 On 2026-12-24, Community export 147 passed from the clean `4e212c9b`
 tree: 7,099 source checksums with zero mismatches, 32 Cargo manifests, 28
