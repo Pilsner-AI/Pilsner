@@ -22,6 +22,10 @@ The locked Rust workspace Clippy gate also passed with
 SSD-only Meshify launcher. Evidence is recorded at
 `/srv/meshify/.meshify-work/build/pilsner/evidence/clippy-workspace-20261224.json`.
 
+The locked workspace test rerun on commit `2df5526f` also passed under the
+SSD-only launcher, including unit, integration and doc-test suites. Evidence:
+`/srv/meshify/.meshify-work/build/pilsner/evidence/workspace-test-20261224.json`.
+
 A candidate manifest now records the Linux package hash, Community export,
 deployed Worker version and the remaining release gates. It is intentionally
 marked non-publishable until parity, native-platform, stability, live
