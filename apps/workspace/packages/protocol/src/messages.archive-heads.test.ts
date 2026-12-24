@@ -29,6 +29,19 @@ const REVIEW = {
 };
 
 describe("archive heads protocol", () => {
+  test("accepts correlated worker errors as session replies", () => {
+    expect(
+      SessionOutboundMessageSchema.parse({
+        type: "error",
+        payload: {
+          requestId: "req-worker",
+          error: "terminal worker I/O: No such file or directory (os error 2)",
+          message: "terminal worker I/O: No such file or directory (os error 2)",
+        },
+      }),
+    ).toMatchObject({ type: "error", payload: { requestId: "req-worker" } });
+  });
+
   test("the workspace head is one partition per host, newest archive first", () => {
     expect(ArchivedWorkspaceHead).toMatchObject({
       kind: "collection",
