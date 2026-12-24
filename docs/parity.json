@@ -2287,9 +2287,13 @@
     "capability": "Worktrees",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Configuration roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/workspaces/src/project_directory.rs",
+      "tests/worktree_cli_journey.py",
+      "tests/onboard_cli_journey.py"
+    ]
   },
   {
     "id": "CONFIG-0B4ACE5D1222",
@@ -2469,9 +2473,12 @@
     "capability": "Precedence",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Configuration roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/workspaces/tests/config.rs",
+      "tests/daemon_config_cli_journey.py"
+    ]
   },
   {
     "id": "CONFIG-64378624BD0F",
@@ -2520,9 +2527,12 @@
     "capability": "Bundled web UI",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Configuration roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/tests/web_assets.rs",
+      "tests/daemon_config_cli_journey.py"
+    ]
   },
   {
     "id": "CONFIG-89DE9A354D80",
@@ -2565,9 +2575,13 @@
     "capability": "Voice",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Configuration roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/voice/mod.rs",
+      "tests/live_voice_journey.py",
+      "tests/mcp_voice_journey.py"
+    ]
   },
   {
     "id": "CONFIG-AAF656471108",
@@ -2676,9 +2690,12 @@
     "capability": "Connecting with a password",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Configuration roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/daemon_password_journey.py",
+      "tests/password_management_journey.py"
+    ]
   },
   {
     "id": "CONFIG-F8AF747A3B14",
