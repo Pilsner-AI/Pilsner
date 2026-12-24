@@ -7243,9 +7243,13 @@
     "capability": "4. Project Registry",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "crates/storage/src/project_registration.rs",
+      "crates/storage/tests/host.rs",
+      "tests/project_cli_journey.py"
+    ]
   },
   {
     "id": "STATE-112C4781155E",
@@ -7296,9 +7300,12 @@
     "capability": "Workspace label catalog",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "crates/storage/src/workspace_labels.rs",
+      "tests/workspace_annotations.py"
+    ]
   },
   {
     "id": "STATE-2A776B6ACC70",
@@ -7314,9 +7321,13 @@
     "capability": "3. Schedule",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "crates/automation/tests/schedules.rs",
+      "tests/schedule_cli_journey.py",
+      "tests/mcp_schedules_journey.py"
+    ]
   },
   {
     "id": "STATE-3B2E60503359",
@@ -7386,18 +7397,26 @@
     "capability": "Saved hosts",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "crates/host-links/src/state.rs",
+      "tests/mcp_hosts_journey.py",
+      "tests/paired_route_wire_journey.py"
+    ]
   },
   {
     "id": "STATE-4DE5F1BB795C",
     "capability": "5. Workspace Registry",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "crates/storage/src/directory.rs",
+      "crates/storage/tests/directory_workspaces.rs",
+      "tests/workspace_cli_journey.py"
+    ]
   },
   {
     "id": "STATE-51E79DDD2E6D",
@@ -7440,9 +7459,13 @@
     "capability": "Profile lists",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/profiles.rs",
+      "tests/agent_mode_cli_journey.py",
+      "tests/provider_cli_journey.py"
+    ]
   },
   {
     "id": "STATE-6F72B62704C1",
@@ -7476,27 +7499,37 @@
     "capability": "Project identity",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "crates/storage/src/project_registration.rs",
+      "tests/project_cli_journey.py"
+    ]
   },
   {
     "id": "STATE-A34426F54D02",
     "capability": "2. Daemon Configuration",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/config.rs",
+      "tests/daemon_config_cli_journey.py",
+      "tests/daemon_settings_journey.py"
+    ]
   },
   {
     "id": "STATE-A68804A8A438",
     "capability": "Directory layout",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/config.rs",
+      "tests/onboard_cli_journey.py"
+    ]
   },
   {
     "id": "STATE-AACA6AFA95C9",
@@ -7521,9 +7554,12 @@
     "capability": "7. Daemon meta files",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/config.rs",
+      "tests/daemon_status_cli_journey.py"
+    ]
   },
   {
     "id": "STATE-D9E82E6670FC",
