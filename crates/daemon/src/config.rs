@@ -235,7 +235,9 @@ impl Default for Config {
                 ProviderConfig {
                     adapter: Some("mock".into()),
                     label: Some("Mock Load Test".into()),
-                    description: Some("Deterministic provider for isolated browser fixtures".into()),
+                    description: Some(
+                        "Deterministic provider for isolated browser fixtures".into(),
+                    ),
                     models: vec![ModelConfig {
                         id: "e2e-fast-stream".into(),
                         label: Some("E2E fast stream".into()),

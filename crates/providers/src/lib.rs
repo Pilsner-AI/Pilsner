@@ -67,7 +67,7 @@ impl Provider {
         Self::Pi,
         Self::Omp,
         Self::OpenCode,
-            Self::Mock,
+        Self::Mock,
     ];
 
     pub fn id(self) -> &'static str {
