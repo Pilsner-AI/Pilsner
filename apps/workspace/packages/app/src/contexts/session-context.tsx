@@ -303,6 +303,16 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
         timestamp: new Date(),
       });
     };
+    const onArchiveUpdate = (message: SessionOutboundMessage) => {
+      if (message.type !== "agent.archive.update") return;
+      for (const entry of message.payload.event.upserts) {
+        getHostRuntimeStore().archiveAgentSnapshot(
+          serverId,
+          entry.value.id,
+          entry.value.archivedAt,
+        );
+      }
+    };
     const sync = getHostRuntimeStore().createViewedTimelineOwner(serverId, {
       canCheckFreshness: () =>
         client.getLastServerInfoMessage()?.features?.timelineFreshnessCheck === true,
@@ -314,6 +324,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
             if (message.type === "agent_stream") onStream(message);
             else if (message.type === "agent.timeline.replacement") onReplacement(message);
             else if (message.type === "agent.timeline.rewind") onRewind(message);
+            else if (message.type === "agent.archive.update") onArchiveUpdate(message);
           },
         });
         return observation;
