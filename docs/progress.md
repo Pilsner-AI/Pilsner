@@ -14,8 +14,8 @@ Evidence: `/srv/meshify/.meshify-work/build/pilsner/evidence/community-export-15
 The SQLite WAL high-water trim now runs on the independent checkpoint
 connection instead of the single writer thread. The writer only sets pressure
 and queues a maintenance wake, so a reader snapshot cannot hold the writer
-queue during `wal_checkpoint(TRUNCATE)`. Focused storage and daemon checkpoint
-tests passed, as did strict Clippy for both crates; the 24-hour stability gate
+queue during `wal_checkpoint(TRUNCATE)`. The storage checkpoint tests, all 121
+daemon library tests and strict Clippy for both crates passed; the 24-hour stability gate
 remains intentionally unrun after this change.
 
 On 2026-12-24, Community export 147 passed from the clean `4e212c9b`
