@@ -452,6 +452,14 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
         },
       });
     };
+    // Seed from the host directory as well as the restored layout. This covers a focused page
+    // whose layout is hydrated before its session workspace map is populated.
+    void client
+      .fetchWorkspaces()
+      .then((payload) => {
+        for (const entry of payload.entries) subscribeWorkspaceArchive(entry.id);
+      })
+      .catch(() => undefined);
     const ensureArchiveSubscriptions = (agentIds: string[]) => {
       const session = useSessionStore.getState().sessions[serverId];
       const workspaceIds = new Set<string>();
