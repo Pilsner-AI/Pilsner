@@ -12,6 +12,12 @@ The locked Rust workspace Clippy gate also passed with
 SSD-only Meshify launcher. Evidence is recorded at
 `/srv/meshify/.meshify-work/build/pilsner/evidence/clippy-workspace-20261224.json`.
 
+A candidate manifest now records the Linux package hash, Community export,
+deployed Worker version and the remaining release gates. It is intentionally
+marked non-publishable until parity, native-platform, stability, live
+integration and commercial qualification are complete:
+`/srv/meshify/.meshify-work/build/pilsner/release/pilsner-0.1.0-candidate-manifest.json`.
+
 Unit 140 adds provider-native MCP server configuration to agent creation and restart. The daemon validates bounded stdio/http/sse definitions, stores them in a provider-bound private table, excludes them from directory projections, and forwards them to Codex `thread/start` config and ACP `session/new`/resume requests. Schema migration 29, daemon/provider tests and strict Clippy passed. Direct daemon validation tests now cover accepted local HTTP/stdio entries and rejection of remote plain HTTP and malformed names. Backup/restart storage coverage now verifies private MCP configuration survives restore and remains absent from public projections. Creation-policy regression coverage now confirms explicit null MCP settings remain absent and do not reserve resources.
 
 The independent Community export at d935fab1 passed from a clean allowlisted tree: 7,097 exact source checksums, 29 independent manifests, the complete exported Rust test suite, and 142 offline journeys. It includes terminal replay, timeline notifications, Hub execution MCP, relay, provider, MCP, recovery and backup journeys.
