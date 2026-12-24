@@ -1867,7 +1867,11 @@ export function createWorkspaceLayoutStore(
           if (prefix === ":" || !normalizedAgentId) return;
           set((state) => {
             let nextState = state;
-            for (const workspaceKey of Object.keys(state.layoutByWorkspace)) {
+            const workspaceKeys = new Set([
+              ...Object.keys(state.layoutByWorkspace),
+              ...Object.keys(state.sheetsByWorkspace),
+            ]);
+            for (const workspaceKey of workspaceKeys) {
               if (!workspaceKey.startsWith(prefix)) continue;
               const before = getWorkspaceLayout(nextState.layoutByWorkspace, workspaceKey);
               let nextLayout = before;
@@ -1881,15 +1885,31 @@ export function createWorkspaceLayoutStore(
                   closeTabInLayout({ layout: nextLayout, tabId: tab.tabId, explorerSidebarPaneId }) ??
                   nextLayout;
               }
-              if (nextLayout !== before) {
+              const beforeSheets = getSheets(nextState, workspaceKey);
+              const nextSheets = beforeSheets.filter(
+                (sheet) =>
+                  sheet.tab.target.kind !== "agent" ||
+                  sheet.tab.target.agentId !== normalizedAgentId,
+              );
+              const hiddenAgentIdsByWorkspace = addAgentIdToWorkspaceSet(
+                nextState.hiddenAgentIdsByWorkspace,
+                workspaceKey,
+                normalizedAgentId,
+              );
+              if (
+                nextLayout !== before ||
+                nextSheets.length !== beforeSheets.length ||
+                hiddenAgentIdsByWorkspace !== nextState.hiddenAgentIdsByWorkspace
+              ) {
                 nextState = {
                   ...nextState,
-                  hiddenAgentIdsByWorkspace: addAgentIdToWorkspaceSet(
-                    nextState.hiddenAgentIdsByWorkspace,
-                    workspaceKey,
-                    normalizedAgentId,
-                  ),
-                  ...withUpdatedWorkspaceLayout(nextState, workspaceKey, nextLayout),
+                  ...(nextSheets.length !== beforeSheets.length
+                    ? withSheets(nextState, workspaceKey, nextSheets)
+                    : {}),
+                  hiddenAgentIdsByWorkspace,
+                  ...(nextLayout !== before
+                    ? withUpdatedWorkspaceLayout(nextState, workspaceKey, nextLayout)
+                    : {}),
                 };
               }
             }

@@ -4730,6 +4730,39 @@ describe("compact workspace sheet", () => {
     );
   }
 
+  it("removes an archived agent from compact sheets and preserves hidden intent", () => {
+    const store = createCompactStore();
+    store.getState().openTab({
+      workspaceKey,
+      target: { kind: "agent", agentId: "agent-sheet" },
+      intent: "reveal",
+    });
+    expect(
+      store.getState().sheetsByWorkspace[workspaceKey]?.some(
+        (sheet) => sheet.tab.target.kind === "agent" && sheet.tab.target.agentId === "agent-sheet",
+      ),
+    ).toBe(true);
+
+    store.getState().removeAgentTabsFromHost("server-1", "agent-sheet");
+
+    expect(store.getState().sheetsByWorkspace[workspaceKey]).toBeUndefined();
+    expect(store.getState().hiddenAgentIdsByWorkspace[workspaceKey]).toEqual(
+      new Set(["agent-sheet"]),
+    );
+    store.getState().reconcileTabs(workspaceKey, {
+      agentsHydrated: true,
+      terminalsHydrated: true,
+      activeAgentIds: ["agent-sheet"],
+      autoOpenAgentIds: ["agent-sheet"],
+      standaloneTerminalIds: [],
+    });
+    expect(
+      store.getState().getWorkspaceTabs(workspaceKey).some(
+        (tab) => tab.target.kind === "agent" && tab.target.agentId === "agent-sheet",
+      ),
+    ).toBe(false);
+  });
+
   function seedAgents(agents: Array<Pick<Agent, "id" | "parentAgentId" | "workspaceId">>): void {
     const timestamp = new Date("2026-04-21T10:00:00.000Z");
     useSessionStore.getState().initializeSession("server-1", null as unknown as DaemonClient);
