@@ -17,6 +17,11 @@ Commit `a32ab814` adds direct evidence for seven configuration capabilities
 schema, config location and password authentication). The parity ledger now
 reports 643 verified, 727 inventoried, 204 implemented and 95 excluded rows.
 
+Commit `726e1f2d` adds direct evidence for 13 CLI aggregator surfaces. The
+parity ledger now reports 656 verified, 714 inventoried, 204 implemented and
+95 excluded rows; release parity remains open for the remaining inventoried
+surfaces.
+
 The locked Rust workspace Clippy gate also passed with
 `cargo clippy --locked --workspace --all-targets -- -D warnings` under the
 SSD-only Meshify launcher. Evidence is recorded at
