@@ -2387,9 +2387,9 @@
     "capability": "Idle runtimes",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Configuration roundtrip",
-    "evidence": []
+    "evidence": ["tests/daemon_settings_journey.py"]
   },
   {
     "id": "CONFIG-5F31F4457E1A",
@@ -2441,18 +2441,18 @@
     "capability": "Agent providers",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Configuration roundtrip",
-    "evidence": []
+    "evidence": ["tests/provider_cli_journey.py", "tests/daemon_catalog_race_journey.py"]
   },
   {
     "id": "CONFIG-76CC1B2B4658",
     "capability": "Listen addresses",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Configuration roundtrip",
-    "evidence": []
+    "evidence": ["tests/onboard_cli_journey.py", "tests/daemon_lifecycle_cli_journey.py"]
   },
   {
     "id": "CONFIG-7B2FAF9C7DCE",
@@ -2522,9 +2522,9 @@
     "capability": "Apply changes",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Configuration roundtrip",
-    "evidence": []
+    "evidence": ["tests/daemon_settings_journey.py", "tests/daemon_config_cli_journey.py"]
   },
   {
     "id": "CONFIG-B771A6DD996E",
@@ -2558,18 +2558,18 @@
     "capability": "Schema",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Configuration roundtrip",
-    "evidence": []
+    "evidence": ["tests/daemon_config_cli_journey.py", "tests/daemon_settings_journey.py"]
   },
   {
     "id": "CONFIG-DB01A8C1DD8E",
     "capability": "Where config lives",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Configuration roundtrip",
-    "evidence": []
+    "evidence": ["tests/onboard_cli_journey.py", "tests/daemon_config_cli_journey.py"]
   },
   {
     "id": "CONFIG-E1F35DDEAC4D",
@@ -2603,9 +2603,9 @@
     "capability": "Password authentication",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Configuration roundtrip",
-    "evidence": []
+    "evidence": ["tests/daemon_password_journey.py", "tests/password_management_journey.py"]
   },
   {
     "id": "CONFIG-F7A69E5673DC",
