@@ -17,6 +17,8 @@ import { withDisabledE2ESpeechEnv } from "./speech-env";
 import { killProcessTree, spawnTsx } from "./spawn-node";
 
 const execFileAsync = promisify(execFile);
+const RUST_E2E_CREDENTIAL =
+  "9f3a1c7e4b2d8a6c0e5f1b7d3a9c4e8f6b2d0a7c5e1f9b3d7a4c8e2f6b0d1a5c";
 
 export interface IsolatedHostDaemon {
   serverId: string;
@@ -275,6 +277,9 @@ export async function startIsolatedHostDaemon(
         PASEO_RELAY_ENABLED: options.mutableRelay ? undefined : "0",
         PASEO_NODE_ENV: "development",
         NODE_ENV: "development",
+        PILSNER_E2E_LOCAL_CREDENTIAL: process.env.PILSNER_E2E_BINARY
+          ? RUST_E2E_CREDENTIAL
+          : undefined,
       }),
       stdio: ["ignore", "ignore", "pipe"],
       detached: false,

@@ -178,8 +178,14 @@ const test = daemonTest.extend<{
           const listen = `localhost:${daemonPort}`;
           await page.addInitScript(
             ({ listen: target, token: credential }) => {
+              const bridgeListenKey = "@pilsner:e2e-local-listen";
+              let currentTarget = localStorage.getItem(bridgeListenKey) ?? target;
               (globalThis as { pilsnerLocalHost?: unknown }).pilsnerLocalHost = {
-                current: () => target,
+                current: () => currentTarget,
+                setCurrent: (next: string) => {
+                  currentTarget = next;
+                  localStorage.setItem(bridgeListenKey, next);
+                },
                 onMove: () => undefined,
                 ticket: async (requested: string) =>
                   requested === target ? credential : undefined,

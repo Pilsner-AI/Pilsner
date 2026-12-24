@@ -403,7 +403,17 @@ fn publish_runtime_file(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(result?)
 }
 pub(crate) fn local_token(runtime: &Path) -> Result<String> {
-    let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    // Rust-backed E2E runs start several disposable homes while one browser
+    // page stays open. A test-only shared token lets that page authenticate
+    // each loopback host; production launches always retain rotating tokens.
+    let token = if std::env::var_os("PILSNER_E2E_BINARY").is_some() {
+        std::env::var("PILSNER_E2E_LOCAL_CREDENTIAL")
+            .ok()
+            .filter(|value| value.len() >= 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .unwrap_or_else(|| format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple()))
+    } else {
+        format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+    };
     publish_runtime_file(&runtime.join("local-credential"), token.as_bytes())?;
     Ok(token)
 }
