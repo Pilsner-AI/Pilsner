@@ -8864,11 +8864,12 @@
     "capability": "new-workspace/import-session-button.tsx",
     "source": "paseo/packages/app/src/screens/new-workspace/import-session-button.tsx",
     "target": "workspace",
-    "status": "implemented",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
     "evidence": [
       "apps/workspace/packages/app/src/screens/new-workspace/import-session-button.tsx",
-      "apps/workspace/scripts/smoke-import-session.mjs"
+      "apps/workspace/scripts/smoke-import-session.mjs",
+      "docs/evidence/ui-web-surfaces-20261224.md"
     ]
   },
   {
@@ -8921,11 +8922,12 @@
     "capability": "project-settings-screen.tsx",
     "source": "paseo/packages/app/src/screens/project-settings-screen.tsx",
     "target": "workspace",
-    "status": "implemented",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
     "evidence": [
       "apps/workspace/scripts/smoke-project-settings.mjs",
-      "apps/workspace/packages/app/src/utils/project-config-form.test.ts"
+      "apps/workspace/packages/app/src/utils/project-config-form.test.ts",
+      "docs/evidence/ui-web-surfaces-20261224.md"
     ]
   },
   {
@@ -10566,12 +10568,13 @@
     "capability": "question-prompt-pagination.spec.ts",
     "source": "paseo/packages/app/e2e/browser/question-prompt-pagination.spec.ts",
     "target": "workspace",
-    "status": "implemented",
+    "status": "verified",
     "test": "Browser scenario",
     "evidence": [
       "apps/workspace/packages/app/src/components/question-form-card.tsx",
       "apps/workspace/packages/app/src/components/graphical-question-card.browser.test.tsx",
-      "apps/workspace/scripts/smoke-permission-actions.mjs"
+      "apps/workspace/scripts/smoke-permission-actions.mjs",
+      "docs/evidence/ui-web-surfaces-20261224.md"
     ]
   },
   {
@@ -10615,13 +10618,14 @@
     "capability": "import-session-flow.spec.ts",
     "source": "paseo/packages/app/e2e/browser/import-session-flow.spec.ts",
     "target": "workspace",
-    "status": "implemented",
+    "status": "verified",
     "test": "Browser scenario",
     "evidence": [
       "crates/daemon/src/agent_import/discovery.rs",
       "crates/providers/src/codex_discovery.rs",
       "tests/agent_import_journey.py",
-      "apps/workspace/scripts/smoke-import-session.mjs"
+      "apps/workspace/scripts/smoke-import-session.mjs",
+      "docs/evidence/ui-web-surfaces-20261224.md"
     ]
   },
   {
@@ -11493,14 +11497,15 @@
     "capability": "add-project-github.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/add-project-github.real.spec.ts",
     "target": "workspace",
-    "status": "implemented",
+    "status": "verified",
     "test": "Browser scenario",
     "evidence": [
       "apps/workspace/scripts/smoke-project-onboarding.mjs",
       "tests/project_clone_journey.py",
       "crates/daemon/src/wire/repository_picker.rs",
       "crates/forge/src/repository_search.rs",
-      "crates/daemon/tests/project_repository_picker.rs"
+      "crates/daemon/tests/project_repository_picker.rs",
+      "docs/evidence/ui-web-surfaces-20261224.md"
     ]
   },
   {
