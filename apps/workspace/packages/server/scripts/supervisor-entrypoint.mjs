@@ -8,7 +8,7 @@ if (!binary || !home) {
   );
 }
 
-const args = ["daemon", "run", "--home", home];
+const args = ["daemon", "background-worker", "--home", home];
 if (process.env.PASEO_LISTEN) args.push("--listen", process.env.PASEO_LISTEN);
 const child = spawn(binary, args, {
   cwd: process.cwd(),

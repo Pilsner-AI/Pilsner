@@ -188,7 +188,7 @@ const test = daemonTest.extend<{
                 },
                 onMove: () => undefined,
                 ticket: async (requested: string) =>
-                  requested === target ? credential : undefined,
+                  requested === currentTarget ? credential : undefined,
               };
             },
             { listen, token },
