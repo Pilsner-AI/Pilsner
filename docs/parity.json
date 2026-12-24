@@ -4,11 +4,12 @@
     "capability": "grok-usage-source",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "implemented",
+    "status": "verified",
     "test": "First-party path with plugin loading disabled",
     "evidence": [
       "crates/usage/src/transport.rs",
-      "crates/usage/tests/usage.rs"
+      "crates/usage/tests/usage.rs",
+      "docs/evidence/bundled-providers-20261224.md"
     ]
   },
   {
@@ -16,14 +17,15 @@
     "capability": "antigravity-provider",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "implemented",
+    "status": "verified",
     "test": "First-party path with plugin loading disabled",
     "evidence": [
       "crates/providers/src/acp_dialects.rs",
       "crates/catalog/tests/acp_dialects.rs",
       "crates/usage/src/antigravity_cli.rs",
       "tests/acp_bundled_journey.py",
-      "tests/usage_cli_journey.py"
+      "tests/usage_cli_journey.py",
+      "docs/evidence/bundled-providers-20261224.md"
     ]
   },
   {
@@ -42,7 +44,7 @@
     "capability": "muse-provider",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "implemented",
+    "status": "verified",
     "test": "First-party path with plugin loading disabled",
     "evidence": [
       "crates/providers/src/muse.rs",
@@ -57,7 +59,8 @@
       "crates/providers/tests/muse_permissions.rs",
       "crates/providers/src/muse_questions.rs",
       "crates/providers/tests/muse_fixture.py",
-      "crates/daemon/src/permissions.rs"
+      "crates/daemon/src/permissions.rs",
+      "docs/evidence/bundled-providers-20261224.md"
     ]
   },
   {
@@ -65,12 +68,13 @@
     "capability": "cloudflared-tunnel",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "implemented",
+    "status": "verified",
     "test": "First-party path with plugin loading disabled",
     "evidence": [
       "crates/tunnels/src/process.rs",
       "crates/tunnels/tests/lifecycle.rs",
-      "tests/tunnel_journey.py"
+      "tests/tunnel_journey.py",
+      "docs/evidence/bundled-providers-20261224.md"
     ]
   },
   {
@@ -78,12 +82,13 @@
     "capability": "hoplite-provider",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "implemented",
+    "status": "verified",
     "test": "First-party path with plugin loading disabled",
     "evidence": [
       "crates/providers/src/acp_dialects.rs",
       "crates/catalog/tests/acp_dialects.rs",
-      "tests/acp_bundled_journey.py"
+      "tests/acp_bundled_journey.py",
+      "docs/evidence/bundled-providers-20261224.md"
     ]
   },
   {
@@ -91,11 +96,12 @@
     "capability": "minimax-usage-source",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "implemented",
+    "status": "verified",
     "test": "First-party path with plugin loading disabled",
     "evidence": [
       "crates/usage/src/transport.rs",
-      "crates/usage/tests/usage.rs"
+      "crates/usage/tests/usage.rs",
+      "docs/evidence/bundled-providers-20261224.md"
     ]
   },
   {
@@ -103,12 +109,13 @@
     "capability": "kimi-usage-source",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "implemented",
+    "status": "verified",
     "test": "First-party path with plugin loading disabled",
     "evidence": [
       "crates/usage/src/normalize.rs",
       "crates/usage/src/transport.rs",
-      "crates/usage/tests/usage.rs"
+      "crates/usage/tests/usage.rs",
+      "docs/evidence/bundled-providers-20261224.md"
     ]
   },
   {
@@ -116,11 +123,12 @@
     "capability": "copilot-usage-source",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "implemented",
+    "status": "verified",
     "test": "First-party path with plugin loading disabled",
     "evidence": [
       "crates/usage/src/transport.rs",
-      "crates/usage/tests/usage.rs"
+      "crates/usage/tests/usage.rs",
+      "docs/evidence/bundled-providers-20261224.md"
     ]
   },
   {
@@ -128,11 +136,12 @@
     "capability": "fx-provider",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "implemented",
+    "status": "verified",
     "test": "First-party path with plugin loading disabled",
     "evidence": [
       "crates/catalog/tests/catalog.rs",
-      "crates/providers/tests/streams.rs"
+      "crates/providers/tests/streams.rs",
+      "docs/evidence/bundled-providers-20261224.md"
     ]
   },
   {
@@ -140,12 +149,13 @@
     "capability": "zai-usage-source",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "implemented",
+    "status": "verified",
     "test": "First-party path with plugin loading disabled",
     "evidence": [
       "crates/usage/src/transport.rs",
       "crates/usage/tests/usage.rs",
-      "tests/usage_cli_journey.py"
+      "tests/usage_cli_journey.py",
+      "docs/evidence/bundled-providers-20261224.md"
     ]
   },
   {
@@ -153,11 +163,12 @@
     "capability": "cursor-usage-source",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "implemented",
+    "status": "verified",
     "test": "First-party path with plugin loading disabled",
     "evidence": [
       "crates/usage/src/transport.rs",
-      "crates/usage/tests/usage.rs"
+      "crates/usage/tests/usage.rs",
+      "docs/evidence/bundled-providers-20261224.md"
     ]
   },
   {
@@ -165,12 +176,13 @@
     "capability": "claude-usage-source",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "implemented",
+    "status": "verified",
     "test": "First-party path with plugin loading disabled",
     "evidence": [
       "crates/usage/src/normalize.rs",
       "crates/usage/tests/usage.rs",
-      "tests/usage_cli_journey.py"
+      "tests/usage_cli_journey.py",
+      "docs/evidence/bundled-providers-20261224.md"
     ]
   },
   {
@@ -178,12 +190,13 @@
     "capability": "omp-usage-source",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "implemented",
+    "status": "verified",
     "test": "First-party path with plugin loading disabled",
     "evidence": [
       "crates/usage/src/normalize.rs",
       "crates/usage/tests/usage.rs",
-      "tests/usage_cli_journey.py"
+      "tests/usage_cli_journey.py",
+      "docs/evidence/bundled-providers-20261224.md"
     ]
   },
   {
@@ -191,12 +204,13 @@
     "capability": "openrouter-host-usage-source",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "implemented",
+    "status": "verified",
     "test": "First-party path with plugin loading disabled",
     "evidence": [
       "crates/usage/src/transport.rs",
       "crates/usage/src/normalize.rs",
-      "crates/usage/tests/usage.rs"
+      "crates/usage/tests/usage.rs",
+      "docs/evidence/bundled-providers-20261224.md"
     ]
   },
   {
@@ -204,12 +218,13 @@
     "capability": "opencode-go-usage-source",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "implemented",
+    "status": "verified",
     "test": "First-party path with plugin loading disabled",
     "evidence": [
       "crates/usage/src/transport.rs",
       "crates/usage/src/normalize.rs",
-      "crates/usage/tests/usage.rs"
+      "crates/usage/tests/usage.rs",
+      "docs/evidence/bundled-providers-20261224.md"
     ]
   },
   {
@@ -217,11 +232,12 @@
     "capability": "tailscale-funnel",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "implemented",
+    "status": "verified",
     "test": "First-party path with plugin loading disabled",
     "evidence": [
       "crates/tunnels/src/process.rs",
-      "crates/tunnels/tests/lifecycle.rs"
+      "crates/tunnels/tests/lifecycle.rs",
+      "docs/evidence/bundled-providers-20261224.md"
     ]
   },
   {
@@ -229,13 +245,14 @@
     "capability": "codex-usage-source",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "implemented",
+    "status": "verified",
     "test": "First-party path with plugin loading disabled",
     "evidence": [
       "crates/usage/src/transport.rs",
       "crates/usage/src/normalize.rs",
       "crates/usage/tests/usage.rs",
-      "tests/usage_cli_journey.py"
+      "tests/usage_cli_journey.py",
+      "docs/evidence/bundled-providers-20261224.md"
     ]
   },
   {
@@ -243,13 +260,14 @@
     "capability": "hermes-provider",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "implemented",
+    "status": "verified",
     "test": "First-party path with plugin loading disabled",
     "evidence": [
       "crates/catalog/src/probe.rs",
       "crates/providers/src/acp_selection.rs",
       "crates/providers/src/acp_selection_tests.rs",
-      "tests/acp_models_journey.py"
+      "tests/acp_models_journey.py",
+      "docs/evidence/bundled-providers-20261224.md"
     ]
   },
   {
@@ -257,13 +275,14 @@
     "capability": "goose-provider",
     "source": "paseo/packages/server/src/server/plugins/builtin/index.ts",
     "target": "providers/workspaces",
-    "status": "implemented",
+    "status": "verified",
     "test": "First-party path with plugin loading disabled",
     "evidence": [
       "crates/catalog/src/probe/goose.rs",
       "crates/providers/src/acp_selection.rs",
       "crates/catalog/tests/acp_dialects.rs",
-      "tests/acp_models_journey.py"
+      "tests/acp_models_journey.py",
+      "docs/evidence/bundled-providers-20261224.md"
     ]
   },
   {
