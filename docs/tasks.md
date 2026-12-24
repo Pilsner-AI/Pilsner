@@ -7,6 +7,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
+| M0.06 configuration parity evidence | Verified locally | Coordinator | Commit `a32ab814` added direct evidence for seven configuration capabilities; `scripts/parity.py` validates 643 verified, 727 inventoried, 95 excluded and 204 implemented entries. |
 | M9.10 Community export 147 | Verified locally | Coordinator | Clean export from `4e212c9b`: 7,099 source checksums with zero mismatches, 32 Cargo manifests, 28 npm manifests, the complete exported Rust test suite, and 142 offline Community journeys. Export: `/srv/meshify/.meshify-work/build/pilsner/release/community-147-4e212c9b`. |
 | M9.10 Community export 146 | Verified locally | Coordinator | Clean export from `5d481238`: 7,098 source checksums with zero mismatches, 32 Cargo manifests, 28 npm manifests, complete exported Rust tests and 142 offline journeys. Export: `/srv/meshify/.meshify-work/build/pilsner/release/community-146-5d481238`. |
 | M9.03 24-hour stability qualification | Failed; investigation open | Coordinator | `host-24h-45103492-r5.jsonl` stopped at 9,238 seconds with integrity `ok` and 190,690 confirmed turns, but 14 worker timeouts followed a writer-queue spike up to 13.9 seconds. The requested soak is stopped; do not restart it until writer contention is addressed. |

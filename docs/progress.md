@@ -7,6 +7,11 @@ Community journeys. The export contains no private Git history or Enterprise
 source and is stored at
 `/srv/meshify/.meshify-work/build/pilsner/release/community-147-4e212c9b`.
 
+Commit `a32ab814` adds direct evidence for seven configuration capabilities
+(idle runtimes, provider configuration, listen addresses, settings writes,
+schema, config location and password authentication). The parity ledger now
+reports 643 verified, 727 inventoried, 204 implemented and 95 excluded rows.
+
 The locked Rust workspace Clippy gate also passed with
 `cargo clippy --locked --workspace --all-targets -- -D warnings` under the
 SSD-only Meshify launcher. Evidence is recorded at
