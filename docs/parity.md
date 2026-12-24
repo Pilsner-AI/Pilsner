@@ -16,6 +16,11 @@ The two `agent.timeline.append` messages are plugin-only: both pinned
 only a plugin item. This exclusion does not apply to ordinary timeline reads,
 streaming, history or rewinds.
 
+The upstream `speech` CLI entry is an empty Commander grouping with no
+subcommands or behavior. It is excluded as an empty compatibility shell;
+Pilsner's actual voice and dictation surfaces are tracked and tested through
+the daemon, MCP and live voice journeys.
+
 ## Running contract checks
 
 Use `tests/provider_visibility_journey.py` followed by

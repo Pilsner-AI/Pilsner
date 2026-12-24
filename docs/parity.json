@@ -978,7 +978,7 @@
     "capability": "speech/index.ts",
     "source": "paseo/packages/cli/src/commands/speech/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": []
   },
