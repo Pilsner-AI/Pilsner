@@ -1,5 +1,17 @@
 # Integration evidence
 
+On 2026-12-24, Community export 147 passed from the clean `4e212c9b`
+tree: 7,099 source checksums with zero mismatches, 32 Cargo manifests, 28
+npm manifests, the complete exported Rust test suite, and all 142 offline
+Community journeys. The export contains no private Git history or Enterprise
+source and is stored at
+`/srv/meshify/.meshify-work/build/pilsner/release/community-147-4e212c9b`.
+
+The locked Rust workspace Clippy gate also passed with
+`cargo clippy --locked --workspace --all-targets -- -D warnings` under the
+SSD-only Meshify launcher. Evidence is recorded at
+`/srv/meshify/.meshify-work/build/pilsner/evidence/clippy-workspace-20261224.json`.
+
 Unit 140 adds provider-native MCP server configuration to agent creation and restart. The daemon validates bounded stdio/http/sse definitions, stores them in a provider-bound private table, excludes them from directory projections, and forwards them to Codex `thread/start` config and ACP `session/new`/resume requests. Schema migration 29, daemon/provider tests and strict Clippy passed. Direct daemon validation tests now cover accepted local HTTP/stdio entries and rejection of remote plain HTTP and malformed names. Backup/restart storage coverage now verifies private MCP configuration survives restore and remains absent from public projections. Creation-policy regression coverage now confirms explicit null MCP settings remain absent and do not reserve resources.
 
 The independent Community export at d935fab1 passed from a clean allowlisted tree: 7,097 exact source checksums, 29 independent manifests, the complete exported Rust test suite, and 142 offline journeys. It includes terminal replay, timeline notifications, Hub execution MCP, relay, provider, MCP, recovery and backup journeys.
