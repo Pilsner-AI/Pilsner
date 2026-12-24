@@ -2,7 +2,7 @@
 
 ## Current release evidence (2026-12-24)
 
-The independent Community export from the current `main` commit
+The independent Community export from the fixed source revision
 `1762b5645fbed1322121976d580f8b65439d6cce` passed its guarded offline check.
 The export contains 7,099 exact source checksums, 32 Cargo manifests, 28 npm
 manifests and no private or Enterprise paths. `cargo metadata` found 29
