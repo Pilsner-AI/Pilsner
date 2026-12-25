@@ -7783,9 +7783,17 @@
     "capability": "Git process limits",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/storage-model-surfaces-20261225.md",
+      "crates/automation/tests/schedules.rs",
+      "apps/workspace/packages/protocol/src/schedule/types.test.ts",
+      "tests/schedule_cli_journey.py",
+      "tests/mcp_schedules_journey.py",
+      "crates/workspaces/src/git.rs",
+      "crates/workspaces/tests/merge.rs"
+    ]
   },
   {
     "id": "STATE-4A17CECD103E",
@@ -7885,9 +7893,17 @@
     "capability": "Nested: ScheduleCadence (discriminated union on `type`)",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/storage-model-surfaces-20261225.md",
+      "crates/automation/tests/schedules.rs",
+      "apps/workspace/packages/protocol/src/schedule/types.test.ts",
+      "tests/schedule_cli_journey.py",
+      "tests/mcp_schedules_journey.py",
+      "crates/workspaces/src/git.rs",
+      "crates/workspaces/tests/merge.rs"
+    ]
   },
   {
     "id": "STATE-A1075B88F9FE",
@@ -7931,9 +7947,17 @@
     "capability": "Nested: ScheduleTarget (discriminated union on `type`)",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/storage-model-surfaces-20261225.md",
+      "crates/automation/tests/schedules.rs",
+      "apps/workspace/packages/protocol/src/schedule/types.test.ts",
+      "tests/schedule_cli_journey.py",
+      "tests/mcp_schedules_journey.py",
+      "crates/workspaces/src/git.rs",
+      "crates/workspaces/tests/merge.rs"
+    ]
   },
   {
     "id": "STATE-C3EAE5A32B26",
