@@ -399,9 +399,26 @@ impl Subscriptions {
                 )
             );
         if changed {
-            self.directories
-                .agent(h, principal, ws, id, self.owned)
-                .await?;
+            if ev["permission"]["type"] == "requested" {
+                self.directories
+                    .attention_agent(h, principal, ws, id, self.owned)
+                    .await?;
+            } else {
+                self.directories
+                    .agent(h, principal, ws, id, self.owned)
+                    .await?;
+            }
+            if ev["permission"]["type"] == "resolved"
+                && h.workers
+                    .lock()
+                    .await
+                    .get(id)
+                    .is_none_or(|worker| worker.pending.count() == 0)
+            {
+                self.directories
+                    .remove_attention_agent(h, principal, ws, id, self.owned)
+                    .await?;
+            }
         }
         let seq = ev["seq"].as_i64();
         if !self.rewind

@@ -342,11 +342,27 @@ impl Host {
                 let agent = aid.clone();
                 let alerts = permission_alerts.clone();
                 pending.update(&event);
+                let clear_permission_attention =
+                    kind == "permission_resolved" && pending.count() == 0;
                 if permission_db
                     .call(move |db| {
                         let row = db.record(&agent, kind, data)?;
                         if kind == "permission_requested" {
                             alerts.permission(db, &agent, &row.at);
+                        } else if clear_permission_attention {
+                            if db
+                                .agent(&agent)
+                                .ok()
+                                .and_then(|agent| agent.attention_reason)
+                                .as_deref()
+                                == Some("permission")
+                            {
+                                let _ =
+                                    db.clear_agent_attention(std::slice::from_ref(&agent), &[])?;
+                            }
+                            // Reconcile directory membership even when the durable marker was
+                            // already cleared by a concurrent completion transition.
+                            alerts.settled(db, &agent);
                         }
                         Ok(())
                     })

@@ -1526,6 +1526,28 @@ pub(super) async fn session(
                 }
                 if let Some(id) = ev["attentionRaised"].as_str() {
                     if subs.attention(&h, &principal, &mut ws, &presence, id, &ev).await.is_err(){break;}
+                    // Permission attention changes directory membership as well as the
+                    // focused attention alert. Refresh both views from the same event so
+                    // requiresAttention subscriptions cannot miss the upsert.
+                    if subs.directories.watches(true)
+                        && subs
+                            .directories
+                            .attention_agent(&h, &principal, &mut ws, id, subs.owned)
+                            .await
+                            .is_err()
+                    {
+                        return;
+                    }
+                    if subs.directories.watches(false)
+                        && let Some(workspace_id) = ev["workspaceId"].as_str()
+                        && subs
+                            .directories
+                            .workspace(&h, &principal, &mut ws, workspace_id)
+                            .await
+                            .is_err()
+                    {
+                        return;
+                    }
                     continue;
                 }
                 if let Some(agents) = ev["attentionChanged"].as_array() {

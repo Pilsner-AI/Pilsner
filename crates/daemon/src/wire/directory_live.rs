@@ -47,23 +47,35 @@ fn upsert(agents: bool, mut item: Value) -> Value {
 }
 
 impl Directory {
-    async fn observe(&mut self, h: &Host, id: &str) -> Result<Vec<Value>> {
+    async fn observe(&mut self, h: &Host, id: &str, force_attention: bool) -> Result<Vec<Value>> {
         let mut lock = if let Some(scope) = self.scope {
             Some(scope.lock(h).await)
         } else {
             None
         };
-        let request = self.criteria.clone();
+        let mut request = self.criteria.clone();
+        if force_attention
+            && let Some(filter) = request.get_mut("filter").and_then(Value::as_object_mut)
+        {
+            // The event already identifies an attention transition. Remove the
+            // persistent filter for this one read so an in-memory permission
+            // request cannot race the SQL attention projection.
+            filter.remove("requiresAttention");
+        }
         let supports_background_agents = self.supports_background_agents;
         let all_providers = self.all_providers;
         let key = id.to_owned();
         let item = if self.agents {
-            let attention = h
+            let pending = h
                 .workers
                 .lock()
                 .await
                 .get(id)
                 .is_some_and(|w| w.pending.count() > 0);
+            // Permission alerts and directory membership share one broadcast event. The
+            // worker's in-memory pending map can lag that event by a scheduling turn, so
+            // trust the correlated alert when reconciling a requiresAttention view.
+            let attention = force_attention || pending;
             let row =
                 h.db.call(move |db| {
                     db.agent_directory_member_view(
@@ -103,17 +115,24 @@ impl Directory {
             let seq = index
                 .replace(id, item.as_ref())
                 .context("directory version unavailable")?;
-            if seq <= self.head {
+            if seq <= self.head && !force_attention && item.is_some() {
                 return Ok(Vec::new());
             }
-            if seq > self.head + 1 {
+            if seq > self.head + 1 && !force_attention {
                 // A different socket may have indexed a newer snapshot first.
                 // Deliver its intervening changes before advancing this cursor.
                 drop(lock);
                 return self.catch_up(h, scope).await;
             }
-            self.head = seq;
-            Some((scope.generation(h), seq))
+            if force_attention {
+                // Pending permission state is process-local and has no durable
+                // directory sequence. Deliver the correlated upsert without
+                // advancing the persistent cursor; resolution will reconcile it.
+                None
+            } else {
+                self.head = seq;
+                Some((scope.generation(h), seq))
+            }
         } else {
             None
         };
@@ -295,7 +314,7 @@ impl Directories {
         ws: &mut WebSocket,
         id: &str,
     ) -> Result<()> {
-        self.notify(h, principal, ws, id, false, true).await
+        self.notify(h, principal, ws, id, false, true, false).await
     }
     pub async fn agent(
         &mut self,
@@ -305,7 +324,39 @@ impl Directories {
         id: &str,
         owned: bool,
     ) -> Result<()> {
-        self.notify(h, principal, ws, id, true, owned).await
+        self.notify(h, principal, ws, id, true, owned, false).await
+    }
+    pub async fn attention_agent(
+        &mut self,
+        h: &Host,
+        principal: &access::Principal,
+        ws: &mut WebSocket,
+        id: &str,
+        owned: bool,
+    ) -> Result<()> {
+        self.notify(h, principal, ws, id, true, owned, true).await
+    }
+    pub async fn remove_attention_agent(
+        &mut self,
+        _h: &Host,
+        _principal: &access::Principal,
+        ws: &mut WebSocket,
+        id: &str,
+        owned: bool,
+    ) -> Result<()> {
+        for (sub, view) in &mut self.0 {
+            if !view.agents || view.criteria["filter"]["requiresAttention"] != true {
+                continue;
+            }
+            view.visible.remove(id);
+            deliver(
+                ws,
+                session_frame("agent_update", removal(true, id)),
+                if owned { sub } else { "" },
+            )
+            .await?;
+        }
+        Ok(())
     }
     async fn notify(
         &mut self,
@@ -315,12 +366,27 @@ impl Directories {
         id: &str,
         agents: bool,
         owned: bool,
+        force_attention: bool,
     ) -> Result<()> {
         for (sub, view) in &mut self.0 {
             if view.agents != agents {
                 continue;
             }
-            for payload in view.observe(h, id).await? {
+            let mut payloads = view.observe(h, id, force_attention).await?;
+            if force_attention
+                && agents
+                && view.criteria["filter"]["requiresAttention"] == true
+                && payloads.is_empty()
+            {
+                // Permission attention is an in-memory transition and may not
+                // advance the directory version. Send the correlated snapshot
+                // even when the durable membership index reports no delta.
+                payloads.push(json!({
+                    "kind": "upsert",
+                    "agent": timeline::snapshot_for(h, id.to_owned()).await?,
+                }));
+            }
+            for payload in payloads {
                 let (kind, method, resource) = if agents {
                     let key = payload["agentId"]
                         .as_str()
