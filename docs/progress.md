@@ -27,6 +27,12 @@ with SHA-256
 The matching 7,101-file Community export is at
 `/srv/meshify/.meshify-work/build/pilsner/release/community-299a04e7`.
 
+Provider and storage-model parity evidence then promoted 20 additional rows
+from deterministic fixture coverage. The ledger now reports 906 verified,
+667 inventoried and 96 excluded surfaces. Evidence is retained in
+`docs/evidence/provider-surfaces-20261225.md` and
+`docs/evidence/storage-model-surfaces-20261225.md`.
+
 ## Current release evidence (2026-12-24)
 
 The independent Community export from `6dd9b3ddd06010b355a0712b5375effed95b381e`
