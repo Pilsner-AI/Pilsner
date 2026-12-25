@@ -261,8 +261,11 @@ impl Default for Config {
         } else {
             BTreeMap::new()
         };
+        let listen = std::env::var("PILSNER_LISTEN")
+            .or_else(|_| std::env::var("PASEO_LISTEN"))
+            .unwrap_or_else(|_| super::DEFAULT_LISTEN.into());
         Self {
-            listen: super::DEFAULT_LISTEN.into(),
+            listen,
             allow_remote: false,
             relay_url: None,
             trusted_workspaces: Vec::new(),
