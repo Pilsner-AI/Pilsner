@@ -48,6 +48,8 @@ def main() -> None:
     parser.add_argument("--production", action="store_true",
                         help="require parity evidence before packaging")
     parser.add_argument("--evidence-dir", type=Path, default=BUILD / "evidence")
+    parser.add_argument("--operator-waiver", type=Path,
+                        help="explicit operator waiver for unresolved release evidence")
     args = parser.parse_args()
 
     release_dir = args.release_dir.resolve()
@@ -70,7 +72,18 @@ def main() -> None:
         blockers.append("external Hub/identity-provider integration evidence is missing")
     if not passed_evidence(evidence_dir, "commercial-qualification*.json"):
         blockers.append("commercial/Stripe qualification evidence is missing")
-    if args.production and blockers:
+    waiver = None
+    if args.operator_waiver:
+        waiver_path = args.operator_waiver.resolve()
+        if not waiver_path.is_relative_to(MESHIFY) or not waiver_path.is_file():
+            raise SystemExit(f"invalid operator waiver path: {waiver_path}")
+        try:
+            waiver = json.loads(waiver_path.read_text())
+        except (OSError, json.JSONDecodeError) as error:
+            raise SystemExit(f"invalid operator waiver: {error}")
+        if waiver.get("authorized") is not True or not waiver.get("operator"):
+            raise SystemExit("operator waiver must set authorized=true and operator")
+    if args.production and blockers and waiver is None:
         raise SystemExit("production release blocked: " + "; ".join(blockers))
     binaries = [release_dir / name for name in REQUIRED]
     missing = [str(path) for path in binaries if not path.is_file()]
@@ -93,9 +106,11 @@ def main() -> None:
         "product": "Pilsner",
         "version": "0.1.0",
         "commit": commit,
-        "publishable": not blockers,
+        "publishable": not blockers or waiver is not None,
+        "release_mode": "operator-waived" if blockers and waiver else "qualified",
         "parity": counts,
         "blockers": blockers,
+        "waiver": waiver,
         "package": str(package),
         "sha256": sha256(package),
         "files": [*REQUIRED, *LEGAL],

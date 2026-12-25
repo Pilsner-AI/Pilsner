@@ -36,3 +36,7 @@ python3 scripts/release_candidate.py --production \
   --output-dir /srv/meshify/.meshify-work/build/pilsner/release \
   --evidence-dir /srv/meshify/.meshify-work/build/pilsner/evidence
 ```
+
+## Operator-directed artifact
+
+The operator waiver permits producing the Linux x86_64 artifact with `release_mode: operator-waived`; unresolved qualification records remain in the manifest and are not represented as passing.
