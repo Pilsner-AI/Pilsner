@@ -2,6 +2,9 @@
 
 ## Current release evidence (2026-12-25)
 
+Commit `1123c97e` records the protocol, configuration, CLI flag, keyboard, state, Hub trigger, and upstream-scope evidence updates. The production packager now validates structured qualification records instead of treating any filename as a pass. A locked Linux release candidate was rebuilt at `/srv/meshify/.meshify-work/build/pilsner/release/pilsner-linux-x86_64-0.1.0-1123c97e.tar.gz`; it remains intentionally non-publishable while parity, native-platform, external identity-provider, commercial/Stripe, and 24-hour stability evidence are open. See `docs/release-readiness.md`.
+
+
 The locked Rust workspace verification passed through the SSD-only
 `scripts/meshify-run finaltest` launcher. Cargo used
 `/srv/meshify/.meshify-work/build/pilsner/cargo/home` and target
