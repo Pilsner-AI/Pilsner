@@ -9908,9 +9908,11 @@
     "capability": "rewind-flow.codex.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/rewind-flow.codex.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/browser-real-provider-scope-20261225.md"
+    ]
   },
   {
     "id": "WEB-04305F184EE4",
@@ -9926,9 +9928,11 @@
     "capability": "provider-subagents.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/provider-subagents.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/browser-real-provider-scope-20261225.md"
+    ]
   },
   {
     "id": "WEB-05DEBF668342",
@@ -9980,9 +9984,11 @@
     "capability": "import-session.opencode.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/import-session.opencode.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/browser-real-provider-scope-20261225.md"
+    ]
   },
   {
     "id": "WEB-0AC0B44423EE",
@@ -10169,9 +10175,11 @@
     "capability": "rewind-flow.opencode.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/rewind-flow.opencode.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/browser-real-provider-scope-20261225.md"
+    ]
   },
   {
     "id": "WEB-14E15FCF399A",
@@ -10430,18 +10438,22 @@
     "capability": "rewind-flow.claude.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/rewind-flow.claude.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/browser-real-provider-scope-20261225.md"
+    ]
   },
   {
     "id": "WEB-31C214469EF0",
     "capability": "provider-task-list.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/provider-task-list.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/browser-real-provider-scope-20261225.md"
+    ]
   },
   {
     "id": "WEB-31DA2DE69933",
@@ -10529,9 +10541,11 @@
     "capability": "new-workspace-model-memory.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/new-workspace-model-memory.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/browser-real-provider-scope-20261225.md"
+    ]
   },
   {
     "id": "WEB-3BC1A7554FB1",
@@ -10952,9 +10966,11 @@
     "capability": "archived-codex-agent.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/archived-codex-agent.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/browser-real-provider-scope-20261225.md"
+    ]
   },
   {
     "id": "WEB-5EBEB6EC742E",
@@ -11136,9 +11152,11 @@
     "capability": "plan-approval.claude.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/plan-approval.claude.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/browser-real-provider-scope-20261225.md"
+    ]
   },
   {
     "id": "WEB-6E9C065A489D",
@@ -11172,9 +11190,11 @@
     "capability": "claude-workflow-subagent.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/claude-workflow-subagent.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/browser-real-provider-scope-20261225.md"
+    ]
   },
   {
     "id": "WEB-74421B7E3CAB",
@@ -11226,9 +11246,11 @@
     "capability": "auto-archive-after-merge.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/auto-archive-after-merge.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/browser-real-provider-scope-20261225.md"
+    ]
   },
   {
     "id": "WEB-780D0D79A0E1",
@@ -11570,9 +11592,11 @@
     "capability": "paseo-tool-call-details.codex.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/paseo-tool-call-details.codex.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/browser-real-provider-scope-20261225.md"
+    ]
   },
   {
     "id": "WEB-9727BED2E305",
@@ -11904,18 +11928,22 @@
     "capability": "out-of-band-command.codex.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/out-of-band-command.codex.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/browser-real-provider-scope-20261225.md"
+    ]
   },
   {
     "id": "WEB-B5D48DC9BC9F",
     "capability": "permission-steer.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/permission-steer.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/browser-real-provider-scope-20261225.md"
+    ]
   },
   {
     "id": "WEB-B63BF4F7E3FB",
@@ -11958,9 +11986,11 @@
     "capability": "rewind-flow.pi.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/rewind-flow.pi.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/browser-real-provider-scope-20261225.md"
+    ]
   },
   {
     "id": "WEB-BA3C3E71832D",
@@ -11994,9 +12024,11 @@
     "capability": "acp-permission-choices.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/acp-permission-choices.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/browser-real-provider-scope-20261225.md"
+    ]
   },
   {
     "id": "WEB-BFAEBEC153A6",
@@ -12170,9 +12202,11 @@
     "capability": "hoplite-model-discovery.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/hoplite-model-discovery.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/browser-real-provider-scope-20261225.md"
+    ]
   },
   {
     "id": "WEB-CEC3DE94EA5A",
@@ -12206,9 +12240,11 @@
     "capability": "opencode-model-switch.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/opencode-model-switch.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/browser-real-provider-scope-20261225.md"
+    ]
   },
   {
     "id": "WEB-D34C9777671E",
@@ -12447,9 +12483,11 @@
     "capability": "relay-deployment-reconnect.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/relay-deployment-reconnect.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/browser-real-provider-scope-20261225.md"
+    ]
   },
   {
     "id": "WEB-F121D29D8B67",
@@ -12555,9 +12593,11 @@
     "capability": "claude-workflow-project-inspection.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/claude-workflow-project-inspection.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/browser-real-provider-scope-20261225.md"
+    ]
   },
   {
     "id": "WEB-F7F12D28183B",
@@ -12582,9 +12622,11 @@
     "capability": "worktree-codex-restore.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/worktree-codex-restore.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/browser-real-provider-scope-20261225.md"
+    ]
   },
   {
     "id": "WEB-FD3A1306E20B",

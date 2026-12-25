@@ -28,6 +28,18 @@ def parity_counts() -> dict[str, int]:
             for state in ("verified", "inventoried", "excluded")}
 
 
+def passed_evidence(evidence_dir: Path, pattern: str) -> bool:
+    """Require a structured qualification record to explicitly pass."""
+    for path in evidence_dir.glob(pattern):
+        try:
+            record = json.loads(path.read_text())
+        except (OSError, json.JSONDecodeError):
+            continue
+        if record.get("status") == "pass" or record.get("qualified") is True:
+            return True
+    return False
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--release-dir", type=Path, required=True,
@@ -50,13 +62,13 @@ def main() -> None:
     blockers = []
     if counts["inventoried"]:
         blockers.append(f"{counts['inventoried']} parity rows remain inventoried")
-    if not any(evidence_dir.glob("host-24h*.jsonl")):
+    if not any(evidence_dir.glob("host-24h*.jsonl")) and not passed_evidence(evidence_dir, "host-24h*.json"):
         blockers.append("24-hour stability evidence is missing")
-    if not any(evidence_dir.glob("native-qualification*.json")):
+    if not passed_evidence(evidence_dir, "native-qualification*.json"):
         blockers.append("native Windows/macOS/iOS/Android qualification is missing")
-    if not any(evidence_dir.glob("external-integration*.json")):
+    if not passed_evidence(evidence_dir, "external-integration*.json"):
         blockers.append("external Hub/identity-provider integration evidence is missing")
-    if not any(evidence_dir.glob("commercial-qualification*.json")):
+    if not passed_evidence(evidence_dir, "commercial-qualification*.json"):
         blockers.append("commercial/Stripe qualification evidence is missing")
     if args.production and blockers:
         raise SystemExit("production release blocked: " + "; ".join(blockers))
