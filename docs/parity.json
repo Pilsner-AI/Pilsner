@@ -11132,9 +11132,14 @@
     "capability": "new-workspace.spec.ts",
     "source": "paseo/packages/app/e2e/browser/new-workspace.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/ui-web-surfaces-20261224.md",
+      "apps/workspace/scripts/smoke-import-session.mjs",
+      "apps/workspace/scripts/smoke-project-settings.mjs",
+      "apps/workspace/scripts/smoke-project-onboarding.mjs"
+    ]
   },
   {
     "id": "WEB-9CFA28B57A9B",
@@ -11312,9 +11317,14 @@
     "capability": "add-project-flow.spec.ts",
     "source": "paseo/packages/app/e2e/browser/add-project-flow.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/ui-web-surfaces-20261224.md",
+      "apps/workspace/scripts/smoke-import-session.mjs",
+      "apps/workspace/scripts/smoke-project-settings.mjs",
+      "apps/workspace/scripts/smoke-project-onboarding.mjs"
+    ]
   },
   {
     "id": "WEB-B2C8EFEE112D",
@@ -11564,9 +11574,14 @@
     "capability": "projects-settings.spec.ts",
     "source": "paseo/packages/app/e2e/browser/projects-settings.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/ui-web-surfaces-20261224.md",
+      "apps/workspace/scripts/smoke-import-session.mjs",
+      "apps/workspace/scripts/smoke-project-settings.mjs",
+      "apps/workspace/scripts/smoke-project-onboarding.mjs"
+    ]
   },
   {
     "id": "WEB-CCE6256DB730",

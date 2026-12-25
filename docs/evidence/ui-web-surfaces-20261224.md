@@ -13,3 +13,7 @@ components for the new-workspace flow, GitHub project onboarding and the
 workspace permission/question controls. Those screen rows are promoted only
 for the tested web fixture paths; native desktop/mobile qualification remains
 separate.
+
+The corresponding browser journey rows for new-workspace creation, project
+settings and add-project onboarding are also covered by those same smoke
+flows and are promoted with their direct fixture evidence.
