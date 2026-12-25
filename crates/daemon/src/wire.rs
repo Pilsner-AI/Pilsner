@@ -1526,14 +1526,20 @@ pub(super) async fn session(
                 }
                 if let Some(id) = ev["attentionRaised"].as_str() {
                     if subs.attention(&h, &principal, &mut ws, &presence, id, &ev).await.is_err(){break;}
-                    // Permission attention changes directory membership as well as the
-                    // focused attention alert. Refresh both views from the same event so
-                    // requiresAttention subscriptions cannot miss the upsert.
+                    // Permission attention is process-local and has no durable directory
+                    // sequence. Terminal attention is already reconciled by the committed
+                    // timeline event below, so forcing it here would duplicate the upsert.
+                    let force_attention = ev["reason"] == "permission";
                     if subs.directories.watches(true)
-                        && subs
-                            .directories
-                            .attention_agent(&h, &principal, &mut ws, id, subs.owned)
-                            .await
+                        && (if force_attention {
+                            subs.directories
+                                .attention_agent(&h, &principal, &mut ws, id, subs.owned)
+                                .await
+                        } else {
+                            subs.directories
+                                .agent(&h, &principal, &mut ws, id, subs.owned)
+                                .await
+                        })
                             .is_err()
                     {
                         return;

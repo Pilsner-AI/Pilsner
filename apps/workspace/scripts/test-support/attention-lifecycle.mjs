@@ -106,8 +106,15 @@ export async function attentionLifecycle({ connect, restart, cli, cwd, openGate 
     const { payload } = await observer.take((message) => {
       if (message?.type !== "agent_update") return false;
       const payload = message.payload;
-      return payload.subscriptionId === attentionSub && payload.kind === kind &&
-        (payload.agent?.id ?? payload.agentId) === agentId;
+      if (payload.subscriptionId !== attentionSub || payload.kind !== kind ||
+        (payload.agent?.id ?? payload.agentId) !== agentId) return false;
+      // A durable directory refresh can be queued immediately before the
+      // terminal event that caused the next transition. Select the correlated
+      // state instead of asserting on an older snapshot still in the socket.
+      return kind !== "upsert" || (
+        payload.agent?.status === status &&
+        (payload.agent?.attentionReason ?? null) === reason
+      );
     }, "attention filter " + kind + " for " + (reason ?? status));
     if (kind === "upsert") assertAgent(payload.agent, status, reason);
   };

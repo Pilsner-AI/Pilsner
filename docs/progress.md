@@ -11,6 +11,13 @@ provider, relay, Hub, migration, storage, workspace and doc-test suites
 completed with zero failures. The run used the current `main` commit
 `52e3aad4`.
 
+The browser attention lifecycle regression from CI run `51693812973` is fixed.
+Terminal `finished` and `error` attention now reconcile through the committed
+timeline directory update instead of forcing a second durable upsert; only
+process-local permission attention uses the forced path. The automatic
+attention contract passes through restart and legacy/modern routing, with
+`pilsner-daemon` 121/121 tests, formatting and strict daemon Clippy passing.
+
 ## Current release evidence (2026-12-24)
 
 The independent Community export from `6dd9b3ddd06010b355a0712b5375effed95b381e`
