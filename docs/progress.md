@@ -18,6 +18,15 @@ process-local permission attention uses the forced path. The automatic
 attention contract passes through restart and legacy/modern routing, with
 `pilsner-daemon` 121/121 tests, formatting and strict daemon Clippy passing.
 
+CI run `51697263980` passed the corrected commit `299a04e7` across route,
+core, browser, Community, managed-host and the final result gate. The refreshed
+Linux package is
+`/srv/meshify/.meshify-work/build/pilsner/release/pilsner-linux-x86_64-0.1.0-299a04e7.tar.gz`
+with SHA-256
+`ce64fbd6c48d2cd581bf74c4304b969a45dfaa08565031736726a807a62ca8b9`.
+The matching 7,101-file Community export is at
+`/srv/meshify/.meshify-work/build/pilsner/release/community-299a04e7`.
+
 ## Current release evidence (2026-12-24)
 
 The independent Community export from `6dd9b3ddd06010b355a0712b5375effed95b381e`
