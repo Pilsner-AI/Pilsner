@@ -489,8 +489,8 @@
     "capability": "workspace_setup_observation",
     "source": "paseo/packages/protocol/src/client-capabilities.ts",
     "target": "transport",
-    "status": "implemented",
-    "test": "Old and new handshake",
+    "status": "verified",
+    "test": "Rust daemon contract-host setup journey",
     "evidence": [
       "crates/daemon/src/wire/subscriptions.rs",
       "apps/workspace/scripts/test-support/setup-contract.mjs"
@@ -533,8 +533,8 @@
     "capability": "workspace_setup_blocked",
     "source": "paseo/packages/protocol/src/client-capabilities.ts",
     "target": "transport",
-    "status": "implemented",
-    "test": "Old and new handshake",
+    "status": "verified",
+    "test": "Rust daemon contract-host setup journey",
     "evidence": [
       "crates/daemon/src/wire/subscriptions.rs",
       "apps/workspace/scripts/test-support/setup-contract.mjs"
