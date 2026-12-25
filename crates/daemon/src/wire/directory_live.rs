@@ -17,6 +17,13 @@ struct Directory {
     visible: HashMap<String, String>,
 }
 
+#[derive(Copy, Clone)]
+struct NotifyOptions {
+    agents: bool,
+    owned: bool,
+    force_attention: bool,
+}
+
 fn criteria(request: &Value) -> Value {
     let mut fields = json!({});
     for key in ["scope", "includeBackground", "filter", "order", "sort"] {
@@ -314,7 +321,18 @@ impl Directories {
         ws: &mut WebSocket,
         id: &str,
     ) -> Result<()> {
-        self.notify(h, principal, ws, id, false, true, false).await
+        self.notify(
+            h,
+            principal,
+            ws,
+            id,
+            NotifyOptions {
+                agents: false,
+                owned: true,
+                force_attention: false,
+            },
+        )
+        .await
     }
     pub async fn agent(
         &mut self,
@@ -324,7 +342,18 @@ impl Directories {
         id: &str,
         owned: bool,
     ) -> Result<()> {
-        self.notify(h, principal, ws, id, true, owned, false).await
+        self.notify(
+            h,
+            principal,
+            ws,
+            id,
+            NotifyOptions {
+                agents: true,
+                owned,
+                force_attention: false,
+            },
+        )
+        .await
     }
     pub async fn attention_agent(
         &mut self,
@@ -334,7 +363,18 @@ impl Directories {
         id: &str,
         owned: bool,
     ) -> Result<()> {
-        self.notify(h, principal, ws, id, true, owned, true).await
+        self.notify(
+            h,
+            principal,
+            ws,
+            id,
+            NotifyOptions {
+                agents: true,
+                owned,
+                force_attention: true,
+            },
+        )
+        .await
     }
     pub async fn remove_attention_agent(
         &mut self,
@@ -346,6 +386,9 @@ impl Directories {
     ) -> Result<()> {
         for (sub, view) in &mut self.0 {
             if !view.agents || view.criteria["filter"]["requiresAttention"] != true {
+                continue;
+            }
+            if !view.visible.contains_key(id) {
                 continue;
             }
             view.visible.remove(id);
@@ -364,30 +407,30 @@ impl Directories {
         principal: &access::Principal,
         ws: &mut WebSocket,
         id: &str,
-        agents: bool,
-        owned: bool,
-        force_attention: bool,
+        options: NotifyOptions,
     ) -> Result<()> {
         for (sub, view) in &mut self.0 {
-            if view.agents != agents {
+            if view.agents != options.agents {
                 continue;
             }
-            let mut payloads = view.observe(h, id, force_attention).await?;
-            if force_attention
-                && agents
+            let mut payloads = view.observe(h, id, options.force_attention).await?;
+            if options.force_attention
+                && options.agents
                 && view.criteria["filter"]["requiresAttention"] == true
                 && payloads.is_empty()
             {
                 // Permission attention is an in-memory transition and may not
                 // advance the directory version. Send the correlated snapshot
                 // even when the durable membership index reports no delta.
-                payloads.push(json!({
+                let payload = json!({
                     "kind": "upsert",
                     "agent": timeline::snapshot_for(h, id.to_owned()).await?,
-                }));
+                });
+                view.remember(&payload)?;
+                payloads.push(payload);
             }
             for payload in payloads {
-                let (kind, method, resource) = if agents {
+                let (kind, method, resource) = if options.agents {
                     let key = payload["agentId"]
                         .as_str()
                         .or_else(|| payload["agent"]["id"].as_str())
@@ -412,7 +455,7 @@ impl Directories {
                 deliver(
                     ws,
                     session_frame(kind, payload),
-                    if owned { sub } else { "" },
+                    if options.owned { sub } else { "" },
                 )
                 .await?;
             }
