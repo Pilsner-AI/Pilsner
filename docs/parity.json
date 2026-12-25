@@ -7774,9 +7774,15 @@
     "capability": "Nested: RuntimeInfo",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/storage-model-surfaces-20261225.md",
+      "tests/agent_resume_journey.py",
+      "tests/agent_resume_codec.mjs",
+      "tests/agent_list_cli_journey.py",
+      "crates/daemon/src/wire.rs"
+    ]
   },
   {
     "id": "STATE-487DAA73667A",
@@ -7964,9 +7970,15 @@
     "capability": "Nested: PersistenceHandle",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/storage-model-surfaces-20261225.md",
+      "tests/agent_resume_journey.py",
+      "tests/agent_resume_codec.mjs",
+      "tests/agent_list_cli_journey.py",
+      "crates/daemon/src/wire.rs"
+    ]
   },
   {
     "id": "STATE-CF1E8B31D52D",

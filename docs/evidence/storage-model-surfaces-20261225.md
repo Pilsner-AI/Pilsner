@@ -19,3 +19,7 @@ crates/workspaces/tests/*.rs
 The schedule tests cover cron, interval, timezone, target identity, worktree
 retention, restart and replay. Workspace tests cover bounded Git subprocess
 arguments, timeouts, protected roots and refusal before mutation.
+
+The agent persistence and runtime metadata shapes are also exercised by the
+resume and agent-list journeys, including codec round trips, native handle
+retention and sanitized runtime model fields.
