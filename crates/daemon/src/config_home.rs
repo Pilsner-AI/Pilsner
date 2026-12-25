@@ -9,6 +9,8 @@ use std::{
     io::{Read, Write},
     os::{fd::OwnedFd, unix::fs::MetadataExt},
     path::{Component, Path},
+    thread,
+    time::Duration,
 };
 
 const CONFIG: &str = "config.json";
@@ -65,13 +67,22 @@ impl Home {
                 && meta.uid() == File::from(self.0.try_clone()?).metadata()?.uid(),
             "invalid configuration lock file"
         );
-        match lock.try_lock() {
-            Ok(()) => Ok(lock),
-            Err(TryLockError::WouldBlock) => {
-                bail!("Another process is editing this configuration.")
+        for attempt in 0..10 {
+            match lock.try_lock() {
+                Ok(()) => return Ok(lock),
+                Err(TryLockError::WouldBlock) if attempt < 9 => {
+                    // A short handoff window is common when a daemon reload and
+                    // an owner edit finish together. Preserve the conflict
+                    // error after a bounded wait instead of racing the lock.
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(TryLockError::WouldBlock) => {
+                    bail!("Another process is editing this configuration.")
+                }
+                Err(TryLockError::Error(error)) => return Err(error.into()),
             }
-            Err(TryLockError::Error(error)) => Err(error.into()),
         }
+        unreachable!("configuration lock loop returns on every attempt")
     }
 
     pub fn read(&self) -> Result<Option<Vec<u8>>> {
