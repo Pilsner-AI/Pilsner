@@ -12202,9 +12202,11 @@
     "capability": "plan",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-03797BCDB86D",
@@ -12291,9 +12293,11 @@
     "capability": "upload",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-0831033D189A",
@@ -12342,9 +12346,11 @@
     "capability": "error",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-090E95FFE0D1",
@@ -12386,9 +12392,11 @@
     "capability": "daemon.tailscale.set.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-0B1EB2AE2F6A",
@@ -12456,9 +12464,11 @@
     "capability": "text",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-0D7CF373476E",
@@ -12493,9 +12503,11 @@
     "capability": "session",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-0FDBAE3BA119",
@@ -12563,9 +12575,11 @@
     "capability": "sub_agent",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-143A18BD0A04",
@@ -12597,18 +12611,22 @@
     "capability": "todo",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-16C416DA3744",
     "capability": "artifact",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-16C50AFA2BA5",
@@ -12628,9 +12646,11 @@
     "capability": "worktree_setup",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-16FE619356C9",
@@ -12749,18 +12769,22 @@
     "capability": "github_pr",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-1D79CE59CCD6",
     "capability": "hub.execution.agent.stream",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-1EB6111C6FBA",
@@ -12810,9 +12834,11 @@
     "capability": "send_agent_message",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-21CD9CCFF182",
@@ -13026,9 +13052,11 @@
     "capability": "compaction",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-2F16670DD545",
@@ -13058,9 +13086,11 @@
     "capability": "automatic",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-2FD224DAC362",
@@ -13166,9 +13196,11 @@
     "capability": "mouse",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-32FC453737EF",
@@ -13323,9 +13355,11 @@
     "capability": "assistant_message",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-39F01AD38826",
@@ -13346,18 +13380,22 @@
     "capability": "screen",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-3AF58804EA44",
     "capability": "hosts.link.open.response",
     "source": "paseo/packages/protocol/src/hosts.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Host directory, owned observation and routed connection contracts",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-3AFA50128325",
@@ -13442,9 +13480,11 @@
     "capability": "tunnel_ready",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-402F2C2E9DD5",
@@ -13835,9 +13875,11 @@
     "capability": "turn_canceled",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-4ED70DE42C14",
@@ -13880,9 +13922,11 @@
     "capability": "search",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-4F94E248FAAB",
@@ -14061,9 +14105,11 @@
     "capability": "provider.installation.update.cleared",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-568E7EE95E76",
@@ -14282,18 +14328,22 @@
     "capability": "resize",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-5E8C35C4E801",
     "capability": "fetch",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-5F0FC9AAB560",
@@ -14442,9 +14492,11 @@
     "capability": "github_issue",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-63708AF51328",
@@ -14574,18 +14626,22 @@
     "capability": "assistant_chunk",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-65DB36740058",
     "capability": "hosts.link.open.request",
     "source": "paseo/packages/protocol/src/hosts.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Host directory, owned observation and routed connection contracts",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-66E9A9F6738E",
@@ -14620,9 +14676,11 @@
     "capability": "browser.host.register.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-678D571B67CB",
@@ -14713,9 +14771,11 @@
     "capability": "hub.execution.agent.validate.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-6B90BAACEB23",
@@ -14782,9 +14842,11 @@
     "capability": "push.unregister.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-6E80ABC18F9E",
@@ -14847,9 +14909,11 @@
     "capability": "forge_issue",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-71D03CDD1B4B",
@@ -14881,9 +14945,11 @@
     "capability": "provider.installation.update.progress",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-7374685FC459",
@@ -14902,9 +14968,11 @@
     "capability": "edit",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-73B5E89AE318",
@@ -14922,9 +14990,11 @@
     "capability": "user_message",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-74461555C0D8",
@@ -15025,9 +15095,11 @@
     "capability": "daemon.update.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-793D847ABAC1",
@@ -15045,9 +15117,11 @@
     "capability": "thread_started",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-797EC2311EBA",
@@ -15152,9 +15226,11 @@
     "capability": "timeline",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-7F8A5E197983",
@@ -15209,9 +15285,11 @@
     "capability": "turn_failed",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-822DACBD9770",
@@ -15241,9 +15319,11 @@
     "capability": "hub.execution.control.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-82C62F4EE9DF",
@@ -15315,9 +15395,11 @@
     "capability": "plain_text",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-85695974670E",
@@ -15338,9 +15420,11 @@
     "capability": "register_push_token",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-858D0A63C144",
@@ -15460,9 +15544,11 @@
     "capability": "hosts.link.ack.request",
     "source": "paseo/packages/protocol/src/hosts.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Host directory, owned observation and routed connection contracts",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-897EF101977C",
@@ -15486,27 +15572,33 @@
     "capability": "review",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-89D018BE00CA",
     "capability": "sse",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-8A8EEFA1D9D2",
     "capability": "activity_log",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-8A92B598A58C",
@@ -15545,9 +15637,11 @@
     "capability": "daemon.update.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-8C7407F0AAEC",
@@ -15729,9 +15823,11 @@
     "capability": "tunnel_error",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-9159128E3FED",
@@ -15776,9 +15872,11 @@
     "capability": "stdio",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-94A6A4EDCD01",
@@ -15854,9 +15952,11 @@
     "capability": "rpc_error",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-98E57E80A659",
@@ -15930,18 +16030,22 @@
     "capability": "push.unregister.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-9B29775D99C3",
     "capability": "recording_state",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-9B42A240BC47",
@@ -16135,9 +16239,11 @@
     "capability": "turn_started",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-A2FCA02B21FE",
@@ -16334,9 +16440,11 @@
     "capability": "permission_resolved",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-AA831B901C02",
@@ -16380,9 +16488,11 @@
     "capability": "hub.execution.agent.validate.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-ABB19B18ABB6",
@@ -16553,18 +16663,22 @@
     "capability": "warning",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-AF5E2222E3E6",
     "capability": "palette",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-AF9258AD3BBF",
@@ -16596,9 +16710,11 @@
     "capability": "agent",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-B0460AE864DE",
@@ -16653,9 +16769,11 @@
     "capability": "tool_call",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-B1D1FF23233E",
@@ -16714,9 +16832,11 @@
     "capability": "agent_list",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-B30B62D8DA9D",
@@ -16804,18 +16924,22 @@
     "capability": "hub.execution.agent.create.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-B559871C865F",
     "capability": "info",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-B61A88722A28",
@@ -16936,9 +17060,11 @@
     "capability": "toggle",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-BAB2C82A4890",
@@ -17036,9 +17162,11 @@
     "capability": "daemon.update.progress",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-BEAABEA768DE",
@@ -17104,9 +17232,11 @@
     "capability": "hub.execution.control.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-C0B14D532266",
@@ -17124,9 +17254,11 @@
     "capability": "shell",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-C0E7605B85CB",
@@ -17196,9 +17328,11 @@
     "capability": "hub.execution.agent.create.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-C3F43110DB38",
@@ -17232,9 +17366,11 @@
     "capability": "forge_change_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-C47647101256",
@@ -17360,9 +17496,11 @@
     "capability": "read",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-C9E7833E327A",
@@ -17646,9 +17784,11 @@
     "capability": "agent_status",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-D5574DB2E5E1",
@@ -17755,9 +17895,11 @@
     "capability": "browser.host.register.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-D761CD403CDD",
@@ -17832,9 +17974,11 @@
     "capability": "write",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-DA28435866E3",
@@ -17855,9 +17999,11 @@
     "capability": "turn_completed",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-DB31B0546C74",
@@ -17886,9 +18032,11 @@
     "capability": "workspace",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-DC74E9986FE0",
@@ -18002,9 +18150,11 @@
     "capability": "hub.execution.agent.update",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-E387A863F248",
@@ -18123,18 +18273,22 @@
     "capability": "unknown",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-E6E6205D41D6",
     "capability": "select",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-E6EB88C96E98",
@@ -18190,9 +18344,11 @@
     "capability": "notification",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-E988C0618081",
@@ -18247,9 +18403,11 @@
     "capability": "daemon.tailscale.set.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-EB33973CA030",
@@ -18352,9 +18510,11 @@
     "capability": "tunnel_hello",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-F0A0F43C41D6",
@@ -18458,9 +18618,11 @@
     "capability": "http",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-F42EB53E02F9",
@@ -18504,9 +18666,11 @@
     "capability": "reasoning",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-F50B0CDA2DF1",
@@ -18805,9 +18969,11 @@
     "capability": "input",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/wire-compatibility-20261225.md"
+    ]
   },
   {
     "id": "WIRE-FE9AA7022F57",
