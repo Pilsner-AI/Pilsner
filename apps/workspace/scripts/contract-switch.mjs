@@ -146,6 +146,7 @@ async function connect(markers = true) {
       ...(markers ? { timeline_provider_switches: true } : {}),
       owned_subscriptions: true,
       explicit_event_subscriptions: true,
+      all_providers: true,
     },
     auth: {
       kind: "localCredential",
