@@ -37,7 +37,8 @@ No development job publishes or charges customers.
 Use `python3 scripts/release_candidate.py --release-dir ...` to package a
 Linux candidate from a release-profile directory. The script keeps output under
 `/srv/meshify/.meshify-work`, includes the required legal files, records the
-SHA-256 manifest and refuses `--production` while parity rows remain open.
+SHA-256 manifest and refuses `--production` while parity, stability, native,
+external-integration or commercial evidence remains open.
 
 The public website has an independent release path. Follow
 [the website export procedure](../commercial/site/README.md). Record the

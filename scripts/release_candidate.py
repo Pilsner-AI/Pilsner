@@ -35,6 +35,7 @@ def main() -> None:
     parser.add_argument("--output-dir", type=Path, default=BUILD / "release")
     parser.add_argument("--production", action="store_true",
                         help="require parity evidence before packaging")
+    parser.add_argument("--evidence-dir", type=Path, default=BUILD / "evidence")
     args = parser.parse_args()
 
     release_dir = args.release_dir.resolve()
@@ -43,10 +44,22 @@ def main() -> None:
         if not path.is_relative_to(MESHIFY):
             raise SystemExit(f"refusing path outside Meshify storage: {path}")
     counts = parity_counts()
-    if args.production and counts["inventoried"]:
-        raise SystemExit(
-            f"production release blocked: {counts['inventoried']} parity rows remain inventoried"
-        )
+    evidence_dir = args.evidence_dir.resolve()
+    if not evidence_dir.is_relative_to(MESHIFY):
+        raise SystemExit(f"refusing evidence path outside Meshify storage: {evidence_dir}")
+    blockers = []
+    if counts["inventoried"]:
+        blockers.append(f"{counts['inventoried']} parity rows remain inventoried")
+    if not any(evidence_dir.glob("host-24h*.jsonl")):
+        blockers.append("24-hour stability evidence is missing")
+    if not any(evidence_dir.glob("native-qualification*.json")):
+        blockers.append("native Windows/macOS/iOS/Android qualification is missing")
+    if not any(evidence_dir.glob("external-integration*.json")):
+        blockers.append("external Hub/identity-provider integration evidence is missing")
+    if not any(evidence_dir.glob("commercial-qualification*.json")):
+        blockers.append("commercial/Stripe qualification evidence is missing")
+    if args.production and blockers:
+        raise SystemExit("production release blocked: " + "; ".join(blockers))
     binaries = [release_dir / name for name in REQUIRED]
     missing = [str(path) for path in binaries if not path.is_file()]
     if missing:
@@ -68,8 +81,9 @@ def main() -> None:
         "product": "Pilsner",
         "version": "0.1.0",
         "commit": commit,
-        "publishable": not bool(counts["inventoried"]),
+        "publishable": not blockers,
         "parity": counts,
+        "blockers": blockers,
         "package": str(package),
         "sha256": sha256(package),
         "files": [*REQUIRED, *LEGAL],
