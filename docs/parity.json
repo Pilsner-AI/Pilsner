@@ -8913,9 +8913,15 @@
     "capability": "projects-screen.tsx",
     "source": "paseo/packages/app/src/screens/projects-screen.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/ui-web-surfaces-20261224.md",
+      "apps/workspace/scripts/smoke-import-session.mjs",
+      "apps/workspace/scripts/smoke-permission-actions.mjs",
+      "apps/workspace/scripts/smoke-project-settings.mjs",
+      "apps/workspace/scripts/smoke-hub-registration.mjs"
+    ]
   },
   {
     "id": "UI-522D91A2CAC0",
@@ -8967,9 +8973,15 @@
     "capability": "new-workspace-screen.tsx",
     "source": "paseo/packages/app/src/screens/new-workspace-screen.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/ui-web-surfaces-20261224.md",
+      "apps/workspace/scripts/smoke-import-session.mjs",
+      "apps/workspace/scripts/smoke-permission-actions.mjs",
+      "apps/workspace/scripts/smoke-project-settings.mjs",
+      "apps/workspace/scripts/smoke-hub-registration.mjs"
+    ]
   },
   {
     "id": "UI-6059D2A4296D",
@@ -9182,9 +9194,15 @@
     "capability": "workspace/workspace-screen.tsx",
     "source": "paseo/packages/app/src/screens/workspace/workspace-screen.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/ui-web-surfaces-20261224.md",
+      "apps/workspace/scripts/smoke-import-session.mjs",
+      "apps/workspace/scripts/smoke-permission-actions.mjs",
+      "apps/workspace/scripts/smoke-project-settings.mjs",
+      "apps/workspace/scripts/smoke-hub-registration.mjs"
+    ]
   },
   {
     "id": "UI-C62905988650",

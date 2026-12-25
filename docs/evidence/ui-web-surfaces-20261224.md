@@ -7,3 +7,9 @@ project onboarding. This directly qualifies the two UI rows and three browser
 rows currently marked implemented in `docs/parity.json`.
 
 Raw output: `/srv/meshify/.meshify-work/build/pilsner/evidence/ui-web-smokes-20261224.log`.
+
+The same production Chromium smokes directly exercise the owning screen
+components for the new-workspace flow, GitHub project onboarding and the
+workspace permission/question controls. Those screen rows are promoted only
+for the tested web fixture paths; native desktop/mobile qualification remains
+separate.
