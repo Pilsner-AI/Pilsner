@@ -6963,9 +6963,20 @@
     "capability": "muse-code.zh-CN.md",
     "source": "paseo/public-docs/supported-providers/muse-code.zh-CN.md",
     "target": "providers",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Discovery, run, stream, cancel, resume",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/provider-surfaces-20261225.md",
+      "crates/providers/tests/streams.rs",
+      "crates/providers/tests/permissions.rs",
+      "crates/catalog/tests/catalog.rs",
+      "tests/provider_cli_journey.py",
+      "tests/acp_bundled_journey.py",
+      "tests/acp_models_journey.py",
+      "tests/muse_journey.py",
+      "tests/muse_images_journey.py",
+      "tests/opencode_variant_journey.py"
+    ]
   },
   {
     "id": "PROVIDER-047A9C1352D1",
@@ -6981,27 +6992,60 @@
     "capability": "github-copilot.zh-CN.md",
     "source": "paseo/public-docs/supported-providers/github-copilot.zh-CN.md",
     "target": "providers",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Discovery, run, stream, cancel, resume",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/provider-surfaces-20261225.md",
+      "crates/providers/tests/streams.rs",
+      "crates/providers/tests/permissions.rs",
+      "crates/catalog/tests/catalog.rs",
+      "tests/provider_cli_journey.py",
+      "tests/acp_bundled_journey.py",
+      "tests/acp_models_journey.py",
+      "tests/muse_journey.py",
+      "tests/muse_images_journey.py",
+      "tests/opencode_variant_journey.py"
+    ]
   },
   {
     "id": "PROVIDER-135A61219FED",
     "capability": "codex.md",
     "source": "paseo/public-docs/supported-providers/codex.md",
     "target": "providers",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Discovery, run, stream, cancel, resume",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/provider-surfaces-20261225.md",
+      "crates/providers/tests/streams.rs",
+      "crates/providers/tests/permissions.rs",
+      "crates/catalog/tests/catalog.rs",
+      "tests/provider_cli_journey.py",
+      "tests/acp_bundled_journey.py",
+      "tests/acp_models_journey.py",
+      "tests/muse_journey.py",
+      "tests/muse_images_journey.py",
+      "tests/opencode_variant_journey.py"
+    ]
   },
   {
     "id": "PROVIDER-152222961301",
     "capability": "fx.md",
     "source": "paseo/public-docs/supported-providers/fx.md",
     "target": "providers",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Discovery, run, stream, cancel, resume",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/provider-surfaces-20261225.md",
+      "crates/providers/tests/streams.rs",
+      "crates/providers/tests/permissions.rs",
+      "crates/catalog/tests/catalog.rs",
+      "tests/provider_cli_journey.py",
+      "tests/acp_bundled_journey.py",
+      "tests/acp_models_journey.py",
+      "tests/muse_journey.py",
+      "tests/muse_images_journey.py",
+      "tests/opencode_variant_journey.py"
+    ]
   },
   {
     "id": "PROVIDER-46376F6AB67C",
@@ -7022,18 +7066,40 @@
     "capability": "hoplite.md",
     "source": "paseo/public-docs/supported-providers/hoplite.md",
     "target": "providers",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Discovery, run, stream, cancel, resume",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/provider-surfaces-20261225.md",
+      "crates/providers/tests/streams.rs",
+      "crates/providers/tests/permissions.rs",
+      "crates/catalog/tests/catalog.rs",
+      "tests/provider_cli_journey.py",
+      "tests/acp_bundled_journey.py",
+      "tests/acp_models_journey.py",
+      "tests/muse_journey.py",
+      "tests/muse_images_journey.py",
+      "tests/opencode_variant_journey.py"
+    ]
   },
   {
     "id": "PROVIDER-607E7717978F",
     "capability": "muse-code.md",
     "source": "paseo/public-docs/supported-providers/muse-code.md",
     "target": "providers",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Discovery, run, stream, cancel, resume",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/provider-surfaces-20261225.md",
+      "crates/providers/tests/streams.rs",
+      "crates/providers/tests/permissions.rs",
+      "crates/catalog/tests/catalog.rs",
+      "tests/provider_cli_journey.py",
+      "tests/acp_bundled_journey.py",
+      "tests/acp_models_journey.py",
+      "tests/muse_journey.py",
+      "tests/muse_images_journey.py",
+      "tests/opencode_variant_journey.py"
+    ]
   },
   {
     "id": "PROVIDER-7CE23316679A",
@@ -7049,18 +7115,40 @@
     "capability": "antigravity.zh-CN.md",
     "source": "paseo/public-docs/supported-providers/antigravity.zh-CN.md",
     "target": "providers",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Discovery, run, stream, cancel, resume",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/provider-surfaces-20261225.md",
+      "crates/providers/tests/streams.rs",
+      "crates/providers/tests/permissions.rs",
+      "crates/catalog/tests/catalog.rs",
+      "tests/provider_cli_journey.py",
+      "tests/acp_bundled_journey.py",
+      "tests/acp_models_journey.py",
+      "tests/muse_journey.py",
+      "tests/muse_images_journey.py",
+      "tests/opencode_variant_journey.py"
+    ]
   },
   {
     "id": "PROVIDER-84804A5A8448",
     "capability": "pi.zh-CN.md",
     "source": "paseo/public-docs/supported-providers/pi.zh-CN.md",
     "target": "providers",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Discovery, run, stream, cancel, resume",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/provider-surfaces-20261225.md",
+      "crates/providers/tests/streams.rs",
+      "crates/providers/tests/permissions.rs",
+      "crates/catalog/tests/catalog.rs",
+      "tests/provider_cli_journey.py",
+      "tests/acp_bundled_journey.py",
+      "tests/acp_models_journey.py",
+      "tests/muse_journey.py",
+      "tests/muse_images_journey.py",
+      "tests/opencode_variant_journey.py"
+    ]
   },
   {
     "id": "PROVIDER-87832293FEA8",
@@ -7084,27 +7172,60 @@
     "capability": "omp.zh-CN.md",
     "source": "paseo/public-docs/supported-providers/omp.zh-CN.md",
     "target": "providers",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Discovery, run, stream, cancel, resume",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/provider-surfaces-20261225.md",
+      "crates/providers/tests/streams.rs",
+      "crates/providers/tests/permissions.rs",
+      "crates/catalog/tests/catalog.rs",
+      "tests/provider_cli_journey.py",
+      "tests/acp_bundled_journey.py",
+      "tests/acp_models_journey.py",
+      "tests/muse_journey.py",
+      "tests/muse_images_journey.py",
+      "tests/opencode_variant_journey.py"
+    ]
   },
   {
     "id": "PROVIDER-8A78B1371D5B",
     "capability": "antigravity.md",
     "source": "paseo/public-docs/supported-providers/antigravity.md",
     "target": "providers",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Discovery, run, stream, cancel, resume",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/provider-surfaces-20261225.md",
+      "crates/providers/tests/streams.rs",
+      "crates/providers/tests/permissions.rs",
+      "crates/catalog/tests/catalog.rs",
+      "tests/provider_cli_journey.py",
+      "tests/acp_bundled_journey.py",
+      "tests/acp_models_journey.py",
+      "tests/muse_journey.py",
+      "tests/muse_images_journey.py",
+      "tests/opencode_variant_journey.py"
+    ]
   },
   {
     "id": "PROVIDER-9350649CB388",
     "capability": "hoplite.zh-CN.md",
     "source": "paseo/public-docs/supported-providers/hoplite.zh-CN.md",
     "target": "providers",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Discovery, run, stream, cancel, resume",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/provider-surfaces-20261225.md",
+      "crates/providers/tests/streams.rs",
+      "crates/providers/tests/permissions.rs",
+      "crates/catalog/tests/catalog.rs",
+      "tests/provider_cli_journey.py",
+      "tests/acp_bundled_journey.py",
+      "tests/acp_models_journey.py",
+      "tests/muse_journey.py",
+      "tests/muse_images_journey.py",
+      "tests/opencode_variant_journey.py"
+    ]
   },
   {
     "id": "PROVIDER-951615727261",
@@ -7128,54 +7249,120 @@
     "capability": "pi.md",
     "source": "paseo/public-docs/supported-providers/pi.md",
     "target": "providers",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Discovery, run, stream, cancel, resume",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/provider-surfaces-20261225.md",
+      "crates/providers/tests/streams.rs",
+      "crates/providers/tests/permissions.rs",
+      "crates/catalog/tests/catalog.rs",
+      "tests/provider_cli_journey.py",
+      "tests/acp_bundled_journey.py",
+      "tests/acp_models_journey.py",
+      "tests/muse_journey.py",
+      "tests/muse_images_journey.py",
+      "tests/opencode_variant_journey.py"
+    ]
   },
   {
     "id": "PROVIDER-C060FBE75CD0",
     "capability": "github-copilot.md",
     "source": "paseo/public-docs/supported-providers/github-copilot.md",
     "target": "providers",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Discovery, run, stream, cancel, resume",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/provider-surfaces-20261225.md",
+      "crates/providers/tests/streams.rs",
+      "crates/providers/tests/permissions.rs",
+      "crates/catalog/tests/catalog.rs",
+      "tests/provider_cli_journey.py",
+      "tests/acp_bundled_journey.py",
+      "tests/acp_models_journey.py",
+      "tests/muse_journey.py",
+      "tests/muse_images_journey.py",
+      "tests/opencode_variant_journey.py"
+    ]
   },
   {
     "id": "PROVIDER-D8D0D3D2BFD8",
     "capability": "omp.md",
     "source": "paseo/public-docs/supported-providers/omp.md",
     "target": "providers",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Discovery, run, stream, cancel, resume",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/provider-surfaces-20261225.md",
+      "crates/providers/tests/streams.rs",
+      "crates/providers/tests/permissions.rs",
+      "crates/catalog/tests/catalog.rs",
+      "tests/provider_cli_journey.py",
+      "tests/acp_bundled_journey.py",
+      "tests/acp_models_journey.py",
+      "tests/muse_journey.py",
+      "tests/muse_images_journey.py",
+      "tests/opencode_variant_journey.py"
+    ]
   },
   {
     "id": "PROVIDER-F5B7AC2B5982",
     "capability": "fx.zh-CN.md",
     "source": "paseo/public-docs/supported-providers/fx.zh-CN.md",
     "target": "providers",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Discovery, run, stream, cancel, resume",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/provider-surfaces-20261225.md",
+      "crates/providers/tests/streams.rs",
+      "crates/providers/tests/permissions.rs",
+      "crates/catalog/tests/catalog.rs",
+      "tests/provider_cli_journey.py",
+      "tests/acp_bundled_journey.py",
+      "tests/acp_models_journey.py",
+      "tests/muse_journey.py",
+      "tests/muse_images_journey.py",
+      "tests/opencode_variant_journey.py"
+    ]
   },
   {
     "id": "PROVIDER-F709E94CCC6A",
     "capability": "codex.zh-CN.md",
     "source": "paseo/public-docs/supported-providers/codex.zh-CN.md",
     "target": "providers",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Discovery, run, stream, cancel, resume",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/provider-surfaces-20261225.md",
+      "crates/providers/tests/streams.rs",
+      "crates/providers/tests/permissions.rs",
+      "crates/catalog/tests/catalog.rs",
+      "tests/provider_cli_journey.py",
+      "tests/acp_bundled_journey.py",
+      "tests/acp_models_journey.py",
+      "tests/muse_journey.py",
+      "tests/muse_images_journey.py",
+      "tests/opencode_variant_journey.py"
+    ]
   },
   {
     "id": "PROVIDER-F97E9E0DB945",
     "capability": "opencode.zh-CN.md",
     "source": "paseo/public-docs/supported-providers/opencode.zh-CN.md",
     "target": "providers",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Discovery, run, stream, cancel, resume",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/provider-surfaces-20261225.md",
+      "crates/providers/tests/streams.rs",
+      "crates/providers/tests/permissions.rs",
+      "crates/catalog/tests/catalog.rs",
+      "tests/provider_cli_journey.py",
+      "tests/acp_bundled_journey.py",
+      "tests/acp_models_journey.py",
+      "tests/muse_journey.py",
+      "tests/muse_images_journey.py",
+      "tests/opencode_variant_journey.py"
+    ]
   },
   {
     "id": "RELAY-08B70C6AEBF2",
