@@ -10669,9 +10669,11 @@
     "capability": "settings-navigation.spec.ts",
     "source": "paseo/packages/app/e2e/browser/settings-navigation.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/ui-browser-smokes-expanded-20261225.md"
+    ]
   },
   {
     "id": "WEB-4888EDCFA3A3",
@@ -10995,9 +10997,11 @@
     "capability": "new-workspace-entry.spec.ts",
     "source": "paseo/packages/app/e2e/browser/new-workspace-entry.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/ui-browser-smokes-expanded-20261225.md"
+    ]
   },
   {
     "id": "WEB-5FEA3AF2E9FC",
@@ -12669,9 +12673,11 @@
     "capability": "host-confirmation.spec.ts",
     "source": "paseo/packages/app/e2e/browser/host-confirmation.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/ui-browser-smokes-expanded-20261225.md"
+    ]
   },
   {
     "id": "WEB-FEC8AF45E91B",
@@ -12696,9 +12702,11 @@
     "capability": "onboarding.spec.ts",
     "source": "paseo/packages/app/e2e/browser/onboarding.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/ui-browser-smokes-expanded-20261225.md"
+    ]
   },
   {
     "id": "WIRE-005A1D1D0156",
