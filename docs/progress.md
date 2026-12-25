@@ -1,5 +1,16 @@
 # Integration evidence
 
+## Current release evidence (2026-12-25)
+
+The locked Rust workspace verification passed through the SSD-only
+`scripts/meshify-run finaltest` launcher. Cargo used
+`/srv/meshify/.meshify-work/build/pilsner/cargo/home` and target
+`/srv/meshify/.meshify-work/build/pilsner/cargo/finaltest`; no boot-volume
+cache or temporary path was used. All workspace unit, integration, policy,
+provider, relay, Hub, migration, storage, workspace and doc-test suites
+completed with zero failures. The run used the current `main` commit
+`52e3aad4`.
+
 ## Current release evidence (2026-12-24)
 
 The independent Community export from `6dd9b3ddd06010b355a0712b5375effed95b381e`
