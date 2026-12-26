@@ -146,6 +146,9 @@ impl MockFixture {
         let mut chunks: Vec<_> = (1..=seconds)
             .map(|index| format!("Synthetic stream step {index}. {STREAM_PARAGRAPH}\n\n"))
             .collect();
+        if let Some(first) = chunks.first_mut() {
+            first.insert_str(0, "## Cycle 1\n\n");
+        }
         if let Some(last) = chunks.last_mut() {
             last.push_str(STREAM_END);
         }
@@ -257,43 +260,6 @@ fn chunks(text: &str) -> Vec<String> {
     result
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn explicit_chunks_keep_markdown_boundaries_and_respect_duration_limit() {
-        let scripted = BTreeMap::from([
-            (STREAM_CHUNKS.to_owned(), json!(["`", "``\n\nDone"])),
-            (INTERVAL.to_owned(), json!(1000)),
-            (REASONING.to_owned(), json!("Check the closing fence.")),
-        ]);
-        let fixture = MockFixture::parse(&scripted).unwrap();
-        assert_eq!(
-            fixture.output("prompt", None),
-            Some((
-                vec!["`".into(), "``\n\nDone".into()],
-                Duration::from_secs(1)
-            ))
-        );
-        assert_eq!(
-            fixture.reasoning().as_deref(),
-            Some("Check the closing fence.")
-        );
-
-        let too_long = BTreeMap::from([
-            (STREAM_CHUNKS.to_owned(), json!(vec!["word"; 121])),
-            (INTERVAL.to_owned(), json!(1000)),
-        ]);
-        assert!(MockFixture::parse(&too_long).is_err());
-
-        let mut conflicting = scripted;
-        conflicting.insert(STREAM.to_owned(), json!("other reply"));
-        assert!(MockFixture::parse(&conflicting).is_err());
-    }
-}
-
 /// Models available only when the host enables a deterministic mock adapter.
 pub struct MockModel {
     pub id: &'static str,
@@ -334,3 +300,40 @@ pub const MOCK_MODELS: &[MockModel] = &[
         seconds: 10,
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn explicit_chunks_keep_markdown_boundaries_and_respect_duration_limit() {
+        let scripted = BTreeMap::from([
+            (STREAM_CHUNKS.to_owned(), json!(["`", "``\n\nDone"])),
+            (INTERVAL.to_owned(), json!(1000)),
+            (REASONING.to_owned(), json!("Check the closing fence.")),
+        ]);
+        let fixture = MockFixture::parse(&scripted).unwrap();
+        assert_eq!(
+            fixture.output("prompt", None),
+            Some((
+                vec!["`".into(), "``\n\nDone".into()],
+                Duration::from_secs(1)
+            ))
+        );
+        assert_eq!(
+            fixture.reasoning().as_deref(),
+            Some("Check the closing fence.")
+        );
+
+        let too_long = BTreeMap::from([
+            (STREAM_CHUNKS.to_owned(), json!(vec!["word"; 121])),
+            (INTERVAL.to_owned(), json!(1000)),
+        ]);
+        assert!(MockFixture::parse(&too_long).is_err());
+
+        let mut conflicting = scripted;
+        conflicting.insert(STREAM.to_owned(), json!("other reply"));
+        assert!(MockFixture::parse(&conflicting).is_err());
+    }
+}
