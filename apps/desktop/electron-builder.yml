@@ -1,4 +1,6 @@
 appId: app.pilsner.desktop
+extraMetadata:
+  desktopName: app.pilsner.desktop.desktop
 productName: Pilsner
 electronVersion: 44.12.2
 npmRebuild: false
@@ -12,17 +14,20 @@ directories:
 files:
   - launch.cjs
   - browser.cjs
+  - menu.cjs
   - navigation.cjs
   - preload.cjs
   - projection.cjs
   - renderer.cjs
   - stdio-bridge.cjs
+  - window-state.cjs
 mac:
   icon: ../workspace/packages/desktop/assets/icon.icns
 win:
   icon: ../workspace/packages/desktop/assets/icon.ico
 linux:
   icon: ../workspace/packages/desktop/assets/icon.png
+  syncDesktopName: true
 extraResources:
   - from: resources/bin
     to: bin

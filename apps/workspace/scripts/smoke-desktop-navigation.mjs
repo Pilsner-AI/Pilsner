@@ -111,36 +111,60 @@ try {
   assert.equal(application.windows().length, 1);
   console.log("PASS: legacy in-app links stay inside the window; malformed and untrusted URLs stay inert.");
 
-  // Hold the trusted HTML response before the renderer subscribes, while keeping the
-  // real ASAR, preload, asset handler, and exported app in use.
+  // Defer the renderer bundle, leaving the real HTML free to paint and the
+  // native window available for focus before React subscribes.
   await application.evaluate(async ({ protocol, app }, path) => {
     const require = process.getBuiltinModule("module").createRequire(path);
     const { assets } = require(path);
     const serve = await assets(process.resourcesPath + "/app-dist");
-    app.smokeGate = { held: null };
+    app.smokeGate = { mode: null, recover: null };
     protocol.unhandle("pilsner-app");
     protocol.handle("pilsner-app", async request => {
       const pathname = new URL(request.url).pathname;
-      if ((pathname === "/" || pathname.startsWith("/settings/")) && app.smokeGate.armed) {
-        app.smokeGate.armed = false;
-        await new Promise(resolve => { app.smokeGate.held = resolve; });
-        app.smokeGate.held = null;
+      const response = await serve(request);
+      if ((pathname === "/" || pathname.startsWith("/settings/")) && app.smokeGate.mode) {
+        const mode = app.smokeGate.mode;
+        app.smokeGate.mode = null;
+        if (mode === "recovery") {
+          await new Promise(resolve => { app.smokeGate.recover = resolve; });
+          app.smokeGate.recover = null;
+          return response;
+        }
+        const html = (await response.text()).replace(
+          /<script\b([^>]*\bsrc="[^"]*\/_expo\/static\/js\/web\/index-[^"]+")[^>]*>/i,
+          '<script type="application/x-pilsner-smoke"$1>',
+        );
+        return new Response(html, { headers: response.headers });
       }
-      return serve(request);
+      return response;
     });
   }, join(executable, "../resources/app.asar/renderer.cjs"));
-  const arm = () => application.evaluate(({ app }) => { app.smokeGate.armed = true; });
-  const held = () => application.evaluate(({ app }) => Boolean(app.smokeGate.held));
-  const release = () => application.evaluate(({ app }) => { app.smokeGate.held(); });
+  const arm = mode => application.evaluate(({ app }, value) => { app.smokeGate.mode = value; }, mode);
   const firstWindow = await application.browserWindow(first);
   const firstId = await firstWindow.evaluate(window => window.id);
   const secondPending = application.waitForEvent("window", { timeout: 15000 });
-  await arm();
+  await arm("new-window");
   const secondId = await application.evaluate(({ BrowserWindow, Menu }, firstId) => {
     Menu.getApplicationMenu().items.find(item => item.label === "File").submenu.items[0].click();
     return BrowserWindow.getAllWindows().find(window => window.id !== firstId)?.id;
   }, firstId);
   assert.ok(secondId);
+  const held = () => application.evaluate(async ({ BrowserWindow }, id) => {
+    const win = BrowserWindow.fromId(id);
+    if (!win?.isVisible() || win.webContents.isLoadingMainFrame()) return false;
+    try {
+      return await win.webContents.executeJavaScript(
+        'Boolean(document.querySelector(\'script[type="application/x-pilsner-smoke"]\'))',
+      );
+    } catch { return false; }
+  }, secondId);
+  const release = () => application.evaluate(({ BrowserWindow }, id) =>
+    BrowserWindow.fromId(id).webContents.executeJavaScript(`(() => {
+      const held = document.querySelector('script[type="application/x-pilsner-smoke"]');
+      const script = document.createElement("script");
+      script.src = held.src;
+      held.replaceWith(script);
+    })()`), secondId);
   await waitFor(held, "the new window request is held before renderer startup");
   const focusSecond = () => application.evaluate(({ BrowserWindow }, id) => {
     BrowserWindow.fromId(id).focus();
@@ -157,9 +181,10 @@ try {
   assert.equal(pathname(first), "/settings/general");
   console.log("PASS: the latest queued link waits for the focused second window and cannot change its sibling.");
 
-  await arm();
+  await arm("recovery");
   await secondWindow.evaluate(window => window.webContents.forcefullyCrashRenderer());
-  await waitFor(held, "the same window is reloading after a real renderer loss");
+  await waitFor(() => application.evaluate(({ app }) => Boolean(app.smokeGate.recover)),
+    "the same window is reloading after a real renderer loss");
   assert.equal(await focusSecond(), secondId);
   assert.equal(await application.evaluate(({ app }) => {
     let prevented = false;
@@ -168,7 +193,7 @@ try {
     return prevented;
   }), true);
   assert.equal(pathname(first), "/settings/general");
-  await release();
+  await application.evaluate(({ app }) => { app.smokeGate.recover(); });
   await waitFor(() => secondWindow.evaluate(window =>
     window.webContents.getURL().endsWith("/settings/notifications")),
   "the recovered window consumes the link queued during recovery");

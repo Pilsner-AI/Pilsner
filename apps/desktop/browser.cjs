@@ -22,7 +22,7 @@ function installBrowser(ipc, ownsRenderer, localServerId) {
   browserSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   browserSession.on("will-download", event => event.preventDefault());
   function add(contents) {
-    const state = { guests: new Set(), tabs: new Map(), active: new Map() };
+    const state = { guests: new Set(), tabs: new Map(), active: new Map(), menuBrowser: null };
     windows.set(contents, state);
     contents.on("will-attach-webview", (event, preferences, params) => {
       if (params.partition !== partition || !urlAllowed(params.src)) {
@@ -78,9 +78,13 @@ function installBrowser(ipc, ownsRenderer, localServerId) {
   ipc.handle("pilsner:browser:active", (event, input) => {
     const state = stateFor(event);
     if (!state || input?.serverId !== localServerId() || !valid(input.workspaceId, identifier)) return;
-    if (input.browserId === null) state.active.delete(input.workspaceId);
-    else if (state.tabs.get(input.browserId)?.workspaceId === input.workspaceId) {
+    if (input.browserId === null) {
+      state.active.delete(input.workspaceId);
+      state.menuBrowser = null;
+    } else if (valid(input.browserId, browserId) &&
+        (!state.tabs.has(input.browserId) || state.tabs.get(input.browserId).workspaceId === input.workspaceId)) {
       state.active.set(input.workspaceId, input.browserId);
+      state.menuBrowser = { id: input.browserId, workspaceId: input.workspaceId };
     }
   });
   ipc.handle("pilsner:browser:inventory", (event, request, context) => {
@@ -103,6 +107,13 @@ function installBrowser(ipc, ownsRenderer, localServerId) {
     }
     return { requestId, ok: true, result: { command: "list_tabs", tabs } };
   });
+  add.activeBrowser = contents => {
+    const state = windows.get(contents);
+    const selection = state?.menuBrowser;
+    const tab = selection && state.tabs.get(selection.id);
+    const guest = tab && tab.workspaceId === selection.workspaceId ? webContents.fromId(tab.guestId) : null;
+    return guest && !guest.isDestroyed() ? guest : null;
+  };
   return add;
 }
 

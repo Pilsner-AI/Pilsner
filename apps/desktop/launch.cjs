@@ -1,25 +1,26 @@
 /* Pilsner's local renderer launcher. The inherited Electron integration remains in apps/workspace. */
-const { app, BrowserWindow, ipcMain, Menu, protocol } = require("electron");
+const { app, BrowserWindow, ipcMain, protocol, screen } = require("electron");
 const { installProjection } = require("./projection.cjs");
 const { installBrowser } = require("./browser.cjs");
+const { installMenu } = require("./menu.cjs");
 const { installNavigation, linkFromArgv, parseInternalLink } = require("./navigation.cjs");
 const { startDesktopBridge } = require("./stdio-bridge.cjs");
 const { desktopRoute, assets, local, matchesRenderer, scheme } = require("./renderer.cjs");
+const { appId, createWindowState, minimum, profilePath, showWhenReady } = require("./window-state.cjs");
 const { join, resolve } = require("node:path");
-const { createHash } = require("node:crypto");
 
 app.setName("Pilsner");
-const profile = join(app.getPath("appData"), "Pilsner");
 const defaultHome = join(app.getPath("home"), ".pilsner");
 const selectedHome = resolve(process.env.PILSNER_HOME || defaultHome);
-app.setPath("userData", selectedHome !== defaultHome
-  ? join(profile, "profiles", createHash("sha256").update(selectedHome).digest("hex"))
-  : profile);
-app.setAppUserModelId("app.pilsner.desktop");
+const profile = profilePath(app.getPath("appData"), selectedHome, defaultHome);
+app.setPath("userData", profile);
+app.setAppUserModelId(appId);
+if (process.platform === "linux") app.setDesktopName(appId + ".desktop");
 
 let renderer;
 let bridge;
 let registerBrowser;
+let registerMenu;
 const registered = new WeakSet();
 const bundledRenderer = !process.env.PILSNER_DESKTOP_RENDERER &&
   (app.isPackaged || !!process.env.PILSNER_DESKTOP_CLI);
@@ -137,13 +138,21 @@ async function connectLocal() {
   registerBrowser = installBrowser(ipcMain, mayUseLocalHost, () => bridge?.serverId);
 }
 
+const windowState = createWindowState(profile, () => {
+  const primary = screen.getPrimaryDisplay();
+  return [primary, ...screen.getAllDisplays().filter(display => display.id !== primary.id)]
+    .map(display => display.workArea);
+});
+
 function open(route = null) {
+  const persistState = bundledRenderer && BrowserWindow.getAllWindows().length === 0;
+  const { bounds, maximized } = windowState.placement(persistState);
   const window = new BrowserWindow({
     title: "Pilsner",
-    width: 1300,
-    height: 870,
-    minWidth: 420,
-    minHeight: 520,
+    show: false,
+    ...bounds,
+    minWidth: Math.min(minimum.width, bounds.width),
+    minHeight: Math.min(minimum.height, bounds.height),
     icon: app.isPackaged
       ? join(process.resourcesPath, "icon.png")
       : join(__dirname, "../workspace/packages/desktop/assets/icon.png"),
@@ -164,6 +173,7 @@ function open(route = null) {
   navigation?.attach(window.webContents, url => matchesRenderer(url, renderer));
   registerProjection?.(window.webContents, renderer);
   registerBrowser?.(window.webContents);
+  registerMenu?.(window.webContents);
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (navigation && matchesRenderer(window.webContents.getURL(), renderer)) {
       receiveLink(parseInternalLink(url), window);
@@ -193,6 +203,8 @@ function open(route = null) {
     reloads.push(now);
     window.webContents.reload();
   });
+  if (persistState) windowState.track(window);
+  showWhenReady(window, maximized);
   void window.loadURL(route ? new URL(route, renderer).href : renderer.href);
   return window;
 }
@@ -205,16 +217,11 @@ void app
     }
     renderer = await selectRenderer();
     await connectLocal();
-    Menu.setApplicationMenu(Menu.buildFromTemplate([
-      ...(process.platform === "darwin" ? [{ role: "appMenu" }] : []),
-      { label: "File", submenu: [
-        { label: "New Window", accelerator: "CmdOrCtrl+Shift+N", click: () => open() },
-        { role: "close" },
-      ] },
-      { role: "editMenu" },
-      { role: "viewMenu" },
-      { role: "windowMenu" },
-    ]));
+    registerMenu = installMenu(ipcMain, {
+      openWindow: () => open(),
+      activeBrowser: contents => registerBrowser?.activeBrowser(contents),
+      trustedFrame: isTrustedFrame,
+    });
     const firstWindow = open(bundledRenderer ? desktopRoute(process.argv) : null);
     started = true;
     if (upcomingLink) {
