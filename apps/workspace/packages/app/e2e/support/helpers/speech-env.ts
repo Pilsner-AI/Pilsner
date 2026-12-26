@@ -21,11 +21,17 @@ export function withDisabledE2ESpeechEnv(env: NodeJS.ProcessEnv): NodeJS.Process
   // background local-model downloads for unrelated tests.
   const next: NodeJS.ProcessEnv = {
     ...env,
-    ...DISABLED_E2E_SPEECH_ENV,
+    ...Object.fromEntries(
+      Object.entries(DISABLED_E2E_SPEECH_ENV).map(([key, value]) => [
+        process.env.PILSNER_E2E_BINARY ? key.replace(/^PASEO_/, "PILSNER_") : key,
+        value,
+      ]),
+    ),
   };
 
   for (const key of LOCAL_SPEECH_ENV_KEYS) {
     delete next[key];
+    delete next[key.replace(/^PASEO_/, "PILSNER_")];
   }
 
   return next;

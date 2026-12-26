@@ -54,9 +54,9 @@ pub(crate) enum Kind {
 impl Kind {
     fn env(self) -> &'static str {
         match self {
-            Self::Dictation => "PASEO_DICTATION_STT_PROVIDER",
-            Self::VoiceIn => "PASEO_VOICE_STT_PROVIDER",
-            Self::VoiceOut => "PASEO_VOICE_TTS_PROVIDER",
+            Self::Dictation => "PILSNER_DICTATION_STT_PROVIDER",
+            Self::VoiceIn => "PILSNER_VOICE_STT_PROVIDER",
+            Self::VoiceOut => "PILSNER_VOICE_TTS_PROVIDER",
         }
     }
     fn path(self) -> &'static str {
@@ -81,9 +81,9 @@ fn env_provider(kind: Kind) -> Option<Provider> {
 
 fn env_enabled(voice: bool) -> Option<bool> {
     match std::env::var(if voice {
-        "PASEO_VOICE_MODE_ENABLED"
+        "PILSNER_VOICE_MODE_ENABLED"
     } else {
-        "PASEO_DICTATION_ENABLED"
+        "PILSNER_DICTATION_ENABLED"
     })
     .ok()?
     .as_str()
@@ -316,10 +316,10 @@ impl Settings {
             .unwrap_or(config.voice_input)
             && config.speech_enabled;
         if env_enabled(false).is_some() {
-            overrides["features.dictation.enabled"] = json!("PASEO_DICTATION_ENABLED");
+            overrides["features.dictation.enabled"] = json!("PILSNER_DICTATION_ENABLED");
         }
         if env_enabled(true).is_some() {
-            overrides["features.voiceMode.enabled"] = json!("PASEO_VOICE_MODE_ENABLED");
+            overrides["features.voiceMode.enabled"] = json!("PILSNER_VOICE_MODE_ENABLED");
         }
         let view = json!({"dictation":{"enabled":dictation_enabled,"stt":effective_site(Kind::Dictation,&mut overrides)},
                           "voiceMode":{"enabled":voice_enabled,"stt":effective_site(Kind::VoiceIn,&mut overrides),

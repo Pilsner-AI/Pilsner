@@ -91,7 +91,12 @@ async fn view(h: &Host, actor: &Principal, local: bool) -> Edit<Value> {
         result["usage"] = json!(settings.usage);
         let (speech, overrides) = settings.features.view(&settings.config);
         result["features"] = speech;
-        result["envOverrides"] = overrides;
+        if overrides
+            .as_object()
+            .is_some_and(|fields| !fields.is_empty())
+        {
+            result["envOverrides"] = overrides;
+        }
         if let Some(profiles) = &settings.terminal_profiles {
             result["terminalProfiles"] = json!(profiles);
         }

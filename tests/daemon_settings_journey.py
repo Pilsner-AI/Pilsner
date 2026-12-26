@@ -78,7 +78,8 @@ def exercise(binary, root, sdk):
                                          args=["--fixture-held-arg"])
     config.write_text(json.dumps(baseline))
     env = {"HOME": str(root), "TMPDIR": str(root), "PATH": os.environ.get("PATH", os.defpath),
-           "LANG": "C.UTF-8"}
+           "LANG": "C.UTF-8", "PASEO_VOICE_MODE_ENABLED": "1",
+           "PASEO_DICTATION_STT_PROVIDER": "openai"}
     secrets = [LAUNCH, ENV, "--fixture-held-arg", password]
 
     def safe(value, *, visitor=False):
@@ -210,6 +211,8 @@ def exercise(binary, root, sdk):
             assert all(hello.get("features", {}).get(flag) is not True for flag in FLAGS)
             first = request(writer, GET)["config"]
             assert request(observer, GET)["config"] == first
+            assert first["features"]["voiceMode"]["enabled"] is False
+            assert first["features"]["dictation"]["stt"]["provider"] == "local"
             assert first["idleRuntimeCleanup"] is True
             assert first["agentProfiles"] == [baseline_profile]
             assert first["providers"]["codex"]["enabled"] is False
