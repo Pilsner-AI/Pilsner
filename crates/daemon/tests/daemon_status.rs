@@ -190,12 +190,20 @@ async fn pinned_status_reports_live_identity_and_reuses_status_authority() -> Re
     for forbidden in [password, &token, private, "synthetic-password-file"] {
         assert!(!data.to_string().contains(forbidden));
     }
-    for field in [
-        "relay",
-        "tailscale",
-        "extraListeners",
-        "terminalCleanupUnconfirmed",
-    ] {
+    if cfg!(unix) {
+        let tailnet = &data["tailscale"];
+        assert!(matches!(
+            tailnet["state"].as_str(),
+            Some("off" | "unavailable")
+        ));
+        assert_eq!(tailnet["disconnectsCurrentConnection"], false);
+        assert!(tailnet["address"].is_null());
+        assert_eq!(data["extraListeners"], json!([]));
+    } else {
+        assert!(data.get("tailscale").is_none());
+        assert!(data.get("extraListeners").is_none());
+    }
+    for field in ["relay", "terminalCleanupUnconfirmed"] {
         assert!(data.get(field).is_none());
     }
     let filtered = status(
