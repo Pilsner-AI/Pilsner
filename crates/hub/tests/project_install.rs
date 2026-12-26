@@ -3743,3 +3743,154 @@ async fn postgres_session_mcp_binds_discovery_completion_and_recovery() {
         std::env::var("PILSNER_TEST_POSTGRES_URL").expect("set an isolated test database URL");
     assert_session_mcp(|| Store::open_postgres(&dsn, BOOTSTRAP).unwrap()).await;
 }
+
+#[tokio::test]
+async fn sqlite_project_configuration_checks_all_reachable_worker_launch_choices() {
+    const VALIDATE: &str = "/api/v1/configurations/validate";
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("contracts.sqlite");
+    let grants = dir.path().join("grants.json");
+    let open = || Store::open(&db, BOOTSTRAP).unwrap();
+    let store = open();
+    let org = "launch-contract";
+    store.create_org(org, "Fixture").unwrap();
+    store.create_org("foreign", "Foreign fixture").unwrap();
+    let configure = store
+        .issue_key(org, vec!["configure".into()])
+        .unwrap()
+        .token;
+    let enrolled = store
+        .enroll(org, "primary", [WORKSPACE.into()].into())
+        .unwrap();
+    let foreign = store
+        .enroll("foreign", "primary", [WORKSPACE.into()].into())
+        .unwrap();
+    let app = application(store, &grants, org, WORKSPACE);
+    let hub =
+        format!("{HUB}    model: fixture-v1\n  reviewer: {{provider: codex, model: fixture-v2}}\n");
+    let flow = FLOW.replace("max_runtime: 1h\n", "max_runtime: 1h\ninputs:\n  choice: {type: string, required: true, choices: [default, reviewer]}\n")
+        .replace("agent: default", "agent: ${{ paseo.inputs.choice }}");
+    let linked = bundle(&hub, &flow);
+    async fn send(
+        app: &Router,
+        path: &str,
+        bearer: &str,
+        body: &Value,
+        strict: bool,
+    ) -> (StatusCode, Value) {
+        let mut request = Request::post(path)
+            .header(header::AUTHORIZATION, format!("Bearer {bearer}"))
+            .header(header::CONTENT_TYPE, "application/json");
+        if strict {
+            request = request.header("x-pilsner-validate-launch-contract", "1");
+        }
+        let response = app
+            .clone()
+            .oneshot(request.body(Body::from(body.to_string())).unwrap())
+            .await
+            .unwrap();
+        let (parts, body) = response.into_parts();
+        let body = to_bytes(body, 65_536).await.unwrap();
+        (
+            parts.status,
+            serde_json::from_slice(&body).unwrap_or(Value::Null),
+        )
+    }
+    let publish = format!("/v1/workers/{}/launch-contract", enrolled.id);
+    let report = |workspace: &str, cwd: &str, models: &[&str]| {
+        json!([{
+            "workspace":workspace,"cwd":cwd,"agents":models.iter().map(|model|
+                json!({"provider":"codex","model":model})).collect::<Vec<_>>(),
+        }])
+    };
+    let limited = report(WORKSPACE, "/workspace/payments", &["fixture-v1"]);
+    assert_eq!(
+        send(&app, &publish, &foreign.token, &limited, false)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        send(&app, &publish, &configure, &limited, false).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        send(
+            &app,
+            &publish,
+            &enrolled.token,
+            &report("ungranted", "/workspace/payments", &["fixture-v1"]),
+            false
+        )
+        .await
+        .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        send(&app, VALIDATE, &configure, &linked, false).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        send(&app, VALIDATE, &configure, &linked, true).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        send(&app, &publish, &enrolled.token, &limited, false)
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    for endpoint in [VALIDATE, INSTALL] {
+        let result = send(&app, endpoint, &configure, &linked, false).await;
+        assert_eq!(result.0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(result.1["code"], "unsupported_agent_launch");
+        assert_eq!(result.1["issues"][0]["path"], json!(["steps", 0, "agent"]));
+    }
+    let models = ["fixture-v1", "fixture-v2"];
+    assert_eq!(
+        send(
+            &app,
+            &publish,
+            &enrolled.token,
+            &report(WORKSPACE, "/wrong/path", &models),
+            false
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        send(&app, VALIDATE, &configure, &linked, true).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        send(
+            &app,
+            &publish,
+            &enrolled.token,
+            &report(WORKSPACE, "/workspace/payments", &models),
+            false
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        send(&app, VALIDATE, &configure, &linked, true).await.0,
+        StatusCode::OK
+    );
+    let installed = send(&app, INSTALL, &configure, &linked, true).await;
+    assert_eq!(installed.0, StatusCode::CREATED);
+    assert_eq!(installed.1["version"], 1);
+    let reopened = application(open(), &grants, org, WORKSPACE);
+    assert_eq!(
+        send(&reopened, VALIDATE, &configure, &linked, true).await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        send(&reopened, VALIDATE, &configure, &linked, false)
+            .await
+            .0,
+        StatusCode::OK
+    );
+}

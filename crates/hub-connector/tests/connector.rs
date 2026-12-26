@@ -447,3 +447,84 @@ async fn declared_step_outputs_are_bound_to_the_completed_initial_turn() {
         server.abort();
     }
 }
+
+#[tokio::test]
+async fn declared_worker_launch_contract_is_published_and_enforced_before_launch() {
+    use axum::body::{Body, to_bytes};
+    use serde_json::{Value, json};
+    let root = tempfile::tempdir().unwrap();
+    install_fixture(root.path());
+    let db = root.path().join("hub.db");
+    let store = Store::open(&db, "synthetic-launch-contract-bootstrap").unwrap();
+    store.create_org("demo", "Demo").unwrap();
+    let trigger = TRIGGER.replace(
+        "provider: fixture",
+        "provider: fixture\n    model: not-allowed",
+    );
+    store
+        .save_trigger("demo", "check", &trigger, Some(0))
+        .unwrap();
+    let run = enqueue(&store, "refused-model");
+    let worker = store.enroll("demo", "fixture", [WS.into()].into()).unwrap();
+    let contract = root.path().join("contract.json");
+    fs::write(
+        &contract,
+        json!({(WS):[{"provider":"fixture","model":"approved"}]}).to_string(),
+    )
+    .unwrap();
+    let submitted = Arc::new(AtomicBool::new(false));
+    let viewed = submitted.clone();
+    let app = router(AppState {
+        store: store.clone(),
+        integration: None,
+    })
+    .layer(middleware::from_fn(move |req: Request, next: Next| {
+        let viewed = viewed.clone();
+        async move {
+            if !req.uri().path().ends_with("/launch-contract") {
+                return next.run(req).await;
+            }
+            let (parts, body) = req.into_parts();
+            let body = to_bytes(body, 65_536).await.unwrap();
+            let body_json: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(body_json[0]["workspace"], WS);
+            assert_eq!(body_json[0]["agents"][0]["model"], "approved");
+            viewed.store(true, Ordering::Relaxed);
+            next.run(Request::from_parts(parts, Body::from(body))).await
+        }
+    }));
+    let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", socket.local_addr().unwrap());
+    let server = tokio::spawn(axum::serve(socket, app).into_future());
+    let result = tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        Command::new(env!("CARGO_BIN_EXE_pilsner-hub-connector"))
+            .args(["--once", "--hub", &url, "--worker", &worker.id, "--state"])
+            .arg(root.path().join("state"))
+            .arg("--pilsner-home")
+            .arg(root.path())
+            .arg("--pilsner")
+            .arg(root.path().join("pilsner"))
+            .args([
+                "--allow-workspace",
+                WS,
+                "--allow-provider",
+                "fixture",
+                "--launch-contract",
+            ])
+            .arg(contract)
+            .env("PILSNER_HUB_WORKER_TOKEN", &worker.token)
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(result.status.success());
+    assert!(submitted.load(Ordering::Relaxed));
+    assert!(!root.path().join("create-receipt").exists());
+    let activity = store.activity("demo", 10, 0, None).unwrap();
+    assert_eq!(activity.runs[0]["run_id"], run);
+    assert_eq!(activity.runs[0]["status"], "interrupted");
+    server.abort();
+}

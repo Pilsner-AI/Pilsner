@@ -22,6 +22,7 @@ mod enrollment;
 mod events;
 pub(crate) mod execution_mcp;
 pub(crate) mod idle;
+pub(crate) mod launch_contract;
 pub(crate) mod projects;
 pub(crate) mod public_manual;
 pub(crate) mod worker_control;
@@ -117,6 +118,7 @@ pub enum Fault {
 pub struct Store {
     connection: Arc<Mutex<Connection>>,
     bootstrap: [u8; 32],
+    launch_contracts: launch_contract::Contracts,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -507,6 +509,7 @@ impl Store {
         Ok(Self {
             connection: Arc::new(Mutex::new(conn)),
             bootstrap: digest(bootstrap),
+            launch_contracts: Default::default(),
         })
     }
 

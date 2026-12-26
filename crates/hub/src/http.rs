@@ -180,6 +180,10 @@ pub fn router_with_catalog(
             axum::routing::put(worker_permissions::update),
         )
         .route("/v1/workers/{id}/claim", post(worker_claim))
+        .route(
+            "/v1/workers/{id}/launch-contract",
+            post(launch_contract).layer(DefaultBodyLimit::max(64 * 1024)),
+        )
         .route("/v1/workers/{id}/runs/{run}", post(worker_report))
         .route("/agent-executions/{id}/mcp", post(execution_mcp::handle))
         .route(
@@ -740,6 +744,20 @@ async fn worker_revoke(
 ) -> Result<StatusCode, Fault> {
     background(move || {
         s.store.revoke_self(&id, bearer(&h)?)?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}
+
+async fn launch_contract(
+    State(s): State<AppState>,
+    Path(worker): Path<String>,
+    headers: HeaderMap,
+    Json(report): Json<Vec<store::launch_contract::WorkspaceContract>>,
+) -> Result<StatusCode, Fault> {
+    background(move || {
+        s.store
+            .publish_launch_contract(&worker, bearer(&headers)?, report, store::now_ms())?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await

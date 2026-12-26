@@ -800,6 +800,25 @@ setting requires its own exact local grant. Repeat flags for additional
 values. Defaults require no extra flags. Generic provider option maps
 remain unsupported. A refused job is interrupted without creating an agent.
 
+Use `--launch-contract /path/to/launch.json` to advertise exact choices for
+project validation and installation. The JSON object maps workspace IDs to
+arrays of allowed configurations:
+
+```json
+{"ws_example":[{"provider":"codex","model":"gpt-5.4","mode":"review","thinkingOptionId":"high"}]}
+```
+
+These choices must also satisfy the connector's local allowlists. An omitted
+model, mode, or thinking option matches an omitted setting. The connector
+checks the workspace directory before advertising it and enforces the same
+choices before launch. Hub rejects any reachable project choice outside a
+fresh contract. To require fresh evidence for every environment, send
+`X-Pilsner-Validate-Launch-Contract: 1` with configuration validation or
+installation. Without that header, workers that haven't advertised can still
+use the existing project grant checks. Reports expire after 60 seconds and
+are cleared when Hub restarts. This checks the worker's local policy without
+querying an external provider catalog.
+
 Set `run.continuation: same_revision` to reuse the session from the preceding
 successful run on the same trigger revision when that daemon reported a provider
 session. Runs in this mode wait for their predecessor, and the next turn goes to

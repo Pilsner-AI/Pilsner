@@ -335,14 +335,59 @@ async fn configure(
     if let Err(error) = check_environment_grants(&hub, project) {
         return invalid(id, "invalid_configuration", error);
     }
-    if !install {
-        for workflow in &workflows {
-            for (index, step) in workflow.steps.iter().enumerate() {
-                if let Err(error) = step_routing(&hub, workflow, project, false, index, step) {
-                    return invalid(id, "invalid_configuration", error);
-                }
+    let strict = {
+        let mut headers = parts
+            .headers
+            .get_all("x-pilsner-validate-launch-contract")
+            .iter();
+        match (headers.next(), headers.next()) {
+            (None, None) => false,
+            (Some(value), None) if value == "1" => true,
+            _ => {
+                return common::invalid_request(
+                    id,
+                    json!([]),
+                    "Invalid launch contract validation header.",
+                );
             }
         }
+    };
+    let mut routes = Vec::new();
+    for workflow in &workflows {
+        for (index, step) in workflow.steps.iter().enumerate() {
+            match step_routing(&hub, workflow, project, false, index, step) {
+                Ok(route) => routes.push((index, route)),
+                Err(error) => return invalid(id, "invalid_configuration", error),
+            }
+        }
+    }
+    let store = state.store.clone();
+    let tenant = org.clone();
+    match background(move || {
+        store.check_launch_routes(&tenant, &routes, strict, crate::store::now_ms())
+    })
+    .await
+    {
+        Ok(Some((index, message))) => {
+            return invalid(
+                id,
+                "unsupported_agent_launch",
+                issue(json!(["steps", index, "agent"]), message),
+            );
+        }
+        Ok(None) => (),
+        Err(_) => {
+            return common::problem(
+                id,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "infrastructure_unavailable",
+                "Service unavailable",
+                "Hub could not verify worker launch settings.",
+                None,
+            );
+        }
+    }
+    if !install {
         return common::correlated(
             id,
             Json(json!({"projectSlug":slug,"valid":true})).into_response(),

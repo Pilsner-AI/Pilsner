@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 mod attachments;
 mod execution_mcp;
+mod launch_contract;
 
 #[derive(Parser)]
 #[command(
@@ -59,6 +60,9 @@ struct Options {
     /// Stage attachments from signed Hub job offers in private local files.
     #[arg(long)]
     stage_attachments: bool,
+    /// Advertise exact allowed agent configurations from a local JSON file.
+    #[arg(long)]
+    launch_contract: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -160,6 +164,7 @@ struct Connector {
     providers: BTreeSet<String>,
     modes: AllowedSettings,
     thinking: AllowedSettings,
+    launch_contract: Option<launch_contract::Contract>,
 }
 
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(5);
@@ -330,6 +335,11 @@ impl Connector {
             (24..=1024).contains(&bearer.len()),
             "invalid Hub worker credential"
         );
+        let launch_contract = options
+            .launch_contract
+            .as_deref()
+            .map(launch_contract::Contract::read)
+            .transpose()?;
         let http = Client::builder()
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(8))
@@ -346,6 +356,7 @@ impl Connector {
             providers,
             modes,
             thinking,
+            launch_contract,
             options,
         })
     }
@@ -386,6 +397,9 @@ impl Connector {
     }
 
     async fn poll(&self) -> Result<bool> {
+        if let Some(contract) = &self.launch_contract {
+            contract.publish(self).await?;
+        }
         let request = self.http.post(self.url("/claim")?);
         let request = if self.execute_jobs {
             request
@@ -477,6 +491,12 @@ impl Connector {
     }
 
     async fn execute(&self, job: &Job) -> Result<(&'static str, String, bool, Option<Value>)> {
+        require(
+            self.launch_contract
+                .as_ref()
+                .is_none_or(|contract| contract.permits(job)),
+            "job settings are not in the worker launch contract",
+        )?;
         let schema_json = if let Some(schema) = &job.output_schema {
             require(
                 job.agent_id.is_none(),
