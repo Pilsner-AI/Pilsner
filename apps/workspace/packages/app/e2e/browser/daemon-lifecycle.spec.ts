@@ -1,23 +1,24 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test, daemonTest as cleanupTest } from "../support/fixtures";
-import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
+import {
+  ownedProcessAlive,
+  signalOwnedProcess,
+  startIsolatedHostDaemon,
+  type OwnedProcess,
+} from "../support/helpers/isolated-host-daemon";
 import {
   openDaemonOverview,
   restartDaemonInSettings,
   expectDaemonRestartComplete,
   expectDaemonRestartFailed,
-  plantUnclosableTerminalProgram,
   readWorkerPid,
+  startProviderProbe,
   openLongLivedTerminal,
   listTerminalIds,
-  suspendDaemonProcess,
-  resumeDaemonProcess,
-  daemonProcessCanWrite,
-  readTerminalProcessIds,
 } from "../support/helpers/daemon-lifecycle";
 
 // Page setup takes up to 30 s, then a restart can take DAEMON_RESTART_TIMEOUT_MS to confirm.
@@ -35,7 +36,10 @@ test("settings restart waits for a replacement worker while retaining the superv
     await expectDaemonRestartComplete(page);
     expect(await readWorkerPid(daemon)).not.toBe(previousWorker);
     expect(daemon.getPid()).toBe(supervisor);
-    await page.screenshot({ path: testInfo.outputPath("restart-confirmed.png"), fullPage: true });
+    await page.screenshot({
+      path: testInfo.outputPath("restart-confirmed.png"),
+      fullPage: true,
+    });
   } finally {
     await daemon.close();
   }
@@ -71,23 +75,38 @@ test("settings restart and close terminals closes the terminal", async ({ page }
   }
 });
 
-test("settings restart and close terminals shows the processes it could not close", async ({
+test("settings restart and close terminals reports an unresponsive terminal worker", async ({
   page,
 }, testInfo) => {
-  test.skip(process.platform === "win32", "The unclosable program is a POSIX zombie");
+  test.skip(
+    process.platform !== "linux" || !process.env.PILSNER_E2E_BINARY,
+    "Requires a Rust terminal worker and Linux process handles",
+  );
   const daemon = await startIsolatedHostDaemon(randomUUID());
-  let program: Awaited<ReturnType<typeof plantUnclosableTerminalProgram>> | null = null;
+  let terminal: OwnedProcess | undefined;
   try {
-    program = await plantUnclosableTerminalProgram(daemon);
+    const id = await openLongLivedTerminal(daemon);
+    const previousWorker = await readWorkerPid(daemon);
+    ({ terminal } = await daemon.rustProcesses());
+    expect(terminal).toBeDefined();
     await openDaemonOverview(page, daemon);
-    await restartDaemonInSettings(page, { closeTerminals: true });
-    await expectDaemonRestartFailed(page, `pid ${program.pid}`);
+    await restartDaemonInSettings(page, {
+      closeTerminals: true,
+      beforeClick: () => signalOwnedProcess(terminal!, "STOP"),
+    });
+    await expectDaemonRestartFailed(
+      page,
+      "Terminal ownership or permissions could not be verified",
+    );
+    expect(await readWorkerPid(daemon)).toBe(previousWorker);
+    await signalOwnedProcess(terminal!, "CONT");
+    expect(await listTerminalIds(daemon)).toContain(id);
     await page.screenshot({
       path: testInfo.outputPath("restart-cleanup-failed.png"),
       fullPage: true,
     });
   } finally {
-    program?.release();
+    if (terminal) await signalOwnedProcess(terminal, "CONT");
     await daemon.close();
   }
 });
@@ -99,13 +118,24 @@ test("settings restart replaces the worker when a provider CLI answers --version
   const daemon = await startIsolatedHostDaemon(randomUUID(), {
     paseoHome: await createHomeWithSlowProvider(1_800),
   });
+  let closeProbe: (() => Promise<void>) | undefined;
   try {
     const previousWorker = await readWorkerPid(daemon);
     await openDaemonOverview(page, daemon);
-    await restartDaemonInSettings(page);
+    await restartDaemonInSettings(page, {
+      beforeClick: process.env.PILSNER_E2E_BINARY
+        ? async () => {
+            closeProbe = await startProviderProbe(daemon);
+            await expect
+              .poll(() => existsSync(path.join(daemon.paseoHome, "probe-started")))
+              .toBe(true);
+          }
+        : undefined,
+    });
     await expectDaemonRestartComplete(page);
     expect(await readWorkerPid(daemon)).not.toBe(previousWorker);
   } finally {
+    await closeProbe?.();
     await daemon.close();
   }
 });
@@ -115,15 +145,36 @@ async function createHomeWithSlowProvider(versionDelayMs: number): Promise<strin
   const provider = path.join(paseoHome, "slow-provider");
   await writeFile(
     provider,
-    `#!${process.execPath}\nsetTimeout(() => console.log("provider 1.0.0"), ${versionDelayMs});\n`,
+    `#!${process.execPath}
+if (process.argv.includes("--version")) {
+  require("node:fs").writeFileSync(${JSON.stringify(path.join(paseoHome, "probe-started"))}, "");
+  setTimeout(() => console.log("1.0.0"), ${versionDelayMs});
+}
+`,
     { mode: 0o700 },
   );
   await writeFile(
     path.join(paseoHome, "config.json"),
-    `${JSON.stringify({
-      version: 1,
-      agents: { providers: { claude: { command: { mode: "replace", argv: [provider] } } } },
-    })}\n`,
+    `${JSON.stringify(
+      process.env.PILSNER_E2E_BINARY
+        ? {
+            providers: {
+              opencode: {
+                command: provider,
+                probe: true,
+                probeArgs: ["--version"],
+              },
+            },
+          }
+        : {
+            version: 1,
+            agents: {
+              providers: {
+                claude: { command: { mode: "replace", argv: [provider] } },
+              },
+            },
+          },
+    )}\n`,
   );
   return paseoHome;
 }
@@ -134,43 +185,54 @@ async function createHomeWithSlowProvider(versionDelayMs: number): Promise<strin
 cleanupTest(
   "isolated cleanup prevents a stopped worker from recreating its deleted home",
   async () => {
-    cleanupTest.skip(process.platform === "win32", "POSIX stopped-process failure injection");
+    cleanupTest.skip(
+      process.platform !== "linux" || !process.env.PILSNER_E2E_BINARY,
+      "Requires Rust and Linux process handles",
+    );
     const daemon = await startIsolatedHostDaemon(randomUUID());
-    const workerPid = await readWorkerPid(daemon);
+    const { host } = await daemon.rustProcesses();
+    expect(host?.pid).toBe(await readWorkerPid(daemon));
     try {
-      suspendDaemonProcess(workerPid);
+      await signalOwnedProcess(host!, "STOP");
       await daemon.close();
-      resumeDaemonProcess(workerPid);
-      await expect.poll(() => daemonProcessCanWrite(workerPid)).toBe(false);
+      await signalOwnedProcess(host!, "CONT");
+      expect(await ownedProcessAlive(host!)).toBe(false);
       expect(existsSync(daemon.paseoHome)).toBe(false);
     } finally {
-      resumeDaemonProcess(workerPid);
+      if (host) await signalOwnedProcess(host, "CONT");
       await daemon.close();
-      await rm(daemon.paseoHome, { recursive: true, force: true });
     }
   },
 );
 
 cleanupTest(
-  "isolated cleanup force-stops a frozen supervisor and its detached terminal writers",
+  "isolated cleanup force-stops a frozen Rust host and its detached terminal writers",
   async () => {
-    cleanupTest.skip(process.platform === "win32", "POSIX stopped-process failure injection");
+    cleanupTest.skip(
+      process.platform !== "linux" || !process.env.PILSNER_E2E_BINARY,
+      "Requires Rust and Linux process handles",
+    );
     const daemon = await startIsolatedHostDaemon(randomUUID());
-    const supervisorPid = daemon.getPid()!;
-    const workerPid = await readWorkerPid(daemon);
+    let host: OwnedProcess | undefined;
+    let terminal: OwnedProcess | undefined;
     try {
       await openLongLivedTerminal(daemon);
-      const terminalProcesses = await readTerminalProcessIds(daemon);
-      expect(terminalProcesses.length).toBeGreaterThanOrEqual(2);
-      suspendDaemonProcess(supervisorPid);
+      const owned = await daemon.rustProcesses();
+      ({ host, terminal } = owned);
+      expect(host?.pid).toBe(await readWorkerPid(daemon));
+      expect(terminal).toBeDefined();
+      expect(owned.programs.length).toBeGreaterThanOrEqual(1);
+      await signalOwnedProcess(terminal!, "STOP");
+      await signalOwnedProcess(host!, "STOP");
       await daemon.close();
       const writerStates = await Promise.all(
-        [supervisorPid, workerPid, ...terminalProcesses].map(daemonProcessCanWrite),
+        [host!, terminal!, ...owned.programs].map(ownedProcessAlive),
       );
-      expect(writerStates).toEqual(Array(terminalProcesses.length + 2).fill(false));
+      expect(writerStates).toEqual(Array(owned.programs.length + 2).fill(false));
       expect(existsSync(daemon.paseoHome)).toBe(false);
     } finally {
-      resumeDaemonProcess(supervisorPid);
+      if (host) await signalOwnedProcess(host, "CONT");
+      if (terminal) await signalOwnedProcess(terminal, "CONT");
       await daemon.close();
     }
   },

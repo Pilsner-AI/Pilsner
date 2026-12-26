@@ -8,7 +8,7 @@ import {
   type SpawnOptions,
 } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -27,7 +27,11 @@ export const rustMockProvider = {
     { id: "one-minute-stream", label: "One minute stream" },
   ],
   modes: [
-    { id: "load-test", label: "Load Test", description: "Deterministic synthetic stream" },
+    {
+      id: "load-test",
+      label: "Load Test",
+      description: "Deterministic synthetic stream",
+    },
     {
       id: "approval-test",
       label: "Approval Test",
@@ -43,8 +47,141 @@ export interface IsolatedHostDaemon {
   port: number;
   paseoHome: string;
   getPid(): number | undefined;
+  rustProcesses(): Promise<{
+    host?: OwnedProcess;
+    terminal?: OwnedProcess;
+    programs: OwnedProcess[];
+  }>;
   restart(): Promise<void>;
   close(): Promise<void>;
+}
+
+export type OwnedProcess = { pid: number; start: string };
+
+async function processIdentity(pid: number): Promise<OwnedProcess | undefined> {
+  if (!Number.isSafeInteger(pid) || pid <= 1 || pid === process.pid) return;
+  try {
+    const root = `/proc/${pid}`;
+    if ((await lstat(root)).uid !== process.getuid?.()) return;
+    const stat = await readFile(path.join(root, "stat"), "utf8");
+    const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    if (fields[0] !== "Z" && fields[19]) return { pid, start: fields[19] };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+}
+
+export async function signalOwnedProcess(target: OwnedProcess, signal: "STOP" | "CONT" | "KILL") {
+  // A pidfd pins the process even if its numeric PID is reused after this check.
+  await execFileAsync(
+    "python3",
+    [
+      "-c",
+      `
+import os, signal, sys
+pid, start, name = sys.argv[1:]
+try:
+    fd = os.pidfd_open(int(pid))
+    if os.stat("/proc/" + pid).st_uid == os.getuid():
+        with open("/proc/" + pid + "/stat") as stat:
+            fields = stat.read().rsplit(")", 1)[1].split()
+        if fields[19] == start and fields[0] != "Z":
+            signal.pidfd_send_signal(fd, getattr(signal, "SIG" + name))
+except (FileNotFoundError, ProcessLookupError):
+    pass
+`,
+      String(target.pid),
+      target.start,
+      signal,
+    ],
+    { timeout: 5000 },
+  );
+}
+
+export async function ownedProcessAlive(target: OwnedProcess): Promise<boolean> {
+  return (await processIdentity(target.pid))?.start === target.start;
+}
+
+async function ownedBinary(
+  pid: number,
+  binary: string,
+  args: string[],
+): Promise<OwnedProcess | undefined> {
+  const identity = await processIdentity(pid);
+  if (!identity) return;
+  try {
+    const [exe, argv] = await Promise.all([
+      realpath(`/proc/${pid}/exe`),
+      readFile(`/proc/${pid}/cmdline`, "utf8"),
+    ]);
+    const words = argv.split("\0");
+    if (
+      exe === (await realpath(binary)) &&
+      words.some((_, i) => args.every((word, j) => words[i + j] === word)) &&
+      (await ownedProcessAlive(identity))
+    )
+      return identity;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+}
+
+async function publishedPid(home: string, file: string): Promise<number | undefined> {
+  const record = path.join(home, "runtime", file);
+  try {
+    const metadata = await lstat(record);
+    if (
+      !metadata.isFile() ||
+      metadata.uid !== process.getuid?.() ||
+      (metadata.mode & 0o077) !== 0 ||
+      (await realpath(record)) !== path.join(await realpath(home), "runtime", file)
+    )
+      throw new Error(`Unsafe fixture publication: ${file}`);
+    const { pid } = JSON.parse(await readFile(record, "utf8")) as {
+      pid?: number;
+    };
+    return pid;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+}
+
+async function terminalPrograms(parent: OwnedProcess): Promise<OwnedProcess[]> {
+  const pids = new Map<number, OwnedProcess>();
+  const visit = async (owner: OwnedProcess) => {
+    if (pids.size > 256) throw new Error("Unexpected fixture terminal process tree");
+    if (!(await ownedProcessAlive(owner))) return;
+    const tasks = `/proc/${owner.pid}/task`;
+    try {
+      for (const tid of await readdir(tasks)) {
+        const children = await readFile(path.join(tasks, tid, "children"), "utf8").catch(
+          (error) => {
+            if (error.code === "ENOENT") return "";
+            throw error;
+          },
+        );
+        for (const item of children.trim().split(/\s+/).filter(Boolean)) {
+          const child = await processIdentity(Number(item));
+          if (!child || pids.has(child.pid) || !(await ownedProcessAlive(owner))) continue;
+          const stat = await readFile(`/proc/${child.pid}/stat`, "utf8").catch((error) => {
+            if (error.code === "ENOENT") return "";
+            throw error;
+          });
+          if (
+            stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1] !== String(owner.pid) ||
+            !(await ownedProcessAlive(child))
+          )
+            continue;
+          pids.set(child.pid, child);
+          await visit(child);
+        }
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  };
+  await visit(parent);
+  return [...pids.values()];
 }
 
 export interface IsolatedHostDaemonOptions {
@@ -129,7 +266,9 @@ async function waitForServer(
 }
 
 async function checkWebSocketUpgrade(port: number): Promise<void> {
-  const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`, { handshakeTimeout: 1_000 });
+  const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`, {
+    handshakeTimeout: 1_000,
+  });
   await once(socket, "open");
   socket.close();
 }
@@ -254,7 +393,10 @@ export async function startIsolatedHostDaemon(
     if (!config.providers) config.providers = { mock: rustMockProvider };
     if (options.password) {
       config.passwordFile = path.join(paseoHome, "fixture-password");
-      await writeFile(config.passwordFile, options.password, { mode: 0o600, flag: "wx" });
+      await writeFile(config.passwordFile, options.password, {
+        mode: 0o600,
+        flag: "wx",
+      });
     }
     if (options.mutableRelay) {
       const relay = options.mutableRelay;
@@ -273,18 +415,80 @@ export async function startIsolatedHostDaemon(
     : path.resolve(__dirname, "../../../../server");
   let child: ChildProcess | null = null;
   let resolvedServerId = serverId;
+  const rustProcesses = async () => {
+    const binary = process.env.PILSNER_E2E_BINARY;
+    if (!binary || process.platform !== "linux") return { programs: [] };
+    const fixtureRoot = await realpath(tmpdir());
+    const home = await realpath(paseoHome);
+    const metadata = await lstat(paseoHome);
+    if (
+      path.dirname(home) !== fixtureRoot ||
+      !path.basename(home).startsWith("paseo-e2e-") ||
+      !metadata.isDirectory() ||
+      metadata.uid !== process.getuid?.() ||
+      (metadata.mode & 0o077) !== 0
+    ) {
+      return { programs: [] };
+    }
+    const capture = async (file: string, executable: string, args: string[]) => {
+      const pid = await publishedPid(paseoHome, file);
+      if (pid === undefined) return;
+      const identity = await ownedBinary(pid, executable, args);
+      if (!identity && (await processIdentity(pid)))
+        throw new Error(`Unverified fixture process: ${file}`);
+      return identity;
+    };
+    const [host, terminal] = await Promise.all([
+      capture("endpoint.json", binary, ["--home", paseoHome]),
+      capture("worker.json", path.join(path.dirname(binary), "pilsner-terminal-worker"), [
+        "--record",
+        path.join(paseoHome, "runtime", "worker.json"),
+      ]),
+    ]);
+    return {
+      host,
+      terminal,
+      programs: terminal ? await terminalPrograms(terminal) : [],
+    };
+  };
   const stopDaemon = async (): Promise<void> => {
-    // The CLI owns graceful shutdown, forced cleanup and detached terminal
-    // reaping. Keep its ESM graph out of Playwright's transforming loader.
+    // Ask the real CLI to shut down before escalating fixture-owned writers.
     const rustBinary = process.env.PILSNER_E2E_BINARY;
     if (rustBinary) {
       unregisterRustHost(port);
-      await execFileAsync(
-        rustBinary,
-        ["daemon", "stop", "--home", paseoHome],
-        { timeout: 30_000 },
+      const owned = await rustProcesses();
+      try {
+        await execFileAsync(rustBinary, ["daemon", "stop", "--home", paseoHome, "--timeout", "3"], {
+          timeout: 8_000,
+        });
+      } catch (error) {
+        // Only the test harness may force a previously verified fixture owner
+        // whose frozen worker cannot acknowledge the normal shutdown RPC.
+        if (!owned.host) throw error;
+        await signalOwnedProcess(owned.host, "KILL");
+      }
+      const programs = new Map(
+        owned.programs.map((target) => [`${target.pid}:${target.start}`, target]),
       );
+      if (owned.terminal) {
+        await signalOwnedProcess(owned.terminal, "STOP");
+        for (const target of await terminalPrograms(owned.terminal)) {
+          programs.set(`${target.pid}:${target.start}`, target);
+        }
+        for (const program of [...programs.values()].reverse()) {
+          await signalOwnedProcess(program, "KILL");
+        }
+        await signalOwnedProcess(owned.terminal, "KILL");
+      }
       await killProcessTree(child);
+      const remaining = [owned.host, owned.terminal, ...programs.values()].filter(
+        (target): target is OwnedProcess => target !== undefined,
+      );
+      const deadline = Date.now() + 5000;
+      while ((await Promise.all(remaining.map(ownedProcessAlive))).some(Boolean)) {
+        if (Date.now() >= deadline) throw new Error("An owned fixture process survived cleanup");
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
       return;
     }
     await execFileAsync(
@@ -395,6 +599,7 @@ export async function startIsolatedHostDaemon(
     port,
     paseoHome,
     getPid: () => child?.pid,
+    rustProcesses,
     restart: async () => {
       if (closed) throw new Error(`Cannot restart closed isolated daemon ${serverId}`);
       await stopDaemon();
