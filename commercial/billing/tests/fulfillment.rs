@@ -123,7 +123,16 @@ fn paid_outbox_recovers_lost_reply_and_redelivers_verified_license() {
     let db = Db::open(&billing_db).unwrap();
     db.create_account("fleet").unwrap();
     assert!(pending().is_empty());
-    db.record(&initial, &subscription, true).unwrap();
+    let attempt = db
+        .checkout_attempt("fleet", pilsner_billing::Interval::Monthly, 1, now)
+        .unwrap();
+    let evidence = pilsner_billing::InvoiceEvidence {
+        attempt: &attempt.reference,
+        period_start: now - 30,
+        recurring: true,
+        replacement_session: None,
+    };
+    db.record(&initial, &subscription, evidence).unwrap();
     assert_eq!(pending(), std::slice::from_ref(&initial));
     let data = export_request();
     fs::write(&request_a, &data).unwrap();
@@ -141,12 +150,22 @@ fn paid_outbox_recovers_lost_reply_and_redelivers_verified_license() {
             .unwrap()
             .success()
     );
-    assert_eq!(pending(), [initial]);
+    assert_eq!(pending(), std::slice::from_ref(&initial));
     let a = content(issuer(&request_a).output().unwrap());
     assert_eq!(a, content(issuer(&request_a).output().unwrap()));
     fs::write(&reply_a, a).unwrap();
 
-    db.record(&renewal, &subscription, true).unwrap();
+    db.record(
+        &renewal,
+        &subscription,
+        pilsner_billing::InvoiceEvidence {
+            attempt: &attempt.reference,
+            period_start: initial.expires_at,
+            recurring: true,
+            replacement_session: None,
+        },
+    )
+    .unwrap();
     drop(db);
     let status: Value = serde_json::from_slice(&content(import(&reply_a))).unwrap();
     assert_eq!(

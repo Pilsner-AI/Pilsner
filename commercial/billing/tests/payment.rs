@@ -323,3 +323,202 @@ async fn checkout_webhook_and_invoice_reconciliation_conserve_paid_terms() {
     assert!(!reopened.account(ORG).unwrap().license_current);
     server.abort();
 }
+
+#[tokio::test]
+async fn canceled_subscription_recovery_fences_retired_and_overlapping_invoices() {
+    use pilsner_billing::{Interval, InvoiceEvidence, Receipt, Subscription};
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("billing.sqlite");
+    let db = Db::open(&path).unwrap();
+    let key = db.create_account(ORG).unwrap();
+    let unpaid_key = db.create_account("unpaid").unwrap();
+    let now = utc_seconds();
+    let old_end = now - 20;
+    let old = Subscription {
+        customer: "cus_original".into(),
+        subscription: "sub_old".into(),
+        item: "si_old".into(),
+    };
+    let old_attempt = db
+        .checkout_attempt(ORG, Interval::Monthly, 2, now - 7200)
+        .unwrap();
+    let prior = Receipt {
+        invoice_id: "in_original".into(),
+        organization: ORG.into(),
+        license_id: format!("license_{ORG}"),
+        paid_at: now - 7200,
+        expires_at: old_end,
+        quantity: 2,
+    };
+    db.record(
+        &prior,
+        &old,
+        InvoiceEvidence {
+            attempt: &old_attempt.reference,
+            period_start: prior.paid_at,
+            recurring: true,
+            replacement_session: None,
+        },
+    )
+    .unwrap();
+    let abandoned = db
+        .checkout_attempt("unpaid", Interval::Monthly, 1, now - 90_000)
+        .unwrap();
+    db.save_checkout("unpaid", &abandoned.reference, "cs_test_unsettled")
+        .unwrap();
+    drop(db);
+    // Emulate upgrading a populated database created before retirement tracking.
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute("DROP TABLE retired_subscriptions", [])
+        .unwrap();
+    let db = Arc::new(Db::open(&path).unwrap());
+
+    let canceled = Arc::new(AtomicBool::new(false));
+    let checkout_complete = Arc::new(AtomicBool::new(false));
+    let observe = Arc::new(Mutex::new(BTreeMap::<String, String>::new()));
+    let requests = observe.clone();
+    let completed = checkout_complete.clone();
+    let subscription_status = canceled.clone();
+    let invoice_attempts = observe.clone();
+    let fixture = Router::new()
+        .route("/v1/subscriptions/{id}", get(move |Path(id): Path<String>| {
+            let canceled = subscription_status.load(SeqCst);
+            async move {
+                let (customer, status) = if id == "sub_unsettled" { ("cus_unsettled", "incomplete_expired") }
+                    else { ("cus_original", if canceled { "canceled" } else { "past_due" }) };
+                Json(json!({"id":id,"customer":customer,"status":status,"livemode":false}))
+            }
+        }))
+        .route("/v1/checkout/sessions", post(move |headers: axum::http::HeaderMap, body: String| {
+            let requests = requests.clone();
+            async move {
+                let form: BTreeMap<_, _> = url::form_urlencoded::parse(body.as_bytes()).into_owned().collect();
+                let org = &form["client_reference_id"];
+                let (customer, id) = if org == ORG { ("cus_original", "cs_test_recovery") }
+                    else { ("cus_unsettled", "cs_test_unpaid_recovery") };
+                assert_eq!(form["customer"], customer);
+                assert_eq!(form["line_items[0][price]"], "price_year");
+                assert_eq!(form["line_items[0][quantity]"], "3");
+                let attempt = &form["subscription_data[metadata][pilsner_attempt]"];
+                assert_eq!(headers["idempotency-key"], attempt);
+                let mut seen = requests.lock().unwrap();
+                if let Some(before) = seen.insert(org.clone(), attempt.clone()) {
+                    assert_eq!(&before, attempt, "a concurrent retry invented a second Checkout attempt");
+                }
+                Json(json!({"id":id,"status":"open","url":"https://checkout.stripe.com/c/pay/recovery","livemode":false}))
+            }
+        }))
+        .route("/v1/checkout/sessions/{id}", get(move |Path(id): Path<String>| {
+            let complete = completed.load(SeqCst);
+            async move {
+                if id == "cs_test_unsettled" {
+                    return Json(json!({"id":id,"status":"complete","livemode":false,"customer":"cus_unsettled","subscription":"sub_unsettled"}));
+                }
+                Json(json!({"id":id,"status":if complete {"complete"} else {"open"},
+                    "url":"https://checkout.stripe.com/c/pay/recovery","livemode":false,
+                    "customer":"cus_original","subscription":"sub_replacement"}))
+            }
+        }))
+        .route("/v1/invoices/{id}", get(move |Path(id): Path<String>| {
+            let attempt = invoice_attempts.lock().unwrap()[ORG].clone();
+            async move {
+                let subscription = match id.as_str() {
+                    "in_retired" => "sub_old",
+                    "in_unrelated" => "sub_different",
+                    _ => "sub_replacement",
+                };
+                Json(json!({"id":id,"livemode":false,"status":"paid","billing_reason":"subscription_create",
+                    "customer":"cus_original","status_transitions":{"paid_at":now-1},"parent":{"subscription_details":{
+                    "subscription":subscription,"metadata":{"pilsner_organization":ORG,"pilsner_attempt":attempt}}}}))
+            }
+        }))
+        .route("/v1/invoices/{id}/lines", get(move |Path(id): Path<String>| async move {
+            assert!(!matches!(id.as_str(), "in_retired" | "in_unrelated"));
+            let start = if id == "in_overlap" { old_end - 1 } else { old_end };
+            let price = if id == "in_wrong_price" { "price_month" } else { "price_year" };
+            let quantity = if id == "in_wrong_quantity" { 4 } else { 3 };
+            Json(json!({"has_more":false,"data":[{"amount":5000,"quantity":quantity,
+                "period":{"start":start,"end":now+86400},"parent":{"subscription_item_details":{
+                    "proration":false,"subscription_item":"si_replacement"}},"pricing":{"price_details":{"price":price}}}]}))
+        }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/", listener.local_addr().unwrap())
+        .parse()
+        .unwrap();
+    let server = tokio::spawn(async { axum::serve(listener, fixture).await.unwrap() });
+    let app = Arc::new(App {
+        db: db.clone(),
+        stripe: Some(Client::test_fixture(endpoint).unwrap()),
+        pricing: pricing(),
+        origin: "https://pilsner.invalid/".parse().unwrap(),
+        webhook_secret: Some(Zeroizing::new(SECRET.into())),
+        downloads: Vec::new(),
+    });
+    let routes = router(app.clone());
+    let purchase = || Some(json!({"interval":"annual","quantity":3}));
+    let checkout = |key| request(&routes, "POST", "/api/checkout", Some(key), purchase());
+    assert_eq!(checkout(&key).await.0, StatusCode::CONFLICT);
+    assert!(observe.lock().unwrap().is_empty());
+    assert_eq!(
+        db.subscription(ORG).unwrap().unwrap().subscription,
+        "sub_old"
+    );
+    canceled.store(true, SeqCst);
+    let (a, b) = tokio::join!(checkout(&key), checkout(&key));
+    assert_eq!((a.0, b.0), (StatusCode::OK, StatusCode::OK));
+    assert_ne!(observe.lock().unwrap()[ORG], old_attempt.reference);
+    assert!(db.subscription(ORG).unwrap().is_none());
+    assert_eq!(db.receipt(ORG).unwrap(), Some(prior.clone()));
+
+    let stripe = app.stripe.as_ref().unwrap();
+    let invoice = async |id: &str| {
+        assert_eq!(
+            webhook(&routes, id, now, false, false).await,
+            StatusCode::NO_CONTENT
+        );
+        stripe.reconcile(&db, &app.pricing, id).await.unwrap();
+    };
+    invoice("in_retired").await;
+    invoice("in_replacement").await;
+    assert_eq!(
+        db.pending().unwrap(),
+        ["in_replacement"],
+        "open Checkout must wait for provider completion"
+    );
+    checkout_complete.store(true, SeqCst);
+    for id in [
+        "in_unrelated",
+        "in_overlap",
+        "in_wrong_price",
+        "in_wrong_quantity",
+    ] {
+        invoice(id).await;
+        assert_eq!(db.receipt(ORG).unwrap(), Some(prior.clone()));
+    }
+    invoice("in_replacement").await;
+    invoice("in_replacement").await;
+    invoice("in_retired").await;
+    assert!(db.pending().unwrap().is_empty());
+    let reopened = Db::open(&path).unwrap();
+    let current = reopened.receipt(ORG).unwrap().unwrap();
+    assert_eq!(current.invoice_id, "in_replacement");
+    assert_eq!(current.license_id, prior.license_id);
+    assert_eq!(current.quantity, 3);
+    assert_eq!(
+        reopened.subscription(ORG).unwrap().unwrap().subscription,
+        "sub_replacement"
+    );
+    assert_eq!(reopened.pending_fulfillment("", 100).unwrap(), [current]);
+
+    // A provider-confirmed incomplete_expired Checkout can be cleared without inventing paid terms.
+    assert_eq!(checkout(&unpaid_key).await.0, StatusCode::CONFLICT);
+    assert_eq!(checkout(&unpaid_key).await.0, StatusCode::OK);
+    assert!(reopened.receipt("unpaid").unwrap().is_none());
+    server.abort();
+}

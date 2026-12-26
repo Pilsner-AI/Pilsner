@@ -313,16 +313,33 @@ async fn checkout(
             "Choose a valid number of machines.",
         );
     }
-    let now = utc_seconds();
-    let attempt = match app
-        .db
-        .checkout_attempt(&org, body.interval, body.quantity, now)
-    {
+    let canceled = match app.db.subscription(&org) {
+        Ok(Some(subscription)) => match stripe.is_terminal(&subscription).await {
+            Ok(true) => Some(subscription),
+            Ok(false) => {
+                return conflict(
+                    "An existing subscription is still open. Manage it in the Customer Portal.",
+                );
+            }
+            Err(_) => return unavailable(),
+        },
+        Ok(None) => None,
+        Err(_) => return unavailable(),
+    };
+    let attempt = match app.db.reserve_checkout(
+        &org,
+        body.interval,
+        body.quantity,
+        utc_seconds(),
+        canceled.as_ref(),
+    ) {
         Ok(value) => value,
         Err(_) => {
-            return conflict(
-                "A previous Checkout or subscription already exists. Return to it or contact billing.",
-            );
+            return conflict(if canceled.is_some() {
+                "Checkout is unavailable while paid coverage or another Checkout remains. Check your billing account."
+            } else {
+                "A previous Checkout already exists. Return to it or contact billing."
+            });
         }
     };
     let session = if let Some(session) = attempt.session.as_deref() {
@@ -332,6 +349,30 @@ async fn checkout(
                     return unavailable();
                 }
                 return conflict("The previous Checkout expired. Try again to start a new one.");
+            }
+            Ok(existing) if existing.status == "complete" => {
+                match stripe.expired_unpaid(&existing).await {
+                    Ok(Some((customer, subscription))) => {
+                        if app
+                            .db
+                            .retire_unpaid_checkout(
+                                &org,
+                                &attempt,
+                                &customer,
+                                &subscription,
+                                utc_seconds(),
+                            )
+                            .is_err()
+                        {
+                            return unavailable();
+                        }
+                        return conflict(
+                            "The previous Checkout expired before payment. Try again to start a new one.",
+                        );
+                    }
+                    Ok(None) => existing,
+                    Err(_) => return unavailable(),
+                }
             }
             Ok(existing) => existing,
             Err(_) => return unavailable(),
@@ -428,7 +469,10 @@ async fn quantity(
     if body.quantity == current {
         return ok(json!({"status":"already_set"}));
     }
-    let attempt = match app.db.quantity_attempt(&org, body.quantity) {
+    let attempt = match app
+        .db
+        .quantity_attempt(&org, &subscription.subscription, body.quantity)
+    {
         Ok(value) => value,
         Err(_) => {
             return conflict("Another quantity change is waiting for payment or reconciliation.");

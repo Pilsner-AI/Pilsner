@@ -87,6 +87,8 @@ pub struct CheckoutSession {
     pub status: String,
     url: Option<String>,
     livemode: bool,
+    customer: Option<String>,
+    subscription: Option<String>,
 }
 
 impl CheckoutSession {
@@ -184,7 +186,7 @@ impl Client {
         quantity: u32,
         attempt: &crate::Attempt,
     ) -> Result<CheckoutSession> {
-        let fields = vec![
+        let mut fields = vec![
             ("mode", "subscription".into()),
             (
                 "line_items[0][price]",
@@ -211,6 +213,10 @@ impl Client {
             ("integration_identifier", config.checkout_label.clone()),
             ("expires_at", attempt.expires_at.to_string()),
         ];
+        if let Some(customer) = &attempt.customer {
+            ensure!(stripe_id(customer, "cus_"), "invalid Checkout customer");
+            fields.push(("customer", customer.clone()));
+        }
         let result: CheckoutSession = self
             .call(
                 "v1/checkout/sessions",
@@ -249,6 +255,45 @@ impl Client {
             )
             .await?;
         hosted(&result.url, "billing.stripe.com")
+    }
+
+    async fn subscription_status(&self, subscription: &str, customer: &str) -> Result<String> {
+        ensure!(
+            stripe_id(subscription, "sub_") && stripe_id(customer, "cus_"),
+            "invalid subscription scope"
+        );
+        let result: Value = self
+            .call(&format!("v1/subscriptions/{subscription}"), None, None)
+            .await?;
+        ensure!(
+            result["id"] == subscription
+                && result["customer"] == customer
+                && result["livemode"] == false,
+            "unexpected subscription response"
+        );
+        Ok(result["status"]
+            .as_str()
+            .context("subscription status missing")?
+            .to_owned())
+    }
+
+    pub(crate) async fn is_terminal(&self, subscription: &Subscription) -> Result<bool> {
+        let status = self
+            .subscription_status(&subscription.subscription, &subscription.customer)
+            .await?;
+        Ok(matches!(status.as_str(), "canceled" | "incomplete_expired"))
+    }
+
+    pub(crate) async fn expired_unpaid(
+        &self,
+        checkout: &CheckoutSession,
+    ) -> Result<Option<(String, String)>> {
+        let (Some(customer), Some(subscription)) = (&checkout.customer, &checkout.subscription)
+        else {
+            return Ok(None);
+        };
+        let status = self.subscription_status(subscription, customer).await?;
+        Ok((status == "incomplete_expired").then(|| (customer.clone(), subscription.clone())))
     }
 
     pub async fn current_quantity(&self, subscription: &Subscription) -> Result<u32> {
@@ -339,14 +384,40 @@ impl Client {
         let Some(attempt) = details.metadata.get("pilsner_attempt") else {
             return db.ignore(id, "no Checkout attempt");
         };
-        if !db.known_purchase(org, attempt, &details.subscription)? {
-            return db.ignore(id, "unknown purchase");
+        let binding = db.purchase_binding(org, attempt, &details.subscription)?;
+        use crate::PurchaseBinding;
+        if binding == PurchaseBinding::Unrelated {
+            return db.ignore(id, "unknown or retired purchase");
         }
         let customer = invoice.customer.context("invoice is missing customer")?;
         ensure!(
             stripe_id(&customer, "cus_") && stripe_id(&details.subscription, "sub_"),
             "invalid invoice scope"
         );
+        let replacement = if let PurchaseBinding::Replacement {
+            session,
+            customer: expected,
+            interval,
+            ..
+        } = binding
+        {
+            if invoice.billing_reason != "subscription_create" || customer != expected {
+                return db.ignore(id, "invoice does not match the replacement Checkout");
+            }
+            let completed = self.checkout_status(&session).await?;
+            if completed.status == "open" {
+                return Ok(());
+            }
+            if completed.status != "complete"
+                || completed.customer.as_deref() != Some(&customer)
+                || completed.subscription.as_deref() != Some(&details.subscription)
+            {
+                return db.ignore(id, "Checkout did not complete for this subscription");
+            }
+            Some((session, config.price(interval).stripe_price.as_str()))
+        } else {
+            None
+        };
         let page: Lines = self
             .call(&format!("v1/invoices/{id}/lines?limit=100"), None, None)
             .await?;
@@ -355,6 +426,9 @@ impl Client {
             let details = line.parent?.subscription_item_details?;
             let pricing = line.pricing?.price_details?;
             if !config.known_price(&pricing.price)
+                || replacement
+                    .as_ref()
+                    .is_some_and(|(_, expected)| &pricing.price != expected)
                 || details.proration == recurring
                 || (!recurring && line.amount <= 0)
             {
@@ -396,7 +470,12 @@ impl Client {
                 subscription: details.subscription,
                 item,
             },
-            recurring,
+            crate::InvoiceEvidence {
+                attempt,
+                period_start: period.start,
+                recurring,
+                replacement_session: replacement.as_ref().map(|(session, _)| session.as_str()),
+            },
         )
     }
 }

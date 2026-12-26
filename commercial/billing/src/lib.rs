@@ -58,6 +58,27 @@ pub struct Attempt {
     pub reference: String,
     pub expires_at: i64,
     pub session: Option<String>,
+    pub customer: Option<String>,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum PurchaseBinding {
+    Unrelated,
+    Existing,
+    First,
+    Replacement {
+        session: String,
+        customer: String,
+        interval: Interval,
+        quantity: u32,
+    },
+}
+
+pub struct InvoiceEvidence<'a> {
+    pub attempt: &'a str,
+    pub period_start: i64,
+    pub recurring: bool,
+    pub replacement_session: Option<&'a str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -104,6 +125,10 @@ impl Db {
                 org TEXT PRIMARY KEY, token_hash BLOB NOT NULL UNIQUE, customer TEXT UNIQUE,
                 subscription TEXT UNIQUE, item TEXT, current_invoice TEXT, license_revision INTEGER,
                 license_invoice TEXT, signed_license TEXT
+            ) STRICT;
+            CREATE TABLE IF NOT EXISTS retired_subscriptions (
+                subscription TEXT PRIMARY KEY NOT NULL, org TEXT NOT NULL REFERENCES accounts(org),
+                retired_at INTEGER NOT NULL
             ) STRICT;
             CREATE TABLE IF NOT EXISTS checkout_attempts (
                 org TEXT PRIMARY KEY REFERENCES accounts(org), attempt TEXT NOT NULL,
@@ -213,14 +238,48 @@ impl Db {
         quantity: u32,
         now: i64,
     ) -> Result<Attempt> {
+        self.reserve_checkout(org, interval, quantity, now, None)
+    }
+
+    pub(crate) fn reserve_checkout(
+        &self,
+        org: &str,
+        interval: Interval,
+        quantity: u32,
+        now: i64,
+        canceled: Option<&Subscription>,
+    ) -> Result<Attempt> {
         let mut db = self.conn()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let subscribed: bool = tx.query_row(
-            "SELECT subscription IS NOT NULL FROM accounts WHERE org=?1",
-            [org],
-            |r| r.get(0),
-        )?;
-        ensure!(!subscribed, "already subscribed");
+        let (customer, subscription, invoice): (Option<String>, Option<String>, Option<String>) =
+            tx.query_row(
+                "SELECT customer,subscription,current_invoice FROM accounts WHERE org=?1",
+                [org],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?;
+        if let Some(subscription) = subscription {
+            ensure!(
+                canceled.is_some_and(|observed| observed.subscription == subscription
+                    && customer.as_deref() == Some(&observed.customer)),
+                "subscription changed or is still open"
+            );
+            let prior = Self::lookup(
+                &tx,
+                invoice.as_deref().context("subscription has no receipt")?,
+            )?
+            .context("subscription receipt missing")?;
+            ensure!(prior.expires_at <= now, "paid term has not ended");
+            tx.execute(
+                "INSERT INTO retired_subscriptions (subscription,org,retired_at) VALUES (?1,?2,?3)",
+                params![subscription, org, now],
+            )?;
+            tx.execute(
+                "UPDATE accounts SET subscription=NULL,item=NULL WHERE org=?1",
+                [org],
+            )?;
+            tx.execute("DELETE FROM checkout_attempts WHERE org=?1", [org])?;
+            tx.execute("DELETE FROM quantity_attempts WHERE org=?1", [org])?;
+        }
         let name = match interval {
             Interval::Monthly => "monthly",
             Interval::Annual => "annual",
@@ -233,13 +292,15 @@ impl Db {
             attempt
         {
             ensure!(
-                expires_at <= now || (name == existing_interval && quantity == existing_quantity),
+                (expires_at <= now && session.is_some())
+                    || (name == existing_interval && quantity == existing_quantity),
                 "another Checkout attempt is open"
             );
             return Ok(Attempt {
                 reference,
                 expires_at,
                 session,
+                customer,
             });
         }
         let attempt = token()?;
@@ -252,17 +313,109 @@ impl Db {
             reference: attempt,
             expires_at,
             session: None,
+            customer,
         })
     }
 
-    pub fn known_purchase(&self, org: &str, attempt: &str, subscription: &str) -> Result<bool> {
-        Ok(self.conn()?.query_row("SELECT EXISTS(SELECT 1 FROM accounts a WHERE a.org=?1 AND
-            (a.subscription=?3 OR (a.subscription IS NULL AND EXISTS(SELECT 1 FROM checkout_attempts c WHERE c.org=a.org AND c.attempt=?2))))",
-            params![org,attempt,subscription], |r| r.get(0))?)
+    pub(crate) fn purchase_binding(
+        &self,
+        org: &str,
+        attempt: &str,
+        subscription: &str,
+    ) -> Result<PurchaseBinding> {
+        let db = self.conn()?;
+        Self::binding(&db, org, attempt, subscription)
+    }
+
+    fn binding(
+        db: &Connection,
+        org: &str,
+        attempt: &str,
+        subscription: &str,
+    ) -> Result<PurchaseBinding> {
+        let retired = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM retired_subscriptions WHERE subscription=?1)",
+            [subscription],
+            |row| row.get::<_, bool>(0),
+        )?;
+        if retired {
+            return Ok(PurchaseBinding::Unrelated);
+        }
+        let account: Option<(Option<String>, Option<String>, bool)> = db.query_row(
+            "SELECT customer,subscription,current_invoice IS NOT NULL FROM accounts WHERE org=?1",
+            [org], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        ).optional()?;
+        let Some((customer, current, paid_before)) = account else {
+            return Ok(PurchaseBinding::Unrelated);
+        };
+        if let Some(current) = current {
+            return Ok(if current == subscription {
+                PurchaseBinding::Existing
+            } else {
+                PurchaseBinding::Unrelated
+            });
+        }
+        let details: Option<(Option<String>, String, u32)> = db.query_row(
+            "SELECT session,interval,quantity FROM checkout_attempts WHERE org=?1 AND attempt=?2",
+            params![org, attempt], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
+        ).optional()?;
+        let Some((session, interval, quantity)) = details else {
+            return Ok(PurchaseBinding::Unrelated);
+        };
+        if !paid_before && customer.is_none() {
+            return Ok(PurchaseBinding::First);
+        }
+        let (Some(session), Some(customer)) = (session, customer) else {
+            return Ok(PurchaseBinding::Unrelated);
+        };
+        let interval = match interval.as_str() {
+            "monthly" => Interval::Monthly,
+            "annual" => Interval::Annual,
+            _ => anyhow::bail!("unrecognized Checkout interval"),
+        };
+        Ok(PurchaseBinding::Replacement {
+            session,
+            customer,
+            interval,
+            quantity,
+        })
     }
 
     pub fn save_checkout(&self, org: &str, attempt: &str, session: &str) -> Result<()> {
         ensure!(self.conn()?.execute("UPDATE checkout_attempts SET session=?3 WHERE org=?1 AND attempt=?2 AND (session IS NULL OR session=?3)", params![org,attempt,session])? == 1, "checkout attempt changed");
+        Ok(())
+    }
+
+    // A completed Checkout with an incomplete_expired subscription never settled.
+    pub(crate) fn retire_unpaid_checkout(
+        &self,
+        org: &str,
+        attempt: &Attempt,
+        customer: &str,
+        subscription: &str,
+        now: i64,
+    ) -> Result<()> {
+        let mut db = self.conn()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        ensure!(
+            attempt
+                .customer
+                .as_deref()
+                .is_none_or(|known| known == customer),
+            "Checkout customer changed"
+        );
+        ensure!(tx.execute(
+            "UPDATE accounts SET customer=?2
+             WHERE org=?1 AND customer IS ?5 AND subscription IS NULL
+             AND EXISTS(SELECT 1 FROM checkout_attempts WHERE org=?1 AND attempt=?3 AND session=?4)",
+            params![org, customer, attempt.reference, attempt.session, attempt.customer],
+        )? == 1, "Checkout state changed");
+        tx.execute(
+            "INSERT INTO retired_subscriptions (subscription,org,retired_at) VALUES (?1,?2,?3)",
+            params![subscription, org, now],
+        )?;
+        tx.execute("DELETE FROM checkout_attempts WHERE org=?1", [org])?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -274,9 +427,22 @@ impl Db {
         Ok(())
     }
 
-    pub fn quantity_attempt(&self, org: &str, quantity: u32) -> Result<String> {
+    pub(crate) fn quantity_attempt(
+        &self,
+        org: &str,
+        subscription: &str,
+        quantity: u32,
+    ) -> Result<String> {
         let mut db = self.conn()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        ensure!(
+            tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM accounts WHERE org=?1 AND subscription=?2)",
+                params![org, subscription],
+                |row| row.get::<_, bool>(0),
+            )?,
+            "subscription changed"
+        );
         let active: Option<(String, u32)> = tx
             .query_row(
                 "SELECT attempt,quantity FROM quantity_attempts WHERE org=?1",
@@ -344,22 +510,40 @@ impl Db {
             .transpose()
     }
 
-    pub fn record(&self, receipt: &Receipt, stripe: &Subscription, recurring: bool) -> Result<()> {
+    pub fn record(
+        &self,
+        receipt: &Receipt,
+        stripe: &Subscription,
+        evidence: InvoiceEvidence<'_>,
+    ) -> Result<()> {
         let mut db = self.conn()?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let (customer, subscription, existing): (Option<String>, Option<String>, Option<String>) =
-            tx.query_row(
-                "SELECT customer,subscription,current_invoice FROM accounts WHERE org=?1",
-                [&receipt.organization],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .context("invoice refers to an unknown account")?;
+        let binding = Self::binding(
+            &tx,
+            &receipt.organization,
+            evidence.attempt,
+            &stripe.subscription,
+        )?;
+        let ignore = |reason: &str| -> Result<()> {
+            tx.execute(
+                "UPDATE inbox SET state='ignored',failure=?2 WHERE invoice=?1 AND state='queued'",
+                params![receipt.invoice_id, reason],
+            )?;
+            Ok(())
+        };
+        if binding == PurchaseBinding::Unrelated {
+            ignore("unknown or retired purchase")?;
+            tx.commit()?;
+            return Ok(());
+        }
+        let (customer, existing): (Option<String>, Option<String>) = tx.query_row(
+            "SELECT customer,current_invoice FROM accounts WHERE org=?1",
+            [&receipt.organization],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
         ensure!(
-            customer.as_deref().is_none_or(|id| id == stripe.customer)
-                && subscription
-                    .as_deref()
-                    .is_none_or(|id| id == stripe.subscription),
-            "invoice refers to a different subscription"
+            customer.as_deref().is_none_or(|id| id == stripe.customer),
+            "invoice refers to a different customer"
         );
         if let Some(prior) = Self::lookup(&tx, &receipt.invoice_id)? {
             ensure!(prior == *receipt, "paid invoice terms changed");
@@ -370,6 +554,21 @@ impl Db {
             .map(|value| Self::lookup(&tx, value))
             .transpose()?
             .flatten();
+        if let PurchaseBinding::Replacement {
+            session, quantity, ..
+        } = binding
+            && (evidence.replacement_session != Some(&session)
+                || !evidence.recurring
+                || receipt.quantity != quantity
+                || prior.as_ref().is_some_and(|prior| {
+                    evidence.period_start < prior.expires_at || receipt.paid_at < prior.expires_at
+                }))
+        {
+            ignore("replacement purchase does not match Checkout or overlaps a prior term")?;
+            tx.commit()?;
+            return Ok(());
+        }
+        let recurring = evidence.recurring;
         let advance = match prior.as_ref() {
             None => recurring,
             Some(prior) if recurring => paid_order(receipt) > paid_order(prior),
@@ -568,5 +767,67 @@ impl Db {
             Ok(serde_json::json!({"id":id,"created_at":at,"email":email,"message":message}))
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retirement_rechecks_the_latest_paid_term_and_exact_end_boundary() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("billing.sqlite")).unwrap();
+        let org = "org";
+        db.create_account(org).unwrap();
+        let attempt = db.checkout_attempt(org, Interval::Monthly, 2, 10).unwrap();
+        let stripe = Subscription {
+            customer: "cus_term".into(),
+            subscription: "sub_term".into(),
+            item: "si_term".into(),
+        };
+        let first = Receipt {
+            invoice_id: "in_first".into(),
+            organization: org.into(),
+            license_id: "license_org".into(),
+            paid_at: 10,
+            expires_at: 100,
+            quantity: 2,
+        };
+        let record = |receipt: &Receipt, period_start| {
+            db.record(
+                receipt,
+                &stripe,
+                InvoiceEvidence {
+                    attempt: &attempt.reference,
+                    period_start,
+                    recurring: true,
+                    replacement_session: None,
+                },
+            )
+            .unwrap()
+        };
+        record(&first, 10);
+        assert!(
+            db.reserve_checkout(org, Interval::Monthly, 2, 99, Some(&stripe))
+                .is_err()
+        );
+        let renewal = Receipt {
+            invoice_id: "in_racing_renewal".into(),
+            paid_at: 98,
+            expires_at: 200,
+            ..first
+        };
+        record(&renewal, 100);
+        assert!(
+            db.reserve_checkout(org, Interval::Monthly, 2, 100, Some(&stripe))
+                .is_err()
+        );
+        let replacement = db
+            .reserve_checkout(org, Interval::Monthly, 2, 200, Some(&stripe))
+            .unwrap();
+        assert_eq!(replacement.customer.as_deref(), Some("cus_term"));
+        assert_ne!(replacement.reference, attempt.reference);
+        assert_eq!(db.receipt(org).unwrap(), Some(renewal));
     }
 }
