@@ -76,6 +76,29 @@ pub(super) fn append(tx: &Transaction<'_>, agent: &str, kind: &str, data: &Value
     Ok(event)
 }
 
+fn prompt_receipt_body(
+    agent: &str,
+    prompt: &str,
+    client_id: Option<&str>,
+    parts: &PromptParts,
+    intent: Option<&str>,
+) -> Result<Value> {
+    ensure!(
+        client_id.is_none_or(|id| !id.is_empty() && id.len() <= 512),
+        "invalid client message id"
+    );
+    let mut body = json!([agent, prompt]);
+    if let Some(intent) = intent {
+        ensure!(
+            matches!(intent, "steer" | "interrupt" | "queue"),
+            "invalid prompt intent"
+        );
+        body = json!([agent, prompt, {"activeTurnBehavior":intent}]);
+    }
+    parts.bind(&mut body)?;
+    Ok(body)
+}
+
 fn raise_turn_attention(tx: &Transaction<'_>, agent: &str, reason: &str, at: &str) -> Result<()> {
     tx.execute(
         "UPDATE agents SET attention_reason=?2, attention_at=?3
@@ -659,19 +682,7 @@ impl Store {
         (parts, intent): (&PromptParts, Option<&str>),
         timing: Option<&mut TurnWriteTiming>,
     ) -> Result<(String, bool)> {
-        ensure!(
-            client_id.is_none_or(|id| !id.is_empty() && id.len() <= 512),
-            "invalid client message id"
-        );
-        let mut body = json!([agent, prompt]);
-        if let Some(intent) = intent {
-            ensure!(
-                matches!(intent, "steer" | "interrupt" | "queue"),
-                "invalid prompt intent"
-            );
-            body = json!([agent, prompt, {"activeTurnBehavior":intent}]);
-        }
-        parts.bind(&mut body)?;
+        let body = prompt_receipt_body(agent, prompt, client_id, parts, intent)?;
         let started = timing.is_some().then(Instant::now);
         let tx = self.0.transaction()?;
         let (id, new) = receipt(&tx, "message", key, &body, "msg")?;
@@ -711,6 +722,44 @@ impl Store {
             tx.commit()?;
         }
         Ok((id, new))
+    }
+
+    /// Persist a command and its reply without changing the active turn or queue.
+    pub fn record_handled_prompt(
+        &mut self,
+        agent: &str,
+        key: &str,
+        (prompt, reply): (&str, &str),
+        client_id: Option<&str>,
+        intent: Option<&str>,
+    ) -> Result<(String, Vec<Event>)> {
+        let body = prompt_receipt_body(agent, prompt, client_id, &PromptParts::default(), intent)?;
+        let tx = self.0.transaction()?;
+        let (id, new) = receipt(&tx, "message", key, &body, "msg")?;
+        let mut rows = Vec::new();
+        if new {
+            ensure!(tx.prepare("SELECT 1 FROM agents a JOIN workspaces w ON a.workspace_id=w.id WHERE a.id=?1 AND a.archived=0 AND w.archived=0")?.exists([agent])?,"inactive agent or workspace");
+            rows.push(append(
+                &tx,
+                agent,
+                "handled_user_message",
+                &json!({"text":prompt,"clientMessageId":client_id}),
+            )?);
+            rows.push(append(
+                &tx,
+                agent,
+                "handled_assistant_message",
+                &json!({"text":reply}),
+            )?);
+            if intent.is_some() {
+                tx.execute(
+                    "INSERT INTO send_outcomes(message_id,agent_id,state) VALUES (?1,?2,'completed')",
+                    params![id, agent],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok((id, rows))
     }
     pub fn pending(&self, agent: &str) -> Result<Vec<Pending>> {
         self.queue_rows(agent, false)

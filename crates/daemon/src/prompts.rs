@@ -289,6 +289,7 @@ impl Host {
         };
         let mock_rejections = self.mock_rejections.clone();
         let diagnostics = self.db.1.clone();
+        let events = self.events.clone();
         let (record, mut receipt, behavior) = self
             .db
             .call(move |db| {
@@ -320,6 +321,34 @@ impl Host {
                 });
                 let mut behavior = behavior;
                 let replay = intent.is_some() && db.has_message_receipt(&key)?;
+                if method == "agent.send"
+                    && payload["prompt"] == "/mock handled-command"
+                    && parts.is_empty()
+                    && parts.sender.is_none()
+                    && parts.output_schema.is_none()
+                    && parts.provider_switch.is_none()
+                    && notify.is_none()
+                    && mock_catalog.as_ref().is_some_and(|catalog| {
+                        catalog.enabled_adapter(&record.provider)
+                            == Some(pilsner_catalog::Adapter::Mock)
+                    })
+                {
+                    let (message, rows) = db.record_handled_prompt(
+                        &id,
+                        &key,
+                        ("/mock handled-command", "Mock command handled"),
+                        payload["clientMessageId"].as_str(),
+                        intent,
+                    )?;
+                    let mut result = json!({"ok":true,"accepted":true,"messageId":message});
+                    if detailed && rows.is_empty() {
+                        result["replayed"] = json!(true);
+                    }
+                    for row in rows {
+                        let _ = events.send(serde_json::to_value(row)?);
+                    }
+                    return Ok((None, result, behavior));
+                }
                 if !replay
                     && detailed
                     && parts.sender.is_some()

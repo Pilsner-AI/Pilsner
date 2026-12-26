@@ -388,6 +388,7 @@ impl Subscriptions {
                         | "failed"
                         | "cancelled"
                         | "user_message"
+                        | "handled_user_message"
                         | "usage_updated"
                         | "rewind"
                         | "provider_switch"

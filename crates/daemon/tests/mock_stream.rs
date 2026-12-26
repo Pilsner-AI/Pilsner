@@ -49,6 +49,73 @@ fn reply(rows: &[Value]) -> String {
 }
 
 #[tokio::test]
+async fn mock_handled_commands_keep_the_active_turn_and_replay_without_duplication() -> Result<()> {
+    let fixture = tempfile::tempdir()?;
+    let home = fixture.path().join("host");
+    init_home(&home)?;
+    fs::write(
+        home.join("config.json"),
+        serde_json::to_vec(&json!({
+            "listen":"127.0.0.1:0","providers":{"mock":{"adapter":"mock","probe":false}}
+        }))?,
+    )?;
+    let (daemon, mut client) = connect(&home).await?;
+    let agent = client
+        .request("agent.create", json!({
+            "provider":"mock","cwd":fixture.path(),"model":"one-minute-stream","prompt":"Stay running"
+        }))
+        .await?;
+    let id = agent["id"].as_str().unwrap();
+    logs(&mut client, id, |rows| count(rows, "text_delta") > 0).await?;
+    let request = json!({
+        "id":id,"prompt":"/mock handled-command","clientMessageId":"mock-command-client",
+        "activeTurnBehavior":"interrupt"
+    });
+    let first = client
+        .request_keyed("agent.send", request.clone(), "mock-command")
+        .await?;
+    assert_eq!(
+        client.request("agent.get", json!({"id":id})).await?["status"],
+        "running"
+    );
+    let rows = logs(&mut client, id, |rows| {
+        count(rows, "handled_assistant_message") == 1
+    })
+    .await?;
+    assert_eq!(count(&rows, "user_message"), 1);
+    assert_eq!(count(&rows, "cancelled"), 0);
+    assert_eq!(
+        rows.iter()
+            .find(|row| row["kind"] == "handled_user_message")
+            .unwrap()["data"],
+        json!({"text":"/mock handled-command","clientMessageId":"mock-command-client"})
+    );
+    assert_eq!(
+        rows.iter()
+            .find(|row| row["kind"] == "handled_assistant_message")
+            .unwrap()["data"]["text"],
+        "Mock command handled"
+    );
+    client.request("agent.stop", json!({"id":id})).await?;
+    logs(&mut client, id, |rows| count(rows, "cancelled") == 1).await?;
+    daemon.stop(&mut client).await?;
+
+    let (daemon, mut client) = connect(&home).await?;
+    let retry = client
+        .request_keyed("agent.send", request, "mock-command")
+        .await?;
+    assert_eq!(first["messageId"], retry["messageId"]);
+    let rows = logs(&mut client, id, |rows| count(rows, "cancelled") == 1).await?;
+    assert_eq!(count(&rows, "handled_user_message"), 1);
+    assert_eq!(count(&rows, "handled_assistant_message"), 1);
+    assert_eq!(
+        client.request("agent.get", json!({"id":id})).await?["status"],
+        "idle"
+    );
+    daemon.stop(&mut client).await
+}
+
+#[tokio::test]
 async fn mock_browser_options_stream_for_real_and_restore_response_sequence() -> Result<()> {
     let fixture = tempfile::tempdir()?;
     let home = fixture.path().join("host");

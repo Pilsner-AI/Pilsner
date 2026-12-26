@@ -106,9 +106,14 @@ impl Shape {
             "tool_call" => Kind::Tool,
             "provider_switch" => Kind::Switch,
             "rewind" => Kind::Rewind,
-            "error" | "failed" | "interrupted" | "steer_uncertain" | "compaction" | "todo" => {
-                Kind::Other
-            }
+            "error"
+            | "failed"
+            | "interrupted"
+            | "steer_uncertain"
+            | "compaction"
+            | "todo"
+            | "handled_user_message"
+            | "handled_assistant_message" => Kind::Other,
             _ => Kind::Hidden,
         };
         let flag: Option<bool> = row.get(2)?;

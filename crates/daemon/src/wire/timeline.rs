@@ -66,7 +66,7 @@ fn item(ev: &Event, features: ItemCapabilities, provider: &str, log: bool) -> Op
     let data = &ev.data;
     Some(match ev.kind.as_str() {
         "native" => log_activity::bundled_tool(data, provider, !log)?,
-        "user_message" => {
+        "user_message" | "handled_user_message" => {
             let mut item = json!({"type":"user_message","text":data["text"]});
             if let Some(images) = data["images"].as_array().filter(|v| !v.is_empty()) {
                 item["images"] = json!(images);
@@ -91,12 +91,12 @@ fn item(ev: &Event, features: ItemCapabilities, provider: &str, log: bool) -> Op
                     ));
                 }
             }
-            if data["steered"] != true {
+            if ev.kind == "user_message" && data["steered"] != true {
                 item["messageId"] = json!(format!("prompt:{}", ev.seq));
             }
             item
         }
-        "text_delta" | "assistant_message" => {
+        "text_delta" | "assistant_message" | "handled_assistant_message" => {
             json!({"type":"assistant_message","text":data["text"]})
         }
         "reasoning_delta" => json!({"type":"reasoning","text":data["text"]}),
