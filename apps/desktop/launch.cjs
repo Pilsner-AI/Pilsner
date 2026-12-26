@@ -229,11 +229,12 @@ void app
     renderer = await selectRenderer();
     const policies = join(__dirname, "dist/browser-features.cjs");
     if (bundledRenderer && (app.isPackaged || existsSync(policies))) {
-      const { extractOrigin, installAppSessionPermissions } = require(policies);
+      const { extractOrigin, installAppSessionPermissions, registerDialogHandlers } = require(policies);
       installAppSessionPermissions(session.defaultSession, {
         trustedOrigin: extractOrigin(renderer.href),
         isAppWindow: contents => registered.has(contents),
       });
+      registerDialogHandlers(isTrustedFrame);
     }
     await connectLocal();
     registerMenu = installMenu(ipcMain, {

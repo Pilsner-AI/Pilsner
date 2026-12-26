@@ -62,10 +62,19 @@ export async function showExternalProtocolPrompt({
   };
 }
 
-export function registerDialogHandlers(): void {
+export function registerDialogHandlers(
+  authorize?: (event: Electron.IpcMainInvokeEvent) => boolean,
+): void {
+  const parent = (event: Electron.IpcMainInvokeEvent) => {
+    const window = BrowserWindow.fromWebContents(event.sender);
+    if (!window || window.isDestroyed() || (authorize && !authorize(event))) {
+      throw new Error("Desktop dialog request refused");
+    }
+    return window;
+  };
   ipcMain.handle("paseo:dialog:ask", async (event, message: string, options?: AskOptions) => {
-    const win = BrowserWindow.fromWebContents(event.sender);
-    const result = await dialog.showMessageBox(win ?? BrowserWindow.getFocusedWindow()!, {
+    const win = parent(event);
+    const result = await dialog.showMessageBox(win, {
       type: resolveDialogType(options?.kind),
       title: options?.title ?? "Confirm",
       message,
@@ -79,8 +88,8 @@ export function registerDialogHandlers(): void {
   ipcMain.handle(
     "paseo:dialog:askWithCheckbox",
     async (event, message: string, options: AskWithCheckboxOptions) => {
-      const win = BrowserWindow.fromWebContents(event.sender);
-      const result = await dialog.showMessageBox(win ?? BrowserWindow.getFocusedWindow()!, {
+      const win = parent(event);
+      const result = await dialog.showMessageBox(win, {
         type: resolveDialogType(options.kind),
         title: options.title ?? "Confirm",
         message,
@@ -98,14 +107,14 @@ export function registerDialogHandlers(): void {
   );
 
   ipcMain.handle("paseo:dialog:open", async (event, options?: OpenOptions) => {
-    const win = BrowserWindow.fromWebContents(event.sender);
+    const win = parent(event);
     const properties: Electron.OpenDialogOptions["properties"] = [];
     if (options?.directory) properties.push("openDirectory");
     if (options?.createDirectory) properties.push("createDirectory");
     if (options?.multiple) properties.push("multiSelections");
     if (!options?.directory) properties.push("openFile");
 
-    const result = await dialog.showOpenDialog(win ?? BrowserWindow.getFocusedWindow()!, {
+    const result = await dialog.showOpenDialog(win, {
       title: options?.title,
       defaultPath: options?.defaultPath,
       properties,

@@ -33,6 +33,11 @@ if (process.isMainFrame && process.argv.includes("--pilsner-navigation")) {
     setCapturingShortcut: value => ipcRenderer.invoke("pilsner:menu:capture", value),
     showContextMenu: input => ipcRenderer.invoke("pilsner:menu:context", input),
   };
+  desktop.dialog = {
+    ask: (message, input) => ipcRenderer.invoke("paseo:dialog:ask", message, input),
+    askWithCheckbox: (message, input) => ipcRenderer.invoke("paseo:dialog:askWithCheckbox", message, input),
+    open: input => ipcRenderer.invoke("paseo:dialog:open", input),
+  };
 }
 
 const prefix = "--pilsner-listen=";
