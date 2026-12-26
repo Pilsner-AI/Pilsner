@@ -15,6 +15,7 @@ import {
   goBackInSettings,
   openCompactSettings,
   openHostSection,
+  seedSavedSettingsHosts,
   selectSettingsHost,
 } from "./settings";
 
@@ -125,6 +126,22 @@ export async function openAgentSkillsSettings(
   sandbox: AgentSkillsSandbox,
   options: { compact?: boolean } = {},
 ): Promise<void> {
+  if (process.env.PILSNER_E2E_BINARY) {
+    // Skills require a local owner. Attach the fixture's desktop bridge to that host.
+    const { serverId, port } = sandbox.daemon;
+    await seedSavedSettingsHosts(page, [
+      { serverId, label: "Skills host", endpoint: `127.0.0.1:${port}` },
+    ]);
+    await page.goto(buildNewWorkspaceRoute({ serverId }));
+    if (options.compact) {
+      await openCompactSettings(page, buildNewWorkspaceRoute({ serverId }));
+    } else {
+      await openSettings(page);
+    }
+    await openHostSection(page, serverId, "tools");
+    await expect(page.getByTestId("host-agent-skills-card")).toBeVisible();
+    return;
+  }
   await gotoAppShell(page);
   if (options.compact) {
     await openCompactSettings(page, buildNewWorkspaceRoute({ serverId: getServerId() }));

@@ -78,7 +78,9 @@ test.describe("Host agent skills", () => {
     const acceptedWarning = answerNextRemovalWarning(page, "accept");
     await saveSkillSelection(page);
     expect((await acceptedWarning).message()).toContain(
-      "Anything you added inside those skill folders",
+      process.env.PILSNER_E2E_BINARY
+        ? "Edited files and files you added are preserved."
+        : "Anything you added inside those skill folders",
     );
     await expectInstalledSkills(skills, retained);
     await expectSavedSelection(skills, { mode: "custom", skills: retained });
