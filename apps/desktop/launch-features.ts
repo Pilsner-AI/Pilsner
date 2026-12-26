@@ -6,5 +6,6 @@ export { createExternalUrlOpener } from "../workspace/packages/desktop/src/featu
 export { showExternalProtocolPrompt } from "../workspace/packages/desktop/src/features/dialogs";
 export { createDesktopSettingsCommandHandlers } from "../workspace/packages/desktop/src/settings/desktop-settings-commands";
 export { getDesktopSettingsStore } from "../workspace/packages/desktop/src/settings/desktop-settings-electron";
-export { parseOpenProjectPathFromArgv } from "../workspace/packages/desktop/src/open-project-routing";
+export { isExistingDirectoryAbsolutePath, parseOpenProjectPathFromArgv } from "../workspace/packages/desktop/src/open-project-routing";
 export { PendingOpenProjectStore } from "../workspace/packages/desktop/src/pending-open-project-store";
+export { registerWindowManager, setupWindowResizeEvents } from "../workspace/packages/desktop/src/window/window-manager";

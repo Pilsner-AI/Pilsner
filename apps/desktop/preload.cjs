@@ -31,6 +31,25 @@ if (process.isMainFrame && process.argv.includes("--pilsner-navigation")) {
     ready: () => ipcRenderer.invoke("pilsner:navigation:ready"),
   };
   desktop.getPendingOpenProject = () => ipcRenderer.invoke("pilsner:desktop:pending-open-project");
+  desktop.window = {
+    openNew: options => ipcRenderer.invoke("paseo:window:openNew", options),
+    getCurrentWindow: () => ({
+      minimize: () => ipcRenderer.invoke("paseo:window:minimize"),
+      close: () => ipcRenderer.invoke("paseo:window:close"),
+      toggleMaximize: () => ipcRenderer.invoke("paseo:window:toggleMaximize"),
+      isMaximized: () => ipcRenderer.invoke("paseo:window:isMaximized"),
+      setFullscreen: value => ipcRenderer.invoke("paseo:window:setFullscreen", value),
+      isFullscreen: () => ipcRenderer.invoke("paseo:window:isFullscreen"),
+      updateChrome: value => ipcRenderer.invoke("paseo:window:updateChrome", value),
+      setBadgeCount: count => ipcRenderer.invoke("paseo:window:setBadgeCount", count),
+      onResized(handler) {
+        if (typeof handler !== "function") return;
+        const listener = (_event, payload) => handler(payload);
+        ipcRenderer.on("paseo:window:resized", listener);
+        return () => ipcRenderer.removeListener("paseo:window:resized", listener);
+      },
+    }),
+  };
   desktop.invoke = (command, args) => ipcRenderer.invoke("pilsner:desktop:settings", command, args);
   desktop.notification = {
     isSupported: () => ipcRenderer.invoke("paseo:notification:isSupported"),

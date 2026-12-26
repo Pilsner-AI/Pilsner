@@ -145,17 +145,24 @@ export function applyMacWindowControlsUpdate(input: {
   });
 }
 
-export function registerWindowManager(input: { mode: DesktopWindowChromeMode }): void {
+export function registerWindowManager(input: {
+  mode: DesktopWindowChromeMode;
+  authorize?: (event: Electron.IpcMainInvokeEvent) => boolean;
+}): void {
+  const find = (event: Electron.IpcMainInvokeEvent) => {
+    if (input.authorize && !input.authorize(event)) throw new Error("Desktop window request refused.");
+    return BrowserWindow.fromWebContents(event.sender);
+  };
   ipcMain.handle("paseo:window:minimize", (event) => {
-    BrowserWindow.fromWebContents(event.sender)?.minimize();
+    find(event)?.minimize();
   });
 
   ipcMain.handle("paseo:window:close", (event) => {
-    BrowserWindow.fromWebContents(event.sender)?.close();
+    find(event)?.close();
   });
 
   ipcMain.handle("paseo:window:toggleMaximize", (event) => {
-    const win = BrowserWindow.fromWebContents(event.sender);
+    const win = find(event);
     if (!win) return;
     if (win.isMaximized()) {
       win.unmaximize();
@@ -165,20 +172,21 @@ export function registerWindowManager(input: { mode: DesktopWindowChromeMode }):
   });
 
   ipcMain.handle("paseo:window:isFullscreen", (event) => {
-    const win = BrowserWindow.fromWebContents(event.sender);
+    const win = find(event);
     return win?.isFullScreen() ?? false;
   });
 
   ipcMain.handle("paseo:window:isMaximized", (event) => {
-    return BrowserWindow.fromWebContents(event.sender)?.isMaximized() ?? false;
+    return find(event)?.isMaximized() ?? false;
   });
 
   ipcMain.handle("paseo:window:setFullscreen", (event, fullscreen: unknown) => {
     if (typeof fullscreen !== "boolean") return;
-    BrowserWindow.fromWebContents(event.sender)?.setFullScreen(fullscreen);
+    find(event)?.setFullScreen(fullscreen);
   });
 
-  ipcMain.handle("paseo:window:setBadgeCount", (_event, count?: unknown) => {
+  ipcMain.handle("paseo:window:setBadgeCount", (event, count?: unknown) => {
+    if (!find(event)) return;
     if (process.platform === "darwin" || process.platform === "linux") {
       const badgeCount = readBadgeCount(count);
       try {
@@ -194,7 +202,7 @@ export function registerWindowManager(input: { mode: DesktopWindowChromeMode }):
   });
 
   ipcMain.handle("paseo:window:updateChrome", (event, update?: unknown) => {
-    const win = BrowserWindow.fromWebContents(event.sender);
+    const win = find(event);
     if (!win) {
       return;
     }

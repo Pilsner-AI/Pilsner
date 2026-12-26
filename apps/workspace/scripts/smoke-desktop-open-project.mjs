@@ -20,6 +20,7 @@ delete env.PILSNER_DESKTOP_RENDERER;
 const coldPath = join(root, "cold project");
 const secondPath = join(root, "running project");
 const pendingPath = join(root, "pending project");
+const inAppPath = join(root, "in app project");
 const file = join(root, "not-a-directory");
 const readPending = page => page.evaluate(() => window.paseoDesktop.getPendingOpenProject());
 const projectRow = (page, name) => page.locator('[data-testid^="sidebar-project-row-"]')
@@ -27,7 +28,7 @@ const projectRow = (page, name) => page.locator('[data-testid^="sidebar-project-
 const launchAgain = (...args) => execFileSync(executable, args, { env, cwd: root, timeout: 10000, stdio: "pipe" });
 let application;
 try {
-  for (const dir of [home, coldPath, secondPath, pendingPath]) mkdirSync(dir, { mode: 0o700 });
+  for (const dir of [home, coldPath, secondPath, pendingPath, inAppPath]) mkdirSync(dir, { mode: 0o700 });
   writeFileSync(file, "not a directory");
   writeFileSync(join(home, "config.json"), JSON.stringify({
     listen: "127.0.0.1:0",
@@ -71,7 +72,7 @@ try {
   assert.equal(await third.title(), "Pending project fixture");
   assert.equal(await readPending(first), null);
   assert.equal(await readPending(second), null);
-  assert.equal(await application.evaluate(async ({ app, BrowserWindow }) => {
+  assert.deepEqual(await application.evaluate(async ({ app, BrowserWindow }) => {
     const other = new BrowserWindow({
       show: false,
       webPreferences: {
@@ -81,11 +82,15 @@ try {
     });
     try {
       await other.loadURL("pilsner-app://workspace/");
-      return await other.webContents.executeJavaScript("window.paseoDesktop.getPendingOpenProject()");
+      return await other.webContents.executeJavaScript(`Promise.all([
+        window.paseoDesktop.getPendingOpenProject(),
+        window.paseoDesktop.window.openNew().then(() => false, error => error.message.includes("request refused")),
+        window.paseoDesktop.window.getCurrentWindow().isMaximized().then(() => false, error => error.message.includes("request refused")),
+      ])`);
     } finally {
       other.destroy();
     }
-  }), null);
+  }), [null, true, true]);
   assert.equal(await readPending(third), pendingPath);
   assert.equal(await readPending(third), null);
   console.log("PASS: only the registered target window can consume its path, and consumption is one-time.");
@@ -105,6 +110,32 @@ try {
   assert.equal(application.windows().length, 3);
   assert.equal(await readPending(third), null);
   console.log("PASS: file, missing and relative paths do not launch another project window.");
+
+  await assert.rejects(first.evaluate(path => window.paseoDesktop.window.openNew({ pendingOpenProjectPath: path }), file),
+    /Select an existing local directory/);
+  const fourthPending = application.waitForEvent("window", { timeout: 15000 });
+  await first.evaluate(path => window.paseoDesktop.window.openNew({ pendingOpenProjectPath: path }), inAppPath);
+  const fourth = await fourthPending;
+  await projectRow(fourth, "in app project").waitFor();
+  assert.equal(await readPending(first), null);
+  assert.equal(await readPending(fourth), null);
+  await fourth.evaluate(() => {
+    window.smokeResized = 0;
+    window.paseoDesktop.window.getCurrentWindow().onResized(() => window.smokeResized++);
+  });
+  const nativeFourth = await application.browserWindow(fourth);
+  await nativeFourth.evaluate(win => win.setSize(700, 580));
+  await fourth.waitForFunction(() => window.smokeResized > 0);
+  const state = await fourth.evaluate(async () => {
+    const win = window.paseoDesktop.window.getCurrentWindow();
+    return [await win.isMaximized(), await win.isFullscreen()];
+  });
+  assert.deepEqual(state, await nativeFourth.evaluate(win => [win.isMaximized(), win.isFullScreen()]));
+  const closed = fourth.waitForEvent("close");
+  void fourth.evaluate(() => window.paseoDesktop.window.getCurrentWindow().close()).catch(() => {});
+  await closed;
+  assert.equal(application.windows().length, 3);
+  console.log("PASS: the renderer opens a project in its own native window, receives its resize, and closes only that window.");
 } finally {
   if (application) await application.close();
   rmSync(root, { recursive: true, force: true });

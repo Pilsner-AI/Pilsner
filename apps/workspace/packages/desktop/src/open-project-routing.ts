@@ -4,7 +4,7 @@ import path from "node:path";
 const OPEN_PROJECT_FLAG = "--open-project";
 const OPEN_PROJECT_IGNORED_ARG_PREFIXES = ["-psn_", "--no-sandbox"];
 
-function isExistingDirectoryAbsolutePath(candidate: string): boolean {
+export function isExistingDirectoryAbsolutePath(candidate: string): boolean {
   if (!path.isAbsolute(candidate) || !existsSync(candidate)) {
     return false;
   }

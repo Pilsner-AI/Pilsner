@@ -232,6 +232,7 @@ function open({ route = null, projectPath = null } = {}) {
     },
   });
   registered.add(window.webContents);
+  launchFeatures?.setupWindowResizeEvents(window);
   if (projectPath) {
     const id = window.webContents.id;
     pendingProjects.set(id, projectPath);
@@ -285,6 +286,19 @@ void app
     renderer = await selectRenderer();
     if (launchFeatures) {
       installOpener();
+      launchFeatures.registerWindowManager({
+        mode: process.platform === "darwin" ? "native-mac" : process.platform === "linux" ? "custom-linux" : "custom-windows",
+        authorize: isTrustedFrame,
+      });
+      ipcMain.handle("paseo:window:openNew", (event, input) => {
+        if (!isTrustedFrame(event)) throw new Error("Desktop window request refused.");
+        const projectPath = input?.pendingOpenProjectPath;
+        if (projectPath != null && (typeof projectPath !== "string" || projectPath.length > 4096 ||
+            !launchFeatures.isExistingDirectoryAbsolutePath(projectPath))) {
+          throw new Error("Select an existing local directory.");
+        }
+        open({ projectPath });
+      });
       launchFeatures.registerNotificationHandlers({
         trust: isTrustedFrame,
         icon: app.isPackaged ? join(process.resourcesPath, "icon.png") : undefined,

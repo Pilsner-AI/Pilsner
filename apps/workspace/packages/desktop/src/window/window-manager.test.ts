@@ -12,6 +12,8 @@ import {
   resolveWindowBounds,
 } from "./window-manager";
 
+vi.mock("electron", () => ({}));
+
 function hasOpenLinkAction(items: ReturnType<typeof buildStandardContextMenuItems>): boolean {
   return items.some((item) => item.label?.startsWith("Open Link"));
 }
