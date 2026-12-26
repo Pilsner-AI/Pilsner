@@ -15,11 +15,38 @@ use std::{
 };
 
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_OBSERVED_TRANSFER: u64 = 64 * 1024 * 1024;
 
 pub(crate) struct Watch {
     cwd: String,
     path: String,
     last: Value,
+    large_stamp: Option<LargeStamp>,
+}
+
+#[derive(PartialEq, Eq)]
+struct LargeStamp {
+    size: u64,
+    modified: String,
+    #[cfg(unix)]
+    changed: (i64, i64),
+    #[cfg(unix)]
+    inode: (u64, u64),
+}
+
+impl LargeStamp {
+    fn of(metadata: &cap_std::fs::Metadata) -> Result<Self> {
+        #[cfg(unix)]
+        use cap_std::fs::MetadataExt;
+        Ok(Self {
+            size: metadata.len(),
+            modified: timestamp(metadata)?,
+            #[cfg(unix)]
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
+            #[cfg(unix)]
+            inode: (metadata.dev(), metadata.ino()),
+        })
+    }
 }
 
 struct Data {
@@ -95,23 +122,55 @@ fn version(cwd: &str, path: &str, data: &Data) -> Value {
         "revision":data.revision,"kind":data.kind,"mimeType":data.mime})
 }
 
-async fn watch_version(roots: &[PathBuf], blocked: &[PathBuf], cwd: &str, path: &str) -> Value {
-    let outcome = async {
+async fn watch_version(
+    roots: &[PathBuf],
+    blocked: &[PathBuf],
+    cwd: &str,
+    path: &str,
+    previous: Option<&Watch>,
+) -> (Value, Option<LargeStamp>) {
+    let result = async {
         let root = root(roots, blocked, cwd).await?;
         let relative = relative(path)?;
         permit(&root, &relative, blocked)?;
-        read(&root, &relative, MAX_BYTES).await
-    }
-    .await;
-    match outcome {
-        Ok(data) => version(cwd, path, &data),
-        Err(e)
-            if e.downcast_ref::<io::Error>()
-                .is_some_and(|e| e.kind() == io::ErrorKind::NotFound) =>
-        {
-            json!({"status":"missing","cwd":cwd,"path":path})
+        let metadata = stat(&root, &relative)?;
+        ensure!(metadata.is_file(), "Workspace path is not a regular file");
+        if metadata.len() <= MAX_BYTES {
+            return Ok((version(cwd, path, &read(&root, &relative, MAX_BYTES).await?), None));
         }
-        Err(e) => json!({"status":"error","cwd":cwd,"path":path,"error":e.to_string()}),
+        let stamp = LargeStamp::of(&metadata)?;
+        if let Some(previous) = previous
+            && previous.large_stamp.as_ref() == Some(&stamp)
+        {
+            return Ok((previous.last.clone(), Some(stamp)));
+        }
+        let file = crate::download::open_transfer(roots, blocked, cwd, path, MAX_OBSERVED_TRANSFER).await?;
+        ensure!(LargeStamp::of(&stat(&root, &relative)?)? == stamp, "File changed while being read");
+        let kind = if file.mime_type.starts_with("image/") {
+            "image"
+        } else if file.is_text {
+            "text"
+        } else {
+            "binary"
+        };
+        Ok((json!({"status":"ready","cwd":cwd,"path":path,"size":file.size,
+            "modifiedAt":file.modified_at,"revision":file.revision,"kind":kind,"mimeType":file.mime_type}), Some(stamp)))
+    }.await;
+    match result {
+        Ok(version) => version,
+        Err(e)
+            if e.chain().any(|source| {
+                source
+                    .downcast_ref::<io::Error>()
+                    .is_some_and(|e| e.kind() == io::ErrorKind::NotFound)
+            }) =>
+        {
+            (json!({"status":"missing","cwd":cwd,"path":path}), None)
+        }
+        Err(e) => (
+            json!({"status":"error","cwd":cwd,"path":path,"error":e.to_string()}),
+            None,
+        ),
     }
 }
 
@@ -122,7 +181,9 @@ pub(crate) async fn refresh(
 ) -> Vec<Frame> {
     let mut output = Vec::new();
     for (id, watch) in &mut session.files {
-        let next = watch_version(roots, blocked, &watch.cwd, &watch.path).await;
+        let (next, stamp) =
+            watch_version(roots, blocked, &watch.cwd, &watch.path, Some(watch)).await;
+        watch.large_stamp = stamp;
         if next != watch.last {
             output.push(json_frame(
                 "fs.file.update",
@@ -171,7 +232,7 @@ pub(crate) async fn handle(
             {
                 json!({"status":"error","cwd":cwd,"path":path,"error":"Too many file subscriptions"})
             } else {
-                let initial = watch_version(roots, blocked, cwd, path).await;
+                let (initial, large_stamp) = watch_version(roots, blocked, cwd, path, None).await;
                 if initial["status"] != "error" {
                     session.files.insert(
                         identifier.clone(),
@@ -179,6 +240,7 @@ pub(crate) async fn handle(
                             cwd: cwd.into(),
                             path: path.into(),
                             last: initial.clone(),
+                            large_stamp,
                         },
                     );
                 }
@@ -388,7 +450,11 @@ async fn write(
     let root = root(roots, blocked, cwd).await?;
     let target = relative(path)?;
     permit(&root, &target, blocked)?;
-    let before = watch_version(roots, blocked, cwd, path).await;
+    let metadata = stat(&root, &target);
+    if let Ok(metadata) = metadata {
+        ensure!(metadata.len() <= MAX_BYTES, "File is too large to edit");
+    }
+    let (before, _) = watch_version(roots, blocked, cwd, path, None).await;
     if before["status"] == "error" {
         anyhow::bail!(
             "{}",
@@ -403,6 +469,12 @@ async fn write(
     if before["status"] != "ready" || !matches {
         return Ok(json!({"status":"conflict","version":before}));
     }
+    ensure!(
+        before["size"]
+            .as_u64()
+            .is_some_and(|size| size <= MAX_BYTES),
+        "File is too large to edit"
+    );
     let content = m["content"].as_str().context("File content is required")?;
     let arg = match m["contentEncoding"].as_str().unwrap_or("utf-8") {
         "utf-8" => {

@@ -597,3 +597,62 @@ fn capture_binary(frames: &[Frame]) -> Vec<Vec<u8>> {
         })
         .collect()
 }
+
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+#[tokio::test]
+async fn large_text_files_are_observed_but_cannot_be_replaced_by_editor_writes() {
+    use std::io::{Seek, SeekFrom, Write};
+
+    let (_dir, root) = fixture();
+    let path = root.join("large.txt");
+    const SIZE: usize = 9 * 1024 * 1024;
+    fs::write(&path, vec![b'a'; SIZE]).unwrap();
+    let bridge = Bridge::default();
+    let mut session = Session::default();
+    let reply = handle(
+        &bridge,
+        &mut session,
+        &root,
+        &[],
+        json!({"type":"fs.file.subscribe.request","path":"large.txt","subscriptionId":"large"}),
+    )
+    .await;
+    let initial = &payload(&reply[0], "fs.file.subscribe.response")["initial"];
+    assert_eq!(initial["status"], "ready");
+    assert_eq!(initial["kind"], "text");
+    assert_eq!(initial["size"], SIZE);
+    assert!(
+        bridge
+            .refresh(&mut session, std::slice::from_ref(&root), &[])
+            .await
+            .is_empty()
+    );
+
+    let mut file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.seek(SeekFrom::End(-1)).unwrap();
+    file.write_all(b"b").unwrap();
+    let updates = bridge
+        .refresh(&mut session, std::slice::from_ref(&root), &[])
+        .await;
+    let version = &payload(&updates[0], "fs.file.update")["version"];
+    assert_eq!(version["size"], SIZE);
+    assert_ne!(version["revision"], initial["revision"]);
+
+    let reply = handle(
+        &bridge,
+        &mut session,
+        &root,
+        &[],
+        json!({"type":"fs.file.write.request","path":"large.txt","content":"replacement",
+               "expectedModifiedAt":version["modifiedAt"],"expectedRevision":version["revision"]}),
+    )
+    .await;
+    assert_eq!(
+        payload(&reply[0], "fs.file.write.response")["result"]["status"],
+        "error"
+    );
+    assert_eq!(fs::metadata(path).unwrap().len(), SIZE as u64);
+}

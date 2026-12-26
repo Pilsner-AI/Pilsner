@@ -11,6 +11,7 @@ use std::{collections::HashSet, sync::Arc};
 use tokio::{io::AsyncReadExt, sync::OwnedSemaphorePermit};
 
 const CHUNK: usize = 64 * 1024;
+const DEFAULT_MAX: u64 = 50 * 1024 * 1024;
 const SIZE_ERROR: &str = "File is too large to display";
 
 pub(super) fn requested(m: &Value) -> bool {
@@ -21,7 +22,7 @@ pub(super) fn requested(m: &Value) -> bool {
         && m["acceptBinary"] == true
         && m["maxBytes"]
             .as_u64()
-            .is_some_and(|max| max > 8 * 1024 * 1024)
+            .is_none_or(|max| max > 8 * 1024 * 1024)
 }
 
 type Next = BoxFuture<'static, (Read, Frame, bool)>;
@@ -122,6 +123,12 @@ impl Read {
             Err(error) => {
                 let reason = if error.to_string() == SIZE_ERROR {
                     SIZE_ERROR
+                } else if error.chain().any(|cause| {
+                    cause
+                        .downcast_ref::<std::io::Error>()
+                        .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound)
+                }) {
+                    "File not found"
                 } else {
                     "File transfer unavailable"
                 };
@@ -149,7 +156,7 @@ impl Read {
         self.request["workspaceId"] = json!(scope.id);
         self.authorize()?;
         let path = self.request["path"].as_str().context("Missing path")?;
-        let max = self.request["maxBytes"].as_u64().context("Missing limit")?;
+        let max = self.request["maxBytes"].as_u64().unwrap_or(DEFAULT_MAX);
         let file = download::open_transfer(
             std::slice::from_ref(&scope.root),
             &scope.blocked,

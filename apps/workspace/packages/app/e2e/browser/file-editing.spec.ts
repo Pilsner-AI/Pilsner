@@ -143,21 +143,34 @@ async function seedAgentWithFileLink(input: LinkedFile) {
 }
 
 test.describe("CodeMirror workspace file editing", () => {
-  test("downloads an assistant-linked binary outside the workspace", async ({ page }, testInfo) => {
-    const filePath = testInfo.outputPath("outside.bin");
+  test("downloads authorized assistant-linked binaries byte for byte", async ({ page }, testInfo) => {
+    const outside = testInfo.outputPath("outside.bin");
     const source = Buffer.from([0, 1, 128, 255]);
-    await writeFile(filePath, source);
+    await writeFile(outside, source);
     const session = await seedMockAgentWorkspace({
-      repoPrefix: "outside-binary-",
-      title: "Outside binary",
-      initialPrompt: "Show the file",
-      featureValues: { mockAssistantResponse: `[Open binary](${filePath})` },
+      repoPrefix: "binary-link-",
+      title: "Binary links",
+      initialPrompt: "Show the files",
+      featureValues: {
+        mockAssistantResponse: `[Outside binary](${outside}) [Workspace binary](inside.bin)`,
+      },
     });
     try {
+      await writeFile(path.join(session.cwd, "inside.bin"), source);
       await openAgentRoute(page, session);
-      await openAssistantMarkdownLink(page, "Open binary");
+      await openAssistantMarkdownLink(page, "Outside binary");
+      if (process.env.PILSNER_E2E_BINARY) {
+        // A model-generated path cannot grant access to another filesystem root.
+        await expect(page.getByText("Workspace is not authorized", { exact: true })).toBeVisible();
+        await expect(page.getByRole("button", { name: "Download", exact: true })).toHaveCount(0);
+        await returnToAssistant(page, session.agentId);
+        await openAssistantMarkdownLink(page, "Workspace binary");
+      }
+
       const downloaded = await downloadFileFromPreview(page);
-      expect(downloaded.suggestedFilename()).toBe("outside.bin");
+      expect(downloaded.suggestedFilename()).toBe(
+        process.env.PILSNER_E2E_BINARY ? "inside.bin" : "outside.bin",
+      );
       const savedFile = testInfo.outputPath("downloaded.bin");
       await downloaded.saveAs(savedFile);
       expect(await readFile(savedFile)).toEqual(source);
