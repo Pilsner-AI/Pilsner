@@ -162,7 +162,8 @@ def exercise(binary, root):
         assert (path / "retained.local").read_text() == "untracked\n"
         assert (repo / "tracked").read_text() == "original\n"
         assert git("-C", path, "branch", "--show-current") == "archive-fixture"
-        assert not json.loads(call("rpc", "agent.get", json.dumps({"id": agent}), "--json"))["archived"]
+        # Workspace archival cascades to idle agents in the same workspace.
+        assert json.loads(call("rpc", "agent.get", json.dumps({"id": agent}), "--json"))["archived"]
 
         host.restart()
         assert archived_record("--key", "archive-fixture", **scope) == result

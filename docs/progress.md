@@ -7,7 +7,7 @@
   exposed chunked `IncompleteRead` failures; `cf137e12` now preserves those
   partial bytes and resumes from the exact offset. Four local regression tests
   cover interrupted, chunked, corrupt-partial and URL-validation paths. The
-  runner retry is active in Actions run `51964221197`.
+  runner retry is active in Actions run `51964371305`.
 - `0bf2733a` advances a paid entitlement when Stripe confirms a plan change
   with a later expiration and unchanged machine quantity. Billing unit,
   payment fixture and strict Clippy checks pass. The monthly-to-annual
