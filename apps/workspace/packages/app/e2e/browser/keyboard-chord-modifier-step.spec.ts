@@ -71,4 +71,19 @@ test.describe("Multi-step shortcut", () => {
     await page.keyboard.press("j");
     await expectCommandCenterOpen(page);
   });
+
+  test("keeps undo and deletion with the focused command center search field", async ({ page }) => {
+    await gotoAppShell(page);
+    const panel = await openCommandCenter(page);
+    const search = panel.getByTestId("command-center-input");
+    await expect(search).toBeFocused();
+    await page.keyboard.press("q");
+    await expect(search).toHaveValue("q");
+    await page.keyboard.press("Control+z");
+    await expect(search).toHaveValue("");
+    await page.keyboard.press("q");
+    await page.keyboard.press("Backspace");
+    await expect(search).toHaveValue("");
+    await expect(panel).toBeVisible();
+  });
 });
