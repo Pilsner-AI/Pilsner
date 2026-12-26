@@ -69,12 +69,19 @@ fn claude_results<'a>(
     )
 }
 
-/// Only the two normalized event types are safe to show in ordinary timelines.
+/// Ordinary timelines expose only normalized, allowlisted tool events.
 pub(super) fn bundled_tool(data: &Value, provider: &str, show_detail: bool) -> Option<Value> {
     let payload = &data["payload"];
     let id = payload["callId"].as_str()?;
     let status = payload["status"].as_str()?;
     match data["kind"].as_str()? {
+        "mock_tool_call"
+            if provider == "mock" && id.starts_with("mock-command:") && status == "completed" =>
+        {
+            let mut row = tool(provider, id, "Bash", status)?;
+            row["detail"] = json!({"type":"shell","command":"fixture command"});
+            Some(row)
+        }
         "hoplite_workspace_phase" if id.starts_with("hoplite-run-phase:") => {
             let mut row = tool(provider, id, "Workspace", status)?;
             row["name"] = json!("Hoplite workspace");

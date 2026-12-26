@@ -1,5 +1,7 @@
 import { expect, type Locator, type TestInfo, type Page } from "@playwright/test";
+import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { buildAgentRoute, seedMockAgentWorkspace, type MockAgentWorkspace } from "./mock-agent";
+import { connectDaemonClient } from "./daemon-client-loader";
 import { readReplicaCache } from "./replica-cache-storage";
 import {
   delayAgentBootstrapTailResponse,
@@ -170,6 +172,9 @@ export async function seedItemPagedToolGroupTimeline(): Promise<ItemPagedToolGro
   for (let index = 0; index < newerTurns; index += 1) {
     await sendTurn(shortTurnPrompt("newer", index));
   }
+  if (process.env.PILSNER_E2E_BINARY) {
+    await expectRawItemPagesComplete(agent.agentId, totalCommands);
+  }
 
   return {
     ...agent,
@@ -177,6 +182,39 @@ export async function seedItemPagedToolGroupTimeline(): Promise<ItemPagedToolGro
     totalCommands,
     loadedCommands,
   };
+}
+
+async function expectRawItemPagesComplete(agentId: string, totalCommands: number): Promise<void> {
+  const client = await connectDaemonClient<
+    Pick<DaemonClient, "connect" | "close" | "fetchAgentTimeline">
+  >({ clientIdPrefix: "timeline-raw-item-pages" });
+  try {
+    const options = { wholeTurns: false, projection: "canonical" } as const;
+    const full = await client.fetchAgentTimeline(agentId, { ...options, limit: 1_000 });
+    const entries: typeof full.entries = [];
+    let page = await client.fetchAgentTimeline(agentId, { ...options, limit: ITEM_PAGE_SIZE });
+    for (let pages = 1; ; pages += 1) {
+      entries.unshift(...page.entries);
+      if (!page.hasOlder) break;
+      expect(pages).toBeLessThan(10);
+      if (!page.startCursor) throw new Error("raw history page is missing its start cursor");
+      page = await client.fetchAgentTimeline(agentId, {
+        ...options,
+        direction: "before",
+        cursor: page.startCursor,
+        limit: ITEM_PAGE_SIZE,
+      });
+    }
+    expect(full.hasOlder).toBe(false);
+    expect(entries).toEqual(full.entries);
+    const commands = entries.flatMap(({ item }) =>
+      item.type === "tool_call" && item.name === "Bash" ? [item.callId] : [],
+    );
+    expect(commands).toHaveLength(totalCommands);
+    expect(new Set(commands).size).toBe(totalCommands);
+  } finally {
+    await client.close();
+  }
 }
 
 export async function useChatDisplay(

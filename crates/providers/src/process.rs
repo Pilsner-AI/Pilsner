@@ -370,9 +370,15 @@ fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
         let mut tasks = fixture
             .todo_stress(&request.prompt)
             .map_or(0..0, |count| 0..count);
+        let tool_count = fixture.tool_stress(&request.prompt).unwrap_or(0);
+        let mut tools = 0..tool_count;
+        let tool_group = (tool_count != 0).then(uuid::Uuid::new_v4);
         if !request.prompt.is_empty() {
             reasoning = fixture.reasoning();
-            if !tasks.is_empty() {
+            if !tools.is_empty() {
+                interval = Duration::ZERO;
+                chunks.push_back(format!("Completed {tool_count} commands"));
+            } else if !tasks.is_empty() {
                 interval = Duration::ZERO;
             } else if let Some((output, delay)) =
                 fixture.output(&request.prompt, timed_model.as_deref())
@@ -413,7 +419,7 @@ fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
                             return;
                         }
                         Operation::Steer(next) => {
-                            let streaming = reasoning.is_some() || !tasks.is_empty() || !chunks.is_empty() || complete_at_next_tick;
+                            let streaming = reasoning.is_some() || !tools.is_empty() || !tasks.is_empty() || !chunks.is_empty() || complete_at_next_tick;
                             let text = if streaming {
                                 format!("\nFixture received: {next}\n")
                             } else {
@@ -431,11 +437,19 @@ fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
                     }
                 }
                 permit = async { sleep_until(due).await; event_tx.reserve().await },
-                    if reasoning.is_some() || !tasks.is_empty() || !chunks.is_empty() || complete_at_next_tick =>
+                    if reasoning.is_some() || !tools.is_empty() || !tasks.is_empty() || !chunks.is_empty() || complete_at_next_tick =>
                 {
                     let Ok(permit) = permit else { return };
                     if let Some(text) = reasoning.take() {
                         permit.send(ProviderEvent::ReasoningDelta { text });
+                    } else if let (Some(group), Some(index)) = (tool_group, tools.next()) {
+                        permit.send(ProviderEvent::Native {
+                            kind: "mock_tool_call".into(),
+                            payload: json!({
+                                "callId":format!("mock-command:{group}:{index}"),
+                                "status":"completed"
+                            }),
+                        });
                     } else if let Some(index) = tasks.next() {
                         permit.send(ProviderEvent::Todo {
                             text: format!("stress-update-{index}"),

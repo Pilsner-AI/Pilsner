@@ -374,6 +374,33 @@ function withoutWholeTurnPages(message: WebSocketMessage): WebSocketMessage {
   return JSON.stringify(envelope);
 }
 
+function visibleItemPage(
+  message: WebSocketMessage,
+  agentId: string,
+  limit: number,
+): WebSocketMessage {
+  const envelope = parseWebSocketJson(message) as {
+    type?: string;
+    message?: { type?: string; payload?: Record<string, unknown> };
+  } | null;
+  const payload = envelope?.message?.payload;
+  if (
+    envelope?.type !== "session" ||
+    envelope.message?.type !== "fetch_agent_timeline_response" ||
+    payload?.agentId !== agentId ||
+    (payload.direction !== "tail" && payload.direction !== "before") ||
+    !Array.isArray(payload.entries) ||
+    payload.entries.length <= limit
+  ) {
+    return message;
+  }
+  const entries = payload.entries.slice(-limit);
+  payload.entries = entries;
+  payload.startCursor = { epoch: payload.epoch, seq: entries[0].seqStart };
+  payload.hasOlder = true;
+  return JSON.stringify(envelope);
+}
+
 export async function holdAgentOlderTimelinePages(
   page: Page,
   agentId: string,
@@ -387,6 +414,8 @@ export async function holdAgentOlderTimelinePages(
   const ownedEntries = new Map<string, string>();
   const releasedPages = new Set<number>();
   const delayedForwards = new Map<number, Array<() => void>>();
+  const legacyVisiblePage = options.itemPagedHost && Boolean(process.env.PILSNER_E2E_BINARY);
+  let itemPageLimit = 40;
 
   const routePattern =
     daemonPort === undefined ? daemonWsRoutePattern() : wsRoutePatternForPort(String(daemonPort));
@@ -401,10 +430,27 @@ export async function holdAgentOlderTimelinePages(
       ) {
         requestCount += 1;
       }
+      if (
+        legacyVisiblePage &&
+        sessionMessage?.type === "fetch_agent_timeline_request" &&
+        sessionMessage.agentId === agentId &&
+        (sessionMessage.direction === "tail" || sessionMessage.direction === "before")
+      ) {
+        if (typeof sessionMessage.limit === "number") itemPageLimit = sessionMessage.limit;
+        // Rust limits raw records, including lifecycle records. Read ahead to
+        // emulate the older host's limit on the number of visible timeline items.
+        const envelope = parseWebSocketJson(message) as { message: Record<string, unknown> };
+        envelope.message.limit = 1_000;
+        server.send(JSON.stringify(envelope));
+        return;
+      }
       server.send(message);
     });
     server.onMessage((received) => {
-      const message = options.itemPagedHost ? withoutWholeTurnPages(received) : received;
+      const legacyMessage = options.itemPagedHost ? withoutWholeTurnPages(received) : received;
+      const message = legacyVisiblePage
+        ? visibleItemPage(legacyMessage, agentId, itemPageLimit)
+        : legacyMessage;
       const sessionMessage = getSessionMessage(message);
       const payload = sessionMessage ? getPayload(sessionMessage) : null;
       if (

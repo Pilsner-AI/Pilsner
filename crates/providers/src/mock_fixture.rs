@@ -134,7 +134,7 @@ impl MockFixture {
         if let Some(response) = self.responses.get(self.cursor).or(self.response.as_ref()) {
             return Some((vec![response.clone()], Duration::ZERO));
         }
-        if let Some(count) = stress_count(prompt, true) {
+        if let Some(count) = stress_count(prompt, Some("coalesced")) {
             return Some((
                 (0..count)
                     .map(|index| format!("stress-update-{index}"))
@@ -162,7 +162,20 @@ impl MockFixture {
         {
             return None;
         }
-        stress_count(prompt, false)
+        stress_count(prompt, None)
+    }
+
+    pub(crate) fn tool_stress(&self, prompt: &str) -> Option<usize> {
+        if self.stream.is_some()
+            || self
+                .responses
+                .get(self.cursor)
+                .or(self.response.as_ref())
+                .is_some()
+        {
+            return None;
+        }
+        stress_count(prompt, Some("tool")).map(|count| count.min(120))
     }
 }
 
@@ -183,14 +196,14 @@ fn model_duration(model: Option<&str>) -> Option<u32> {
     }
 }
 
-fn stress_count(prompt: &str, coalesced: bool) -> Option<usize> {
+fn stress_count(prompt: &str, mode: Option<&str>) -> Option<usize> {
     let words: Vec<_> = prompt.split_ascii_whitespace().collect();
     words
-        .windows(if coalesced { 6 } else { 5 })
+        .windows(if mode.is_some() { 6 } else { 5 })
         .find_map(|window| {
             let (emit, count, agent, stream, updates) = match window {
-                [emit, count, mode, agent, stream, updates]
-                    if mode.eq_ignore_ascii_case("coalesced") =>
+                [emit, count, actual_mode, agent, stream, updates]
+                    if mode.is_some_and(|expected| actual_mode.eq_ignore_ascii_case(expected)) =>
                 {
                     (emit, count, agent, stream, updates)
                 }
