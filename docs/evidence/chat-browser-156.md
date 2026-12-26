@@ -21,3 +21,19 @@ The isolated Chromium runs used the Rust host and the fresh `timeline-browser-15
 - `second-port.log`: online replacement passed using a distinct loopback listener, real pong latency, and the ordinary adaptive selector. Both chats remained synchronized. Synthetic authentication stayed inside the Node fixture.
 
 The original five timeline specs passed together in `evidence/timeline-browser-155/integrated-run.log`: 39 passed, one directory plugin case skipped. The corresponding `timeline-evidence.md` records each run and per-spec totals.
+
+## Residual rerun
+
+A fresh browser export from the integrated host and the second-port fixture was used for these runs. The browser cases, Rust build, and test output are in `evidence/chat-residual-156` on the Meshify SSD.
+
+| Spec | Initial pass / fail / skip | Final pass / fail / skip |
+| --- | --- | --- |
+| agent-scroll-return | 4 / 1 / 0 | 5 / 0 / 0 |
+| agent-stream-ui | 8 / 1 / 0 | 9 / 0 / 0 |
+| streaming-markdown | 0 / 1 / 2 | 1 / 0 / 2 |
+| turn-collapse | 4 / 5 / 1 | 7 / 2 / 1 |
+| Total | 16 / 8 / 3 | 22 / 2 / 3 |
+
+`run.log` and `final.log` are the full runs. `questions.log` confirms authorized inspection and answer submission over the Codex fixture. `stream-retry.log` confirms the first Thinking paragraph is shown before the second, and incomplete bold and links render correctly before completion and after reload. `group-run.log` passes all four targeted grouping cases; `whole-turn-unit.log` passes six storage cases. Directory plugins remain skipped.
+
+The delegated child case still expects the reference HTTP MCP endpoint. The scheduled heartbeat case initially failed SDK GUID validation. With the scheduler SDK fix, `heartbeat.log` confirms creation and execution, but the expected inline Heartbeat badge is still absent. The existing assertions for both cases remain in place.
