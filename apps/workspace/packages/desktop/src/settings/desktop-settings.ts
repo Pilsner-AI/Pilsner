@@ -273,9 +273,9 @@ export function createDesktopSettingsStore({
   }
 
   async function writeDocument(document: PersistedDesktopSettingsDocument): Promise<void> {
-    await mkdir(userDataPath, { recursive: true });
+    await mkdir(userDataPath, { recursive: true, mode: 0o700 });
     const tempFilePath = `${filePath}.tmp.${process.pid}.${randomUUID()}`;
-    await writeFile(tempFilePath, `${JSON.stringify(document, null, 2)}\n`, "utf8");
+    await writeFile(tempFilePath, `${JSON.stringify(document, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
     await rename(tempFilePath, filePath);
     cachedDocument = document;
   }

@@ -31,7 +31,7 @@ if (process.isMainFrame && process.argv.includes("--pilsner-navigation")) {
     ready: () => ipcRenderer.invoke("pilsner:navigation:ready"),
   };
   desktop.getPendingOpenProject = () => ipcRenderer.invoke("pilsner:desktop:pending-open-project");
-  desktop.invoke = (command, args) => ipcRenderer.invoke("pilsner:desktop:notification-settings", command, args);
+  desktop.invoke = (command, args) => ipcRenderer.invoke("pilsner:desktop:settings", command, args);
   desktop.notification = {
     isSupported: () => ipcRenderer.invoke("paseo:notification:isSupported"),
     sendNotification: input => ipcRenderer.invoke("paseo:notification:send", input),

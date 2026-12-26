@@ -249,15 +249,15 @@ void app
         trust: isTrustedFrame,
         icon: app.isPackaged ? join(process.resourcesPath, "icon.png") : undefined,
       });
-      ipcMain.handle("pilsner:desktop:notification-settings", (event, command, args) => {
+      const commands = launchFeatures.createDesktopSettingsCommandHandlers({
+        settingsStore: launchFeatures.getDesktopSettingsStore(),
+      });
+      ipcMain.handle("pilsner:desktop:settings", (event, command, args) => {
         if (!isTrustedFrame(event)) throw new Error("Desktop settings request refused.");
-        const settings = launchFeatures.getDesktopSettingsStore();
-        if (command === "get_desktop_settings") return settings.get();
-        if (command === "patch_desktop_settings" && args && Object.keys(args).length === 1 &&
-            typeof args.notifications?.playSound === "boolean") {
-          return settings.patch({ notifications: { playSound: args.notifications.playSound } });
+        if (typeof command !== "string" || !Object.hasOwn(commands, command)) {
+          throw new Error("Desktop settings command unavailable.");
         }
-        throw new Error("Desktop settings command unavailable.");
+        return commands[command](args);
       });
     }
     const policies = join(__dirname, "dist/browser-features.cjs");
