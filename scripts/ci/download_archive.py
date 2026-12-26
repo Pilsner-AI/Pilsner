@@ -11,8 +11,9 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 MAX_BYTES = 256 * 1024 * 1024
-ATTEMPTS = 48
+ATTEMPTS = 16
 CHUNK = 1024 * 1024
+TIMEOUT = 30
 URL = re.compile(r"https://codeload\.github\.com/[A-Za-z0-9.%_/?=~:+&-]+\Z")
 
 
@@ -38,7 +39,7 @@ def download(url: str, output: Path) -> None:
             raise ValueError("archive exceeds size limit")
         headers = {"Range": f"bytes={offset}-"} if offset else {}
         try:
-            with urlopen(Request(url, headers=headers), timeout=120) as response:
+            with urlopen(Request(url, headers=headers), timeout=TIMEOUT) as response:
                 status = getattr(response, "status", response.getcode())
                 if offset and status != 206:
                     if status == 200:
