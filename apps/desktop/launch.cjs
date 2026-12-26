@@ -123,6 +123,7 @@ async function connectLocal() {
     listen: app.isPackaged ? undefined : "127.0.0.1:0",
     onEndpoint(change) {
       if (!bridge || bridge.serverId !== change.serverId) return;
+      void registerBrowser?.proxy.invalidate();
       for (const window of BrowserWindow.getAllWindows()) {
         const contents = window.webContents;
         if (registered.has(contents) && matchesRenderer(contents.getURL(), renderer)) {
@@ -143,7 +144,7 @@ async function connectLocal() {
       return null;
     }
   });
-  registerBrowser = await installBrowser(ipcMain, mayUseLocalHost, () => bridge?.serverId, profile);
+  registerBrowser = await installBrowser(ipcMain, mayUseLocalHost, () => bridge, profile);
 }
 
 const windowState = createWindowState(profile, () => {
@@ -175,6 +176,7 @@ function open(route = null) {
         ...(navigation ? ["--pilsner-navigation"] : []),
         ...(registerProjection ? ["--pilsner-native-projection"] : []),
         ...(bridge ? ["--pilsner-listen=" + bridge.listen] : []),
+        ...(bridge ? ["--pilsner-server-id=" + bridge.serverId] : []),
       ],
     },
   });
@@ -259,7 +261,7 @@ app.once("before-quit", (event) => {
   event.preventDefault();
   const current = bridge;
   bridge = undefined;
-  void current.close().finally(() => app.quit());
+  void Promise.all([current.close(), registerBrowser?.proxy.dispose()]).finally(() => app.quit());
 });
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();

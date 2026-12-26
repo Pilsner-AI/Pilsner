@@ -26,6 +26,7 @@ const trackedHostIds = new Set<string>();
 const lastTunnelPathStatus = new Map<string, string>();
 const lastSentTargetKey = new Map<string, string>();
 const routingSnapshots = new Map<string, { key: string; routing: HostBrowserRouting }>();
+const optedInLocalHosts = new Set<string>();
 let bridgeInstalled = false;
 
 function notifyStatusListeners(serverId: string): void {
@@ -214,7 +215,28 @@ function readBrowserRoutingInput(serverId: string): ClassifyHostBrowserRoutingIn
 }
 
 export function readHostBrowserRouting(serverId: string): HostBrowserRouting {
-  return classifyHostBrowserRouting(readBrowserRoutingInput(serverId));
+  const input = readBrowserRoutingInput(serverId);
+  const routing = classifyHostBrowserRouting(input);
+  const local = (globalThis as {
+    pilsnerLocalHost?: { serverId?: () => string | undefined; current(): string };
+  }).pilsnerLocalHost;
+  if (local?.serverId?.() !== serverId || !getDesktopHost()?.browser?.ensureHostProxy) return routing;
+  // Wait for the managed daemon to identify its route before restoring a browser tab.
+  if (!input.features) {
+    return input.connectionStatus === "offline"
+      ? { kind: "remote", support: "host_offline" }
+      : { kind: "remote", support: "host_connecting" };
+  }
+  if (input.features?.networkTunnel === true) optedInLocalHosts.add(serverId);
+  if (!optedInLocalHosts.has(serverId)) return routing;
+  if (input.connectionStatus === "connecting" || input.connectionStatus === "idle") {
+    return { kind: "remote", support: "host_connecting" };
+  }
+  if (input.connectionStatus !== "online") return { kind: "remote", support: "host_offline" };
+  if (!input.features?.networkTunnel || routing.kind !== "local") {
+    return { kind: "remote", support: "daemon_update_required" };
+  }
+  return { kind: "remote", support: "supported", target: local.current() };
 }
 
 /** {@link readHostBrowserRouting}, keeping its identity while the routing is unchanged. */

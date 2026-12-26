@@ -15,6 +15,8 @@ if (process.isMainFrame && process.argv.includes("--pilsner-navigation")) {
     "browser-shortcut": "paseo:event:browser-shortcut",
     "browser-shortcut-input": "paseo:event:browser-shortcut-input",
     "browser-new-tab-request": "paseo:event:browser-new-tab-request",
+    "browser-proxy-ticket-request": "paseo:event:browser-proxy-ticket-request",
+    "browser-proxy-status": "paseo:event:browser-proxy-status",
   };
   desktop.events = {
     on(name, handler) {
@@ -46,6 +48,7 @@ if (process.isMainFrame && initial) {
   contextBridge.exposeInMainWorld("__PASEO_INITIAL_DAEMON_CONNECTION__", { listen });
   contextBridge.exposeInMainWorld("pilsnerLocalHost", {
     current: () => listen,
+    serverId: () => process.argv.find(arg => arg.startsWith("--pilsner-server-id="))?.slice(20),
     onMove: (callback) => { listener = callback; },
     ticket: (target) => target === listen
       ? ipcRenderer.invoke("pilsner:desktop:ticket", target)
@@ -63,6 +66,10 @@ if (process.isMainFrame && initial) {
       clearProfile: input => ipcRenderer.invoke("pilsner:browser:clear-profile", input),
       setShortcutPolicy: input => ipcRenderer.invoke("paseo:browser:set-shortcut-policy", input),
       focus: id => ipcRenderer.invoke("pilsner:browser:focus", id),
+      ensureHostProxy: input => ipcRenderer.invoke("paseo:browser-proxy:ensure-host", input),
+      getHostProxyStatus: id => ipcRenderer.invoke("paseo:browser-proxy:get-status", id),
+      releaseHostProxy: id => ipcRenderer.invoke("paseo:browser-proxy:release-host", id),
+      deliverProxyTicket: input => ipcRenderer.invoke("paseo:browser-proxy:deliver-ticket", input),
       registerAttachedBrowser: input => ipcRenderer.invoke("pilsner:browser:register", input),
       unregisterWorkspaceBrowser: id => ipcRenderer.invoke("pilsner:browser:unregister", id),
       setWorkspaceActiveBrowser: input => ipcRenderer.invoke("pilsner:browser:active", input),

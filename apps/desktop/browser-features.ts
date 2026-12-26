@@ -1,4 +1,5 @@
 export { parseBrowserPartition } from "../workspace/packages/desktop/src/features/browser-partition.js";
+export { createBrowserProxyManager } from "../workspace/packages/desktop/src/features/browser-proxy/internal/proxy-manager.js";
 export {
   clearPaseoBrowserProfile,
   getPaseoBrowserProfileSessions,

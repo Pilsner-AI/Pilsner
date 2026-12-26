@@ -15,6 +15,7 @@ directories:
 files:
   - launch.cjs
   - browser.cjs
+  - browser-proxy.cjs
   - dist/editor-targets.cjs
   - dist/browser-features.cjs
   - dist/browser-guest.cjs

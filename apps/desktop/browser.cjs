@@ -1,6 +1,7 @@
 const { BrowserWindow, session, webContents } = require("electron");
 const { join } = require("node:path");
 const { mkdir } = require("node:fs/promises");
+const { installBrowserProxy } = require("./browser-proxy.cjs");
 
 const identifier = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const browserId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -16,7 +17,7 @@ function urlAllowed(value) {
   }
 }
 
-async function installBrowser(ipc, ownsRenderer, localServerId, userData) {
+async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
   const {
     BrowserKeyboard, PaseoBrowserWebviewRegistry, PendingBrowserWindowOpenRequests,
     buildBrowserPopupWebPreferences, clearPaseoBrowserProfile, createBrowserProfileCatalog,
@@ -27,6 +28,8 @@ async function installBrowser(ipc, ownsRenderer, localServerId, userData) {
   const windows = new WeakMap();
   const sessions = new Map();
   const guestPartitions = new Map();
+  const guestOwners = new Map();
+  const localServerId = () => endpoint()?.serverId;
   const registry = new PaseoBrowserWebviewRegistry();
   const keyboard = new BrowserKeyboard(registry);
   const pendingOpens = new PendingBrowserWindowOpenRequests();
@@ -40,15 +43,35 @@ async function installBrowser(ipc, ownsRenderer, localServerId, userData) {
     console.warn("Could not read browser profiles:", error.message);
   }
   keyboard.registerIpc(ownsRenderer);
-  function allowedPartition(value) {
+  const profileAllowed = slug => slug === "default" || profiles.has(slug);
+  const proxy = installBrowserProxy(ipc, {
+    ownsRenderer, endpoint, profileAllowed,
+    releaseGuests(owner) {
+      for (const [id, partitionName] of guestPartitions) {
+        if (guestOwners.get(id) === owner && parseBrowserPartition(partitionName)?.route === "host") {
+          webContents.fromId(id)?.close();
+        }
+      }
+    },
+  });
+  function allowedPartition(value, owner) {
     const parsed = parseBrowserPartition(value);
-    return parsed?.route === "local" &&
-      (parsed.profileSlug === "default" || profiles.has(parsed.profileSlug));
+    return parsed && profileAllowed(parsed.profileSlug) &&
+      (parsed.route === "local" || proxy.allows(owner, value));
   }
   function restrictedSession(value) {
     if (!sessions.has(value)) {
       const isolated = session.fromPartition(value);
       installBrowserWebviewSessionPermissions(isolated);
+      if (parseBrowserPartition(value)?.route === "host") {
+        isolated.webRequest.onBeforeRequest((details, callback) => {
+          try {
+            const url = new URL(details.url);
+            const numeric = url.hostname === "127.0.0.1" || url.hostname === "[::1]";
+            callback({ cancel: !numeric || !urlAllowed(details.url) });
+          } catch { callback({ cancel: true }); }
+        });
+      }
       isolated.on("will-download", event => event.preventDefault());
       sessions.set(value, isolated);
     }
@@ -68,7 +91,7 @@ async function installBrowser(ipc, ownsRenderer, localServerId, userData) {
       });
     }
     contents.setWindowOpenHandler(details => {
-      if (!urlAllowed(details.url) || owner.isDestroyed() || !allowedPartition(partitionName)) {
+      if (!urlAllowed(details.url) || owner.isDestroyed() || !allowedPartition(partitionName, owner)) {
         return { action: "deny" };
       }
       const decision = decideBrowserWindowOpenRequest({
@@ -93,16 +116,21 @@ async function installBrowser(ipc, ownsRenderer, localServerId, userData) {
       return { action: "deny" };
     });
     contents.on("did-create-window", popup => {
-      if (owner.isDestroyed() || !allowedPartition(partitionName)) {
+      if (owner.isDestroyed() || !allowedPartition(partitionName, owner)) {
         popup.destroy();
         return;
       }
       const popupId = popup.webContents.id;
       state.popups.add(popup);
       guestPartitions.set(popupId, partitionName);
+      guestOwners.set(popupId, owner);
+      if (parseBrowserPartition(partitionName)?.route === "host") {
+        popup.webContents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
+      }
       popup.once("closed", () => {
         state.popups.delete(popup);
         guestPartitions.delete(popupId);
+        guestOwners.delete(popupId);
       });
       attachWindowPolicy(popup.webContents, { sourceId, owner, state, partitionName });
     });
@@ -119,7 +147,7 @@ async function installBrowser(ipc, ownsRenderer, localServerId, userData) {
       for (const popup of state.popups) if (!popup.isDestroyed()) popup.destroy();
     });
     contents.on("will-attach-webview", (event, preferences, params) => {
-      if (!allowedPartition(params.partition) || !urlAllowed(params.src)) {
+      if (!allowedPartition(params.partition, contents) || !urlAllowed(params.src)) {
         event.preventDefault();
         return;
       }
@@ -144,10 +172,15 @@ async function installBrowser(ipc, ownsRenderer, localServerId, userData) {
         return;
       }
       guestPartitions.set(guestId, matching[0]);
+      guestOwners.set(guestId, contents);
+      if (parseBrowserPartition(matching[0])?.route === "host") {
+        guest.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
+      }
       attachWindowPolicy(guest, { sourceId: guestId, owner: contents, state, partitionName: matching[0] });
       guest.once("destroyed", () => {
         state.guests.delete(guestId);
         guestPartitions.delete(guestId);
+        guestOwners.delete(guestId);
         registry.unregisterWebContents(guestId);
         pendingOpens.delete(guestId);
         for (const [id, tab] of state.tabs) if (tab.guestId === guestId) state.tabs.delete(id);
@@ -159,7 +192,7 @@ async function installBrowser(ipc, ownsRenderer, localServerId, userData) {
   }
   ipc.handle("pilsner:browser:register", (event, input) => {
     const state = stateFor(event);
-    if (!state || !allowedPartition(input?.partition) || input.serverId !== localServerId() ||
+    if (!state || !allowedPartition(input?.partition, event.sender) || input.serverId !== localServerId() ||
       !valid(input.workspaceId, identifier) || !valid(input.browserId, browserId) ||
       !state.guests.has(input.webContentsId) || guestPartitions.get(input.webContentsId) !== input.partition ||
       (state.tabs.size >= 128 && !state.tabs.has(input.browserId))) {
@@ -233,6 +266,7 @@ async function installBrowser(ipc, ownsRenderer, localServerId, userData) {
     const result = await catalog.remove(input);
     if (result.ok) {
       profiles.delete(input.slug);
+      proxy.releaseProfile(input.slug);
       await clearProfile(input.slug, true);
     }
     return result;
@@ -276,6 +310,7 @@ async function installBrowser(ipc, ownsRenderer, localServerId, userData) {
     const guest = tab && tab.workspaceId === selection.workspaceId ? webContents.fromId(tab.guestId) : null;
     return guest && !guest.isDestroyed() ? guest : null;
   };
+  add.proxy = proxy;
   return add;
 }
 

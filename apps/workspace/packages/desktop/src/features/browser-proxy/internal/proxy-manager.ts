@@ -15,7 +15,7 @@ import {
 import { TunnelMuxClient } from "./tunnel-mux.js";
 import type { HostTransportSpec } from "@getpaseo/protocol/host-target";
 import { targetsEqual } from "./target.js";
-import { openTunnelWireConnection, type TunnelWireConnection } from "./tunnel-transport.js";
+import type { TunnelWireConnection } from "./tunnel-transport.js";
 
 export type BrowserProxyStatus = "idle" | "connecting" | "ready" | "reconnecting" | "error";
 
@@ -42,7 +42,7 @@ export interface BrowserProxyManagerDeps {
   requestTicket: (serverId: string) => Promise<string>;
   getSessionForPartition: (partition: string) => BrowserProxySessionLike;
   verifySocketOwner?: SocketOwnerVerifier;
-  openTunnelWire?: (input: {
+  openTunnelWire: (input: {
     target: HostTransportSpec;
     ticket: string;
   }) => Promise<TunnelWireConnection>;
@@ -105,14 +105,12 @@ function formatError(error: unknown): string {
 function isExpectedResolvedProxy(resolved: string, socksPort: number): boolean {
   const normalized = resolved.trim().toUpperCase();
   const expected = `SOCKS5 127.0.0.1:${socksPort}`;
-  return normalized.includes(expected);
+  return normalized === expected;
 }
 
 export function createBrowserProxyManager(deps: BrowserProxyManagerDeps): BrowserProxyManager {
   const verifySocketOwner = deps.verifySocketOwner ?? createOsSocketOwnerVerifier();
-  const openTunnelWire =
-    deps.openTunnelWire ??
-    ((input) => openTunnelWireConnection({ target: input.target, ticket: input.ticket }));
+  const openTunnelWire = deps.openTunnelWire;
 
   const entriesByServerId = new Map<string, HostProxyEntry>();
   const allowedPartitions = new Set<string>();
