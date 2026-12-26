@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Download a codeload archive with resumable HTTP ranges and bounded retries."""
 import gzip
+from http.client import IncompleteRead
 import os
 from pathlib import Path
 import re
@@ -78,6 +79,17 @@ def download(url: str, output: Path) -> None:
             temporary.unlink(missing_ok=True)
             offset = 0
             total = None
+        except IncompleteRead as error:
+            if error.partial:
+                with temporary.open("ab") as stream:
+                    stream.write(error.partial)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                offset += len(error.partial)
+                if offset > MAX_BYTES:
+                    raise ValueError("archive exceeds size limit") from error
+            if attempt + 1 == ATTEMPTS:
+                raise RuntimeError("archive transfer did not complete") from error
         except (HTTPError, URLError, TimeoutError, OSError) as error:
             if attempt + 1 == ATTEMPTS:
                 raise RuntimeError("archive transfer did not complete") from error
