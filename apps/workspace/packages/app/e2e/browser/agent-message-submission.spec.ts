@@ -590,6 +590,11 @@ async function expectCompletedSubmissionClearsAfterMissedRunningTransition(
     await gate.waitForHeldClientRequest();
     gate.setServerMessageSuppressed("agent_status", true);
     gate.setServerMessageSuppressed("agent_update", true);
+    // The prompt is acknowledged, but the browser misses the turn behind it.
+    gate.setAgentStreamEventSuppressed("turn_started", true);
+    gate.setAgentStreamEventSuppressed("thread_started", true);
+    gate.setAgentStreamEventSuppressed("turn_completed", true);
+    gate.setAgentStreamItemSuppressed("assistant_message", true);
     gate.releaseHeldClientRequest();
     await gate.waitForServerMessage("send_agent_message_response");
     await expect(userMessage).toHaveAttribute("aria-busy", "false");
@@ -597,6 +602,10 @@ async function expectCompletedSubmissionClearsAfterMissedRunningTransition(
     await agent.client.waitForFinish(agent.agentId, 30_000);
     gate.setServerMessageSuppressed("agent_status", false);
     gate.setServerMessageSuppressed("agent_update", false);
+    gate.setAgentStreamEventSuppressed("turn_started", false);
+    gate.setAgentStreamEventSuppressed("thread_started", false);
+    gate.setAgentStreamEventSuppressed("turn_completed", false);
+    gate.setAgentStreamItemSuppressed("assistant_message", false);
     gate.restoreFresh();
     await gate.waitForServerMessage("fetch_agent_timeline_response", 2);
     await expect(page.getByText("(end of synthetic stream)", { exact: true }).last()).toBeVisible();
@@ -616,7 +625,7 @@ async function expectProviderAcknowledgementBeforeRpcAcceptanceSettlesSubmission
   const agent = await seedMockAgentWorkspace({
     repoPrefix: `submission-ack-before-rpc-${testInfo.workerIndex}-`,
     title: "Submission acknowledgement before RPC",
-    model: "e2e-fast-stream",
+    model: "ten-second-stream",
   });
   const prompt = "Settle this provider-acknowledged submission.";
   try {
