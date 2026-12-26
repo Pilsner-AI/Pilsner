@@ -29,8 +29,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The router reads trees and these configuration files only. A base
-          # outside the shallow history selects every check.
+          # Keep the blobless router separate: a subsequent full checkout in
+          # the same Git directory can lazily fetch the preceding job's tree.
+          path: ci-route
           fetch-depth: 32
           sparse-checkout: |
             scripts/ci
@@ -40,6 +41,7 @@ jobs:
           persist-credentials: false
       - name: Select jobs and verify runner
         id: paths
+        working-directory: ci-route
         env:
           BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
@@ -55,9 +57,13 @@ jobs:
     if: needs.route.outputs.core == 'true'
     runs-on: [self-hosted, Linux, X64, local-docker]
     timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: ci-source
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          path: ci-source
           persist-credentials: false
       - name: Verify parity inputs
         run: python3 scripts/parity.py
@@ -77,8 +83,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          path: ci-private
+          sparse-checkout: |
+            scripts
+            crates
+            enterprise
+            enterprise-host
+            commercial/billing
+            commercial/issuer
+            commercial/site
           persist-credentials: false
       - name: Check locked private workspace and local fixtures
+        working-directory: ci-private
         env:
           WORKSPACE: ${{ matrix.workspace }}
         run: bash scripts/ci/check-rust.sh "$WORKSPACE"
@@ -88,9 +104,13 @@ jobs:
     if: needs.route.outputs.web == 'true' || needs.route.outputs.billing_web == 'true' || needs.route.outputs.enterprise_web == 'true'
     runs-on: [self-hosted, Linux, X64, local-docker]
     timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: ci-source
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          path: ci-source
           persist-credentials: false
       - name: Build the web app and run local browser fixtures
         env:
@@ -104,9 +124,13 @@ jobs:
     if: needs.route.outputs.export == 'true'
     runs-on: [self-hosted, Linux, X64, local-docker]
     timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ci-source
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          path: ci-source
           persist-credentials: false
       - name: Build and exercise the read-only Community export offline
         run: bash scripts/ci/export.sh
@@ -116,9 +140,13 @@ jobs:
     if: needs.route.outputs.packages == 'true'
     runs-on: [self-hosted, Linux, X64, local-docker]
     timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ci-source
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          path: ci-source
           persist-credentials: false
       - name: Validate manifests and smoke test images
         run: python3 scripts/ci/packages.py
