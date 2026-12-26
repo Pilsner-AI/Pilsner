@@ -116,6 +116,10 @@ test("creates, renames, copies, and deletes entries through the file explorer", 
   page,
 }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const collapsedFolder = "untouched-folder";
+  const collapsedPath = path.join(workspace.workspaceDirectory, collapsedFolder);
+  await mkdir(collapsedPath);
+  await writeFile(path.join(collapsedPath, "fixture.txt"), "fixture");
   await gotoWorkspace(page, workspace.workspaceId);
   await openFileExplorer(page);
 
@@ -203,12 +207,13 @@ test("creates, renames, copies, and deletes entries through the file explorer", 
   );
   await expect(folderRow.locator("svg")).toHaveCount(1);
   await expect(fileRow.locator("svg")).toHaveCount(1);
-  const gitRow = entry(".git").locator(
+  if (process.env.PILSNER_E2E_BINARY) await expect(entry(".git")).toHaveCount(0);
+  const collapsedFolderRow = entry(collapsedFolder).locator(
     "xpath=ancestor::*[starts-with(@data-testid, 'file-explorer-row-')][1]",
   );
-  const collapsedChevronBounds = await gitRow.locator("svg").first().boundingBox();
+  const collapsedChevronBounds = await collapsedFolderRow.locator("svg").first().boundingBox();
   const expandedChevronBounds = await folderRow.locator("svg").first().boundingBox();
-  const collapsedChevronSlotBounds = await gitRow
+  const collapsedChevronSlotBounds = await collapsedFolderRow
     .locator("svg")
     .first()
     .locator("xpath=../..")
