@@ -14,6 +14,7 @@ use std::{
 };
 
 const CONFIG: &str = "config.json";
+const TAILSCALE: &str = "tailscale.json";
 pub(crate) const DRAIN: &str = "terminal-drain.json";
 #[cfg(target_os = "linux")]
 const SKILLS: &str = "skills.json";
@@ -127,6 +128,19 @@ impl Home {
         };
         ensure_private(&dir)?;
         Ok(Some(Runtime(dir)))
+    }
+
+    pub(crate) fn tailscale_enabled(&self) -> Result<bool> {
+        ensure_private(&self.0)?;
+        match read(&self.0, TAILSCALE, 16, true)? {
+            None => Ok(false),
+            Some(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        }
+    }
+
+    pub(crate) fn set_tailscale_enabled(&self, enabled: bool) -> Result<()> {
+        ensure_private(&self.0)?;
+        self.publish(TAILSCALE, if enabled { b"true\n" } else { b"false\n" })
     }
 }
 

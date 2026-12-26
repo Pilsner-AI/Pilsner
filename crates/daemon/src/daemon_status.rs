@@ -2,6 +2,7 @@
 use super::{Host, access::Principal, dispatch::Discovery, wire::session_frame};
 use pilsner_catalog::{Entry, Status};
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 pub(super) fn error(request: &Value, code: &str, detail: &str) -> Value {
     session_frame(
@@ -28,7 +29,13 @@ pub(super) fn readable(host: &Host, principal: &Principal, request: &Value) -> b
                 .is_ok())
 }
 
-pub(super) async fn reply(host: &Host, principal: &Principal, request: &Value) -> Value {
+pub(super) async fn reply(
+    host: &Arc<Host>,
+    principal: &Principal,
+    request: &Value,
+    owner: bool,
+    remote: bool,
+) -> Value {
     let Some(id) = request["requestId"]
         .as_str()
         .filter(|id| !id.is_empty() && id.len() <= 512)
@@ -108,6 +115,11 @@ pub(super) async fn reply(host: &Host, principal: &Principal, request: &Value) -
             "providers":providers,
         }),
     );
+    if cfg!(unix) && (owner || remote) {
+        let (tailscale, listeners) = host.tailscale.status(host, remote).await;
+        status["message"]["payload"]["tailscale"] = tailscale;
+        status["message"]["payload"]["extraListeners"] = listeners;
+    }
     #[cfg(unix)]
     if host.supervisor.is_some() && principal.origin == crate::access::Origin::Local {
         let home = host.home.clone();

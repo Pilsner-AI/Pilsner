@@ -54,6 +54,7 @@ mod provider_options;
 mod provider_tools;
 mod recovery;
 mod reload;
+mod tailscale;
 pub use recovery::{backup_database, restore_database};
 pub use reload::INVALID_MODE_TRANSITIONS;
 mod rewind;
@@ -178,6 +179,7 @@ struct Host {
     // Under a launch override only, remember the last successfully read listen value.
     reload_lock: Mutex<Option<String>>,
     remote_listener: bool,
+    tailscale: tailscale::Controller,
     password_checks: Arc<tokio::sync::Semaphore>,
     password_sessions: password::Sessions,
     stop: watch::Sender<bool>,
@@ -252,6 +254,7 @@ impl Host {
 }
 async fn upgrade(
     State(host): State<Arc<Host>>,
+    ingress: Option<axum::Extension<tailscale::Ingress>>,
     headers: axum::http::HeaderMap,
     ws: WebSocketUpgrade,
 ) -> impl IntoResponse {
@@ -283,7 +286,15 @@ async fn upgrade(
     ws.protocols(protocol)
         .max_message_size(100 * 1024 * 1024)
         .max_frame_size(100 * 1024 * 1024)
-        .on_upgrade(move |socket| wire::session(socket, host, upgrade, browser_origin))
+        .on_upgrade(move |socket| {
+            wire::session(
+                socket,
+                host,
+                upgrade,
+                browser_origin,
+                ingress.map(|value| value.0),
+            )
+        })
 }
 
 pub async fn serve(home: PathBuf, listen: Option<String>, web: Option<PathBuf>) -> Result<()> {
@@ -296,7 +307,7 @@ pub async fn serve_with_policy(
     web: Option<PathBuf>,
     policy: Arc<dyn access::AccessPolicy>,
 ) -> Result<()> {
-    serve_inner(home, listen, web, policy, None)
+    serve_inner(home, listen, web, policy, None, None)
         .await
         .map(|_| ())
 }
@@ -319,6 +330,7 @@ pub async fn serve_supervised(
         web,
         Arc::new(access::Community),
         Some(Arc::new(reserve)),
+        None,
     )
     .await
 }
@@ -329,6 +341,7 @@ async fn serve_inner(
     web: Option<PathBuf>,
     policy: Arc<dyn access::AccessPolicy>,
     supervisor: Option<RestartSupervisor>,
+    tailnet: Option<tailscale::Controller>,
 ) -> Result<Option<(Endpoint, RestartReservation)>> {
     init_home(&home)?;
     let runtime = home.join("runtime");
@@ -409,6 +422,7 @@ async fn serve_inner(
         watches: change_request_watches::Watches::open(&home),
         background: Default::default(),
         voice: Default::default(),
+        tailscale: tailnet.unwrap_or_else(|| tailscale::Controller::new(&home)),
         home,
         server_id: server_id.clone(),
         token,
@@ -562,6 +576,7 @@ async fn serve_inner(
     let service_monitor = tokio::spawn(host.clone().watch_scripts());
     let forge_monitor = tokio::spawn(host.clone().poll_watches());
     let background_monitor = tokio::spawn(host.clone().poll_background_work());
+    let tailscale_monitor = tokio::spawn(tailscale::Controller::monitor(host.clone()));
     operational_log::ready();
     let shutdown = host.clone();
     // Small terminal frames must not wait for the previous TCP segment's ACK.
@@ -611,6 +626,7 @@ async fn serve_inner(
     service_monitor.await?;
     forge_monitor.await?;
     background_monitor.await?;
+    tailscale_monitor.await?;
     relay.await??;
     let _ = tokio::time::timeout(Duration::from_secs(10), host.stop_workers()).await;
     let settings = host.config.write().await;

@@ -7,7 +7,7 @@ import { registerRustTestAdapter, rustHostTicket, rustTestAdapterMarker } from "
 
 export async function startTailscaleTestDaemon(
   origin: string,
-  options?: { initialAvailable?: boolean },
+  options?: { initialAvailable?: boolean; supported?: boolean },
 ) {
   if (!/^http:\/\/localhost:\d+$/u.test(new URL(origin).origin) || process.platform !== "linux") {
     throw new Error("The Tailscale adapter is loopback-only");
@@ -19,6 +19,7 @@ export async function startTailscaleTestDaemon(
     throw new Error("No isolated Rust host credential");
   }
   let available = options?.initialAvailable ?? true;
+  const supported = options?.supported ?? true;
   let secondary: ReturnType<typeof listener> | undefined;
   let port: number;
 
@@ -59,11 +60,17 @@ export async function startTailscaleTestDaemon(
         if (binary) return peer.send(bytes, { binary });
         const frame = JSON.parse(bytes.toString());
         if (frame.message?.type === "status" && frame.message.payload.features) {
-          frame.message.payload.features.tailscale = true;
+          if (supported) frame.message.payload.features.tailscale = true;
+          else delete frame.message.payload.features.tailscale;
           delete frame.message.payload.features.frameCodecs;
         } else if (frame.message?.type === "daemon.get_status.response") {
-          frame.message.payload.tailscale = status(overTailscale);
-          frame.message.payload.extraListeners = listeners();
+          if (supported) {
+            frame.message.payload.tailscale = status(overTailscale);
+            frame.message.payload.extraListeners = listeners();
+          } else {
+            delete frame.message.payload.tailscale;
+            delete frame.message.payload.extraListeners;
+          }
         }
         peer.send(JSON.stringify(frame));
       });

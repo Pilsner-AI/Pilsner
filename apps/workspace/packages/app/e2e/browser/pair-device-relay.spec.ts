@@ -146,8 +146,13 @@ test("opens relay consent in browser web", async ({ page }) => {
   }
 });
 
-test("asks for a host update when the daemon omits Tailscale support", async ({ page }) => {
-  const daemon = await startIsolatedHostDaemon("pair-device-browser-no-tailscale");
+test("asks for a host update when the daemon omits Tailscale support", async ({
+  page,
+  baseURL,
+}) => {
+  test.skip(process.platform !== "linux", "Uses the isolated Rust Tailscale fixture");
+  if (!baseURL) throw new Error("Expected the app base URL");
+  const daemon = await startTailscaleTestDaemon(baseURL, { supported: false });
   try {
     await preparePairingHost(page, daemon);
     await expectTailscaleUpdateRequired(page);

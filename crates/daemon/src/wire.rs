@@ -276,16 +276,22 @@ async fn authenticate(
     ws: &mut WebSocket,
     host: &Host,
     upgrade: password::Upgrade,
+    ingress: Option<&crate::tailscale::Ingress>,
 ) -> Result<Admission> {
     let hello = hello::receive(ws).await?;
+    let tailnet = ingress.is_some();
     let auth = &hello["auth"];
-    let runtime_owner = auth["kind"] == "localCredential"
+    let runtime_owner = !tailnet
+        && auth["kind"] == "localCredential"
         && auth["token"]
             .as_str()
             .is_some_and(|t| bool::from(t.as_bytes().ct_eq(host.token.as_bytes())));
     let loopback = host.listen.ip().is_loopback();
     let desktop_issuer = loopback && runtime_owner && hello["clientType"] == "cli";
-    let grant = if loopback && hello["clientType"] == "browser" && auth["kind"] == "localCredential"
+    let grant = if !tailnet
+        && loopback
+        && hello["clientType"] == "browser"
+        && auth["kind"] == "localCredential"
     {
         auth["token"].as_str().and_then(|token| {
             host.desktop_tickets
@@ -330,6 +336,7 @@ async fn authenticate(
     };
     let origin = host.policy.bind(origin)?;
     let admitted = (local || password_lease.is_some() || session.is_some())
+        && ingress.is_none_or(|ingress| ingress.active() && password_lease.is_some())
         && grant.is_none_or(|issued_as| issued_as == origin)
         && host
             .policy
@@ -560,6 +567,9 @@ async fn authenticate(
     let can_read_status = daemon_status::readable(host, &actor, &json!({"includeProviders":false}));
     if can_read_status {
         info["features"]["daemonStatusRpc"] = json!(true);
+        if cfg!(unix) && (local_owner || tailnet) {
+            info["features"]["tailscale"] = json!(true);
+        }
     }
     if can_read_status
         && host.supervisor.is_some()
@@ -634,7 +644,12 @@ async fn authenticate(
         desktop_host: grant.is_some(),
         local_owner,
         password_lease,
-        client_entry: client_presence::entry(&hello, local_owner, origin),
+        client_entry: client_presence::entry(&hello, local_owner, origin).map(|mut entry| {
+            if tailnet {
+                entry["transport"] = json!("tailscale");
+            }
+            entry
+        }),
     })
 }
 #[derive(Clone, Copy, Default)]
@@ -1231,6 +1246,7 @@ pub(super) async fn session(
     h: Arc<Host>,
     upgrade: password::Upgrade,
     browser_origin: Option<axum::http::HeaderValue>,
+    mut ingress: Option<crate::tailscale::Ingress>,
 ) {
     let mut ws = WebSocket::new(socket);
     let mut stop = h.stop.subscribe();
@@ -1251,7 +1267,7 @@ pub(super) async fn session(
         local_owner,
         mut password_lease,
         client_entry,
-    }) = authenticate(&mut ws, &h, upgrade).await
+    }) = authenticate(&mut ws, &h, upgrade, ingress.as_ref()).await
     else {
         return;
     };
@@ -1259,6 +1275,7 @@ pub(super) async fn session(
         origin,
         session: identity.as_deref().map(Into::into),
     };
+    let tailnet = ingress.is_some();
     let mut push = mobile_push::Socket::default();
     let mut terminals: Option<TerminalBridge> = None;
     let mut files = pilsner_workspace_bridge::Session::default();
@@ -1338,6 +1355,10 @@ pub(super) async fn session(
         }
         tokio::select! {
             _=stop.changed()=>break,
+            _=async {
+                if let Some(ingress) = &mut ingress { ingress.closed().await; }
+                else { std::future::pending::<()>().await; }
+            }=>break,
             changed=client_changes.changed(),if client_observation.observing()=>{
                 if changed.is_err(){break;}
                 let allowed=client_presence::authorized(&h,&principal,local_owner);
@@ -2131,8 +2152,8 @@ pub(super) async fn session(
                                 if text.len() > 4096 {
                                     let reply = daemon_status::error(m, "invalid_request", "Daemon status request is too large");
                                     if send(&mut ws, reply).await.is_err() { break; }
-                                } else if m["includeProviders"] == false {
-                                    let reply = daemon_status::reply(&h, &principal, m).await;
+                                } else if m["includeProviders"] == false && !local_owner && !tailnet {
+                                    let reply = daemon_status::reply(&h, &principal, m, false, false).await;
                                     if send(&mut ws, reply).await.is_err() { break; }
                                 } else if status_requests.len() >= 2 {
                                     let reply = daemon_status::error(m, "busy", "The daemon status catalog is busy");
@@ -2142,10 +2163,22 @@ pub(super) async fn session(
                                     let principal = principal.clone();
                                     let request = m.clone();
                                     status_requests.spawn(async move {
-                                        let reply=daemon_status::reply(&host, &principal, &request).await;
+                                        let reply=daemon_status::reply(&host, &principal, &request, local_owner, tailnet).await;
                                         (request,reply)
                                     });
                                 }
+                                continue;
+                            }
+                            Some(crate::tailscale::REQUEST) => {
+                                if text.len() > 4096 { break; }
+                                let mut reply=crate::tailscale::reply(&h,&principal,local_owner,tailnet,m).await;
+                                let frame=std::mem::take(&mut reply.frame);
+                                if send(&mut ws,frame).await.is_err(){break;}
+                                drop(reply);
+                                continue;
+                            }
+                            Some("pilsner.request") if tailnet && m["action"] == "daemon.stop" => {
+                                if send(&mut ws,protocol_error(&m["requestId"],"Daemon shutdown requires the local owner")).await.is_err(){break;}
                                 continue;
                             }
                             Some(client_presence::LIST) => {

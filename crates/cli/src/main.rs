@@ -18,6 +18,7 @@ mod daemon_pair;
 mod daemon_password;
 mod daemon_reload;
 mod daemon_status;
+mod daemon_tailscale;
 mod desktop_bridge;
 mod directory;
 mod hooks;
@@ -219,6 +220,9 @@ enum Daemon {
     /// Stop and start the local daemon.
     Restart(daemon_lifecycle::Restart),
     Status,
+    /// Report or change the direct Tailscale listener.
+    #[command(subcommand)]
+    Tailscale(daemon_tailscale::Action),
     /// Show aggregate queue, recovery, storage and process statistics.
     Diagnostics,
     /// Inspect local uploads while stopped. Client-only drafts are outside this scan.
@@ -584,6 +588,7 @@ async fn execute(mut cli: Cli) -> Result<()> {
                     Daemon::Status
                         | Daemon::Config(_)
                         | Daemon::Pair(_)
+                        | Daemon::Tailscale(_)
                         | Daemon::SetPassword { .. }
                         | Daemon::Uploads { .. }
                         | Daemon::Reload
@@ -665,6 +670,9 @@ async fn execute(mut cli: Cli) -> Result<()> {
         Command::Daemon(Daemon::Pair(options)) => {
             return daemon_pair::execute(&home, options, remote, cli.key.is_some(), cli.output())
                 .await;
+        }
+        Command::Daemon(Daemon::Tailscale(action)) => {
+            return daemon_tailscale::execute(&home, &cli, action).await;
         }
         Command::Daemon(Daemon::SetPassword { remove }) => {
             return daemon_password::execute(&home, &cli, remove).await;
