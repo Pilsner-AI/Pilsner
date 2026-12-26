@@ -648,6 +648,7 @@ impl Host {
                     ProviderEvent::SessionStarted { .. } => "session_started",
                     ProviderEvent::TextDelta { .. } => "text_delta",
                     ProviderEvent::ReasoningDelta { .. } => "reasoning_delta",
+                    ProviderEvent::Todo { .. } => "todo",
                     ProviderEvent::Warning { .. } => "notification",
                     ProviderEvent::Native { .. } if sample.is_some() => "usage_updated",
                     ProviderEvent::Native { .. } => "native",

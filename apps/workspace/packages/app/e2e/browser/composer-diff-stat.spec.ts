@@ -1,6 +1,8 @@
 import type { CDPSession, Locator } from "@playwright/test";
+import { execFile } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
 import { expect, test, type Page } from "../support/fixtures";
 import { seedSubagent } from "../support/helpers/subagents";
 import { expectWorkspaceHeaderVisible, submitMessageWithButton } from "../support/helpers/composer";
@@ -14,6 +16,7 @@ import {
 import { ensureExplorerSidebar, openFilesPanel } from "../support/helpers/workspace-tabs";
 
 const APP_SETTINGS_KEY = "@pilsner:app-settings";
+const execFileAsync = promisify(execFile);
 
 function visibleMainPane(page: Page) {
   return page.getByTestId("workspace-pane-main").filter({ visible: true });
@@ -907,6 +910,42 @@ async function trackScrollOffset(track: Locator): Promise<number> {
   return track.evaluate((node) => node.scrollLeft);
 }
 
+async function seedTrackChild(workspace: Awaited<ReturnType<typeof seedChangedAgent>>) {
+  const binary = process.env.PILSNER_E2E_BINARY;
+  if (!binary) {
+    await seedSubagent(
+      { client: workspace.client, repoPath: workspace.cwd, workspaceId: workspace.workspaceId },
+      { parentId: workspace.agentId, title: "Track child" },
+    );
+    return;
+  }
+  const home = process.env.E2E_PASEO_HOME;
+  if (!home) throw new Error("Missing isolated host home");
+  // The local owner MCP operation resolves and assigns parentage on the host.
+  const { stdout } = await execFileAsync(
+    binary,
+    [
+      "--home", home, "--json", "rpc", "mcp.agent.create",
+      JSON.stringify({
+        workspace: workspace.workspaceId,
+        agent: workspace.agentId,
+        args: {
+          provider: "mock/e2e-fast-stream",
+          title: "Track child",
+          initialPrompt: "Finish the synthetic track child",
+          settings: { modeId: "load-test" },
+          notifyOnFinish: false,
+        },
+      }),
+    ],
+    { cwd: workspace.cwd, timeout: 15_000 },
+  );
+  expect(JSON.parse(stdout)).toMatchObject({
+    agentId: expect.any(String),
+    parentAgentId: workspace.agentId,
+  });
+}
+
 test.describe("touch composer tracks", () => {
   test.use({ hasTouch: true, isMobile: true });
   test("compact composer scrolls its task, subagent and changes tracks without squeezing them", async ({
@@ -915,10 +954,7 @@ test.describe("touch composer tracks", () => {
     const workspace = await seedChangedAgent("composer-tracks-overflow-");
     const touch = await page.context().newCDPSession(page);
     try {
-      await seedSubagent(
-        { client: workspace.client, repoPath: workspace.cwd, workspaceId: workspace.workspaceId },
-        { parentId: workspace.agentId, title: "Track child" },
-      );
+      await seedTrackChild(workspace);
       await page.setViewportSize({ width: 1000, height: 844 });
       await openAgentRoute(page, {
         workspaceId: workspace.workspaceId,

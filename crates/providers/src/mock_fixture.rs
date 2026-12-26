@@ -107,7 +107,7 @@ impl MockFixture {
         if let Some(response) = self.responses.get(self.cursor).or(self.response.as_ref()) {
             return Some((vec![response.clone()], Duration::ZERO));
         }
-        if let Some(count) = coalesced_stress(prompt) {
+        if let Some(count) = stress_count(prompt, true) {
             return Some((
                 (0..count)
                     .map(|index| format!("stress-update-{index}"))
@@ -128,6 +128,19 @@ impl MockFixture {
             Duration::from_secs(1),
         ))
     }
+
+    pub(crate) fn todo_stress(&self, prompt: &str) -> Option<usize> {
+        if self.stream.is_some()
+            || self
+                .responses
+                .get(self.cursor)
+                .or(self.response.as_ref())
+                .is_some()
+        {
+            return None;
+        }
+        stress_count(prompt, false)
+    }
 }
 
 // Timed streams exercise reading position while a single reply grows beyond a viewport.
@@ -147,30 +160,37 @@ fn model_duration(model: Option<&str>) -> Option<u32> {
     }
 }
 
-fn coalesced_stress(prompt: &str) -> Option<usize> {
+fn stress_count(prompt: &str, coalesced: bool) -> Option<usize> {
     let words: Vec<_> = prompt.split_ascii_whitespace().collect();
-    words.windows(6).find_map(|window| {
-        let [emit, count, coalesced, agent, stream, updates] = window else {
-            return None;
-        };
-        [
-            (*emit, "emit"),
-            (*coalesced, "coalesced"),
-            (*agent, "agent"),
-            (*stream, "stream"),
-            (*updates, "updates"),
-        ]
-        .iter()
-        .all(|(word, expected)| word.eq_ignore_ascii_case(expected))
-        .then(|| {
-            count
-                .parse::<usize>()
-                .ok()
-                .filter(|count| *count > 0)
-                .map(|count| count.min(5_000))
+    words
+        .windows(if coalesced { 6 } else { 5 })
+        .find_map(|window| {
+            let (emit, count, agent, stream, updates) = match window {
+                [emit, count, mode, agent, stream, updates]
+                    if mode.eq_ignore_ascii_case("coalesced") =>
+                {
+                    (emit, count, agent, stream, updates)
+                }
+                [emit, count, agent, stream, updates] => (emit, count, agent, stream, updates),
+                _ => return None,
+            };
+            [
+                (*emit, "emit"),
+                (*agent, "agent"),
+                (*stream, "stream"),
+                (*updates, "updates"),
+            ]
+            .iter()
+            .all(|(word, expected)| word.eq_ignore_ascii_case(expected))
+            .then(|| {
+                count
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|count| *count > 0)
+                    .map(|count| count.min(5_000))
+            })
+            .flatten()
         })
-        .flatten()
-    })
 }
 
 fn chunks(text: &str) -> Vec<String> {

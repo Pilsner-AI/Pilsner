@@ -132,6 +132,27 @@ async fn mock_browser_options_stream_for_real_and_restore_response_sequence() ->
     assert_eq!(count(&history, "user_message"), 1);
     assert!(!reply(&history).contains(prompt));
 
+    client
+        .request(
+            "agent.send",
+            json!({"id":stress_id,"prompt":"emit 2 agent stream updates"}),
+        )
+        .await?;
+    let history = logs(&mut client, stress_id, |rows| count(rows, "completed") == 2).await?;
+    let todos: Vec<_> = history
+        .iter()
+        .filter(|row| row["kind"] == "todo")
+        .map(|row| (&row["data"]["text"], &row["data"]["completed"]))
+        .collect();
+    assert_eq!(
+        todos,
+        [
+            (&json!("stress-update-0"), &json!(true)),
+            (&json!("stress-update-1"), &json!(false))
+        ]
+    );
+    assert_eq!(reply(&history), "stress-update-0");
+
     let agent = client.request("agent.create",create("mock",json!({
         "mockAssistantResponse":"default answer","mockAssistantResponses":["first answer","second answer"]
     }))).await?;

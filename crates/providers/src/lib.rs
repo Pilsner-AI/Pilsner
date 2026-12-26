@@ -228,6 +228,10 @@ pub enum ProviderEvent {
     ReasoningDelta {
         text: String,
     },
+    Todo {
+        text: String,
+        completed: bool,
+    },
     Warning {
         message: String,
     },

@@ -100,6 +100,9 @@ fn item(ev: &Event, features: ItemCapabilities, provider: &str, log: bool) -> Op
             json!({"type":"assistant_message","text":data["text"]})
         }
         "reasoning_delta" => json!({"type":"reasoning","text":data["text"]}),
+        "todo" => json!({"type":"todo","items":[{
+            "text":data["text"].as_str()?,"completed":data["completed"].as_bool()?
+        }]}),
         "interrupted" | "failed" | "steer_uncertain" => {
             json!({"type":"error","message":data["message"]})
         }
