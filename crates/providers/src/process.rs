@@ -373,7 +373,7 @@ fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
         let tool_count = fixture.tool_stress(&request.prompt).unwrap_or(0);
         let mut tools = 0..tool_count;
         let tool_group = (tool_count != 0).then(uuid::Uuid::new_v4);
-        if !request.prompt.is_empty() {
+        if !request.prompt.is_empty() || !request.images.is_empty() {
             reasoning = fixture.reasoning();
             if !tools.is_empty() {
                 interval = Duration::ZERO;

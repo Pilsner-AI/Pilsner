@@ -971,7 +971,7 @@ impl Store {
             "UPDATE agents SET status='running', deferred_finish_at=NULL WHERE id=?1",
             [agent],
         )?;
-        let mut data = json!({"text":text,"clientMessageId":client_id});
+        let mut data = json!({"text":text,"clientMessageId":client_id,"turnId":msg});
         if let Some(sender) = &parts.sender {
             data["sender"] = sender.clone();
         }
@@ -1057,6 +1057,16 @@ impl Store {
                 let (text,client_id,sender):(String,String,Option<String>)=tx.query_row("DELETE FROM queue WHERE agent_id=?1 AND id=?2 AND dispatch='steering' RETURNING prompt,coalesce(client_id,id),sender",
                     params![agent,msg],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?;
                 let mut data = json!({"text":text,"clientMessageId":client_id,"steered":true});
+                let turn: Option<String> = tx
+                    .query_row(
+                        "SELECT id FROM queue WHERE agent_id=?1 AND dispatch='started'",
+                        [agent],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                if let Some(turn) = turn {
+                    data["turnId"] = json!(turn);
+                }
                 if let Some(sender) = sender {
                     data["sender"] = serde_json::from_str(&sender)?;
                 }

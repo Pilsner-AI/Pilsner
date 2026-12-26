@@ -309,6 +309,9 @@ fn history_entries(
                 "seqStart":event.seq,"seqEnd":event.seq,
                 "sourceSeqRanges":[{"startSeq":event.seq,"endSeq":event.seq}],"collapsed":[]
             });
+            if let Some(turn) = event.data["turnId"].as_str() {
+                row["turnId"] = json!(turn);
+            }
             if !more.is_empty() {
                 // One native event can contain several results. Keep the source
                 // cursor indivisible and preserve the primary item for older CLIs.
@@ -346,10 +349,11 @@ pub(super) fn as_frame(
     features: ItemCapabilities,
 ) -> Result<Option<Value>> {
     let e: Event = serde_json::from_value(raw.clone())?;
-    let event = match e.kind.as_str() {
+    let mut event = match e.kind.as_str() {
         "session_started" => {
             json!({"type":"thread_started","provider":provider,"sessionId":e.data["session_id"]})
         }
+        "turn_started" => json!({"type":"turn_started","provider":provider}),
         "completed" => {
             let mut event = json!({"type":"turn_completed","provider":provider});
             if let Some(usage) = e.data.get("usage") {
@@ -368,6 +372,11 @@ pub(super) fn as_frame(
             json!({"type":"timeline","provider":provider,"item":it})
         }
     };
+    if e.kind != "session_started"
+        && let Some(turn) = e.data["turnId"].as_str()
+    {
+        event["turnId"] = json!(turn);
+    }
     // Lifecycle events occupy durable sequence positions even when they render no row.
     let payload =
         json!({"agentId":e.agent_id,"timestamp":e.at,"event":event,"seq":e.seq,"epoch":epoch});

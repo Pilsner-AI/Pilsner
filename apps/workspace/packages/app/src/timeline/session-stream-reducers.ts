@@ -1721,6 +1721,7 @@ function isSequencedStreamEvent(event: AgentStreamEventPayload): boolean {
   return (
     event.type === "timeline" ||
     event.type === "thread_started" ||
+    event.type === "turn_started" ||
     event.type === "turn_completed" ||
     event.type === "turn_canceled" ||
     event.type === "turn_failed"

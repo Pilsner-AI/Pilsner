@@ -578,6 +578,13 @@ impl Host {
                 if let RuntimeEvent::TurnStarted { id: started } = &ev
                     && *started == runtime_id
                 {
+                    let agent = id.to_owned();
+                    let turn = claim.id.clone();
+                    let row = self
+                        .db
+                        .call(move |db| db.record(&agent, "turn_started", json!({"turnId":turn})))
+                        .await?;
+                    let _ = self.events.send(serde_json::to_value(row)?);
                     self.creation_starts.report(&claim.id, true);
                     continue;
                 }
@@ -601,7 +608,9 @@ impl Host {
                             ProviderEvent::ReasoningDelta { .. } => "reasoning_delta",
                             _ => unreachable!("only adjacent deltas are buffered"),
                         };
-                        items.push((kind, serde_json::to_value(delta)?));
+                        let mut data = serde_json::to_value(delta)?;
+                        data["turnId"] = json!(claim.id);
+                        items.push((kind, data));
                     }
                     let rows = self
                         .db
@@ -676,6 +685,7 @@ impl Host {
                     }
                     event => serde_json::to_value(event)?,
                 };
+                data["turnId"] = json!(claim.id);
                 if let Some(sample) = sample {
                     data["usage"] = sample.clone();
                     turn_usage = Some(sample);
@@ -862,13 +872,27 @@ mod tests {
             })
         })
         .await?;
-        assert!(
-            completed
-                .as_array()
-                .unwrap()
+        let rows = completed.as_array().unwrap();
+        let starts: Vec<_> = rows
+            .iter()
+            .filter(|row| row["kind"] == "turn_started")
+            .collect();
+        assert_eq!(starts.len(), 2);
+        let turn = |text: &str| {
+            &rows
                 .iter()
-                .any(|row| { row["kind"] == "text_delta" && row["data"]["text"] == "second" })
-        );
+                .find(|row| row["kind"] == "user_message" && row["data"]["text"] == text)
+                .unwrap()["data"]["turnId"]
+        };
+        assert_eq!(turn("hold"), &starts[0]["data"]["turnId"]);
+        assert_eq!(turn("finish"), turn("hold"));
+        assert_eq!(turn("second"), &starts[1]["data"]["turnId"]);
+        assert_ne!(turn("hold"), turn("second"));
+        assert!(rows.iter().any(|row| {
+            row["kind"] == "text_delta"
+                && row["data"]["text"] == "second"
+                && &row["data"]["turnId"] == turn("second")
+        }));
         tokio::time::sleep(elapsed).await;
         assert_eq!(
             client.request("daemon.diagnostics", json!({})).await?["runtime"]["agentWorkers"],
