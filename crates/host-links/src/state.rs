@@ -451,6 +451,7 @@ impl Owner {
         endpoint: &RelayEndpoint,
         secret: &str,
         name: &str,
+        expected_scope: Option<Scope>,
     ) -> Result<(String, String, Scope)> {
         check_name(name)?;
         ensure!(valid_secret(secret), "invalid or expired invitation");
@@ -459,8 +460,14 @@ impl Owner {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let scope: String = tx
             .query_row(
-                "DELETE FROM invites WHERE digest=?1 AND expires>?2 AND relay=?3 RETURNING scope",
-                params![digest(secret).as_slice(), now, endpoint.to_string()],
+                "DELETE FROM invites WHERE digest=?1 AND expires>?2 AND relay=?3
+                 AND (?4 IS NULL OR scope=?4) RETURNING scope",
+                params![
+                    digest(secret).as_slice(),
+                    now,
+                    endpoint.to_string(),
+                    expected_scope.map(Scope::name)
+                ],
                 |r| r.get(0),
             )
             .optional()?
@@ -802,7 +809,7 @@ impl Registry {
         }
         ensure!(invite.expires > now()?, "invitation has expired");
         check(&invite.host_id)?;
-        let mut saved = LinkClient::redeem(invite, device_name).await?;
+        let mut saved = LinkClient::redeem(invite, device_name, None).await?;
         let mut db = lock(&self.db)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         check_registration(&tx, invite, new_metadata.is_some())?;
@@ -823,6 +830,47 @@ impl Registry {
         check(&saved.info.id)?;
         tx.commit()?;
         Ok(saved.info)
+    }
+
+    /// Replace local device credentials with an owner-issued grant of exactly the
+    /// same scope. The destination identity, endpoint, label, and metadata stay pinned.
+    pub async fn rotate_connection(
+        &self,
+        id: &str,
+        token: &str,
+        device_name: &str,
+    ) -> Result<HostDetails> {
+        valid_id(id)?;
+        check_name(device_name)?;
+        let invite = Invitation::decode(token)?;
+        ensure!(invite.host_id == id, "invitation names a different host");
+        ensure!(invite.expires > now()?, "invitation has expired");
+        let directory = self.private_dir.clone();
+        let _admission =
+            tokio::task::spawn_blocking(move || registration_lock(&directory)).await??;
+        let previous = {
+            let db = lock(&self.db)?;
+            load_enabled_host(&db, id)?
+        };
+        ensure!(
+            previous.key == invite.key,
+            "invitation has a different pinned host key"
+        );
+        ensure!(
+            previous.info.relay == invite.relay,
+            "invitation uses a different pinned relay endpoint"
+        );
+        let next = LinkClient::redeem(&invite, device_name, Some(previous.info.scope)).await?;
+        let mut db = lock(&self.db)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        ensure_enabled(&tx, id, &previous.info.device_id)?;
+        tx.execute(
+            "UPDATE hosts SET device_id=?2,secret=?3,observation=NULL,observed_at=NULL WHERE id=?1",
+            params![id, next.info.device_id, next.secret],
+        )?;
+        let result = read_details(&tx, REGISTRY_VERSION, id)?.context("unknown registered host")?;
+        tx.commit()?;
+        Ok(result)
     }
 
     pub async fn connect(&self, id: &str) -> Result<LinkClient> {

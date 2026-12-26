@@ -126,13 +126,18 @@ impl LinkClient {
         Ok(())
     }
 
-    pub(crate) async fn redeem(invite: &Invitation, name: &str) -> Result<SavedHost> {
+    pub(crate) async fn redeem(
+        invite: &Invitation,
+        name: &str,
+        expected_scope: Option<Scope>,
+    ) -> Result<SavedHost> {
         timeout(DEADLINE, async {
             let mut socket = initiate(&invite.relay, &invite.host_id, &invite.key).await?;
             socket
                 .send(&Credentials::Redeem {
                     secret: invite.secret.clone(),
                     name: name.to_owned(),
+                    expected_scope,
                 })
                 .await?;
             let welcome = socket.receive::<Welcome>().await?;
@@ -149,7 +154,10 @@ impl LinkClient {
                 anyhow::bail!("invitation was rejected or already used");
             };
             ensure!(
-                host_id == invite.host_id && valid_id(&id).is_ok() && valid_secret(&secret),
+                host_id == invite.host_id
+                    && valid_id(&id).is_ok()
+                    && valid_secret(&secret)
+                    && expected_scope.is_none_or(|expected| expected == scope),
                 "invalid host link grant"
             );
             Ok(SavedHost {
@@ -316,8 +324,15 @@ impl RelayHost {
             let credentials: Credentials = socket.receive().await?;
             let host_id = self.owner.server_id().to_owned();
             match credentials {
-                Credentials::Redeem { secret, name } => {
-                    match self.owner.redeem(&self.endpoint, &secret, &name) {
+                Credentials::Redeem {
+                    secret,
+                    name,
+                    expected_scope,
+                } => {
+                    match self
+                        .owner
+                        .redeem(&self.endpoint, &secret, &name, expected_scope)
+                    {
                         Ok((id, secret, scope)) => {
                             socket
                                 .send(&Welcome::Grant {

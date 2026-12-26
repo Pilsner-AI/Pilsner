@@ -84,6 +84,12 @@ pub enum HostCommand {
     /// Update a local host label or metadata without connecting to the host.
     Update {
         host: String,
+        /// Use "-" to read a fresh invitation for the same host, relay and scope.
+        #[arg(long, value_name = "-")]
+        connection: Option<String>,
+        /// Name the newly granted device. The old grant can be revoked by the host owner.
+        #[arg(long)]
+        name: Option<String>,
         /// Set the label; an empty value clears it.
         #[arg(long)]
         label: Option<String>,
@@ -199,10 +205,37 @@ pub async fn execute(home: &Path, cmd: HostCommand) -> Result<Value> {
         }
         HostCommand::Update {
             host,
+            connection,
+            name,
             label,
             meta,
             remove_meta,
         } => {
+            if let Some(connection) = connection {
+                ensure!(
+                    connection == "-",
+                    "host update --connection requires a one-time invitation on standard input"
+                );
+                ensure!(
+                    label.is_none() && meta.is_empty() && remove_meta.is_empty(),
+                    "update the connection separately from labels and metadata"
+                );
+                ensure!(
+                    !crate::launch_scope::Scope::from_env()?.is_bound()
+                        && std::env::var_os("PILSNER_AGENT_SERVER_ID").is_none(),
+                    "update the connection outside an agent or workspace launch"
+                );
+                let name = name
+                    .as_deref()
+                    .context("--connection requires --name for the new device")?;
+                let text = read_invitation()?;
+                return Ok(json!(
+                    registry()?
+                        .rotate_connection(&host, text.trim(), name)
+                        .await?
+                ));
+            }
+            ensure!(name.is_none(), "--name requires --connection -");
             let details = if label.is_none() && meta.is_empty() && remove_meta.is_empty() {
                 Registry::inspect(&directory, &host)?
             } else {
