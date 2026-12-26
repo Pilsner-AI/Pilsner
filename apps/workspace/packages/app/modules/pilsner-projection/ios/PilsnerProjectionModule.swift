@@ -74,7 +74,7 @@ private final class ProjectionEngine {
     } catch {
       return nil
     }
-    let path = Data(folder.appendingPathComponent("links").path.utf8)
+    let path = Data(folder.resolvingSymlinksInPath().appendingPathComponent("links").path.utf8)
     let capacity = Int(PILSNER_LINK_MAX_OUTPUT)
     var output = Data(count: capacity)
     let count = path.withUnsafeBytes { directory in

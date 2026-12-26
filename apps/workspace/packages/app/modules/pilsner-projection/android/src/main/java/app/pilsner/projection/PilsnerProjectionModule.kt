@@ -14,7 +14,9 @@ class PilsnerProjectionModule : Module() {
     AsyncFunction("timeline") { input: ByteArray -> engine.project(1, input) }
     AsyncFunction("link") { input: ByteArray ->
       appContext.reactContext?.noBackupFilesDir?.let {
-        engine.link(it.resolve("pilsner-host-links").absolutePath, input)
+        // Android aliases /data/user/0 to /data/data. Only resolve the OS-owned
+        // parent; Rust rejects links at the registry and SQLite file themselves.
+        engine.link(it.canonicalFile.resolve("pilsner-host-links").absolutePath, input)
       }
     }
 
