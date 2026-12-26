@@ -64,7 +64,18 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
-  await workspace?.cleanup();
+  if (!workspace) return;
+  try {
+    for (const workspaceId of [workspace.workspaceId, secondWorkspaceId]) {
+      if (!workspaceId) continue;
+      const { terminals } = await workspace.client.listTerminals(undefined, undefined, {
+        workspaceId,
+      });
+      for (const terminal of terminals) await workspace.client.killTerminal(terminal.id);
+    }
+  } finally {
+    await workspace.cleanup();
+  }
 });
 
 // ═══════════════════════════════════════════════════════════════════════════

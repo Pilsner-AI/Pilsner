@@ -87,6 +87,9 @@ async fn view(h: &Host, actor: &Principal, local: bool) -> Edit<Value> {
     if owner(h, actor, local) {
         result["providers"] = providers::project(&settings.config);
         result["agentProfiles"] = json!(settings.agent_profiles);
+        if let Some(profiles) = &settings.terminal_profiles {
+            result["terminalProfiles"] = json!(profiles);
+        }
         result["mcp"]["injectIntoAgents"] = json!(settings.tools.enabled);
         result["tools"] = json!({
             "enabled": settings.tools.enabled,
@@ -181,6 +184,7 @@ impl Edits {
                         matches!(
                             key.as_str(),
                             "agentProfiles"
+                                | "terminalProfiles"
                                 | "providers"
                                 | "removeProviders"
                                 | "idleRuntimeCleanup"
@@ -295,6 +299,12 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
     if let Some(profiles) = patch.get("agentProfiles") {
         document["agentProfiles"] = profiles.clone();
     }
+    if let Some(profiles) = patch.get("terminalProfiles") {
+        if !profiles.is_array() {
+            return Err(INVALID);
+        }
+        document["terminalProfiles"] = profiles.clone();
+    }
     if let Some(cleanup) = patch.get("idleRuntimeCleanup") {
         document["idleRuntimeCleanup"] = cleanup.clone();
     }
@@ -316,6 +326,8 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
     }
     let next: config::Config = serde_json::from_value(document.clone()).map_err(|_| INVALID)?;
     profiles::validate(&next.agent_profiles).map_err(|_| INVALID)?;
+    config::validate_terminal_profiles(next.terminal_profiles.as_deref().unwrap_or_default())
+        .map_err(|_| INVALID)?;
     let provider_change = next.providers != disk.providers;
     let catalog = provider_change
         .then(|| next.catalog())
@@ -324,6 +336,7 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
     let mut live = h.config.blocking_write();
     if disk.providers != live.providers
         || disk.agent_profiles != live.agent_profiles
+        || disk.terminal_profiles != live.terminal_profiles
         || disk.idle_runtime_cleanup != live.idle_runtime_cleanup
         || disk.tools != live.tools
         || (relay.is_some()
@@ -350,6 +363,7 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
     }
     if !provider_change
         && next.agent_profiles == disk.agent_profiles
+        && next.terminal_profiles == disk.terminal_profiles
         && next.idle_runtime_cleanup == disk.idle_runtime_cleanup
         && next.tools == disk.tools
         && next.relay_enabled == disk.relay_enabled
@@ -373,6 +387,7 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
         live.launch_revision = Arc::new(());
     }
     live.config.agent_profiles = next.agent_profiles;
+    live.config.terminal_profiles = next.terminal_profiles;
     live.config.idle_runtime_cleanup = next.idle_runtime_cleanup;
     live.config.tools = next.tools;
     if relay.is_some() {

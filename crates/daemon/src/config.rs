@@ -10,6 +10,43 @@ use std::{
 };
 use uuid::Uuid;
 
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct TerminalProfile {
+    id: String,
+    name: String,
+    command: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    args: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    icon: Option<String>,
+}
+
+pub(crate) fn validate_terminal_profiles(profiles: &[TerminalProfile]) -> Result<()> {
+    let mut ids = BTreeSet::new();
+    let label = |value: &str, limit| {
+        !value.trim().is_empty() && value.len() <= limit && !value.chars().any(char::is_control)
+    };
+    ensure!(profiles.len() <= 64, "too many terminal profiles");
+    for profile in profiles {
+        ensure!(
+            label(&profile.id, 96)
+                && ids.insert(&profile.id)
+                && label(&profile.name, 256)
+                && label(&profile.command, 4096)
+                && profile.icon.as_deref().is_none_or(|icon| label(icon, 96))
+                && profile.args.as_ref().is_none_or(|args| {
+                    args.len() <= 64
+                        && args
+                            .iter()
+                            .all(|arg| arg.len() <= 8192 && !arg.contains('\0'))
+                }),
+            "invalid terminal profile"
+        );
+    }
+    Ok(())
+}
+
 #[derive(Debug)]
 pub(super) struct InvalidModeTransitions(String);
 
@@ -231,6 +268,8 @@ pub struct Config {
     pub providers: BTreeMap<String, ProviderConfig>,
     #[serde(default, skip_serializing)]
     pub(crate) agent_profiles: Vec<super::profiles::AgentProfile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) terminal_profiles: Option<Vec<TerminalProfile>>,
     pub password_file: Option<PathBuf>,
     #[serde(default, skip_serializing)]
     pub(crate) password_verifier: Option<super::password::Verifier>,
@@ -255,6 +294,7 @@ impl Default for Config {
             tools: Default::default(),
             providers: BTreeMap::new(),
             agent_profiles: Vec::new(),
+            terminal_profiles: None,
             password_file: None,
             password_verifier: None,
         }
@@ -304,6 +344,7 @@ impl Config {
             hostnames.validate()?;
         }
         super::profiles::validate(&config.agent_profiles)?;
+        validate_terminal_profiles(config.terminal_profiles.as_deref().unwrap_or_default())?;
         if let Some(command) = &config.voice {
             command.validate()?;
         }

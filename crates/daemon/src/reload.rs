@@ -72,6 +72,10 @@ impl Host {
                 "agentProfiles",
                 next.agent_profiles != current.agent_profiles,
             ),
+            (
+                "terminalProfiles",
+                next.terminal_profiles != current.terminal_profiles,
+            ),
             ("dictation", next.dictation != current.dictation),
             (
                 "dictationPartials",
@@ -124,7 +128,7 @@ impl Host {
         if applied.iter().any(|key| {
             matches!(
                 *key,
-                "idleRuntimeCleanup" | "agentProfiles" | "providers" | "tools"
+                "idleRuntimeCleanup" | "agentProfiles" | "terminalProfiles" | "providers" | "tools"
             )
         }) {
             let _ = self.events.send(json!({"daemonSettingsChanged":true,

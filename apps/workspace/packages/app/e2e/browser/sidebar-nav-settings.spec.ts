@@ -69,6 +69,9 @@ test("Usage is offered once: as the Usage item, or while it is off as the footer
   await installUsageReportsFixture(page, { lists: [() => claudeAndCodexReports()] });
   await seedSidebarFooterPreferences(page, [
     { key: "add-project", visible: false },
+    { key: "help", visible: false },
+    { key: "hosts", visible: false },
+    { key: "import", visible: false },
     { key: "usage", visible: true },
   ]);
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -158,6 +161,7 @@ test.describe("Sidebar items in Appearance settings", () => {
 });
 
 test.describe("Sidebar plugin header items in Appearance settings", () => {
+  test.skip(Boolean(process.env.PILSNER_E2E_BINARY), "Requires arbitrary sidebar plugin installation");
   const deploysKey = `plugin:${SHOWCASE_PLUGIN_ID}:deploys`;
   const entryKey = `plugin:${LEGACY_PLUGIN_ID}:entry`;
   const hiddenKey = `plugin:${LEGACY_PLUGIN_ID}:hidden`;
@@ -222,6 +226,7 @@ test.describe("Sidebar plugin header items in Appearance settings", () => {
 });
 
 test.describe("Sidebar footer rows in Appearance settings", () => {
+  test.skip(Boolean(process.env.PILSNER_E2E_BINARY), "Requires arbitrary sidebar plugin installation");
   const syncKey = `plugin:${SHOWCASE_PLUGIN_ID}:sync`;
   const brokenKey = `plugin:${SHOWCASE_PLUGIN_ID}:broken`;
   let cleanup: () => Promise<void>;

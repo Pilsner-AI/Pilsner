@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -56,10 +55,13 @@ export default function contribute(server) {
   }
 }
 
-const PLUGINS_DIR = path.resolve(__dirname, "../../../../../plugins");
-
-function sourceIcon(plugin: string): string {
-  return readFileSync(path.join(PLUGINS_DIR, plugin, "icon.svg"), "utf8");
+function sourceIcon(source: "claude" | "codex" | "cursor"): string {
+  const mark = {
+    claude: '<circle cx="8" cy="8" r="5"/>',
+    codex: '<rect x="3" y="3" width="10" height="10" rx="2"/>',
+    cursor: '<path d="M2 2h12L8 14z"/>',
+  }[source];
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">${mark}</svg>`;
 }
 
 function inOneDay(): string {
@@ -76,7 +78,7 @@ export function claudeAndCodexReports(): UsageReportEntry[] {
       fetchedAt,
       sourceId: "claude",
       sourceLabel: "Claude",
-      icon: sourceIcon("claude-usage-source"),
+      icon: sourceIcon("claude"),
       report: {
         status: "available",
         planLabel: "Max",
@@ -106,7 +108,7 @@ export function claudeAndCodexReports(): UsageReportEntry[] {
       fetchedAt,
       sourceId: "codex",
       sourceLabel: "Codex",
-      icon: sourceIcon("codex-usage-source"),
+      icon: sourceIcon("codex"),
       report: {
         status: "available",
         planLabel: "Pro",
@@ -193,7 +195,7 @@ export function usageReportsWithBalances(): UsageReportEntry[] {
       fetchedAt,
       sourceId: "cursor",
       sourceLabel: "Cursor",
-      icon: sourceIcon("cursor-usage-source"),
+      icon: sourceIcon("cursor"),
       report: {
         status: "available",
         windows: [

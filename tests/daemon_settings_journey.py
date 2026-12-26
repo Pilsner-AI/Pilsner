@@ -66,6 +66,8 @@ def exercise(binary, root, sdk):
                         "notes": PROFILE + "-initial"}
     updated_profile = {"id": "fixture-updated", "name": "Updated profile", "provider": "codex",
                        "model": "fixture-model", "systemPrompt": PROFILE + "-prompt"}
+    terminal_profile = {"id": "fixture-terminal", "name": "Fixture terminal", "command": "/bin/sh",
+                        "args": ["-c", "exit 0", "fixture", "{{{prompt}}}"], "icon": "cursor"}
     baseline = {
         "listen": "127.0.0.1:0", "idleRuntimeCleanup": True,
         "agentProfiles": [baseline_profile], "trustedWorkspaces": [],
@@ -82,6 +84,8 @@ def exercise(binary, root, sdk):
     def safe(value, *, visitor=False):
         data = json.dumps(value, sort_keys=True)
         assert not any(secret in data for secret in secrets), "Settings wire exposed private values"
+        if not visitor:
+            data = data.replace(json.dumps([terminal_profile], sort_keys=True), "[]")
         assert not any('"' + key + '"' in data for key in ("command", "args", "env", "passwordVerifier",
                                                          "passwordFile", "envOverrides")), "Settings wire exposed private fields"
         if visitor:
@@ -165,6 +169,7 @@ def exercise(binary, root, sdk):
             assert message["type"] == "get_daemon_config_response"
             visible = message["payload"]["config"]
             assert not visible.get("agentProfiles"), "Password socket got profiles"
+            assert not visible.get("terminalProfiles"), "Password socket got terminal profiles"
             assert not visible.get("providers"), "Password socket got provider settings"
 
     def on_disk():
@@ -213,6 +218,7 @@ def exercise(binary, root, sdk):
             visitor_read(visitor)
             before = config.read_bytes()
             request(visitor, SET, rejected="forbidden", config={"idleRuntimeCleanup": False})
+            request(visitor, SET, rejected="forbidden", config={"terminalProfiles": [terminal_profile]})
             for patch in (
                 {"unknownSettingsFixture": True},
                 {"idleRuntimeCleanup": "false"},
@@ -222,6 +228,8 @@ def exercise(binary, root, sdk):
                 {"providers": {"codex": {"shownModels": [2]}}},
                 {"providers": {"codex": {"additionalModels": [{"id": "missing-label"}]}}},
                 {"agentProfiles": [updated_profile, updated_profile]},
+                {"terminalProfiles": [terminal_profile, terminal_profile]},
+                {"terminalProfiles": [{**terminal_profile, "env": {"PRIVATE": "fixture"}}]},
                 {"idleRuntimeCleanup": False, "providers": {"codex": {"enabled": "false"}}},
             ):
                 request(writer, SET, rejected="invalid_request", config=patch)
@@ -291,6 +299,14 @@ def exercise(binary, root, sdk):
                 persisted = request(current, GET)["config"]
                 assert persisted["agentProfiles"][0]["id"] == "sdk-settings-main"
             assert_preserved()
+
+        with owner(listen) as current, RecordingVisitor(listen, password) as visitor:
+            subscribe(current)
+            persisted = request(current, SET, config={"terminalProfiles": [terminal_profile]})["config"]
+            assert persisted["terminalProfiles"] == [terminal_profile]
+            assert changed(current) == persisted
+            visitor_read(visitor)
+            assert on_disk()["terminalProfiles"] == [terminal_profile]
 
         listen = daemon.restart()["listen"]
         with owner(listen) as current, RecordingVisitor(listen, password) as visitor:
