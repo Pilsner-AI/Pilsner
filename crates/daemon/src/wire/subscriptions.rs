@@ -53,7 +53,7 @@ pub(super) struct Subscriptions {
     pub(super) setups: HashMap<String, SetupSubscription>,
     pub paired_hosts: HashMap<String, [u8; 32]>,
     pub labels: HashMap<String, i64>,
-    pub(super) provider_updates: HashMap<String, String>,
+    pub(super) provider_updates: HashMap<String, provider_installation_wire::Subscription>,
     pub timelines: HashMap<String, HashMap<String, TimelineHead>>,
     pub directories: directory_live::Directories,
     pub events: HashMap<String, HashSet<String>>,
@@ -613,14 +613,6 @@ impl Subscriptions {
                     self.background_agents,
                     self.all_providers,
                 )?;
-            }
-            "provider.installation.update.subscribe.request" if payload["error"].is_null() => {
-                if self.owned {
-                    let provider = payload["provider"].as_str().context("missing provider")?;
-                    let id = pilsner_domain::id("sub");
-                    self.provider_updates.insert(id.clone(), provider.into());
-                    payload["subscriptionId"] = json!(id);
-                }
             }
             "workspace.setup.subscribe.request" => {
                 ensure!(

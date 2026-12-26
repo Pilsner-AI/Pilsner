@@ -42,6 +42,7 @@ mod project_config;
 mod project_icons;
 mod project_suggestions;
 mod provider_children;
+mod provider_installation_wire;
 mod provider_view;
 mod questions;
 mod queue;
@@ -783,15 +784,6 @@ async fn handle(
             "fetch_agent_timeline_response",
             timeline::history(h, m, capabilities.timeline_items, capabilities.rewind).await,
         )),
-        "provider.installation.inspect.request"
-        | "provider.installation.check_updates.request"
-        | "provider.installation.update.subscribe.request"
-        | "provider.installation.update.request" => {
-            let provider = super::dispatch::string(m, "provider")?;
-            let result = h.inspect_installation(kind, &provider, m).await;
-            principal.check(h.policy.as_ref(), kind, m)?;
-            Ok(frame(&kind.replace(".request", ".response"), result))
-        }
         "provider_diagnostic_request" => {
             let provider = super::dispatch::string(m, "provider")?;
             let report = h.provider_diagnostic(&provider).await?;
@@ -1487,6 +1479,10 @@ pub(super) async fn session(
             },
             next=updates.recv()=>{
                 let Ok(ev)=next else{break};
+                if let Some(event)=ev.get("providerInstallationUpdate") {
+                    if provider_installation_wire::deliver(&h,&principal,&mut subs,&mut ws,event).await.is_err(){break;}
+                    continue;
+                }
                 if let Some(progress)=ev.get("creationProgress") {
                     if subs.creations.publish(&h,&principal,&mut ws,progress).await.is_err(){break;}
                     continue;
@@ -1710,6 +1706,11 @@ pub(super) async fn session(
                             continue;
                         }
                         match m["type"].as_str() {
+                            Some(kind) if provider_installation_wire::handles(kind) => {
+                                let reply=provider_installation_wire::reply(&h,&principal,local_owner,&mut subs,m,text.len()).await;
+                                if send(&mut ws,reply).await.is_err(){break;}
+                                continue;
+                            }
                             Some(mobile_push::REGISTER | mobile_push::UNREGISTER) => {
                                 if let Some(reply)=push.receive(&h,&principal,mobile,&client_id,m,text.len()).await
                                     && send(&mut ws,reply).await.is_err(){break;}

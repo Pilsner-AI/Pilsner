@@ -23,17 +23,20 @@ impl Host {
             reply["error"] = json!("refresh must be a boolean");
             return reply;
         }
-        let catalog = self.config.read().await.catalog.clone();
+        let settings = self.config.read().await;
+        let catalog = settings.catalog.clone();
+        let has_updater = settings
+            .providers
+            .get(provider)
+            .is_some_and(|provider| provider.update_command.is_some() && !provider.disabled);
+        drop(settings);
         let context = discovery_context(self.home.clone());
         let id = provider.to_owned();
         // Re-resolve the executable on each inspection. No cached negative survives installation.
         let installed = tokio::task::spawn_blocking(move || catalog.installed(&id, &context)).await;
         match installed {
             Ok(Ok(found)) if slot == "installation" => {
-                reply[slot] = json!({"inspection":{"status":if found {"installed"} else {"not_installed"}}, "canUpdate":false});
-            }
-            Ok(Ok(_)) if kind == "provider.installation.update.request" => {
-                reply["error"] = json!("This provider does not support host-managed updates");
+                reply[slot] = json!({"inspection":{"status":if found {"installed"} else {"not_installed"}}, "canUpdate":has_updater});
             }
             Ok(Ok(_)) => {}
             Ok(Err(_)) => reply["error"] = json!("unknown provider ID"),

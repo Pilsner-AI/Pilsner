@@ -36,6 +36,8 @@ pub struct ProviderConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) catalog_entry: Option<String>,
     pub command: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) update_command: Option<super::provider_installation::Command>,
     pub args: Vec<String>,
     pub env: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -317,6 +319,9 @@ impl Config {
             "voiceInput requires both voice and dictation commands"
         );
         for (id, provider) in &config.providers {
+            if let Some(command) = &provider.update_command {
+                command.validate()?;
+            }
             provider
                 .validate_agent_mode_transitions()
                 .with_context(|| InvalidModeTransitions(id.clone()))?;

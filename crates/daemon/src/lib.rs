@@ -49,6 +49,7 @@ pub use project_clone::validate_clone_repository;
 mod project_icon_image;
 mod prompts;
 mod provider_diagnostic;
+mod provider_installation;
 mod provider_options;
 mod provider_tools;
 mod recovery;
@@ -182,6 +183,7 @@ struct Host {
     supervisor: Option<RestartSupervisor>,
     restart: std::sync::Mutex<Option<RestartReservation>>,
     events: broadcast::Sender<Value>,
+    provider_updates: provider_installation::Updates,
     presence: attention::Presence,
     workers: Mutex<HashMap<String, execution::Worker>>,
     mock_rejections: Arc<std::sync::Mutex<HashMap<String, u8>>>,
@@ -418,6 +420,7 @@ async fn serve_inner(
         supervisor,
         restart: std::sync::Mutex::new(None),
         events: broadcast::channel(1024).0,
+        provider_updates: Default::default(),
         presence: Default::default(),
         workers: Mutex::new(HashMap::new()),
         mock_rejections: Default::default(),
@@ -574,6 +577,7 @@ async fn serve_inner(
         .await;
     operational_log::shutdown();
     host.request_stop();
+    host.provider_updates.shutdown().await;
     #[cfg(unix)]
     push_monitor.await?;
     // Let active clones reap Git and record interruption before closing the database.
