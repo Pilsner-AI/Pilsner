@@ -161,7 +161,7 @@ test("chat links classify internal, custom-scheme, and blocked URLs on web", asy
 
     // Right-click menu labels match the unified link classification.
     await internalLink.click({ button: "right" });
-    await expectMenuItems(page, ["Open in Paseo", "Copy link"]);
+    await expectMenuItems(page, ["Open in Pilsner", "Copy link"]);
     await dismissMenu(page);
 
     const editorLink = replyLink(page, "editor link");
@@ -188,7 +188,7 @@ test("chat links classify internal, custom-scheme, and blocked URLs on web", asy
       await popup.close();
     }
 
-    // Left-clicking an internal paseo:// link navigates inside Paseo without opening a new tab.
+    // Left-clicking an internal paseo:// link navigates inside Pilsner without opening a new tab.
     const pagesBeforeClick = context.pages().length;
     await internalLink.click();
     await expect(page).toHaveURL(/\/settings\/general$/);
