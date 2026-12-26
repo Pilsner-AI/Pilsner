@@ -1,4 +1,5 @@
 import { type Page } from "@playwright/test";
+import { randomUUID } from "node:crypto";
 import { buildSeededHost } from "./daemon-registry";
 import { startIsolatedHostDaemon } from "./isolated-host-daemon";
 import { seedWorkspace, type SeededWorkspace } from "./seed-client";
@@ -10,7 +11,9 @@ export const SECONDARY_MODEL_ID = "one-minute-stream";
 export const SECONDARY_MODEL_LABEL = "One minute stream";
 
 export async function createScheduleHost() {
-  const daemon = await startIsolatedHostDaemon("schedule-secondary-host");
+  // Only the primary fixture has a desktop ticket; use normal password auth here.
+  const password = process.env.PILSNER_E2E_BINARY ? randomUUID() : undefined;
+  const daemon = await startIsolatedHostDaemon("schedule-secondary-host", { password });
   let workspace: SeededWorkspace | undefined;
   try {
     workspace = await seedWorkspace({ repoPrefix: "schedule-secondary-", port: daemon.port });
@@ -22,6 +25,7 @@ export async function createScheduleHost() {
       serverId: daemon.serverId,
       port: daemon.port,
       label: "Secondary host",
+      password,
       cleanup: async () => {
         await seeded.cleanup();
         await daemon.close();
@@ -39,6 +43,7 @@ export async function addScheduleHostAndReload(input: {
   serverId: string;
   label: string;
   port: number;
+  password?: string;
 }): Promise<void> {
   const host = buildSeededHost({
     serverId: input.serverId,
@@ -68,7 +73,7 @@ export async function addScheduleHostAndReload(input: {
       localStorage.setItem(keys.extraHosts, JSON.stringify(nextExtraHosts));
     },
     {
-      seededHost: host,
+      seededHost: { ...host, ...(input.password ? { password: input.password } : {}) },
       keys: {
         registry: REGISTRY_KEY,
         nonce: SEED_NONCE_KEY,

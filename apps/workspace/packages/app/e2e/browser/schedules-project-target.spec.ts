@@ -1,7 +1,12 @@
 import { createServer, type Socket } from "node:net";
 import { expect, test, type Page } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
-import { addScheduleHostAndReload, createScheduleHost } from "../support/helpers/schedule-host";
+import {
+  addScheduleHostAndReload,
+  createScheduleHost,
+  SECONDARY_MODEL_ID,
+  SECONDARY_MODEL_LABEL,
+} from "../support/helpers/schedule-host";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
 import { projectEquivalenceViewKey } from "../support/helpers/project-view-key";
@@ -21,6 +26,7 @@ interface ScheduleListItem {
     type: string;
     config?: {
       cwd?: string;
+      model?: string;
       archiveOnFinish?: boolean;
       isolation?: "local" | "worktree";
     };
@@ -58,6 +64,7 @@ async function expectScheduleCreatedForProject(input: {
   workspace: SeededWorkspace;
   name: string;
   cadenceExpression: string;
+  model?: string;
 }): Promise<void> {
   const client = input.workspace.client as unknown as ScheduleSeedClient;
   const list = await client.scheduleList();
@@ -73,6 +80,7 @@ async function expectScheduleCreatedForProject(input: {
         type: "new-agent",
         config: expect.objectContaining({
           cwd: input.workspace.repoPath,
+          ...(input.model ? { model: input.model } : {}),
         }),
       }),
     }),
@@ -309,12 +317,7 @@ test.describe("Schedules project target", () => {
 
     const secondary = await createScheduleHost();
     cleanupTasks.push(() => secondary.cleanup());
-    await addScheduleHostAndReload({
-      page,
-      serverId: secondary.serverId,
-      label: secondary.label,
-      port: secondary.port,
-    });
+    await addScheduleHostAndReload({ page, ...secondary });
 
     const hostFilterTrigger = page.getByTestId("schedules-host-filter-trigger");
     await expect(hostFilterTrigger).toBeVisible({ timeout: 30_000 });
@@ -338,12 +341,7 @@ test.describe("Schedules project target", () => {
     await gotoAppShell(page);
     await waitForSidebarHydration(page);
     await page.goto(buildSchedulesRoute());
-    await addScheduleHostAndReload({
-      page,
-      serverId: secondary.serverId,
-      label: secondary.label,
-      port: secondary.port,
-    });
+    await addScheduleHostAndReload({ page, ...secondary });
     await expect(page.getByTestId("schedules-empty")).toBeVisible({ timeout: 30_000 });
     await page.getByTestId("schedules-empty-new").click();
     const formSheet = page.getByTestId("schedule-form-sheet");
@@ -404,9 +402,25 @@ test.describe("Schedules project target", () => {
     await expect(thinkingTrigger).toHaveCount(0);
     await expect(modeTrigger).toHaveCount(0);
 
-    await page.getByLabel("Schedule name").fill(`Cross host model ${Date.now()}`);
+    const scheduleName = `Cross host model ${Date.now()}`;
+    cleanupTasks.push(() => deleteScheduleByName(secondary, scheduleName));
+    await page.getByLabel("Schedule name").fill(scheduleName);
     await page.getByLabel("Prompt").fill("Run on the secondary host project.");
-    await expect(page.getByRole("button", { name: "Create schedule" })).toBeDisabled();
+    const create = page.getByRole("button", { name: "Create schedule" });
+    await expect(create).toBeDisabled();
+    await selectModelByLabel(page, SECONDARY_MODEL_LABEL);
+    await expect(modelTrigger).toContainText(SECONDARY_MODEL_LABEL);
+    await create.click();
+    await expect(formSheet).toHaveCount(0, { timeout: 30_000 });
+    await expectScheduleCreatedForProject({
+      workspace: secondary,
+      name: scheduleName,
+      cadenceExpression: "0 * * * *",
+      model: SECONDARY_MODEL_ID,
+    });
+    const primary = await (workspace.client as unknown as ScheduleSeedClient).scheduleList();
+    expect(primary.error).toBeNull();
+    expect(primary.schedules.some((schedule) => schedule.name === scheduleName)).toBe(false);
   });
 
   test("creates and edits schedule isolation and archive cleanup knobs", async ({ page }) => {

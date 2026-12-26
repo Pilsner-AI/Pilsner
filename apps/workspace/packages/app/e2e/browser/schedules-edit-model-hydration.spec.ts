@@ -151,12 +151,7 @@ test.describe("Schedules", () => {
     await gotoAppShell(page);
     await waitForSidebarHydration(page);
     await page.goto(buildSchedulesRoute());
-    await addScheduleHostAndReload({
-      page,
-      serverId: secondary.serverId,
-      label: secondary.label,
-      port: secondary.port,
-    });
+    await addScheduleHostAndReload({ page, ...secondary });
     await page.reload();
 
     const row = page.getByTestId(`schedule-row-${scheduleId}`);
@@ -182,5 +177,14 @@ test.describe("Schedules", () => {
     await expectSettled(modeTrigger);
     await expect(page.getByTestId("cadence-mode")).toHaveCount(0);
     await expect(page.getByTestId("schedule-cadence-preset-trigger")).toContainText("Daily 9:00");
+
+    await page.getByLabel("Schedule name").fill("Edited secondary host schedule");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(formSheet).toHaveCount(0, { timeout: 30_000 });
+    await page.reload();
+    await expect(row).toContainText("Edited secondary host schedule");
+    await row.click();
+    await expect(modelTrigger).toContainText(SECONDARY_MODEL_LABEL);
+    await expect(projectTrigger).toContainText(secondary.projectDisplayName);
   });
 });
