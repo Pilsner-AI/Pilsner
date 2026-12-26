@@ -28,7 +28,7 @@ export async function openProjectDirectory(page: Page): Promise<void> {
 export async function openProjectDirectoryWithHosts(
   page: Page,
   input: {
-    hosts: Array<{ serverId: string; label: string; port: number }>;
+    hosts: Array<{ serverId: string; label: string; port: number; password?: string }>;
     primaryLabel?: string;
   },
 ): Promise<void> {

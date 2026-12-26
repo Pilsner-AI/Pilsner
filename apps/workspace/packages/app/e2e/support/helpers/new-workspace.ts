@@ -13,6 +13,9 @@ type NewWorkspaceDaemonClient = Pick<
   InternalDaemonClient,
   | "archivePaseoWorktree"
   | "archiveWorkspace"
+  | "archiveAgent"
+  | "cancelAgent"
+  | "waitForFinish"
   | "checkoutRefresh"
   | "close"
   | "connect"

@@ -2,6 +2,7 @@ import { test } from "../support/fixtures";
 import { verifyDelayedWorkspaceCreation } from "../support/helpers/new-workspace-navigation";
 
 test.describe("Delayed workspace creation", () => {
+  test.use({ e2eFreshHost: Boolean(process.env.PILSNER_E2E_BINARY) });
   test.describe.configure({ timeout: 120_000 });
 
   // Exercise each submit handler's navigation guard. Checkout isolation shares

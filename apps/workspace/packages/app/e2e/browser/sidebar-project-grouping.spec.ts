@@ -1,4 +1,8 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { promisify } from "node:util";
 import path from "node:path";
 import { test as base } from "../support/fixtures";
 import {
@@ -38,6 +42,7 @@ interface HostConnection {
   serverId: string;
   label: string;
   port: number;
+  password?: string;
 }
 
 interface ProjectDirectoryScenario {
@@ -71,6 +76,41 @@ async function createProject(
   return { projectId: created.workspace.projectId };
 }
 
+function fixturePassword(): string | undefined {
+  return process.env.PILSNER_E2E_BINARY ? randomUUID() : undefined;
+}
+
+async function startImportedHost(
+  binary: string,
+  root: string,
+  workspaceName: string,
+  password: string | undefined,
+): Promise<IsolatedHostDaemon> {
+  const source = await mkdtemp(path.join(tmpdir(), "paseo-e2e-legacy-source-"));
+  const home = await mkdtemp(path.join(tmpdir(), "paseo-e2e-import-host-"));
+  const projectId = `prj_${randomUUID().replaceAll("-", "")}`;
+  const workspaceId = `wks_${randomUUID().replaceAll("-", "")}`;
+  const serverId = `srv_${randomUUID().replaceAll("-", "")}`;
+  const registry = path.join(source, "projects");
+  try {
+    await mkdir(registry);
+    await writeFile(path.join(source, "server-id"), serverId);
+    await writeFile(path.join(registry, "projects.json"), JSON.stringify([
+      { projectId, rootPath: root, kind: "git", displayName: GROUPED_PROJECT_NAME },
+    ]));
+    await writeFile(path.join(registry, "workspaces.json"), JSON.stringify([
+      { workspaceId, projectId, cwd: root, kind: "local_checkout", displayName: workspaceName, title: workspaceName },
+    ]));
+    await promisify(execFile)(binary, ["--home", home, "import", "paseo", "--source", source], { timeout: 60_000 });
+    return await startIsolatedHostDaemon(serverId, { password, paseoHome: home });
+  } catch (error) {
+    await rm(home, { recursive: true, force: true });
+    throw error;
+  } finally {
+    await rm(source, { recursive: true, force: true });
+  }
+}
+
 async function removePersistedProjectKeys(host: IsolatedHostDaemon): Promise<void> {
   const projectsPath = path.join(host.paseoHome, "projects", "projects.json");
   const projects = JSON.parse(await readFile(projectsPath, "utf8")) as Array<
@@ -88,7 +128,8 @@ const test = base.extend<{
   sameHostClones: ProjectDirectoryScenario;
 }>({
   crossHostProject: async ({ page: _page }, provide) => {
-    const secondaryHost = await startIsolatedHostDaemon("project-grouping-secondary");
+    const password = fixturePassword();
+    const secondaryHost = await startIsolatedHostDaemon("project-grouping-secondary", { password });
     const primaryRepo = await createTempGitRepo("grouped-primary-", {
       originUrl: SHARED_REMOTE_URL,
     });
@@ -120,6 +161,7 @@ const test = base.extend<{
             serverId: secondaryHost.serverId,
             label: SECONDARY_HOST_LABEL,
             port: secondaryHost.port,
+            password,
           },
         ],
       });
@@ -136,6 +178,30 @@ const test = base.extend<{
   },
 
   reconciledCrossHostProject: async ({ page: _page }, provide) => {
+    const binary = process.env.PILSNER_E2E_BINARY;
+    if (binary) {
+      const first = await createTempGitRepo("grouped-import-primary-", { originUrl: SHARED_REMOTE_URL });
+      const second = await createTempGitRepo("grouped-import-secondary-", { originUrl: SHARED_REMOTE_URL });
+      const imports: IsolatedHostDaemon[] = [];
+      try {
+        const hosts: HostConnection[] = [];
+        for (const [repo, title, label] of [
+          [first, "Recovered primary workspace", LEGACY_PRIMARY_HOST_LABEL],
+          [second, "Recovered secondary workspace", LEGACY_SECONDARY_HOST_LABEL],
+        ] as const) {
+          const password = fixturePassword();
+          const host = await startImportedHost(binary, repo.path, title, password);
+          imports.push(host);
+          hosts.push({ serverId: host.serverId, port: host.port, label, password });
+        }
+        await provide({ hosts });
+      } finally {
+        await Promise.all(imports.map((host) => host.close()));
+        await first.cleanup();
+        await second.cleanup();
+      }
+      return;
+    }
     const primaryHost = await startIsolatedHostDaemon("project-grouping-legacy-primary");
     const secondaryHost = await startIsolatedHostDaemon("project-grouping-legacy-secondary");
     const primaryRepo = await createTempGitRepo("grouped-legacy-primary-", {
@@ -232,7 +298,8 @@ const test = base.extend<{
   },
 
   crossHostSubdirectoryProject: async ({ page: _page }, provide) => {
-    const secondaryHost = await startIsolatedHostDaemon("project-grouping-subdir-secondary");
+    const password = fixturePassword();
+    const secondaryHost = await startIsolatedHostDaemon("project-grouping-subdir-secondary", { password });
     const primaryRepo = await createTempGitRepo("grouped-subdir-primary-", {
       originUrl: SHARED_REMOTE_URL,
       files: REPO_FILES,
@@ -266,6 +333,7 @@ const test = base.extend<{
             serverId: secondaryHost.serverId,
             label: SECONDARY_HOST_LABEL,
             port: secondaryHost.port,
+            password,
           },
         ],
       });
@@ -332,6 +400,7 @@ async function openScenario(
 }
 
 test.describe("Sidebar project grouping", () => {
+  test.use({ e2eFreshHost: Boolean(process.env.PILSNER_E2E_BINARY) });
   test.describe.configure({ timeout: 120_000 });
 
   test("groups projects with the same Git remote across hosts", async ({

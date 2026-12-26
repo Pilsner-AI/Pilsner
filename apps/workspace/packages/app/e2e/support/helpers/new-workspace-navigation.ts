@@ -5,7 +5,6 @@ import { gotoAppShell } from "./app";
 import { scrollTimelineToOldestLoadedEdge } from "./timeline-pagination";
 import {
   archiveLocalWorkspaceFromDaemon,
-  archiveWorkspaceFromDaemon,
   connectNewWorkspaceDaemonClient,
   countWorkspaceAgents,
   countWorkspaceTerminals,
@@ -60,7 +59,7 @@ export async function verifyDelayedWorkspaceCreation(
   const delay = await delayBrowserWorkspaceCreatedResponse(page);
   const serverId = getServerId();
   let localWorkspaceId: string | undefined;
-  let createdDirectory: string | undefined;
+  let createdWorkspaceId: string | undefined;
   let newDraftRoute = "";
 
   try {
@@ -107,7 +106,7 @@ export async function verifyDelayedWorkspaceCreation(
     });
 
     const created = await waitForCreatedWorkspace(client, knownIds);
-    createdDirectory = created.workspaceDirectory;
+    createdWorkspaceId = created.id;
     expect(created.workspaceKind).toBe(isolation === "worktree" ? "worktree" : "local_checkout");
     await test.step("Completion creates exactly the requested resource and preserves focus", async () => {
       await expect
@@ -193,7 +192,22 @@ export async function verifyDelayedWorkspaceCreation(
     throw error;
   } finally {
     delay.release();
-    if (createdDirectory) await archiveWorkspaceFromDaemon(client, createdDirectory);
+    if (createdWorkspaceId) {
+      const { entries } = await client.fetchAgents({ filter: { workspaceId: createdWorkspaceId } });
+      for (const { agent } of entries) {
+        if (agent.provider === "mock" && agent.status === "running") {
+          await client.cancelAgent(agent.id);
+          await client.waitForFinish(agent.id, 10_000);
+        }
+        await client.archiveAgent(agent.id);
+      }
+      const { terminals } = await client.listTerminals(undefined, undefined, { workspaceId: createdWorkspaceId });
+      for (const terminal of terminals) {
+        const result = await client.killTerminal(terminal.id);
+        if (result.error) throw new Error(result.error);
+      }
+      await archiveLocalWorkspaceFromDaemon(client, createdWorkspaceId);
+    }
     if (localWorkspaceId) await archiveLocalWorkspaceFromDaemon(client, localWorkspaceId);
     await profileSeed.restore();
     await client.close();
