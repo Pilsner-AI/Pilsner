@@ -26,6 +26,11 @@ const LISTENER_MISMATCH: Failure = Failure(
     "ONBOARD_LISTENER_MISMATCH",
     "The requested listener differs from the running or saved listener. Use the existing listener or a separate local home.",
 );
+#[cfg(unix)]
+const RELAY_RESTART: Failure = Failure(
+    "ONBOARD_RELAY_RESTART_REQUIRED",
+    "The running daemon uses different relay settings. Stop it, then rerun onboarding with the requested relay flag.",
+);
 
 #[derive(Args)]
 pub(crate) struct Options {
@@ -38,9 +43,25 @@ pub(crate) struct Options {
     /// Explicit port on 127.0.0.1. Use 0 for an ephemeral port.
     #[arg(long)]
     port: Option<String>,
+    /// Start with the relayUrl configured in config.json. No relay URL is chosen automatically.
+    #[arg(long, conflicts_with = "no_relay")]
+    relay: bool,
+    /// Disable relay connections while retaining any saved relayUrl. Stop a running relay first.
+    #[arg(long)]
+    no_relay: bool,
 }
 
 impl Options {
+    fn relay_choice(&self) -> Option<bool> {
+        if self.relay {
+            Some(true)
+        } else if self.no_relay {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
     fn requested_listener(&self) -> Outcome<Option<SocketAddr>> {
         let port = |raw: &str| -> Option<SocketAddr> {
             if !raw.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -73,6 +94,7 @@ pub(crate) async fn execute(
     options: Options,
     format: Format,
 ) -> Result<()> {
+    let relay = options.relay;
     let result = if remote {
         Err(Failure(
             "ONBOARD_LOCAL_ONLY",
@@ -118,19 +140,24 @@ pub(crate) async fn execute(
             path.escape_debug(),
             log.to_string_lossy().escape_debug(),
         );
+        if relay {
+            println!(
+                "Use the same --home with `pilsner daemon pair --relay --scope observe` to issue a read-only invitation."
+            );
+        }
     } else {
-        println!(
-            "{}",
-            structured(
-                format.output,
-                &json!({
-                    "action":if started {"started"} else {"already_running"},
-                    "home":path,"listen":listen,"pid":pid,"logPath":log,
-                    "connection":{"type":"local_home","statusCommand":["pilsner","--home",path,"daemon","status"]},
-                    "projectCommand":["pilsner","--home",path,"project","create"],
-                }),
-            )
-        );
+        let mut report = json!({
+            "action":if started {"started"} else {"already_running"},
+            "home":path,"listen":listen,"pid":pid,"logPath":log,
+            "connection":{"type":"local_home","statusCommand":["pilsner","--home",path,"daemon","status"]},
+            "projectCommand":["pilsner","--home",path,"project","create"],
+        });
+        if relay {
+            report["pairCommand"] = json!([
+                "pilsner", "--home", path, "daemon", "pair", "--relay", "--scope", "observe"
+            ]);
+        }
+        println!("{}", structured(format.output, &report));
     }
     Ok(())
 }
@@ -139,6 +166,7 @@ pub(crate) async fn execute(
 async fn setup(home: &Path, options: Options) -> Outcome<(super::Ready, bool)> {
     use super::{Launch, Listener, UNSAFE, check_file, check_home, lock, start_local, wait_ready};
     use pilsner_daemon::{Config, config_home::Home, init_home};
+    use pilsner_host_links::RelayEndpoint;
     use tokio::time::Instant;
 
     const CONFIG: Failure = Failure(
@@ -155,6 +183,7 @@ async fn setup(home: &Path, options: Options) -> Outcome<(super::Ready, bool)> {
     };
 
     let requested = options.requested_listener()?;
+    let relay_choice = options.relay_choice();
     let verify_live_listener = |ready: &super::Ready| {
         if let Some(mut requested) = requested
             && !ready
@@ -184,11 +213,15 @@ async fn setup(home: &Path, options: Options) -> Outcome<(super::Ready, bool)> {
     }
     init_home(home).map_err(|_| UNSAFE)?;
     let _lifecycle_lock = lock(home)?;
-    if let Some(ready) = wait_ready(home, end, Listener::Loopback)
+    let ready = wait_ready(home, end, Listener::Loopback)
         .await
-        .map_err(listener_error)?
+        .map_err(listener_error)?;
+    if let Some(ready) = &ready {
+        verify_live_listener(ready)?;
+    }
+    if relay_choice.is_none()
+        && let Some(ready) = ready
     {
-        verify_live_listener(&ready)?;
         return Ok((ready, false));
     }
 
@@ -196,39 +229,72 @@ async fn setup(home: &Path, options: Options) -> Outcome<(super::Ready, bool)> {
     // Keep config editors out until the child has loaded the checked settings.
     let _config_lock = config_home.lock().map_err(|_| CONFIG)?;
     let requested_text = requested.map(|address| address.to_string());
-    let explicit_listener = match config_home.read().map_err(|_| CONFIG)? {
-        Some(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
-            .map_err(|_| CONFIG)?
-            .get("listen")
-            .is_some(),
-        None => {
-            let default = requested_text.as_deref().unwrap_or(DYNAMIC_LISTEN);
-            let document = format!("{{\n  \"listen\": \"{default}\"\n}}\n");
-            config_home
-                .replace(document.as_bytes())
-                .map_err(|_| CONFIG)?;
-            true
-        }
+    let saved = config_home.read().map_err(|_| CONFIG)?;
+    let default = requested_text.as_deref().unwrap_or(DYNAMIC_LISTEN);
+    let mut document: serde_json::Value = match &saved {
+        Some(bytes) => serde_json::from_slice(bytes).map_err(|_| CONFIG)?,
+        None => json!({"listen": default}),
     };
+    let explicit_listener = document.get("listen").is_some();
     let config = Config::read(home).map_err(|_| CONFIG)?;
-    let listen = if explicit_listener {
+    let listen = if saved.is_some() && explicit_listener {
         &config.listen
     } else {
-        requested_text.as_deref().unwrap_or(DYNAMIC_LISTEN)
+        default
     };
-    let address = listen
-        .parse::<SocketAddr>()
-        .ok()
-        .filter(|addr| addr.ip().is_loopback())
-        .ok_or(LISTENER)?;
-    if explicit_listener && requested.is_some_and(|wanted| wanted != address) {
-        return Err(LISTENER_MISMATCH);
+    if ready.is_none() {
+        let address = listen
+            .parse::<SocketAddr>()
+            .ok()
+            .filter(|addr| addr.ip().is_loopback())
+            .ok_or(LISTENER)?;
+        if explicit_listener && requested.is_some_and(|wanted| wanted != address) {
+            return Err(LISTENER_MISMATCH);
+        }
     }
-    if config.relay_url.is_some() {
-        return Err(Failure(
-            "ONBOARD_RELAY_CONFIGURED",
-            "This home is configured for a relay. Use daemon start to start it with its existing settings, or choose a separate local home.",
-        ));
+    let desired_relay = match relay_choice {
+        Some(true) => {
+            let url = config.relay_url.as_deref().ok_or(Failure(
+                "ONBOARD_RELAY_URL_REQUIRED",
+                "--relay needs a Pilsner relayUrl in config.json. Set it with pilsner daemon config set before onboarding.",
+            ))?;
+            Some(RelayEndpoint::parse(url).map_err(|_| CONFIG)?)
+        }
+        Some(false) => None,
+        None if config.relay_enabled && config.relay_url.is_some() => {
+            return Err(Failure(
+                "ONBOARD_RELAY_CONFIGURED",
+                "This home is configured for a relay. Use --relay to start it with that relay, or --no-relay to disable relay connections.",
+            ));
+        }
+        None => None,
+    };
+    let verify_live_relay = |ready: &super::Ready| {
+        if relay_choice.is_some() {
+            let matches = crate::daemon_pair::live_relay_matches(&ready.client, desired_relay.as_ref()).map_err(|_| Failure(
+                "ONBOARD_RELAY_UNVERIFIED",
+                "Cannot verify the running daemon's relay settings. Update the daemon, stop it, and rerun onboarding.",
+            ))?;
+            if !matches {
+                return Err(RELAY_RESTART);
+            }
+        }
+        Ok(())
+    };
+    if let Some(ready) = &ready {
+        verify_live_relay(ready)?;
+    }
+    let relay_changed = relay_choice.is_some_and(|enabled| enabled != config.relay_enabled);
+    if let Some(enabled) = relay_choice.filter(|_| relay_changed) {
+        document["relayEnabled"] = json!(enabled);
+    }
+    if saved.is_none() || relay_changed {
+        let mut bytes = serde_json::to_vec_pretty(&document).map_err(|_| CONFIG)?;
+        bytes.push(b'\n');
+        config_home.replace(&bytes).map_err(|_| CONFIG)?;
+    }
+    if let Some(ready) = ready {
+        return Ok((ready, false));
     }
     let launch = Launch {
         listen: (!explicit_listener).then(|| listen.to_owned()),
@@ -238,13 +304,14 @@ async fn setup(home: &Path, options: Options) -> Outcome<(super::Ready, bool)> {
         .await
         .map_err(listener_error)?;
     verify_live_listener(&result.0)?;
+    verify_live_relay(&result.0)?;
     Ok(result)
 }
 
 #[cfg(not(unix))]
 async fn setup(_: &Path, options: Options) -> Outcome<(super::Ready, bool)> {
     options.requested_listener()?;
-    let _ = options.timeout;
+    let _ = (options.timeout, options.relay_choice());
     Err(Failure(
         "ONBOARD_UNSUPPORTED",
         "Safe local onboarding is unavailable on this platform.",

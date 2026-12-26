@@ -283,6 +283,9 @@ pub async fn serve_ssh_stdio(
     );
     let mut input = Reader::new(input);
     let agent_detach = client.info["features"]["agentDetach"] == true;
+    if let Some(info) = client.info.as_object_mut() {
+        info.remove("pilsnerPairingRelayFingerprint");
+    }
     write(
         &mut output,
         &json!({"type":"pilsner.ssh.ready","version":1,"terminalBinary":1,"agentDetach":1,

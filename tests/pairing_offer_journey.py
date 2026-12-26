@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Exercise owner-only graphical invitations with a disposable loopback relay."""
 import argparse
+from base64 import urlsafe_b64encode
 from contextlib import closing
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -18,6 +20,7 @@ from mcp_fixture import FixtureHost
 from mcp_voice_journey import Wire
 
 FEATURE = "pilsnerPairingInvitations"
+RELAY_FINGERPRINT = "pilsnerPairingRelayFingerprint"
 REQUEST = "daemon.get_pairing_offer.request"
 RESPONSE = "daemon.get_pairing_offer.response"
 TOKEN_PREFIX = "pilsner-invite-v1."
@@ -80,6 +83,92 @@ def listen_to_relay(process):
     return address
 
 
+def onboard_relay(binary, root, env, relay_address):
+    home = root / "onboard-home"
+    config = home / "config.json"
+    endpoint = home / "runtime/endpoint.json"
+
+    def cli(*args, error=None, code=None):
+        reply = subprocess.run(
+            [binary, "--home", home, "--json", *args], cwd=root, env=env,
+            capture_output=True, text=True, timeout=45, stdin=subprocess.DEVNULL,
+        )
+        assert TOKEN_PREFIX not in reply.stdout + reply.stderr
+        if code is not None or error is not None:
+            assert reply.returncode != 0 and not reply.stdout, reply
+            if code is not None:
+                assert json.loads(reply.stderr)["error"]["code"] == code, reply
+            if error is not None:
+                assert error in reply.stderr, reply
+            return
+        assert reply.returncode == 0 and not reply.stderr, reply
+        return json.loads(reply.stdout)
+
+    cli("onboard", "--relay", code="ONBOARD_RELAY_URL_REQUIRED")
+    assert not config.exists() and not endpoint.exists()
+    cli("onboard", "--relay", "--no-relay", error="cannot be used with")
+    assert not config.exists() and not endpoint.exists()
+    document = {
+        "listen": "127.0.0.1:0",
+        "relayUrl": "ws://" + relay_address,
+        "trustedWorkspaces": [],
+        "providers": {name: {"disabled": True, "probe": False}
+                      for name in ("codex", "claude", "copilot", "omp", "opencode", "pi")},
+    }
+    config.write_text(json.dumps(document))
+    try:
+        first = cli("onboard", "--no-relay")
+        assert first["action"] == "started" and "pairCommand" not in first
+        assert json.loads(config.read_text()) == {**document, "relayEnabled": False}
+        assert cli("onboard", "--no-relay")["pid"] == first["pid"]
+        assert not (home / "identities/links/owner.db").exists()
+        before = config.read_bytes()
+        cli("daemon", "pair", "--relay", "--scope", "observe", error="disabled in config.json")
+        cli("onboard", "--relay", code="ONBOARD_RELAY_RESTART_REQUIRED")
+        assert config.read_bytes() == before
+
+        edited = cli("daemon", "config", "set", "relayEnabled", "true")
+        assert edited["restartRequired"] and not edited["applied"]
+        assert "relayEnabled" in cli("daemon", "reload", "--format", "json")["restartRequiredPaths"]
+        cli("daemon", "pair", "--relay", "--scope", "observe", error="restart the local daemon")
+        assert not (home / "identities/links/owner.db").exists()
+        cli("daemon", "stop")
+        config.write_bytes(before)
+
+        onboard = cli("onboard", "--relay")
+        assert onboard["action"] == "started"
+        assert onboard["pairCommand"] == [
+            "pilsner", "--home", str(home), "daemon", "pair", "--relay", "--scope", "observe",
+        ]
+        assert json.loads(config.read_text()) == {**document, "relayEnabled": True}
+        current = config.read_bytes()
+        assert cli("onboard", "--relay") == {**onboard, "action": "already_running"}
+        cli("onboard", "--no-relay", code="ONBOARD_RELAY_RESTART_REQUIRED")
+        assert config.read_bytes() == current and schema_invites(home) == []
+
+        config.write_text(json.dumps({**document, "relayUrl": document["relayUrl"] + "/alternate"}))
+        cli("daemon", "pair", "--relay", "--scope", "observe", error="restart the local daemon")
+        cli("onboard", "--relay", code="ONBOARD_RELAY_RESTART_REQUIRED")
+        assert schema_invites(home) == []
+        config.write_bytes(current)
+        cli("daemon", "stop")
+
+        assert cli("onboard", "--no-relay")["action"] == "started"
+        assert json.loads(config.read_text()) == {**document, "relayEnabled": False}
+        assert cli("onboard")["action"] == "already_running"
+        credential = (home / "runtime/local-credential").read_text().strip()
+        with OwnerWire(json.loads(endpoint.read_text())["listen"], credential) as owner:
+            assert owner.server_info[RELAY_FINGERPRINT] is None
+            empty(ask(owner), None)
+        cli("daemon", "pair", "--relay", "--scope", "observe", error="disabled in config.json")
+        cli("host", "invite", error="enable a configured relayUrl")
+        assert schema_invites(home) == []
+    finally:
+        if endpoint.exists():
+            cli("daemon", "stop")
+    print("PASS: onboarding toggles the saved relay without erasing its URL or creating invitations")
+
+
 def exercise(binary, root, sdk):
     home = root / "home"
     home.mkdir(mode=0o700)
@@ -115,6 +204,7 @@ def exercise(binary, root, sdk):
             endpoint = daemon.start()
             with OwnerWire(endpoint["listen"], credential()) as owner:
                 assert owner.server_info["features"].get(FEATURE) is True
+                assert owner.server_info[RELAY_FINGERPRINT] is None
                 empty(ask(owner), None)
                 assert not (home / "identities/links/owner.db").exists()
 
@@ -124,6 +214,7 @@ def exercise(binary, root, sdk):
             save = local.read_bytes()
             cli(home, "daemon", "reload")
             with OwnerWire(endpoint["listen"], credential()) as owner:
+                assert owner.server_info[RELAY_FINGERPRINT] is None
                 empty(ask(owner), None)
             assert local.read_bytes() == save and not (home / "identities/links/owner.db").exists()
 
@@ -131,9 +222,14 @@ def exercise(binary, root, sdk):
             assert schema_invites(home) == []
             with PasswordOfferWire(endpoint["listen"], password) as other:
                 assert FEATURE not in other.server_info["features"]
+                assert RELAY_FINGERPRINT not in other.server_info
                 empty(ask(other), UNAVAILABLE)
             with OwnerWire(endpoint["listen"], credential(), client_type="cli") as cli_owner:
                 assert cli_owner.server_info["features"].get(FEATURE) is True
+                digest = sha256((config["relayUrl"] + "/ws").encode()).digest()
+                expected = urlsafe_b64encode(digest).decode().rstrip("=")
+                assert cli_owner.server_info[RELAY_FINGERPRINT] == expected
+                assert relay_address not in json.dumps(cli_owner.server_info)
                 empty(ask(cli_owner, scope="interact"), UNAVAILABLE)
                 assert schema_invites(home) == []
                 owner_token = invitation(ask(cli_owner))
@@ -143,7 +239,16 @@ def exercise(binary, root, sdk):
             before = int(time.time())
             with OwnerWire(endpoint["listen"], ticket) as desktop:
                 assert desktop.server_info["features"].get(FEATURE) is True
+                assert RELAY_FINGERPRINT not in desktop.server_info
                 token = invitation(ask(desktop))
+            ssh = subprocess.run(
+                [binary, "--home", home, "ssh-stdio"], cwd=root, env=env,
+                capture_output=True, input=b"", timeout=15, check=True,
+            )
+            length = int.from_bytes(ssh.stdout[:4], "big")
+            bridge = json.loads(ssh.stdout[4:4 + length])
+            assert bridge["type"] == "pilsner.ssh.ready"
+            assert RELAY_FINGERPRINT not in bridge["serverInfo"]
             invites = schema_invites(home)
             assert len(invites) == 2
             scope, expiration = invites[-1]
@@ -173,9 +278,11 @@ def exercise(binary, root, sdk):
             loopback = "127.0.0.1:" + endpoint["listen"].rsplit(":", 1)[1]
             with OwnerWire(loopback, credential()) as exposed:
                 assert FEATURE not in exposed.server_info["features"]
+                assert RELAY_FINGERPRINT not in exposed.server_info
                 empty(ask(exposed), UNAVAILABLE)
             assert schema_invites(home) == []
         assert TOKEN_PREFIX not in (home / "fixture.log").read_text(), "Daemon leaked an invitation token"
+        onboard_relay(binary, root, env, relay_address)
     finally:
         if relay.poll() is None:
             relay.terminate()

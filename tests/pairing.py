@@ -29,6 +29,7 @@ with tempfile.TemporaryDirectory(prefix="pilsner-links-") as temp:
                                       "providers":{"codex":{"command":"/bin/false","probe":False}}}))
         before=config.read_bytes()
         assert "start the local daemon" in invoke(host,"daemon","pair","--scope","observe",fails=True)
+        assert "start the local daemon" in invoke(host,"daemon","pair","--relay","--scope","observe",fails=True)
         assert not (host/"identities/links/owner.db").exists()
         assert config.read_bytes()==before
         status=invoke(host,"daemon","start")
@@ -41,11 +42,11 @@ with tempfile.TemporaryDirectory(prefix="pilsner-links-") as temp:
             (("daemon","pair","--scope","observe"), {"PILSNER_AGENT_ID":"agt_fixture"}),
             (("daemon","pair","--scope","observe"), {"PILSNER_WORKSPACE_ID":"ws_fixture"}),
             (("daemon","pair","--scope","observe"), {"PILSNER_AGENT_SERVER_ID":"srv_fixture"}),
-            (("daemon","pair","--scope","observe","--relay"), {}),
+            (("daemon","pair","--relay"), {}),
         ]:
             error=invoke(host,*unsafe_args,fails=True,environment=bindings)
             assert "pilsner-invite-v1." not in error
-        offer=invoke(host,"daemon","pair","--scope","observe","--ttl","300")
+        offer=invoke(host,"daemon","pair","--relay","--scope","observe","--ttl","300")
         assert offer["scope"]=="observe" and offer["validForSeconds"]==300
         invite=offer["invitation"]
         assert invite.startswith("pilsner-invite-v1.")

@@ -4,11 +4,13 @@ use crate::{
     output::{Output, structured},
 };
 use anyhow::{Context, Result, ensure};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use clap::{Args, ValueEnum};
 use pilsner_client::{Auth, Client};
 use pilsner_host_links::{Owner, RelayEndpoint, Scope};
 use qrcodegen::{QrCode, QrCodeEcc};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::{IsTerminal, Write},
@@ -17,8 +19,13 @@ use std::{
     time::Duration,
 };
 
+const RELAY_FINGERPRINT: &str = "pilsnerPairingRelayFingerprint";
+
 #[derive(Args)]
 pub(crate) struct Options {
+    /// Require the running daemon to use the relayUrl saved in config.json; never restarts it.
+    #[arg(long)]
+    relay: bool,
     /// Grant read-only observation or allow prompts to existing agents.
     #[arg(long, value_enum)]
     scope: Grant,
@@ -56,11 +63,15 @@ pub(crate) async fn execute(
     );
     let config = pilsner_daemon::Config::read(home)
         .map_err(|_| anyhow::anyhow!("could not read the local daemon configuration"))?;
+    ensure!(
+        config.relay_enabled,
+        "relay pairing is disabled in config.json; stop the daemon, then run onboard --relay"
+    );
     let relay = RelayEndpoint::parse(
         config
             .relay_url
             .as_deref()
-            .context("pairing requires a configured Pilsner relay; no settings were changed")?,
+            .context("pairing requires a configured Pilsner relay; set relayUrl in config.json and start or restart the daemon")?,
     )
     .map_err(|_| anyhow::anyhow!("invalid configured Pilsner relay"))?;
     let endpoint = pilsner_daemon::read_endpoint(home).map_err(|_| {
@@ -75,11 +86,6 @@ pub(crate) async fn execute(
         "daemon pairing requires a loopback daemon listener"
     );
 
-    let directory = home.join("identities/links");
-    ensure!(
-        fs::symlink_metadata(directory.join("owner.db")).is_ok_and(|file| file.is_file()),
-        "relay identity is unavailable; restart the local daemon with its configured relay"
-    );
     let secret = fs::read_to_string(home.join("runtime/local-credential"))
         .map_err(|_| anyhow::anyhow!("local daemon owner credential is unavailable"))?;
     let client = tokio::time::timeout(
@@ -94,7 +100,20 @@ pub(crate) async fn execute(
         client.info["serverId"] == endpoint.server_id,
         "local daemon identity changed"
     );
+    if options.relay || client.info.get(RELAY_FINGERPRINT).is_some() {
+        ensure!(
+            live_relay_matches(&client, Some(&relay)).context(
+                "could not verify the running relay configuration; update and start the local daemon",
+            )?,
+            "the running daemon is not using the saved relayUrl; restart the local daemon before pairing"
+        );
+    }
 
+    let directory = home.join("identities/links");
+    ensure!(
+        fs::symlink_metadata(directory.join("owner.db")).is_ok_and(|file| file.is_file()),
+        "relay identity is unavailable; restart the local daemon with its configured relay"
+    );
     let scope = match options.scope {
         Grant::Observe => Scope::Observe,
         Grant::Interact => Scope::Interact,
@@ -116,6 +135,19 @@ pub(crate) async fn execute(
     };
     writeln!(std::io::stdout().lock(), "{body}")
         .map_err(|_| anyhow::anyhow!("could not write the invitation to standard output"))
+}
+
+pub(crate) fn live_relay_matches(
+    client: &Client,
+    expected: Option<&RelayEndpoint>,
+) -> Result<bool> {
+    let live = client
+        .info
+        .get(RELAY_FINGERPRINT)
+        .context("the daemon did not report its relay configuration")?;
+    ensure!(live.is_null() || live.is_string(), "invalid relay state");
+    let expected = expected.map(|url| URL_SAFE_NO_PAD.encode(Sha256::digest(url.to_string())));
+    Ok(live.as_str() == expected.as_deref())
 }
 
 fn terminal_qr(invitation: &str, terminal: bool) -> Result<String> {

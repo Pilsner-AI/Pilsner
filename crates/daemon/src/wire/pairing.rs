@@ -2,8 +2,10 @@
 use super::{Host, session_frame};
 use crate::access::{Origin, Principal};
 use anyhow::Result;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use pilsner_host_links::{Owner, RelayEndpoint, RelayHost, Scope};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{path::Path, time::Duration};
 
 pub(super) const REQUEST: &str = "daemon.get_pairing_offer.request";
@@ -27,6 +29,10 @@ impl Issuer {
 
     pub(crate) fn relay_host(&self) -> RelayHost {
         RelayHost::new(self.owner.clone(), self.relay.clone())
+    }
+
+    pub(super) fn relay_fingerprint(&self) -> String {
+        URL_SAFE_NO_PAD.encode(Sha256::digest(self.relay.to_string()))
     }
 
     pub(super) fn allows_prompts(&self, device: &str) -> Result<bool> {

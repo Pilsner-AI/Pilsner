@@ -43,6 +43,9 @@ impl Host {
         if next.relay_url != current.relay_url {
             restart.push("relayUrl");
         }
+        if next.relay_enabled != current.relay_enabled {
+            restart.push("relayEnabled");
+        }
         // Never remove the password from an already-bound remote listener.
         if self.remote_listener && !next.password_configured() {
             ensure!(
@@ -62,6 +65,7 @@ impl Host {
         }
         let saved_listen = std::mem::replace(&mut next.config.listen, current.listen.clone());
         next.config.allow_remote = current.allow_remote;
+        next.config.relay_enabled = current.relay_enabled;
         next.config.relay_url.clone_from(&current.relay_url);
         let applied: Vec<_> = [
             (

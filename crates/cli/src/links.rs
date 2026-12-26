@@ -121,9 +121,8 @@ pub async fn execute(home: &Path, cmd: HostCommand) -> Result<Value> {
             let config = pilsner_daemon::Config::read(home)?;
             let relay = RelayEndpoint::parse(
                 config
-                    .relay_url
-                    .as_deref()
-                    .context("set relayUrl in config.json and restart first")?,
+                    .active_relay_url()
+                    .context("enable a configured relayUrl and restart the daemon first")?,
             )?;
             let scope = if interact {
                 Scope::Interact

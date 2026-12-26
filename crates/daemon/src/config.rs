@@ -208,6 +208,7 @@ impl ProviderConfig {
 pub struct Config {
     pub listen: String,
     pub allow_remote: bool,
+    pub relay_enabled: bool,
     pub relay_url: Option<String>,
     pub trusted_workspaces: Vec<String>,
     #[serde(skip_serializing)]
@@ -231,6 +232,7 @@ impl Default for Config {
         Self {
             listen: super::DEFAULT_LISTEN.into(),
             allow_remote: false,
+            relay_enabled: true,
             relay_url: None,
             trusted_workspaces: Vec::new(),
             forge: Default::default(),
@@ -247,6 +249,11 @@ impl Default for Config {
     }
 }
 impl Config {
+    /// The relay URL the daemon will use when starting with this configuration.
+    pub fn active_relay_url(&self) -> Option<&str> {
+        self.relay_url.as_deref().filter(|_| self.relay_enabled)
+    }
+
     /// Preflight all operator configuration before stopping a working daemon.
     pub fn for_launch(home: &Path, web: Option<&Path>) -> Result<Self> {
         Ok(Settings::for_launch(home, web)?.config)

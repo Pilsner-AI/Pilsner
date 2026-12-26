@@ -372,8 +372,7 @@ async fn serve_inner(
         }
     };
     let pairing_issuer = config
-        .relay_url
-        .as_deref()
+        .active_relay_url()
         .map(|relay| wire::pairing::Issuer::open(&home, &server_id, relay))
         .transpose()?;
     let host = Arc::new(Host {

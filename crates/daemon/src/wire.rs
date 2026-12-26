@@ -505,6 +505,13 @@ async fn authenticate(
     }
     if pairing::authorized(host, &actor, local_owner) {
         info["features"]["pilsnerPairingInvitations"] = json!(true);
+        if runtime_owner {
+            info["pilsnerPairingRelayFingerprint"] = json!(
+                host.pairing_issuer
+                    .as_ref()
+                    .map(|issuer| issuer.relay_fingerprint())
+            );
+        }
     }
     if lifecycle::authorized(host, &actor, local_owner) {
         info["features"]["pilsnerShutdownKeepTerminals"] = json!(true);
