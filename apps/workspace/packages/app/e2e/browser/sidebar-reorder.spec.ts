@@ -20,7 +20,7 @@ async function visibleBoundingBox(row: Locator) {
   return box;
 }
 
-async function pressProjectRow(rows: Locator) {
+async function pressSidebarRow(rows: Locator) {
   await rows.page().mouse.down();
 }
 
@@ -113,7 +113,7 @@ test("projects and pinned chats reorder while ordinary workspaces stay newest fi
     const secondProjectTestId = `sidebar-project-row-${projectEquivalenceViewKey(secondProject.projectKey)}`;
     await quickDragFirstRowAfterSecond(
       page.locator(`[data-testid="${firstProjectTestId}"], [data-testid="${secondProjectTestId}"]`),
-      pressProjectRow,
+      pressSidebarRow,
     );
     const firstWorkspaceTestId = `sidebar-workspace-row-${getServerId()}:${firstProject.workspaceId}`;
     const secondWorkspaceTestId = `sidebar-workspace-row-${getServerId()}:${secondWorkspace.workspace.id}`;
@@ -136,7 +136,7 @@ test("projects and pinned chats reorder while ordinary workspaces stay newest fi
         .locator(
           `[data-testid="${firstWorkspaceTestId}"], [data-testid="${secondProjectWorkspaceTestId}"]`,
         ),
-      pressWorkspaceRow,
+      pressSidebarRow,
     );
   } finally {
     await firstProject.cleanup();
