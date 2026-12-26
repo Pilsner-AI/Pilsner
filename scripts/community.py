@@ -13,6 +13,7 @@ ALLOW = [
     "README.md", "LICENSE", "LICENSE-APACHE", "NOTICE",
     "crates", "apps/workspace", "apps/mobile", "apps/desktop",
     "tests/host_journey.py", "tests/index_journey.py", "tests/ssh_journey.py",
+    "tests/tailscale_cli_journey.py",
     "tests/frame_transport.mjs", "tests/frozen_host.py",
     "tests/background_visibility_journey.py",
     "tests/event_subscription_journey.py", "tests/event_subscription_codec.mjs",
