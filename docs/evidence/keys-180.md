@@ -12,6 +12,9 @@ failures remain open.
 The focused Chromium suite also passed Ctrl+Z and Backspace in the
 Command Center input. It verified that both edit the text without
 closing the overlay or dispatching a workspace action.
+The packaged Electron fixture verified that Tab retains the editable
+Command Center input, Ctrl+Z reaches its native undo, and Escape closes the
+overlay. The focused keyboard and action registry unit run passed 417 tests.
 
 The unpacked Linux Electron package exercised real terminal menu accelerators,
 physical browser tab shortcuts, and guest-to-host shortcut routing. The
@@ -27,4 +30,5 @@ is `keys-180-browser-final.log`; the packed terminal, geometry, and browser
 guest logs are `desktop-180-electron-terminal-menu.log`,
 `desktop-180-electron-window-state-final.log`, and
 `desktop-180-electron-browser-profiles.log`. The dedicated edit and chord
-rerun is `keys-180-editing-final.log`.
+rerun is `keys-180-editing-final.log`; the packaged editing log is
+`keys-180-desktop-keyboard-single.log`. The unit run is `keys-180-unit.log`.
