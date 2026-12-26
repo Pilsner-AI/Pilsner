@@ -9,8 +9,10 @@ The [ledger](parity.json) is the source of truth. Required mobile and desktop
 journeys, real-provider checks, deployment, browser, wire and migration work
 remain. A checked-in filename or a matching symbol does not prove behavior.
 
-- Linux x86_64: build and focused runtime/browser tests have run. Native
-  Windows, macOS, Linux ARM64, iOS and Android results are still needed.
+- Linux x86_64: build and focused runtime/browser tests have run.
+  [Android 16 x86_64](evidence/android-20261226.md) passed connection, chat
+  and terminal restart checks with a development signature. Android device
+  and release qualification, Windows, macOS, Linux ARM64 and iOS remain.
 - Identity and Hub: Keycloak 26.4.7 OIDC and SAML passed against the console.
   PostgreSQL Hub passed 34 isolated cases with schema 22 and a separate
   dump/restore drill from schema 21. Live third-party

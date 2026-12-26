@@ -7,8 +7,12 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M0.09 client dependencies | Verified locally; GitHub refresh pending | Coordinator | Axios 1.22.0 clean install, web build, type check, native/Wasm parity and packaged Linux desktop passed. Check alerts 401 and 402 after push. |
-| M3.07/M3.09 browser verification | Active | Coordinator and runtime worker | 60 host and 14 onboarding cases passed. New browser-154-ui-first run exposed workspace path and missing prompt-index advertisement. Verify fixes and remaining UI failures. |
+| M0.09 client dependencies | Verified | Coordinator | Axios 1.22.0 clean install, web build, type check, native/Wasm parity and packaged Linux desktop passed. GitHub reported zero open alerts after a6b32364. Review remaining upgrade PRs separately. |
+| M0.08/M0.10 runner | Active | Coordinator | GitHub 51897265196 failed downloading the app lockfile from a prior sparse checkout. 51897265158 timed out downloading upload-artifact. Isolate checkout roots and transfer the validated compressed snapshot as a job output; verify the next push and graph. |
+| M3.07/M3.09 browser verification | Active | Coordinator and workers | Verified full file-editing, explorer filter, recent workspaces, review comments, script actions and composer suites. Continue sidebar, archived legacy-host behavior and provider command work. |
+| M4.09/M9.07 Android | Active | Coordinator | Android 16 x86_64 emulator: development-signed release build, password connection, prompt and reply, cold recovery, live keyboard and terminal reattachment passed. Complete additional Android journeys and device qualification. |
+| M2 provider updates | Verified with operator fixture | Runtime worker | 24 real wire messages accepted by the pinned decoder. Local owner starts configured commands; live vendor installs remain open. |
+| M9.10 Community export | Active | Coordinator | Refresh the independent export after integration. The earlier a6b32364 run had an onboarding timeout and a paired list failure; standalone retries passed. |
 | M4.07 device rotation | Verified locally | CLI worker and coordinator | Scoped single-use replacement, identity and endpoint pins, explicit prior-device revocation. See host-154-integrated.log. |
 | M5 delivery and recovery | Verified locally | Hub worker and coordinator | 34 PostgreSQL cases on schema 22, dump/restore migration, signed chat affinity and uncertain reply reconciliation. Live third-party delivery remains open. |
 | M8 paid capacity changes | Verified in sandbox | Coordinator | [Hosted checkout to offline import](evidence/stripe-sandbox-20261226.md). Qualify real webhook delivery, cancellation and renewal next. |

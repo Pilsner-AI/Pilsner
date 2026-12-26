@@ -1,5 +1,31 @@
 # Integration evidence
 
+## 2026-12-26 UTC: Android, terminal replay and workspace recovery
+
+- [Android emulator evidence](evidence/android-20261226.md) covers a release-mode
+  development install, authenticated direct access, software keyboard, a
+  synthetic reply after restart, native Bash output and terminal reattachment.
+  The command-line terminal replay journey verified a real PTY mode query and
+  both pinned xterm client decoders. No physical device or production signature.
+- [Browser evidence](evidence/browser-rust-20261226.md) adds 30 full files
+  and the provider progress and clear frames. The host preserves creation time
+  on replay and records status entry separately from title or metadata edits.
+  `storage-155-recency.log` and `storage-155-times.log` cover 93 library,
+  four directory and 28 host cases. The legacy/modern two-socket journey passed.
+- `rust-155-assembled.log`: 121 daemon unit tests, five integration cases
+  and strict Clippy passed. Type checking and the optimized web export passed;
+  all 83 exported files are below the per-file size cap.
+- The a6b32364 Community export had an onboarding timeout and a paired
+  agent-list failure. The former passed on retry. The latter passed alone
+  and in four additional runs on the updated host (`paired-155-recheck.log`).
+  Neither original failure has a confirmed cause. A fresh independent build
+  from e38d4113 passed 7,160 checksums and 29 workspace manifests.
+- GitHub reported no open alerts after a6b32364. Runner download failures
+  affected checkout and the artifact action. Ten route tests passed after
+  separating sparse and full worktrees. `graph-155-all.log` and
+  `graph-155-verify.log` verify five resolved Cargo manifests, byte-exact
+  graph transfer and rejection of a wrong revision, corruption and oversize.
+
 ## 2026-12-26 UTC: Linux packaging, purchase and recovery
 
 - The [hosted Stripe sandbox journey](evidence/stripe-sandbox-20261226.md)

@@ -51,3 +51,42 @@ selected Wayland without a compositor. Using X11 in the private Xvfb display,
 `desktop-154-host-x11.log` passed agent, workspace and project routing,
 profile isolation, automatic authentication, live sync and restart with an
 unsent draft.
+
+## Linux Chromium: workspace, editor, terminal and composer
+
+The first broad run (browser-154-ui-first) recorded 138 passes, 105 failures
+and 3 skips. Each line identifies full spec files with no failures or skips
+in that report. Runs used different host revisions. Counts apply only to
+the listed files, not every case in a mixed report.
+
+| Evidence directory | Passed | Browser spec names (without .spec.ts) |
+| --- | ---: | --- |
+| `browser-154-ui-first` | 30 | command-center-workspace-management, composer-recall, explorer-pane-placement, new-workspace-meta-row-layout, responsive-shell-layout, sidebar-mobile-menu-sheets, split-pane-resize, terminal-alternate-screen, terminal-font-family, workspace-focus-mode, workspace-labels, workspace-switcher |
+| `browser-154-index-fix` | 5 | command-center-file-search |
+| `browser-154-branch-models` | 10 | sidebar-workspace-rename |
+| `browser-155-recency` | 2 | command-center-scroll |
+| `browser-155-isolated` | 11 | command-center-workspaces, sidebar-project-filter |
+| `browser-154-terminal-zsh` | 2 | terminal-stuck-size |
+| `browser-154-draft-preferences-final` | 3 | workspace-draft-thinking-preferences |
+| `browser-155-composer-controls-final` | 41 | composer-autocomplete, composer-control-density, composer-escape-target, composer-whitespace |
+| `browser-155-composer-review-final` | 15 | composer-diff-stat |
+| `files-155-final` | 34 | file-editing, file-explorer-filter |
+| `browser-155-workspace-scripts-hydration` | 7 | compact-workspace-header, workspace-scripts-menu-resize |
+| `browser-155-offline-navigation` | 11 | offline-draft, workspace-navigation-regression |
+
+The changes cover real PTY input on a fresh zsh home, shortened terminal
+snapshots, workspace creation and last-prompt timestamps, Git observations
+shared between sockets, review hunk headers, immediate explorer index
+refresh and read-only large previews. Fixtures use mock providers and private
+workspaces. Tests requiring an empty directory get a fresh daemon so earlier
+archives do not affect the results.
+
+The 14 ordinary chat-outline cases passed (browser-154-outline-repair).
+Two plugin-dependent cases did not. The archived-host scenario requiring
+an older published host and the skipped attachment scenario remain open.
+No complete-file credit was taken for those mixed files.
+
+The provider updater test captured 24 frames accepted by the pinned outbound
+decoder. It exercised progress, reconnect, failed-update clearing and
+owner-only dispatch of a local fixture command. No live vendor installation
+was attempted.
