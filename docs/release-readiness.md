@@ -28,3 +28,13 @@ remain. A checked-in filename or a matching symbol does not prove behavior.
 See [distribution checks](release.md) for the qualification record format.
 The seven-executable Linux archive is one component of the full distribution. Neither a
 local archive nor a green path-filtered workflow is the production release.
+
+## 2026-12-26 candidate
+
+Candidate package `pilsner-linux-x86_64-0.1.0-b962dbec.tar.gz` was built from
+the Meshify release profile. SHA-256:
+`e7a0e99a5f5c8530e7a72947fbe366397a74f20ef5353ec84b2185a550661720`.
+
+The current ledger has 1,198 verified, 366 inventoried and 105 excluded rows.
+The production verifier still blocks native platform, external integration and
+commercial qualification records for the current commit.
