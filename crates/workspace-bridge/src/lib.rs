@@ -172,6 +172,22 @@ fn relative(value: &str) -> Result<PathBuf> {
     Ok(result)
 }
 
+/// A file read may spell its destination as an absolute path inside its already
+/// granted root. Keep filenames literal and apply the same checks as a relative read.
+fn read_path(root: &Path, value: &str) -> Result<PathBuf> {
+    ensure!(value.len() <= 4096, "Invalid workspace path");
+    let path = Path::new(value);
+    let value = if path.is_absolute() {
+        path.strip_prefix(root)
+            .context("Workspace paths must stay inside the granted root")?
+            .to_str()
+            .context("Invalid workspace path")?
+    } else {
+        value
+    };
+    relative(value)
+}
+
 fn permit(root: &Path, path: &Path, blocked: &[PathBuf]) -> Result<()> {
     let target = root.join(path);
     ensure!(

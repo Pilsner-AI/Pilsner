@@ -151,12 +151,28 @@ def exercise(binary, root, baseline):
     second = bytes(reversed(range(256))) * (10 * MIB // 256) + b"second"
     for path, data in [("small.bin", small), ("first.bin", first), ("second.bin", second)]:
         (workspace / path).write_bytes(data)
+    literal = workspace / "image \u041c\u043e\u0438%20file.bin"
+    literal.write_bytes(small)
+    sibling = root / "workspace-sibling"
+    sibling.mkdir(mode=0o700)
+    outside = sibling / "outside.bin"
+    outside.write_bytes(small)
+    (workspace / "link.bin").symlink_to(outside)
+    reserved = workspace / ".pilsner-copy-private"
+    reserved.write_bytes(small)
+    refused = [
+        str(outside),
+        f"{workspace}/../workspace-sibling/outside.bin",
+        str(workspace / "link.bin"),
+        str(reserved),
+    ]
 
     with FixtureHost(binary, home, env) as daemon:
         endpoint = daemon.start()
-        result = subprocess.run([binary, "--home", home, "--json", "workspace", "create", workspace],
-                                cwd=workspace, env=env, capture_output=True, timeout=60)
-        assert result.returncode == 0 and json.loads(result.stdout)["id"], "Fixture workspace registration failed"
+        for checkout in (workspace, sibling):
+            result = subprocess.run([binary, "--home", home, "--json", "workspace", "create", checkout],
+                                    cwd=checkout, env=env, capture_output=True, timeout=60)
+            assert result.returncode == 0 and json.loads(result.stdout)["id"], "Fixture workspace registration failed"
         token = (home / "runtime/local-credential").read_text().strip()
 
         # acceptBinary alone cannot opt a legacy connection into binary frames.
@@ -168,6 +184,16 @@ def exercise(binary, root, baseline):
             start(wire, workspace, "legacy-large", "first.bin")
             reply = wire.receive("file_explorer_response", "legacy-large", timeout=DEADLINE)
             assert reply["file"] is None and "large" in reply["error"].lower()
+            if not baseline:
+                start(wire, workspace, "legacy-absolute", str(literal))
+                reply = wire.receive("file_explorer_response", "legacy-absolute", timeout=DEADLINE)
+                assert reply["error"] is None and reply["path"] == literal.name
+                assert reply["file"]["size"] == len(small)
+                for index, path in enumerate(refused):
+                    request = f"legacy-refuse-{index}"
+                    start(wire, workspace, request, path)
+                    reply = wire.receive("file_explorer_response", request, timeout=DEADLINE)
+                    assert reply["error"] and reply["file"] is None
 
         with BinaryWire(endpoint["listen"], token, "transfer-journey") as wire:
             start(wire, workspace, "small", "small.bin")
@@ -177,6 +203,16 @@ def exercise(binary, root, baseline):
                 assert "large" in json_reply(wire, workspace, "old-cap", "first.bin")["error"].lower()
                 print("PASS: baseline binary control and legacy large-file refusal")
                 return
+            start(wire, workspace, "absolute", str(literal))
+            absolute = collect(wire, {"absolute": small})["absolute"]
+            assert absolute["fileName"] == literal.name
+            start(wire, workspace, "absolute-same", str(literal), revision=absolute["revision"])
+            unchanged = json_reply(wire, workspace, "absolute-same", literal.name)
+            assert unchanged["error"] is None and unchanged["notModified"] is True
+            for index, path in enumerate(refused):
+                request = f"refuse-{index}"
+                start(wire, workspace, request, path)
+                assert json_reply(wire, workspace, request, path)["error"]
             start(wire, workspace, "cap", "first.bin", cap=8 * MIB)
             assert json_reply(wire, workspace, "cap", "first.bin")["error"]
             start(wire, workspace, "one", "first.bin")

@@ -4,7 +4,7 @@ import { mkdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import { delayFileReadResponse } from "../support/helpers/file-read-gate";
 import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
-import { createWsFrameAssembler } from "../support/helpers/ws-frames";
+import { createWsFrameAssembler, parseWsJsonFrame } from "../support/helpers/ws-frames";
 import {
   expectCompletedDiagram,
   openDiagramFullscreen,
@@ -51,6 +51,20 @@ test("assistant images at paths with spaces, Unicode and literal percent escapes
   page,
 }) => {
   test.setTimeout(120_000);
+  const fileReads: { cwd?: string; path?: string }[] = [];
+  await page.routeWebSocket(daemonWsRoutePattern(), (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((raw) => {
+      const frame = parseWsJsonFrame<{
+        message?: { type?: string; mode?: string; cwd?: string; path?: string };
+      }>(raw);
+      if (frame?.message?.type === "file_explorer_request" && frame.message.mode === "file") {
+        fileReads.push({ cwd: frame.message.cwd, path: frame.message.path });
+      }
+      server.send(raw);
+    });
+    server.onMessage((raw) => ws.send(raw));
+  });
   const image = await createSmallAssistantPng(workspace, {
     alt: "Angle destination image",
     fileName: "My image Мои.png",
@@ -67,6 +81,10 @@ test("assistant images at paths with spaces, Unicode and literal percent escapes
     encodedImage,
     encodeURI(path.join(workspace.repoPath, image.relativePath)),
   );
+  await expect.poll(() => fileReads).toContainEqual({
+    cwd: workspace.repoPath,
+    path: path.join(workspace.repoPath, image.relativePath),
+  });
   await expectAssistantImageRendered(page, encodedImage);
 
   const literalPercentImage = await createSmallAssistantPng(workspace, {

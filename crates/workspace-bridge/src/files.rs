@@ -308,7 +308,11 @@ async fn explorer(
     payload: &mut Value,
 ) -> Result<Option<Vec<Frame>>> {
     let root = root(roots, blocked, cwd).await?;
-    let path = relative(path)?;
+    let path = if mode == "file" {
+        crate::read_path(&root, path)?
+    } else {
+        relative(path)?
+    };
     let display = client_path(&path);
     permit(&root, &path, blocked)?;
     payload["path"] = json!(display);

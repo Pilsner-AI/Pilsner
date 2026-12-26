@@ -224,7 +224,7 @@ mod linux {
         max: u64,
     ) -> Result<Transfer> {
         let cwd = canonical_grant(cwd)?;
-        let path = crate::relative(path)?;
+        let path = crate::read_path(&cwd, path)?;
         ensure!(
             path.components().count() <= MAX_COMPONENTS && !path.as_os_str().is_empty(),
             "Workspace transfer path is invalid"
