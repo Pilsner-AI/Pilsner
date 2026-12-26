@@ -14,6 +14,8 @@ enum Provider {
 struct Site {
     provider: Option<Provider>,
     api_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    api_key_origin: Option<String>,
     base_url: Option<String>,
     model: Option<String>,
     language: Option<String>,
@@ -124,6 +126,36 @@ fn safe_key(key: &str) -> bool {
     !key.is_empty() && key.len() <= 4096 && key.bytes().all(|b| b.is_ascii_graphic())
 }
 
+const OPENAI_BASE: &str = "https://api.openai.com/v1/";
+
+fn canonical_origin(url: &reqwest::Url) -> bool {
+    url.scheme() == "https" && url.host_str() == Some("api.openai.com") && url.port().is_none()
+}
+
+impl Site {
+    fn endpoint(&self) -> Result<reqwest::Url> {
+        base_url(self.base_url.as_deref().unwrap_or(OPENAI_BASE))
+    }
+
+    fn credential<'a>(
+        &'a self,
+        endpoint: &reqwest::Url,
+        environment: Option<&'a str>,
+    ) -> Option<&'a str> {
+        if let Some(key) = self.api_key.as_deref() {
+            // Keep the saved credential for its original origin when the endpoint changes.
+            let origin = endpoint.origin().ascii_serialization();
+            return (safe_key(key)
+                && self
+                    .api_key_origin
+                    .as_ref()
+                    .is_none_or(|saved| saved == &origin))
+            .then_some(key);
+        }
+        environment.filter(|key| canonical_origin(endpoint) && safe_key(key))
+    }
+}
+
 impl Settings {
     fn site(&self, kind: Kind) -> &Site {
         match kind {
@@ -197,6 +229,11 @@ impl Settings {
                             .filter(|o| !o.is_empty())
                             .context("invalid speech site")?;
                         let old = &mut doc[section][field];
+                        // Give pre-binding configurations the origin of their existing endpoint.
+                        if old["apiKey"].is_string() && old["apiKeyOrigin"].is_null() {
+                            let origin = base_url(old["baseUrl"].as_str().unwrap_or(OPENAI_BASE))?;
+                            old["apiKeyOrigin"] = json!(origin.origin().ascii_serialization());
+                        }
                         if site
                             .get("provider")
                             .is_some_and(|next| *next == "local" && *next != old["provider"])
@@ -217,6 +254,15 @@ impl Settings {
                                 "unknown speech setting"
                             );
                             old[name] = value.clone();
+                        }
+                        if site.contains_key("apiKey") {
+                            old["apiKeyOrigin"] = if old["apiKey"].is_string() {
+                                let origin =
+                                    base_url(old["baseUrl"].as_str().unwrap_or(OPENAI_BASE))?;
+                                json!(origin.origin().ascii_serialization())
+                            } else {
+                                Value::Null
+                            };
                         }
                     }
                     _ => anyhow::bail!("unknown speech setting"),
@@ -241,6 +287,7 @@ impl Settings {
             if provider == Provider::Openai {
                 out["hasApiKey"] = json!(site.api_key.is_some());
                 if site.api_key.is_none()
+                    && site.endpoint().is_ok_and(|url| canonical_origin(&url))
                     && std::env::var("OPENAI_API_KEY").is_ok_and(|key| safe_key(&key))
                 {
                     overrides[format!("features.{path}.apiKey")] = json!("OPENAI_API_KEY");
@@ -321,19 +368,12 @@ impl config::Config {
             Provider::Openai
                 if enabled == Some(true) && site.provider == Some(Provider::Openai) =>
             {
-                let key = site
-                    .api_key
-                    .clone()
-                    .or_else(|| std::env::var("OPENAI_API_KEY").ok())
-                    .filter(|key| safe_key(key))?;
+                let url = site.endpoint().ok()?;
+                let environment = std::env::var("OPENAI_API_KEY").ok();
+                let key = site.credential(&url, environment.as_deref())?.to_owned();
                 Some(Backend::Openai {
                     key,
-                    url: base_url(
-                        site.base_url
-                            .as_deref()
-                            .unwrap_or("https://api.openai.com/v1/"),
-                    )
-                    .ok()?,
+                    url,
                     model: site.model.clone().unwrap_or_else(|| {
                         if kind.tts() {
                             "tts-1".into()
@@ -398,6 +438,50 @@ pub(crate) async fn collect(response: reqwest::Response, max: usize) -> Result<V
 mod tests {
     use super::*;
     use axum::{Router, body::Bytes, http::HeaderMap, routing::post};
+
+    #[test]
+    fn credentials_do_not_follow_an_endpoint_to_another_origin() -> Result<()> {
+        let settings = Settings::default();
+        let site = settings.site(Kind::VoiceOut);
+        let canonical = site.endpoint()?;
+        assert_eq!(
+            site.credential(&canonical, Some("env-fixture")),
+            Some("env-fixture")
+        );
+        for other in [
+            "https://api.openai.com:8443/v1",
+            "https://api.openai.com.example.test/v1",
+            "http://127.0.0.1:8082/v1",
+        ] {
+            assert_eq!(
+                site.credential(&base_url(other)?, Some("env-fixture")),
+                None
+            );
+        }
+        let first = settings.patched(&json!({"voiceMode":{"tts":{
+            "provider":"openai","apiKey":"saved-fixture","baseUrl":"http://127.0.0.1:8082/v1"
+        }}}))?;
+        let moved =
+            first.patched(&json!({"voiceMode":{"tts":{"baseUrl":"http://127.0.0.1:8083/v1"}}}))?;
+        let moved_site = moved.site(Kind::VoiceOut);
+        assert_eq!(moved_site.credential(&moved_site.endpoint()?, None), None);
+        assert_eq!(moved_site.api_key.as_deref(), Some("saved-fixture"));
+        let rebound =
+            moved.patched(&json!({"voiceMode":{"tts":{"apiKey":"reentered-fixture"}}}))?;
+        let site = rebound.site(Kind::VoiceOut);
+        assert_eq!(
+            site.credential(&site.endpoint()?, None),
+            Some("reentered-fixture")
+        );
+        let cleared = rebound.patched(&json!({"voiceMode":{"tts":{"baseUrl":null}}}))?;
+        let site = cleared.site(Kind::VoiceOut);
+        assert_eq!(
+            site.credential(&site.endpoint()?, Some("env-fixture")),
+            None
+        );
+        assert_eq!(site.api_key.as_deref(), Some("reentered-fixture"));
+        Ok(())
+    }
 
     #[tokio::test]
     async fn configured_speech_uses_only_the_selected_loopback_backend() -> Result<()> {
