@@ -465,7 +465,7 @@ fn rich_queue_edit_recovery_receipt_and_cleanup() -> anyhow::Result<()> {
     assert_eq!(claim.parts.images[0]["data"], "opaque-fixture");
     assert_eq!(
         claim.event.data,
-        json!({"text":"revised","clientMessageId":"client","attachmentCount":1,"imageCount":1})
+        json!({"text":"revised","clientMessageId":"client","turnId":msg,"attachmentCount":1,"imageCount":1})
     );
     drop(db);
     let mut db = Store::open(&path)?;
