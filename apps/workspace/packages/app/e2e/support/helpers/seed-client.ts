@@ -323,9 +323,27 @@ export async function seedWorkspace(options: {
       projectKey: descriptor.projectKey,
       projectDisplayName: workspace.projectDisplayName,
       cleanup: async () => {
-        await client.removeProject(workspace.projectId).catch(() => undefined);
-        await client.close().catch(() => undefined);
-        await project.cleanup().catch(() => undefined);
+        try {
+          // The Rust host refuses to archive a running workspace. Some UI
+          // tests create the active mock through the page, not the seed client.
+          if (process.env.PILSNER_E2E_BINARY) {
+            const { entries } = await client.fetchAgents({ scope: "active" });
+            for (const { agent } of entries) {
+              if (
+                agent.workspaceId === workspace.id &&
+                agent.provider === "mock" &&
+                agent.status === "running"
+              ) {
+                await client.cancelAgent(agent.id);
+                await client.waitForFinish(agent.id, 10_000);
+              }
+            }
+          }
+          await client.removeProject(workspace.projectId).catch(() => undefined);
+        } finally {
+          await client.close().catch(() => undefined);
+          await project.cleanup().catch(() => undefined);
+        }
       },
     };
   } catch (error) {
