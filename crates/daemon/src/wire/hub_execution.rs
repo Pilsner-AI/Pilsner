@@ -10,6 +10,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 const MAX_FRAME: usize = 160 * 1024;
+const CATCHUP_PAGE: usize = 24;
+const AFTER_SEQ: &str = "x-pilsner-execution-after-seq";
 const DENIED: &str = "Hub execution unavailable";
 static CONNECTIONS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(16);
 
@@ -33,11 +35,26 @@ pub(crate) async fn upgrade(
     let Ok(scope) = scope else {
         return StatusCode::FORBIDDEN.into_response();
     };
+    let after = if headers.contains_key(AFTER_SEQ) {
+        let Some(after) = one(&headers, AFTER_SEQ)
+            .filter(|value| value.len() <= 16 && value.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|value| value.parse::<i64>().ok())
+            .filter(|seq| *seq <= 9_007_199_254_740_991)
+        else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        if after > 0 && scope.allow_cursor(&host, after).await.is_err() {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        Some(after)
+    } else {
+        None
+    };
     ws.max_message_size(MAX_FRAME)
         .max_frame_size(MAX_FRAME)
         .on_upgrade(move |socket| async move {
             let _slot = slot;
-            session(socket, host, scope).await;
+            session(socket, host, scope, after).await;
         })
 }
 
@@ -163,6 +180,27 @@ impl Scope {
         format!("hub-execution-wire-{}-{}", self.worker.id, self.run)
     }
 
+    async fn allow_cursor(&self, host: &Host, after: i64) -> Result<()> {
+        let key = self.creation_key();
+        let workspace = self.binding.workspace.clone();
+        let provider = self.binding.agent.provider.clone();
+        host.db
+            .call(move |db| {
+                let agent = db.hub_execution_agent(&key)?.context(DENIED)?;
+                ensure!(
+                    agent.workspace_id == workspace && agent.provider == provider,
+                    DENIED
+                );
+                ensure!(
+                    db.timeline_head(&agent.id)?
+                        .is_some_and(|head| after <= head.seq),
+                    DENIED
+                );
+                Ok(())
+            })
+            .await
+    }
+
     async fn recover(&self, host: &Host, principal: &access::Principal) -> Result<Option<Value>> {
         let key = self.creation_key();
         let Some(agent) = host.db.call(move |db| db.hub_execution_agent(&key)).await? else {
@@ -202,6 +240,23 @@ impl Scope {
                 "executionId":self.binding.run_id,"agentId":snapshot["id"],"agent":snapshot,
             }),
         )
+    }
+
+    fn stream_frame(&self, id: &str, event: &Value, seq: Option<i64>) -> Option<Value> {
+        let frame = timeline::as_frame(
+            event,
+            &self.binding.agent.provider,
+            "",
+            timeline::ItemCapabilities::default(),
+        )
+        .ok()??;
+        let mut payload = json!({
+            "executionId":self.binding.run_id,"agentId":id,"event":frame["message"]["payload"]["event"],
+        });
+        if let Some(seq) = seq {
+            payload["seq"] = json!(seq);
+        }
+        Some(session_frame("hub.execution.agent.stream", payload))
     }
 
     fn matches_settings(&self, m: &Value) -> bool {
@@ -259,7 +314,77 @@ async fn validated(host: &Host, principal: &access::Principal, scope: &Scope) ->
     .await
 }
 
-async fn session(socket: axum::extract::ws::WebSocket, host: Arc<Host>, mut scope: Scope) {
+struct Catchup {
+    after: i64,
+    pending: bool,
+}
+
+impl Catchup {
+    fn permitted(
+        principal: &access::Principal,
+        host: &Host,
+        scope: &Scope,
+        id: &str,
+    ) -> Result<()> {
+        principal.check(
+            host.policy.as_ref(),
+            "agent.logs",
+            &json!({
+                "id":id,"agentId":id,"workspaceId":scope.binding.workspace,
+            }),
+        )
+    }
+
+    async fn page(
+        &mut self,
+        ws: &mut WebSocket,
+        host: &Host,
+        principal: &access::Principal,
+        scope: &mut Scope,
+        id: &str,
+    ) -> Result<()> {
+        Self::permitted(principal, host, scope, id)?;
+        let after = self.after;
+        let agent = id.to_owned();
+        let workspace = scope.binding.workspace.clone();
+        let provider = scope.binding.agent.provider.clone();
+        let page = host
+            .db
+            .call(move |db| {
+                let binding = db.agent(&agent)?;
+                ensure!(
+                    binding.workspace_id == workspace && binding.provider == provider,
+                    DENIED
+                );
+                db.timeline(&agent, after, CATCHUP_PAGE)
+            })
+            .await?;
+        scope.check(host).await?;
+        Self::permitted(principal, host, scope, id)?;
+        self.pending = page.len() == CATCHUP_PAGE;
+        tokio::time::timeout(Duration::from_secs(2), async {
+            for event in page {
+                ensure!(scope.binding.expires_ms > now_ms(), DENIED);
+                let seq = event.seq;
+                if let Some(frame) =
+                    scope.stream_frame(id, &serde_json::to_value(event)?, Some(seq))
+                {
+                    send(ws, frame).await?;
+                }
+                self.after = seq;
+            }
+            Ok(())
+        })
+        .await?
+    }
+}
+
+async fn session(
+    socket: axum::extract::ws::WebSocket,
+    host: Arc<Host>,
+    mut scope: Scope,
+    after: Option<i64>,
+) {
     let mut ws = WebSocket::new(socket);
     let Ok(origin) = host.policy.bind(Origin::Local) else {
         return;
@@ -286,12 +411,17 @@ async fn session(socket: axum::extract::ws::WebSocket, host: Arc<Host>, mut scop
     verify.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut agent_id: Option<String> = None;
     let mut previous_agent = Value::Null;
+    let mut catchup = after.map(|after| Catchup {
+        after,
+        pending: true,
+    });
     loop {
         tokio::select! {
             biased;
             _ = shutdown.changed() => break,
             _ = verify.tick() => {
                 if scope.confirm(&host).await.is_err() { break }
+                if let Some(catchup) = &mut catchup { catchup.pending = true; }
                 if agent_id.is_none() {
                     match scope.recover(&host, &principal).await {
                         Ok(Some(snapshot)) => {
@@ -388,16 +518,27 @@ async fn session(socket: axum::extract::ws::WebSocket, host: Arc<Host>, mut scop
                 };
                 if scope.check(&host).await.is_err() || send(&mut ws, result).await.is_err() { break }
             }
+            _ = std::future::ready(()), if agent_id.is_some() && catchup.as_ref().is_some_and(|catchup| catchup.pending) => {
+                let (Some(id), Some(catchup)) = (&agent_id, &mut catchup) else { break };
+                if catchup.page(&mut ws, &host, &principal, &mut scope, id).await.is_err() { break }
+            }
             update = events.recv(), if agent_id.is_some() => {
-                let Ok(event) = update else { break };
+                let event = match update {
+                    Ok(event) => event,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) if catchup.is_some() => {
+                        if let Some(catchup) = &mut catchup { catchup.pending = true; }
+                        continue;
+                    }
+                    Err(_) => break,
+                };
                 let id = agent_id.as_deref().unwrap_or_default();
                 if event["agentId"] != id && event["agent_id"] != id && event["archiveChanged"] != "agents" { continue }
                 let Ok(snapshot) = scope.snapshot(&host, &principal, id).await else { break };
                 if scope.check(&host).await.is_err() { break }
-                if let Ok(Some(frame)) = timeline::as_frame(&event, &scope.binding.agent.provider, "", timeline::ItemCapabilities::default()) {
-                    let frame = session_frame("hub.execution.agent.stream", json!({
-                        "executionId":scope.binding.run_id,"agentId":id,"event":frame["message"]["payload"]["event"],
-                    }));
+                if let Some(catchup) = &mut catchup {
+                    // Wake a durable read instead of forwarding a second copy.
+                    catchup.pending = true;
+                } else if let Some(frame) = scope.stream_frame(id, &event, None) {
                     if send(&mut ws, frame).await.is_err() { break }
                 }
                 if previous_agent != snapshot {

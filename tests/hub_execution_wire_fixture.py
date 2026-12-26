@@ -7,6 +7,7 @@ import secrets
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from urllib.request import Request, urlopen
 
@@ -14,11 +15,33 @@ from hub_login_journey import await_hub_address, child, request
 from mcp_fixture import FixtureHost
 
 
-def provider(record_starts=False):
+def provider(mode):
     thread = "hub-wire-fixture"
     turn = "fixture-turn"
+    output_lock = threading.Lock()
     def emit(**frame):
-        print(json.dumps({"jsonrpc": "2.0", **frame}), flush=True)
+        with output_lock:
+            print(json.dumps({"jsonrpc": "2.0", **frame}), flush=True)
+
+    def delta(text):
+        emit(method="item/agentMessage/delta", params={
+            "threadId": thread, "turnId": turn, "itemId": "reply", "delta": text,
+        })
+
+    def catchup_output():
+        for marker, entries in (
+            (".emit-while-away", [f"fixture-missed-{number:02}" for number in range(30)]),
+            (".emit-at-boundary", ["fixture-boundary"]),
+            (".emit-live-tail", ["fixture-live"]),
+        ):
+            end = time.monotonic() + 20
+            while not Path(marker).exists() and time.monotonic() < end:
+                time.sleep(0.01)
+            if not Path(marker).exists():
+                return
+            for entry in entries:
+                delta(entry)
+        emit(method="turn/completed", params={"threadId": thread, "turn": {"id": turn, "status": "completed"}})
     for line in sys.stdin:
         message = json.loads(line)
         method = message["method"]
@@ -29,14 +52,16 @@ def provider(record_starts=False):
         elif method in ("thread/start", "thread/resume"):
             emit(id=message["id"], result={"thread": {"id": thread}})
         elif method == "turn/start":
-            if record_starts:
+            if mode in ("reconnect", "catchup"):
                 with Path(".fixture-turn-starts").open("a") as starts:
                     starts.write("started\n")
             emit(id=message["id"], result={"turn": {"id": turn}})
             emit(method="turn/started", params={"threadId": thread, "turn": {"id": turn}})
-            emit(method="item/agentMessage/delta", params={
-                "threadId": thread, "turnId": turn, "itemId": "reply", "delta": "Fixture Hub response",
-            })
+            if mode == "catchup":
+                delta("fixture-before")
+                threading.Thread(target=catchup_output, daemon=True).start()
+            else:
+                delta("Fixture Hub response")
         elif method == "turn/interrupt":
             emit(id=message["id"], result={})
             emit(method="turn/completed", params={"threadId": thread, "turn": {"id": turn, "status": "interrupted"}})
@@ -92,7 +117,7 @@ def exercise(binary, node, deps, older, current, root, mode="codec"):
         }), timeout=5) as response:
             assert response.status == 200
         script = {"codec": "hub_execution_wire_codec.mjs", "renewal": "hub_execution_lease_renewal.mjs",
-                  "reconnect": "hub_execution_reconnect.mjs"}[mode]
+                  "reconnect": "hub_execution_reconnect.mjs", "catchup": "hub_execution_catchup.mjs"}[mode]
         pins = [older, current] if mode == "codec" else []
         subprocess.run([node, Path(__file__).with_name(script),
                         deps, *pins, listen, origin, str(cwd), workspace, worker["id"]],
@@ -102,8 +127,8 @@ def exercise(binary, node, deps, older, current, root, mode="codec"):
 
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1].startswith("--provider-") and sys.argv[2] == "app-server":
-        provider(record_starts=sys.argv[1] == "--provider-reconnect")
-    elif sys.argv[1:2] in (["--renewal"], ["--reconnect"]):
+        provider(sys.argv[1].removeprefix("--provider-"))
+    elif sys.argv[1:2] in (["--renewal"], ["--reconnect"], ["--catchup"]):
         assert len(sys.argv) == 5
         mode = sys.argv[1][2:]
         with tempfile.TemporaryDirectory(prefix=f"hub-execution-{mode}-") as tmp:
