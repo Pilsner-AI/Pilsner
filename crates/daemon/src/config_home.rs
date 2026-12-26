@@ -28,6 +28,17 @@ const DIRECTORY: OFlags = READ.union(OFlags::DIRECTORY);
 
 pub struct Home(OwnedFd);
 
+/// Release this edit when its owner finishes, even if a concurrent child
+/// process still holds a duplicate of the open file description before exec.
+#[must_use]
+pub struct ConfigLock(File);
+
+impl Drop for ConfigLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 impl Home {
     /// An offline maintenance pass must not create a new host or a second lock inode.
     pub(super) fn maintenance_lock(&self) -> Result<File> {
@@ -52,7 +63,7 @@ impl Home {
         Ok(open_directory(path)?.map(Self))
     }
 
-    pub fn lock(&self) -> Result<File> {
+    pub fn lock(&self) -> Result<ConfigLock> {
         ensure_private(&self.0)?;
         let lock = File::from(fs::openat(
             &self.0,
@@ -70,7 +81,7 @@ impl Home {
         );
         for attempt in 0..10 {
             match lock.try_lock() {
-                Ok(()) => return Ok(lock),
+                Ok(()) => return Ok(ConfigLock(lock)),
                 Err(TryLockError::WouldBlock) if attempt < 9 => {
                     // A short handoff window is common when a daemon reload and
                     // an owner edit finish together. Preserve the conflict
@@ -343,4 +354,34 @@ pub(super) fn validate_password_file(path: &Path) -> Result<()> {
         "passwordFile must contain 12 to 256 bytes"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_duplicate_descriptor_cannot_extend_or_end_a_later_edit() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("home");
+        crate::init_home(&path)?;
+        let home = Home::open(&path)?.unwrap();
+        let first = home.lock()?;
+        let inherited = first.0.try_clone()?;
+        let contender = File::open(path.join("config.lock"))?;
+        assert!(matches!(
+            contender.try_lock(),
+            Err(TryLockError::WouldBlock)
+        ));
+        drop(first);
+        let second = home.lock()?;
+        drop(inherited);
+        assert!(matches!(
+            contender.try_lock(),
+            Err(TryLockError::WouldBlock)
+        ));
+        drop(second);
+        contender.try_lock()?;
+        Ok(())
+    }
 }
