@@ -3,13 +3,13 @@ use super::*;
 use crate::dispatch::string;
 use pilsner_storage::ArchiveHead;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::Path};
 
 const LIMIT: usize = 32;
 const WORKSPACES: &str = "workspace.archive.sync.request";
 const AGENTS: &str = "agent.archive.sync.request";
 
-pub(super) async fn inspect(host: &Host, id: &str) -> Result<Value> {
+pub(super) async fn inspect(host: &Host, actor: &access::Principal, id: &str) -> Result<Value> {
     let key = id.to_owned();
     let target = host.db.call(move |db| db.recovery_target(&key)).await?;
     let unavailable = |reason: &str, message: &str| json!({"workspaceId":id,"kind":"unavailable","reason":reason,"message":message});
@@ -19,10 +19,40 @@ pub(super) async fn inspect(host: &Host, id: &str) -> Result<Value> {
     if !workspace.archived {
         return Ok(unavailable("not_archived", "Workspace is already active"));
     }
-    if !tokio::fs::metadata(workspace.cwd)
+    let present = tokio::fs::metadata(&workspace.cwd)
         .await
-        .is_ok_and(|m| m.is_dir())
-    {
+        .is_ok_and(|m| m.is_dir());
+    let mut recoverable = present;
+    if managed::is_managed(&host.home, &workspace) {
+        use crate::workspace_actions::retirement;
+        let retained = retirement::destination(&workspace)?;
+        if tokio::fs::symlink_metadata(&retained).await.is_ok() {
+            if tokio::fs::symlink_metadata(&workspace.cwd).await.is_ok() {
+                return Ok(unavailable(
+                    "occupied",
+                    "The original checkout path is occupied. Both paths were left in place.",
+                ));
+            }
+            if actor.origin != Origin::Local || actor.session.is_some() || host.remote_listener {
+                return Ok(unavailable(
+                    "local_owner_required",
+                    "Restoring a retained checkout requires a local owner.",
+                ));
+            }
+            let project_id = workspace.project_id.clone();
+            let root = host
+                .db
+                .call(move |db| Ok(db.project(&project_id)?.root))
+                .await?;
+            let home = host.home.clone();
+            let candidate = workspace.clone();
+            recoverable = tokio::task::spawn_blocking(move || {
+                retirement::check_recovery(&home, &candidate, Path::new(&root)).unwrap_or(false)
+            })
+            .await?;
+        }
+    }
+    if !recoverable {
         return Ok(unavailable(
             "missing_directory",
             "Restore the workspace directory before unarchiving",

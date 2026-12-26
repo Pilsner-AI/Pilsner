@@ -8,6 +8,7 @@ import sys
 import tempfile
 
 from mcp_fixture import FixtureHost
+from mcp_voice_journey import Wire
 
 
 def exercise(binary, root):
@@ -41,6 +42,15 @@ def exercise(binary, root):
     git(repo, "commit", "-m", "fixture")
     with FixtureHost(binary, home, env) as daemon:
         daemon.start()
+
+        def inspect(workspace):
+            listen = json.loads(daemon.endpoint.read_text())["listen"]
+            credential = (home / "runtime/local-credential").read_text().strip()
+            with Wire(listen, credential, "retained-recovery-owner") as wire:
+                wire.send("workspace.recovery.inspect.request", requestId="retained-inspect",
+                          workspaceId=workspace)
+                return wire.receive("workspace.recovery.inspect.response", "retained-inspect")["state"]
+
         local = cli("workspace", "create", "--path", repo)
         cli("workspace", "archive", local["workspaceId"], "--force", fail="unmanaged")
         assert (repo / "tracked").read_text() == "original\n"
@@ -70,12 +80,32 @@ def exercise(binary, root):
             assert git(retained, "branch", "--show-current") == name
             assert cli(*args) == result
             assert git(retained, "show", ":tracked") == "staged"
+            state = inspect(row["workspaceId"])
+            assert state["kind"] == "recoverable" and state["action"] == "unarchive", state
+            missing = retained.with_name(retained.name + "-missing")
+            retained.rename(missing)
+            try:
+                state = inspect(row["workspaceId"])
+                assert state["kind"] == "unavailable", state
+            finally:
+                missing.rename(retained)
+            admin_link = retained / ".git"
+            backup_link = retained / ".git-link-fixture"
+            admin_link.rename(backup_link)
+            try:
+                admin_link.write_text("gitdir: /no-such-checkout-fixture\n")
+                state = inspect(row["workspaceId"])
+                assert state["kind"] == "unavailable", state
+            finally:
+                backup_link.replace(admin_link)
             cli("workspace", "create", "--path", retained, fail="reserved")
             # Even raw local registration cannot treat a retained checkout as another project.
             cli("rpc", "project.create", json.dumps({"cwd": str(retained)}), fail="reserved",
                 mode=("--json",))
             source.mkdir()
             (source / "collision").write_text("independent contents\n")
+            state = inspect(row["workspaceId"])
+            assert state["kind"] == "unavailable" and state["reason"] == "occupied", state
             daemon.restart()
             cli("workspace", "restore", row["workspaceId"], fail="occupied", mode=("--json",))
             assert (source / "collision").read_text() == "independent contents\n"

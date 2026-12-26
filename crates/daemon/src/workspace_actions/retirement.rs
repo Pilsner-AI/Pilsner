@@ -15,7 +15,7 @@ pub(super) struct Checkout {
     id: String,
 }
 
-pub(super) fn destination(workspace: &Workspace) -> Result<PathBuf> {
+pub(crate) fn destination(workspace: &Workspace) -> Result<PathBuf> {
     ensure!(
         workspace.id.starts_with("wks_")
             && workspace

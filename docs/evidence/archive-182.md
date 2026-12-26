@@ -22,11 +22,23 @@ It covered the archive keyboard routes, archive risk confirmation and
 pending indicators, shared checkout retention, the active workspace cache,
 and directory archive from Command Center. The undo fixture separately
 exercised keyboard undo, preservation, and a late host refusal after the
-sidebar is replaced. The full archive UI suite is not qualified: the live
+sidebar is replaced (six passed, one failed). The isolated retry for the
+shortcut while another workspace responds passed on its first attempt.
+The full archive UI suite is not qualified: the live
 Archived listing and several agent restoration presentation cases still
 need separate verification.
 
+Recovery inspection used to report a valid explicitly retired checkout as
+missing. The regression reproduced that exact response on the previous
+binary. The rebuilt Rust release passed the same journey: valid retained
+checkouts are recoverable, missing and altered checkouts remain unavailable,
+and an occupied original path leaves both sets of files untouched. The
+actual restore preserved staged, unstaged, untracked, and ignored contents
+across restart and path collision.
+
 Raw logs are under `/srv/meshify/.meshify-work/build/pilsner/evidence`:
 `archive-182-baseline.log`, `archive-182-recovery.log`,
-`archive-182-fixtures.log`, and `archive-182-undo-final.log`.
+`archive-182-fixtures.log`, `archive-182-warning-repeat.log`,
+`archive-182-undo-final.log`, `archive-182-retirement-before.log`,
+`archive-182-rust-final.log`, and `archive-182-retirement.log`.
 No real worktrees, accounts, or providers were used.

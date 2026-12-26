@@ -925,7 +925,8 @@ async fn handle(
         }
         "workspace.recovery.inspect.request" => {
             let id = super::dispatch::string(m, "workspaceId")?;
-            let state = archive::inspect(h, &id).await?;
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let state = archive::inspect(h, principal, &id).await?;
             principal.check(h.policy.as_ref(), kind, m)?;
             Ok(frame(
                 "workspace.recovery.inspect.response",
