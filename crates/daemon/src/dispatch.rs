@@ -286,18 +286,264 @@ impl Host {
         args: Value,
         key: String,
     ) -> Result<Value> {
-        // Keep the full dispatch state out of each nested workspace and agent
-        // future. A managed checkout can create an agent through this same path.
-        Box::pin(self.dispatch_with_attribution(principal, action, args, key, None)).await
+        if action == "agent.create" {
+            return Box::pin(self.create_agent_with_attribution(principal, args, key, None)).await;
+        }
+        Box::pin(self.dispatch_other(principal, action, args, key)).await
     }
 
-    pub(super) async fn dispatch_with_attribution(
+    // MCP and scoped launches go directly to creation. Re-entering the entire
+    // dispatcher here can exhaust a Tokio worker stack on the first nested poll.
+    pub(super) async fn create_agent_with_attribution(
+        self: &Arc<Self>,
+        principal: &access::Principal,
+        args: Value,
+        key: String,
+        attribution: Option<mcp_create::Attribution>,
+    ) -> Result<Value> {
+        if key.starts_with("automation-") {
+            principal.check(self.policy.as_ref(), "schedule/run-once", &args)?;
+        }
+        let args = if args.get("scheduleRun").is_some() {
+            Box::pin(self.schedule_workspace(principal, args, &key)).await?
+        } else {
+            args
+        };
+        let grants = self.grants.clone();
+        let principal = principal.clone();
+        let opt = |key: &str| args[key].as_str().map(str::to_owned);
+        let selected = requested_creation_id(&args, "requestedAgentId", valid_selected_agent_id)?;
+        ensure!(
+            ["parentId", "parentAgentId", "parent_id"]
+                .iter()
+                .all(|key| args[*key].is_null()),
+            "agent parentage is assigned by the host"
+        );
+        ensure!(
+            args.get("env").is_none(),
+            "use a scoped run for environment settings"
+        );
+        let mcp_create::Attribution {
+            parent_id,
+            notify,
+            environment,
+            registration,
+            hub_execution,
+        } = attribution.unwrap_or_default();
+        let provider = string(&args, "provider")?;
+        let tool_policy = args
+            .get("toolPolicy")
+            .map(|value| permissions::creation_policy(self, &principal, value))
+            .transpose()?;
+        let mcp_servers = args
+            .get("mcpServers")
+            .filter(|v| !v.is_null())
+            .map(mcp_servers)
+            .transpose()?;
+        let instructions = args
+            .get("systemPrompt")
+            .map(system_prompt)
+            .transpose()?
+            .map(str::to_owned);
+        if instructions.is_some() {
+            ensure!(
+                self.config.read().await.catalog.enabled_adapter(&provider)
+                    == Some(pilsner_catalog::Adapter::Codex),
+                "system prompts are supported only by Codex"
+            );
+        }
+        let parts = prompts::prepare(self, &principal, &args).await?;
+        if !parts.images.is_empty() {
+            prompts::check_adapter(&self.config.read().await.catalog, &provider)?;
+        }
+        let model = opt("model");
+        let mode_id = opt("modeId");
+        let thinking_option_id = crate::agent_config::choice(&args["thinkingOptionId"])?;
+        let provider_options = if self.config.read().await.catalog.enabled_adapter(&provider)
+            == Some(pilsner_catalog::Adapter::Mock)
+        {
+            provider_options::mock_from_draft(&args)?
+        } else {
+            provider_options::from_draft(&args)?
+        };
+        if !provider_options.is_empty() {
+            let receipt_key = key.clone();
+            // Replaying an accepted creation must not depend on a second
+            // native probe. The creation transaction checks the complete digest.
+            if !self
+                .db
+                .call(move |db| db.has_agent_receipt(&receipt_key))
+                .await?
+            {
+                self.validate_options(
+                    &principal,
+                    &args,
+                    &provider,
+                    model.as_deref(),
+                    &provider_options,
+                )
+                .await?;
+            }
+        }
+        let title = opt("title")
+            .or_else(|| {
+                opt("prompt")
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|s| s.chars().take(60).collect())
+            })
+            .or_else(|| (!parts.is_empty()).then(|| "Attached context".into()))
+            .unwrap_or_else(|| "New conversation".into());
+        let workspace = opt("workspaceId");
+        let cwd = opt("cwd");
+        let background = args["background"].as_bool().unwrap_or_default();
+        let metadata = pilsner_storage::entity_metadata(&args["metadata"])?;
+        let labels = pilsner_storage::agent_labels(&args["labels"])?;
+        let prompt = opt("prompt").or_else(|| (!parts.is_empty()).then(String::new));
+        let client_id = opt("clientMessageId");
+        let start = prompt.is_some();
+        let events = self.events.clone();
+        let completion = self.completion.clone();
+        let starts = self.creation_starts.clone();
+        let wants_notice = notify.is_some();
+        let (a, new) = self
+            .db
+            .call(move |db| {
+                let identity = CreationIdentity {
+                    key: &key,
+                    requested: selected.as_deref(),
+                };
+                let replay = db.selected_agent_workspace(identity)?;
+                let workspace_id = match (workspace, replay) {
+                    (Some(w), Some(replay)) => {
+                        ensure!(
+                            w == replay.id,
+                            "operation key already used for a different workspace"
+                        );
+                        w
+                    }
+                    (Some(w), None) => w,
+                    (None, Some(replay)) => {
+                        ensure!(
+                            cwd.as_deref() == Some(replay.cwd.as_str()),
+                            "operation key already used for a different workspace"
+                        );
+                        replay.id
+                    }
+                    (None, None) => {
+                        let cwd = cwd.context("provide workspaceId or cwd")?;
+                        let p = Path::new(&cwd);
+                        ensure!(p.is_absolute() && p.is_dir(), "invalid cwd");
+                        let git = p.join(".git").exists();
+                        let project = register_project(db, &events, &cwd, git)?;
+                        let ws = Workspace {
+                            id: String::new(),
+                            project_id: project.id,
+                            name: name(&cwd),
+                            cwd,
+                            background,
+                            archived: false,
+                            kind: if git { "local_checkout" } else { "directory" }.into(),
+                        };
+                        let id = db.create_workspace(&format!("auto-{key}"), ws)?.id;
+                        let _ = events.send(json!({"workspaceChanged":id}));
+                        id
+                    }
+                };
+                let permit = if let Some(notify) = &notify
+                    && !db.has_agent_receipt(&key)?
+                {
+                    notify.check(db, &workspace_id)?;
+                    Some(completion.reserve()?)
+                } else {
+                    None
+                };
+                let create = if hub_execution {
+                    pilsner_storage::Store::create_hub_execution_agent
+                } else {
+                    pilsner_storage::Store::create_agent_with_id
+                };
+                let (agent, created) = create(
+                    db,
+                    identity,
+                    Agent {
+                        id: String::new(),
+                        workspace_id,
+                        provider,
+                        model,
+                        mode_id,
+                        thinking_option_id,
+                        provider_options,
+                        last_usage: None,
+                        attention_reason: None,
+                        attention_timestamp: None,
+                        archived_at: None,
+                        labels,
+                        metadata,
+                        title,
+                        status: "idle".into(),
+                        session_id: None,
+                        parent_id,
+                        background,
+                        archived: false,
+                        created: String::new(),
+                        updated: String::new(),
+                    },
+                    prompt.as_deref(),
+                    client_id.as_deref(),
+                    &parts,
+                    pilsner_storage::LaunchSettings {
+                        tool_policy: tool_policy.as_ref(),
+                        instructions: instructions.as_deref(),
+                        mcp_servers: mcp_servers.as_ref(),
+                        environment: environment.as_ref(),
+                    },
+                )?;
+                let mut first_turn = None;
+                if start && created {
+                    let msg = db
+                        .pending(&agent.id)?
+                        .into_iter()
+                        .next()
+                        .context("initial message missing")?;
+                    if let Some((notify, permit)) = notify.zip(permit) {
+                        completion.register(notify, &agent.id, &msg.id, principal.clone(), permit);
+                    }
+                    if registration.is_some() {
+                        first_turn = Some(starts.watch(&msg.id));
+                    }
+                    grants.assign(&agent.id, &msg.id, principal);
+                }
+                if let Some(registration) = registration {
+                    let _ = registration.send(wire::creation::Registered {
+                        id: agent.id.clone(),
+                        start: first_turn,
+                    });
+                }
+                Ok((agent, created))
+            })
+            .await?;
+        if new {
+            let _ = self
+                .events
+                .send(json!({"agentId":a.id,"kind":"agent_created"}));
+        }
+        if start && new {
+            self.queue_changed(&a.id);
+            self.kick(a.clone()).await?
+        }
+        let mut result = json!(a);
+        if new && start && wants_notice {
+            result["completionRegistered"] = json!(true);
+        }
+        Ok(result)
+    }
+
+    async fn dispatch_other(
         self: &Arc<Self>,
         principal: &access::Principal,
         action: &str,
         args: Value,
         key: String,
-        attribution: Option<mcp_create::Attribution>,
     ) -> Result<Value> {
         if super::index::handles_rpc(action) {
             return self.index_rpc(action, &args).await;
@@ -321,16 +567,9 @@ impl Host {
         if terminals::handles(action) {
             return self.terminal_tool(principal, action, args).await;
         }
-        if key.starts_with("automation-") && matches!(action, "agent.create" | "agent.send") {
+        if key.starts_with("automation-") && action == "agent.send" {
             principal.check(self.policy.as_ref(), "schedule/run-once", &args)?;
         }
-        let args = if action == "agent.create" && args.get("scheduleRun").is_some() {
-            // Keep the Git preparation future out of every dispatch frame.
-            Box::pin(self.schedule_workspace(principal, args, &key)).await?
-        } else {
-            args
-        };
-        let grants = self.grants.clone();
         let principal = principal.clone();
         let opt = |key: &str| args[key].as_str().map(str::to_owned);
         let bool_opt = |key: &str| args[key].as_bool().unwrap_or_default();
@@ -738,240 +977,6 @@ impl Host {
             "agent.get" => {
                 let id = string(&args, "id")?;
                 Ok(json!(self.db.call(move |db| db.agent(&id)).await?))
-            }
-            "agent.create" => {
-                let selected =
-                    requested_creation_id(&args, "requestedAgentId", valid_selected_agent_id)?;
-                ensure!(
-                    ["parentId", "parentAgentId", "parent_id"]
-                        .iter()
-                        .all(|key| args[*key].is_null()),
-                    "agent parentage is assigned by the host"
-                );
-                ensure!(
-                    args.get("env").is_none(),
-                    "use a scoped run for environment settings"
-                );
-                let mcp_create::Attribution {
-                    parent_id,
-                    notify,
-                    environment,
-                    registration,
-                    hub_execution,
-                } = attribution.unwrap_or_default();
-                let provider = string(&args, "provider")?;
-                let tool_policy = args
-                    .get("toolPolicy")
-                    .map(|value| permissions::creation_policy(self, &principal, value))
-                    .transpose()?;
-                let mcp_servers = args
-                    .get("mcpServers")
-                    .filter(|v| !v.is_null())
-                    .map(mcp_servers)
-                    .transpose()?;
-                let instructions = args
-                    .get("systemPrompt")
-                    .map(system_prompt)
-                    .transpose()?
-                    .map(str::to_owned);
-                if instructions.is_some() {
-                    ensure!(
-                        self.config.read().await.catalog.enabled_adapter(&provider)
-                            == Some(pilsner_catalog::Adapter::Codex),
-                        "system prompts are supported only by Codex"
-                    );
-                }
-                let parts = prompts::prepare(self, &principal, &args).await?;
-                if !parts.images.is_empty() {
-                    prompts::check_adapter(&self.config.read().await.catalog, &provider)?;
-                }
-                let model = opt("model");
-                let mode_id = opt("modeId");
-                let thinking_option_id = crate::agent_config::choice(&args["thinkingOptionId"])?;
-                let provider_options =
-                    if self.config.read().await.catalog.enabled_adapter(&provider)
-                        == Some(pilsner_catalog::Adapter::Mock)
-                    {
-                        provider_options::mock_from_draft(&args)?
-                    } else {
-                        provider_options::from_draft(&args)?
-                    };
-                if !provider_options.is_empty() {
-                    let receipt_key = key.clone();
-                    // Replaying an accepted creation must not depend on a second
-                    // native probe. The creation transaction checks the complete digest.
-                    if !self
-                        .db
-                        .call(move |db| db.has_agent_receipt(&receipt_key))
-                        .await?
-                    {
-                        self.validate_options(
-                            &principal,
-                            &args,
-                            &provider,
-                            model.as_deref(),
-                            &provider_options,
-                        )
-                        .await?;
-                    }
-                }
-                let title = opt("title")
-                    .or_else(|| {
-                        opt("prompt")
-                            .filter(|s| !s.trim().is_empty())
-                            .map(|s| s.chars().take(60).collect())
-                    })
-                    .or_else(|| (!parts.is_empty()).then(|| "Attached context".into()))
-                    .unwrap_or_else(|| "New conversation".into());
-                let workspace = opt("workspaceId");
-                let cwd = opt("cwd");
-                let background = bool_opt("background");
-                let metadata = pilsner_storage::entity_metadata(&args["metadata"])?;
-                let labels = pilsner_storage::agent_labels(&args["labels"])?;
-                let prompt = opt("prompt").or_else(|| (!parts.is_empty()).then(String::new));
-                let client_id = opt("clientMessageId");
-                let start = prompt.is_some();
-                let events = self.events.clone();
-                let completion = self.completion.clone();
-                let starts = self.creation_starts.clone();
-                let wants_notice = notify.is_some();
-                let (a, new) = self
-                    .db
-                    .call(move |db| {
-                        let identity = CreationIdentity {
-                            key: &key,
-                            requested: selected.as_deref(),
-                        };
-                        let replay = db.selected_agent_workspace(identity)?;
-                        let workspace_id = match (workspace, replay) {
-                            (Some(w), Some(replay)) => {
-                                ensure!(
-                                    w == replay.id,
-                                    "operation key already used for a different workspace"
-                                );
-                                w
-                            }
-                            (Some(w), None) => w,
-                            (None, Some(replay)) => {
-                                ensure!(
-                                    cwd.as_deref() == Some(replay.cwd.as_str()),
-                                    "operation key already used for a different workspace"
-                                );
-                                replay.id
-                            }
-                            (None, None) => {
-                                let cwd = cwd.context("provide workspaceId or cwd")?;
-                                let p = Path::new(&cwd);
-                                ensure!(p.is_absolute() && p.is_dir(), "invalid cwd");
-                                let git = p.join(".git").exists();
-                                let project = register_project(db, &events, &cwd, git)?;
-                                let ws = Workspace {
-                                    id: String::new(),
-                                    project_id: project.id,
-                                    name: name(&cwd),
-                                    cwd,
-                                    background,
-                                    archived: false,
-                                    kind: if git { "local_checkout" } else { "directory" }.into(),
-                                };
-                                let id = db.create_workspace(&format!("auto-{key}"), ws)?.id;
-                                let _ = events.send(json!({"workspaceChanged":id}));
-                                id
-                            }
-                        };
-                        let permit = if let Some(notify) = &notify
-                            && !db.has_agent_receipt(&key)?
-                        {
-                            notify.check(db, &workspace_id)?;
-                            Some(completion.reserve()?)
-                        } else {
-                            None
-                        };
-                        let create = if hub_execution {
-                            pilsner_storage::Store::create_hub_execution_agent
-                        } else {
-                            pilsner_storage::Store::create_agent_with_id
-                        };
-                        let (agent, created) = create(
-                            db,
-                            identity,
-                            Agent {
-                                id: String::new(),
-                                workspace_id,
-                                provider,
-                                model,
-                                mode_id,
-                                thinking_option_id,
-                                provider_options,
-                                last_usage: None,
-                                attention_reason: None,
-                                attention_timestamp: None,
-                                archived_at: None,
-                                labels,
-                                metadata,
-                                title,
-                                status: "idle".into(),
-                                session_id: None,
-                                parent_id,
-                                background,
-                                archived: false,
-                                created: String::new(),
-                                updated: String::new(),
-                            },
-                            prompt.as_deref(),
-                            client_id.as_deref(),
-                            &parts,
-                            pilsner_storage::LaunchSettings {
-                                tool_policy: tool_policy.as_ref(),
-                                instructions: instructions.as_deref(),
-                                mcp_servers: mcp_servers.as_ref(),
-                                environment: environment.as_ref(),
-                            },
-                        )?;
-                        let mut first_turn = None;
-                        if start && created {
-                            let msg = db
-                                .pending(&agent.id)?
-                                .into_iter()
-                                .next()
-                                .context("initial message missing")?;
-                            if let Some((notify, permit)) = notify.zip(permit) {
-                                completion.register(
-                                    notify,
-                                    &agent.id,
-                                    &msg.id,
-                                    principal.clone(),
-                                    permit,
-                                );
-                            }
-                            if registration.is_some() {
-                                first_turn = Some(starts.watch(&msg.id));
-                            }
-                            grants.assign(&agent.id, &msg.id, principal);
-                        }
-                        if let Some(registration) = registration {
-                            let _ = registration.send(wire::creation::Registered {
-                                id: agent.id.clone(),
-                                start: first_turn,
-                            });
-                        }
-                        Ok((agent, created))
-                    })
-                    .await?;
-                if new {
-                    let _ = self
-                        .events
-                        .send(json!({"agentId":a.id,"kind":"agent_created"}));
-                }
-                if start && new {
-                    self.queue_changed(&a.id);
-                    self.kick(a.clone()).await?
-                }
-                let mut result = json!(a);
-                if new && start && wants_notice {
-                    result["completionRegistered"] = json!(true);
-                }
-                Ok(result)
             }
             "agent.configure" => self.configure_agent(&principal, &args).await,
             "agent.rewind" | "agent.rewind.status" | "agent.rewind.keep-original" => {

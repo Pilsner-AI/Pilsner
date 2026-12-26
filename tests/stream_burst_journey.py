@@ -76,16 +76,17 @@ def provider(root):
 
 
 def expected(number, message):
-    yield "user_message", {"text": f"burst {number}", "clientMessageId": message}
-    yield "session_started", {"type": "session_started", "session_id": THREAD}
+    yield "user_message", {"text": f"burst {number}", "clientMessageId": message, "turnId": message}
+    yield "turn_started", {"turnId": message}
+    yield "session_started", {"type": "session_started", "session_id": THREAD, "turnId": message}
     for frame in provider_frames(number):
         method = frame["method"]
         if method in ("item/agentMessage/delta", "item/reasoning/summaryTextDelta"):
             kind = "text_delta" if method == "item/agentMessage/delta" else "reasoning_delta"
-            yield kind, {"type": kind, "text": frame["params"]["delta"]}
+            yield kind, {"type": kind, "text": frame["params"]["delta"], "turnId": message}
         else:
-            yield "native", {"type": "native", "kind": method, "payload": frame}
-    yield "completed", {"type": "completed"}
+            yield "native", {"type": "native", "kind": method, "payload": frame, "turnId": message}
+    yield "completed", {"type": "completed", "turnId": message}
 
 
 def rpc(wire, action, args, key):

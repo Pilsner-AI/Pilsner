@@ -223,9 +223,8 @@ impl Worker {
                     registration: Some(registered),
                     ..Default::default()
                 };
-                let result = Box::pin(h.dispatch_with_attribution(
+                let result = Box::pin(h.create_agent_with_attribution(
                     &self.actor,
-                    "agent.create",
                     args,
                     resource_key,
                     Some(attribution),

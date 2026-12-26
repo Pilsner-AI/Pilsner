@@ -12,6 +12,16 @@ pub(super) enum Receipt {
     Scoped,
 }
 
+enum PromptOrigin {
+    Direct {
+        mode: Receipt,
+        notify: Option<agent_completion::Request>,
+    },
+    Heartbeat {
+        label: String,
+    },
+}
+
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ScopedSend {
@@ -201,8 +211,14 @@ impl Host {
         mode: Receipt,
         notify: Option<agent_completion::Request>,
     ) -> Result<Value> {
-        self.accept_prompt(principal, action, args, key, mode, notify, None)
-            .await
+        self.accept_prompt(
+            principal,
+            action,
+            args,
+            key,
+            PromptOrigin::Direct { mode, notify },
+        )
+        .await
     }
 
     pub(super) async fn scheduled_prompt_action(
@@ -217,9 +233,7 @@ impl Host {
             "agent.send",
             args,
             key,
-            Receipt::Legacy,
-            None,
-            Some(pilsner_storage::TurnTrigger::Heartbeat { label }),
+            PromptOrigin::Heartbeat { label },
         )
         .await
     }
@@ -230,10 +244,16 @@ impl Host {
         action: &str,
         args: &Value,
         key: String,
-        mode: Receipt,
-        notify: Option<agent_completion::Request>,
-        trigger: Option<pilsner_storage::TurnTrigger>,
+        origin: PromptOrigin,
     ) -> Result<Value> {
+        let (mode, notify, trigger) = match origin {
+            PromptOrigin::Direct { mode, notify } => (mode, notify, None),
+            PromptOrigin::Heartbeat { label } => (
+                Receipt::Legacy,
+                None,
+                Some(pilsner_storage::TurnTrigger::Heartbeat { label }),
+            ),
+        };
         let detailed = !matches!(mode, Receipt::Legacy);
         let id = string(args, "id")?;
         let mut parts = if action == "agent.send" {

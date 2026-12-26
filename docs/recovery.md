@@ -44,6 +44,10 @@ For rollback, use the previous binary and restore the corresponding automatic
 snapshot into a new empty home (e.g. `before-v20-to-v21-*.db`). The
 snapshot predates the upgrade: edits made afterward are not part of it.
 Keep the newer home intact until you have checked the restored data.
+Schema 31 preserves heartbeat and agent completion markers on queued
+turns. A version 30 host cannot open that database. To roll back, use
+the pre-upgrade snapshot and reconcile any later agent runs before
+re-enabling schedules; replaying those runs can duplicate their work.
 Rehearse the two versions with
 `python3 -B tests/host_upgrade.py PREVIOUS_PILSNER CURRENT_PILSNER`.
 This uses disposable homes, random loopback ports and no provider.

@@ -41,6 +41,13 @@ The host and migration crates share the following numbered schema transitions:
 | 28 | Private provider-bound agent tool policies. Existing agents have no saved rules. Minimum reader 28. |
 | 29 | Per-agent MCP server settings live outside public directory records and are deleted with their agent. Minimum reader 29. |
 | 30 | Mobile push registrations store owner and token digests, encrypted tokens, notification preferences and a 48-hour lease. Minimum reader 30. |
+| 31 | Optional queue `turn_trigger` records host-assigned heartbeat and delegated completion context. Existing prompts retain a null trigger. Minimum reader 31. |
+
+The trigger is stored with the queued message and follows it through a
+restart. The host preserves the prompt for provider input and uses the
+trigger to distinguish automated timeline entries from user messages.
+Editing the prompt clears the marker. Client-supplied text or labels
+cannot manufacture a scheduler trigger.
 
 The mobile push encryption key is separate from SQLite. Preserve
 `identity/mobile-push-key.json` privately when moving an existing host.

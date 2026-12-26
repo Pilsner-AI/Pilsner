@@ -493,8 +493,7 @@ impl Host {
             hub_execution,
         });
         let agent =
-            Box::pin(self.dispatch_with_attribution(actor, "agent.create", args, key, attribution))
-                .await?;
+            Box::pin(self.create_agent_with_attribution(actor, args, key, attribution)).await?;
         Ok(json!({"agent":agent,"cwd":path}))
     }
 
@@ -679,14 +678,8 @@ impl Host {
             );
         }
         let attribution = parent.map(|parent| Attribution::child(parent, notifying));
-        let agent = Box::pin(self.dispatch_with_attribution(
-            actor,
-            "agent.create",
-            request,
-            key,
-            attribution,
-        ))
-        .await?;
+        let agent =
+            Box::pin(self.create_agent_with_attribution(actor, request, key, attribution)).await?;
         let guidance = if agent["completionRegistered"] == true {
             agent_completion::GUIDANCE
         } else {
