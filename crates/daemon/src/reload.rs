@@ -78,6 +78,7 @@ impl Host {
                 next.dictation_partials != current.dictation_partials,
             ),
             ("forge", next.config.forge != current.config.forge),
+            ("hostnames", next.hostnames != current.hostnames),
             (
                 "idleRuntimeCleanup",
                 next.idle_runtime_cleanup != current.idle_runtime_cleanup,
@@ -92,6 +93,10 @@ impl Host {
                 next.password_verifier != current.password_verifier,
             ),
             ("providers", next.providers != current.providers),
+            (
+                "speechEnabled",
+                next.speech_enabled != current.speech_enabled,
+            ),
             (
                 "trustedWorkspaces",
                 next.trusted_workspaces != current.trusted_workspaces,

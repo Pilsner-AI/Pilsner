@@ -27,6 +27,8 @@ mod dispatch;
 mod downloads;
 mod execution;
 mod health;
+mod hostnames;
+pub use hostnames::parse_hostnames;
 mod index;
 mod inline_images;
 mod mcp_actions;
@@ -509,6 +511,10 @@ async fn serve_inner(
         router = router
             .fallback_service(ServeDir::new(&dir).fallback(ServeFile::new(dir.join("index.html"))));
     }
+    router = router.layer(axum::middleware::from_fn_with_state(
+        host.clone(),
+        hostnames::check,
+    ));
     let ep = Endpoint {
         listen: bound.to_string(),
         pid: std::process::id(),

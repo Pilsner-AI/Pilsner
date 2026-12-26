@@ -5,7 +5,7 @@ use crate::{
     output::{Output, RenderedError, structured},
 };
 use anyhow::{Result, anyhow};
-use clap::Args;
+use clap::{Args, ValueEnum};
 use serde_json::json;
 use std::{
     net::{Ipv4Addr, SocketAddr},
@@ -49,6 +49,19 @@ pub(crate) struct Options {
     /// Disable relay connections while retaining any saved relayUrl. Stop a running relay first.
     #[arg(long)]
     no_relay: bool,
+    /// Enable or disable speech using configured local commands. Ask preserves a saved choice.
+    #[arg(long, value_enum)]
+    voice: Option<Voice>,
+    /// Allow these comma-separated HTTP hostnames, .domain suffixes, or true for any hostname.
+    #[arg(long, visible_alias = "allowed-hosts")]
+    hostnames: Option<String>,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Voice {
+    Ask,
+    Enable,
+    Disable,
 }
 
 impl Options {
@@ -108,9 +121,13 @@ pub(crate) async fn execute(
     } else if has_key {
         Err(Failure("ONBOARD_KEY", "Onboarding does not accept --key."))
     } else if let Some(path) = home.to_str() {
-        setup(home, options)
-            .await
-            .map(|(ready, started)| (path, ready, started))
+        setup(
+            home,
+            options,
+            matches!(format.output, Output::Table) && !format.quiet,
+        )
+        .await
+        .map(|(ready, started)| (path, ready, started))
     } else {
         Err(super::UNSAFE)
     };
@@ -163,7 +180,7 @@ pub(crate) async fn execute(
 }
 
 #[cfg(unix)]
-async fn setup(home: &Path, options: Options) -> Outcome<(super::Ready, bool)> {
+async fn setup(home: &Path, options: Options, interactive: bool) -> Outcome<(super::Ready, bool)> {
     use super::{Launch, Listener, UNSAFE, check_file, check_home, lock, start_local, wait_ready};
     use pilsner_daemon::{Config, config_home::Home, init_home};
     use pilsner_host_links::RelayEndpoint;
@@ -174,6 +191,10 @@ async fn setup(home: &Path, options: Options) -> Outcome<(super::Ready, bool)> {
         "Could not safely read or initialize config.json. Check its contents and retry after other configuration commands finish.",
     );
     const DYNAMIC_LISTEN: &str = "127.0.0.1:0";
+    const HOSTNAMES: Failure = Failure(
+        "ONBOARD_INVALID_HOSTNAMES",
+        "Supply comma-separated hostnames, .domain suffixes, or true, without schemes, ports, or paths.",
+    );
     let listener_error = |error: Failure| {
         if error.0 == super::DESKTOP_LISTENER.0 {
             LISTENER
@@ -184,6 +205,11 @@ async fn setup(home: &Path, options: Options) -> Outcome<(super::Ready, bool)> {
 
     let requested = options.requested_listener()?;
     let relay_choice = options.relay_choice();
+    let hostnames = options
+        .hostnames
+        .as_deref()
+        .map(|raw| pilsner_daemon::parse_hostnames(raw).map_err(|_| HOSTNAMES))
+        .transpose()?;
     let verify_live_listener = |ready: &super::Ready| {
         if let Some(mut requested) = requested
             && !ready
@@ -220,6 +246,8 @@ async fn setup(home: &Path, options: Options) -> Outcome<(super::Ready, bool)> {
         verify_live_listener(ready)?;
     }
     if relay_choice.is_none()
+        && options.voice.is_none()
+        && hostnames.is_none()
         && let Some(ready) = ready
     {
         return Ok((ready, false));
@@ -261,7 +289,7 @@ async fn setup(home: &Path, options: Options) -> Outcome<(super::Ready, bool)> {
             Some(RelayEndpoint::parse(url).map_err(|_| CONFIG)?)
         }
         Some(false) => None,
-        None if config.relay_enabled && config.relay_url.is_some() => {
+        None if ready.is_none() && config.relay_enabled && config.relay_url.is_some() => {
             return Err(Failure(
                 "ONBOARD_RELAY_CONFIGURED",
                 "This home is configured for a relay. Use --relay to start it with that relay, or --no-relay to disable relay connections.",
@@ -284,16 +312,45 @@ async fn setup(home: &Path, options: Options) -> Outcome<(super::Ready, bool)> {
     if let Some(ready) = &ready {
         verify_live_relay(ready)?;
     }
+    let voice = voice_choice(options.voice, interactive, &config, &document)?;
+    let mut changed = false;
+    let mut set = |key: &str, value: serde_json::Value| {
+        if document.get(key) != Some(&value) {
+            document[key] = value;
+            changed = true;
+        }
+    };
     let relay_changed = relay_choice.is_some_and(|enabled| enabled != config.relay_enabled);
     if let Some(enabled) = relay_choice.filter(|_| relay_changed) {
-        document["relayEnabled"] = json!(enabled);
+        set("relayEnabled", json!(enabled));
     }
-    if saved.is_none() || relay_changed {
+    let reload = voice.is_some() || hostnames.is_some();
+    if let Some(hostnames) = hostnames {
+        set("hostnames", hostnames);
+    }
+    if let Some(voice) = voice {
+        set("speechEnabled", json!(voice));
+        if voice {
+            set("voiceInput", json!(true));
+        }
+    }
+    if saved.is_none() || changed {
         let mut bytes = serde_json::to_vec_pretty(&document).map_err(|_| CONFIG)?;
         bytes.push(b'\n');
         config_home.replace(&bytes).map_err(|_| CONFIG)?;
     }
-    if let Some(ready) = ready {
+    if let Some(mut ready) = ready {
+        if reload {
+            tokio::time::timeout_at(end, ready.client.request("reload", json!({})))
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .filter(|reply| reply["reloaded"] == true)
+                .ok_or(Failure(
+                    "ONBOARD_CONFIG_SAVED_RELOAD_FAILED",
+                    "Settings were saved, but the daemon did not confirm reload. Run daemon reload to apply them.",
+                ))?;
+        }
         return Ok((ready, false));
     }
     let launch = Launch {
@@ -309,11 +366,64 @@ async fn setup(home: &Path, options: Options) -> Outcome<(super::Ready, bool)> {
 }
 
 #[cfg(not(unix))]
-async fn setup(_: &Path, options: Options) -> Outcome<(super::Ready, bool)> {
+async fn setup(_: &Path, options: Options, _: bool) -> Outcome<(super::Ready, bool)> {
     options.requested_listener()?;
-    let _ = (options.timeout, options.relay_choice());
+    let _ = (
+        options.timeout,
+        options.relay_choice(),
+        options.voice,
+        options.hostnames,
+    );
     Err(Failure(
         "ONBOARD_UNSUPPORTED",
         "Safe local onboarding is unavailable on this platform.",
     ))
+}
+
+#[cfg(unix)]
+fn voice_choice(
+    option: Option<Voice>,
+    interactive: bool,
+    config: &pilsner_daemon::Config,
+    document: &serde_json::Value,
+) -> Outcome<Option<bool>> {
+    use std::io::{IsTerminal, Write};
+
+    let configured = config.speech_commands_configured();
+    match option {
+        Some(Voice::Enable) if !configured => Err(Failure(
+            "ONBOARD_VOICE_COMMANDS_REQUIRED",
+            "Configure both local voice and dictation commands in config.json before using --voice enable.",
+        )),
+        Some(Voice::Enable) => Ok(Some(true)),
+        Some(Voice::Disable) => Ok(Some(false)),
+        Some(Voice::Ask)
+            if configured
+                && interactive
+                && document.get("speechEnabled").is_none()
+                && document.get("voiceInput").is_none()
+                && std::io::stdin().is_terminal()
+                && std::io::stdout().is_terminal() =>
+        {
+            const CANCELLED: Failure = Failure(
+                "ONBOARD_VOICE_SELECTION_FAILED",
+                "Could not read a voice selection. Retry with --voice enable or --voice disable.",
+            );
+            let mut input = String::new();
+            print!("Enable voice with the configured local speech commands? [y/N] ");
+            std::io::stdout().flush().map_err(|_| CANCELLED)?;
+            let size = std::io::stdin()
+                .read_line(&mut input)
+                .map_err(|_| CANCELLED)?;
+            if size == 0 {
+                return Err(CANCELLED);
+            }
+            match input.trim().to_ascii_lowercase().as_str() {
+                "y" | "yes" => Ok(Some(true)),
+                "" | "n" | "no" => Ok(Some(false)),
+                _ => Err(CANCELLED),
+            }
+        }
+        None | Some(Voice::Ask) => Ok(None),
+    }
 }

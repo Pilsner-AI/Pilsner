@@ -210,6 +210,7 @@ pub struct Config {
     pub allow_remote: bool,
     pub relay_enabled: bool,
     pub relay_url: Option<String>,
+    pub(crate) hostnames: Option<super::hostnames::Hostnames>,
     pub trusted_workspaces: Vec<String>,
     #[serde(skip_serializing)]
     pub forge: pilsner_forge::ForgeConfig,
@@ -220,6 +221,7 @@ pub struct Config {
     pub dictation_partials: bool,
     pub idle_runtime_cleanup: bool,
     pub voice_input: bool,
+    pub speech_enabled: bool,
     pub providers: BTreeMap<String, ProviderConfig>,
     #[serde(default, skip_serializing)]
     pub(crate) agent_profiles: Vec<super::profiles::AgentProfile>,
@@ -234,6 +236,7 @@ impl Default for Config {
             allow_remote: false,
             relay_enabled: true,
             relay_url: None,
+            hostnames: None,
             trusted_workspaces: Vec::new(),
             forge: Default::default(),
             voice: None,
@@ -241,6 +244,7 @@ impl Default for Config {
             dictation_partials: false,
             idle_runtime_cleanup: true,
             voice_input: false,
+            speech_enabled: true,
             providers: BTreeMap::new(),
             agent_profiles: Vec::new(),
             password_file: None,
@@ -249,6 +253,11 @@ impl Default for Config {
     }
 }
 impl Config {
+    /// Both configured speech commands are required for live voice conversations.
+    pub fn speech_commands_configured(&self) -> bool {
+        self.voice.is_some() && self.dictation.is_some()
+    }
+
     /// The relay URL the daemon will use when starting with this configuration.
     pub fn active_relay_url(&self) -> Option<&str> {
         self.relay_url.as_deref().filter(|_| self.relay_enabled)
@@ -279,6 +288,9 @@ impl Config {
     fn parse(bytes: &[u8]) -> Result<Self> {
         let config: Self = serde_json::from_slice(bytes).context("invalid Pilsner config.json")?;
         let _: std::net::SocketAddr = config.listen.parse()?;
+        if let Some(hostnames) = &config.hostnames {
+            hostnames.validate()?;
+        }
         super::profiles::validate(&config.agent_profiles)?;
         if let Some(command) = &config.voice {
             command.validate()?;
@@ -291,7 +303,7 @@ impl Config {
             "dictationPartials requires a dictation command"
         );
         ensure!(
-            !config.voice_input || (config.voice.is_some() && config.dictation.is_some()),
+            !config.voice_input || config.speech_commands_configured(),
             "voiceInput requires both voice and dictation commands"
         );
         for (id, provider) in &config.providers {
@@ -453,7 +465,13 @@ impl Settings {
     }
 
     pub fn read(home: &Path) -> Result<Self> {
-        let (config, file_revision) = Config::read_with_revision(home)?;
+        let (mut config, file_revision) = Config::read_with_revision(home)?;
+        if !config.speech_enabled {
+            config.voice = None;
+            config.dictation = None;
+            config.dictation_partials = false;
+            config.voice_input = false;
+        }
         let catalog = config.catalog()?;
         let forge = pilsner_forge::ForgeBridge::new(config.forge.clone())?;
         let tunnels = pilsner_tunnels::TunnelManager::load(home)?;
