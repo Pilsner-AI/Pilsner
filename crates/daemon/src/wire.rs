@@ -493,6 +493,9 @@ async fn authenticate(
         origin,
         session: session.as_deref().map(Into::into),
     };
+    if local_owner {
+        info["features"]["agentMessageProvenance"] = json!(true);
+    }
     let mobile = hello["clientType"] == "mobile";
     if mobile_push::authorized(host, &actor, mobile) {
         info["features"]["pushNotificationPreferences"] = json!(true);
@@ -628,6 +631,7 @@ struct RequestCapabilities {
     providers: ProviderView,
     timeline_items: timeline::ItemCapabilities,
     background_agents: bool,
+    agent_behaviors: bool,
     rewind: bool,
 }
 
@@ -1106,21 +1110,24 @@ async fn handle(
             Ok(frame("agent.provider.switch.response", payload))
         }
         "send_agent_message_request" => {
-            if m.get("sourceAgentId").is_some() || m.get("sourceAgentServerId").is_some() {
-                return Ok(frame(
-                    "send_agent_message_response",
-                    json!({"agentId":m["agentId"],"accepted":false,
-                        "error":"Sender attribution requires an agent launch scope"}),
-                ));
-            }
-            let behavior = m
-                .get("activeTurnBehavior")
-                .cloned()
-                .unwrap_or_else(|| json!("interrupt"));
+            let source = m.get("sourceAgentId").is_some();
+            let behavior = match (
+                source,
+                capabilities.agent_behaviors,
+                m.get("activeTurnBehavior"),
+            ) {
+                (true, false, Some(request)) if request == "steer" => json!("queue"),
+                (_, _, Some(request)) => request.clone(),
+                (true, true, None) => json!("steer"),
+                (true, false, None) => json!("queue"),
+                (false, _, None) => json!("interrupt"),
+            };
             let mut args = json!({"id":m["agentId"],"prompt":m["text"],"clientMessageId":m["messageId"],
                 "activeTurnBehavior":behavior,"images":m["images"],"attachments":m["attachments"]});
-            if let Some(value) = m.get("sessionMode") {
-                args["sessionMode"] = value.clone();
+            for field in ["sourceAgentId", "sourceAgentServerId", "sessionMode"] {
+                if let Some(value) = m.get(field) {
+                    args[field] = value.clone();
+                }
             }
             let result = h
                 .dispatch(
@@ -1140,6 +1147,11 @@ async fn handle(
                 }
             };
             let mut reply = json!({"agentId":m["agentId"],"accepted":true,"messageId":m.get("messageId").unwrap_or(&result["messageId"]),"error":null});
+            if source && result["deliveryStatus"] == "queued" {
+                reply["guidance"] = json!(
+                    "Queued for the recipient. Check the queue before retrying or promoting the message."
+                );
+            }
             for field in ["deliveryStatus", "activeTurnBehavior"] {
                 if let Some(value) = result.get(field) {
                     reply[field] = value.clone();
@@ -1281,6 +1293,7 @@ pub(super) async fn session(
     let request_caps = RequestCapabilities {
         providers: catalog_caps,
         timeline_items: timeline::ItemCapabilities::from_client(&capabilities),
+        agent_behaviors: capabilities["agent_active_turn_behaviors"] == true,
         background_agents: capabilities["background_agents"] == true,
         rewind: capabilities["timeline_rewind_operations"] == true,
     };

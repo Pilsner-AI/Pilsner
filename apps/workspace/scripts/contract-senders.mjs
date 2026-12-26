@@ -37,12 +37,16 @@ const held = "Hold the recipient turn";
 const fixturePng =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
 const endpoint = join(home, "runtime/endpoint.json");
+const password = "synthetic sender contract password";
+const passwordFile = join(home, "password");
 mkdirSync(home, { mode: 0o700 });
 mkdirSync(cwd, { mode: 0o700 });
+writeFileSync(passwordFile, password, { mode: 0o600 });
 writeFileSync(
   join(home, "config.json"),
   JSON.stringify({
     listen: "127.0.0.1:0",
+    passwordFile,
     providers: {
       ...Object.fromEntries(
         ["claude", "copilot", "omp", "opencode", "pi"].map((id) => [
@@ -101,7 +105,7 @@ async function stop() {
   started = false;
 }
 
-async function connect(capable = true) {
+async function connect(capable = true, asPassword = false) {
   const ws = new WebSocket("ws://" + listen + "/ws");
   sockets.add(ws);
   const inbox = [];
@@ -147,12 +151,13 @@ async function connect(capable = true) {
       owned_subscriptions: true,
       explicit_event_subscriptions: true,
     },
-    auth: {
+    auth: asPassword ? { kind: "password", password } : {
       kind: "localCredential",
       token: readFileSync(join(home, "runtime/local-credential"), "utf8"),
     },
   });
-  await take((frame) => frame?.type === "status", "No server handshake");
+  const info = await take((frame) => frame?.type === "status", "No server handshake");
+  assert.equal(info.payload.features.agentMessageProvenance === true, !asPassword);
   return {
     request,
     reply,
@@ -214,6 +219,7 @@ try {
   const workspace = cli("workspace", "create", cwd);
   let owner = await connect();
   const legacy = await connect(false);
+  const passwordClient = await connect(true, true);
   const create = async (title) => {
     const { agent, error } = await owner.rpc("agent.create.request", {
       workspaceId: workspace.id,
@@ -256,6 +262,7 @@ try {
       await send(owner, { ...sendArgs, messageId: randomUUID(), ...fields }),
     );
   }
+  assertRejected(await send(passwordClient, { ...sendArgs, messageId: randomUUID() }));
   assert.deepEqual(await queued(), []);
   assert.deepEqual(prompts(), []);
 
@@ -345,6 +352,18 @@ try {
       .map((event) => event.data.text),
     [held, edited.text, plain],
   );
+  const timelineId = owner.request("fetch_agent_timeline_request", {
+    agentId: target.id,
+    direction: "tail",
+    limit: 100,
+  });
+  const timeline = await owner.reply("fetch_agent_timeline_response", timelineId);
+  const attributed = timeline.entries.find(({ item }) => item.callId === edited.messageId)?.item;
+  assert.deepEqual(attributed?.agentMessage, {
+    event: "message",
+    sender: { id: source.id, title: source.title },
+    text: edited.text,
+  });
   cli("send", target.id, held);
   await until(
     () => cli("logs", target.id).filter(
