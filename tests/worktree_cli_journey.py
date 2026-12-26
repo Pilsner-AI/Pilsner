@@ -93,7 +93,9 @@ def exercise(binary, root):
         git("-C", str(path), "switch", "-qc", "changed-by-git")
         assert any(row["branch"] == "changed-by-git" for row in wt("ls"))
         (path / "tracked").write_text("unsaved changes\n")
-        call("worktree", "archive", path.name, "--force", fail=True)
+        assert "unscoped local owner" in wt(
+            "archive", path.name, "--force", scope=tree_id, fail=True
+        )["error"]["message"]
         archive = ("archive", "changed-by-git", "--key", "keep-dirty")
         result = wt(*archive)
         assert result["name"] == path.name and result["status"] == "archived"

@@ -290,6 +290,20 @@ pub async fn worktree_setup(
     }
 }
 
+/// Recover the original path from an already published creation record.
+/// The caller must verify the linked checkout before acting on it.
+pub async fn recorded_worktree_path(
+    worktrees_dir: &Path,
+    workspace_id: &str,
+) -> Result<Option<PathBuf>> {
+    let parent = verified_dir(worktrees_dir).await?;
+    let file = record_path(&parent, workspace_id, false).await?;
+    Ok(load(&file)
+        .await?
+        .filter(|record| record.checkout_ready)
+        .map(|record| record.worktree.path))
+}
+
 struct ActiveSetup(PathBuf);
 
 impl ActiveSetup {

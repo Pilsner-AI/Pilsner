@@ -6,6 +6,8 @@ use super::*;
 pub(super) struct Query {
     path: Option<String>,
     name: Option<String>,
+    #[serde(default)]
+    force: bool,
 }
 
 impl Host {
@@ -18,7 +20,8 @@ impl Host {
         archive_key: Option<String>,
     ) -> Result<Value> {
         ensure!(
-            query.name.is_some() == archive_key.is_some(),
+            query.name.is_some() == archive_key.is_some()
+                && (!query.force || archive_key.is_some()),
             "invalid worktree selection"
         );
         if let Some(name) = &query.name {
@@ -101,7 +104,19 @@ impl Host {
             if !wire::managed::is_managed(&self.home, &w) {
                 continue;
             }
-            let Some(branch) = branches.get(w.cwd.as_str()).copied() else {
+            let retained = (query.force && w.archived)
+                .then(|| retirement::destination(&w))
+                .transpose()?;
+            let branch = branches
+                .get(w.cwd.as_str())
+                .or_else(|| {
+                    retained
+                        .as_ref()
+                        .and_then(|path| path.to_str())
+                        .and_then(|path| branches.get(path))
+                })
+                .copied();
+            let Some(branch) = branch else {
                 continue;
             };
             let name = label(&w.cwd);
@@ -127,7 +142,7 @@ impl Host {
                 principal,
                 Archive {
                     workspace_id,
-                    force: false,
+                    force: query.force,
                 },
                 launch,
                 caller_archived,
@@ -136,7 +151,7 @@ impl Host {
             .await?;
         Ok(
             json!({"name":name,"status":"archived","removedAgents":result["archivedAgentIds"],
-            "removedDirectory":false,"directoryLeftBehind":result["directoryLeftBehind"]}),
+            "removedDirectory":result["removedDirectory"],"directoryLeftBehind":result["directoryLeftBehind"]}),
         )
     }
 }

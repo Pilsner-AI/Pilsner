@@ -122,7 +122,9 @@ def exercise(binary, root):
         assert "different host" in archived_record(
             fail=True, PILSNER_WORKSPACE_ID=wid, PILSNER_AGENT_SERVER_ID="different"
         )["error"]["message"]
-        assert "forced worktree deletion" in archived_record("--force", fail=True)["error"]["message"]
+        assert "unscoped local owner" in archived_record(
+            "--force", fail=True, PILSNER_WORKSPACE_ID=wid
+        )["error"]["message"]
         assert not json.loads(call("workspace", "inspect", wid, "--json"))["archived"]
 
         agent = json.loads(call("rpc", "agent.create",

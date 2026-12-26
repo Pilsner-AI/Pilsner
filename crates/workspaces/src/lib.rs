@@ -19,7 +19,7 @@ mod scripts;
 pub mod setup_status;
 pub mod stash;
 
-pub use git::{commit_checkout, suggestion_root};
+pub use git::{commit_checkout, move_worktree, suggestion_root};
 
 use anyhow::{Context, Result, bail};
 use serde::de::DeserializeOwned;

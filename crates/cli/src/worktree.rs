@@ -45,6 +45,9 @@ pub(crate) enum Command {
         name: String,
         #[arg(long)]
         cwd: Option<PathBuf>,
+        /// Move the idle managed checkout to a recovery path, preserving all files.
+        #[arg(long)]
+        force: bool,
     },
 }
 
@@ -65,7 +68,17 @@ impl Command {
         scope.verify_host(info, remote)?;
         let (cwd, mut args) = match self {
             Self::Ls { cwd } => (cwd, json!({})),
-            Self::Archive { cwd, name } => (cwd, json!({"name":name})),
+            Self::Archive { cwd, name, force } => {
+                ensure!(
+                    !force || (!remote && !scope.is_bound()),
+                    "forced worktree retirement requires an unscoped local owner"
+                );
+                let mut args = json!({"name":name});
+                if force {
+                    args["force"] = json!(true);
+                }
+                (cwd, args)
+            }
             Self::Create {
                 cwd,
                 mode,

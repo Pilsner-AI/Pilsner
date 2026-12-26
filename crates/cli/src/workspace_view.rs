@@ -159,7 +159,7 @@ impl Create {
 #[derive(Args)]
 pub(super) struct Archive {
     id: String,
-    /// Request forced removal (unsupported: Pilsner retains the directory).
+    /// Move the idle managed checkout to a recovery path, preserving all files.
     #[arg(long)]
     force: bool,
 }
@@ -168,9 +168,12 @@ impl Archive {
     pub(super) async fn execute(self, client: &mut Client, cli: &crate::Cli) -> Result<()> {
         let output = cli.output();
         let result = async {
-            ensure!(!self.force, "forced worktree deletion is unavailable");
             ensure!(valid_id(&self.id, 256), "invalid workspace ID");
             let scope = Scope::from_env()?;
+            ensure!(
+                !self.force || (cli.host.is_none() && !scope.is_bound()),
+                "forced worktree retirement requires an unscoped local owner"
+            );
             scope.verify_host(&client.info, cli.host.is_some())?;
             let key = cli
                 .key
@@ -179,7 +182,7 @@ impl Archive {
             let archived = client
                 .request_keyed(
                     "workspace.archive.scoped",
-                    scope.request(json!({"workspaceId":self.id})),
+                    scope.request(json!({"workspaceId":self.id,"force":self.force})),
                     &key,
                 )
                 .await?;
@@ -196,7 +199,7 @@ impl Archive {
                 .context("workspace archive did not return a timestamp")?;
             if cli.quiet {
                 println!("{}", self.id);
-            } else if cli.json && cli.output_format.is_none() {
+            } else if cli.json && cli.output_format.is_none() && !self.force {
                 crate::print_result(&json!({"archived":true,"archivedAt":at}), true);
             } else if !matches!(output, Output::Table) {
                 println!("{}", structured(output, &archived));

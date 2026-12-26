@@ -737,6 +737,26 @@ async fn mutation(
     run_git(root, args, None, Some("")).await
 }
 
+/// Use Git to update both the checkout path and its administrative backlink.
+pub async fn move_worktree(root: &Path, source: &Path, destination: &Path) -> Result<()> {
+    let result = mutation(
+        root,
+        [
+            OsStr::new("worktree"),
+            OsStr::new("move"),
+            OsStr::new("--"),
+            source.as_os_str(),
+            destination.as_os_str(),
+        ],
+    )
+    .await?;
+    ensure!(
+        result.status.success(),
+        "Git refused to move the managed checkout; files were retained"
+    );
+    Ok(())
+}
+
 pub(crate) async fn git_transport(root: &Path, args: &[&str], protocol: &str) -> Result<Output> {
     ensure!(
         matches!(protocol, "https" | "ssh") || (cfg!(test) && protocol == "file"),

@@ -6,6 +6,7 @@ use pilsner_storage::Workspace;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::path::Path;
+mod retirement;
 mod worktrees;
 
 const CREATE: &str = "mcp.workspace.create";
@@ -203,14 +204,13 @@ impl Host {
                 .await
             }
             ARCHIVE => {
-                self.mcp_archive(
-                    principal,
-                    serde_json::from_value(args)?,
-                    launch,
-                    caller_archived,
-                    &key,
-                )
-                .await
+                let input: Archive = serde_json::from_value(args)?;
+                ensure!(
+                    !input.force,
+                    "forced worktree retirement is available only in the local CLI"
+                );
+                self.mcp_archive(principal, input, launch, caller_archived, &key)
+                    .await
             }
             _ => bail!("unknown workspace tool"),
         }
@@ -493,7 +493,6 @@ impl Host {
         caller_archived: bool,
         key: String,
     ) -> Result<Value> {
-        ensure!(!input.force, "forced worktree deletion is unavailable");
         let id = checked(&input.workspace_id, 256)?.to_owned();
         ensure!(
             launch.as_ref().is_none_or(|workspace| workspace.id == id),
@@ -507,6 +506,19 @@ impl Host {
             &json!({"id":w.id,"workspaceId":w.id,"projectId":w.project_id,"cwd":w.cwd}),
         )?;
         ensure!(!caller_archived || w.archived, "launch agent is archived");
+        if input.force {
+            let mut report = self
+                .mcp_archive(principal, input, launch, caller_archived, &key)
+                .await?;
+            let item = id.clone();
+            let at = self
+                .db
+                .call(move |db| db.archive_workspace(&item, true))
+                .await?;
+            report["status"] = json!("archived");
+            report["archivedAt"] = json!(at);
+            return Ok(report);
+        }
         let archived = self
             .dispatch(principal, "workspace.archive", json!({"id":id}), key)
             .await?;
@@ -558,7 +570,6 @@ impl Host {
         caller_archived: bool,
         key: &str,
     ) -> Result<Value> {
-        ensure!(!input.force, "forced worktree deletion is unavailable");
         let id = checked(&input.workspace_id, 256)?.to_owned();
         ensure!(
             launch.as_ref().is_none_or(|w| w.id == id),
@@ -587,6 +598,22 @@ impl Host {
             .await?;
         let binding = json!({"id":w.id,"workspaceId":w.id,"projectId":w.project_id,"cwd":w.cwd});
         principal.check(self.policy.as_ref(), "workspace.archive", &binding)?;
+        let retire = if input.force {
+            ensure!(
+                launch.is_none()
+                    && principal.origin == Origin::Local
+                    && principal.session.is_none()
+                    && !self.remote_listener,
+                "forced worktree retirement requires an unscoped local owner"
+            );
+            ensure!(
+                wire::managed::is_managed(&self.home, &w),
+                "forced worktree deletion is unavailable for unmanaged checkouts"
+            );
+            Some(retirement::Checkout::prepare(self, &w).await?)
+        } else {
+            None
+        };
         for id in &agents {
             let mut binding = binding.clone();
             binding["id"] = json!(id);
@@ -629,6 +656,14 @@ impl Host {
         if w.kind == "worktree" {
             result["directoryLeftBehind"] =
                 json!({"path":w.cwd,"reason":"Worktree retained for recovery"});
+        }
+        if let Some(retire) = retire {
+            let retained = retire.relocate().await.context(
+                "workspace archived; checkout relocation was not confirmed; inspect the original and recovery paths")?;
+            result["removedDirectory"] = json!(true);
+            result["directoryLeftBehind"] = json!({
+                "path":retained, "reason":"Worktree moved intact for recovery",
+            });
         }
         Ok(result)
     }

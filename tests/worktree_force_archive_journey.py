@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Move only explicitly selected managed checkouts and preserve their data."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+from mcp_fixture import FixtureHost
+
+
+def exercise(binary, root):
+    home, repo = root / "host", root / "repo"
+    home.mkdir(mode=0o700)
+    repo.mkdir()
+    (home / "config.json").write_text('{"listen":"127.0.0.1:0"}')
+    env = {"HOME": str(root), "TMPDIR": str(root), "PATH": os.defpath, "LANG": "C.UTF-8",
+           "TOKIO_WORKER_THREADS": "2", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+
+    def git(cwd, *args):
+        return subprocess.check_output(["git", "-C", cwd, "-c", "user.name=Fixture",
+                                        "-c", "user.email=fixture@example.invalid",
+                                        "-c", "commit.gpgsign=false", *args],
+                                       env=env, text=True, timeout=20).strip()
+
+    def cli(*args, fail=None, extra=None):
+        reply = subprocess.run([binary, "--home", home, "--format", "json", *args], cwd=repo,
+                               env={**env, **(extra or {})}, text=True, capture_output=True,
+                               timeout=35)
+        if fail:
+            assert reply.returncode != 0 and fail in reply.stderr, reply
+            return
+        assert reply.returncode == 0, reply
+        return json.loads(reply.stdout)
+
+    git(repo, "init", "-b", "main")
+    (repo / "tracked").write_text("original\n")
+    (repo / ".gitignore").write_text("ignored\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "fixture")
+    with FixtureHost(binary, home, env) as daemon:
+        daemon.start()
+        local = cli("workspace", "create", "--path", repo)
+        cli("workspace", "archive", local["workspaceId"], "--force", fail="unmanaged")
+        assert (repo / "tracked").read_text() == "original\n"
+        for name, by_workspace in (("force-tree", False), ("force-workspace", True)):
+            row = cli("workspace", "create", "--path", repo, "--isolation", "worktree",
+                      "--mode", "branch-off", "--new-branch", name)
+            source = Path(row["cwd"])
+            (source / "tracked").write_text("edited\n")
+            (source / "scratch").write_text("untracked\n")
+            (source / "ignored").write_text("ignored\n")
+            if by_workspace:
+                args = ("workspace", "archive", row["workspaceId"], "--force", "--key", name)
+            else:
+                args = ("worktree", "archive", name, "--force", "--key", name)
+            cli(*args, fail="unscoped local owner",
+                extra={"PILSNER_WORKSPACE_ID": local["workspaceId"]})
+            assert source.exists()
+            result = cli(*args)
+            retained = Path(result["directoryLeftBehind"]["path"])
+            assert result["removedDirectory"] and not source.exists()
+            assert retained.parent == source.parent
+            assert (retained / "tracked").read_text() == "edited\n"
+            assert (retained / "scratch").read_text() == "untracked\n"
+            assert (retained / "ignored").read_text() == "ignored\n"
+            assert git(retained, "branch", "--show-current") == name
+            assert cli(*args) == result
+        assert git(repo, "branch", "--show-current") == "main"
+    print("PASS: explicit local force retires only managed checkouts and retains dirty and ignored files")
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="pilsner-worktree-force-") as directory:
+        exercise(Path(sys.argv[1]).resolve(strict=True), Path(directory).resolve())

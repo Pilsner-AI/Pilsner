@@ -87,6 +87,14 @@ enum Checkout {
     Missing,
 }
 
+pub(super) fn verify_managed_checkout(home: &Path, checkout: &Path, project: &Path) -> Result<()> {
+    ensure!(
+        matches!(check_checkout(home, checkout, project)?, Checkout::Present),
+        "managed checkout is unavailable"
+    );
+    Ok(())
+}
+
 fn check_checkout(home: &Path, checkout: &Path, project: &Path) -> Result<Checkout> {
     let Some(meta) = metadata(checkout)? else {
         return Ok(Checkout::Missing);
