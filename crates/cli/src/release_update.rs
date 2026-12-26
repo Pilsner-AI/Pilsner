@@ -1,0 +1,427 @@
+//! Verify signed Linux update metadata and stage the archive without installing it.
+use anyhow::{Context, Result, bail, ensure};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use clap::{Args, Subcommand};
+use ed25519_dalek::{Signature, VerifyingKey};
+use reqwest::Url;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tempfile::NamedTempFile;
+
+const TARGET: &str = "linux-x86_64";
+const PREFIX: &[u8] = b"pilsner/update-metadata/v1\0";
+const MAX_METADATA: usize = 16 * 1024;
+const MAX_ARCHIVE: u64 = 1024 * 1024 * 1024;
+const MAX_LIFETIME: u64 = 30 * 24 * 60 * 60;
+
+#[derive(Args)]
+pub(super) struct Options {
+    #[command(subcommand)]
+    operation: Operation,
+}
+
+#[derive(Subcommand)]
+enum Operation {
+    /// Authenticate channel metadata and record its rollback checkpoint.
+    Check(Source),
+    /// Authenticate metadata and stage a verified local archive without extracting it.
+    Stage {
+        #[command(flatten)]
+        source: Source,
+        #[arg(long)]
+        package: PathBuf,
+    },
+}
+
+#[derive(Args)]
+struct Source {
+    /// Exact signed envelope copied from an update distribution.
+    #[arg(
+        long,
+        required_unless_present = "metadata_url",
+        conflicts_with = "metadata_url"
+    )]
+    metadata: Option<PathBuf>,
+    /// Direct HTTPS endpoint for signed metadata (redirects are refused).
+    #[arg(
+        long,
+        required_unless_present = "metadata",
+        conflicts_with = "metadata"
+    )]
+    metadata_url: Option<Url>,
+    /// Independently provisioned Ed25519 public key as 64 hexadecimal digits.
+    #[arg(long)]
+    trust_key: PathBuf,
+    /// Existing private directory dedicated to update state and staged archives.
+    #[arg(long)]
+    state_dir: PathBuf,
+    #[arg(long, default_value = "stable")]
+    channel: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Envelope {
+    payload: String,
+    signature: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Metadata {
+    schema: u16,
+    product: String,
+    channel: String,
+    target: String,
+    version: String,
+    sequence: u64,
+    issued_at: u64,
+    expires_at: u64,
+    archive: Archive,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Archive {
+    file: String,
+    url: String,
+    size: u64,
+    sha256: String,
+}
+
+#[derive(Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Checkpoint {
+    schema: u16,
+    channel: String,
+    sequence: u64,
+    version: String,
+    digest: String,
+}
+
+fn version(text: &str) -> Option<[u64; 3]> {
+    let mut parts = text.split('.');
+    let mut result = [0; 3];
+    for field in &mut result {
+        let part = parts.next()?;
+        if part.is_empty()
+            || (part.len() > 1 && part.starts_with('0'))
+            || !part.bytes().all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        *field = part.parse().ok()?;
+    }
+    parts.next().is_none().then_some(result)
+}
+
+fn hex<const N: usize>(text: &str) -> Option<[u8; N]> {
+    if text.len() != N * 2 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut data = [0; N];
+    for (index, value) in data.iter_mut().enumerate() {
+        *value = u8::from_str_radix(&text[index * 2..index * 2 + 2], 16).ok()?;
+    }
+    Some(data)
+}
+
+fn trusted_url(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url.host().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
+}
+
+fn channel_name(value: &str) -> bool {
+    (1..=32).contains(&value.len())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+fn decode(
+    raw: &[u8],
+    key: &VerifyingKey,
+    channel: &str,
+    now: u64,
+) -> Result<(Metadata, Checkpoint)> {
+    let envelope: Envelope = serde_json::from_slice(raw).context("Invalid update envelope")?;
+    let payload = URL_SAFE_NO_PAD
+        .decode(envelope.payload)
+        .context("Invalid update payload")?;
+    let signature = hex::<64>(&envelope.signature).context("Invalid update signature encoding")?;
+    let signed = [PREFIX, &payload].concat();
+    key.verify_strict(&signed, &Signature::from_bytes(&signature))
+        .context("Update signature did not verify")?;
+    let metadata: Metadata = serde_json::from_slice(&payload).context("Invalid signed metadata")?;
+    ensure!(
+        metadata.schema == 1
+            && metadata.product == "pilsner"
+            && metadata.target == TARGET
+            && metadata.channel == channel,
+        "Update product, channel or target does not match"
+    );
+    ensure!(
+        metadata.sequence > 0 && version(&metadata.version).is_some(),
+        "Invalid update version or sequence"
+    );
+    ensure!(
+        metadata.issued_at > 0
+            && metadata.issued_at <= now
+            && now < metadata.expires_at
+            && metadata.expires_at - metadata.issued_at <= MAX_LIFETIME,
+        "Update metadata is not current"
+    );
+    let archive = &metadata.archive;
+    ensure!(
+        archive
+            .file
+            .starts_with(&format!("pilsner-{TARGET}-{}-", metadata.version))
+            && archive.file.ends_with(".tar.gz")
+            && archive.file.len() <= 192
+            && archive
+                .file
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)),
+        "Invalid update archive name"
+    );
+    ensure!(
+        Url::parse(&archive.url).is_ok_and(|url| trusted_url(&url))
+            && (1..=MAX_ARCHIVE).contains(&archive.size)
+            && hex::<32>(&archive.sha256).is_some(),
+        "Invalid update archive metadata"
+    );
+    let checkpoint = Checkpoint {
+        schema: 1,
+        channel: metadata.channel.clone(),
+        sequence: metadata.sequence,
+        version: metadata.version.clone(),
+        digest: Sha256::digest(payload)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+    };
+    Ok((metadata, checkpoint))
+}
+
+fn open_input(path: &Path) -> Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    ensure!(
+        file.metadata()?.is_file(),
+        "Update input must be a regular file"
+    );
+    Ok(file)
+}
+
+fn read_bounded(file: File, maximum: usize) -> Result<Vec<u8>> {
+    let mut data = Vec::new();
+    file.take((maximum + 1) as u64).read_to_end(&mut data)?;
+    ensure!(data.len() <= maximum, "Update metadata exceeds size limit");
+    Ok(data)
+}
+
+async fn envelope(source: &Source) -> Result<Vec<u8>> {
+    if let Some(path) = &source.metadata {
+        return read_bounded(open_input(path)?, MAX_METADATA);
+    }
+    let url = source
+        .metadata_url
+        .as_ref()
+        .context("Missing metadata source")?;
+    ensure!(trusted_url(url), "Metadata requires a direct HTTPS URL");
+    let client = reqwest::Client::builder()
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(15))
+        .build()?;
+    let mut response = client
+        .get(url.clone())
+        .send()
+        .await
+        .map_err(|_| anyhow::anyhow!("Metadata request failed"))?;
+    ensure!(
+        response.status().is_success(),
+        "Metadata response was not successful"
+    );
+    let mut data = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| anyhow::anyhow!("Metadata response failed"))?
+    {
+        ensure!(
+            data.len() + chunk.len() <= MAX_METADATA,
+            "Update metadata exceeds size limit"
+        );
+        data.extend_from_slice(&chunk);
+    }
+    Ok(data)
+}
+
+fn lock_state(path: &Path) -> Result<File> {
+    let metadata = fs::symlink_metadata(path)?;
+    ensure!(
+        metadata.is_dir(),
+        "Update state must be a directory, not a symlink"
+    );
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        ensure!(
+            metadata.permissions().mode() & 0o077 == 0,
+            "Update state directory must be private"
+        );
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let lock = options.open(path.join(".update.lock"))?;
+    ensure!(lock.metadata()?.is_file(), "Invalid update lock");
+    fs2::FileExt::try_lock_exclusive(&lock)
+        .context("Another update command is using this state directory")?;
+    Ok(lock)
+}
+
+fn sync_directory(path: &Path) -> Result<()> {
+    File::open(path)?.sync_all()?;
+    Ok(())
+}
+
+fn accept(state: &Path, candidate: &Checkpoint, installed: [u64; 3]) -> Result<()> {
+    let path = state.join("accepted.json");
+    let latest = version(&candidate.version).context("Invalid candidate version")?;
+    ensure!(
+        latest >= installed,
+        "Update would downgrade the installed version"
+    );
+    match open_input(&path) {
+        Ok(file) => {
+            let prior: Checkpoint = serde_json::from_slice(&read_bounded(file, MAX_METADATA)?)
+                .context("Invalid update checkpoint")?;
+            ensure!(
+                prior.schema == 1
+                    && prior.channel == candidate.channel
+                    && prior.sequence > 0
+                    && hex::<32>(&prior.digest).is_some(),
+                "Update checkpoint is invalid or belongs to another channel"
+            );
+            let floor = version(&prior.version).context("Invalid checkpoint version")?;
+            ensure!(
+                candidate.sequence >= prior.sequence && latest >= floor,
+                "Update metadata rolls back the checkpoint"
+            );
+            if candidate.sequence == prior.sequence {
+                ensure!(
+                    candidate == &prior,
+                    "Update metadata changed at an accepted sequence"
+                );
+                return Ok(());
+            }
+        }
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) => {}
+        Err(error) => return Err(error),
+    }
+    let mut staged = NamedTempFile::new_in(state)?;
+    serde_json::to_writer(staged.as_file_mut(), candidate)?;
+    staged.as_file().sync_all()?;
+    staged.persist(path)?;
+    sync_directory(state)
+}
+
+fn copy_verify(file: File, archive: &Archive, mut output: impl Write) -> Result<()> {
+    ensure!(
+        file.metadata()?.len() == archive.size,
+        "Update archive size does not match"
+    );
+    let mut input = file.take(archive.size + 1);
+    let mut buffer = [0; 64 * 1024];
+    let mut hash = Sha256::new();
+    let mut total = 0;
+    loop {
+        let count = input.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        total += count as u64;
+        ensure!(total <= archive.size, "Update archive size does not match");
+        hash.update(&buffer[..count]);
+        output.write_all(&buffer[..count])?;
+    }
+    ensure!(
+        total == archive.size
+            && hex::<32>(&archive.sha256)
+                .is_some_and(|expected| hash.finalize().as_slice() == expected),
+        "Update archive SHA-256 does not match"
+    );
+    Ok(())
+}
+
+fn stage(state: &Path, archive: &Archive, package: &Path) -> Result<PathBuf> {
+    let destination = state.join(&archive.file);
+    let mut temp = NamedTempFile::new_in(state)?;
+    copy_verify(open_input(package)?, archive, temp.as_file_mut())?;
+    temp.as_file().sync_all()?;
+    match temp.persist_noclobber(&destination) {
+        Ok(_) => sync_directory(state)?,
+        Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+            copy_verify(open_input(&destination)?, archive, std::io::sink())
+                .context("An existing staged archive differs; it was not overwritten")?;
+        }
+        Err(error) => return Err(error.into()),
+    }
+    Ok(destination)
+}
+
+pub(super) async fn execute(options: &Options) -> Result<serde_json::Value> {
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        bail!("This update command supports Linux x86_64 archives");
+    }
+    let (source, package) = match &options.operation {
+        Operation::Check(source) => (source, None),
+        Operation::Stage { source, package } => (source, Some(package)),
+    };
+    ensure!(channel_name(&source.channel), "Invalid update channel");
+    let key_data = read_bounded(open_input(&source.trust_key)?, 128)?;
+    let key_bytes =
+        hex::<32>(std::str::from_utf8(&key_data)?.trim()).context("Invalid update public key")?;
+    let key = VerifyingKey::from_bytes(&key_bytes).context("Invalid update public key")?;
+    ensure!(!key.is_weak(), "Weak update public key");
+    let raw = envelope(source).await?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let (metadata, checkpoint) = decode(&raw, &key, &source.channel, now)?;
+    let installed = version(env!("CARGO_PKG_VERSION")).context("Unsupported installed version")?;
+    let latest = version(&metadata.version).context("Invalid update version")?;
+    let _lock = lock_state(&source.state_dir)?;
+    accept(&source.state_dir, &checkpoint, installed)?;
+    let path = if let Some(package) = package {
+        ensure!(latest > installed, "This version is already installed");
+        Some(stage(&source.state_dir, &metadata.archive, package)?)
+    } else {
+        None
+    };
+    Ok(serde_json::json!({
+        "available": latest > installed, "current_version": env!("CARGO_PKG_VERSION"),
+        "metadata": metadata, "staged_archive": path
+    }))
+}

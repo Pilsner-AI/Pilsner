@@ -30,6 +30,7 @@ mod project;
 mod project_clone;
 mod prompt_input;
 mod provider_views;
+mod release_update;
 mod rpc_input;
 mod run_schema;
 mod schedule;
@@ -108,6 +109,8 @@ enum Command {
     },
     /// Import a provider session or inspect and import a Paseo snapshot.
     Import(agent_import::TopLevel),
+    /// Check or stage an authenticated Linux update without touching a running installation.
+    Update(release_update::Options),
     /// Set up a private local Pilsner home and start its daemon.
     Onboard(daemon_lifecycle::onboard::Options),
     #[command(subcommand)]
@@ -535,6 +538,18 @@ impl Cli {
 }
 
 async fn execute(mut cli: Cli) -> Result<()> {
+    if let Some(Command::Update(options)) = &cli.command {
+        ensure!(
+            cli.host.is_none(),
+            "Update runs only on the local installation"
+        );
+        ensure!(
+            !cli.quiet && cli.output_format.is_none(),
+            "Update supports --json"
+        );
+        print_result(&release_update::execute(options).await?, cli.json);
+        return Ok(());
+    }
     if let Some(Command::Hooks { agent, event }) = &cli.command {
         hooks::execute(agent, event).await;
         return Ok(());

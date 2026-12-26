@@ -13,6 +13,7 @@ pilsner-hub-connector = {path="../hub-connector"}
 anyhow.workspace = true
 base64 = "0.23.1"
 clap.workspace = true
+ed25519-dalek = "3.0.0"
 cap-std = "4"
 cap-fs-ext = "4"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
