@@ -109,7 +109,7 @@ def exercise(binary, root):
 
         # Foreground console stays pretty and the file stays JSON.
         proc = subprocess.Popen(
-            [*cli, "run"], env={**base, **overrides},
+            [str(binary), "--home", str(home), "daemon", "run"], env={**base, **overrides},
             text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         )
         try:
