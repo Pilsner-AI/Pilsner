@@ -2,6 +2,7 @@
 const { app, BrowserWindow, ipcMain, Menu, protocol } = require("electron");
 const { installProjection } = require("./projection.cjs");
 const { installBrowser } = require("./browser.cjs");
+const { installNavigation, linkFromArgv, parseInternalLink } = require("./navigation.cjs");
 const { startDesktopBridge } = require("./stdio-bridge.cjs");
 const { desktopRoute, assets, local, matchesRenderer, scheme } = require("./renderer.cjs");
 const { join, resolve } = require("node:path");
@@ -33,8 +34,31 @@ if (bundledRenderer) {
 }
 let started = false;
 let upcomingRoute;
+let upcomingLink = bundledRenderer ? linkFromArgv(process.argv) : null;
+const navigation = bundledRenderer ? installNavigation(ipcMain, isTrustedFrame) : null;
+function receiveLink(target, sourceWindow) {
+  if (!target || !navigation) return false;
+  if (!started) {
+    upcomingLink = target;
+    return true;
+  }
+  const window = sourceWindow ?? BrowserWindow.getFocusedWindow() ??
+    BrowserWindow.getAllWindows()[0] ?? open();
+  if (window.isMinimized()) window.restore();
+  window.focus();
+  navigation.open(window.webContents, target);
+  return true;
+}
+if (bundledRenderer) {
+  app.on("open-url", (event, url) => {
+    event.preventDefault();
+    receiveLink(parseInternalLink(url));
+  });
+}
 app.on("second-instance", (_event, argv) => {
+  if (receiveLink(linkFromArgv(argv))) return;
   const route = desktopRoute(argv);
+  if (!route && argv.some(arg => /^[a-z][a-z0-9+.-]*:\/\//i.test(arg))) return;
   if (!started) {
     if (route) upcomingRoute = route;
     return;
@@ -69,9 +93,13 @@ async function selectRenderer() {
 
 const registerProjection = installProjection({ app, ipcMain });
 
-function mayUseLocalHost({ sender, senderFrame }) {
-  return bridge && registered.has(sender) && senderFrame && senderFrame === sender.mainFrame &&
+function isTrustedFrame({ sender, senderFrame }) {
+  return registered.has(sender) && senderFrame && senderFrame === sender.mainFrame &&
     matchesRenderer(senderFrame.url, renderer);
+}
+
+function mayUseLocalHost(event) {
+  return bridge && isTrustedFrame(event);
 }
 
 async function connectLocal() {
@@ -126,19 +154,32 @@ function open(route = null) {
       webviewTag: Boolean(registerBrowser),
       preload: join(__dirname, "preload.cjs"),
       additionalArguments: [
+        ...(navigation ? ["--pilsner-navigation"] : []),
         ...(registerProjection ? ["--pilsner-native-projection"] : []),
         ...(bridge ? ["--pilsner-listen=" + bridge.listen] : []),
       ],
     },
   });
   registered.add(window.webContents);
+  navigation?.attach(window.webContents, url => matchesRenderer(url, renderer));
   registerProjection?.(window.webContents, renderer);
   registerBrowser?.(window.webContents);
-  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    if (navigation && matchesRenderer(window.webContents.getURL(), renderer)) {
+      receiveLink(parseInternalLink(url), window);
+    }
+    return { action: "deny" };
+  });
   for (const name of ["will-navigate", "will-redirect", "will-frame-navigate"]) {
     window.webContents.on(name, (event, destination) => {
-      if (!matchesRenderer(typeof destination === "string" ? destination : event.url, renderer)) {
+      const url = typeof destination === "string" ? destination : event.url;
+      if (!matchesRenderer(url, renderer)) {
         event.preventDefault();
+        if (name === "will-frame-navigate" && event.isMainFrame &&
+            event.initiator === window.webContents.mainFrame && navigation &&
+            matchesRenderer(window.webContents.getURL(), renderer)) {
+          receiveLink(parseInternalLink(url), window);
+        }
       }
     });
   }
@@ -153,6 +194,7 @@ function open(route = null) {
     window.webContents.reload();
   });
   void window.loadURL(route ? new URL(route, renderer).href : renderer.href);
+  return window;
 }
 
 void app
@@ -173,8 +215,12 @@ void app
       { role: "viewMenu" },
       { role: "windowMenu" },
     ]));
-    open(bundledRenderer ? desktopRoute(process.argv) : null);
+    const firstWindow = open(bundledRenderer ? desktopRoute(process.argv) : null);
     started = true;
+    if (upcomingLink) {
+      receiveLink(upcomingLink, firstWindow);
+      upcomingLink = null;
+    }
     if (upcomingRoute) open(upcomingRoute);
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) open();

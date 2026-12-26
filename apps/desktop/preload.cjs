@@ -1,5 +1,21 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
+const desktop = {};
+if (process.isMainFrame && process.argv.includes("--pilsner-navigation")) {
+  const channel = "pilsner:navigation:open";
+  desktop.events = {
+    on(name, handler) {
+      if (name !== "open-agent" || typeof handler !== "function") return;
+      const listener = (_event, target) => handler(target);
+      ipcRenderer.on(channel, listener);
+      return () => ipcRenderer.removeListener(channel, listener);
+    },
+  };
+  desktop.agentNavigation = {
+    ready: () => ipcRenderer.invoke("pilsner:navigation:ready"),
+  };
+}
+
 const prefix = "--pilsner-listen=";
 const initial = process.argv.find((arg) => arg.startsWith(prefix))?.slice(prefix.length);
 if (process.isMainFrame && initial) {
@@ -18,7 +34,7 @@ if (process.isMainFrame && initial) {
       ? ipcRenderer.invoke("pilsner:desktop:ticket", target)
       : Promise.resolve(null),
   });
-  contextBridge.exposeInMainWorld("paseoDesktop", {
+  Object.assign(desktop, {
     browserHostLabel: "Pilsner Desktop",
     browserAutomationCommands: ["list_tabs"],
     browser: {
@@ -30,6 +46,10 @@ if (process.isMainFrame && initial) {
         ipcRenderer.invoke("pilsner:browser:inventory", request, context),
     },
   });
+}
+
+if (process.isMainFrame && Object.keys(desktop).length > 0) {
+  contextBridge.exposeInMainWorld("paseoDesktop", desktop);
 }
 
 if (

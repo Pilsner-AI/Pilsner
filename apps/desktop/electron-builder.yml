@@ -3,11 +3,16 @@ productName: Pilsner
 electronVersion: 44.12.2
 npmRebuild: false
 publish: null
+protocols:
+  - name: Pilsner application link
+    schemes:
+      - pilsner
 directories:
   output: release
 files:
   - launch.cjs
   - browser.cjs
+  - navigation.cjs
   - preload.cjs
   - projection.cjs
   - renderer.cjs
