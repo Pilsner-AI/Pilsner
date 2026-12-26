@@ -108,19 +108,13 @@ jobs:
           }
           if [[ "$GITHUB_JOB" != route ]]; then
             missing=$(wc -l < .git/missing-blobs)
-            if [[ "$missing" -gt 1024 && "${GITHUB_API_URL:-}" == https://api.github.com ]] && archive_checkout; then
+            if [[ "$missing" -eq 0 ]]; then
               export GIT_NO_LAZY_FETCH=1
-            elif [[ "$missing" -eq 0 ]]; then
+            elif [[ "${GITHUB_API_URL:-}" == https://api.github.com ]] && archive_checkout; then
               export GIT_NO_LAZY_FETCH=1
-            elif ! git config --bool --get core.sparseCheckout | grep -qx true; then
-              echo "Fetching $missing missing source objects"
-              split -l 64 .git/missing-blobs .git/checkout-batch-
-              fetch_batch() {
-                timeout 75 git -c fetch.negotiationAlgorithm=noop fetch --quiet --no-tags --no-write-fetch-head \
-                  --no-recurse-submodules --no-auto-maintenance --filter=blob:none --stdin origin < "$1"
-              }
-              for batch in .git/checkout-batch-*; do retry fetch_batch "$batch"; done
-              export GIT_NO_LAZY_FETCH=1
+            else
+              echo "Unable to restore $missing verified source blobs from the single source archive" >&2
+              exit 74
             fi
           fi
           rm -f .git/source.tar.gz .git/archive_blobs.py
