@@ -23,6 +23,12 @@ pub(super) async fn receive(ws: &mut WebSocket) -> Result<Value> {
         Message::Text(text) => serde_json::from_str::<Value>(&text).ok(),
         _ => None,
     };
+    if value
+        .as_ref()
+        .is_some_and(|frame| frame["type"] == "tunnel_hello")
+    {
+        return Ok(value.unwrap());
+    }
     let Some(hello) = value.filter(|h| {
         h["type"] == "hello"
             && h["clientId"]

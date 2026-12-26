@@ -5,7 +5,7 @@ use futures_util::SinkExt;
 use pilsner_frame_transport::{Decoder, Frame, Framing};
 use serde_json::Value;
 
-pub(super) struct WebSocket {
+pub(crate) struct WebSocket {
     raw: RawSocket,
     framing: Framing,
     decoder: Option<Decoder>,
@@ -45,7 +45,7 @@ impl WebSocket {
         self.write(Frame::Text(text)).await
     }
 
-    pub(super) async fn send(&mut self, message: Message) -> Result<()> {
+    pub(crate) async fn send(&mut self, message: Message) -> Result<()> {
         match message {
             Message::Text(text) => self.send_text(text.to_string()).await,
             Message::Binary(bytes) => self.write(Frame::Binary(bytes)).await,
@@ -65,7 +65,7 @@ impl WebSocket {
         Ok(self.raw.flush().await?)
     }
 
-    pub(super) async fn recv(&mut self) -> Option<Result<Message>> {
+    pub(crate) async fn recv(&mut self) -> Option<Result<Message>> {
         let Some(decoder) = &mut self.decoder else {
             return self
                 .raw

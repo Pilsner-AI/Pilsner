@@ -21,6 +21,7 @@ pub mod config_home;
 mod daemon_status;
 mod db_checkpoint;
 mod desktop_tickets;
+mod network_tunnel;
 mod diagnostics;
 mod dictation;
 mod dispatch;
@@ -174,6 +175,7 @@ struct Host {
     home: PathBuf,
     token: String,
     desktop_tickets: desktop_tickets::Tickets,
+    network_tunnel: network_tunnel::Service,
     browser_hosts: wire::browser_hosts::Broker,
     downloads: downloads::Downloads,
     history_reads: tokio::sync::Semaphore,
@@ -487,6 +489,7 @@ async fn serve_inner(
         server_id: server_id.clone(),
         token,
         desktop_tickets: Default::default(),
+        network_tunnel: network_tunnel::Service::from_env(),
         browser_hosts: Default::default(),
         downloads: Default::default(),
         history_reads: tokio::sync::Semaphore::new(4),

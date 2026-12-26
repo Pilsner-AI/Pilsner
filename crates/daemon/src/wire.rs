@@ -53,7 +53,7 @@ mod questions;
 mod queue;
 mod repository_picker;
 mod schedules;
-mod socket;
+pub(crate) mod socket;
 mod stash;
 mod subscriptions;
 mod timeline;
@@ -280,6 +280,14 @@ async fn authenticate(
     ingress: Option<&crate::tailscale::Ingress>,
 ) -> Result<Admission> {
     let hello = hello::receive(ws).await?;
+    if hello["type"] == "tunnel_hello" {
+        if ingress.is_none() && host.listen.ip().is_loopback() {
+            crate::network_tunnel::accept(ws, host, hello).await;
+        } else {
+            hello::close(ws, 4401, "Tunnel unavailable").await;
+        }
+        anyhow::bail!("tunnel socket closed");
+    }
     let tailnet = ingress.is_some();
     let auth = &hello["auth"];
     let runtime_owner = !tailnet
@@ -508,6 +516,11 @@ async fn authenticate(
     };
     if local_owner {
         info["features"]["agentMessageProvenance"] = json!(true);
+    }
+    if grant.is_some() && local_owner && host.network_tunnel.available()
+        && crate::network_tunnel::allowed(host, origin)
+    {
+        info["features"]["networkTunnel"] = json!(true);
     }
     let mobile = hello["clientType"] == "mobile";
     if mobile_push::authorized(host, &actor, mobile) {
@@ -1288,6 +1301,7 @@ pub(super) async fn session(
         session: identity.as_deref().map(Into::into),
     };
     let tailnet = ingress.is_some();
+    let (_tunnel_owner, tunnel_lease) = tokio::sync::watch::channel(());
     let mut push = mobile_push::Socket::default();
     let mut terminals: Option<TerminalBridge> = None;
     let mut files = pilsner_workspace_bridge::Session::default();
@@ -2089,6 +2103,22 @@ pub(super) async fn session(
                                 let reply = match ticket {
                                     Some(ticket) => session_frame("pilsner.response",json!({"requestId":req,"result":{"ticket":ticket}})),
                                     None => protocol_error(req,"Desktop ticket unavailable"),
+                                };
+                                if send(&mut ws,reply).await.is_err(){break;}
+                                continue;
+                            }
+                            Some(crate::network_tunnel::REQUEST) => {
+                                let req = &m["requestId"];
+                                let ticket = if desktop_host && local_owner && text.len() <= 4096
+                                    && req.as_str().is_some_and(|id| !id.is_empty() && id.len() <= 512)
+                                    && authorized(crate::network_tunnel::REQUEST, &Value::Null).is_ok()
+                                {
+                                    h.network_tunnel.issue(origin, tunnel_lease.clone(), std::time::Instant::now())
+                                } else { None };
+                                let reply = match ticket {
+                                    Some((ticket, expires)) => session_frame("network.tunnel.create_ticket.response",
+                                        json!({"requestId":req,"ticket":ticket,"expiresAtMs":expires})),
+                                    None => protocol_error(req,"Browser tunnel unavailable"),
                                 };
                                 if send(&mut ws,reply).await.is_err(){break;}
                                 continue;
