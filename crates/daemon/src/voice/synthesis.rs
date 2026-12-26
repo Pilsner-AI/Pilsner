@@ -30,7 +30,14 @@ pub(crate) async fn speak(
         let Backend::Local(command) = backend else {
             unreachable!()
         };
-        return synthesize(&command.executable, &command.args, text).await;
+        return synthesize_with_timeout(
+            &command.command.executable,
+            &command.command.args,
+            text,
+            SYNTHESIS_TIMEOUT,
+            Some(command),
+        )
+        .await;
     };
     let response = request_client()?
         .post(url.join("audio/speech")?)
@@ -47,8 +54,9 @@ pub(crate) async fn speak(
         .ok_or_else(|| anyhow!("invalid speech WAV"))
 }
 
-pub(crate) async fn synthesize(executable: &Path, args: &[String], text: &str) -> Result<Vec<u8>> {
-    synthesize_with_timeout(executable, args, text, SYNTHESIS_TIMEOUT).await
+#[cfg(test)]
+async fn synthesize(executable: &Path, args: &[String], text: &str) -> Result<Vec<u8>> {
+    synthesize_with_timeout(executable, args, text, SYNTHESIS_TIMEOUT, None).await
 }
 
 async fn synthesize_with_timeout(
@@ -56,10 +64,15 @@ async fn synthesize_with_timeout(
     args: &[String],
     text: &str,
     limit: Duration,
+    local: Option<&crate::speech_settings::LocalCommand>,
 ) -> Result<Vec<u8>> {
     ensure!(executable.is_absolute(), "invalid speech executable");
     let deadline = Instant::now() + limit;
-    let mut child = Command::new(executable)
+    let mut child = Command::new(executable);
+    if let Some(local) = local {
+        local.environment(&mut child);
+    }
+    let mut child = child
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -301,6 +314,7 @@ mod tests {
             &shell_args("exec /bin/sleep 60"),
             "",
             Duration::from_millis(250),
+            None,
         )
         .await;
         assert_eq!(

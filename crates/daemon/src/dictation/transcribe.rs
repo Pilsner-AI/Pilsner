@@ -28,7 +28,15 @@ pub(super) async fn recognize(
         let Backend::Local(command) = backend else {
             unreachable!()
         };
-        return transcribe(&command.executable, &command.args, rate, pcm).await;
+        return transcribe_with_timeout(
+            &command.command.executable,
+            &command.command.args,
+            rate,
+            pcm,
+            TRANSCRIPTION_TIMEOUT,
+            Some(command),
+        )
+        .await;
     };
     let header = wave_header(rate, pcm.len())?;
     let boundary = format!("pilsner-{}", uuid::Uuid::new_v4().simple());
@@ -66,13 +74,22 @@ pub(super) async fn recognize(
         .to_owned())
 }
 
-pub(crate) async fn transcribe(
+#[cfg(test)]
+async fn transcribe(
     executable: &Path,
     args: &[String],
     sample_rate: u32,
     pcm: Vec<u8>,
 ) -> Result<String> {
-    transcribe_with_timeout(executable, args, sample_rate, pcm, TRANSCRIPTION_TIMEOUT).await
+    transcribe_with_timeout(
+        executable,
+        args,
+        sample_rate,
+        pcm,
+        TRANSCRIPTION_TIMEOUT,
+        None,
+    )
+    .await
 }
 
 async fn transcribe_with_timeout(
@@ -81,11 +98,16 @@ async fn transcribe_with_timeout(
     sample_rate: u32,
     pcm: Vec<u8>,
     limit: Duration,
+    local: Option<&crate::speech_settings::LocalCommand>,
 ) -> Result<String> {
     ensure!(executable.is_absolute(), "invalid transcription executable");
     let header = wave_header(sample_rate, pcm.len())?;
     let deadline = Instant::now() + limit;
-    let mut child = Command::new(executable)
+    let mut child = Command::new(executable);
+    if let Some(local) = local {
+        local.environment(&mut child);
+    }
+    let mut child = child
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -291,6 +313,7 @@ mod tests {
             16_000,
             vec![0; MAX_PCM_BYTES],
             Duration::from_millis(150),
+            None,
         )
         .await;
         assert_eq!(result.unwrap_err().to_string(), "transcription timed out");

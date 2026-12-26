@@ -117,6 +117,7 @@ async fn speech_settings_advertise_only_to_owner_and_keep_credentials_private() 
     let root = tempfile::tempdir()?;
     let home = root.path().join("host");
     pilsner_daemon::init_home(&home)?;
+    let models_dir = root.path().join("private-speech-model-root");
     let password = "isolated-voice-password";
     let password_file = home.join("fixture-password");
     fs::write(&password_file, password)?;
@@ -128,7 +129,8 @@ async fn speech_settings_advertise_only_to_owner_and_keep_credentials_private() 
     fs::write(
         home.join("config.json"),
         json!({
-            "passwordFile":password_file, "listen":"127.0.0.1:0"
+            "passwordFile":password_file, "listen":"127.0.0.1:0",
+            "features":{"localModelsDir":models_dir}
         })
         .to_string(),
     )?;
@@ -166,6 +168,8 @@ async fn speech_settings_advertise_only_to_owner_and_keep_credentials_private() 
             expected
         );
         assert!(!config.to_string().contains(secret));
+        assert!(!config.to_string().contains("private-speech-model-root"));
+        assert_eq!(config["config"]["features"].is_object(), expected);
     }
     assert!(fs::read_to_string(home.join("config.json"))?.contains(secret));
     daemon.stop(&mut owner).await

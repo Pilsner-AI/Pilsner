@@ -1,6 +1,10 @@
 //! Owner-managed speech preferences and bounded OpenAI-compatible transport.
 use super::*;
 use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+mod local;
+pub(crate) use local::LocalCommand;
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -20,6 +24,10 @@ struct Site {
     model: Option<String>,
     language: Option<String>,
     voice: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    speaker_id: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    speed: Option<serde_json::Number>,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -42,6 +50,9 @@ struct Voice {
 pub(crate) struct Settings {
     dictation: Dictation,
     voice_mode: Voice,
+    // Disk-only so owner settings and patches cannot reveal or replace a host path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    local_models_dir: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy)]
@@ -59,6 +70,44 @@ impl Kind {
             Self::VoiceOut => "PILSNER_VOICE_TTS_PROVIDER",
         }
     }
+    fn local_model_env(self) -> &'static str {
+        match self {
+            Self::Dictation => "PILSNER_DICTATION_LOCAL_STT_MODEL",
+            Self::VoiceIn => "PILSNER_VOICE_LOCAL_STT_MODEL",
+            Self::VoiceOut => "PILSNER_VOICE_LOCAL_TTS_MODEL",
+        }
+    }
+
+    fn model_env(self, provider: Provider) -> &'static str {
+        match provider {
+            Provider::Local => self.local_model_env(),
+            Provider::Openai if self.tts() => "PILSNER_TTS_MODEL",
+            Provider::Openai => "PILSNER_STT_MODEL",
+        }
+    }
+
+    fn key_env(self) -> [&'static str; 2] {
+        [
+            if self.tts() {
+                "OPENAI_TTS_API_KEY"
+            } else {
+                "OPENAI_STT_API_KEY"
+            },
+            "OPENAI_API_KEY",
+        ]
+    }
+
+    fn url_env(self) -> [&'static str; 2] {
+        [
+            if self.tts() {
+                "OPENAI_TTS_BASE_URL"
+            } else {
+                "OPENAI_STT_BASE_URL"
+            },
+            "OPENAI_BASE_URL",
+        ]
+    }
+
     fn path(self) -> &'static str {
         match self {
             Self::Dictation => "dictation.stt",
@@ -71,27 +120,61 @@ impl Kind {
     }
 }
 
-fn env_provider(kind: Kind) -> Option<Provider> {
-    match std::env::var(kind.env()).ok()?.as_str() {
+fn process_env(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+fn bounded(text: &str, max: usize) -> bool {
+    !text.trim().is_empty() && text.len() <= max && !text.chars().any(char::is_control)
+}
+
+fn env_text(env: &impl Fn(&str) -> Option<String>, name: &str, max: usize) -> Option<String> {
+    env(name)
+        .map(|value| value.trim().to_owned())
+        .filter(|value| bounded(value, max))
+}
+
+fn env_provider(env: &impl Fn(&str) -> Option<String>, kind: Kind) -> Option<Provider> {
+    match env_text(env, kind.env(), 16)?.as_str() {
         "local" => Some(Provider::Local),
         "openai" => Some(Provider::Openai),
         _ => None,
     }
 }
 
-fn env_enabled(voice: bool) -> Option<bool> {
-    match std::env::var(if voice {
+fn enabled_env(voice: bool) -> &'static str {
+    if voice {
         "PILSNER_VOICE_MODE_ENABLED"
     } else {
         "PILSNER_DICTATION_ENABLED"
-    })
-    .ok()?
-    .as_str()
-    {
+    }
+}
+
+fn env_enabled(env: &impl Fn(&str) -> Option<String>, voice: bool) -> Option<bool> {
+    match env_text(env, enabled_env(voice), 8)?.as_str() {
         "1" | "true" => Some(true),
         "0" | "false" => Some(false),
         _ => None,
     }
+}
+
+fn speaker_env(env: &impl Fn(&str) -> Option<String>) -> Option<u32> {
+    env_text(env, "PILSNER_VOICE_LOCAL_TTS_SPEAKER_ID", 10)?
+        .parse()
+        .ok()
+}
+
+fn valid_speed(number: &serde_json::Number) -> bool {
+    number
+        .as_f64()
+        .is_some_and(|value| (0.25..=4.0).contains(&value))
+}
+
+fn speed_env(env: &impl Fn(&str) -> Option<String>) -> Option<serde_json::Number> {
+    env_text(env, "PILSNER_VOICE_LOCAL_TTS_SPEED", 24)?
+        .parse::<serde_json::Number>()
+        .ok()
+        .filter(valid_speed)
 }
 
 fn base_url(input: &str) -> Result<reqwest::Url> {
@@ -137,6 +220,39 @@ impl Site {
         base_url(self.base_url.as_deref().unwrap_or(OPENAI_BASE))
     }
 
+    fn runtime_endpoint(
+        &self,
+        env: &impl Fn(&str) -> Option<String>,
+        kind: Kind,
+    ) -> Result<(reqwest::Url, Option<&'static str>)> {
+        // A legacy saved key without origin data is tied to its saved/default URL.
+        if self.base_url.is_none() && self.api_key.is_none() {
+            for name in kind.url_env() {
+                if let Some(url) = env_text(env, name, 4096).and_then(|value| base_url(&value).ok())
+                {
+                    return Ok((url, Some(name)));
+                }
+            }
+        }
+        Ok((self.endpoint()?, None))
+    }
+
+    fn environment_key(
+        &self,
+        env: &impl Fn(&str) -> Option<String>,
+        kind: Kind,
+        url: &reqwest::Url,
+    ) -> Option<(String, &'static str)> {
+        if self.api_key.is_some() || !canonical_origin(url) {
+            return None;
+        }
+        kind.key_env().into_iter().find_map(|name| {
+            env_text(env, name, 4096)
+                .filter(|value| safe_key(value))
+                .map(|value| (value, name))
+        })
+    }
+
     fn credential<'a>(
         &'a self,
         endpoint: &reqwest::Url,
@@ -165,13 +281,44 @@ impl Settings {
         }
     }
 
-    fn provider(&self, kind: Kind) -> Provider {
-        env_provider(kind)
+    fn provider(&self, env: &impl Fn(&str) -> Option<String>, kind: Kind) -> Provider {
+        env_provider(env, kind)
             .or(self.site(kind).provider)
             .unwrap_or(Provider::Local)
     }
 
+    fn language(
+        &self,
+        env: &impl Fn(&str) -> Option<String>,
+        kind: Kind,
+    ) -> (Option<String>, Option<&'static str>) {
+        let names: &[&str] = match kind {
+            Kind::Dictation => &["PILSNER_DICTATION_LANGUAGE"],
+            Kind::VoiceIn => &["PILSNER_VOICE_LANGUAGE", "PILSNER_DICTATION_LANGUAGE"],
+            Kind::VoiceOut => &[],
+        };
+        for &name in names {
+            if let Some(value) = env_text(env, name, 256) {
+                return (Some(value), Some(name));
+            }
+        }
+        (
+            self.site(kind).language.clone().or_else(|| {
+                matches!(kind, Kind::VoiceIn)
+                    .then(|| self.dictation.stt.language.clone())
+                    .flatten()
+            }),
+            None,
+        )
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
+        ensure!(
+            self.local_models_dir
+                .as_deref()
+                .is_none_or(local::valid_root),
+            "invalid local speech model directory"
+        );
         for kind in [Kind::Dictation, Kind::VoiceIn, Kind::VoiceOut] {
             let site = self.site(kind);
             if let Some(url) = &site.base_url {
@@ -196,8 +343,11 @@ impl Settings {
             ensure!(
                 if kind.tts() {
                     site.language.is_none()
+                        && site.speed.as_ref().is_none_or(valid_speed)
+                        && (site.provider != Some(Provider::Openai)
+                            || (site.speaker_id.is_none() && site.speed.is_none()))
                 } else {
-                    site.voice.is_none()
+                    site.voice.is_none() && site.speaker_id.is_none() && site.speed.is_none()
                 },
                 "unrecognized speech site field"
             );
@@ -240,6 +390,15 @@ impl Settings {
                         {
                             *old = serde_json::to_value(Site::default())?;
                         }
+                        if site
+                            .get("provider")
+                            .is_some_and(|next| *next == "openai" && *next != old["provider"])
+                        {
+                            // Local synth options have no meaning on the cloud backend.
+                            for field in ["speakerId", "speed", "voice"] {
+                                old[field] = Value::Null;
+                            }
+                        }
                         for (name, value) in site {
                             ensure!(
                                 matches!(
@@ -250,6 +409,8 @@ impl Settings {
                                         | "language"
                                         | "model"
                                         | "voice"
+                                        | "speakerId"
+                                        | "speed"
                                 ),
                                 "unknown speech setting"
                             );
@@ -275,25 +436,69 @@ impl Settings {
     }
 
     pub(crate) fn view(&self, config: &config::Config) -> (Value, Value) {
+        self.view_with(config, &process_env)
+    }
+
+    fn view_with(
+        &self,
+        config: &config::Config,
+        env: &impl Fn(&str) -> Option<String>,
+    ) -> (Value, Value) {
         let mut overrides = json!({});
         let effective_site = |kind: Kind, overrides: &mut Value| {
             let site = self.site(kind);
-            let provider = self.provider(kind);
+            let provider = self.provider(env, kind);
             let path = kind.path();
-            if env_provider(kind).is_some() {
+            if env_provider(env, kind).is_some() {
                 overrides[format!("features.{path}.provider")] = json!(kind.env());
             }
             let mut out = json!({"provider": provider});
+            let mut note = |field: &str, name: &str| {
+                overrides[format!("features.{path}.{field}")] = json!(name);
+            };
+            if let Some(language) = self.language(env, kind).1 {
+                note("language", language);
+            }
+            let model_name = kind.model_env(provider);
+            if env_text(env, model_name, 256).is_some() {
+                note("model", model_name);
+            }
             if provider == Provider::Openai {
                 out["hasApiKey"] = json!(site.api_key.is_some());
-                if site.api_key.is_none()
-                    && site.endpoint().is_ok_and(|url| canonical_origin(&url))
-                    && std::env::var("OPENAI_API_KEY").is_ok_and(|key| safe_key(&key))
-                {
-                    overrides[format!("features.{path}.apiKey")] = json!("OPENAI_API_KEY");
+                if let Ok((url, source)) = site.runtime_endpoint(env, kind) {
+                    if let Some(name) = source {
+                        note("baseUrl", name);
+                    }
+                    if let Some((_, name)) = site.environment_key(env, kind, &url) {
+                        note("apiKey", name);
+                    }
                 }
                 if let Some(url) = &site.base_url {
                     out["baseUrl"] = json!(url);
+                }
+            }
+            if kind.tts() {
+                let name = if provider == Provider::Local {
+                    "PILSNER_VOICE_LOCAL_TTS_VOICE"
+                } else {
+                    "PILSNER_TTS_VOICE"
+                };
+                if env_text(env, name, 256).is_some() {
+                    note("voice", name);
+                }
+                if provider == Provider::Local {
+                    if speaker_env(env).is_some() {
+                        note("speakerId", "PILSNER_VOICE_LOCAL_TTS_SPEAKER_ID");
+                    }
+                    if speed_env(env).is_some() {
+                        note("speed", "PILSNER_VOICE_LOCAL_TTS_SPEED");
+                    }
+                    if let Some(value) = site.speaker_id {
+                        out["speakerId"] = json!(value);
+                    }
+                    if let Some(value) = &site.speed {
+                        out["speed"] = json!(value);
+                    }
                 }
             }
             for (key, value) in [
@@ -307,19 +512,24 @@ impl Settings {
             }
             out
         };
-        let dictation_enabled = env_enabled(false)
+        let dictation_enabled = env_enabled(env, false)
             .or(self.dictation.enabled)
             .unwrap_or(config.dictation.is_some())
             && config.speech_enabled;
-        let voice_enabled = env_enabled(true)
+        let voice_enabled = env_enabled(env, true)
             .or(self.voice_mode.enabled)
             .unwrap_or(config.voice_input)
             && config.speech_enabled;
-        if env_enabled(false).is_some() {
+        if env_enabled(env, false).is_some() {
             overrides["features.dictation.enabled"] = json!("PILSNER_DICTATION_ENABLED");
         }
-        if env_enabled(true).is_some() {
+        if env_enabled(env, true).is_some() {
             overrides["features.voiceMode.enabled"] = json!("PILSNER_VOICE_MODE_ENABLED");
+        }
+        if env_text(env, "PILSNER_LOCAL_MODELS_DIR", 4096)
+            .is_some_and(|value| local::valid_root(Path::new(&value)))
+        {
+            overrides["features.localModelsDir"] = json!("PILSNER_LOCAL_MODELS_DIR");
         }
         let view = json!({"dictation":{"enabled":dictation_enabled,"stt":effective_site(Kind::Dictation,&mut overrides)},
                           "voiceMode":{"enabled":voice_enabled,"stt":effective_site(Kind::VoiceIn,&mut overrides),
@@ -330,7 +540,7 @@ impl Settings {
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum Backend {
-    Local(crate::voice::Command),
+    Local(LocalCommand),
     Openai {
         key: String,
         url: reqwest::Url,
@@ -342,13 +552,21 @@ pub(crate) enum Backend {
 
 impl config::Config {
     pub(crate) fn speech_backend(&self, kind: Kind) -> Option<Backend> {
+        self.speech_backend_with(kind, &process_env)
+    }
+
+    fn speech_backend_with(
+        &self,
+        kind: Kind,
+        env: &impl Fn(&str) -> Option<String>,
+    ) -> Option<Backend> {
         if !self.speech_enabled {
             return None;
         }
         let features = &self.features;
         let site = features.site(kind);
         let voice = !matches!(kind, Kind::Dictation);
-        let enabled = env_enabled(voice).or(if voice {
+        let enabled = env_enabled(env, voice).or(if voice {
             features.voice_mode.enabled
         } else {
             features.dictation.enabled
@@ -363,31 +581,52 @@ impl config::Config {
         } else {
             local.is_some()
         };
-        match features.provider(kind) {
-            Provider::Local if enabled.unwrap_or(legacy_enabled) => local.map(Backend::Local),
+        let language = features.language(env, kind).0;
+        let local_backend = || {
+            LocalCommand::new(
+                local?,
+                features
+                    .local_models_dir
+                    .as_deref()
+                    .or(self.default_speech_models_dir.as_deref()),
+                kind,
+                site,
+                language.clone(),
+                env,
+            )
+            .map(Backend::Local)
+        };
+        match features.provider(env, kind) {
+            Provider::Local if enabled.unwrap_or(legacy_enabled) => local_backend(),
             Provider::Openai
                 if enabled == Some(true) && site.provider == Some(Provider::Openai) =>
             {
-                let url = site.endpoint().ok()?;
-                let environment = std::env::var("OPENAI_API_KEY").ok();
+                let (url, _) = site.runtime_endpoint(env, kind).ok()?;
+                let environment = site.environment_key(env, kind, &url).map(|(key, _)| key);
                 let key = site.credential(&url, environment.as_deref())?.to_owned();
                 Some(Backend::Openai {
                     key,
                     url,
-                    model: site.model.clone().unwrap_or_else(|| {
-                        if kind.tts() {
-                            "tts-1".into()
-                        } else {
-                            "whisper-1".into()
-                        }
-                    }),
-                    language: site.language.clone(),
-                    voice: site.voice.clone(),
+                    model: env_text(env, kind.model_env(Provider::Openai), 256)
+                        .or_else(|| site.model.clone())
+                        .unwrap_or_else(|| {
+                            if kind.tts() {
+                                "tts-1".into()
+                            } else {
+                                "whisper-1".into()
+                            }
+                        }),
+                    language,
+                    voice: if kind.tts() {
+                        env_text(env, "PILSNER_TTS_VOICE", 256).or_else(|| site.voice.clone())
+                    } else {
+                        None
+                    },
                 })
             }
             // An environment provider preference alone never redirects a local command.
-            Provider::Openai if site.provider.is_none() && legacy_enabled => {
-                local.map(Backend::Local)
+            Provider::Openai if site.provider.is_none() && enabled.unwrap_or(legacy_enabled) => {
+                local_backend()
             }
             _ => None,
         }
@@ -480,6 +719,155 @@ mod tests {
             None
         );
         assert_eq!(site.api_key.as_deref(), Some("reentered-fixture"));
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn advanced_speech_settings_reach_real_local_processes_without_leaking() -> Result<()> {
+        let fixture = tempfile::tempdir()?;
+        let home = fixture.path().join("isolated-home");
+        crate::init_home(&home)?;
+        let saved_root = fixture.path().join("saved root");
+        let environment_root = fixture.path().join("private environment root");
+        let wav = fixture.path().join("test.wav");
+        const WAV: &[u8] = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x22\x56\0\0\x44\xac\0\0\x02\0\x10\0data\x04\0\0\0\x00\x80\xff\x7f";
+        std::fs::write(&wav, WAV)?;
+        std::fs::write(
+            home.join("config.json"),
+            serde_json::to_vec(&json!({
+                "voice": {"executable":"/bin/sh", "args":["-c",
+                    r#"/bin/cat >/dev/null; [ "$2" = "$PILSNER_SPEECH_MODELS_DIR" ] &&
+                [ "$3" = private-tts ] && [ "$4" = private-voice ] &&
+                [ "$5" = 7 ] && [ "$6" = 1.35 ] &&
+                [ "$PILSNER_SPEECH_SPEED" = "$6" ] &&
+                [ -z "${PILSNER_SPEECH_LANGUAGE+x}" ] && exec /bin/cat "$1""#,
+                    "fixture",wav,"{modelsDir}","{model}","{voice}","{speakerId}","{speed}"]},
+                "dictation": {"executable":"/bin/sh","args":["-c",
+                    r#"/bin/cat >/dev/null; [ "$1" = "$PILSNER_SPEECH_MODELS_DIR" ] &&
+                [ -z "${PILSNER_SPEECH_VOICE+x}" ] &&
+                printf '%s/%s' "$2" "$3""#,
+                    "fixture","{modelsDir}","{model}","{language}"]},
+                "features": {
+                    "localModelsDir":saved_root,
+                    "dictation":{"enabled":true,"stt":{"provider":"local","model":"saved-dictation","language":"fr"}},
+                    "voiceMode":{"enabled":true,
+                        "stt":{"provider":"local","model":"saved-listener","language":"de"},
+                        "tts":{"provider":"local","model":"saved-voice","voice":"saved-selection",
+                            "speakerId":2,"speed":0.8}}
+                }
+            }))?,
+        )?;
+        let config = config::Settings::read(&home)?;
+        let env = |name: &str| match name {
+            "PILSNER_LOCAL_MODELS_DIR" => Some(environment_root.to_string_lossy().into_owned()),
+            "PILSNER_DICTATION_LANGUAGE" => Some(" es ".into()),
+            "PILSNER_VOICE_LANGUAGE" => Some(" ".into()),
+            "PILSNER_DICTATION_LOCAL_STT_MODEL" => Some("private-dictation".into()),
+            "PILSNER_VOICE_LOCAL_STT_MODEL" => Some("private-listener".into()),
+            "PILSNER_VOICE_LOCAL_TTS_MODEL" => Some("private-tts".into()),
+            "PILSNER_VOICE_LOCAL_TTS_VOICE" => Some("private-voice".into()),
+            "PILSNER_VOICE_LOCAL_TTS_SPEAKER_ID" => Some("7".into()),
+            "PILSNER_VOICE_LOCAL_TTS_SPEED" => Some("1.35".into()),
+            "PASEO_VOICE_LANGUAGE" => Some("never-use".into()),
+            _ => None,
+        };
+        let (view, override_names) = config.features.view_with(&config, &env);
+        assert_eq!(view["voiceMode"]["tts"]["speakerId"], 2);
+        assert_eq!(view["voiceMode"]["tts"]["speed"], 0.8);
+        assert_eq!(
+            override_names["features.voiceMode.stt.language"],
+            "PILSNER_DICTATION_LANGUAGE"
+        );
+        assert_eq!(
+            override_names["features.voiceMode.tts.speed"],
+            "PILSNER_VOICE_LOCAL_TTS_SPEED"
+        );
+        let api = json!([view, override_names]).to_string();
+        for private in ["private", "never-use", "saved root", "1.35", "/bin/sh"] {
+            assert!(!api.contains(private), "{api}");
+        }
+        for (kind, expected) in [
+            (Kind::Dictation, "private-dictation/es"),
+            (Kind::VoiceIn, "private-listener/es"),
+        ] {
+            let backend = config
+                .speech_backend_with(kind, &env)
+                .context("missing local STT")?;
+            assert_eq!(
+                crate::dictation::recognize(&backend, 16000, vec![0; 8]).await?,
+                expected
+            );
+        }
+        let backend = config
+            .speech_backend_with(Kind::VoiceOut, &env)
+            .context("missing local TTS")?;
+        assert_eq!(
+            crate::voice::synthesize_backend(&backend, "fixture text").await?,
+            WAV
+        );
+        let only_paseo = |name: &str| name.starts_with("PASEO_").then(|| "never-use".into());
+        let backend = config
+            .speech_backend_with(Kind::VoiceIn, &only_paseo)
+            .context("missing saved STT")?;
+        assert_eq!(
+            crate::dictation::recognize(&backend, 16000, vec![0; 8]).await?,
+            "saved-listener/de"
+        );
+        assert!(
+            config
+                .features
+                .patched(&json!({"localModelsDir":"/private"}))
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn advanced_speech_credential_fallback_is_origin_bound_and_site_specific() -> Result<()> {
+        let mut config = config::Config::default();
+        config.features = config.features.patched(&json!({
+            "dictation":{"enabled":true,"stt":{"provider":"openai","model":"saved-model"}}
+        }))?;
+        let env = |name: &str| match name {
+            "OPENAI_STT_API_KEY" => Some("stt-private-key".into()),
+            "OPENAI_API_KEY" => Some("generic-private-key".into()),
+            "PILSNER_STT_MODEL" => Some("hidden-model".into()),
+            _ => None,
+        };
+        let Some(Backend::Openai { key, model, .. }) =
+            config.speech_backend_with(Kind::Dictation, &env)
+        else {
+            anyhow::bail!("missing STT backend")
+        };
+        assert_eq!(key, "stt-private-key");
+        assert_eq!(model, "hidden-model");
+        let (view, names) = config.features.view_with(&config, &env);
+        assert_eq!(names["features.dictation.stt.apiKey"], "OPENAI_STT_API_KEY");
+        assert_eq!(view["dictation"]["stt"]["model"], "saved-model");
+        assert!(!json!([view, names]).to_string().contains("private-key"));
+        let moved = |name: &str| {
+            if name == "OPENAI_BASE_URL" {
+                Some("http://127.0.0.1:11220".into())
+            } else {
+                env(name)
+            }
+        };
+        assert!(
+            config
+                .speech_backend_with(Kind::Dictation, &moved)
+                .is_none()
+        );
+        config.features = config
+            .features
+            .patched(&json!({"dictation":{"stt":{"apiKey":"saved-key"}}}))?;
+        let Some(Backend::Openai { key, url, .. }) =
+            config.speech_backend_with(Kind::Dictation, &moved)
+        else {
+            anyhow::bail!("missing saved backend")
+        };
+        assert_eq!(key, "saved-key");
+        assert!(canonical_origin(&url));
         Ok(())
     }
 

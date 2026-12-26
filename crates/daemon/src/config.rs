@@ -342,6 +342,8 @@ pub struct Config {
     pub speech_enabled: bool,
     #[serde(skip_serializing)]
     pub(crate) features: super::speech_settings::Settings,
+    #[serde(skip)]
+    pub(crate) default_speech_models_dir: Option<PathBuf>,
     pub mobile_push_delivery: bool,
     pub(crate) tools: super::orchestration_tools::Tools,
     pub providers: BTreeMap<String, ProviderConfig>,
@@ -374,6 +376,7 @@ impl Default for Config {
             voice_input: false,
             speech_enabled: true,
             features: Default::default(),
+            default_speech_models_dir: None,
             mobile_push_delivery: false,
             tools: Default::default(),
             providers: BTreeMap::new(),
@@ -629,6 +632,7 @@ impl Settings {
 
     pub fn read(home: &Path) -> Result<Self> {
         let (mut config, file_revision) = Config::read_with_revision(home)?;
+        config.default_speech_models_dir = Some(home.join("models/local-speech"));
         if !config.speech_enabled {
             config.voice = None;
             config.dictation = None;
