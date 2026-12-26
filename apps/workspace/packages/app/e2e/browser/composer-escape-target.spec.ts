@@ -119,9 +119,10 @@ test("Escape interrupts the agent whose composer had focus last, not the Explore
 test("Escape on desktop Settings closes it and leaves the agent running", async ({ page }) => {
   test.setTimeout(180_000);
   const workspace = await seedWorkspace({ repoPrefix: "composer-escape-settings-" });
+  let agentId: string | undefined;
   try {
     await gotoWorkspace(page, workspace.workspaceId);
-    const agentId = await startRunningAgent(page, workspace, "running agent");
+    agentId = await startRunningAgent(page, workspace, "running agent");
     await focusComposer(page, "main");
     await openSettings(page);
 
@@ -130,6 +131,17 @@ test("Escape on desktop Settings closes it and leaves the agent running", async 
     await expect(page).toHaveURL(new RegExp(`/workspace/${workspace.workspaceId}`));
     await expectAgentRunning(workspace, agentId);
   } finally {
-    await workspace.cleanup();
+    try {
+      if (process.env.PILSNER_E2E_BINARY && agentId) {
+        if ((await agentStatus(workspace, agentId)) === "running") {
+          await workspace.client.cancelAgent(agentId);
+          await expectAgentInterrupted(workspace, agentId);
+        }
+        const result = await workspace.client.archiveWorkspace(workspace.workspaceId);
+        if (result.error) throw new Error(result.error);
+      }
+    } finally {
+      await workspace.cleanup();
+    }
   }
 });

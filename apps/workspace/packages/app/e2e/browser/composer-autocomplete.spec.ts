@@ -518,23 +518,27 @@ test.describe("Composer autocomplete", () => {
     }
   });
 
-  test("keeps New workspace off the running-agent command list before a project is chosen", async ({
-    page,
-  }) => {
-    const commandRequestsByAgentId = recordCommandRequestsByAgentId(page);
+  test.describe("Before choosing a project", () => {
+    test.use({ e2eFreshHost: Boolean(process.env.PILSNER_E2E_BINARY) });
 
-    await page.goto("/new");
-    await expectNewWorkspaceProjectSelected(page, "Choose project");
-    await composerLocator(page).fill("/");
+    test("keeps New workspace off the running-agent command list before a project is chosen", async ({
+      page,
+    }) => {
+      const commandRequestsByAgentId = recordCommandRequestsByAgentId(page);
 
-    const popover = page
-      .getByTestId("composer-autocomplete-popover")
-      .filter({ visible: true })
-      .first();
-    await expect(popover).toContainText("Choose a project to see commands", { timeout: 30_000 });
-    await expect(popover).not.toContainText("/clear");
-    await expect(popover).not.toContainText("/exit");
-    expect(commandRequestsByAgentId).toEqual([]);
+      await page.goto("/new");
+      await expectNewWorkspaceProjectSelected(page, "Choose project");
+      await composerLocator(page).fill("/");
+
+      const popover = page
+        .getByTestId("composer-autocomplete-popover")
+        .filter({ visible: true })
+        .first();
+      await expect(popover).toContainText("Choose a project to see commands", { timeout: 30_000 });
+      await expect(popover).not.toContainText("/clear");
+      await expect(popover).not.toContainText("/exit");
+      expect(commandRequestsByAgentId).toEqual([]);
+    });
   });
 
   test("stays visible after returning from app-wide routes", async ({ page }) => {
