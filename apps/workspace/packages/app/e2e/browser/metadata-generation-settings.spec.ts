@@ -67,6 +67,13 @@ test("chooses a metadata model and can return to automatic selection", async ({
   });
 
   await section.getByRole("button", { name: "Automatic", exact: true }).click();
+  const client = await connectNewWorkspaceDaemonClient({ ownProjects: false });
+  try {
+    await expect.poll(async () => (await client.getDaemonConfig()).config.metadataGeneration.providers)
+      .toEqual([]);
+  } finally {
+    await client.close();
+  }
   await page.reload();
 
   await expect(section.getByRole("button", { name: "Automatic", exact: true })).toHaveAttribute(

@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { SettingsCard, SettingsRow, SettingsSection } from "@/components/settings";
 import { FormTextInput } from "@/components/ui/form-field";
+import type { EditingTextInputHandle } from "@/components/ui/text-input";
 import { parseTerminalScrollbackLines, useAppSettings } from "@/hooks/use-settings";
 
 export function TerminalSection() {
   const { t } = useTranslation();
   const { settings, updateSettings } = useAppSettings();
+  const input = useRef<EditingTextInputHandle>(null);
   const [scrollbackValue, setScrollbackValue] = useState(String(settings.terminalScrollbackLines));
 
   const handleChangeText = useCallback((value: string) => {
@@ -17,7 +19,9 @@ export function TerminalSection() {
   const commitScrollback = useCallback(() => {
     const nextValue =
       parseTerminalScrollbackLines(scrollbackValue) ?? settings.terminalScrollbackLines;
-    setScrollbackValue(String(nextValue));
+    const normalized = String(nextValue);
+    setScrollbackValue(normalized);
+    if (input.current?.getText() !== normalized) input.current?.replaceText(normalized);
     if (nextValue !== settings.terminalScrollbackLines) {
       void updateSettings({ terminalScrollbackLines: nextValue });
     }
@@ -35,6 +39,7 @@ export function TerminalSection() {
           hint={t("settings.general.terminalScrollback.description")}
         >
           <FormTextInput
+            ref={input}
             initialValue={scrollbackValue}
             onChangeText={handleChangeText}
             onBlur={commitScrollback}

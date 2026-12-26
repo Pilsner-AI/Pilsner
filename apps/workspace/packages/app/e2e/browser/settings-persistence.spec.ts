@@ -1,0 +1,83 @@
+import { expect, test } from "../support/fixtures";
+import { gotoAppShell } from "../support/helpers/app";
+import { getServerId } from "../support/helpers/server-id";
+
+test.use({ e2eFreshHost: true });
+
+test("saves chat display and normalized terminal scrollback settings across reload", async ({ page }) => {
+  await gotoAppShell(page);
+  await page.goto("/settings/chat");
+  const scrollback = page.getByRole("textbox", { name: "Terminal scrollback lines" });
+  const reasoning = page.getByRole("switch", { name: "Always expand reasoning" });
+  const display = page.getByRole("button", { name: /^Chat display:/ });
+  await expect(scrollback).toBeVisible();
+  const initial = await reasoning.getAttribute("aria-checked");
+  await reasoning.click();
+  await expect(reasoning).toHaveAttribute("aria-checked", initial === "true" ? "false" : "true");
+  await display.click();
+  await page.getByText("Collapse tool calls", { exact: true }).filter({ visible: true }).click();
+  await expect(display).toContainText("Collapse tool calls");
+  await scrollback.fill("4321");
+  await scrollback.press("Tab");
+  await expect(scrollback).toHaveValue("4321");
+  await page.reload();
+  await expect(scrollback).toHaveValue("4321");
+  await expect(reasoning).toHaveAttribute("aria-checked", initial === "true" ? "false" : "true");
+  await expect(display).toContainText("Collapse tool calls");
+  await scrollback.fill("");
+  await scrollback.press("Tab");
+  await expect(scrollback).toHaveValue("4321");
+});
+
+test("adds and edits a terminal profile, then restores its arguments on reload", async ({ page }) => {
+  await gotoAppShell(page);
+  await page.goto(`/settings/hosts/${getServerId()}/terminals`);
+  await page.getByTestId("terminal-profiles-add-button").click();
+  const modal = page.getByTestId("terminal-profile-edit-modal");
+  await expect(modal).toBeVisible();
+  const name = page.getByTestId("terminal-profile-name-input");
+  const command = page.getByTestId("terminal-profile-command-input");
+  const args = page.getByTestId("terminal-profile-args-input");
+  const save = page.getByTestId("terminal-profile-save-button");
+  await name.fill("Offline fixture");
+  await command.fill("/bin/false");
+  await args.fill('--label "with spaces"');
+  await save.click();
+  await expect(modal).toBeHidden();
+  const list = page.getByTestId("terminal-profiles-card");
+  await expect(list.getByText("Offline fixture", { exact: true })).toBeVisible();
+  const profile = list.getByTestId(/^terminal-profile-row-/).filter({ hasText: "Offline fixture" });
+  await profile.getByTestId(/^terminal-profile-edit-/).click();
+  await expect(args).toHaveValue('--label "with spaces"');
+  await name.fill("Renamed offline fixture");
+  await save.click();
+  await expect(list.getByText("Renamed offline fixture", { exact: true })).toBeVisible();
+  await page.reload();
+  const saved = list.getByTestId(/^terminal-profile-row-/).filter({ hasText: "Renamed offline fixture" });
+  await saved.getByTestId(/^terminal-profile-edit-/).click();
+  await expect(command).toHaveValue("/bin/false");
+  await expect(args).toHaveValue('--label "with spaces"');
+  await page.getByTestId("terminal-profile-cancel-button").click();
+  await expect(name).toBeHidden();
+});
+
+test("saves the Agent Tools switch and explains when individual groups are unavailable", async ({ page }) => {
+  await gotoAppShell(page);
+  await page.goto(`/settings/hosts/${getServerId()}/tools`);
+  const expand = page.getByTestId("host-page-tools-row-toggle");
+  const master = page.getByTestId("host-page-tools-master-switch");
+  const browser = page.getByTestId("host-page-browser-tools-switch");
+  const compatibility = page.getByText("Update this host to configure individual tool groups");
+  await expect(master).toBeVisible();
+  if ((await master.getAttribute("aria-checked")) === "false") await master.click();
+  await expect(master).toHaveAttribute("aria-checked", "true");
+  await expand.click();
+  await expect(browser).toBeVisible();
+  await expect(compatibility).toBeVisible();
+  await page.reload();
+  await expect(master).toHaveAttribute("aria-checked", "true");
+  await master.click();
+  await expect(master).toHaveAttribute("aria-checked", "false");
+  await page.reload();
+  await expect(master).toHaveAttribute("aria-checked", "false");
+});
