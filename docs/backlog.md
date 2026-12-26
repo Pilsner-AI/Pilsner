@@ -8,10 +8,9 @@ are not a percent-complete estimate.
 Current focus: verify the prompt/queue event ordering change, restore
 workspace-scoped absolute image reads and qualify desktop browser commands.
 Continue shared mobile scenarios and the 155-journey clean export. The
-self-hosted runner has repeatable Git transfer failures despite successful
-routing; source cache recovery is locally verified but still needs one
-successful remote population and dependency submission. No long soak
-is scheduled.
+self-hosted runner verified cache population and submitted the dependency
+graph at 0b9e4b15. Refresh the full integrated jobs after the next changes.
+No long soak is scheduled.
 
 The latest Linux candidate (`b962dbec`) has 1,205 verified, 359 inventoried
 and 105 excluded parity rows. Its reproducible archive is recorded in

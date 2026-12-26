@@ -131,6 +131,15 @@ def exercise(binary, root, sdk):
             git(local, "remote", "set-url", "--push", "origin", "https://github.com/other/project.git")
             request(wire, PUSH)
             git(local, "config", "--unset", "remote.origin.pushurl")
+            # Exercise the real daemon's effective-config check separately from
+            # the unit fixtures, which deliberately use a clean Git profile.
+            profile = home / ".gitconfig"
+            profile.write_text("[credential]\n\thelper = cache\n")
+            try:
+                request(wire, PUSH)
+                request(wire, PULL)
+            finally:
+                profile.unlink()
             assert not calls()
             push_key = str(uuid4())
             pushed = request(wire, PUSH, key=push_key, success=True)

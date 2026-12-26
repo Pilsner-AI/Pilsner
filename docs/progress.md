@@ -1,5 +1,11 @@
 # Integration evidence
 
+## 2026-12-26 UTC: source recovery, identity and Git isolation
+
+- Core job 160834262159 in Actions run 52017579340 verified all 7,559 distinct Git blobs at `0b9e4b15`. The path filter skipped browser and Community. Dependency workflow 52020479941 reused all 7,559 blobs, resolved Community (459 packages), management (381), managed host (445), billing (196) and issuer (196), and successfully submitted the snapshot for that same commit. The repository had zero open Dependabot alerts at review.
+- The dedicated Docker engine passed the storage check. Keycloak 26.4.7 passed all eleven Chromium/HTTPS checks in `enterprise/tests/keycloak_sso.mjs` with the Enterprise release binary, including OIDC, SAML, SCIM subject mapping and session invalidation. The realm and users were disposable. Log: `keycloak-180.log`.
+- An unrelated credential helper and URL rewrite in a disposable home reproduced four failures in the five remote transfer tests. All five passed after isolating the Git config for unit-test commands. `tests/checkout_remote_journey.py` separately verified that the release daemon refuses both push and pull with an unsafe global configuration, then transfers the exact branch after its removal.
+
 ## 2026-12-26 UTC: release transfer and billing corrections
 
 - `5d3d0824` replaced the runner's single-shot codeload transfer with a

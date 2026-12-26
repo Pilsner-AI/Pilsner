@@ -7,10 +7,11 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M0.08 runner source recovery | Active | Coordinator | `5d3d0824` added range-resumable codeload recovery; `cf137e12` handles chunked `IncompleteRead` and preserves partial bytes. Local regression suite: 4/4. Actions run `51964221197` is the current remote verification. |
+| M0.08/M0.10 runner and graph | Verified on main | Coordinator | Core run 52017579340 verified the source cache. Run 52020479941 resolved all five Cargo graphs and submitted the snapshot for 0b9e4b15. |
+| M9.10 Community requalification | Active | Coordinator | Remote transfer regression reproduced with a synthetic Git profile, then all five tests and the release CLI journey passed after isolation. Investigating the document receipt timeout before the next full export. |
+| M0.06/M3 behavioral checks | Active | Wire, desktop and browser workers | Qualify outstanding protocol, packaged desktop and Chromium scenarios in isolated worktrees; attach individual test evidence to the ledger. |
 | M8 paid plan changes | Verified locally | Coordinator | `0bf2733a` advances stored expiration on a paid `subscription_update` and keeps quantity/proration behavior intact. Billing tests and strict Clippy pass. |
 | M0.09 client dependencies | Verified | Coordinator | Axios 1.22.0 clean install, web build, type check, native/Wasm parity and packaged Linux desktop passed. GitHub reported zero open alerts after a6b32364. Review remaining upgrade PRs separately. |
-| M0.08/M0.10 runner | Active | Coordinator | The GitHub App confirmed zero open alerts. At 592104ba, CI 51914995339 routed successfully but both Docker and runner archive downloads timed out and Git lost TLS packets on core/Community. Test bounded reusable source transfers; verify graph submission. |
 | M2/M3 settings | Verified locally | Coordinator and settings worker | Owner speech settings, command adapters, isolated log rotation, web assets and restart preflight passed. See advanced-speech-157.md, host-logging-157.md and web-bind-deployment-157.md. No live speech engines used. |
 | M1/M2 lifecycle | Verified locally | Coordinator | Seven lifecycle browser checks passed twice, including frozen worker, parent, PTY and process-loss checks. Nested creation, Codex reload, interrupted receipt and burst regressions passed in integration-158.log and reload-158.log. |
 | M3.12 desktop | Active | Desktop worker | Linux packaged profile, popup, keyboard, scoped tunnel, clipboard, dialogs, pipe recovery and project launcher passed. Verify authorized browser snapshot and wait next. |

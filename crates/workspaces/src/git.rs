@@ -817,14 +817,15 @@ async fn run_git_mode(
             ]);
         }
     }
+    // A unit-test checkout must not inherit the developer's redirects, helpers
+    // or filters. The daemon's preflight still inspects effective Git settings.
+    if restricted_transport || cfg!(test) {
+        command.env("GIT_CONFIG_NOSYSTEM", "1").env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        );
+    }
     if restricted_transport {
-        command
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env(
-                "GIT_CONFIG_GLOBAL",
-                if cfg!(windows) { "NUL" } else { "/dev/null" },
-            )
-            .env("GIT_TERMINAL_PROMPT", "0");
         command.args([
             "-c", "credential.helper=",
             "-c", "http.proxy=",
