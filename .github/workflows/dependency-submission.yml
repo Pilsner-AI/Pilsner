@@ -10,11 +10,23 @@ jobs:
   resolve:
     runs-on: [self-hosted, Linux, X64, dependency-submission]
     timeout-minutes: 15
+    outputs:
+      graph: ${{ steps.snapshot.outputs.graph }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          path: ci-dependencies
+          sparse-checkout: |
+            scripts
+            crates
+            enterprise
+            enterprise-host
+            commercial/billing
+            commercial/issuer
           persist-credentials: false
       - name: Resolve locked dependency graph
+        id: snapshot
+        working-directory: ci-dependencies
         run: |
           set -euo pipefail
           python3 -B scripts/ci/check_storage.py
@@ -26,30 +38,39 @@ jobs:
             --mount "type=volume,source=$source_volume,target=/source,readonly,volume-nocopy" \
             -w /source -e GITHUB_SHA -e GITHUB_REF -e GITHUB_RUN_ID \
             "$image" python3 -B scripts/cargo_snapshot.py > "$RUNNER_TEMP/snapshot.json"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: graph
-          path: ${{ runner.temp }}/snapshot.json
-          retention-days: 1
+          python3 - <<'PY'
+          import base64, gzip, os
+          from pathlib import Path
+          data = (Path(os.environ["RUNNER_TEMP"]) / "snapshot.json").read_bytes()
+          graph = base64.b64encode(gzip.compress(data, mtime=0)).decode("ascii")
+          # The next job carries one environment variable, bounded by Linux MAX_ARG_STRLEN.
+          if not data or len(data) > 4_000_000 or len(graph) > 120_000:
+              raise SystemExit("Dependency snapshot exceeds the job output budget")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print("graph=" + graph, file=output)
+          PY
   submit:
     needs: resolve
+    if: github.ref == 'refs/heads/main'
     runs-on: [self-hosted, Linux, X64, dependency-submission]
     timeout-minutes: 5
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: graph
       - name: Submit trusted default-branch snapshot
         env:
           GH_TOKEN: ${{ github.token }}
+          GRAPH: ${{ needs.resolve.outputs.graph }}
         run: |
           test "$GITHUB_REF" = refs/heads/main
           python3 - <<'PY'
-          import json, os, urllib.request
-          data = open("snapshot.json", "rb").read()
+          import base64, gzip, io, json, os, urllib.request
           env = os.environ
+          compressed = base64.b64decode(env["GRAPH"], validate=True)
+          with gzip.GzipFile(fileobj=io.BytesIO(compressed)) as stream:
+              data = stream.read(4_000_001)
+          if not data or len(data) > 4_000_000:
+              raise SystemExit("Invalid dependency snapshot size")
           snapshot = json.loads(data)
           assert snapshot["sha"] == env["GITHUB_SHA"] and snapshot["ref"] == env["GITHUB_REF"]
           assert snapshot["job"]["id"] == env["GITHUB_RUN_ID"]
