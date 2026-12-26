@@ -249,6 +249,7 @@ export async function startIsolatedHostDaemon(
       config.terminalProfiles ??= terminalProfiles;
       if (Object.keys(daemon).length > 0) config.daemon = daemon;
       else delete config.daemon;
+      if (config.version === 1) delete config.version;
     }
     if (!config.providers) config.providers = { mock: rustMockProvider };
     if (options.password) {
