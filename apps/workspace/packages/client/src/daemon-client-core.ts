@@ -1,4 +1,5 @@
 // Pilsner: route supported history pages through the shared Rust engine.
+import { scheduleAgentGuid } from "@getpaseo/protocol/schedule/agent-id";
 import { canProject, project as projectInWorker } from "./pilsner-projection.js";
 import {
   DiffStreamRouter,
@@ -8580,13 +8581,17 @@ export class DaemonClientCore {
   }
 
   async scheduleCreate(options: CreateScheduleOptions): Promise<ScheduleCreatePayload> {
+    const { target } = options;
     return this.sendCorrelatedSessionRequest({
       requestId: options.requestId,
       message: {
         type: "schedule/create",
         prompt: options.prompt,
         cadence: options.cadence,
-        target: options.target,
+        target:
+          target.type === "new-agent"
+            ? target
+            : { ...target, agentId: scheduleAgentGuid(target.agentId) },
         ...(options.name ? { name: options.name } : {}),
         ...(typeof options.maxRuns === "number" ? { maxRuns: options.maxRuns } : {}),
         ...(options.expiresAt ? { expiresAt: options.expiresAt } : {}),
