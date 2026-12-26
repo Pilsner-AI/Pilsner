@@ -61,7 +61,7 @@ impl Generation {
     }
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Pointers {
     schema: u16,
@@ -290,6 +290,43 @@ fn verify_generation(
     Ok(())
 }
 
+pub(super) struct UndoActivation {
+    root: PathBuf,
+    channel: String,
+    prior: Option<Pointers>,
+    next: Pointers,
+}
+
+impl UndoActivation {
+    pub(super) fn commit(mut self) {
+        self.prior = None;
+    }
+}
+
+impl Drop for UndoActivation {
+    fn drop(&mut self) {
+        let Some(prior) = self.prior.take() else {
+            return;
+        };
+        let restore = || -> Result<()> {
+            let _lock = hold_root(&self.root, &self.channel, false)?;
+            // A later local install or rollback takes precedence.
+            if pointers(&self.root)?.as_ref() == Some(&self.next) {
+                write_atomic(&self.root, POINTERS, &prior, true)?;
+            }
+            Ok(())
+        };
+        if restore().is_err() {
+            eprintln!("Could not restore the installation after daemon update cancellation");
+        }
+    }
+}
+
+pub(super) struct ActivationCheck<'a> {
+    pub(super) running: &'a Path,
+    pub(super) authorize: &'a dyn Fn() -> bool,
+}
+
 pub(super) fn execute(
     source: &Source,
     root: &Path,
@@ -298,22 +335,50 @@ pub(super) fn execute(
     key: &VerifyingKey,
     raw: &[u8],
 ) -> Result<serde_json::Value> {
+    activate(source, root, metadata, checkpoint, key, raw, None).map(|(value, _)| value)
+}
+
+pub(super) fn activate(
+    source: &Source,
+    root: &Path,
+    metadata: &Metadata,
+    checkpoint: &Checkpoint,
+    key: &VerifyingKey,
+    raw: &[u8],
+    check: Option<ActivationCheck<'_>>,
+) -> Result<(serde_json::Value, Option<UndoActivation>)> {
     let root_path = root.canonicalize()?;
     let state_path = source.state_dir.canonicalize()?;
     ensure!(
         !root_path.starts_with(&state_path) && !state_path.starts_with(&root_path),
         "Install root and update state must be separate"
     );
-    let _root_lock = hold_root(root, &source.channel, true)?;
+    let root_lock = hold_root(root, &source.channel, check.is_none())?;
     let prior = pointers(root)?;
     let generation = Generation::from_checkpoint(checkpoint);
+    if let Some(check) = &check {
+        let active = &prior.as_ref().context("No active installation")?.active;
+        ensure!(
+            active.version == env!("CARGO_PKG_VERSION")
+                && active.path(&root_path)?.join("pilsner") == check.running,
+            "The active installation changed during update"
+        );
+        verify_generation(root, active, key, &source.channel)?;
+        use std::os::unix::fs::MetadataExt;
+        let running = fs::metadata("/proc/self/exe")?;
+        let installed = fs::metadata(check.running)?;
+        ensure!(
+            running.dev() == installed.dev() && running.ino() == installed.ino(),
+            "The active executable is not the running daemon"
+        );
+    }
     if let Some(prior) = &prior {
         if generation == prior.active {
             let _state_lock = lock_state(&source.state_dir)?;
             require_checkpoint(&source.state_dir, checkpoint)?;
             check_current(metadata, now()?)?;
             verify_generation(root, &prior.active, key, &source.channel)?;
-            return result(root, prior);
+            return Ok((result(root, prior)?, None));
         }
         ensure!(
             generation.sequence > prior.active.sequence
@@ -367,6 +432,10 @@ pub(super) fn execute(
         sync_directory(&destination)?;
         sync_directory(root)?;
     }
+    if let Some(check) = &check {
+        ensure!((check.authorize)(), "Daemon update authority changed");
+        verify_daemon_version(&destination.join("pilsner"), &generation.version, root)?;
+    }
     let _state_lock = lock_state(&source.state_dir)?;
     require_checkpoint(&source.state_dir, checkpoint)?;
     check_current(metadata, now()?)?;
@@ -374,10 +443,56 @@ pub(super) fn execute(
     let pointers = Pointers {
         schema: 1,
         active: generation,
-        previous: prior.map(|p| p.active),
+        previous: prior.as_ref().map(|p| p.active.clone()),
     };
-    write_atomic(root, POINTERS, &pointers, replace)?;
-    result(root, &pointers)
+    let value = result(root, &pointers)?;
+    if let Some(check) = &check {
+        ensure!((check.authorize)(), "Daemon update authority changed");
+    }
+    let undo = check.map(|_| UndoActivation {
+        root: root_path,
+        channel: source.channel.clone(),
+        prior,
+        next: pointers.clone(),
+    });
+    let written = write_atomic(root, POINTERS, &pointers, replace);
+    // Drop the file lock before the undo guard can try to restore the old pointer.
+    drop(root_lock);
+    written?;
+    Ok((value, undo))
+}
+
+fn verify_daemon_version(executable: &Path, expected: &str, root: &Path) -> Result<()> {
+    use std::process::{Command, Stdio};
+    let output = tempfile::tempfile_in(root)?;
+    let mut child = Command::new(executable)
+        .arg("--version")
+        .env_clear()
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::from(output.try_clone()?))
+        .spawn()?;
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            bail!("Replacement version probe timed out");
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    use std::io::{Seek, SeekFrom};
+    let mut output = output;
+    output.seek(SeekFrom::Start(0))?;
+    let output = read_bounded(output, 128)?;
+    ensure!(
+        status.success() && std::str::from_utf8(&output)?.trim() == format!("pilsner {expected}"),
+        "Replacement executable does not report the signed version"
+    );
+    Ok(())
 }
 
 pub(super) fn rollback(root: &Path, trust: &Path, channel: &str) -> Result<serde_json::Value> {

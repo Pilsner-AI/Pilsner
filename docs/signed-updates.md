@@ -124,3 +124,47 @@ selected CLI and an authenticated terminal worker socket in a fresh test home
 after each switch. The two fixtures reuse the same executable build; this
 tests the selection and switching mechanism without claiming that different
 released versions have been tested together.
+
+## Opt in to an update from the app
+
+On Linux x86_64, a loopback daemon started by `"$active_cli" daemon start`
+can update its private installation and restart at the same address.
+Place a mode-0600 `daemon-update.json` file in that daemon's Pilsner home.
+Use absolute paths without symlinks and owner-only permissions for the
+configuration, input files and both directories.
+
+```json
+{
+  "installRoot": "/home/operator/pilsner-install",
+  "stateDir": "/home/operator/pilsner-update-state",
+  "trustKey": "/home/operator/pilsner-update-key.pub",
+  "channel": "stable",
+  "metadataUrl": "https://updates.example/stable.json"
+}
+```
+
+Optionally add `tlsCaFile` to use private HTTPS roots. For an offline
+rehearsal, replace `metadataUrl` and `tlsCaFile` with `metadata` and
+`package`, pointing to the signed envelope and archive. Start or restart
+the daemon from the verified active executable after provisioning the file.
+The ability is advertised to the local owner only. The app cannot select
+a source, key, package, or target version.
+
+The app receives progress for its request and then the install result. A
+success response precedes shutdown so the app can reconnect and verify the
+new process and version. The supervisor preserves terminals and checks
+that the replacement reports the existing server ID and signed version.
+If the response cannot be delivered or the replacement fails verification,
+the supervisor tries to restore the previous install pointer. The accepted
+metadata checkpoint is retained. Use `update status` to verify and select
+the active generation before starting it again after a failed replacement.
+
+The offline wire rehearsal takes two local CLI builds reporting different
+versions and the matching terminal worker. Pass the dependency tree and
+both frozen Paseo sources to also validate the captured frames against the
+pinned codecs:
+
+```sh
+python3 -B tests/daemon_update_journey.py OLD_CLI NEW_CLI TERMINAL_WORKER \
+  --sdk WORKSPACE_DEPS PASEO_0201 PASEO_MAIN
+```

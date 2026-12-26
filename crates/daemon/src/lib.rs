@@ -184,8 +184,9 @@ struct Host {
     password_checks: Arc<tokio::sync::Semaphore>,
     password_sessions: password::Sessions,
     stop: watch::Sender<bool>,
-    supervisor: Option<RestartSupervisor>,
-    restart: std::sync::Mutex<Option<RestartReservation>>,
+    supervisor: Option<ReserveRestart>,
+    restart: std::sync::Mutex<Option<RestartPlan>>,
+    updater: Option<DaemonUpdater>,
     events: broadcast::Sender<Value>,
     provider_updates: provider_installation::Updates,
     presence: attention::Presence,
@@ -238,6 +239,10 @@ impl Host {
     }
 
     fn request_restart(&self, reservation: RestartReservation) -> bool {
+        self.request_replacement((reservation, None))
+    }
+
+    fn request_replacement(&self, plan: RestartPlan) -> bool {
         // A concurrent shutdown must not be turned into a restart. Only the
         // first transition may transfer the lifecycle lock to the supervisor.
         self.stop.send_if_modified(|stopping| {
@@ -247,7 +252,7 @@ impl Host {
             let Ok(mut permit) = self.restart.lock() else {
                 return false;
             };
-            *permit = Some(reservation);
+            *permit = Some(plan);
             *stopping = true;
             true
         })
@@ -315,7 +320,28 @@ pub async fn serve_with_policy(
 
 /// Held from preflight through shutdown and replacement readiness.
 pub type RestartReservation = Box<dyn Send>;
-type RestartSupervisor = Arc<dyn Fn(&Endpoint) -> Option<RestartReservation> + Send + Sync>;
+/// The installer retains rollback information until the replacement is ready.
+pub struct PendingDaemonUpdate {
+    pub executable: PathBuf,
+    pub version: String,
+    pub commit: Box<dyn FnOnce() + Send>,
+}
+pub type UpdateAuthorization = Box<dyn Fn() -> bool + Send>;
+pub type InstallDaemonUpdate =
+    Box<dyn FnOnce(UpdateAuthorization) -> Result<PendingDaemonUpdate> + Send>;
+pub type DaemonUpdater = Box<
+    dyn Fn() -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<InstallDaemonUpdate>> + Send>,
+        > + Send
+        + Sync,
+>;
+type RestartPlan = (RestartReservation, Option<PendingDaemonUpdate>);
+type ReserveRestart = Arc<dyn Fn(&Endpoint) -> Option<RestartReservation> + Send + Sync>;
+
+struct RestartSupervisor {
+    reserve: ReserveRestart,
+    updater: Option<DaemonUpdater>,
+}
 
 /// Only a background launcher able to verify and replace its own worker
 /// should supply a supervisor. A normal stop never returns a reservation.
@@ -324,13 +350,17 @@ pub async fn serve_supervised(
     listen: Option<String>,
     web: Option<PathBuf>,
     reserve: impl Fn(&Endpoint) -> Option<RestartReservation> + Send + Sync + 'static,
-) -> Result<Option<(Endpoint, RestartReservation)>> {
+    updater: Option<DaemonUpdater>,
+) -> Result<Option<(Endpoint, RestartPlan)>> {
     serve_inner(
         home,
         listen,
         web,
         Arc::new(access::Community),
-        Some(Arc::new(reserve)),
+        Some(RestartSupervisor {
+            reserve: Arc::new(reserve),
+            updater,
+        }),
         None,
     )
     .await
@@ -343,7 +373,7 @@ async fn serve_inner(
     policy: Arc<dyn access::AccessPolicy>,
     supervisor: Option<RestartSupervisor>,
     tailnet: Option<tailscale::Controller>,
-) -> Result<Option<(Endpoint, RestartReservation)>> {
+) -> Result<Option<(Endpoint, RestartPlan)>> {
     init_home(&home)?;
     let runtime = home.join("runtime");
     let lock = fs::OpenOptions::new()
@@ -439,7 +469,10 @@ async fn serve_inner(
         reload_lock: Mutex::new(overridden_listen),
         remote_listener: !addr.ip().is_loopback(),
         stop,
-        supervisor,
+        supervisor: supervisor
+            .as_ref()
+            .map(|supervisor| supervisor.reserve.clone()),
+        updater: supervisor.and_then(|supervisor| supervisor.updater),
         restart: std::sync::Mutex::new(None),
         events,
         provider_updates: Default::default(),

@@ -119,11 +119,17 @@ pub(super) async fn worker(
         check_launch_listener(&original, &check, Listener::Loopback).ok()?;
         Some(Box::new(guard))
     };
-    let replacement =
-        pilsner_daemon::serve_supervised(home.clone(), launch.listen, launch.web.clone(), reserve)
-            .await
-            .map_err(pilsner_daemon::operational_failure)?;
-    if let Some((old, _reservation)) = replacement {
+    let updater = crate::release_update::daemon_updater(&home);
+    let replacement = pilsner_daemon::serve_supervised(
+        home.clone(),
+        launch.listen,
+        launch.web.clone(),
+        reserve,
+        updater,
+    )
+    .await
+    .map_err(pilsner_daemon::operational_failure)?;
+    if let Some((old, (_reservation, update))) = replacement {
         // Keep the original loopback address even if the first launch used
         // port zero. Existing clients reconnect through that exact origin.
         let next = Launch {
@@ -134,15 +140,23 @@ pub(super) async fn worker(
             check_home(&home).is_ok_and(|present| present),
             "Daemon home changed during restart"
         );
-        start_local(
+        if let Some(update) = &update {
+            crate::release_update::verify_daemon_replacement(&home, update)
+                .map_err(|_| anyhow!("The daemon replacement could not be verified"))?;
+        }
+        start_local_with_replacement(
             &home,
             next,
             Instant::now() + Duration::from_secs(45),
             Some(&old),
             Listener::Loopback,
+            update.as_ref(),
         )
         .await
         .map_err(|Failure(_, message)| anyhow!("{message}"))?;
+        if let Some(update) = update {
+            (update.commit)();
+        }
     }
     Ok(())
 }
@@ -582,6 +596,17 @@ async fn start_local(
     previous: Option<&Endpoint>,
     listener: Listener,
 ) -> Outcome<(Ready, bool)> {
+    start_local_with_replacement(home, launch, end, previous, listener, None).await
+}
+
+async fn start_local_with_replacement(
+    home: &Path,
+    launch: Launch,
+    end: Instant,
+    previous: Option<&Endpoint>,
+    listener: Listener,
+    update: Option<&pilsner_daemon::PendingDaemonUpdate>,
+) -> Outcome<(Ready, bool)> {
     if let Some(ready) = wait_ready(home, end, listener).await? {
         return if previous.is_none() {
             Ok((ready, false))
@@ -594,7 +619,11 @@ async fn start_local(
         return Err(START_FAILED);
     }
     let log = open_log(home)?;
-    let mut command = Command::new(std::env::current_exe().map_err(|_| START_FAILED)?);
+    let executable = match update {
+        Some(update) => update.executable.clone(),
+        None => std::env::current_exe().map_err(|_| START_FAILED)?,
+    };
+    let mut command = Command::new(executable);
     command
         .arg("--home")
         .arg(home)
@@ -642,6 +671,11 @@ async fn start_local(
                 .is_some_and(|old| old.pid == pid || old.server_id != ready.endpoint.server_id)
             {
                 return Err(REPLACED);
+            }
+            if update.is_some_and(|update| ready.snapshot["version"] != update.version) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(START_FAILED);
             }
             return Ok((ready, true));
         }

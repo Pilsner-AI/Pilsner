@@ -13,6 +13,7 @@ pub(super) mod client_presence;
 mod close_items;
 pub(crate) mod creation;
 mod daemon_settings;
+mod daemon_update;
 pub(super) mod directory;
 mod directory_live;
 pub(super) mod directory_sync;
@@ -632,6 +633,9 @@ async fn authenticate(
     }
     if client_presence::authorized(host, &actor, local_owner) {
         info["features"]["connectedClients"] = json!(true);
+    }
+    if host.updater.is_some() && daemon_update::authorized(host, &actor, local_owner) {
+        info["features"]["daemonSelfUpdate"] = json!(true);
     }
     password_management::update_info(host, &actor, &mut info).await;
     send(ws, session_frame("status", info.clone())).await?;
@@ -1353,6 +1357,7 @@ pub(super) async fn session(
         setup_blocked: capabilities["workspace_setup_blocked"] == true,
         ..Default::default()
     };
+    let mut daemon_update = daemon_update::Operation::default();
     loop {
         if password_lease
             .as_ref()
@@ -1363,6 +1368,12 @@ pub(super) async fn session(
         }
         tokio::select! {
             _=stop.changed()=>break,
+            event=daemon_update.next()=>{
+                match daemon_update.deliver(&h,&principal,local_owner,&mut ws,event).await {
+                    Ok(false)=>{},
+                    Ok(true)|Err(_)=>break,
+                }
+            },
             _=async {
                 if let Some(ingress) = &mut ingress { ingress.closed().await; }
                 else { std::future::pending::<()>().await; }
@@ -1991,6 +2002,10 @@ pub(super) async fn session(
                                         close_items::reply(&host,&actor,lease.as_ref(),&request,size).await
                                     });
                                 }
+                                continue;
+                            }
+                            Some(daemon_update::REQUEST) => {
+                                if daemon_update.start(&h,&principal,local_owner,&mut ws,m,text.len()).await.is_err(){break;}
                                 continue;
                             }
                             Some(lifecycle::SHUTDOWN | lifecycle::RESTART) => {

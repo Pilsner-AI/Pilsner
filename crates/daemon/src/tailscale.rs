@@ -407,7 +407,7 @@ mod tests {
         executable: &Path,
     ) -> Result<(
         crate::Endpoint,
-        tokio::task::JoinHandle<Result<Option<(crate::Endpoint, crate::RestartReservation)>>>,
+        tokio::task::JoinHandle<Result<Option<(crate::Endpoint, crate::RestartPlan)>>>,
     )> {
         let mut controller = Controller::new(home);
         controller.executable = executable.to_owned();

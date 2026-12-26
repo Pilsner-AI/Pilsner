@@ -14,6 +14,8 @@ use std::{
 };
 use tempfile::NamedTempFile;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod daemon;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod install;
 
 const TARGET: &str = "linux-x86_64";
@@ -115,7 +117,7 @@ struct Metadata {
     archive: Archive,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Archive {
     file: String,
@@ -539,7 +541,11 @@ fn finalize(
 }
 
 fn read_trust_key(path: &Path) -> Result<VerifyingKey> {
-    let data = read_bounded(open_input(path)?, 128)?;
+    read_key(open_input(path)?)
+}
+
+fn read_key(file: File) -> Result<VerifyingKey> {
+    let data = read_bounded(file, 128)?;
     let bytes =
         hex::<32>(std::str::from_utf8(&data)?.trim()).context("Invalid update public key")?;
     let key = VerifyingKey::from_bytes(&bytes).context("Invalid update public key")?;
@@ -626,4 +632,27 @@ pub(super) async fn execute(options: &Options) -> Result<serde_json::Value> {
         "available": latest > installed, "current_version": env!("CARGO_PKG_VERSION"),
         "metadata": metadata, "staged_archive": path
     }))
+}
+
+pub(super) fn daemon_updater(home: &Path) -> Option<pilsner_daemon::DaemonUpdater> {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    return daemon::updater(home);
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    {
+        let _ = home;
+        None
+    }
+}
+
+pub(super) fn verify_daemon_replacement(
+    home: &Path,
+    update: &pilsner_daemon::PendingDaemonUpdate,
+) -> Result<()> {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    return daemon::verify_replacement(home, update);
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    {
+        let _ = (home, update);
+        bail!("Daemon update is unavailable on this platform");
+    }
 }
