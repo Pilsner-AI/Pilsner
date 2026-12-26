@@ -136,3 +136,12 @@ failures for these full spec files: `appearance-font-family.spec.ts`,
 `new-workspace-entry.spec.ts`, `settings-navigation.spec.ts`,
 `settings-toggle-tab-regression.spec.ts`, and `startup-loading.spec.ts`.
 Their report is `browser-153-host/report.json`.
+
+Additional complete reports with zero skips, retries and failures covered
+`chat-outline.spec.ts`, `composer-attachments.spec.ts`,
+`settings-host-page.spec.ts`, `sidebar-settings-places.spec.ts`,
+`usage-modal.spec.ts`, `usage-sidebar-item.spec.ts`,
+`agent-tab-image-stability.spec.ts`, and the focused
+`agent-consecutive-turns.spec.ts` runs. Their reports are under
+`browser-154-git-outline`, `browser-154-ui-first`, `browser-157-settings`,
+`browser-157-usage`, `browser-159-cleanup`, and `browser-159-composer`.

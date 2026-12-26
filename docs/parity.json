@@ -9846,9 +9846,12 @@
     "capability": "chat-outline.spec.ts",
     "source": "paseo/packages/app/e2e/browser/chat-outline.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/browser-rust-20261226.md",
+      "apps/workspace/packages/app/e2e/browser/chat-outline.spec.ts"
+    ]
   },
   {
     "id": "WEB-0261D162B66D",
@@ -9867,9 +9870,12 @@
     "capability": "usage-sidebar-item.spec.ts",
     "source": "paseo/packages/app/e2e/browser/usage-sidebar-item.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/browser-rust-20261226.md",
+      "apps/workspace/packages/app/e2e/browser/usage-sidebar-item.spec.ts"
+    ]
   },
   {
     "id": "WEB-03D17D397833",
@@ -9978,9 +9984,12 @@
     "capability": "composer-attachments.spec.ts",
     "source": "paseo/packages/app/e2e/browser/composer-attachments.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/browser-rust-20261226.md",
+      "apps/workspace/packages/app/e2e/browser/composer-attachments.spec.ts"
+    ]
   },
   {
     "id": "WEB-0C564D02915D",
@@ -10527,9 +10536,12 @@
     "capability": "agent-tab-image-stability.spec.ts",
     "source": "paseo/packages/app/e2e/browser/agent-tab-image-stability.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/browser-rust-20261226.md",
+      "apps/workspace/packages/app/e2e/browser/agent-tab-image-stability.spec.ts"
+    ]
   },
   {
     "id": "WEB-34325D8100CF",
@@ -11278,9 +11290,12 @@
     "capability": "sidebar-settings-places.spec.ts",
     "source": "paseo/packages/app/e2e/browser/sidebar-settings-places.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/browser-rust-20261226.md",
+      "apps/workspace/packages/app/e2e/browser/sidebar-settings-places.spec.ts"
+    ]
   },
   {
     "id": "WEB-69EFE8F49FFE",
@@ -11431,9 +11446,12 @@
     "capability": "settings-host-page.spec.ts",
     "source": "paseo/packages/app/e2e/browser/settings-host-page.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/browser-rust-20261226.md",
+      "apps/workspace/packages/app/e2e/browser/settings-host-page.spec.ts"
+    ]
   },
   {
     "id": "WEB-79551879E6FB",
@@ -11560,9 +11578,12 @@
     "capability": "usage-modal.spec.ts",
     "source": "paseo/packages/app/e2e/browser/usage-modal.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/browser-rust-20261226.md",
+      "apps/workspace/packages/app/e2e/browser/usage-modal.spec.ts"
+    ]
   },
   {
     "id": "WEB-854606CC3ADD",
