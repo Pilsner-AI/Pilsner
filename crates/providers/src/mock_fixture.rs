@@ -9,6 +9,7 @@ const STREAM_CHUNKS: &str = "mockStreamingAssistantChunks";
 const REASONING: &str = "mockReasoningResponse";
 const INTERVAL: &str = "mockStreamingAssistantIntervalMs";
 const REJECTIONS: &str = "mockPromptRejections";
+const REWIND_ERROR: &str = "mockRewindError";
 const MAX_BYTES: usize = 256 * 1024;
 const MAX_RESPONSES: usize = 100;
 const MAX_CHUNKS: usize = 16_384;
@@ -25,6 +26,7 @@ pub struct MockFixture {
     interval: u64,
     cursor: usize,
     prompt_rejections: u8,
+    rewind_error: Option<String>,
 }
 
 fn invalid() -> ProviderError {
@@ -35,7 +37,14 @@ impl MockFixture {
     pub fn supports_key(key: &str) -> bool {
         matches!(
             key,
-            RESPONSE | RESPONSES | STREAM | STREAM_CHUNKS | REASONING | INTERVAL | REJECTIONS
+            RESPONSE
+                | RESPONSES
+                | STREAM
+                | STREAM_CHUNKS
+                | REASONING
+                | INTERVAL
+                | REJECTIONS
+                | REWIND_ERROR
         )
     }
 
@@ -80,6 +89,13 @@ impl MockFixture {
                     config.stream = Some(list.iter().map(&mut text).collect::<Result<_, _>>()?);
                 }
                 REASONING => config.reasoning = Some(text(value)?),
+                REWIND_ERROR => {
+                    let message = text(value)?;
+                    if message.len() > 1024 || message.chars().any(char::is_control) {
+                        return Err(invalid());
+                    }
+                    config.rewind_error = (!message.is_empty()).then_some(message);
+                }
                 INTERVAL => {
                     config.interval = value
                         .as_u64()
@@ -105,6 +121,10 @@ impl MockFixture {
 
     pub fn prompt_rejections(&self) -> u8 {
         self.prompt_rejections
+    }
+
+    pub fn rewind_error(&self) -> Option<&str> {
+        self.rewind_error.as_deref()
     }
 
     pub fn has_response_sequence(&self) -> bool {

@@ -293,6 +293,8 @@ impl Host {
             snapshot["capabilities"]["supportsDynamicModes"] = json!(!modes.is_empty());
             if mock_rewind {
                 snapshot["capabilities"]["supportsRewindConversation"] = json!(true);
+                snapshot["capabilities"]["supportsRewindFiles"] = json!(true);
+                snapshot["capabilities"]["supportsRewindBoth"] = json!(true);
             }
             snapshot["availableModes"] = json!(modes);
         }

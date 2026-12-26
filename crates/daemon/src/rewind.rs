@@ -54,7 +54,9 @@ impl Host {
             return Ok(json!({"ok":true,"keptOriginal":true}));
         }
         ensure!(
-            args["mode"] == "conversation",
+            args["mode"] == "conversation"
+                || (launch.provider == Provider::Mock
+                    && matches!(args["mode"].as_str(), Some("files" | "both"))),
             "only conversation rewind is supported"
         );
         let target = string(args, "messageId")?
@@ -62,6 +64,9 @@ impl Host {
             .context("invalid prompt reference")?
             .parse::<i64>()?;
         if launch.provider == Provider::Mock {
+            if let Some(message) = launch.mock_fixture.as_ref().and_then(|f| f.rewind_error()) {
+                anyhow::bail!("{message}");
+            }
             ensure!(
                 agent.session_id.is_some()
                     && !matches!(agent.status.as_str(), "initializing" | "running"),
@@ -69,7 +74,14 @@ impl Host {
             );
             let aid = id.clone();
             let provider = agent.provider.clone();
+            let files_only = args["mode"] == "files";
             let key = key.to_owned();
+            if files_only {
+                self.db
+                    .call(move |db| db.check_mock_file_target(&aid, &key, target, &provider))
+                    .await?;
+                return Ok(json!({"ok":true}));
+            }
             let marker = self
                 .db
                 .call(move |db| db.rewind_mock(&aid, &key, target, &provider))

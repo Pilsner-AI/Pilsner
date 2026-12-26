@@ -71,6 +71,26 @@ impl Store {
         Ok(operation)
     }
 
+    /// The Mock provider never edits a file. Validate the same active prompt
+    /// boundary as a conversation rewind, then discard the tentative receipt.
+    pub fn check_mock_file_target(
+        &mut self,
+        agent: &str,
+        key: &str,
+        target: i64,
+        provider: &str,
+    ) -> Result<()> {
+        let tx = self
+            .0
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        ensure!(
+            Self::reserve_rewind_in(&tx, agent, key, target, provider)?.is_some(),
+            "request already used for a conversation rewind"
+        );
+        tx.rollback()?;
+        Ok(())
+    }
+
     /// The synthetic provider has no external state to confirm. Commit the
     /// receipt and retirement atomically, so a restart cannot leave a pending fork.
     pub fn rewind_mock(
