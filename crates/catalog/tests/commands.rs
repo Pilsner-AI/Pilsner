@@ -22,6 +22,30 @@ fn context(root: &TempDir) -> DiscoveryContext {
 }
 
 #[tokio::test]
+async fn mock_lists_the_built_in_command_without_executable_discovery() {
+    let root = TempDir::new().unwrap();
+    let profile = Profile::new(Adapter::Mock, "missing-mock");
+    let mut disabled = profile.clone();
+    disabled.enabled = false;
+    let catalog = Catalog::new(CatalogConfig {
+        profiles: [("mock".into(), profile), ("disabled-mock".into(), disabled)].into(),
+        ..CatalogConfig::default()
+    })
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(catalog.commands("mock", &context(&root)).await.unwrap()).unwrap(),
+        json!([{"name":"mock","description":"Reply without starting a turn","argumentHint":"handled-command","kind":"command"}])
+    );
+    assert!(
+        catalog
+            .commands("disabled-mock", &context(&root))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
 async fn codex_lists_enabled_skills_without_starting_a_thread_and_reuses_the_inventory() {
     let root = TempDir::new().unwrap();
     fixture(

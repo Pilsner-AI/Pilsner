@@ -91,6 +91,14 @@ impl Catalog {
             .get(provider)
             .context("Unknown provider ID")?
             .profile;
+        if profile.enabled && profile.adapter == Adapter::Mock {
+            return Ok(vec![SlashCommand {
+                name: "mock".into(),
+                description: "Reply without starting a turn".into(),
+                argument_hint: "handled-command".into(),
+                kind: SlashCommandKind::Command,
+            }]);
+        }
         if !profile.enabled
             || !profile.probe
             // Muse's skill/list is scoped to a session; a catalog query must not create one.
