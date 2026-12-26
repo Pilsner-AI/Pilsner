@@ -265,19 +265,23 @@ export interface StreamingReplyAgent extends MockAgentWorkspace {
 }
 
 /**
- * A mock agent with no history whose reply streams one word every 100 ms. At 2,000 words the
- * reply outlasts the test's timeout, so it is still streaming however long the app takes to
- * reconnect. The test ends the turn with {@link stopStreamingReply}.
+ * A mock agent with no history whose reply outlasts the test. The test ends the
+ * turn with {@link stopStreamingReply}.
  */
 export async function seedStreamingReplyAgent(): Promise<StreamingReplyAgent> {
-  const reply = Array.from({ length: 2_000 }, (_unused, index) => `word${index}`).join(" ");
+  const words = Array.from({ length: 2_000 }, (_unused, index) => `word${index}`);
   const agent = await seedMockAgentWorkspace({
     repoPrefix: "reply-reconnect-",
     title: "Reply through reconnect",
-    featureValues: {
-      mockStreamingAssistantResponse: reply,
-      mockStreamingAssistantIntervalMs: 100,
-    },
+    featureValues: process.env.PILSNER_E2E_BINARY
+      ? {
+          mockStreamingAssistantChunks: words.map((word, index) => (index ? ` ${word}` : word)),
+          mockStreamingAssistantIntervalMs: 60,
+        }
+      : {
+          mockStreamingAssistantResponse: words.join(" "),
+          mockStreamingAssistantIntervalMs: 100,
+        },
   });
   return {
     ...agent,

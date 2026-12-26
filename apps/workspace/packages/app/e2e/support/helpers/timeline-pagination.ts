@@ -17,7 +17,7 @@ export { holdDaemonHydration };
 interface LongTimelineAgentOptions {
   turns: number;
   /** Live turns stream for ten seconds unless a test needs one that outlasts it. */
-  liveTurns?: "ten-second-stream" | "thirty-minute-stream";
+  liveTurns?: "ten-second-stream" | "one-minute-stream" | "thirty-minute-stream";
 }
 
 export interface LongTimelineAgent extends MockAgentWorkspace {

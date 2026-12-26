@@ -8,29 +8,35 @@ import {
 import type { Page } from "@playwright/test";
 import { test, expect } from "../support/fixtures";
 import { expectComposerVisible } from "../support/helpers/composer";
+import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 import { scrollChatAwayFromBottom } from "../support/helpers/agent-bottom-anchor";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 
-test.use({
-  e2eDaemonConfig: {
-    version: 1,
-    agents: {
-      providers: Object.fromEntries(
-        [
-          "claude",
-          "codex",
-          "copilot",
-          "opencode",
-          "pi",
-          "omp",
-          "antigravity",
-          "hoplite",
-          "muse",
-        ].map((id) => [id, { enabled: false }]),
-      ),
+import { useSyntheticProviderHost } from "../support/helpers/synthetic-provider-host";
+
+if (process.env.PILSNER_E2E_BINARY) useSyntheticProviderHost();
+else {
+  test.use({
+    e2eDaemonConfig: {
+      version: 1,
+      agents: {
+        providers: Object.fromEntries(
+          [
+            "claude",
+            "codex",
+            "copilot",
+            "opencode",
+            "pi",
+            "omp",
+            "antigravity",
+            "hoplite",
+            "muse",
+          ].map((id) => [id, { enabled: false }]),
+        ),
+      },
     },
-  },
-});
+  });
+}
 
 interface ClosingFenceFrameSample {
   text: string;
@@ -162,14 +168,27 @@ function expectStableGeometry(
  */
 test("does not paint a closing fence while it is still being typed", async ({ page }, testInfo) => {
   test.setTimeout(90_000);
+  const gate = process.env.PILSNER_E2E_BINARY ? await installDaemonWebSocketGate(page) : undefined;
   const agent = await seedMockAgentWorkspace({
     repoPrefix: "closing-fence-",
     title: "Closing fence",
     model: "e2e-fast-stream",
+    featureValues: process.env.PILSNER_E2E_BINARY
+      ? {
+          mockStreamingAssistantChunks: [
+            "Here is the first snippet:\n\n",
+            "```ts\nconst answer = 42;\nconsole.log(answer);\n`",
+            "``\n\nAnd a second one:\n\n```sh\necho done\n`",
+            "``\n\nBoth blocks are closed.",
+          ],
+          mockStreamingAssistantIntervalMs: 1_000,
+        }
+      : undefined,
   });
   try {
     await openAgentRoute(page, agent);
     await expectComposerVisible(page);
+    await gate?.waitForServerMessage("fetch_agent_timeline_response");
     const reportPromise = sampleClosingFenceFrames(page);
     await agent.client.sendAgentMessage(
       agent.agentId,
@@ -262,6 +281,9 @@ for (const { label, markdown, expectedCode, expectedPartialFenceLines } of [
   });
 }
 
+const FINISHED_REASONING =
+  "Need to find the scroll container, the layout effect that watches for new messages, and any gesture handler that might fight with programmatic scrolling. Probably a ref on the FlatList plus a near-bottom threshold.";
+
 test("shows the complete reasoning after a streamed turn finishes", async ({ page }, testInfo) => {
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -271,12 +293,14 @@ test("shows the complete reasoning after a streamed turn finishes", async ({ pag
       JSON.stringify({ toolCallDetailLevel: "detailed", autoExpandReasoning: true }),
     );
   });
-  const reasoning =
-    "Need to find the scroll container, the layout effect that watches for new messages, and any gesture handler that might fight with programmatic scrolling. Probably a ref on the FlatList plus a near-bottom threshold.";
+
   const agent = await seedMockAgentWorkspace({
     repoPrefix: "finished-reasoning-",
     title: "Finished reasoning",
     model: "ten-second-stream",
+    featureValues: process.env.PILSNER_E2E_BINARY
+      ? { mockReasoningResponse: FINISHED_REASONING }
+      : undefined,
   });
   const historyClient = await connectDaemonClient<
     Pick<DaemonClient, "connect" | "close" | "fetchAgentTimeline">
@@ -297,11 +321,11 @@ test("shows the complete reasoning after a streamed turn finishes", async ({ pag
       body: JSON.stringify(thoughts, null, 2),
       contentType: "application/json",
     });
-    expect(thoughts[0]?.text).toBe(reasoning);
+    expect(thoughts[0]?.text).toBe(FINISHED_REASONING);
     const expectedCounts = new Map<string, number>();
     for (const thought of thoughts)
       expectedCounts.set(thought.text, (expectedCounts.get(thought.text) ?? 0) + 1);
-    const rendered = page.getByText(reasoning, { exact: true });
+    const rendered = page.getByText(FINISHED_REASONING, { exact: true });
     for (const [text, count] of expectedCounts)
       await expect(page.getByText(text, { exact: true })).toHaveCount(count);
     await expect(rendered.first()).toBeVisible();
@@ -434,6 +458,9 @@ test("manually expands complete reasoning after leaving output following", async
     repoPrefix: "manual-finished-reasoning-",
     title: "Manual finished reasoning",
     model: "ten-second-stream",
+    featureValues: process.env.PILSNER_E2E_BINARY
+      ? { mockReasoningResponse: FINISHED_REASONING }
+      : undefined,
   });
   const historyClient = await connectDaemonClient<
     Pick<DaemonClient, "connect" | "close" | "fetchAgentTimeline">

@@ -18,7 +18,6 @@ import {
   expectComposerDraft,
   expectComposerFocused,
 } from "../support/helpers/composer";
-
 import { openCommandCenter, closeCommandCenter } from "../support/helpers/command-center";
 import { approveClientPluginsInUi } from "../support/helpers/plugin-execution-approval";
 import {
@@ -26,6 +25,9 @@ import {
   expectPromptsDrawnByPlugin,
   withPromptTimelinePlugin,
 } from "../support/helpers/plugin-timeline";
+import { useSyntheticProviderHost } from "../support/helpers/synthetic-provider-host";
+
+useSyntheticProviderHost();
 
 const MAC_USER_AGENT =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
@@ -270,6 +272,7 @@ test("counts and steps through every match in the chat, not just the selected me
 });
 
 test("finds text in a prompt a timeline plugin draws", async ({ page }, testInfo) => {
+  test.skip(Boolean(process.env.PILSNER_E2E_BINARY), "Rust does not load directory timeline plugins.");
   testInfo.setTimeout(120_000);
   const agent = await seedMockAgentWorkspace({
     repoPrefix: "chat-find-plugin-prompt-",

@@ -5,6 +5,8 @@ use std::{collections::BTreeMap, time::Duration};
 const RESPONSE: &str = "mockAssistantResponse";
 const RESPONSES: &str = "mockAssistantResponses";
 const STREAM: &str = "mockStreamingAssistantResponse";
+const STREAM_CHUNKS: &str = "mockStreamingAssistantChunks";
+const REASONING: &str = "mockReasoningResponse";
 const INTERVAL: &str = "mockStreamingAssistantIntervalMs";
 const REJECTIONS: &str = "mockPromptRejections";
 const MAX_BYTES: usize = 256 * 1024;
@@ -19,6 +21,7 @@ pub struct MockFixture {
     response: Option<String>,
     responses: Vec<String>,
     stream: Option<Vec<String>>,
+    reasoning: Option<String>,
     interval: u64,
     cursor: usize,
     prompt_rejections: u8,
@@ -30,7 +33,10 @@ fn invalid() -> ProviderError {
 
 impl MockFixture {
     pub fn supports_key(key: &str) -> bool {
-        matches!(key, RESPONSE | RESPONSES | STREAM | INTERVAL | REJECTIONS)
+        matches!(
+            key,
+            RESPONSE | RESPONSES | STREAM | STREAM_CHUNKS | REASONING | INTERVAL | REJECTIONS
+        )
     }
 
     pub fn parse(options: &BTreeMap<String, Value>) -> Result<Self, ProviderError> {
@@ -57,7 +63,23 @@ impl MockFixture {
                         .ok_or_else(invalid)?;
                     config.responses = list.iter().map(&mut text).collect::<Result<_, _>>()?;
                 }
-                STREAM => config.stream = Some(chunks(&text(value)?)),
+                STREAM => {
+                    if config.stream.is_some() {
+                        return Err(invalid());
+                    }
+                    config.stream = Some(chunks(&text(value)?));
+                }
+                STREAM_CHUNKS => {
+                    if config.stream.is_some() {
+                        return Err(invalid());
+                    }
+                    let list = value
+                        .as_array()
+                        .filter(|list| !list.is_empty() && list.len() <= MAX_CHUNKS)
+                        .ok_or_else(invalid)?;
+                    config.stream = Some(list.iter().map(&mut text).collect::<Result<_, _>>()?);
+                }
+                REASONING => config.reasoning = Some(text(value)?),
                 INTERVAL => {
                     config.interval = value
                         .as_u64()
@@ -95,6 +117,10 @@ impl MockFixture {
 
     pub fn advance(&mut self) {
         self.set_prior_prompts(self.cursor + 1);
+    }
+
+    pub(crate) fn reasoning(&self) -> Option<String> {
+        self.reasoning.clone()
     }
 
     pub(crate) fn output(
@@ -216,6 +242,43 @@ fn chunks(text: &str) -> Vec<String> {
         unread = &unread[leading + end..];
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn explicit_chunks_keep_markdown_boundaries_and_respect_duration_limit() {
+        let scripted = BTreeMap::from([
+            (STREAM_CHUNKS.to_owned(), json!(["`", "``\n\nDone"])),
+            (INTERVAL.to_owned(), json!(1000)),
+            (REASONING.to_owned(), json!("Check the closing fence.")),
+        ]);
+        let fixture = MockFixture::parse(&scripted).unwrap();
+        assert_eq!(
+            fixture.output("prompt", None),
+            Some((
+                vec!["`".into(), "``\n\nDone".into()],
+                Duration::from_secs(1)
+            ))
+        );
+        assert_eq!(
+            fixture.reasoning().as_deref(),
+            Some("Check the closing fence.")
+        );
+
+        let too_long = BTreeMap::from([
+            (STREAM_CHUNKS.to_owned(), json!(vec!["word"; 121])),
+            (INTERVAL.to_owned(), json!(1000)),
+        ]);
+        assert!(MockFixture::parse(&too_long).is_err());
+
+        let mut conflicting = scripted;
+        conflicting.insert(STREAM.to_owned(), json!("other reply"));
+        assert!(MockFixture::parse(&conflicting).is_err());
+    }
 }
 
 /// Models available only when the host enables a deterministic mock adapter.

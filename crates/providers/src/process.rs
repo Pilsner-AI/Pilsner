@@ -365,11 +365,13 @@ fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
             return;
         }
         let mut chunks = VecDeque::new();
+        let mut reasoning = None;
         let mut interval = interval;
         let mut tasks = fixture
             .todo_stress(&request.prompt)
             .map_or(0..0, |count| 0..count);
         if !request.prompt.is_empty() {
+            reasoning = fixture.reasoning();
             if !tasks.is_empty() {
                 interval = Duration::ZERO;
             } else if let Some((output, delay)) =
@@ -411,7 +413,7 @@ fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
                             return;
                         }
                         Operation::Steer(next) => {
-                            let streaming = !tasks.is_empty() || !chunks.is_empty() || complete_at_next_tick;
+                            let streaming = reasoning.is_some() || !tasks.is_empty() || !chunks.is_empty() || complete_at_next_tick;
                             let text = if streaming {
                                 format!("\nFixture received: {next}\n")
                             } else {
@@ -429,10 +431,12 @@ fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
                     }
                 }
                 permit = async { sleep_until(due).await; event_tx.reserve().await },
-                    if !tasks.is_empty() || !chunks.is_empty() || complete_at_next_tick =>
+                    if reasoning.is_some() || !tasks.is_empty() || !chunks.is_empty() || complete_at_next_tick =>
                 {
                     let Ok(permit) = permit else { return };
-                    if let Some(index) = tasks.next() {
+                    if let Some(text) = reasoning.take() {
+                        permit.send(ProviderEvent::ReasoningDelta { text });
+                    } else if let Some(index) = tasks.next() {
                         permit.send(ProviderEvent::Todo {
                             text: format!("stress-update-{index}"),
                             completed: index % 2 == 0,

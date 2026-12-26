@@ -34,6 +34,9 @@ import {
   userNavigatesTimelineToHistoryStartWithKeyboard,
   userScrollsTimelineToHistoryStart,
 } from "../support/helpers/timeline-pagination";
+import { useSyntheticProviderHost } from "../support/helpers/synthetic-provider-host";
+
+useSyntheticProviderHost();
 
 test.describe("Agent timeline pagination", () => {
   test("shows spoken words without voice instructions in history, live updates and after reload", async ({
@@ -187,8 +190,11 @@ test.describe("Agent timeline pagination", () => {
 
   test("finishes loading an older page while live output continues", async ({ page }) => {
     test.setTimeout(120_000);
-    // The live turn streams for thirty minutes, so it is still running at every assertion.
-    const agent = await seedLongMockAgentTimeline({ turns: 40, liveTurns: "thirty-minute-stream" });
+    const rustHost = Boolean(process.env.PILSNER_E2E_BINARY);
+    const agent = await seedLongMockAgentTimeline({
+      turns: 40,
+      liveTurns: rustHost ? "one-minute-stream" : "thirty-minute-stream",
+    });
     try {
       const history = await holdOlderHistoryPages(page, agent);
       await openAgentTimeline(page, agent);
@@ -201,7 +207,9 @@ test.describe("Agent timeline pagination", () => {
         (snapshot) => snapshot.status === "running",
       );
       const timeline = page.locator('[data-testid="agent-chat-scroll"]:visible').first();
-      await expect(timeline.getByText("walking through").first()).toBeAttached();
+      await expect(
+        timeline.getByText(rustHost ? "Synthetic stream step" : "walking through").first(),
+      ).toBeAttached();
       history.releasePage(1);
 
       await expect(timeline.getByText(agent.newestOlderPagePrompt, { exact: true })).toBeAttached();

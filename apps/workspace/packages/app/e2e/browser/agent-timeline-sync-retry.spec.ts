@@ -10,6 +10,9 @@ import {
   disconnectViewedTimeline,
   restoreViewedTimelineWithHeldResponse,
 } from "../support/helpers/timeline-resume";
+import { useSyntheticProviderHost } from "../support/helpers/synthetic-provider-host";
+
+useSyntheticProviderHost();
 
 test.describe("Agent timeline sync retry", () => {
   test("a refused catch-up offers a retry that reports pending, failure, and recovery", async ({
