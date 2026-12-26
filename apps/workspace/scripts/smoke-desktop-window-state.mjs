@@ -75,9 +75,9 @@ try {
       .map(name => [name, { disabled: true, probe: false }])),
   }), { mode: 0o600 });
   application = await open();
-  const first = await application.firstWindow();
+  let first = await application.firstWindow();
   await first.locator("#root").waitFor();
-  const firstWindow = await application.browserWindow(first);
+  let firstWindow = await application.browserWindow(first);
   await waitFor(() => firstWindow.evaluate(win => win.isVisible()), "the first window is shown");
   const profile = await application.evaluate(({ app }) => app.getPath("userData"));
   assert.match(profile, /\/Pilsner\/profiles\/[a-f0-9]{64}$/);
@@ -121,14 +121,20 @@ try {
   assert.deepEqual(saved(), { version: 1, bounds: { ...bounds, maximized: false } });
   console.log("PASS: native New Window and Close Window leave the primary geometry untouched.");
 
+  await application.close();
+  application = await open();
+  first = await application.firstWindow();
+  firstWindow = await application.browserWindow(first);
+  assert.deepEqual(await firstWindow.evaluate(win => win.getNormalBounds()), bounds);
+
   fixture.listen(0, "127.0.0.1");
   await once(fixture, "listening");
   const url = name => `http://127.0.0.1:${fixture.address().port}/${name}`;
   const project = join(root, "Orchard");
   mkdirSync(project);
-  const workspace = cli("workspace", "create", project);
-  const { serverId } = JSON.parse(readFileSync(join(home, "runtime/endpoint.json"), "utf8"));
-  await first.goto(new URL(`/h/${serverId}/workspace/${workspace.id}`, first.url()).href);
+  cli("workspace", "create", project);
+  await first.locator('[data-testid^="sidebar-workspace-row-"]')
+    .filter({ hasText: "Orchard", visible: true }).first().click();
   const address = first.getByRole("textbox", { name: "Browser URL" }).filter({ visible: true }).first();
   for (const name of ["one", "two"]) {
     await first.getByTestId("workspace-new-tab-button").filter({ visible: true }).first().click();

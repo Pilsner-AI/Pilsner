@@ -1,10 +1,10 @@
 import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { spawn as nodeSpawn } from "node:child_process";
 import { existsSync as nodeExistsSync, readdirSync as nodeReaddirSync } from "node:fs";
+import { accessSync, constants, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import os from "node:os";
 import path, { posix, win32 } from "node:path";
-import { stripLinuxDesktopRuntimeEnv } from "@getpaseo/server/process";
 import { app, shell } from "electron";
 
 import type {
@@ -35,6 +35,7 @@ export interface EditorTargetRuntimeOptions {
   revealPath?: (path: string) => void;
   loadIcon?: (fileName: string) => Promise<EditorTargetIcon>;
   homeDirectory?: string;
+  iconDirectory?: string;
 }
 
 const RUNTIME_CONTROL_ENV_KEYS = [
@@ -43,6 +44,11 @@ const RUNTIME_CONTROL_ENV_KEYS = [
   "PASEO_SUPERVISED",
   "ELECTRON_RUN_AS_NODE",
   "ELECTRON_NO_ATTACH_CONSOLE",
+  "PILSNER_PASSWORD",
+  "PILSNER_HOST",
+  "PILSNER_HOME",
+  "PILSNER_DESKTOP_CLI",
+  "PILSNER_DESKTOP_RENDERER",
 ] as const;
 
 function createExternalProcessEnv(
@@ -53,7 +59,26 @@ function createExternalProcessEnv(
   for (const key of RUNTIME_CONTROL_ENV_KEYS) {
     delete env[key];
   }
-  stripLinuxDesktopRuntimeEnv(env, { platform });
+  if (platform === "linux") {
+    delete env.CHROME_DESKTOP;
+    delete env.PASEO_DESKTOP_SANDBOX_REASON;
+    const appDir = env.APPDIR ? posix.normalize(env.APPDIR).replace(/\/+$/, "") : "";
+    if (env.APPIMAGE || env.APPDIR) {
+      for (const key of ["APPIMAGE", "APPDIR", "ARGV0", "OWD", "APPIMAGE_LIBRARY_PATH"]) delete env[key];
+      if (appDir.startsWith("/")) {
+        for (const key of ["PATH", "LD_LIBRARY_PATH", "XDG_DATA_DIRS", "GSETTINGS_SCHEMA_DIR"]) {
+          if (!env[key]) continue;
+          const values = env[key].split(key === "LD_LIBRARY_PATH" ? /[:;]/ : ":");
+          const result = values.filter(value => {
+            const candidate = posix.normalize(value);
+            return candidate !== appDir && !candidate.startsWith(appDir + "/");
+          }).join(":");
+          if (result) env[key] = result;
+          else delete env[key];
+        }
+      }
+    }
+  }
   for (const [key, value] of Object.entries(env)) {
     if (value === undefined) {
       delete env[key];
@@ -144,9 +169,13 @@ function iconPath(fileName: string): string {
   return path.resolve(__dirname, "../../../assets/editor-targets", fileName);
 }
 
-async function loadBundledIcon(fileName: string): Promise<EditorTargetIcon> {
-  const bytes = await readFile(iconPath(fileName));
-  return { kind: "image", dataUrl: `data:image/png;base64,${bytes.toString("base64")}` };
+async function loadBundledIcon(fileName: string, directory?: string): Promise<EditorTargetIcon> {
+  try {
+    const bytes = await readFile(directory ? path.join(directory, fileName) : iconPath(fileName));
+    return { kind: "image", dataUrl: `data:image/png;base64,${bytes.toString("base64")}` };
+  } catch {
+    return { kind: "symbol", name: "terminal" };
+  }
 }
 
 export function createEditorTargetRuntime(
@@ -155,11 +184,17 @@ export function createEditorTargetRuntime(
   const platform = options.platform ?? process.platform;
   const env = options.env ?? process.env;
   const pathExists = options.pathExists ?? nodeExistsSync;
+  const executable = options.pathExists ?? ((candidate: string) => {
+    try {
+      accessSync(candidate, platform === "win32" ? constants.F_OK : constants.X_OK);
+      return statSync(candidate).isFile();
+    } catch { return false; }
+  });
   const listDirectory = options.readDirectory ?? readDirectory;
   const spawn = options.spawn ?? spawnProcess;
   const openPath = options.openPath ?? ((targetPath) => shell.openPath(targetPath));
   const revealPath = options.revealPath ?? ((targetPath) => shell.showItemInFolder(targetPath));
-  const loadIcon = options.loadIcon ?? loadBundledIcon;
+  const loadIcon = options.loadIcon ?? (fileName => loadBundledIcon(fileName, options.iconDirectory));
   const homeDirectory = options.homeDirectory ?? os.homedir();
 
   function resolveMacApplicationBundle(applicationName: string): string | null {
@@ -180,9 +215,12 @@ export function createEditorTargetRuntime(
     isAbsolutePath: (targetPath) => isAbsolutePath(targetPath, platform),
     listDirectory,
     expandHomePath: (targetPath) => expandHomePath(targetPath, homeDirectory),
-    resolveCommand: (commands) => resolveExecutable(commands, { env, pathExists, platform }),
+    resolveCommand: (commands) => resolveExecutable(commands, { env, pathExists: executable, platform }),
     async spawnDetached({ command, args }) {
       const commandScript = isWindowsCommandScript(command, platform);
+      if (commandScript && [command, ...args].some(value => /[%!"\r\n]/.test(value))) {
+        throw new Error("The Windows command launcher cannot safely open this path");
+      }
       const launchCommand = commandScript ? escapeWindowsCmdValue(command) : command;
       const launchArgs = commandScript ? args.map(escapeWindowsCmdValue) : [...args];
       await new Promise<void>((resolve, reject) => {

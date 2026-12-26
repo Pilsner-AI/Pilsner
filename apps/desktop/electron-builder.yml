@@ -4,6 +4,7 @@ extraMetadata:
 productName: Pilsner
 electronVersion: 44.12.2
 npmRebuild: false
+beforePack: ./scripts/build-editor-targets.cjs
 publish: null
 protocols:
   - name: Pilsner application link
@@ -14,6 +15,7 @@ directories:
 files:
   - launch.cjs
   - browser.cjs
+  - dist/editor-targets.cjs
   - menu.cjs
   - navigation.cjs
   - preload.cjs
@@ -40,3 +42,5 @@ extraResources:
     to: app-dist
   - from: ../workspace/packages/desktop/assets/icon.png
     to: icon.png
+  - from: ../workspace/packages/desktop/assets/editor-targets
+    to: editor-target-icons

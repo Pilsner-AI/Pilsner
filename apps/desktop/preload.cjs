@@ -1,6 +1,13 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 const desktop = {};
+if (process.isMainFrame && process.argv.includes("--pilsner-editor-targets")) {
+  desktop.editor = {
+    listTargets: input => ipcRenderer.invoke("paseo:editor:listTargets", input),
+    openTarget: input => ipcRenderer.invoke("paseo:editor:openTarget", input),
+    openDefaultApp: input => ipcRenderer.invoke("paseo:editor:openDefaultApp", input),
+  };
+}
 if (process.isMainFrame && process.argv.includes("--pilsner-navigation")) {
   const channel = "pilsner:navigation:open";
   desktop.events = {

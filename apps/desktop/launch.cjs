@@ -8,6 +8,7 @@ const { startDesktopBridge } = require("./stdio-bridge.cjs");
 const { desktopRoute, assets, local, matchesRenderer, scheme } = require("./renderer.cjs");
 const { appId, createWindowState, minimum, profilePath, showWhenReady } = require("./window-state.cjs");
 const { join, resolve } = require("node:path");
+const { existsSync } = require("node:fs");
 
 app.setName("Pilsner");
 const defaultHome = join(app.getPath("home"), ".pilsner");
@@ -37,6 +38,9 @@ let started = false;
 let upcomingRoute;
 let upcomingLink = bundledRenderer ? linkFromArgv(process.argv) : null;
 const navigation = bundledRenderer ? installNavigation(ipcMain, isTrustedFrame) : null;
+const editorBundle = join(__dirname, "dist/editor-targets.cjs");
+const editorEnabled = bundledRenderer && (app.isPackaged || existsSync(editorBundle));
+if (editorEnabled) require(editorBundle).installEditorTargets(isTrustedFrame);
 function receiveLink(target, sourceWindow) {
   if (!target || !navigation) return false;
   if (!started) {
@@ -163,6 +167,7 @@ function open(route = null) {
       webviewTag: Boolean(registerBrowser),
       preload: join(__dirname, "preload.cjs"),
       additionalArguments: [
+        ...(editorEnabled ? ["--pilsner-editor-targets"] : []),
         ...(navigation ? ["--pilsner-navigation"] : []),
         ...(registerProjection ? ["--pilsner-native-projection"] : []),
         ...(bridge ? ["--pilsner-listen=" + bridge.listen] : []),

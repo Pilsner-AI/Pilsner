@@ -1,0 +1,22 @@
+const { build } = require("../../workspace/node_modules/esbuild");
+const { join } = require("node:path");
+
+async function buildEditorTargets() {
+  const root = join(__dirname, "..");
+  await build({
+    absWorkingDir: root,
+    entryPoints: ["editor-targets.ts"],
+    outfile: "dist/editor-targets.cjs",
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    target: "node24",
+    external: ["electron"],
+  });
+}
+
+module.exports = buildEditorTargets;
+if (require.main === module) buildEditorTargets().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
