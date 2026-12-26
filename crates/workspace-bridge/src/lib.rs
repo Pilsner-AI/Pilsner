@@ -22,6 +22,7 @@ pub enum Frame {
 pub struct Bridge {
     // All connections share the compare + replace critical section.
     writes: tokio::sync::Mutex<()>,
+    trash_home: Option<PathBuf>,
 }
 
 #[derive(Default)]
@@ -56,6 +57,13 @@ impl Session {
 const MAX_WATCHES: usize = 16;
 
 impl Bridge {
+    pub fn with_trash_home(home: PathBuf) -> Self {
+        Self {
+            trash_home: Some(home),
+            ..Self::default()
+        }
+    }
+
     /// Serialize whole-checkout changes with commits, branch switches and editor writes.
     pub fn try_edit(&self) -> Result<tokio::sync::MutexGuard<'_, ()>> {
         self.writes.try_lock().context("Workspace edit in progress")

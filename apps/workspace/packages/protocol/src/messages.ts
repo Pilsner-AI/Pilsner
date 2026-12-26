@@ -3605,6 +3605,7 @@ export const FileEntryDeleteRequestSchema = z.object({
   type: z.literal("fs.entry.delete.request"),
   cwd: z.string(),
   path: z.string(),
+  confirmedDirectory: z.literal(true).optional(),
   requestId: z.string(),
 });
 

@@ -1,16 +1,7 @@
-//! Guarded Linux directory removal for an authorized workspace root.
+//! Recoverable removal of a verified Linux workspace directory.
 //!
-//! The caller supplies an absolute root and all protected paths. The operation
-//! never follows symbolic links or crosses a mount below root. It refuses
-//! linked files, special files and Git metadata. Limits are 32 levels and
-//! 10,000 entries, including the selected directory, and 128 MiB of file bytes.
-//!
-//! An interruption can leave a private sibling named `.pilsner-remove-*`.
-//! Inspect it with the workspace inactive before manually recovering remaining
-//! files or deleting it. `tree` holds the remaining directory, and `entry`
-//! may hold the file that was being checked. Retries never open or prune a
-//! previous tombstone. Cancellation of the async caller does not stop work
-//! already running on the blocking thread.
+//! A selected tree moves as a unit into a private host trash on the same
+//! filesystem. The operation never follows links or crosses child mounts.
 
 use anyhow::Result;
 use std::path::{Path, PathBuf};
@@ -18,16 +9,28 @@ use std::path::{Path, PathBuf};
 /// Remove a named directory strictly beneath `root`. `path` is relative to
 /// the root; protected absolute paths outside the root are ignored. Relative
 /// protected paths are resolved beneath the root, and overlaps are refused.
-pub async fn remove_directory(root: &Path, path: &Path, blocked: &[PathBuf]) -> Result<()> {
+pub async fn trash_directory(
+    root: &Path,
+    path: &Path,
+    blocked: &[PathBuf],
+    home: &Path,
+) -> Result<()> {
     #[cfg(target_os = "linux")]
     {
-        let (root, path, blocked) = (root.to_owned(), path.to_owned(), blocked.to_vec());
-        tokio::task::spawn_blocking(move || linux::remove(&root, &path, &blocked, || {}, |_| {}))
-            .await?
+        let (root, path, blocked, home) = (
+            root.to_owned(),
+            path.to_owned(),
+            blocked.to_vec(),
+            home.to_owned(),
+        );
+        tokio::task::spawn_blocking(move || {
+            linux::trash(&root, &path, &blocked, &home, || {}, |_| {})
+        })
+        .await?
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (root, path, blocked);
+        let _ = (root, path, blocked, home);
         anyhow::bail!("guarded directory removal is available only on Linux");
     }
 }
@@ -41,11 +44,17 @@ mod linux {
         fs::{self, AtFlags, Dir, FileType, Mode, OFlags, RenameFlags, ResolveFlags, Stat},
     };
     use sha2::{Digest, Sha256};
-    use std::{ffi::OsString, io::Read, os::unix::ffi::OsStrExt, path::Component};
+    use std::{
+        ffi::OsString,
+        io::{Read, Write},
+        os::unix::ffi::OsStrExt,
+        path::Component,
+    };
 
     const PREFIX: &str = ".pilsner-remove-";
     const TREE: &str = "tree";
-    const ENTRY: &str = "entry";
+    const TRASH: &str = "workspace-trash";
+    const RECEIPT: &str = "original.json";
     const MAX_DEPTH: usize = 32;
     const MAX_ENTRIES: usize = 10_000;
     const MAX_BYTES: u64 = 128 * 1024 * 1024;
@@ -159,10 +168,11 @@ mod linux {
         }
     }
 
-    pub(super) fn remove(
+    pub(super) fn trash(
         root: &Path,
         path: &Path,
         blocked: &[PathBuf],
+        home: &Path,
         before_move: impl FnOnce(),
         after_move: impl FnOnce(&str),
     ) -> Result<()> {
@@ -223,37 +233,70 @@ mod linux {
             "directory name changed before removal"
         );
 
-        let staged = format!("{PREFIX}{}", uuid::Uuid::new_v4().simple());
-        fs::mkdirat(&parent, staged.as_str(), Mode::RWXU)?;
-        let staging = open_dir(&parent, staged.as_str())?;
-        let staged_stamp = Stamp::read(&staging)?;
+        let trash_path = home.join(TRASH);
         ensure!(
-            staged_stamp.uid == rustix::process::geteuid().as_raw()
-                && staged_stamp.mode & 0o777 == 0o700,
-            "directory removal staging is not private"
+            !trash_path.starts_with(root.join(&path)),
+            "directory overlaps private workspace trash"
         );
+        let home = open_root(home)?;
+        match fs::mkdirat(&home, TRASH, Mode::RWXU) {
+            Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+            Err(error) => return Err(error.into()),
+        }
+        let trash = open_dir(&home, TRASH)?;
+        let trash_stamp = private(&trash)?;
+        ensure!(
+            trash_stamp.dev == planned.stamp.dev,
+            "Workspace trash is on a different filesystem; folder was kept"
+        );
+        let staged = format!("{PREFIX}{}", uuid::Uuid::new_v4().simple());
+        fs::mkdirat(&trash, staged.as_str(), Mode::RWXU)?;
+        let staging = open_dir(&trash, staged.as_str())?;
+        let staged_stamp = private(&staging)?;
         let isolate = || -> Result<()> {
+            let receipt = fs::openat(
+                &staging,
+                RECEIPT,
+                OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::RUSR | Mode::WUSR,
+            )?;
+            let mut receipt = std::fs::File::from(receipt);
+            serde_json::to_writer(
+                &mut receipt,
+                &serde_json::json!({"workspace":root,"path":path}),
+            )?;
+            receipt.write_all(b"\n")?;
+            receipt.sync_all()?;
+            fs::fsync(&staging)?;
+            fs::fsync(&trash)?;
             check_parent(root, &root_dir, parent_path, &parent)?;
             ensure!(
-                matches_inode(&parent, staged.as_str(), &staged_stamp)?,
+                matches_inode(&home, TRASH, &trash_stamp)?
+                    && matches_inode(&trash, staged.as_str(), &staged_stamp)?,
                 "private staging moved"
             );
             ensure!(
                 Stamp::read(&open_dir(&parent, name)?)? == planned.stamp,
                 "directory changed before isolation"
             );
-            fs::renameat_with(&parent, name, &staging, TREE, RenameFlags::NOREPLACE)?;
+            match fs::renameat_with(&parent, name, &staging, TREE, RenameFlags::NOREPLACE) {
+                Err(rustix::io::Errno::XDEV) => {
+                    anyhow::bail!("Workspace trash is on a different filesystem; folder was kept")
+                }
+                result => result?,
+            }
             Ok(())
         };
         if let Err(error) = isolate() {
-            let _ = remove_staging(&parent, &staged, &staged_stamp);
+            let _ = remove_staging(&trash, &staging, &staged, &staged_stamp);
             return Err(error);
         }
         after_move(&staged);
         let confirm = || -> Result<()> {
             check_parent(root, &root_dir, parent_path, &parent)?;
             ensure!(
-                matches_inode(&parent, staged.as_str(), &staged_stamp)?,
+                matches_inode(&home, TRASH, &trash_stamp)?
+                    && matches_inode(&trash, staged.as_str(), &staged_stamp)?,
                 "private staging moved"
             );
             let found = scan(&open_dir(&staging, TREE)?, 1, &mut Budget::default())?;
@@ -262,6 +305,7 @@ mod linux {
                 "directory changed during isolation"
             );
             fs::fsync(&staging)?;
+            fs::fsync(&trash)?;
             fs::fsync(&parent)?;
             Ok(())
         };
@@ -269,34 +313,24 @@ mod linux {
             if check_parent(root, &root_dir, parent_path, &parent).is_ok()
                 && fs::renameat_with(&staging, TREE, &parent, name, RenameFlags::NOREPLACE).is_ok()
             {
-                let _ = remove_staging(&parent, &staged, &staged_stamp);
+                let _ = fs::fsync(&parent);
+                let _ = remove_staging(&trash, &staging, &staged, &staged_stamp);
                 return Err(error);
             }
-            return Err(error).context(format!("directory remains in private staging {staged}"));
+            return Err(error).context(format!(
+                "directory remains in private workspace trash {staged}"
+            ));
         }
-        let clean = || -> Result<()> {
-            ensure!(
-                matches_inode(&parent, staged.as_str(), &staged_stamp)?,
-                "private staging moved"
-            );
-            let isolated = open_dir(&staging, TREE)?;
-            ensure!(
-                planned.stamp.after_move(&Stamp::read(&isolated)?),
-                "isolated directory changed"
-            );
-            erase(&isolated, &planned, &staging)?;
-            ensure!(
-                matches_inode(&staging, TREE, &planned.stamp)?,
-                "isolated directory was replaced"
-            );
-            fs::unlinkat(&staging, TREE, AtFlags::REMOVEDIR)?;
-            remove_staging(&parent, &staged, &staged_stamp)?;
-            fs::fsync(&parent)?;
-            Ok(())
-        };
-        clean().with_context(|| {
-            format!("directory was isolated; inspect private staging {staged} if present")
-        })
+        Ok(())
+    }
+
+    fn private(fd: &OwnedFd) -> Result<Stamp> {
+        let stamp = Stamp::read(fd)?;
+        ensure!(
+            stamp.uid == rustix::process::geteuid().as_raw() && stamp.mode & 0o777 == 0o700,
+            "workspace trash is not private"
+        );
+        Ok(stamp)
     }
 
     fn open_root(root: &Path) -> Result<OwnedFd> {
@@ -325,7 +359,8 @@ mod linux {
 
     fn check_name(name: &std::ffi::OsStr) -> Result<()> {
         ensure!(
-            !crate::reserved_entry(&name.to_string_lossy()),
+            name.to_str()
+                .is_some_and(|n| !crate::reserved_entry(n) && !n.contains([':', '\\'])),
             "directory includes reserved metadata"
         );
         Ok(())
@@ -438,55 +473,21 @@ mod linux {
         Ok(stamp.same_inode(&Stamp::read(&open_entry(dir, name)?)?))
     }
 
-    fn remove_staging(parent: &OwnedFd, staged: &str, stamp: &Stamp) -> Result<()> {
+    fn remove_staging(
+        trash: &OwnedFd,
+        staging: &OwnedFd,
+        staged: &str,
+        stamp: &Stamp,
+    ) -> Result<()> {
         ensure!(
-            matches_inode(parent, staged, stamp)?,
+            matches_inode(trash, staged, stamp)?,
             "private staging was replaced"
         );
-        Ok(fs::unlinkat(parent, staged, AtFlags::REMOVEDIR)?)
-    }
-
-    fn erase(dir: &OwnedFd, tree: &Tree, staging: &OwnedFd) -> Result<()> {
-        for (name, node) in &tree.children {
-            let observed = Stamp::read(&open_entry(dir, name)?)?;
-            ensure!(observed == node.stamp, "isolated entry changed");
-            if node.stamp.kind == FileType::Directory {
-                let child = open_dir(dir, name)?;
-                ensure!(
-                    Stamp::read(&child)? == observed,
-                    "isolated directory changed"
-                );
-                erase(&child, node, staging)?;
-                ensure!(
-                    matches_inode(dir, name, &observed)?,
-                    "isolated directory was replaced"
-                );
-                fs::unlinkat(dir, name, AtFlags::REMOVEDIR)?;
-            } else {
-                // A replacement racing the check is moved but never unlinked.
-                fs::renameat_with(dir, name, staging, ENTRY, RenameFlags::NOREPLACE)?;
-                let verify = || -> Result<()> {
-                    let pinned = open_entry(staging, ENTRY)?;
-                    let moved = Stamp::read(&pinned)?;
-                    ensure!(observed.after_move(&moved), "isolated file was replaced");
-                    let actual = digest_file(&pinned, &moved)?;
-                    ensure!(
-                        node.digest == Some(actual),
-                        "isolated file contents changed"
-                    );
-                    ensure!(
-                        Stamp::read(&open_entry(staging, ENTRY)?)? == moved,
-                        "isolated file was replaced"
-                    );
-                    Ok(())
-                };
-                if let Err(error) = verify() {
-                    let _ = fs::renameat_with(staging, ENTRY, dir, name, RenameFlags::NOREPLACE);
-                    return Err(error);
-                }
-                fs::unlinkat(staging, ENTRY, AtFlags::empty())?;
-            }
+        match fs::unlinkat(staging, RECEIPT, AtFlags::empty()) {
+            Ok(()) | Err(rustix::io::Errno::NOENT) => {}
+            Err(error) => return Err(error.into()),
         }
+        fs::unlinkat(trash, staged, AtFlags::REMOVEDIR)?;
         Ok(())
     }
 
@@ -504,7 +505,7 @@ mod linux {
             for i in 0..MAX_ENTRIES {
                 fs::write(target.join(i.to_string()), [])?;
             }
-            let error = remove(path, Path::new("target"), &[], || {}, |_| {}).unwrap_err();
+            let error = trash(path, Path::new("target"), &[], path, || {}, |_| {}).unwrap_err();
             assert!(error.to_string().contains("entry limit"));
             assert_eq!(fs::read_dir(&target)?.count(), MAX_ENTRIES);
             assert_eq!(fs::read_dir(path)?.count(), 1);
@@ -517,30 +518,18 @@ mod linux {
             let target = root.path().join("target");
             fs::create_dir(&target)?;
             fs::File::create(target.join("large"))?.set_len(MAX_BYTES + 1)?;
-            let error = remove(root.path(), Path::new("target"), &[], || {}, |_| {}).unwrap_err();
+            let error = trash(
+                root.path(),
+                Path::new("target"),
+                &[],
+                root.path(),
+                || {},
+                |_| {},
+            )
+            .unwrap_err();
             assert!(error.to_string().contains("byte limit"));
             assert_eq!(fs::metadata(target.join("large"))?.len(), MAX_BYTES + 1);
             assert_eq!(fs::read_dir(root.path())?.count(), 1);
-            Ok(())
-        }
-
-        #[test]
-        fn changed_bytes_are_preserved_even_when_metadata_matches_before_unlink() -> Result<()> {
-            let root = tempfile::tempdir()?;
-            fs::create_dir(root.path().join("target"))?;
-            fs::create_dir(root.path().join("stage"))?;
-            let file = root.path().join("target/file");
-            fs::write(&file, "old")?;
-            let dir = open_root(&root.path().join("target"))?;
-            let staging = open_root(&root.path().join("stage"))?;
-            let mut planned = scan(&dir, 1, &mut Budget::default())?;
-            fs::write(&file, "new")?;
-            // Model an edit that preserves every observable metadata field.
-            planned.children[0].1.stamp = Stamp::read(&open_entry(&dir, "file")?)?;
-            let error = erase(&dir, &planned, &staging).unwrap_err();
-            assert!(error.to_string().contains("contents changed"));
-            assert_eq!(fs::read_to_string(file)?, "new");
-            assert_eq!(fs::read_dir(root.path().join("stage"))?.count(), 0);
             Ok(())
         }
 
@@ -550,10 +539,11 @@ mod linux {
             let path = root.path();
             fs::create_dir_all(path.join("parent/tree"))?;
             fs::write(path.join("parent/tree/file"), "first")?;
-            let result = remove(
+            let result = trash(
                 path,
                 Path::new("parent/tree"),
                 &[],
+                path,
                 || fs::write(path.join("parent/tree/file"), "replaced").unwrap(),
                 |_| {},
             );
@@ -562,10 +552,11 @@ mod linux {
                 fs::read_to_string(path.join("parent/tree/file"))?,
                 "replaced"
             );
-            let result = remove(
+            let result = trash(
                 path,
                 Path::new("parent/tree"),
                 &[],
+                path,
                 || {
                     fs::rename(path.join("parent"), path.join("moved")).unwrap();
                     fs::create_dir_all(path.join("parent/tree")).unwrap();
@@ -588,13 +579,14 @@ mod linux {
                 let path = root.path();
                 fs::create_dir(path.join("target"))?;
                 fs::write(path.join("target/file"), "old")?;
-                let result = remove(
+                let result = trash(
                     path,
                     Path::new("target"),
                     &[],
+                    path,
                     || {},
                     |staged| {
-                        fs::write(path.join(staged).join("tree/file"), "new").unwrap();
+                        fs::write(path.join(TRASH).join(staged).join("tree/file"), "new").unwrap();
                         if reoccupied {
                             fs::create_dir(path.join("target")).unwrap();
                             fs::write(path.join("target/keep"), "new target").unwrap();
@@ -603,15 +595,15 @@ mod linux {
                 );
                 let error = result.unwrap_err().to_string();
                 if reoccupied {
-                    let wrapper = fs::read_dir(path)?
+                    let wrapper = fs::read_dir(path.join(TRASH))?
                         .filter_map(|entry| entry.ok())
                         .find(|entry| entry.file_name().to_string_lossy().starts_with(PREFIX))
                         .context("missing staged tree")?;
-                    assert!(error.contains("private staging"));
+                    assert!(error.contains("private workspace trash"));
                     assert_eq!(fs::read_to_string(wrapper.path().join("tree/file"))?, "new");
                     assert_eq!(fs::read_to_string(path.join("target/keep"))?, "new target");
                 } else {
-                    assert_eq!(fs::read_dir(path)?.count(), 1);
+                    assert_eq!(fs::read_dir(path.join(TRASH))?.count(), 0);
                     assert_eq!(fs::read_to_string(path.join("target/file"))?, "new");
                 }
             }

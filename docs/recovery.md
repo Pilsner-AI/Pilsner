@@ -20,16 +20,23 @@ the worktree bucket when copying or restoring a home.
 
 On Linux, duplicating a directory prepares a private sibling under
 `.pilsner-copy-*` before publishing the copy. A crash may leave a partial
-copy there. The original is not moved. A folder deletion first isolates
-the directory under `.pilsner-remove-*` after inspecting its contents.
-If cleanup is interrupted, `tree/` contains what remains and `entry` may
-hold a file that was being checked. This is not an undo history.
+copy there. The original is not moved. The explorer hides these staging
+names and never sweeps them on retry.
 
-Stop edits and the daemon, back up the parent directory including hidden
-entries, and inspect the staging folder locally. Restore remaining files
-into a fresh directory for comparison. Never replace an entry recreated
-at the old path. The explorer hides these staging names and never sweeps
-them on retry. Recover already removed files from a workspace backup.
+A confirmed folder deletion on Linux moves the directory to the private
+daemon home's `workspace-trash/.pilsner-remove-*` folder. The receipt
+`original.json` records the workspace root and relative path. The `tree/`
+directory holds the original contents. The host leaves the folder in place
+if the trash is on a different filesystem; it will not copy and erase it
+instead. The app does not expose a restore or empty-trash button.
+
+To recover a folder, stop edits and the daemon, back up the receipt and
+tree, and inspect the contents locally. Move the tree back only after
+verifying the original path and confirming that nothing has been created
+there in the meantime. If the original path is occupied, recover into a
+new directory for comparison. An older host may have left a
+`.pilsner-remove-*` sibling near the original path; check there and consult
+a workspace backup for any contents that host had already removed.
 
 ## Host database
 

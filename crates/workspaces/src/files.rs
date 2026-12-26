@@ -35,6 +35,12 @@ struct WriteArg {
     replace: bool,
 }
 #[derive(Deserialize)]
+struct RemoveArg {
+    path: PathBuf,
+    #[serde(default)]
+    regular_only: bool,
+}
+#[derive(Deserialize)]
 struct RenameArg {
     from: PathBuf,
     to: PathBuf,
@@ -258,10 +264,15 @@ pub fn execute(root: &Path, action: &str, args: Value) -> Result<Value> {
             Ok(json!({"ok":true}))
         }
         "file.remove" => {
-            let arg: PathArg = super::decode(args)?;
+            let arg: RemoveArg = super::decode(args)?;
             let path = super::relative(&arg.path, false)?;
             let (parent, leaf) = parent(&dir, &path, false)?;
-            if parent.symlink_metadata(&leaf)?.is_dir() {
+            let metadata = parent.symlink_metadata(&leaf)?;
+            anyhow::ensure!(
+                !arg.regular_only || metadata.is_file(),
+                "Selected file changed before deletion"
+            );
+            if !arg.regular_only && metadata.is_dir() {
                 parent.remove_dir(leaf)?;
             } else {
                 parent.remove_file(leaf)?;

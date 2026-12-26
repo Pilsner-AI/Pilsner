@@ -6883,6 +6883,7 @@ export class DaemonClientCore {
   async deleteFileEntry(input: {
     cwd: string;
     path: string;
+    confirmedDirectory?: true;
   }): Promise<CorrelatedResponsePayload<"fs.entry.delete.response">> {
     return this.sendNamespacedCorrelatedSessionRequest<"fs.entry.delete.response">({
       message: { type: "fs.entry.delete.request", ...input },

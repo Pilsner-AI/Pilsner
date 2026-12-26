@@ -498,6 +498,7 @@ async fn serve_inner(
         background: Default::default(),
         voice: Default::default(),
         tailscale: tailnet.unwrap_or_else(|| tailscale::Controller::new(&home)),
+        files: pilsner_workspace_bridge::Bridge::with_trash_home(home.clone()),
         home,
         server_id: server_id.clone(),
         token,
@@ -543,7 +544,6 @@ async fn serve_inner(
         pairing_issuer: watch::channel(pairing_issuer.map(Arc::new)).0,
         setup_runs: Default::default(),
         health: Default::default(),
-        files: Default::default(),
         index: Default::default(),
     });
     #[cfg(unix)]

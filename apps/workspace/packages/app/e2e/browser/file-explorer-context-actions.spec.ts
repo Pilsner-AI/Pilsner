@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, type Page } from "@playwright/test";
 import { test } from "../support/fixtures";
@@ -116,6 +116,15 @@ test("creates, renames, copies, and deletes entries through the file explorer", 
   page,
 }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const deleteFrames: Array<{ path?: string; confirmedDirectory?: boolean }> = [];
+  page.on("websocket", (socket) => {
+    socket.on("framesent", ({ payload }) => {
+      const frame = parseWsJsonFrame<{
+        message?: { type?: string; path?: string; confirmedDirectory?: boolean };
+      }>(payload);
+      if (frame?.message?.type === "fs.entry.delete.request") deleteFrames.push(frame.message);
+    });
+  });
   const collapsedFolder = "untouched-folder";
   const collapsedPath = path.join(workspace.workspaceDirectory, collapsedFolder);
   await mkdir(collapsedPath);
@@ -338,6 +347,12 @@ test("creates, renames, copies, and deletes entries through the file explorer", 
   await expect(entry("renamed.txt")).toBeHidden();
 
   await entry("renamed-folder").click({ button: "right" });
+  page.once("dialog", (dialog) => void dialog.dismiss());
+  await page.getByText("Delete", { exact: true }).click();
+  await expect(entry("renamed-folder")).toBeVisible();
+  expect(deleteFrames.some((request) => request.path === "renamed-folder")).toBe(false);
+
+  await entry("renamed-folder").click({ button: "right" });
   const folderConfirmation = new Promise<string>((resolve) => {
     page.once("dialog", async (dialog) => {
       const message = dialog.message();
@@ -349,6 +364,23 @@ test("creates, renames, copies, and deletes entries through the file explorer", 
   expect(await folderConfirmation).toContain("renamed-folder");
   await expect(entry("renamed-folder")).toBeHidden();
   await expect(entry("child.txt")).toBeHidden();
+
+  if (process.env.PILSNER_E2E_BINARY) {
+    expect(deleteFrames.filter((request) => request.path === "renamed-folder")).toEqual([
+      expect.objectContaining({ confirmedDirectory: true }),
+    ]);
+    const trash = path.join(process.env.E2E_PASEO_HOME!, "workspace-trash");
+    const receipts = await readdir(trash);
+    const records = await Promise.all(receipts.map(async (receipt) => ({
+      receipt,
+      original: JSON.parse(await readFile(path.join(trash, receipt, "original.json"), "utf8")),
+    })));
+    const matching = records.find(({ original }) =>
+      original.workspace === workspace.workspaceDirectory && original.path === "renamed-folder",
+    );
+    expect(matching).toBeDefined();
+    expect(await readFile(path.join(trash, matching!.receipt, "tree/child.txt"), "utf8")).toBe("");
+  }
 });
 
 test("duplicates files and folders with collision-free names", async ({ page }) => {

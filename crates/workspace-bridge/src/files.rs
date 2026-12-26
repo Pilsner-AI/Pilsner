@@ -271,7 +271,7 @@ pub(crate) async fn handle(
         }
         _ => {
             let _lock = bridge.writes.lock().await;
-            let result = entry(roots, blocked, m, cwd, path, kind).await;
+            let result = entry(bridge, roots, blocked, m, cwd, path, kind).await;
             let mut body = json!({"requestId":request,"cwd":cwd,"path":path,"success":result.is_ok(),
                 "error":result.as_ref().err().map(ToString::to_string)});
             let target = result.ok().flatten();
@@ -519,6 +519,7 @@ fn entry_collision(error: anyhow::Error, name: &Path) -> anyhow::Error {
 }
 
 async fn entry(
+    bridge: &Bridge,
     roots: &[PathBuf],
     blocked: &[PathBuf],
     m: &Value,
@@ -629,11 +630,31 @@ async fn entry(
             anyhow::bail!("No available file name")
         }
         "fs.entry.delete.request" => {
-            if cfg!(target_os = "linux") && directory {
-                pilsner_workspaces::remove_tree::remove_directory(&root, &target, blocked).await?;
+            if directory {
+                ensure!(
+                    m["confirmedDirectory"] == true,
+                    "Folder deletion requires explicit confirmation"
+                );
+                let trash_home = bridge
+                    .trash_home
+                    .as_deref()
+                    .context("Workspace trash is unavailable")?;
+                pilsner_workspaces::remove_tree::trash_directory(
+                    &root, &target, blocked, trash_home,
+                )
+                .await?;
                 return Ok(None);
             }
-            pilsner_workspaces::execute(&root, "file.remove", json!({"path":target})).await?;
+            ensure!(
+                m["confirmedDirectory"] != true,
+                "Selected folder changed before deletion"
+            );
+            pilsner_workspaces::execute(
+                &root,
+                "file.remove",
+                json!({"path":target,"regular_only":true}),
+            )
+            .await?;
             Ok(None)
         }
         _ => anyhow::bail!("Unknown entry operation"),

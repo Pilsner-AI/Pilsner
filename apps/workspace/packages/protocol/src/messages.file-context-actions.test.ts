@@ -131,6 +131,11 @@ describe("file context action messages", () => {
       requestId: "delete-1",
     };
     expect(FileEntryDeleteRequestSchema.parse(request)).toEqual(request);
+    const directory = { ...request, path: "src/old", confirmedDirectory: true };
+    expect(FileEntryDeleteRequestSchema.parse(directory)).toEqual(directory);
+    expect(
+      FileEntryDeleteRequestSchema.safeParse({ ...directory, confirmedDirectory: false }).success,
+    ).toBe(false);
 
     const response = {
       type: "fs.entry.delete.response",

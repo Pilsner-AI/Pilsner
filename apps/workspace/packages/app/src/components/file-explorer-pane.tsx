@@ -894,7 +894,7 @@ export function FileExplorerPane({
         return;
       }
       try {
-        const payload = await deleteEntry(entry.path);
+        const payload = await deleteEntry(entry.path, entry.kind === "directory");
         if (!payload) {
           return;
         }

@@ -179,6 +179,101 @@ async fn explorer_watches_and_concurrent_writes_use_the_current_revision() {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn folder_move_requires_confirmation_and_keeps_protected_descendants() {
+    use std::os::unix::fs::symlink;
+    let (dir, root) = fixture();
+    let home = dir.path().join("home");
+    fs::create_dir(&home).unwrap();
+    fs::create_dir_all(root.join("target/nested")).unwrap();
+    fs::write(root.join("target/nested/file"), b"preserve these bytes").unwrap();
+    fs::write(root.join("ordinary"), b"unchanged").unwrap();
+    let bridge = Bridge::with_trash_home(home.clone());
+    let mut session = Session::default();
+    let request = json!({"type":"fs.entry.delete.request","path":"target"});
+    for denied in [
+        request.clone(),
+        json!({"type":"fs.entry.delete.request","path":"target","confirmedDirectory":false}),
+    ] {
+        let reply = handle(&bridge, &mut session, &root, &[], denied).await;
+        let body = payload(&reply[0], "fs.entry.delete.response");
+        assert_eq!(body["success"], false);
+        assert_eq!(
+            body["error"],
+            "Folder deletion requires explicit confirmation"
+        );
+    }
+    let empty = root.join("empty");
+    fs::create_dir(&empty).unwrap();
+    let reply = handle(
+        &bridge,
+        &mut session,
+        &root,
+        &[],
+        json!({"type":"fs.entry.delete.request","path":"empty"}),
+    )
+    .await;
+    assert_eq!(
+        payload(&reply[0], "fs.entry.delete.response")["success"],
+        false
+    );
+    assert!(empty.is_dir());
+    let confirmed =
+        json!({"type":"fs.entry.delete.request","path":"target","confirmedDirectory":true});
+    let nested_workspace = [root.join("target/nested")];
+    let reply = handle(
+        &bridge,
+        &mut session,
+        &root,
+        &nested_workspace,
+        confirmed.clone(),
+    )
+    .await;
+    assert_eq!(
+        payload(&reply[0], "fs.entry.delete.response")["success"],
+        false
+    );
+    let link = root.join("target/nested/link");
+    symlink(root.join("ordinary"), &link).unwrap();
+    let reply = handle(&bridge, &mut session, &root, &[], confirmed.clone()).await;
+    assert_eq!(
+        payload(&reply[0], "fs.entry.delete.response")["success"],
+        false
+    );
+    fs::remove_file(link).unwrap();
+    let reply = handle(
+        &bridge,
+        &mut session,
+        &root,
+        &[],
+        json!({"type":"fs.entry.delete.request","path":"ordinary","confirmedDirectory":true}),
+    )
+    .await;
+    assert_eq!(
+        payload(&reply[0], "fs.entry.delete.response")["success"],
+        false
+    );
+    assert!(!home.join("workspace-trash").exists());
+    let reply = handle(&bridge, &mut session, &root, &[], confirmed).await;
+    assert_eq!(
+        payload(&reply[0], "fs.entry.delete.response")["success"],
+        true
+    );
+    assert!(!root.join("target").exists());
+    let receipt = fs::read_dir(home.join("workspace-trash"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert_eq!(
+        fs::read(receipt.join("tree/nested/file")).unwrap(),
+        b"preserve these bytes"
+    );
+    assert_eq!(fs::read(root.join("ordinary")).unwrap(), b"unchanged");
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn rejects_forged_cwd_traversal_and_symlink_targets() {

@@ -4490,7 +4490,33 @@ test("file context action RPCs correlate success and error responses", async () 
       },
     }),
   );
+  expect(deleteRequest).not.toHaveProperty("confirmedDirectory");
   await expect(deletePromise).resolves.toMatchObject({ success: true, error: null });
+
+  const folderPromise = client.deleteFileEntry({
+    cwd: "/tmp/project",
+    path: "src/old",
+    confirmedDirectory: true,
+  });
+  const folderRequest = parseSentFrame(mock.sent.at(-1));
+  expect(folderRequest).toMatchObject({
+    type: "fs.entry.delete.request",
+    path: "src/old",
+    confirmedDirectory: true,
+  });
+  mock.triggerMessage(
+    wrapSessionMessage({
+      type: "fs.entry.delete.response",
+      payload: {
+        cwd: "/tmp/project",
+        path: "src/old",
+        success: true,
+        error: null,
+        requestId: folderRequest.requestId,
+      },
+    }),
+  );
+  await expect(folderPromise).resolves.toMatchObject({ success: true });
 
   const discardPromise = client.checkoutDiscardChanges("/tmp/project", { paths: ["src"] });
   const discardRequest = parseSentFrame(mock.sent.at(-1));
