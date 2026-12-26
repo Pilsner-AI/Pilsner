@@ -122,6 +122,8 @@ struct Hello {
     #[serde(default, skip_serializing_if = "is_false")]
     input_mode_replay_capability: bool,
     #[serde(default, skip_serializing_if = "is_false")]
+    grapheme_widths_capability: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
     palette_capability: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     mouse_capability: bool,
@@ -222,6 +224,8 @@ struct Capabilities {
     terminal_drain: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     input_mode_replay: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    grapheme_widths: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     palette: bool,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -326,6 +330,7 @@ pub struct TerminalClient {
     terminal_activity: bool,
     terminal_drain: bool,
     input_mode_replay: bool,
+    grapheme_widths: bool,
     palette: bool,
     mouse: bool,
 }
@@ -425,6 +430,7 @@ impl TerminalClient {
             terminal_activity: false,
             terminal_drain: false,
             input_mode_replay: false,
+            grapheme_widths: false,
             palette: false,
             mouse: false,
         };
@@ -435,6 +441,7 @@ impl TerminalClient {
         client.script_inventory = capabilities.script_inventory;
         client.terminal_drain = capabilities.terminal_drain;
         client.input_mode_replay = capabilities.input_mode_replay;
+        client.grapheme_widths = capabilities.grapheme_widths;
         client.palette = capabilities.palette;
         client.mouse = capabilities.mouse;
         Ok(client)
@@ -474,6 +481,7 @@ impl TerminalClient {
                 terminal_activity_capability: script_capability,
                 terminal_drain_capability,
                 input_mode_replay_capability: script_capability,
+                grapheme_widths_capability: script_capability,
                 palette_capability: script_capability,
                 mouse_capability: script_capability,
             },
@@ -490,6 +498,10 @@ impl TerminalClient {
 
     pub fn supports_drain(&self) -> bool {
         self.terminal_drain
+    }
+
+    pub fn supports_grapheme_widths(&self) -> bool {
+        self.grapheme_widths
     }
 
     pub fn supports_input_mode_replay(&self) -> bool {
@@ -928,6 +940,7 @@ async fn handle(
                 terminal_activity: hello.terminal_activity_capability,
                 terminal_drain: hello.terminal_drain_capability,
                 input_mode_replay: hello.input_mode_replay_capability,
+                grapheme_widths: hello.grapheme_widths_capability,
                 palette: hello.palette_capability,
                 mouse: hello.mouse_capability,
             },
@@ -1368,6 +1381,7 @@ mod tests {
         ));
         assert!(!client.supports_terminal_activity());
         assert!(!client.supports_input_mode_replay());
+        assert!(!client.supports_grapheme_widths());
         assert!(!client.supports_palette());
         client
             .send_mouse(

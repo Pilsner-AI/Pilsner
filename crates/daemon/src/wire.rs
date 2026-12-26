@@ -550,6 +550,12 @@ async fn authenticate(
     if let Ok(worker) = host.existing_worker().await {
         if worker
             .as_ref()
+            .is_none_or(|client| client.supports_grapheme_widths())
+        {
+            info["features"]["terminal-grapheme-widths"] = json!(true);
+        }
+        if worker
+            .as_ref()
             .is_none_or(|client| client.supports_input_mode_replay())
         {
             info["features"]["terminal-input-mode-replay"] = json!(true);
