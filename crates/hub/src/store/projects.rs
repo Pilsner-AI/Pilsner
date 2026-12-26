@@ -541,7 +541,7 @@ impl Store {
                     max_runtime: flow.source.max_runtime.clone(),
                     idle_timeout: flow.source.idle_timeout.clone(),
                     reply: false,
-                    continuation: model::Continuation::New,
+                    continuation: model::Continuation::Legacy(model::LegacyContinuation::New),
                 },
             };
             if let Some(sequence) = &flow.source.sequence {

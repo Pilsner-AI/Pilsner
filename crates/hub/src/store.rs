@@ -18,6 +18,8 @@ use uuid::Uuid;
 pub(crate) mod activity;
 pub(crate) mod attachments;
 pub(crate) mod cli_login;
+#[cfg(test)]
+mod continuation_tests;
 mod enrollment;
 mod events;
 pub(crate) mod execution_mcp;
@@ -1221,7 +1223,9 @@ impl Store {
              LEFT JOIN run_idle i ON i.run_id=r.id
              LEFT JOIN runs p ON r.continue_session=TRUE AND p.run_order=(
                SELECT q.run_order FROM runs q WHERE q.org=r.org AND q.trigger_name=r.trigger_name
-               AND q.trigger_revision=r.trigger_revision
+               AND q.workspace=r.workspace
+               AND (q.trigger_revision=r.trigger_revision OR
+                    r.conversation_key LIKE 'conversation:%' OR r.conversation_key LIKE 'key:%')
                AND q.conversation_key IS NOT DISTINCT FROM r.conversation_key
                AND q.run_order<r.run_order ORDER BY q.run_order DESC LIMIT 1
              )
@@ -1863,27 +1867,51 @@ fn admit_with_reply(
         if !trigger.matches(event) {
             continue;
         }
-        let (state, prompt, details) = match trigger.render(event) {
-            Ok(prompt) => ("queued", prompt, None),
-            Err(message) => ("rejected", String::new(), Some(message)),
-        };
         let run_id = id();
         let deadline = now + model::runtime_ms(&trigger.run.max_runtime).map_err(Fault::Invalid)?;
-        let chat = model::chat_source(&event.source);
-        let conversation = chat.then(|| {
-            event
-                .chat
-                .as_ref()
-                .map(|chat| chat.key.clone())
-                .unwrap_or_else(|| format!("unbound:{run_id}"))
-        });
-        let continuation = trigger.run.continuation == model::Continuation::SameRevision
-            && (!chat || event.chat.is_some());
+        let workspace = &trigger.run.target.workspace;
+        let agent = serde_json::to_string(&trigger.run.agent)?;
+        let mut prepared = trigger
+            .render(event)
+            .and_then(|prompt| Ok((prompt, trigger.continuation(event, target, &run_id)?)));
+        if let Ok((_, binding)) = &prepared
+            && binding.scoped
+            && let Some(key) = &binding.key
+        {
+            let prior: Option<(String, String)> = tx.query_row(
+                "SELECT workspace,agent FROM runs WHERE org=?1 AND trigger_name=?2 AND conversation_key=?3
+                 ORDER BY run_order DESC LIMIT 1",
+                params![org, trigger.name, key],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            ).optional()?;
+            if prior.is_some_and(|(prior_workspace, prior_agent)| {
+                prior_workspace != *workspace || prior_agent != agent
+            }) {
+                prepared = Err("run.continuation cannot change the workspace or agent configuration for an existing key".into());
+            }
+        }
+        let rejected_binding = |message| -> Result<_> {
+            let legacy = if matches!(trigger.run.continuation, model::Continuation::Legacy(_)) {
+                Some(
+                    trigger
+                        .continuation(event, target, &run_id)
+                        .map_err(Fault::Invalid)?,
+                )
+            } else {
+                None
+            };
+            let (reuse, key) = legacy.map_or((false, None), |binding| (binding.reuse, binding.key));
+            Ok(("rejected", String::new(), Some(message), reuse, key))
+        };
+        let (state, prompt, details, continuation, conversation) = match prepared {
+            Ok((prompt, binding)) => ("queued", prompt, None, binding.reuse, binding.key),
+            Err(message) => rejected_binding(message)?,
+        };
         tx.execute("INSERT INTO runs(id,org,receipt,trigger_name,trigger_revision,workspace,agent,prompt,state,
             created_ms,deadline_ms,status_changed_ms,details,continue_session,run_order,conversation_key) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?10,?12,?13,
              (SELECT COALESCE(MAX(run_order), 0) + 1 FROM runs),?14)",
-            params![run_id,org,receipt_id,trigger.name,revision,trigger.run.target.workspace,
-              serde_json::to_string(&trigger.run.agent)?,prompt,state,now,deadline,details,continuation,conversation])?;
+            params![run_id,org,receipt_id,trigger.name,revision,workspace,
+              agent,prompt,state,now,deadline,details,continuation,conversation])?;
         if state == "queued" {
             idle::register(tx, &run_id, &trigger.run)?;
         }

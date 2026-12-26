@@ -240,7 +240,7 @@ impl Sequence {
                 max_runtime: step.max_runtime,
                 idle_timeout: step.idle_timeout,
                 reply: false,
-                continuation: model::Continuation::New,
+                continuation: model::Continuation::Legacy(model::LegacyContinuation::New),
             };
             steps.push(Plan {
                 id: step.id,

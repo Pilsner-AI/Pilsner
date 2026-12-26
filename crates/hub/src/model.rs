@@ -3,6 +3,7 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) mod condition;
+pub(crate) mod continuation;
 pub(crate) mod linear;
 mod manual;
 mod step_prompt;
@@ -171,12 +172,33 @@ impl RunSpec {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(untagged)]
 pub enum Continuation {
-    #[default]
+    Scoped(ContinuationMode),
+    // Compiled revisions always serialized the old scalar, even when authored YAML omitted it.
+    Legacy(LegacyContinuation),
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ContinuationMode {
+    Conversation,
+    Key { key: String },
+    New,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum LegacyContinuation {
     New,
     SameRevision,
+}
+
+impl Default for Continuation {
+    fn default() -> Self {
+        Self::Scoped(ContinuationMode::Conversation)
+    }
 }
 
 fn default_runtime() -> String {
@@ -346,6 +368,7 @@ impl Trigger {
             }
         }
         validate_inputs(&t.inputs, false)?;
+        t.validate_continuation()?;
         Ok(t)
     }
 

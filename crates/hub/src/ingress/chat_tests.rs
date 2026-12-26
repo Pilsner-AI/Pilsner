@@ -127,11 +127,11 @@ fn complete(store: &Store, worker: &NewCredential, job: &Job, agent: &str) {
         .unwrap();
 }
 
-async fn exercise(open: impl Fn() -> Store) {
+async fn exercise(open: impl Fn() -> Store, continuation: &str) {
     let org = format!("chat-{}", uuid::Uuid::new_v4().simple());
     let store = open();
     store.create_org(&org, "Synthetic chat fixture").unwrap();
-    store.save_trigger(&org, "chat", r#"
+    let yaml = r#"
 name: chat
 on:
   slack.mention: { connection: slack, filters: { from_users: [alice, BOT], channels: [C1], pattern: do } }
@@ -140,9 +140,11 @@ run:
   target: {workspace: synthetic}
   agent: {provider: fixture}
   prompt: "Request: ${{ pilsner.prompt }}"
-  continuation: same_revision
   reply: true
-"#, Some(0)).unwrap();
+"#;
+    store
+        .save_trigger(&org, "chat", &format!("{yaml}{continuation}"), Some(0))
+        .unwrap();
     let enroll = |name| {
         store
             .enroll(&org, name, ["synthetic".into()].into())
@@ -297,12 +299,22 @@ run:
 async fn sqlite_signed_chat_continuation_and_reply_affinity() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("chat.sqlite");
-    exercise(|| Store::open(&path, BOOT).unwrap()).await;
+    exercise(|| Store::open(&path, BOOT).unwrap(), "").await;
+    exercise(
+        || Store::open(&path, BOOT).unwrap(),
+        "  continuation: same_revision\n",
+    )
+    .await;
 }
 
 #[tokio::test]
 #[ignore = "requires an isolated PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
 async fn postgres_signed_chat_continuation_and_reply_affinity() {
     let dsn = std::env::var("PILSNER_TEST_POSTGRES_URL").unwrap();
-    exercise(|| Store::open_postgres(&dsn, BOOT).unwrap()).await;
+    exercise(|| Store::open_postgres(&dsn, BOOT).unwrap(), "").await;
+    exercise(
+        || Store::open_postgres(&dsn, BOOT).unwrap(),
+        "  continuation: same_revision\n",
+    )
+    .await;
 }
