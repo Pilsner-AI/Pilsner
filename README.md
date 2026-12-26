@@ -296,9 +296,24 @@ On Unix, `pilsner onboard` starts a private local daemon or reuses one
 that is already running. A fresh home uses a dynamically assigned loopback
 port. Use `pilsner --home /absolute/private/path onboard --timeout 45`
 to choose another home and wait up to 45 seconds. Existing configuration
-is preserved. For a configured relay or non-loopback listener, use
+is preserved. For a non-loopback listener, use
 `pilsner daemon start` explicitly. See `pilsner daemon status` for the
 active address. Onboarding does not install providers or download models.
+
+With a self-hosted `relayUrl` saved in `config.json`, use `pilsner onboard --relay`
+to connect or `pilsner onboard --no-relay` to disable relay access and retain the
+URL. Stop the daemon before changing a running relay. To generate a read-only
+invitation, use `pilsner daemon pair --relay --scope observe`. Pairing checks
+the active relay against the saved endpoint and refuses mismatches. Pilsner
+reads its own `PILSNER_HOME`, `PILSNER_HOST` and `PILSNER_PASSWORD`; it never
+uses ambient Paseo settings to select a home, destination or password.
+
+Use `--voice enable` with both local `voice` and `dictation` commands configured.
+`--voice disable` retains those commands for later use. `--voice ask` respects a
+saved choice and only prompts interactively. Use `--hostnames dev.example.org,.team.example.org`
+or its `--allowed-hosts` alias to allow exact HTTP host names and DNS suffixes.
+Numeric addresses and localhost remain accepted. These options do not change
+the loopback listener or authenticate a client.
 
 To request a specific local port, use `pilsner onboard --port 7878` or
 `pilsner onboard --listen 127.0.0.1:7878`. Use one flag, with port 0 for
