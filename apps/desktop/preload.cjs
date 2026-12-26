@@ -66,6 +66,8 @@ if (process.isMainFrame && initial) {
       clearProfile: input => ipcRenderer.invoke("pilsner:browser:clear-profile", input),
       setShortcutPolicy: input => ipcRenderer.invoke("paseo:browser:set-shortcut-policy", input),
       focus: id => ipcRenderer.invoke("pilsner:browser:focus", id),
+      captureElement: (id, rect) => ipcRenderer.invoke("pilsner:browser:capture-element", id, rect),
+      copyElement: input => ipcRenderer.invoke("pilsner:browser:copy-element", input),
       ensureHostProxy: input => ipcRenderer.invoke("paseo:browser-proxy:ensure-host", input),
       getHostProxyStatus: id => ipcRenderer.invoke("paseo:browser-proxy:get-status", id),
       releaseHostProxy: id => ipcRenderer.invoke("paseo:browser-proxy:release-host", id),

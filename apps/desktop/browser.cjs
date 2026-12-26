@@ -1,4 +1,4 @@
-const { BrowserWindow, session, webContents } = require("electron");
+const { BrowserWindow, ClipboardItem, clipboard, nativeImage, session, webContents } = require("electron");
 const { join } = require("node:path");
 const { mkdir } = require("node:fs/promises");
 const { installBrowserProxy } = require("./browser-proxy.cjs");
@@ -6,6 +6,10 @@ const { installBrowserProxy } = require("./browser-proxy.cjs");
 const identifier = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const browserId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const valid = (value, re) => typeof value === "string" && re.test(value);
+const CAPTURE_EDGE = 4096;
+const CAPTURE_PIXELS = 4194304;
+const validSize = (width, height) => width > 0 && height > 0 &&
+  width <= CAPTURE_EDGE && height <= CAPTURE_EDGE && width * height <= CAPTURE_PIXELS;
 function urlAllowed(value) {
   if (value === "about:blank") return true;
   try {
@@ -21,7 +25,7 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
   const {
     BrowserKeyboard, PaseoBrowserWebviewRegistry, PendingBrowserWindowOpenRequests,
     buildBrowserPopupWebPreferences, clearPaseoBrowserProfile, createBrowserProfileCatalog,
-    decideBrowserWindowOpenRequest, installBrowserWebviewSessionPermissions,
+    createBrowserCaptureService, decideBrowserWindowOpenRequest, installBrowserWebviewSessionPermissions,
     getPaseoBrowserProfileSessions, listBrowserPartitionDirectories, parseBrowserPartition,
     pruneOrphanedBrowserProfilePartitions,
   } = require("./dist/browser-features.cjs");
@@ -190,6 +194,53 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
   function stateFor(event) {
     return ownsRenderer(event) ? windows.get(event.sender) : undefined;
   }
+  function captureGuest(state, id) {
+    const tab = valid(id, browserId) && state?.tabs.get(id);
+    const selected = state?.menuBrowser;
+    if (!tab || selected?.id !== id || tab.workspaceId !== selected.workspaceId) return null;
+    const guest = webContents.fromId(tab.guestId);
+    return guest && !guest.isDestroyed() ? guest : null;
+  }
+  const capture = createBrowserCaptureService({
+    findGuest(id, ownerId) {
+      const owner = webContents.fromId(ownerId);
+      return owner ? captureGuest(windows.get(owner), id) : null;
+    },
+    decodeImage(value) {
+      const prefix = "data:image/png;base64,";
+      if (!value.startsWith(prefix) || value.length > 8388608) return nativeImage.createEmpty();
+      const png = Buffer.from(value.slice(prefix.length), "base64");
+      if (png.length < 24 || png.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a" ||
+          png.subarray(12, 16).toString("ascii") !== "IHDR" ||
+          !validSize(png.readUInt32BE(16), png.readUInt32BE(20))) return nativeImage.createEmpty();
+      return nativeImage.createFromBuffer(png);
+    },
+    clipboard: {
+      async write({ text, image }) {
+        const item = {};
+        if (text) item["text/plain"] = text;
+        if (image) item["image/png"] = new Blob([image.toPNG()], { type: "image/png" });
+        await clipboard.write([new ClipboardItem(item)]);
+      },
+    },
+    warn(kind) { console.warn("Browser capture:", kind); },
+  });
+  ipc.handle("pilsner:browser:capture-element", async (event, id, rect) => {
+    const guest = captureGuest(stateFor(event), id);
+    if (!guest || !rect || ![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite)) return null;
+    const zoom = guest.getZoomFactor();
+    if (!validSize(Math.round(rect.width * zoom), Math.round(rect.height * zoom)) ||
+        rect.x < 0 || rect.y < 0 || rect.x * zoom > CAPTURE_EDGE || rect.y * zoom > CAPTURE_EDGE) return null;
+    const screenshot = await capture.capture({ browserId: id, hostWebContentsId: event.sender.id, rect });
+    return captureGuest(stateFor(event), id) === guest ? screenshot : null;
+  });
+  ipc.handle("pilsner:browser:copy-element", (event, input) => {
+    if (!stateFor(event) || !input || typeof input !== "object") return false;
+    const text = typeof input.text === "string" && input.text.length <= 1048576 ? input.text : undefined;
+    const imageDataUrl = typeof input.imageDataUrl === "string" && input.imageDataUrl.length <= 8388608
+      ? input.imageDataUrl : undefined;
+    return capture.copy({ text, imageDataUrl });
+  });
   ipc.handle("pilsner:browser:register", (event, input) => {
     const state = stateFor(event);
     if (!state || !allowedPartition(input?.partition, event.sender) || input.serverId !== localServerId() ||

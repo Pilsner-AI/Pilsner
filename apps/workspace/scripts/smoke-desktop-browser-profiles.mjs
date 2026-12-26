@@ -129,6 +129,32 @@ try {
   assert.deepEqual(await inventoryIds(alternateWorkspace), [sibling.id]);
   console.log("PASS: named profiles isolate browser storage; workspace inventory refuses cross-partition and cross-workspace reassignment.");
 
+  await browser("setWorkspaceActiveBrowser", { serverId, workspaceId, browserId: first.id });
+  const capture = id => page.evaluate(({ id }) => window.paseoDesktop.browser.captureElement(
+    id, { x: 0, y: 0, width: 50, height: 30 },
+  ), { id });
+  const screenshot = await capture(first.id);
+  assert.match(screenshot, /^data:image\/png;base64,/);
+  const size = await app.evaluate(({ nativeImage }, value) => nativeImage.createFromDataURL(value).getSize(),
+    screenshot);
+  assert.deepEqual(size, { width: 50, height: 30 });
+  assert.equal(await capture(sibling.id), null);
+  assert.equal(await page.evaluate(id => window.paseoDesktop.browser.captureElement(
+    id, { x: 0, y: 0, width: 5000, height: 3000 },
+  ), first.id), null);
+  assert.equal(await browser("copyElement", { text: "Fixture region", imageDataUrl: screenshot }), true);
+  assert.deepEqual(await app.evaluate(async ({ clipboard, nativeImage }) => {
+    const [item] = await clipboard.read();
+    const image = await item.getType("image/png");
+    return {
+      text: await clipboard.readText(),
+      size: nativeImage.createFromBuffer(Buffer.from(await image.arrayBuffer())).getSize(),
+    };
+  }), { text: "Fixture region", size });
+  assert.equal(await browser("copyElement", { imageDataUrl: "data:image/svg+xml;base64,PHN2Zz4=" }), false);
+  assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), "Fixture region");
+  console.log("PASS: native capture crops the selected guest, refuses another workspace, and copies PNG plus text.");
+
   await page.evaluate(() => {
     window.fixtureEvents = [];
     for (const name of ["browser-new-tab-request", "browser-shortcut", "browser-shortcut-input"]) {
