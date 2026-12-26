@@ -68,6 +68,8 @@ export function PairDeviceSection({ visible = true, ...props }: PairDeviceSectio
     return visible ? (
       <PilsnerPairingSection
         key={props.serverId}
+        serverId={props.serverId}
+        onClose={props.onClose}
         client={client}
         online={runtime?.connectionStatus === "online"}
       />
@@ -77,9 +79,13 @@ export function PairDeviceSection({ visible = true, ...props }: PairDeviceSectio
 }
 
 function PilsnerPairingSection({
+  serverId,
+  onClose,
   client,
   online,
 }: {
+  serverId: string;
+  onClose: () => void;
   client: ReturnType<typeof useHostRuntimeClient>;
   online: boolean;
 }) {
@@ -88,7 +94,19 @@ function PilsnerPairingSection({
   const state = useSyncExternalStore(invitation.subscribe, invitation.getState, invitation.getState);
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
+  const configurable = client?.getLastServerInfoMessage()?.features?.relayConfig === true;
+  const { config, isLoading, patchConfig } = useDaemonConfig(configurable ? serverId : null);
+  const relay = config?.relay;
+  const enable = useMutation({
+    mutationFn: async () => {
+      const next = await patchConfig({ relay: { enabled: true } });
+      if (!next?.relay?.enabled) throw new Error(t("pairing.device.relayDisabled"));
+    },
+  });
   useLayoutEffect(() => () => invitation.reset(), [invitation, client, online]);
+  useLayoutEffect(() => {
+    if (relay?.enabled === false) invitation.reset();
+  }, [invitation, relay?.enabled]);
 
   async function copy() {
     const token = invitation.getValidToken();
@@ -114,6 +132,30 @@ function PilsnerPairingSection({
       <Text style={styles.consentDescription}>{t("pairing.device.pilsnerDescription")}</Text>
       {!online ? (
         <Alert size="sm" variant="warning" description={t("workspace.terminal.hostDisconnected")} />
+      ) : configurable && isLoading ? (
+        <ThemedLoadingSpinner />
+      ) : configurable && relay && !relay.enabled && relay.configured === true ? (
+        <View style={styles.consent}>
+          <Text style={styles.consentTitle}>{t("pairing.device.enableTitle")}</Text>
+          <Text style={styles.consentDescription}>{t("pairing.device.enableDescription")}</Text>
+          {enable.isError ? (
+            <Alert size="sm" variant="error" description={t("pairing.device.relayDisabled")} />
+          ) : null}
+          <View style={styles.actions}>
+            <Button variant="secondary" style={FLEX_ONE_STYLE} onPress={onClose}>
+              {t("pairing.device.notNow")}
+            </Button>
+            <Button
+              style={FLEX_ONE_STYLE}
+              loading={enable.isPending}
+              onPress={() => enable.mutate()}
+            >
+              {t("pairing.device.enableRelay")}
+            </Button>
+          </View>
+        </View>
+      ) : configurable && relay?.configured === false ? (
+        <Alert size="sm" variant="warning" description={t("pairing.device.pilsnerRelayDisabled")} />
       ) : state.phase === "ready" ? (
         <>
           <Text style={styles.consentDescription}>{t("pairing.device.pilsnerPrivate")}</Text>

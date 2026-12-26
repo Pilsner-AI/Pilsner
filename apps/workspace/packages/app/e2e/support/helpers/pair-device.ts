@@ -542,6 +542,17 @@ export async function declineRelay(page: Page): Promise<void> {
 export async function enableRelayAndExpectOffer(page: Page): Promise<void> {
   const enableButton = page.getByRole("button", { name: "Enable relay", exact: true });
   await enableButton.click();
+  if (process.env.PILSNER_E2E_BINARY) {
+    const invite = page.getByTestId("pilsner-pairing-invitation");
+    await expect(enableButton).toHaveCount(0);
+    await invite.getByTestId("pilsner-pairing-invitation-generate").click();
+    await expect(invite.getByTestId("pilsner-pairing-invitation-copy")).toBeVisible();
+    await expect(invite.getByTestId("pilsner-pairing-invitation-qr")).toHaveCount(0);
+    await invite.getByTestId("pilsner-pairing-invitation-qr-toggle").click();
+    await expect(invite.getByRole("img", { name: "Pairing QR code" })).toBeVisible();
+    await expect(page.getByText("Enable relay?", { exact: true })).toHaveCount(0);
+    return;
+  }
   await expect(page.getByRole("img", { name: "Pairing QR code" })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Pairing link" })).toHaveValue(/#offer=/);
   await expect(page.getByText("Enable relay?", { exact: true })).toHaveCount(0);

@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
 import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -196,7 +199,8 @@ export async function finishSetup(page: Page): Promise<void> {
 
 /** Opens the Phone step's Relay row: the pair device modal, over setup. */
 export async function openRelayPairingFromSetup(page: Page): Promise<Locator> {
-  await setupModal(page).getByRole("button", { name: "Relay", exact: true }).click();
+  const name = process.env.PILSNER_E2E_BINARY ? "Pilsner invitation" : "Relay";
+  await setupModal(page).getByRole("button", { name, exact: true }).click();
   const pairing = page.getByTestId("devices-relay-pairing");
   await expect(pairing).toBeVisible();
   return pairing;
@@ -224,6 +228,32 @@ export interface SetupHost {
  * installs never land in the real ~/.agents, ~/.claude, ~/.codex, or ~/.gemini/config. `withBrokenProvider` adds a
  * provider that cannot start.
  */
+async function startSetupRelay(binary: string) {
+  const relay = spawn(path.join(path.dirname(binary), "pilsner-relay"), [
+    "--listen", "127.0.0.1:0",
+  ], { stdio: ["ignore", "ignore", "pipe"] });
+  const closed = once(relay, "close").catch(() => undefined);
+  const stop = async () => {
+    relay.kill();
+    await closed;
+  };
+  const lines = createInterface({ input: relay.stderr });
+  try {
+    const line = await Promise.race([
+      once(lines, "line", { signal: AbortSignal.timeout(10_000) }).then(([line]) => String(line)),
+      closed.then(() => ""),
+    ]);
+    const endpoint = /^pilsner-relay listening on (127\.0\.0\.1:\d+)$/u.exec(line)?.[1];
+    if (!endpoint) throw new Error("Isolated relay failed to bind a loopback port");
+    return { endpoint, stop };
+  } catch (error) {
+    await stop();
+    throw error;
+  } finally {
+    lines.close();
+  }
+}
+
 export async function startSetupHost(
   label: string,
   options: {
@@ -235,18 +265,29 @@ export async function startSetupHost(
   const serverId = `srv_onboarding_${label}_${randomUUID().replaceAll("-", "").slice(0, 8)}`;
   const claudeConfigDir = await seedClaudeHistory(options.claudeSessionsIn ?? []);
   const home = await mkdtemp(path.join(tmpdir(), "paseo-onboarding-home-"));
+  const relay = options.mutableRelay && process.env.PILSNER_E2E_BINARY
+    ? await startSetupRelay(process.env.PILSNER_E2E_BINARY)
+    : undefined;
+  const cleanup = async () => {
+    await relay?.stop();
+    await rm(claudeConfigDir, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  };
   const daemon = await startIsolatedHostDaemon(serverId, {
     config: claudeOnlyConfig({ withBrokenProvider: options.withBrokenProvider ?? false }),
     environment: { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: claudeConfigDir },
-    mutableRelay: options.mutableRelay,
+    mutableRelay: relay && options.mutableRelay
+      ? { ...options.mutableRelay, endpoint: relay.endpoint }
+      : options.mutableRelay,
+  }).catch(async (error) => {
+    await cleanup();
+    throw error;
   });
   return {
     serverId: daemon.serverId,
     port: daemon.port,
     close: async () => {
-      await daemon.close();
-      await rm(claudeConfigDir, { recursive: true, force: true });
-      await rm(home, { recursive: true, force: true });
+      await daemon.close().finally(cleanup);
     },
   };
 }

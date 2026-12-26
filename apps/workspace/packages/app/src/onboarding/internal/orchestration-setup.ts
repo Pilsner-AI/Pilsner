@@ -97,8 +97,11 @@ export function useOrchestrationSetup(serverId: string): OrchestrationSetupContr
   const apply = useCallback(async () => {
     setIsApplying(true);
     try {
+      // Host settings and managed skills both take the same configuration
+      // lock. Finish one edit before asking the daemon to start the other.
+      const toolsApplied = await applyTools();
       const results = await Promise.all([
-        applyTools(),
+        toolsApplied,
         !offersSkills || choices.skills === skillsInstalled
           ? true
           : setSkillsInstalled(choices.skills),

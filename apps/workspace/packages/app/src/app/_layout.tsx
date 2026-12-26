@@ -665,15 +665,13 @@ function MobileGestureWrapper({
 
 function ProvidersWrapper({ children }: { children: ReactNode }) {
   return (
-    <AppearanceProvider>
-      <VoiceProvider>
-        <DesktopWindowControlsSync />
-        <OfferLinkListener />
-        <HostSessionManager />
-        <FaviconStatusSync />
-        {children}
-      </VoiceProvider>
-    </AppearanceProvider>
+    <VoiceProvider>
+      <DesktopWindowControlsSync />
+      <OfferLinkListener />
+      <HostSessionManager />
+      <FaviconStatusSync />
+      {children}
+    </VoiceProvider>
   );
 }
 
@@ -941,7 +939,9 @@ function RootProviders({ children }: { children: ReactNode }) {
         <WindowChromeProvider>
           <KeyboardProvider>
             <KeyboardShiftProvider>
-              <RootOverlayProviders>{children}</RootOverlayProviders>
+              <AppearanceProvider>
+                <RootOverlayProviders>{children}</RootOverlayProviders>
+              </AppearanceProvider>
             </KeyboardShiftProvider>
           </KeyboardProvider>
         </WindowChromeProvider>
