@@ -65,6 +65,15 @@ fn item(ev: &Event, features: ItemCapabilities, provider: &str, log: bool) -> Op
     }
     let data = &ev.data;
     Some(match ev.kind.as_str() {
+        "native" if provider == "mock" && data["kind"] == "mock_submission_reply" => {
+            let index = data["payload"]["index"]
+                .as_u64()
+                .filter(|index| *index < 256)?;
+            json!({
+                "type":"assistant_message","messageId":format!("mock-reply:{}",ev.seq),
+                "text":format!("Synthetic assistant message {}.",index+1)
+            })
+        }
         "native" => log_activity::bundled_tool(data, provider, !log)?,
         "user_message" | "handled_user_message" => {
             let mut item = json!({"type":"user_message","text":data["text"]});

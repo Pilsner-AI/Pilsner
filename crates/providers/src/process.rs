@@ -370,6 +370,9 @@ fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
         let mut tasks = fixture
             .todo_stress(&request.prompt)
             .map_or(0..0, |count| 0..count);
+        let mut separate_replies = 0..crate::mock_fixture::submission_reply_count(&request.prompt);
+        let mut submission_tool = crate::mock_fixture::submission_tool(&request.prompt)
+            .map(|(shape, preamble)| (shape, preamble, uuid::Uuid::new_v4(), false));
         let tool_count = fixture.tool_stress(&request.prompt).unwrap_or(0);
         let mut tools = 0..tool_count;
         let tool_group = (tool_count != 0).then(uuid::Uuid::new_v4);
@@ -378,7 +381,7 @@ fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
             if !tools.is_empty() {
                 interval = Duration::ZERO;
                 chunks.push_back(format!("Completed {tool_count} commands"));
-            } else if !tasks.is_empty() {
+            } else if !separate_replies.is_empty() || !tasks.is_empty() {
                 interval = Duration::ZERO;
             } else if let Some((output, delay)) =
                 fixture.output(&request.prompt, timed_model.as_deref())
@@ -419,7 +422,7 @@ fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
                             return;
                         }
                         Operation::Steer(next) => {
-                            let streaming = reasoning.is_some() || !tools.is_empty() || !tasks.is_empty() || !chunks.is_empty() || complete_at_next_tick;
+                            let streaming = reasoning.is_some() || submission_tool.is_some() || !separate_replies.is_empty() || !tools.is_empty() || !tasks.is_empty() || !chunks.is_empty() || complete_at_next_tick;
                             let text = if streaming {
                                 format!("\nFixture received: {next}\n")
                             } else {
@@ -437,7 +440,7 @@ fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
                     }
                 }
                 permit = async { sleep_until(due).await; event_tx.reserve().await },
-                    if reasoning.is_some() || !tools.is_empty() || !tasks.is_empty() || !chunks.is_empty() || complete_at_next_tick =>
+                    if reasoning.is_some() || submission_tool.is_some() || !separate_replies.is_empty() || !tools.is_empty() || !tasks.is_empty() || !chunks.is_empty() || complete_at_next_tick =>
                 {
                     let Ok(permit) = permit else { return };
                     if let Some(text) = reasoning.take() {
@@ -450,6 +453,32 @@ fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
                                 "status":"completed"
                             }),
                         });
+                    } else if let Some((shape, preamble, id, started)) = submission_tool.as_mut()
+                        && (!*started || complete_at_next_tick)
+                    {
+                        if let Some(text) = preamble.take() {
+                            permit.send(ProviderEvent::TextDelta { text: text.into() });
+                            continue;
+                        }
+                        permit.send(ProviderEvent::Native {
+                            kind: "mock_submission_tool".into(),
+                            payload: json!({
+                                "callId":format!("mock-submission:{id}"),
+                                "shape":shape,
+                                "status":if *started {"completed"} else {"running"}
+                            }),
+                        });
+                        if *started {
+                            submission_tool = None;
+                        } else {
+                            *started = true;
+                        }
+                    } else if let Some(index) = separate_replies.next() {
+                        permit.send(ProviderEvent::Native {
+                            kind: "mock_submission_reply".into(),
+                            payload: json!({"index":index}),
+                        });
+                        complete_at_next_tick = separate_replies.is_empty();
                     } else if let Some(index) = tasks.next() {
                         permit.send(ProviderEvent::Todo {
                             text: format!("stress-update-{index}"),

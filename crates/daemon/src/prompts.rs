@@ -388,29 +388,48 @@ impl Host {
                     } else {
                         None
                     };
-                    if !running
-                        && record.provider_options.contains_key("mockPromptRejections")
+                    let mock_rejection = if running && behavior == SendBehavior::Steer {
+                        Some((
+                            "mockSteerAmbiguousFailures",
+                            "Requested mock steer transport failure",
+                        ))
+                    } else if !running {
+                        Some(("mockPromptRejections", "Requested mock prompt rejection"))
+                    } else {
+                        None
+                    };
+                    if let Some((option, message)) = mock_rejection
+                        && record.provider_options.contains_key(option)
                         && mock_catalog.as_ref().is_some_and(|catalog| {
                             catalog.enabled_adapter(&record.provider)
                                 == Some(pilsner_catalog::Adapter::Mock)
                         })
                         && !db.has_message_receipt(&key)?
                     {
-                        let limit =
-                            pilsner_providers::MockFixture::parse(&record.provider_options)?
-                                .prompt_rejections();
+                        let fixture =
+                            pilsner_providers::MockFixture::parse(&record.provider_options)?;
+                        let limit = if running {
+                            fixture.steer_failures()
+                        } else {
+                            fixture.prompt_rejections()
+                        };
                         if limit > 0 {
                             let mut used = mock_rejections
                                 .lock()
                                 .map_err(|_| anyhow::anyhow!("mock rejection state unavailable"))?;
+                            let fixture_key = if running {
+                                format!("{id}:steer")
+                            } else {
+                                id.clone()
+                            };
                             ensure!(
-                                used.contains_key(&id) || used.len() < 1_024,
+                                used.contains_key(&fixture_key) || used.len() < 1_024,
                                 "mock rejection fixture limit reached"
                             );
-                            let count = used.entry(id.clone()).or_default();
+                            let count = used.entry(fixture_key).or_default();
                             if *count < limit {
                                 *count += 1;
-                                anyhow::bail!("Requested mock prompt rejection");
+                                anyhow::bail!("{message}");
                             }
                         }
                     }

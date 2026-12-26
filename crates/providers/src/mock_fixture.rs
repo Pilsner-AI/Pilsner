@@ -10,6 +10,7 @@ const REASONING: &str = "mockReasoningResponse";
 const INTERVAL: &str = "mockStreamingAssistantIntervalMs";
 const REJECTIONS: &str = "mockPromptRejections";
 const REWIND_ERROR: &str = "mockRewindError";
+const STEER_FAILURES: &str = "mockSteerAmbiguousFailures";
 const MAX_BYTES: usize = 256 * 1024;
 const MAX_RESPONSES: usize = 100;
 const MAX_CHUNKS: usize = 16_384;
@@ -27,6 +28,7 @@ pub struct MockFixture {
     cursor: usize,
     prompt_rejections: u8,
     rewind_error: Option<String>,
+    steer_failures: u8,
 }
 
 fn invalid() -> ProviderError {
@@ -45,6 +47,7 @@ impl MockFixture {
                 | INTERVAL
                 | REJECTIONS
                 | REWIND_ERROR
+                | STEER_FAILURES
         )
     }
 
@@ -108,6 +111,12 @@ impl MockFixture {
                         .filter(|count| *count <= 20)
                         .ok_or_else(invalid)? as u8
                 }
+                STEER_FAILURES => {
+                    config.steer_failures = value
+                        .as_u64()
+                        .filter(|count| *count <= 20)
+                        .ok_or_else(invalid)? as u8
+                }
                 _ => return Err(invalid()),
             }
         }
@@ -125,6 +134,10 @@ impl MockFixture {
 
     pub fn rewind_error(&self) -> Option<&str> {
         self.rewind_error.as_deref()
+    }
+
+    pub fn steer_failures(&self) -> u8 {
+        self.steer_failures
     }
 
     pub fn has_response_sequence(&self) -> bool {
@@ -153,6 +166,9 @@ impl MockFixture {
         }
         if let Some(response) = self.responses.get(self.cursor).or(self.response.as_ref()) {
             return Some((vec![response.clone()], Duration::ZERO));
+        }
+        if let Some(markdown) = prompt.strip_prefix("Emit settled assistant image Markdown: ") {
+            return Some((vec![markdown.to_owned()], Duration::ZERO));
         }
         if let Some(count) = stress_count(prompt, Some("coalesced")) {
             return Some((
@@ -215,6 +231,32 @@ fn model_duration(model: Option<&str>) -> Option<u32> {
     match model {
         Some("ten-second-stream" | "max-only-thinking-stream") => Some(10),
         Some("one-minute-stream" | "bursty-stream") => Some(60),
+        _ => None,
+    }
+}
+
+pub(crate) fn submission_reply_count(prompt: &str) -> usize {
+    prompt
+        .strip_prefix("Emit ")
+        .and_then(|text| text.strip_suffix(" assistant messages before synthetic user message."))
+        .and_then(|n| n.parse::<usize>().ok())
+        .filter(|n| (1..=256).contains(n))
+        .unwrap_or(0)
+}
+
+pub(crate) fn submission_tool(prompt: &str) -> Option<(&'static str, Option<&'static str>)> {
+    match prompt {
+        "Hold this submission." => Some((
+            "read",
+            Some("I'll take a look at the scroll anchor behavior you described.\n\n"),
+        )),
+        "End the snapshot at a tool call." => Some(("read", None)),
+        "Replay a claude-shaped foreground shell tool call while the user steers this turn." => {
+            Some(("claude-shell", None))
+        }
+        "Replay a codex-shaped foreground shell tool call while the user steers this turn." => {
+            Some(("codex-shell", None))
+        }
         _ => None,
     }
 }

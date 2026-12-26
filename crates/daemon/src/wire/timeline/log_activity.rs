@@ -82,6 +82,20 @@ pub(super) fn bundled_tool(data: &Value, provider: &str, show_detail: bool) -> O
             row["detail"] = json!({"type":"shell","command":"fixture command"});
             Some(row)
         }
+        "mock_submission_tool" if provider == "mock" && id.starts_with("mock-submission:") => {
+            let (name, detail) = match payload["shape"].as_str()? {
+                "read" => ("Read", json!({"type":"read","filePath":"fixture.txt"})),
+                "claude-shell" => ("Bash", json!({"type":"shell","command":"fixture command"})),
+                "codex-shell" => (
+                    "Command",
+                    json!({"type":"shell","command":"fixture command"}),
+                ),
+                _ => return None,
+            };
+            let mut row = tool(provider, id, name, status)?;
+            row["detail"] = detail;
+            Some(row)
+        }
         "hoplite_workspace_phase" if id.starts_with("hoplite-run-phase:") => {
             let mut row = tool(provider, id, "Workspace", status)?;
             row["name"] = json!("Hoplite workspace");

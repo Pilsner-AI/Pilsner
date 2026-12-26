@@ -128,9 +128,22 @@ const test = baseTest.extend<{
     const workspace = await seedWorkspace({
       repoPrefix: `message-create-handoff-${testInfo.workerIndex}-`,
     });
-    await provide({ workspaceId: workspace.workspaceId, agentCreatedDelay });
-    agentCreatedDelay.release();
-    await workspace.cleanup();
+    try {
+      await provide({ workspaceId: workspace.workspaceId, agentCreatedDelay });
+    } finally {
+      agentCreatedDelay.release();
+      try {
+        const { entries } = await workspace.client.fetchAgents({ scope: "active" });
+        for (const { agent } of entries) {
+          if (agent.workspaceId === workspace.workspaceId && agent.status === "running") {
+            await workspace.client.cancelAgent(agent.id);
+            await workspace.client.waitForFinish(agent.id, 10_000);
+          }
+        }
+      } finally {
+        await workspace.cleanup();
+      }
+    }
   },
   rejectionScenario: async ({ page }, provide, testInfo) => {
     const errorMessage = "Requested mock prompt rejection";
