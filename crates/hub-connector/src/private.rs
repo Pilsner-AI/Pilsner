@@ -99,7 +99,8 @@ pub fn lock(dir: &Dir, name: &str) -> Result<std::fs::File> {
     Ok(file)
 }
 
-pub(crate) fn try_lock(dir: &Dir, name: &str) -> Result<std::fs::File> {
+#[doc(hidden)]
+pub fn try_lock(dir: &Dir, name: &str) -> Result<std::fs::File> {
     let file = lock_file(dir, name)?;
     file.try_lock()
         .context("Another Hub worker registration change is in progress")?;

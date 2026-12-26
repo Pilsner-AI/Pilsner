@@ -618,8 +618,15 @@ Hub uses its configured public origin for the links. Keep them private.
 Links cover only the job and files from its signed event, and work only
 while its worker lease and grants are valid. They expire within 15 minutes
 of event intake or at the job deadline, whichever comes first. Hub accepts
-up to four files per event and at most 8 MiB per file. The regular
-connector does not insert the signed links into the provider prompt.
+up to four files per event and at most 8 MiB per file.
+
+On Unix, add `--stage-attachments` to the worker connector to make these
+files available to the job. Use an owner-only `--state` directory. The
+connector downloads up to four files (8 MiB each, 16 MiB total) within
+eight seconds, then gives the agent only the generated local paths. The
+files are removed when the connector finishes or stops the job; after an
+unclean exit, they are removed when the connector restarts. Files come from
+outside the workspace and should be treated as untrusted input.
 
 ## Worker enrollment
 

@@ -14,6 +14,7 @@ use std::{
 };
 use uuid::Uuid;
 
+mod attachments;
 mod execution_mcp;
 
 #[derive(Parser)]
@@ -55,6 +56,9 @@ struct Options {
     /// Complete opted-in project jobs through the session MCP endpoint.
     #[arg(long, conflicts_with = "finish_execution_mcp")]
     finish_session_mcp: bool,
+    /// Stage attachments from signed Hub job offers in private local files.
+    #[arg(long)]
+    stage_attachments: bool,
 }
 
 #[derive(Deserialize)]
@@ -79,6 +83,11 @@ struct Job {
     session_mcp: Option<Value>,
     #[serde(default)]
     agent_id: Option<String>,
+    #[serde(default = "empty_attachments")]
+    attachments: Value,
+}
+fn empty_attachments() -> Value {
+    Value::Array(Vec::new())
 }
 #[derive(Deserialize)]
 struct AgentConfig {
@@ -135,6 +144,8 @@ struct Entry {
     message_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     output_schema: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    attachment_context: Option<String>,
 }
 
 struct Connector {
@@ -502,6 +513,16 @@ impl Connector {
         )?;
         ensure!(now() < job.deadline_ms, "job deadline has passed");
         self.check_workspace(job).await?;
+        let plan = attachments::Plan::new(self, job)?;
+        let attachment_context = plan.as_ref().map(|plan| plan.context.clone());
+        let prompt = match &attachment_context {
+            Some(context) => format!("{}{context}", job.prompt),
+            None => job.prompt.clone(),
+        };
+        require(
+            prompt.len() <= 128 * 1024,
+            "Hub prompt exceeds the local launch limit",
+        )?;
 
         let entry_path = self.options.state.join(format!("{}.json", job.run_id));
         let mut saved = match tokio::fs::read(&entry_path).await {
@@ -523,6 +544,7 @@ impl Connector {
                     agent_id: job.agent_id.clone(),
                     message_id: None,
                     output_schema: job.output_schema.clone(),
+                    attachment_context: attachment_context.clone(),
                 };
                 self.save(&entry_path, &saved).await?;
                 saved
@@ -534,11 +556,17 @@ impl Connector {
                 && saved.workspace == job.workspace
                 && saved.reuse == job.agent_id.is_some()
                 && saved.output_schema == job.output_schema
+                && saved.attachment_context == attachment_context
                 && (!saved.reuse || saved.agent_id == job.agent_id),
             "local job journal does not match the claim",
         )?;
         ensure!(now() < job.deadline_ms, "job deadline has passed");
         self.report(job, "running", None, false, None).await?;
+        let _staged = if let Some(plan) = plan {
+            Some(plan.stage(self, job).await?)
+        } else {
+            None
+        };
         ensure!(now() < job.deadline_ms, "job deadline has passed");
         if saved.reuse && saved.message_id.is_none() {
             let agent = saved
@@ -546,12 +574,20 @@ impl Connector {
                 .as_deref()
                 .context("continuation agent missing")?;
             self.check_agent(agent, job).await?;
-            if job.expected_cwd.is_some() {
+            if job.expected_cwd.is_some() || attachment_context.is_some() {
                 self.check_workspace(job).await?;
             }
-            let sent: SendReceipt = self
-                .cli(Some(job.run_id), &["send", agent, "--", &job.prompt])
-                .await?;
+            let sent: SendReceipt = if attachment_context.is_some() {
+                self.cli_with_prompt(
+                    Some(job.run_id),
+                    &["send", agent, "--prompt-file", "-"],
+                    Some(&prompt),
+                )
+                .await?
+            } else {
+                self.cli(Some(job.run_id), &["send", agent, "--", &prompt])
+                    .await?
+            };
             ensure!(
                 sent.accepted && daemon_id(&sent.message_id, "msg_"),
                 "invalid local send receipt"
@@ -579,11 +615,17 @@ impl Connector {
             if let Some(schema) = schema_json.as_deref() {
                 args.extend(["--hub-output-schema-json", schema]);
             }
-            args.extend(["--", &job.prompt]);
-            if job.expected_cwd.is_some() {
+            let stdin = if attachment_context.is_some() {
+                args.extend(["--prompt-file", "-"]);
+                Some(prompt.as_str())
+            } else {
+                args.extend(["--", &prompt]);
+                None
+            };
+            if job.expected_cwd.is_some() || attachment_context.is_some() {
                 self.check_workspace(job).await?;
             }
-            let agent: Agent = self.cli(Some(job.run_id), &args).await?;
+            let agent: Agent = self.cli_with_prompt(Some(job.run_id), &args, stdin).await?;
             check_identity(&agent, job)?;
             self.check_settings(&agent, job)?;
             saved.agent_id = Some(agent.id);
@@ -617,7 +659,7 @@ impl Connector {
                     "invalid local agent event sequence"
                 );
                 if let Some(output) = &mut output
-                    && !output.observe(&event, cursor, &job.prompt)
+                    && !output.observe(&event, cursor, &prompt)
                 {
                     return Ok(("failed", agent.into(), false, None));
                 }
@@ -793,14 +835,27 @@ impl Connector {
     }
 
     async fn cli<T: DeserializeOwned>(&self, key: Option<Uuid>, args: &[&str]) -> Result<T> {
-        use tokio::io::AsyncReadExt;
+        self.cli_with_prompt(key, args, None).await
+    }
+
+    async fn cli_with_prompt<T: DeserializeOwned>(
+        &self,
+        key: Option<Uuid>,
+        args: &[&str],
+        prompt: Option<&str>,
+    ) -> Result<T> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
         self.check_registration().await?;
         let mut command = tokio::process::Command::new(&self.options.pilsner);
         command
             .arg("--home")
             .arg(&self.options.pilsner_home)
             .arg("--json")
-            .stdin(Stdio::null())
+            .stdin(if prompt.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .env_remove("PILSNER_HOST")
@@ -823,9 +878,21 @@ impl Connector {
             .take()
             .context("cannot read local Pilsner output")?
             .take((MAX_CLI_BYTES + 1) as u64);
+        let mut stdin = child.stdin.take();
         let data = tokio::time::timeout(PROCESS_TIMEOUT, async {
             let mut data = Vec::new();
-            stdout.read_to_end(&mut data).await?;
+            let write = async {
+                if let Some(prompt) = prompt {
+                    let mut stdin = stdin.take().context("cannot write local Pilsner input")?;
+                    stdin.write_all(prompt.as_bytes()).await?;
+                }
+                Ok::<(), anyhow::Error>(())
+            };
+            let read = async {
+                stdout.read_to_end(&mut data).await?;
+                Ok::<(), anyhow::Error>(())
+            };
+            tokio::try_join!(write, read)?;
             ensure!(
                 data.len() <= MAX_CLI_BYTES,
                 "local Pilsner output exceeded 2 MiB"
@@ -947,18 +1014,27 @@ fn now() -> i64 {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let options = Options::parse();
+    let mut options = Options::parse();
+    if options.stage_attachments {
+        options.state = std::path::absolute(&options.state)
+            .context("cannot resolve private attachment staging")?;
+    }
     let connector = Connector::new(options).await?;
-    tokio::fs::create_dir_all(&connector.options.state)
-        .await
-        .context("create connector state directory")?;
-    let lock = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(connector.options.state.join("connector.lock"))?;
-    lock.try_lock()
-        .context("connector state is locked by another process")?;
+    let _lock = if connector.options.stage_attachments {
+        attachments::lock(&connector.options.state)?
+    } else {
+        tokio::fs::create_dir_all(&connector.options.state)
+            .await
+            .context("create connector state directory")?;
+        let lock = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(connector.options.state.join("connector.lock"))?;
+        lock.try_lock()
+            .context("connector state is locked by another process")?;
+        lock
+    };
     if connector.options.once {
         let _ = connector.once().await?;
         return Ok(());
