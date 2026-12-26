@@ -252,7 +252,7 @@ async fn sqlite_v5_keeps_trigger_identity_after_backfill_and_update() {
         .unwrap();
     drop(before);
     let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch("DROP TABLE project_step_candidates; DROP TABLE project_run_steps; DROP TABLE project_run_sequences; DROP INDEX triggers_public_id; ALTER TABLE triggers DROP COLUMN public_id; PRAGMA user_version=5").unwrap();
+    db.execute_batch("DROP TABLE execution_attachments; DROP TABLE project_step_candidates; DROP TABLE project_run_steps; DROP TABLE project_run_sequences; DROP INDEX triggers_public_id; ALTER TABLE triggers DROP COLUMN public_id; PRAGMA user_version=5").unwrap();
 
     let migrated = Store::open(&path, BOOTSTRAP).unwrap();
     let (_, _, page) = send(&app(migrated.clone()), Method::GET, PATH, Some(&key)).await;
