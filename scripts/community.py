@@ -45,7 +45,7 @@ ALLOW = [
     "tests/hooks_cli_journey.py",
     "tests/daemon_reload_cli_journey.py",
     "tests/daemon_lifecycle_cli_journey.py",
-    "tests/onboard_cli_journey.py", "tests/onboard_voice_hostnames_cli_journey.py",
+    "tests/onboard_cli_journey.py", "tests/onboard_voice_hostnames_cli_journey.py", "tests/onboard_tools_journey.py",
     "tests/workspace_setup_cli_journey.py",
     "tests/cli_deadlines.py",
     "tests/backup_journey.py", "tests/community_check.py",

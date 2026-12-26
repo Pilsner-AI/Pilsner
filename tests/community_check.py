@@ -24,7 +24,7 @@ JOURNEYS = (
     "agent_delete_journey", "agent_resume_journey", "provider_children_journey",
     "upload_retention_journey",
     "daemon_reload_cli_journey", "daemon_lifecycle_cli_journey", "workspace_setup_cli_journey",
-    "onboard_cli_journey", "onboard_voice_hostnames_cli_journey",
+    "onboard_cli_journey", "onboard_voice_hostnames_cli_journey", "onboard_tools_journey",
     "workspace_annotations", "mcp_workspace_journey",
     "explorer_entries_journey",
     "file_download_journey",
