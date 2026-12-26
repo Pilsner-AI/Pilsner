@@ -32,6 +32,7 @@ import {
   openCompactSidebar,
   openUsageFromItem,
   pinRow,
+  resizeSidebarTo,
   openUsageOptions,
   openUsageSources,
   closeUsageOptions,
@@ -243,7 +244,15 @@ test.describe("usage modal", () => {
       ],
     });
     await gotoAppShell(page);
-    await expectPinnedUsage(page, ["31% Weekly", "20% Weekly", "12% Weekly"]);
+    if (process.env.PILSNER_E2E_BINARY) {
+      await expectPinnedUsage(page, ["31% Weekly", "20% Weekly", "12% Weekly"]);
+      await resizeSidebarTo(page, 230);
+      await expectPinnedUsage(page, ["31% wk", "20% wk", "12% wk"]);
+      await resizeSidebarTo(page, 360);
+    } else {
+      // The legacy sidebar starts narrow enough to use period shorthands.
+      await expectPinnedUsage(page, ["31% wk", "20% wk", "12% wk"]);
+    }
     await openUsageFromItem(page);
     await expectUsageCardOrder(page, ["alpha:a", "beta:home", "beta:work"]);
 

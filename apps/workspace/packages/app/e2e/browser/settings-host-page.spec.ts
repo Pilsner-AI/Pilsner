@@ -181,7 +181,9 @@ test.describe("Settings host page", () => {
     const originalPid = (await client.getDaemonStatus()).pid;
     const expectLiveSavedSetting = async (enabled: boolean) => {
       const saved = JSON.parse(await readFile(path.join(daemon.paseoHome, "config.json"), "utf8"));
-      expect(saved.agents.idleRuntimeCleanup).toBe(enabled);
+      expect(
+        process.env.PILSNER_E2E_BINARY ? saved.idleRuntimeCleanup : saved.agents.idleRuntimeCleanup,
+      ).toBe(enabled);
       expect((await client.getDaemonConfig()).config.idleRuntimeCleanup).toBe(enabled);
       expect((await client.reloadDaemonConfig()).restartRequiredPaths).toEqual([]);
       expect((await client.getDaemonStatus()).pid).toBe(originalPid);
@@ -199,7 +201,13 @@ test.describe("Settings host page", () => {
       },
     ];
     const openHostAgentsInFreshApp = async (serverId: string) => {
-      await seedSavedSettingsHosts(page, hosts);
+      const orderedHosts = process.env.PILSNER_E2E_BINARY
+        ? [
+            ...hosts.filter((host) => host.serverId === serverId),
+            ...hosts.filter((host) => host.serverId !== serverId),
+          ]
+        : hosts;
+      await seedSavedSettingsHosts(page, orderedHosts);
       await page.reload();
       await openSettings(page);
       await selectSettingsHost(page, serverId);
@@ -223,8 +231,7 @@ test.describe("Settings host page", () => {
       });
 
       await test.step("other hosts keep their own setting", async () => {
-        await selectSettingsHost(page, primaryServerId);
-        await openHostSection(page, primaryServerId, "daemon");
+        await openHostAgentsInFreshApp(primaryServerId);
         await expectIdleAgentRelease(page, true);
         await expectLiveSavedSetting(false);
       });
@@ -250,7 +257,9 @@ test.describe("Settings host page", () => {
       await mkdir(configPath);
       await page.getByRole("switch", { name: "Release idle agents" }).click();
       await expect(page.getByTestId("host-page-idle-runtime-cleanup-error")).toContainText(
-        "Failed to read",
+        process.env.PILSNER_E2E_BINARY
+          ? "Could not confirm the settings change"
+          : "Failed to read",
       );
       await expectIdleAgentRelease(page, true);
       await rm(configPath, { recursive: true });

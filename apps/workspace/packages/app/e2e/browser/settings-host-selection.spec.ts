@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { test } from "../support/fixtures";
 import { openSettings } from "../support/helpers/app";
 import { getE2EDaemonPort, wsRoutePatternForPort } from "../support/helpers/daemon-port";
@@ -17,7 +18,8 @@ test.describe("Settings host selection", () => {
   test.describe.configure({ timeout: 180_000 });
 
   test("entering Settings from a remote workspace selects that remote host", async ({ page }) => {
-    const remoteDaemon = await startIsolatedHostDaemon("settings-host-selection-remote");
+    const password = process.env.PILSNER_E2E_BINARY ? randomUUID() : undefined;
+    const remoteDaemon = await startIsolatedHostDaemon("settings-host-selection-remote", { password });
     const remoteWorkspace = await seedWorkspace({
       port: remoteDaemon.port,
       repoPrefix: "settings-host-selection-remote-workspace-",
@@ -35,6 +37,7 @@ test.describe("Settings host selection", () => {
       await addDirectHostFromSettings(page, {
         host: "127.0.0.1",
         port: remoteDaemon.port,
+        password,
       });
 
       await clickSettingsBackToWorkspace(page);

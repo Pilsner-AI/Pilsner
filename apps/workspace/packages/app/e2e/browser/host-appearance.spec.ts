@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { expect, test as base } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import {
@@ -43,8 +44,10 @@ interface TwoHostSidebar {
 // daemons, each with a seeded workspace, is the minimum shape that exercises the feature.
 const test = base.extend<{ twoHostSidebar: TwoHostSidebar }>({
   twoHostSidebar: async ({ page }, provide) => {
+    const password = process.env.PILSNER_E2E_BINARY ? randomUUID() : undefined;
     const secondaryHost: IsolatedHostDaemon = await startIsolatedHostDaemon(
       "host-appearance-secondary",
+      { password },
     );
     let primary: SeededWorkspace | null = null;
     let secondary: SeededWorkspace | null = null;
@@ -65,6 +68,7 @@ const test = base.extend<{ twoHostSidebar: TwoHostSidebar }>({
         serverId: secondaryHost.serverId,
         label: SECONDARY_HOST_LABEL,
         port: secondaryHost.port,
+        password,
         primaryLabel: PRIMARY_HOST_LABEL,
       });
       await waitForConnectedHost(page, {
