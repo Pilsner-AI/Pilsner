@@ -6,14 +6,55 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { androidEmulator } from "../android-emulator.mjs";
 
 const [, , session, metroUrl, serverId, appId = "app.pilsner.mobile.debug"] = process.argv;
 assert(
   session && metroUrl && serverId,
   "Pass the agent-device session, Metro URL and connected host ID",
 );
-const artifacts = resolve(".dev/agent-device-artifacts/appearance-keyboard-android");
+const artifacts = resolve(process.env.PILSNER_MOBILE_ARTIFACTS ?? ".dev/agent-device-artifacts/appearance-keyboard-android");
 mkdirSync(artifacts, { recursive: true });
+
+// The standalone Android bundle has no Metro bridge. UI Automator and the
+// docked IME both report physical pixels, including the status bar.
+const device = androidEmulator(process.env.ANDROID_SERIAL, appId);
+if (device) {
+  device.relaunch("pilsner://settings/appearance");
+  const numbers = () => device.snapshot().nodes.filter(
+    (node) => node.type === "android.widget.EditText" && /^\d+$/.test(node.value),
+  );
+  const deadline = Date.now() + 30_000;
+  let fields = numbers();
+  while (fields.length !== 3 && Date.now() < deadline) {
+    await delay(300);
+    fields = numbers();
+  }
+  assert.equal(fields.length, 3, "All three font sizes must be visible");
+  assert.equal(device.keyboardShown(), false);
+  device.screenshot(resolve(artifacts, "before-keyboard.png"));
+  const code = fields[2];
+  assert.equal(code.label, "Code font size");
+  device.tap(code.rect.x + code.rect.width / 2, code.rect.y + code.rect.height / 2);
+  try {
+    let prior;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const focused = numbers().find((node) => node.focused);
+      assert.equal(focused?.label, code.label, "Code size must retain focus");
+      assert.equal(device.keyboardShown(), true);
+      const bottom = focused.rect.y + focused.rect.height;
+      const keyboard = device.keyboardTop();
+      assert(bottom <= keyboard + 1, "Keyboard obscures the focused field");
+      if (prior) assert.deepEqual({ bottom, keyboard }, prior, "Layout must stay settled");
+      prior = { bottom, keyboard };
+    }
+    device.screenshot(resolve(artifacts, "keyboard.png"));
+    console.log("PASS: Code size stays above the software keyboard", prior);
+  } finally {
+    if (device.keyboardShown()) device.back();
+  }
+  process.exit(0);
+}
 
 function ad(...args) {
   return execFileSync("agent-device", ["--session", session, ...args], {

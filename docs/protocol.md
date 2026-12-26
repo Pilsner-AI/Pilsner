@@ -246,6 +246,12 @@ most recently active eligible socket receives `shouldNotify: true`.
 Older timeline clients receive `attention_required` in the agent stream.
 Manual unread changes update directories without sending alerts.
 
+The host advertises `terminal-grapheme-widths` only when the installed worker
+can provide those widths. An existing worker that predates that handshake
+keeps its session and legacy layout. A capability query never starts a worker.
+The Rust terminal and bridge use the same xterm-derived grapheme transition
+table for streamed text and snapshots, including a cluster split across reads.
+
 The terminal worker can negotiate `terminal_activity_capability`. It reports
 explicit activity without inspecting shell output. A transition from working
 to idle sets `finished`; a request for input sets `needs_input`. An ordinary

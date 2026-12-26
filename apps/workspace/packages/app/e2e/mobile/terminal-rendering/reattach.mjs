@@ -1,6 +1,7 @@
 // Modified for Pilsner: target the isolated mobile app.
 import { homedir } from "node:os";
 import { execFileSync } from "node:child_process";
+import { terminalDevice } from "./device.mjs";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
@@ -23,6 +24,7 @@ const appId = process.env.PILSNER_TERMINAL_RENDERING_APP_ID ?? "app.pilsner.mobi
 const appUrl = process.env.PILSNER_TERMINAL_RENDERING_APP_URL;
 const terminalId = process.env.TERMINAL_ID;
 const host = process.env.PILSNER_HOST;
+const privateHome = process.env.PILSNER_TERMINAL_FIXTURE_HOME;
 const trials = Number(process.env.TRIALS ?? 5);
 const resize = process.env.RESIZE ?? "keyboard";
 const label = process.env.PILSNER_TERMINAL_RENDERING_LABEL ?? "reattach";
@@ -38,21 +40,16 @@ const env = {
     process.env.AGENT_DEVICE_STATE_DIR ??
     resolve(homedir(), ".pilsner/artifacts/terminal-rendering/device-state"),
 };
-if (!terminalId || !host) throw new Error("Set TERMINAL_ID and PILSNER_HOST");
+if (!terminalId || !(host || privateHome)) throw new Error("Select a terminal and its host");
 mkdirSync(artifacts, { recursive: true });
 
-function ad(...args) {
-  return execFileSync("agent-device", [...args, "--session", session], {
-    env,
-    encoding: "utf8",
-    timeout: 120_000,
-  });
-}
+const ad = terminalDevice({ platform, appId, env, session });
 
 function pilsner(...args) {
   const cli = process.env.PILSNER_E2E_BINARY;
   if (!cli) throw new Error("Set PILSNER_E2E_BINARY to the Rust CLI");
-  return execFileSync(cli, [...args, "--host", host], {
+  const location = privateHome ? ["--home", privateHome] : ["--host", host];
+  return execFileSync(cli, [...location, ...args], {
     cwd: resolve(import.meta.dirname, "../../../../.."),
     encoding: "utf8",
   });

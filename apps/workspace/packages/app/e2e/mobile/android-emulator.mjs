@@ -33,7 +33,10 @@ export function androidEmulator(serial, appId = "app.pilsner.mobile.debug") {
       if (right <= x || bottom <= y) continue;
       nodes.push({
         identifier: item.getAttribute("resource-id"),
+        type: item.getAttribute("class"),
+        focused: item.getAttribute("focused") === "true",
         label: item.getAttribute("content-desc") || item.getAttribute("text"),
+        value: item.getAttribute("text"),
         enabled: item.getAttribute("enabled") === "true",
         rect: { x, y, width: right - x, height: bottom - y },
       });
@@ -50,6 +53,43 @@ export function androidEmulator(serial, appId = "app.pilsner.mobile.debug") {
     snapshot,
     tap,
     focused,
+    keyboardShown() {
+      const state = text("shell", "dumpsys", "input_method");
+      const shown = state.match(/^[ \t]*mInputShown=(true|false)$/m);
+      assert(shown, "The emulator must report keyboard visibility");
+      return shown[1] === "true";
+    },
+    keyboardTop() {
+      const state = text("shell", "dumpsys", "window");
+      const frame = state.match(/type=ime frame=\[0,(\d+)\].*visible=true/);
+      assert(frame, "A visible docked keyboard is required");
+      return Number(frame[1]);
+    },
+    back() {
+      focused();
+      adb("shell", "input", "keyevent", "KEYCODE_BACK");
+    },
+    swipe(x1, y1, x2, y2, milliseconds) {
+      focused();
+      const values = [x1, y1, x2, y2, milliseconds];
+      assert(values.every(Number.isSafeInteger));
+      adb("shell", "input", "swipe", ...values.map(String));
+    },
+    type(value) {
+      focused();
+      // The fixture only types ASCII commands. Keep metacharacters out of adb's shell.
+      assert.match(value, /^(?:clear; stty size|[a-zA-Z0-9_ ./:-]+)$/);
+      adb("shell", "input", "text", "'" + value.replaceAll(" ", "%s") + "'");
+    },
+    relaunch(url) {
+      assert(!url || /^pilsner:\/\/[a-zA-Z0-9_./:?%=-]+$/.test(url));
+      adb("shell", "am", "force-stop", appId);
+      if (url) {
+        adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", url, appId);
+      } else {
+        adb("shell", "am", "start", "-W", "-n", appId + "/.MainActivity");
+      }
+    },
     press(label) {
       const { rect } = snapshot().nodes.find((node) => node.label === label && node.enabled) ?? {};
       assert(rect, "Missing Android control: " + label);

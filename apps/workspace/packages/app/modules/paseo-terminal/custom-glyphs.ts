@@ -68,6 +68,15 @@ const BLOCK_GLYPHS: Readonly<Record<string, TerminalRectGlyph>> = {
   "▎": rects(rect(0, 0, 0.25, 1)),
   "▏": rects(rect(0, 0, 0.125, 1)),
   "▐": rects(rect(0.5, 0, 0.5, 1)),
+  // A full-cell checkerboard keeps medium shade halfway between light
+  // and dark even when the fallback font leaves gaps at cell edges.
+  "▒": rects(
+    ...Array.from({ length: 64 }, (_, index) => {
+      const row = Math.floor(index / 4);
+      const column = (index % 4) * 2 + (row % 2);
+      return rect(column / 8, row / 16, 1 / 8, 1 / 16);
+    }),
+  ),
   "▔": rects(rect(0, 0, 1, 0.125)),
   "▕": rects(rect(0.875, 0, 0.125, 1)),
   "▖": rects(lowerLeft()),

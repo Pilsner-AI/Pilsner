@@ -151,6 +151,7 @@ function cellInk(slot) {
 const scratch = mkdtempSync(resolve(tmpdir(), "terminal-identity-"));
 /** pango-view sizes its image to the text's advance plus this margin on each side. */
 const REFERENCE_MARGIN = 48;
+const rgb = (channels) => "#" + channels.map((c) => c.toString(16).padStart(2, "0")).join("");
 function pangoInk(text) {
   const out = resolve(scratch, "reference.png");
   execFileSync("pango-view", [
@@ -158,8 +159,8 @@ function pangoInk(text) {
     "--dpi=72",
     "--font=monospace 96px",
     `--text=${text}`,
-    "--background=black",
-    "--foreground=white",
+    "--background=" + rgb(grid.background),
+    "--foreground=" + rgb(grid.foreground),
     `--margin=${REFERENCE_MARGIN}`,
     "-o",
     out,
@@ -168,7 +169,13 @@ function pangoInk(text) {
   const ink = new Float32Array(image.width * image.height);
   for (let i = 0; i < ink.length; i += 1) {
     const o = i * 4;
-    ink[i] = Math.max(image.data[o], image.data[o + 1], image.data[o + 2]) / 255;
+    // Colored emoji retain their own palette. Measure both images against
+    // the same background so the light theme does not invert their contrast.
+    ink[i] = Math.max(
+      Math.abs(image.data[o] - grid.background[0]),
+      Math.abs(image.data[o + 1] - grid.background[1]),
+      Math.abs(image.data[o + 2] - grid.background[2]),
+    ) / 255;
   }
   return {
     ink,

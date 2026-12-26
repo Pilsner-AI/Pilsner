@@ -32,3 +32,12 @@ Build and stage the library before prebuild or native compilation:
 `apps/mobile/scripts/test-engine-host.sh` checks the C ABI on Linux and also
 tests the Android JNI glue when a JDK is available. These tests do not qualify a
 device build, simulator build, or release package.
+
+For standalone Android qualification, use a disposable Pilsner-named AVD,
+the development application ID and an isolated host. Set `ANDROID_SERIAL`
+and `PILSNER_ANDROID_DRIVER=adb`. Use the SDK platform tools from the same
+namespace as the emulator. The driver refuses a physical device or another
+app. The terminal rendering tests require a dedicated empty, idle shell
+in the foreground, and a fixture directory shared with its host. Launch
+the rendering, overhang and reattach checks separately. The appearance
+and timeline status checks use the bundled app without a Metro server.

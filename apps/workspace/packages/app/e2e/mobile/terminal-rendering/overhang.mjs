@@ -1,6 +1,6 @@
 // Modified for Pilsner: target the isolated mobile app.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { terminalDevice } from "./device.mjs";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { resolve } from "node:path";
@@ -57,13 +57,7 @@ const SOURCES = [
 ];
 const PARK_ROW = 16;
 
-function ad(...args) {
-  return execFileSync("agent-device", [...args, "--session", session], {
-    env,
-    encoding: "utf8",
-    timeout: 60_000,
-  });
-}
+const ad = terminalDevice({ platform, appId, env, session });
 
 function deviceArgs() {
   if (platform === "android") {
@@ -128,6 +122,8 @@ function fixtureScript() {
       : `${at(source.row, 0)}\\033[2K`,
   ).join("");
   return [
+    "trap 'stty echo' EXIT",
+    "trap 'exit 1' HUP INT TERM",
     "stty -echo",
     "printf '\\033[2J\\033[3J'",
     print(0, "█".repeat(RULER_CELLS)),
@@ -136,7 +132,6 @@ function fixtureScript() {
     "read -r _",
     `printf '${update}${at(PARK_ROW, 0)}'`,
     "read -r _",
-    "stty echo",
     "",
   ].join("\n");
 }
@@ -158,9 +153,13 @@ function changedPixels(before, after, box) {
 
 ad("open", appId, ...deviceArgs());
 const controls = JSON.parse(ad("snapshot", "-i", "--json")).data.nodes;
-const hasControl = (id) => controls.some((node) => node.identifier === id);
-assert.ok(hasControl("terminal-keyboard-toggle"), "Open a terminal first");
-if (!hasControl("terminal-key-enter")) pressControl("terminal-keyboard-toggle");
+const toggle = controls.find((node) => node.identifier === "terminal-keyboard-toggle");
+assert.ok(toggle, "Open a terminal first");
+// The Android toolbar can remain mounted while the IME is hidden.
+if (toggle.label === "Show keyboard" || !controls.some((node) => node.identifier === "terminal-key-enter")) {
+  pressControl("terminal-keyboard-toggle");
+  await setTimeout(600);
+}
 
 const size = await terminalSize();
 assert.ok(
@@ -169,13 +168,19 @@ assert.ok(
 );
 const scriptPath = resolve(fixtureDir, "paseo-terminal-overhang.sh");
 writeFileSync(scriptPath, fixtureScript());
-await runCommand(`sh ${scriptPath}`);
-
-const nodes = snapshotNodes();
-const before = screenshot("before.png");
-await pressEnter();
-const after = screenshot("after.png");
-await pressEnter();
+let nodes, before, after;
+try {
+  await runCommand(`sh ${scriptPath}`);
+  nodes = snapshotNodes();
+  before = screenshot("before.png");
+  await pressEnter();
+  after = screenshot("after.png");
+  await pressEnter();
+} catch (error) {
+  pressControl("terminal-key-ctrl");
+  ad("type", "c", "--delay-ms", "0");
+  throw error;
+}
 
 // Snapshot rects are in points on iOS and pixels on Android; the checks work in screenshot pixels.
 const scale = before.width / Math.max(...nodes.map((node) => node.rect?.width ?? 0));
