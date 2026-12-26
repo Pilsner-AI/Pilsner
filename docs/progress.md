@@ -1,5 +1,13 @@
 # Integration evidence
 
+## 2026-12-26 UTC: integrated desktop, browser and host qualification 180
+
+- The fresh Electron overlay passed 16 Linux package smokes. Desktop focus suites passed 504 tests with one skip. See [desktop evidence](evidence/desktop-180.md) for platform and sandbox limits.
+- Both frozen clients passed 23 wire checks. Codex compaction now survives a history read, and ACP transport availability is evaluated independently of private header redaction. See [wire evidence](evidence/wire-180.md).
+- The initial [browser run](evidence/web-180.md) qualified nine entire spec files, including consecutive turns and prompt queues. The daemon now exposes a missing-file response to the authorized download origin only; live file collisions return the conflicting name.
+- The 12 [state checks](evidence/state-180.md) include Chromium transaction aborts, restart and schedule history, and exact-provider MCP tool filtering. Added the provider catalog journey to Community export and offline execution.
+- [Daemon tests](evidence/host-180.md) passed for configured voice providers and the trusted proxy bootstrap. The rebuilt CLI passed the deployment, download and remote transfer journeys and the Tailscale regression under umask 022. The updated ledger has 1,269 verified, 295 open and 105 excluded entries.
+
 ## 2026-12-26 UTC: source recovery, identity and Git isolation
 
 - Core job 160834262159 in Actions run 52017579340 verified all 7,559 distinct Git blobs at `0b9e4b15`. The path filter skipped browser and Community. Dependency workflow 52020479941 reused all 7,559 blobs, resolved Community (459 packages), management (381), managed host (445), billing (196) and issuer (196), and successfully submitted the snapshot for that same commit. The repository had zero open Dependabot alerts at review.

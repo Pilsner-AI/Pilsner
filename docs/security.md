@@ -37,6 +37,18 @@ creation and agent execution. Only grant it to users trusted with that host.
 Direct production connections need TLS at a reverse proxy or a private network.
 Do not expose the loopback endpoint directly to the Internet.
 
+When the daemon serves the browser app, the launch hint uses the page's
+own hostname and port. HTTPS pages always use a secure WebSocket.
+A single `X-Forwarded-Proto: https` from a trusted immediate peer also
+selects TLS. `X-Forwarded-Host` and `X-Forwarded-For` cannot change the
+destination, hostname policy or access rights. The default trusts loopback
+for the scheme hint. Set `trustedProxies` to an array of IPs, CIDRs or
+named ranges (`loopback`, `linklocal`, `uniquelocal`), or an empty array
+to disable forwarding. Reload applies changes. For standalone launches
+`PILSNER_TRUSTED_PROXIES` takes precedence: a comma-separated list,
+`off` (none) or `on` (all). Configure the proxy to replace client-supplied
+scheme headers. Restart after replacing the served HTML entry point.
+
 Saved tool approvals require a local owner and private loopback listener.
 An automatic approval checks the active turn's principal, workspace, agent,
 provider and request against current permission rules. A password turn or

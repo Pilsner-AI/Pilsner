@@ -5,9 +5,9 @@ scripts/parity.py --release to see whether the evidence gate is open. One
 row can refer to a protocol frame, screen or entire integration; counts
 are not a percent-complete estimate.
 
-Current focus: verify the prompt/queue event ordering change, restore
-workspace-scoped absolute image reads and qualify desktop browser commands.
-Continue shared mobile scenarios and the 155-journey clean export. The
+Current focus: finish archive undo, keyboard routing, deployment rehearsals
+and packaged desktop browser actions. Queue and consecutive turn suites passed.
+Continue shared mobile scenarios and the 156-journey clean export. The
 self-hosted runner verified cache population and submitted the dependency
 graph at 0b9e4b15. Refresh the full integrated jobs after the next changes.
 No long soak is scheduled.

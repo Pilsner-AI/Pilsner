@@ -2408,9 +2408,13 @@
     "capability": "PASEO_VOICE_TTS_PROVIDER",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Legacy import and precedence",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/speech_settings.rs",
+      "crates/daemon/tests/voice_policy.rs",
+      "docs/evidence/host-180.md"
+    ]
   },
   {
     "id": "CONFIG-10BE131CAF4E",
@@ -2455,9 +2459,13 @@
     "capability": "PASEO_VOICE_STT_PROVIDER",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Legacy import and precedence",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/speech_settings.rs",
+      "crates/daemon/tests/voice_policy.rs",
+      "docs/evidence/host-180.md"
+    ]
   },
   {
     "id": "CONFIG-1D8D89C4DA9C",
@@ -2561,9 +2569,14 @@
     "capability": "PASEO_TRUSTED_PROXIES",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Legacy import and precedence",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/web_index.rs",
+      "crates/daemon/tests/web_assets.rs",
+      "tests/host_deployment_journey.py",
+      "docs/evidence/host-180.md"
+    ]
   },
   {
     "id": "CONFIG-59AC0CD5A778",
@@ -2800,9 +2813,13 @@
     "capability": "PASEO_VOICE_LLM_PROVIDER",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Legacy import and precedence",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/speech_settings.rs",
+      "crates/daemon/tests/voice_policy.rs",
+      "docs/evidence/host-180.md"
+    ]
   },
   {
     "id": "CONFIG-DA7E51875870",
@@ -2845,9 +2862,13 @@
     "capability": "PASEO_DICTATION_STT_PROVIDER",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Legacy import and precedence",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/src/speech_settings.rs",
+      "crates/daemon/tests/voice_policy.rs",
+      "docs/evidence/host-180.md"
+    ]
   },
   {
     "id": "CONFIG-EFBE5B0F2158",
@@ -3433,9 +3454,13 @@
     "capability": "diagnostics/sandbox.ts",
     "source": "paseo/packages/desktop/src/diagnostics/sandbox.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-desktop-settings.mjs",
+      "apps/workspace/packages/desktop/src/diagnostics/sandbox.test.ts",
+      "docs/evidence/desktop-180.md"
+    ]
   },
   {
     "id": "DESKTOP-320B4ABE0861",
@@ -3521,18 +3546,27 @@
     "capability": "preload.ts",
     "source": "paseo/packages/desktop/src/preload.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-desktop-windows.mjs",
+      "apps/workspace/scripts/smoke-desktop-settings.mjs",
+      "apps/workspace/scripts/smoke-desktop-browser-profiles.mjs",
+      "docs/evidence/desktop-180.md"
+    ]
   },
   {
     "id": "DESKTOP-3DCB53FC6E40",
     "capability": "features/external-protocol-policy.ts",
     "source": "paseo/packages/desktop/src/features/external-protocol-policy.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-desktop-opener.mjs",
+      "apps/workspace/packages/desktop/src/features/external-protocol-policy.test.ts",
+      "docs/evidence/desktop-180.md"
+    ]
   },
   {
     "id": "DESKTOP-3E38633A39BD",
@@ -3670,9 +3704,13 @@
     "capability": "main.ts",
     "source": "paseo/packages/desktop/src/main.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-desktop-windows.mjs",
+      "apps/desktop/scripts/test-stdio-bridge.cjs",
+      "docs/evidence/desktop-180.md"
+    ]
   },
   {
     "id": "DESKTOP-587EDF6A80EB",
@@ -3748,9 +3786,13 @@
     "capability": "features/opener.ts",
     "source": "paseo/packages/desktop/src/features/opener.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-desktop-opener.mjs",
+      "apps/workspace/packages/desktop/src/features/opener.test.ts",
+      "docs/evidence/desktop-180.md"
+    ]
   },
   {
     "id": "DESKTOP-69D7E87B8FCC",
@@ -3877,9 +3919,14 @@
     "capability": "features/browser-webviews/index.ts",
     "source": "paseo/packages/desktop/src/features/browser-webviews/index.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-desktop-browser-profiles.mjs",
+      "apps/workspace/packages/desktop/src/features/browser-webviews/registry.test.ts",
+      "apps/workspace/packages/desktop/src/features/browser-webviews/window-open.test.ts",
+      "docs/evidence/desktop-180.md"
+    ]
   },
   {
     "id": "DESKTOP-86EADD37E25E",
@@ -3895,9 +3942,12 @@
     "capability": "features/notifications.ts",
     "source": "paseo/packages/desktop/src/features/notifications.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-desktop-notifications.mjs",
+      "docs/evidence/desktop-180.md"
+    ]
   },
   {
     "id": "DESKTOP-8932E1785026",
@@ -3930,9 +3980,13 @@
     "capability": "features/browser-automation/aria-snapshot-script.ts",
     "source": "paseo/packages/desktop/src/features/browser-automation/aria-snapshot-script.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-desktop-browser-inventory.mjs",
+      "apps/workspace/packages/desktop/src/features/browser-automation/snapshot-engine.test.ts",
+      "docs/evidence/desktop-180.md"
+    ]
   },
   {
     "id": "DESKTOP-8EDB08CEB554",
@@ -4111,9 +4165,14 @@
     "capability": "features/browser-proxy/index.ts",
     "source": "paseo/packages/desktop/src/features/browser-proxy/index.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-desktop-browser-tunnel.mjs",
+      "apps/workspace/packages/desktop/src/features/browser-proxy/internal/proxy-manager.test.ts",
+      "apps/workspace/packages/desktop/src/features/browser-proxy/internal/tunnel-mux.test.ts",
+      "docs/evidence/desktop-180.md"
+    ]
   },
   {
     "id": "DESKTOP-B3EECD5382B2",
@@ -4142,9 +4201,13 @@
     "capability": "diagnostics/app-logs.ts",
     "source": "paseo/packages/desktop/src/diagnostics/app-logs.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-desktop-settings.mjs",
+      "apps/workspace/packages/desktop/src/diagnostics/tail-file.test.ts",
+      "docs/evidence/desktop-180.md"
+    ]
   },
   {
     "id": "DESKTOP-B8B7F37B6FC8",
@@ -4183,9 +4246,13 @@
     "capability": "settings/desktop-settings.ts",
     "source": "paseo/packages/desktop/src/settings/desktop-settings.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-desktop-settings.mjs",
+      "apps/workspace/packages/desktop/src/settings/desktop-settings.test.ts",
+      "docs/evidence/desktop-180.md"
+    ]
   },
   {
     "id": "DESKTOP-BED8A828A2EA",
@@ -4264,9 +4331,13 @@
     "capability": "window/window-manager.ts",
     "source": "paseo/packages/desktop/src/window/window-manager.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-desktop-open-project.mjs",
+      "apps/workspace/packages/desktop/src/window/window-manager.test.ts",
+      "docs/evidence/desktop-180.md"
+    ]
   },
   {
     "id": "DESKTOP-D25E80C91581",
@@ -4286,9 +4357,12 @@
     "capability": "settings/desktop-settings-commands.ts",
     "source": "paseo/packages/desktop/src/settings/desktop-settings-commands.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-desktop-settings.mjs",
+      "docs/evidence/desktop-180.md"
+    ]
   },
   {
     "id": "DESKTOP-D94386E9EEB1",
@@ -4351,9 +4425,12 @@
     "capability": "settings/desktop-settings-electron.ts",
     "source": "paseo/packages/desktop/src/settings/desktop-settings-electron.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-desktop-settings.mjs",
+      "docs/evidence/desktop-180.md"
+    ]
   },
   {
     "id": "DESKTOP-E46E791782E0",
@@ -4395,9 +4472,13 @@
     "capability": "features/browser-automation/snapshot-engine.ts",
     "source": "paseo/packages/desktop/src/features/browser-automation/snapshot-engine.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-desktop-browser-inventory.mjs",
+      "apps/workspace/packages/desktop/src/features/browser-automation/snapshot-engine.test.ts",
+      "docs/evidence/desktop-180.md"
+    ]
   },
   {
     "id": "DESKTOP-EAFC2A6C918C",
@@ -8102,9 +8183,12 @@
     "capability": "Attachment Store (Web)",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/src/attachments/web/indexeddb-attachment-store.browser.test.ts",
+      "docs/evidence/state-180.md"
+    ]
   },
   {
     "id": "STATE-0E0E7C542557",
@@ -8124,9 +8208,14 @@
     "capability": "Draft Store",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/src/stores/draft-store/recovery.test.ts",
+      "apps/workspace/packages/app/src/stores/draft-store/migration.test.ts",
+      "apps/workspace/packages/app/e2e/browser/offline-draft.spec.ts",
+      "docs/evidence/state-180.md"
+    ]
   },
   {
     "id": "STATE-13906A41DD31",
@@ -8144,9 +8233,14 @@
     "capability": "Nested: AgentFeature (discriminated union on `type`)",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "tests/wire_residual_journey.py",
+      "tests/wire_residual_codec.mjs",
+      "apps/workspace/scripts/contract-provider-options.mjs",
+      "docs/evidence/state-180.md"
+    ]
   },
   {
     "id": "STATE-14FB34DD3A91",
@@ -8206,45 +8300,66 @@
     "capability": "Agent provider Paseo tools",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "tests/provider_tool_catalog_state_journey.py",
+      "tests/onboard_tools_journey.py",
+      "docs/evidence/state-180.md"
+    ]
   },
   {
     "id": "STATE-3C058DC7113A",
     "capability": "Nested: SerializableConfig",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-provider-options.mjs",
+      "tests/mcp_create_journey.py",
+      "tests/provider_tool_catalog_state_journey.py",
+      "docs/evidence/state-180.md"
+    ]
   },
   {
     "id": "STATE-43E2EF6C0317",
     "capability": "Nested: ScheduleRun",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "tests/schedule_wire_journey.py",
+      "docs/evidence/state-180.md"
+    ]
   },
   {
     "id": "STATE-469D8C233467",
     "capability": "Keying convention: directory-backed vs workspace-owned",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/src/git/checkout-status-cache.test.ts",
+      "apps/workspace/packages/app/src/git/working-diff-comparison/state.test.ts",
+      "apps/workspace/packages/app/src/attachments/workspace-attachments-store.test.ts",
+      "docs/evidence/state-180.md"
+    ]
   },
   {
     "id": "STATE-47018ABE2FB3",
     "capability": "6. Push Token Store",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "tests/mobile_push_pinned_journey.py",
+      "tests/mobile_push_pinned_codec.mjs",
+      "docs/evidence/state-180.md"
+    ]
   },
   {
     "id": "STATE-470E8DC3FD0B",
@@ -8309,9 +8424,13 @@
     "capability": "AttachmentMetadata",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/src/attachments/web/indexeddb-attachment-store.browser.test.ts",
+      "apps/workspace/packages/app/src/stores/draft-store/migration.test.ts",
+      "docs/evidence/state-180.md"
+    ]
   },
   {
     "id": "STATE-5E0FA729F318",
@@ -8358,18 +8477,30 @@
     "capability": "Client-side stores (App)",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/src/attachments/web/indexeddb-attachment-store.browser.test.ts",
+      "apps/workspace/packages/app/src/runtime/replica-cache/index.browser.test.ts",
+      "apps/workspace/packages/app/src/stores/draft-store/recovery.test.ts",
+      "apps/workspace/packages/app/e2e/browser/offline-draft.spec.ts",
+      "docs/evidence/state-180.md"
+    ]
   },
   {
     "id": "STATE-83795A075AF1",
     "capability": "Replica row store",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/src/runtime/replica-cache/index.test.ts",
+      "apps/workspace/packages/app/src/runtime/replica-cache/index.browser.test.ts",
+      "apps/workspace/packages/app/src/runtime/replica-cache/row-store.web.browser.test.ts",
+      "apps/workspace/packages/app/src/runtime/replica-cache/row-store.native.test.ts",
+      "docs/evidence/state-180.md"
+    ]
   },
   {
     "id": "STATE-926CC81DA34A",
@@ -8490,9 +8621,14 @@
     "capability": "Store Surface Rules",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/src/attachments/web/indexeddb-attachment-store.browser.test.ts",
+      "apps/workspace/packages/app/src/runtime/replica-cache/index.test.ts",
+      "apps/workspace/packages/app/src/stores/draft-store/recovery.test.ts",
+      "docs/evidence/state-180.md"
+    ]
   },
   {
     "id": "TOOL-0460D09A688C",
@@ -10029,9 +10165,12 @@
     "capability": "file-link-context-menu.spec.ts",
     "source": "paseo/packages/app/e2e/browser/file-link-context-menu.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/file-link-context-menu.spec.ts",
+      "docs/evidence/web-180.md"
+    ]
   },
   {
     "id": "WEB-0D9EA8C0DCB6",
@@ -10173,9 +10312,12 @@
     "capability": "file-change-conflicts.spec.ts",
     "source": "paseo/packages/app/e2e/browser/file-change-conflicts.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/file-change-conflicts.spec.ts",
+      "docs/evidence/web-180.md"
+    ]
   },
   {
     "id": "WEB-1498814E078D",
@@ -10515,9 +10657,12 @@
     "capability": "archive-finished-subagents.spec.ts",
     "source": "paseo/packages/app/e2e/browser/archive-finished-subagents.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/archive-finished-subagents.spec.ts",
+      "docs/evidence/web-180.md"
+    ]
   },
   {
     "id": "WEB-32852B9A2C35",
@@ -11223,9 +11368,12 @@
     "capability": "agent-consecutive-turns.spec.ts",
     "source": "paseo/packages/app/e2e/browser/agent-consecutive-turns.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/agent-consecutive-turns.spec.ts",
+      "docs/evidence/web-180.md"
+    ]
   },
   {
     "id": "WEB-65D60ECEF396",
@@ -12253,9 +12401,12 @@
     "capability": "add-changed-file-to-chat.spec.ts",
     "source": "paseo/packages/app/e2e/browser/add-changed-file-to-chat.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/add-changed-file-to-chat.spec.ts",
+      "docs/evidence/web-180.md"
+    ]
   },
   {
     "id": "WEB-BE164A5CABF9",
@@ -12432,9 +12583,12 @@
     "capability": "folder-links.spec.ts",
     "source": "paseo/packages/app/e2e/browser/folder-links.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/folder-links.spec.ts",
+      "docs/evidence/web-180.md"
+    ]
   },
   {
     "id": "WEB-CDA382948F8F",
@@ -12555,9 +12709,12 @@
     "capability": "file-transition.spec.ts",
     "source": "paseo/packages/app/e2e/browser/file-transition.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/file-transition.spec.ts",
+      "docs/evidence/web-180.md"
+    ]
   },
   {
     "id": "WEB-D61704B6AECB",
@@ -12616,9 +12773,12 @@
     "capability": "composer-queue.spec.ts",
     "source": "paseo/packages/app/e2e/browser/composer-queue.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/composer-queue.spec.ts",
+      "docs/evidence/web-180.md"
+    ]
   },
   {
     "id": "WEB-DF403BA7A59E",
@@ -12808,9 +12968,12 @@
     "capability": "branch-switcher.spec.ts",
     "source": "paseo/packages/app/e2e/browser/branch-switcher.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/branch-switcher.spec.ts",
+      "docs/evidence/web-180.md"
+    ]
   },
   {
     "id": "WEB-F4A0FC8112B0",
@@ -13166,9 +13329,12 @@
     "capability": "upload",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-project-icons.mjs",
+      "docs/evidence/wire-180.md"
+    ]
   },
   {
     "id": "WIRE-0831033D189A",
@@ -13217,9 +13383,13 @@
     "capability": "error",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/wire_residual_journey.py",
+      "tests/wire_residual_codec.mjs",
+      "docs/evidence/wire-180.md"
+    ]
   },
   {
     "id": "WIRE-090E95FFE0D1",
@@ -13261,9 +13431,13 @@
     "capability": "daemon.tailscale.set.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/tailscale_cli_journey.py",
+      "apps/workspace/scripts/smoke-browser-tunnel.mjs",
+      "docs/evidence/wire-180.md"
+    ]
   },
   {
     "id": "WIRE-0B1EB2AE2F6A",
@@ -13331,9 +13505,13 @@
     "capability": "text",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/wire_residual_journey.py",
+      "tests/wire_residual_codec.mjs",
+      "docs/evidence/wire-180.md"
+    ]
   },
   {
     "id": "WIRE-0D7CF373476E",
@@ -13514,9 +13692,13 @@
     "capability": "worktree_setup",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/workspace_setup_cli_journey.py",
+      "tests/workspace_setup_residual_codec.mjs",
+      "docs/evidence/wire-180.md"
+    ]
   },
   {
     "id": "WIRE-16FE619356C9",
@@ -13635,9 +13817,13 @@
     "capability": "github_pr",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/wire_residual_journey.py",
+      "tests/wire_residual_codec.mjs",
+      "docs/evidence/wire-180.md"
+    ]
   },
   {
     "id": "WIRE-1D79CE59CCD6",
@@ -13917,9 +14103,13 @@
     "capability": "compaction",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/structured_timeline_journey.py",
+      "tests/structured_timeline_codec.mjs",
+      "docs/evidence/wire-180.md"
+    ]
   },
   {
     "id": "WIRE-2F16670DD545",
@@ -13949,9 +14139,12 @@
     "capability": "automatic",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/contract-project-icons.mjs",
+      "docs/evidence/wire-180.md"
+    ]
   },
   {
     "id": "WIRE-2FD224DAC362",
@@ -14344,9 +14537,12 @@
     "capability": "tunnel_ready",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-browser-tunnel.mjs",
+      "docs/evidence/wire-180.md"
+    ]
   },
   {
     "id": "WIRE-402F2C2E9DD5",
@@ -15363,9 +15559,13 @@
     "capability": "github_issue",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/wire_residual_journey.py",
+      "tests/wire_residual_codec.mjs",
+      "docs/evidence/wire-180.md"
+    ]
   },
   {
     "id": "WIRE-63708AF51328",
@@ -15786,9 +15986,13 @@
     "capability": "forge_issue",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/wire_residual_journey.py",
+      "tests/wire_residual_codec.mjs",
+      "docs/evidence/wire-180.md"
+    ]
   },
   {
     "id": "WIRE-71D03CDD1B4B",
@@ -16283,9 +16487,13 @@
     "capability": "plain_text",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/structured_timeline_journey.py",
+      "tests/structured_timeline_codec.mjs",
+      "docs/evidence/wire-180.md"
+    ]
   },
   {
     "id": "WIRE-85695974670E",
@@ -16463,18 +16671,26 @@
     "capability": "review",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/wire_residual_journey.py",
+      "tests/wire_residual_codec.mjs",
+      "docs/evidence/wire-180.md"
+    ]
   },
   {
     "id": "WIRE-89D018BE00CA",
     "capability": "sse",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/wire_residual_journey.py",
+      "tests/wire_residual_codec.mjs",
+      "docs/evidence/wire-180.md"
+    ]
   },
   {
     "id": "WIRE-8A8EEFA1D9D2",
@@ -16710,9 +16926,12 @@
     "capability": "tunnel_error",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-browser-tunnel.mjs",
+      "docs/evidence/wire-180.md"
+    ]
   },
   {
     "id": "WIRE-9159128E3FED",
@@ -16757,9 +16976,13 @@
     "capability": "stdio",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/wire_residual_journey.py",
+      "tests/wire_residual_codec.mjs",
+      "docs/evidence/wire-180.md"
+    ]
   },
   {
     "id": "WIRE-94A6A4EDCD01",
@@ -16930,9 +17153,13 @@
     "capability": "recording_state",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/wire_residual_journey.py",
+      "tests/wire_residual_codec.mjs",
+      "docs/evidence/wire-180.md"
+    ]
   },
   {
     "id": "WIRE-9B42A240BC47",
@@ -17949,9 +18176,13 @@
     "capability": "toggle",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/wire_residual_journey.py",
+      "tests/wire_residual_codec.mjs",
+      "docs/evidence/wire-180.md"
+    ]
   },
   {
     "id": "WIRE-BAB2C82A4890",
@@ -18263,9 +18494,13 @@
     "capability": "forge_change_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/wire_residual_journey.py",
+      "tests/wire_residual_codec.mjs",
+      "docs/evidence/wire-180.md"
+    ]
   },
   {
     "id": "WIRE-C47647101256",
@@ -19188,9 +19423,13 @@
     "capability": "select",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/wire_residual_journey.py",
+      "tests/wire_residual_codec.mjs",
+      "docs/evidence/wire-180.md"
+    ]
   },
   {
     "id": "WIRE-E6EB88C96E98",
@@ -19306,9 +19545,13 @@
     "capability": "daemon.tailscale.set.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/tailscale_cli_journey.py",
+      "apps/workspace/scripts/smoke-browser-tunnel.mjs",
+      "docs/evidence/wire-180.md"
+    ]
   },
   {
     "id": "WIRE-EB33973CA030",
@@ -19411,9 +19654,12 @@
     "capability": "tunnel_hello",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-browser-tunnel.mjs",
+      "docs/evidence/wire-180.md"
+    ]
   },
   {
     "id": "WIRE-F0A0F43C41D6",
@@ -19517,9 +19763,13 @@
     "capability": "http",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/wire_residual_journey.py",
+      "tests/wire_residual_codec.mjs",
+      "docs/evidence/wire-180.md"
+    ]
   },
   {
     "id": "WIRE-F42EB53E02F9",

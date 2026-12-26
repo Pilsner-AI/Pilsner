@@ -8,7 +8,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
 | M0.08/M0.10 runner and graph | Verified on main | Coordinator | Core run 52017579340 verified the source cache. Run 52020479941 resolved all five Cargo graphs and submitted the snapshot for 0b9e4b15. |
-| M9.10 Community requalification | Active | Coordinator | Remote transfer regression reproduced with a synthetic Git profile, then all five tests and the release CLI journey passed after isolation. Investigating the document receipt timeout before the next full export. |
+| M9.10 Community requalification | Active | Coordinator | Git transfer isolation and release daemon refusal, private Tailscale fixture under umask 022 and client-aligned document receipt deadlines passed. Run the independent 156-journey export at the integrated revision. |
 | M0.06/M3 behavioral checks | Active | Wire, desktop and browser workers | Qualify outstanding protocol, packaged desktop and Chromium scenarios in isolated worktrees; attach individual test evidence to the ledger. |
 | M8 paid plan changes | Verified locally | Coordinator | `0bf2733a` advances stored expiration on a paid `subscription_update` and keeps quantity/proration behavior intact. Billing tests and strict Clippy pass. |
 | M0.09 client dependencies | Verified | Coordinator | Axios 1.22.0 clean install, web build, type check, native/Wasm parity and packaged Linux desktop passed. GitHub reported zero open alerts after a6b32364. Review remaining upgrade PRs separately. |
@@ -28,7 +28,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M8 paid capacity changes | Verified in sandbox | Coordinator | [Hosted checkout to offline import](evidence/stripe-sandbox-20261226.md). Qualify real webhook delivery, cancellation and renewal next. |
 | M9.09 Linux updates | Verified locally | Distribution worker and coordinator | Two distinct signed local test releases, 0.1.0 to 0.1.1. Supervisor upgrade, rotation, preserved PTY and port, cancel and refusal tests in daemon-update-160.log. Signing is a fixture. |
 | M0/M9 release correction | Verified | Coordinator | Private Linux prerelease, corrected notes, manifest and SHA-256. No long soak. See production-release.md and release-readiness.md. |
-| M0.06 ledger audit | Active | Coordinator | 1,183 verified, 105 excluded and 381 inventoried. Next: remaining browser, wire, mobile and deployment journeys. See parity.md. |
+| M0.06 ledger audit | Active | Coordinator | 1,269 verified, 105 excluded and 295 inventoried. See progress.md and evidence/*-180.md for completed wire, state, desktop, browser and host work. |
 | M1/M2 host isolation and provider adapters | Verified locally | Coordinator and CLI worker | Ambient settings ignored, rotating local tokens, native MCP configuration and admission validation. See host-153-integrated.log, rust-153-focused.log. |
 | M2/M3 setup and recovery | Active | Coordinator and CLI worker | Relay, voice, hostnames and synthetic project history passed. Check tools, provider install, mobile setup, draft checkpoint and long-stream cleanup in Chromium. |
 | M5 Hub sessions and attachments | Verified locally | Hub worker and coordinator | 33 PostgreSQL cases, SQLite route fixtures and private connector staging. Live third-party delivery remains open. |
