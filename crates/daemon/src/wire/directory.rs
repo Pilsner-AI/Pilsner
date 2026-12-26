@@ -90,10 +90,11 @@ pub(super) async fn agent_item(h: &Host, row: HistoryRow) -> Value {
     let mut agent = snapshot(&row.agent, &row.workspace);
     h.decorate(&mut agent).await;
     let git = row.project.kind == "git";
+    let managed = git && managed::is_managed(&h.home, &row.workspace);
     json!({"agent":agent,"project":{
-        "projectKey":row.project.id,"projectName":row.project.name,"workspaceName":row.workspace.name,
+        "projectKey":super::project_identity::key(&row.project),"projectName":row.project.name,"workspaceName":row.workspace.name,
         "checkout":{"cwd":row.workspace.cwd,"isGit":git,"currentBranch":row.branch.filter(|_|git),
-        "remoteUrl":null,"isPaseoOwnedWorktree":managed::is_managed(&h.home,&row.workspace),"mainRepoRoot":null}
+        "remoteUrl":null,"isPaseoOwnedWorktree":managed,"mainRepoRoot":managed.then_some(&row.project.root)}
     }})
 }
 
@@ -184,6 +185,26 @@ pub(super) async fn fetch_for(
         }
         Some("fetch_agents_request") => {
             let waiting = attention(h).await;
+            let mut request = request;
+            if let Some(keys) = request["filter"]["projectKeys"].as_array_mut()
+                && keys
+                    .iter()
+                    .any(|v| v.as_str().is_some_and(|k| k.starts_with("remote:")))
+            {
+                // Keep existing local IDs accepted; repository identity may select several clones.
+                let projects = h.db.call(|db| db.projects()).await?;
+                let selected: std::collections::HashSet<_> =
+                    keys.iter().filter_map(Value::as_str).collect();
+                let ids = projects
+                    .into_iter()
+                    .filter_map(|p| {
+                        selected
+                            .contains(super::project_identity::key(&p).as_str())
+                            .then_some(json!(p.id))
+                    })
+                    .collect::<Vec<_>>();
+                keys.extend(ids);
+            }
             let result =
                 h.db.call(move |db| {
                     db.agent_directory_view(

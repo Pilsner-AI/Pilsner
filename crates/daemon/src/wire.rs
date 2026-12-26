@@ -45,6 +45,7 @@ mod password_management;
 mod project_clone;
 mod project_config;
 mod project_icons;
+mod project_identity;
 mod project_suggestions;
 mod provider_children;
 mod provider_installation_wire;
@@ -156,7 +157,7 @@ fn catalog_frame(
 fn project(p: &Project) -> Value {
     let mut result = json!({"projectId":p.id,"projectDisplayName":p.name,"projectCustomName":p.custom_name,
         "projectCustomIconRevision":p.custom_icon_revision,
-        "projectRootPath":p.root,"projectKind":p.kind,"projectKey":p.id});
+        "projectRootPath":p.root,"projectKind":p.kind,"projectKey":project_identity::key(p)});
     if let Some(revision) = &p.custom_icon_revision {
         result["projectIconRevision"] = json!(revision);
     }
