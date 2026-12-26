@@ -45,6 +45,8 @@ jobs:
           git init -q
           git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
           git config http.version HTTP/1.1
+          git config http.lowSpeedLimit 1024
+          git config http.lowSpeedTime 30
           export GIT_ASKPASS="$root/.git/askpass"
           trap 'rm -f "$GIT_ASKPASS"' EXIT
           cat > "$GIT_ASKPASS" <<'SCRIPT'
@@ -75,7 +77,7 @@ jobs:
               sleep "$((attempt * 4))"
             done
           }
-          retry git fetch "${fetch[@]}" origin "$GITHUB_SHA"
+          retry timeout --signal=TERM --kill-after=10s 90s git fetch "${fetch[@]}" origin "$GITHUB_SHA"
           blobs() {
             env -u CHECKOUT_TOKEN -u GIT_ASKPASS GIT_NO_LAZY_FETCH=1 \
               python3 -IB .git/source_blobs.py "$1" "$GITHUB_SHA"
