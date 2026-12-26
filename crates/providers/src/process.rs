@@ -450,6 +450,7 @@ fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
                             kind: "mock_tool_call".into(),
                             payload: json!({
                                 "callId":format!("mock-command:{group}:{index}"),
+                                "index":index,
                                 "status":"completed"
                             }),
                         });

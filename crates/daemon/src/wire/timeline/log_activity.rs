@@ -79,7 +79,10 @@ pub(super) fn bundled_tool(data: &Value, provider: &str, show_detail: bool) -> O
             if provider == "mock" && id.starts_with("mock-command:") && status == "completed" =>
         {
             let mut row = tool(provider, id, "Bash", status)?;
-            row["detail"] = json!({"type":"shell","command":"fixture command"});
+            let index = payload["index"].as_u64().filter(|index| *index < 120);
+            let label =
+                index.map_or_else(|| "fixture command".into(), |i| format!("echo stress-{i}"));
+            row["detail"] = json!({"type":"shell","command":label});
             Some(row)
         }
         "mock_submission_tool" if provider == "mock" && id.starts_with("mock-submission:") => {
