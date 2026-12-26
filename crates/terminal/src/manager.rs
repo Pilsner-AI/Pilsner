@@ -129,6 +129,16 @@ impl TerminalReplay {
         history_limit: usize,
         skip_padding: usize,
     ) -> Self {
+        Self::snapshot(screen, revision, history_limit, skip_padding, &[])
+    }
+
+    fn snapshot(
+        screen: &mut vt100::Screen,
+        revision: u64,
+        history_limit: usize,
+        skip_padding: usize,
+        modes: &[u8],
+    ) -> Self {
         let (rows, cols) = screen.size();
         let (rows, cols) = (rows.get(), cols.get());
         let height = usize::from(rows);
@@ -152,6 +162,7 @@ impl TerminalReplay {
         tail.extend(screen.cursor_state_formatted().into_bytes());
         tail.extend(screen.attributes_formatted().into_bytes());
         tail.extend(screen.input_mode_formatted().into_bytes());
+        tail.extend_from_slice(modes);
 
         let mut seam = None;
         if height > 1 && history_end > 0 && skip_padding == 0 && history_limit > 0 {
@@ -250,6 +261,35 @@ impl TerminalReplay {
         }
     }
 
+    /// Reconstruct a shortened snapshot with the same parser callbacks as
+    /// the PTY. Screen-only reconstruction loses the extended keyboard modes.
+    pub fn with_history_limit(&self, limit: usize) -> Result<Self, TerminalError> {
+        let (_, rows, cols) = dimensions(self.rows, self.cols)?;
+        let limit = limit.min(self.retained_history).min(HISTORY_ROWS);
+        let mut parser = vt100::Parser::new_with_callbacks(
+            rows,
+            cols,
+            limit + usize::from(self.rows),
+            crate::keys::InputModes::default(),
+        );
+        parser.process(&self.ansi);
+        let modes = parser.callbacks().replay();
+        let screen = parser.screen_mut();
+        screen.set_scrollback(usize::MAX);
+        let actual = screen.scrollback();
+        // Older workers emitted padding between the history and live grid.
+        let padding = actual
+            .saturating_sub(self.retained_history)
+            .min(usize::from(self.rows));
+        Ok(Self::snapshot(
+            screen,
+            self.revision,
+            limit.min(actual.saturating_sub(padding)),
+            padding,
+            &modes,
+        ))
+    }
+
     fn history_row_size(data: &str, continues: bool) -> usize {
         REPLAY_RESET_ATTRS.len() + data.len() + if continues { 0 } else { 2 }
     }
@@ -331,7 +371,14 @@ impl Screen {
     }
 
     fn capture(&mut self) -> TerminalReplay {
-        TerminalReplay::from_screen(self.parser.screen_mut(), self.revision, HISTORY_ROWS, 0)
+        let modes = self.parser.callbacks().replay();
+        TerminalReplay::snapshot(
+            self.parser.screen_mut(),
+            self.revision,
+            HISTORY_ROWS,
+            0,
+            &modes,
+        )
     }
 }
 
@@ -803,6 +850,7 @@ impl TerminalManager {
         let reader_owner = Arc::downgrade(&terminal);
         std::thread::spawn(move || {
             let mut buffer = [0; 16 * 1024];
+            let mut responses = None;
             loop {
                 match reader.read(&mut buffer) {
                     Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
@@ -813,11 +861,37 @@ impl TerminalManager {
                         };
                         let mut state = owner.state.lock().unwrap_or_else(|e| e.into_inner());
                         state.parser.process(&buffer[..count]);
+                        let replies = state.parser.callbacks_mut().take_replies();
                         state.revision += 1;
                         let _ = owner.output.send(TerminalOutput {
                             revision: state.revision,
                             bytes: buffer[..count].to_vec(),
                         });
+                        drop(state);
+                        if !replies.is_empty() {
+                            // A PTY that queries modes without reading replies must
+                            // never strand the output pump behind a full input pipe.
+                            let tx = responses.get_or_insert_with(|| {
+                                let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(8);
+                                let weak = reader_owner.clone();
+                                std::thread::spawn(move || {
+                                    for bytes in rx {
+                                        let Some(owner) = weak.upgrade() else { break };
+                                        let mut writer =
+                                            owner.writer.lock().unwrap_or_else(|e| e.into_inner());
+                                        if writer
+                                            .write_all(&bytes)
+                                            .and_then(|_| writer.flush())
+                                            .is_err()
+                                        {
+                                            break;
+                                        }
+                                    }
+                                });
+                                tx
+                            });
+                            let _ = tx.try_send(replies);
+                        }
                     }
                 }
             }
@@ -1657,6 +1731,29 @@ mod resize_tests {
             vt100::Color::Idx(1)
         );
         assert!(restored.screen().application_cursor());
+
+        state
+            .parser
+            .process(b"\x1b[>7u\x1b[?9001h\x1b[?2004h\x1b[?");
+        state.parser.process(b"u");
+        assert_eq!(state.parser.callbacks_mut().take_replies(), b"\x1b[?7u");
+        let modes = state.capture();
+        for snapshot in [&modes, &modes.with_history_limit(0).unwrap()] {
+            let mut reader = vt100::Parser::new_with_callbacks(
+                short,
+                cols,
+                10,
+                crate::keys::InputModes::default(),
+            );
+            reader.process(&snapshot.ansi);
+            assert_eq!(reader.screen().contents(), "three\nfour");
+            assert!(reader.screen().bracketed_paste());
+            assert!(reader.screen().application_cursor());
+            assert_eq!(reader.callbacks().replay(), b"\x1b[=7;1u\x1b[?9001h");
+            assert!(reader.callbacks_mut().take_replies().is_empty());
+        }
+        state.parser.process(b"\x1b[<u\x1b[?9001l");
+        assert!(state.parser.callbacks().replay().is_empty());
 
         state.parser.set_size(rows, cols);
         state.info.rows = rows.get();

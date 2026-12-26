@@ -6,6 +6,26 @@ pub(crate) struct InputModes {
     kitty_flags: u16,
     kitty_stack: std::collections::VecDeque<u16>,
     win32: bool,
+    replies: Vec<u8>,
+}
+
+impl InputModes {
+    // vt100 already restores cursor keys and bracketed paste. These extensions
+    // live in the parser callbacks, so snapshot them at the same revision.
+    pub(crate) fn replay(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        if self.kitty_flags != 0 {
+            bytes.extend(format!("\x1b[={};1u", self.kitty_flags).bytes());
+        }
+        if self.win32 {
+            bytes.extend_from_slice(b"\x1b[?9001h");
+        }
+        bytes
+    }
+
+    pub(crate) fn take_replies(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.replies)
+    }
 }
 
 impl vt100::Callbacks for InputModes {
@@ -22,6 +42,10 @@ impl vt100::Callbacks for InputModes {
         }
         let param = |index: usize| params.get(index).and_then(|p| p.first().copied());
         match (prefix, final_byte) {
+            (Some(b'?'), 'u') if self.replies.len() < 4096 => {
+                self.replies
+                    .extend(format!("\x1b[?{}u", self.kitty_flags).bytes());
+            }
             (Some(b'?'), 'h' | 'l') if params.iter().any(|p| *p == [9001]) => {
                 self.win32 = final_byte == 'h';
             }

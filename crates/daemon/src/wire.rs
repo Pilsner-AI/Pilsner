@@ -526,6 +526,15 @@ async fn authenticate(
             );
         }
     }
+    // A worker that survived an upgrade can still speak the older protocol.
+    // Never start a PTY worker just to answer a client handshake.
+    if host
+        .existing_worker()
+        .await
+        .is_ok_and(|worker| worker.is_none_or(|client| client.supports_input_mode_replay()))
+    {
+        info["features"]["terminal-input-mode-replay"] = json!(true);
+    }
     if lifecycle::authorized(host, &actor, local_owner) {
         info["features"]["pilsnerShutdownKeepTerminals"] = json!(true);
     }

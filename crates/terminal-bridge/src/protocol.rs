@@ -109,14 +109,17 @@ pub(crate) fn replay_frames(
     restore: Restore,
     chunked: bool,
 ) -> Result<Vec<Frame>> {
-    let size = replay_size(&replay)?;
+    replay_size(&replay)?;
     let limit = match restore.mode {
         Mode::Live => return Ok(Vec::new()),
         Mode::VisibleSnapshot => Some(restore.scrollback_lines.unwrap_or(200).min(500)),
         Mode::FullSnapshot => restore.scrollback_lines,
     };
     let (history, ansi) = match limit {
-        Some(limit) if limit < replay.retained_history => limited_replay(&replay, limit, size),
+        Some(limit) if limit < replay.retained_history => {
+            let trimmed = replay.with_history_limit(limit)?;
+            (trimmed.retained_history, trimmed.ansi)
+        }
         _ => (replay.retained_history, replay.ansi),
     };
     if !chunked {
@@ -132,31 +135,6 @@ pub(crate) fn replay_frames(
     );
     frames.push(binary(REPLAY_END, slot, &[]));
     Ok(frames)
-}
-
-fn limited_replay(
-    replay: &TerminalReplay,
-    limit: usize,
-    (rows, cols): (NonZeroU16, NonZeroU16),
-) -> (usize, Vec<u8>) {
-    let mut parser = vt100::Parser::new(rows, cols, limit + usize::from(replay.rows));
-    parser.process(&replay.ansi);
-    let screen = parser.screen_mut();
-    screen.set_scrollback(usize::MAX);
-    // The worker pushes the stored history off the grid before restoring
-    // the cursor-addressed visible screen. Exclude the padding it used there.
-    let raw_history = screen.scrollback();
-    // Older workers appended one blank row after saved history. New workers
-    // preserve the scrollback/grid seam directly.
-    let skip_padding = raw_history
-        .saturating_sub(replay.retained_history)
-        .min(usize::from(replay.rows));
-    let history = replay
-        .retained_history
-        .min(raw_history.saturating_sub(skip_padding))
-        .min(limit);
-    let replay = TerminalReplay::from_screen(screen, replay.revision, history, skip_padding);
-    (history, replay.ansi)
 }
 
 pub(crate) fn capture(

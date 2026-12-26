@@ -119,6 +119,8 @@ struct Hello {
     terminal_activity_capability: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     terminal_drain_capability: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    input_mode_replay_capability: bool,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -206,6 +208,8 @@ struct Capabilities {
     terminal_activity: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     terminal_drain: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    input_mode_replay: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -305,6 +309,7 @@ pub struct TerminalClient {
     terminal_tools: bool,
     terminal_activity: bool,
     terminal_drain: bool,
+    input_mode_replay: bool,
 }
 
 /// A frozen roster on one authenticated socket. Dropping it aborts the reservation.
@@ -401,6 +406,7 @@ impl TerminalClient {
             terminal_tools: false,
             terminal_activity: false,
             terminal_drain: false,
+            input_mode_replay: false,
         };
         let (_, capabilities) = client.authenticate(true, true).await?;
         client.terminal_tools = capabilities.terminal_tools;
@@ -408,6 +414,7 @@ impl TerminalClient {
         client.scripts = capabilities.scripts;
         client.script_inventory = capabilities.script_inventory;
         client.terminal_drain = capabilities.terminal_drain;
+        client.input_mode_replay = capabilities.input_mode_replay;
         Ok(client)
     }
 
@@ -444,6 +451,7 @@ impl TerminalClient {
                 terminal_tools_capability: script_capability,
                 terminal_activity_capability: script_capability,
                 terminal_drain_capability,
+                input_mode_replay_capability: script_capability,
             },
         )
         .await?;
@@ -458,6 +466,10 @@ impl TerminalClient {
 
     pub fn supports_drain(&self) -> bool {
         self.terminal_drain
+    }
+
+    pub fn supports_input_mode_replay(&self) -> bool {
+        self.input_mode_replay
     }
 
     /// Compare the exact live registration without exposing its credential.
@@ -855,6 +867,7 @@ async fn handle(
                 terminal_tools: hello.terminal_tools_capability,
                 terminal_activity: hello.terminal_activity_capability,
                 terminal_drain: hello.terminal_drain_capability,
+                input_mode_replay: hello.input_mode_replay_capability,
             },
         },
     )
@@ -1284,6 +1297,7 @@ mod tests {
             Err(TerminalError::ScriptUnavailable)
         ));
         assert!(!client.supports_terminal_activity());
+        assert!(!client.supports_input_mode_replay());
         assert!(!client.supports_drain());
         assert!(client.prepare_drain().await.is_err());
         assert!(matches!(

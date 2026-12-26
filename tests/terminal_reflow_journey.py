@@ -17,7 +17,9 @@ from mcp_voice_journey import Wire
 from service_journey import stop_owned_worker
 
 ROWS, COLS = 4, 16
-ORIGINAL = b"\r\n".join([
+MODES = b"\x1b[>7u\x1b[?9001h\x1b[?1h\x1b[?2004h"
+QUERY = b"\x1b[?u"
+ORIGINAL = MODES + QUERY + b"\r\n".join([
     b"HARD-01",
     b"HISTORY:" + b"h" * 32,
     b"HARD-002",
@@ -39,6 +41,12 @@ def terminal_peer(ready):
     assert os.read(sys.stdin.fileno(), 1) == b"I"
     sys.stdout.buffer.write(ORIGINAL)
     sys.stdout.buffer.flush()
+    reply = b""
+    while len(reply) < 5:
+        fragment = os.read(sys.stdin.fileno(), 5 - len(reply))
+        assert fragment, "PTY closed before answering the keyboard mode query"
+        reply += fragment
+    assert reply == b"\x1b[?7u"
     assert os.read(sys.stdin.fileno(), 1) == b"L"
     sys.stdout.buffer.write(LIVE)
     sys.stdout.buffer.flush()
@@ -161,7 +169,6 @@ def exercise(binary, root):
             worker.parent.mkdir(parents=True, exist_ok=True)
             worker.parent.chmod(0o700)
             worker_bin = Path(binary).with_name("pilsner-terminal-worker")
-            worker_bin = worker_bin if worker_bin.exists() else Path("/srv/meshify/.meshify-work/build/pilsner/cargo/termfinal/debug/pilsner-terminal-worker")
             assert worker_bin.exists(), f"terminal worker binary missing: {worker_bin}"
             subprocess.run([str(worker_bin), "--launch", "--record", str(worker)], check=True, env=env)
             listen = daemon.start()["listen"]
@@ -199,6 +206,9 @@ def exercise(binary, root):
                     ack, info = peer.attach(terminal, "full-snapshot")
                     slot = info["slot"]
                     replay = peer.replay(slot)
+                    restored = b"".join(frame[2:] for frame in replay if frame[0] in (5, 7))
+                    assert b"\x1b[=7;1u" in restored and b"\x1b[?9001h" in restored
+                    assert QUERY not in restored, "A reconnect must not replay a live mode query"
                     streams[name] = info
                     captures[name] = {"attach": ack, "replay": [encode(frame) for frame in replay]}
                 assert streams["modern"]["subscriptionId"] != streams["legacy"]["subscriptionId"]
