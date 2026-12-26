@@ -1,4 +1,4 @@
-const { session, webContents } = require("electron");
+const { BrowserWindow, session, webContents } = require("electron");
 const { join } = require("node:path");
 const { mkdir } = require("node:fs/promises");
 
@@ -19,7 +19,8 @@ function urlAllowed(value) {
 async function installBrowser(ipc, ownsRenderer, localServerId, userData) {
   const {
     BrowserKeyboard, PaseoBrowserWebviewRegistry, PendingBrowserWindowOpenRequests,
-    clearPaseoBrowserProfile, createBrowserProfileCatalog, decideBrowserWindowOpenRequest,
+    buildBrowserPopupWebPreferences, clearPaseoBrowserProfile, createBrowserProfileCatalog,
+    decideBrowserWindowOpenRequest, installBrowserWebviewSessionPermissions,
     getPaseoBrowserProfileSessions, listBrowserPartitionDirectories, parseBrowserPartition,
     pruneOrphanedBrowserProfilePartitions,
   } = require("./dist/browser-features.cjs");
@@ -47,8 +48,7 @@ async function installBrowser(ipc, ownsRenderer, localServerId, userData) {
   function restrictedSession(value) {
     if (!sessions.has(value)) {
       const isolated = session.fromPartition(value);
-      isolated.setPermissionCheckHandler(() => false);
-      isolated.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+      installBrowserWebviewSessionPermissions(isolated);
       isolated.on("will-download", event => event.preventDefault());
       sessions.set(value, isolated);
     }
@@ -59,13 +59,64 @@ async function installBrowser(ipc, ownsRenderer, localServerId, userData) {
       contents.send("paseo:event:browser-new-tab-request", { sourceBrowserId, url });
     }
   }
+  function attachWindowPolicy(contents, { sourceId, owner, state, partitionName }) {
+    for (const event of ["will-navigate", "will-redirect", "will-frame-navigate"]) {
+      contents.on(event, (details, destination) => {
+        if (!urlAllowed(typeof destination === "string" ? destination : details.url)) {
+          details.preventDefault();
+        }
+      });
+    }
+    contents.setWindowOpenHandler(details => {
+      if (!urlAllowed(details.url) || owner.isDestroyed() || !allowedPartition(partitionName)) {
+        return { action: "deny" };
+      }
+      const decision = decideBrowserWindowOpenRequest({
+        ...details, hasPostBody: details.postBody != null,
+      });
+      const browserId = registry.getBrowserIdForWebContents(sourceId);
+      if (decision.kind === "workspace-tab") {
+        if (browserId) notifyTab(owner, browserId, decision.url);
+        else pendingOpens.add(sourceId, decision.url);
+      } else if (decision.kind === "popup" && browserId && state.popups.size < 8) {
+        const parent = BrowserWindow.fromWebContents(owner);
+        if (parent && !parent.isDestroyed()) {
+          return {
+            action: "allow",
+            overrideBrowserWindowOptions: {
+              parent, autoHideMenuBar: true,
+              webPreferences: buildBrowserPopupWebPreferences(contents.session),
+            },
+          };
+        }
+      }
+      return { action: "deny" };
+    });
+    contents.on("did-create-window", popup => {
+      if (owner.isDestroyed() || !allowedPartition(partitionName)) {
+        popup.destroy();
+        return;
+      }
+      const popupId = popup.webContents.id;
+      state.popups.add(popup);
+      guestPartitions.set(popupId, partitionName);
+      popup.once("closed", () => {
+        state.popups.delete(popup);
+        guestPartitions.delete(popupId);
+      });
+      attachWindowPolicy(popup.webContents, { sourceId, owner, state, partitionName });
+    });
+  }
   function add(contents) {
-    const state = { guests: new Set(), tabs: new Map(), active: new Map(), menuBrowser: null };
+    const state = {
+      guests: new Set(), popups: new Set(), tabs: new Map(), active: new Map(), menuBrowser: null,
+    };
     windows.set(contents, state);
     const contentsId = contents.id;
     contents.once("destroyed", () => {
       keyboard.detachHost(contentsId);
       registry.unregisterHostWebContents(contentsId);
+      for (const popup of state.popups) if (!popup.isDestroyed()) popup.destroy();
     });
     contents.on("will-attach-webview", (event, preferences, params) => {
       if (!allowedPartition(params.partition) || !urlAllowed(params.src)) {
@@ -93,23 +144,7 @@ async function installBrowser(ipc, ownsRenderer, localServerId, userData) {
         return;
       }
       guestPartitions.set(guestId, matching[0]);
-      guest.setWindowOpenHandler(details => {
-        if (!urlAllowed(details.url)) return { action: "deny" };
-        const decision = decideBrowserWindowOpenRequest({
-          ...details, hasPostBody: Boolean(details.postBody),
-        });
-        if (decision.kind === "workspace-tab") {
-          const browserId = registry.getBrowserIdForWebContents(guestId);
-          if (browserId) notifyTab(contents, browserId, decision.url);
-          else pendingOpens.add(guestId, decision.url);
-        }
-        return { action: "deny" };
-      });
-      for (const event of ["will-navigate", "will-redirect", "will-frame-navigate"]) {
-        guest.on(event, (e, destination) => {
-          if (!urlAllowed(typeof destination === "string" ? destination : e.url)) e.preventDefault();
-        });
-      }
+      attachWindowPolicy(guest, { sourceId: guestId, owner: contents, state, partitionName: matching[0] });
       guest.once("destroyed", () => {
         state.guests.delete(guestId);
         guestPartitions.delete(guestId);

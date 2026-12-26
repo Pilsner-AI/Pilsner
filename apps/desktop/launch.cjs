@@ -1,5 +1,5 @@
 /* Pilsner's local renderer launcher. The inherited Electron integration remains in apps/workspace. */
-const { app, BrowserWindow, ipcMain, protocol, screen } = require("electron");
+const { app, BrowserWindow, ipcMain, protocol, screen, session } = require("electron");
 const { installProjection } = require("./projection.cjs");
 const { installBrowser } = require("./browser.cjs");
 const { installMenu } = require("./menu.cjs");
@@ -47,12 +47,16 @@ function receiveLink(target, sourceWindow) {
     upcomingLink = target;
     return true;
   }
-  const window = sourceWindow ?? BrowserWindow.getFocusedWindow() ??
-    BrowserWindow.getAllWindows()[0] ?? open();
+  const window = sourceWindow ?? focusedAppWindow() ?? open();
   if (window.isMinimized()) window.restore();
   window.focus();
   navigation.open(window.webContents, target);
   return true;
+}
+function focusedAppWindow() {
+  const focused = BrowserWindow.getFocusedWindow();
+  return focused && registered.has(focused.webContents) ? focused
+    : BrowserWindow.getAllWindows().find(window => registered.has(window.webContents));
 }
 if (bundledRenderer) {
   app.on("open-url", (event, url) => {
@@ -68,7 +72,7 @@ app.on("second-instance", (_event, argv) => {
     if (route) upcomingRoute = route;
     return;
   }
-  const existing = BrowserWindow.getAllWindows()[0];
+  const existing = focusedAppWindow();
   if (route || !existing) {
     open(route);
   } else {
@@ -221,6 +225,14 @@ void app
       app.dock.setIcon(join(__dirname, "../workspace/packages/desktop/assets/icon-dev.png"));
     }
     renderer = await selectRenderer();
+    const policies = join(__dirname, "dist/browser-features.cjs");
+    if (bundledRenderer && (app.isPackaged || existsSync(policies))) {
+      const { extractOrigin, installAppSessionPermissions } = require(policies);
+      installAppSessionPermissions(session.defaultSession, {
+        trustedOrigin: extractOrigin(renderer.href),
+        isAppWindow: contents => registered.has(contents),
+      });
+    }
     await connectLocal();
     registerMenu = installMenu(ipcMain, {
       openWindow: () => open(),

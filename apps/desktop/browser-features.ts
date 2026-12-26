@@ -9,6 +9,12 @@ export { createBrowserProfileCatalog } from "../workspace/packages/desktop/src/f
 export { BrowserKeyboard } from "../workspace/packages/desktop/src/features/browser-keyboard/index.js";
 export { PaseoBrowserWebviewRegistry } from "../workspace/packages/desktop/src/features/browser-webviews/registry.js";
 export {
+  buildBrowserPopupWebPreferences,
   decideBrowserWindowOpenRequest,
   PendingBrowserWindowOpenRequests,
 } from "../workspace/packages/desktop/src/features/browser-webviews/window-open.js";
+export {
+  extractOrigin,
+  installAppSessionPermissions,
+  installBrowserWebviewSessionPermissions,
+} from "../workspace/packages/desktop/src/features/session-permissions.js";

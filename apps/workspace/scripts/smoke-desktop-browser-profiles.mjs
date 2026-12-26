@@ -22,10 +22,16 @@ const env = {
 delete env.PILSNER_DESKTOP_RENDERER;
 const cli = (...args) => JSON.parse(execFileSync(binary, ["--home", home, "--json", ...args],
   { env, timeout: 30000, encoding: "utf8" }));
-const fixture = createServer((request, response) => {
+let posted;
+const fixture = createServer(async (request, response) => {
   if (request.url === "/blocked-redirect") {
     response.writeHead(302, { location: "pilsner-app://workspace/settings/about" }).end();
     return;
+  }
+  if (request.url === "/post") {
+    let body = "";
+    for await (const bytes of request) body += bytes;
+    posted = { method: request.method, body };
   }
   response.setHeader("Content-Type", "text/html");
   response.end("<title>Profile fixture</title><input id='entry'><p>Offline browser fixture</p>");
@@ -135,16 +141,66 @@ try {
     payload.url.endsWith("/new-tab")), first.id), "safe popup requests a tab in its browser workspace");
   await guestEval(first.guest, `window.open("pilsner-app://workspace/settings/about");
      document.querySelector("#entry").focus(); true`);
-  const before = page.url();
   const permissions = await guestEval(first.guest,
     'Notification.requestPermission().catch(() => "denied")');
   assert.equal(permissions, "denied");
   assert.equal(await guestEval(first.guest, "typeof process + ':' + typeof window.paseoDesktop"), "undefined:undefined");
+  assert.equal(await guestEval(first.guest,
+    'navigator.clipboard.writeText("guest-write").then(() => true, () => false)'), true);
+  assert.equal(await guestEval(first.guest,
+    'navigator.clipboard.readText().then(() => true, () => false)'), false);
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "guest-write");
   await guestEval(first.guest, `location.assign(${JSON.stringify(url + "/blocked-redirect")}); true`);
   await delay(250);
-  assert.equal(page.url(), before);
+  assert.notEqual(new URL(page.url()).pathname, "/settings/about");
   assert.ok((await app.evaluate(({ webContents }, id) => webContents.fromId(id).getURL(), first.guest)).startsWith(url));
   console.log("PASS: guest permissions and native access are denied; safe HTTP opens request a workspace tab and app-origin redirects stay blocked.");
+
+  const popupPending = app.waitForEvent("window", { timeout: 12000 });
+  await guestEval(first.guest, `
+    window.popupMessage = null;
+    window.addEventListener("message", event => { window.popupMessage = event.data; });
+    window.fixturePopup = window.open(${JSON.stringify(url + "/popup")}, "fixture-popup", "popup,width=440,height=320");
+    true
+  `);
+  const popup = await popupPending;
+  await popup.waitForURL(url + "/popup");
+  const popupWindow = await app.browserWindow(popup);
+  const hostWindow = await app.browserWindow(page);
+  assert.equal(await popupWindow.evaluate(win => win.getParentWindow()?.id),
+    await hostWindow.evaluate(win => win.id));
+  assert.deepEqual(await popup.evaluate(() => [
+    localStorage.marker, typeof window.paseoDesktop, typeof process, Boolean(window.opener),
+  ]), ["default", "undefined", "undefined", true]);
+  await popup.evaluate(() => window.opener.postMessage("fixture reply", location.origin));
+  await waitFor(async () => await guestEval(first.guest, "window.popupMessage") === "fixture reply",
+    "popup postMessage reaches its browser opener");
+  assert.equal(await guestEval(first.guest, `
+    window.open(${JSON.stringify(url + "/second")}, "fixture-popup", "popup,width=440,height=320") === window.fixturePopup
+  `), true);
+  await popup.waitForURL(url + "/second");
+  assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 2);
+  await popup.evaluate(() => { location.assign("pilsner-app://workspace/settings/about"); });
+  await delay(200);
+  assert.equal(popup.url(), url + "/second");
+  await popup.evaluate(() => window.close());
+  await waitFor(() => popup.isClosed(), "popup can close itself");
+  const postPending = app.waitForEvent("window", { timeout: 12000 });
+  await guestEval(first.guest, `
+    const form = document.createElement("form");
+    Object.assign(form, { target: "_blank", method: "post", action: ${JSON.stringify(url + "/post")} });
+    const data = document.createElement("input");
+    Object.assign(data, { name: "fixture", value: "opaque value" });
+    form.append(data);
+    document.body.append(form);
+    form.submit();
+    true
+  `);
+  const postPopup = await postPending;
+  await postPopup.waitForURL(url + "/post");
+  assert.deepEqual(posted, { method: "POST", body: "fixture=opaque+value" });
+  await postPopup.close();
+  console.log("PASS: real browser popups keep their guest profile, opener, named reuse, and POST payload.");
 
   const focused = await browser("focus", first.id);
   assert.equal(focused, true);

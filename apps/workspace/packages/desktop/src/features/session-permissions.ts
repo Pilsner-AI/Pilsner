@@ -126,6 +126,7 @@ export function installAppSessionPermissions(
   targetSession: PermissionSessionLike,
   options: {
     trustedOrigin: string | null;
+    isAppWindow?: (webContents: WebContents) => boolean;
     externalProtocolPolicy?: Pick<ExternalProtocolPolicy, "authorize">;
     resolveParentWindow?: (webContents: WebContents) => BrowserWindow | null;
   },
@@ -137,6 +138,7 @@ export function installAppSessionPermissions(
 
   targetSession.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
     if (
+      (options.isAppWindow && (!webContents || !options.isAppWindow(webContents))) ||
       !isTrustedAppMainFrame({
         webContents,
         isMainFrame: details.isMainFrame,
@@ -155,6 +157,7 @@ export function installAppSessionPermissions(
   targetSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
     const mediaDetails = details as { securityOrigin?: string; mediaTypes?: unknown };
     if (
+      (options.isAppWindow && (!webContents || !options.isAppWindow(webContents))) ||
       !isTrustedAppMainFrame({
         webContents,
         isMainFrame: details.isMainFrame,
