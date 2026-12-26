@@ -44,7 +44,9 @@ test("chooses a metadata model and can return to automatic selection", async ({
 
   await openManualMetadataModelPicker(page);
   const modelPicker = page.getByRole("dialog");
-  await modelPicker.getByText("Mock Load Test", { exact: true }).click();
+  const mockProvider = modelPicker.getByTestId("model-provider-mock");
+  await expect(mockProvider).toHaveText("Mock Load Test");
+  await mockProvider.click();
   await expect(modelPicker.getByText("Ten second stream", { exact: true })).toBeVisible();
   await page.screenshot({
     path: testInfo.outputPath("metadata-model-picker.png"),

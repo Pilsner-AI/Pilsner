@@ -578,6 +578,7 @@ async fn authenticate(
         for feature in [
             "pilsnerDaemonSettings",
             "agentProfiles",
+            "metadataGenerationInstructions",
             "idleRuntimeCleanupSetting",
             "providerRemoval",
         ] {

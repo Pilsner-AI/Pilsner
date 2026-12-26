@@ -23,7 +23,7 @@ GET = "get_daemon_config_request"
 SET = "set_daemon_config_request"
 CHANGED = "daemon_config_changed"
 EVENT = "status." + CHANGED
-FLAGS = ("agentProfiles", "idleRuntimeCleanupSetting", "pilsnerDaemonSettings")
+FLAGS = ("agentProfiles", "idleRuntimeCleanupSetting", "pilsnerDaemonSettings", "metadataGenerationInstructions")
 LAUNCH = "fixture-private-launch"
 ENV = "fixture-private-env"
 PROFILE = "fixture-private-profile"
@@ -171,6 +171,7 @@ def exercise(binary, root, sdk):
             assert not visible.get("agentProfiles"), "Password socket got profiles"
             assert not visible.get("terminalProfiles"), "Password socket got terminal profiles"
             assert not visible.get("providers"), "Password socket got provider settings"
+            assert visible.get("metadataGeneration") == {"providers": []}, "Password socket got metadata preferences"
 
     def on_disk():
         return json.loads(config.read_text())
@@ -219,7 +220,13 @@ def exercise(binary, root, sdk):
             before = config.read_bytes()
             request(visitor, SET, rejected="forbidden", config={"idleRuntimeCleanup": False})
             request(visitor, SET, rejected="forbidden", config={"terminalProfiles": [terminal_profile]})
+            request(visitor, SET, rejected="forbidden", config={"metadataGeneration": {"instructions": "denied"}})
             for patch in (
+                {"metadataGeneration": {}},
+                {"metadataGeneration": {"instructions": 7}},
+                {"metadataGeneration": {"instructions": "x" * 32769}},
+                {"metadataGeneration": {"providers": [{"provider": "codex", "command": "not-allowed"}]}},
+                {"metadataGeneration": {"providers": [{"provider": "codex", "model": " "}]}, "idleRuntimeCleanup": False},
                 {"unknownSettingsFixture": True},
                 {"idleRuntimeCleanup": "false"},
                 {"providers": {"fixture-nonexistent": {"enabled": True}}},
@@ -240,29 +247,37 @@ def exercise(binary, root, sdk):
             quiet(visitor)
 
             patch = {"idleRuntimeCleanup": False, "agentProfiles": [updated_profile],
+                     "metadataGeneration": {"providers": [{"provider": "codex", "model": "fixture-model"},
+                                                          {"provider": "claude", "thinkingOptionId": "high"}]},
                      "providers": {"codex": {"enabled": True, "shownModels": ["fixture-model"],
                                             "additionalModels": [{"id": "fixture-model",
                                                                   "label": "Fixture model"}]}}}
             persisted = request(writer, SET, config=patch)["config"]
             assert persisted["idleRuntimeCleanup"] is False
             assert persisted["agentProfiles"] == [updated_profile]
+            assert persisted["metadataGeneration"] == patch["metadataGeneration"]
             for key, value in patch["providers"]["codex"].items():
                 assert persisted["providers"]["codex"][key] == value
             assert changed(writer) == persisted
             assert changed(observer) == persisted
             assert request(observer, GET)["config"] == persisted
+            persisted = request(writer, SET, config={"metadataGeneration": {"instructions": "  Brief titles.  "}})["config"]
+            assert persisted["metadataGeneration"] == {**patch["metadataGeneration"], "instructions": "Brief titles."}
+            assert changed(writer) == changed(observer) == persisted
             visitor_read(visitor)
             quiet(visitor)
             assert_preserved()
 
             # Touch each editable family through the file, then attempt the same live patch.
             unchanged = config.read_bytes()
-            for family in ("idleRuntimeCleanup", "agentProfiles", "providers"):
+            for family in ("idleRuntimeCleanup", "agentProfiles", "metadataGeneration", "providers"):
                 external = deepcopy(on_disk())
                 if family == "idleRuntimeCleanup":
                     external[family] = True
                 elif family == "agentProfiles":
                     external[family] = [baseline_profile]
+                elif family == "metadataGeneration":
+                    external[family] = {"providers": []}
                 else:
                     external[family]["codex"]["disabled"] = True
                 config.write_text(json.dumps(external))
@@ -311,6 +326,10 @@ def exercise(binary, root, sdk):
         listen = daemon.restart()["listen"]
         with owner(listen) as current, RecordingVisitor(listen, password) as visitor:
             assert request(current, GET)["config"] == persisted
+            assert persisted["metadataGeneration"]["instructions"] == "Brief titles."
+            cleared = request(current, SET, config={"metadataGeneration": {"instructions": ""}})["config"]
+            assert cleared["metadataGeneration"] == patch["metadataGeneration"]
+            assert on_disk()["metadataGeneration"] == patch["metadataGeneration"]
             visitor_read(visitor)
             ping(visitor)
         assert_preserved()

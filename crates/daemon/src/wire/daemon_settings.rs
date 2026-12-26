@@ -87,6 +87,7 @@ async fn view(h: &Host, actor: &Principal, local: bool) -> Edit<Value> {
     if owner(h, actor, local) {
         result["providers"] = providers::project(&settings.config);
         result["agentProfiles"] = json!(settings.agent_profiles);
+        result["metadataGeneration"] = json!(settings.metadata_generation);
         if let Some(profiles) = &settings.terminal_profiles {
             result["terminalProfiles"] = json!(profiles);
         }
@@ -184,6 +185,7 @@ impl Edits {
                         matches!(
                             key.as_str(),
                             "agentProfiles"
+                                | "metadataGeneration"
                                 | "terminalProfiles"
                                 | "providers"
                                 | "removeProviders"
@@ -299,6 +301,13 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
     if let Some(profiles) = patch.get("agentProfiles") {
         document["agentProfiles"] = profiles.clone();
     }
+    if let Some(changes) = patch.get("metadataGeneration") {
+        document["metadataGeneration"] = json!(
+            disk.metadata_generation
+                .patched(changes)
+                .map_err(|_| INVALID)?
+        );
+    }
     if let Some(profiles) = patch.get("terminalProfiles") {
         if !profiles.is_array() {
             return Err(INVALID);
@@ -336,6 +345,7 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
     let mut live = h.config.blocking_write();
     if disk.providers != live.providers
         || disk.agent_profiles != live.agent_profiles
+        || disk.metadata_generation != live.metadata_generation
         || disk.terminal_profiles != live.terminal_profiles
         || disk.idle_runtime_cleanup != live.idle_runtime_cleanup
         || disk.tools != live.tools
@@ -363,6 +373,7 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
     }
     if !provider_change
         && next.agent_profiles == disk.agent_profiles
+        && next.metadata_generation == disk.metadata_generation
         && next.terminal_profiles == disk.terminal_profiles
         && next.idle_runtime_cleanup == disk.idle_runtime_cleanup
         && next.tools == disk.tools
@@ -387,6 +398,7 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
         live.launch_revision = Arc::new(());
     }
     live.config.agent_profiles = next.agent_profiles;
+    live.config.metadata_generation = next.metadata_generation;
     live.config.terminal_profiles = next.terminal_profiles;
     live.config.idle_runtime_cleanup = next.idle_runtime_cleanup;
     live.config.tools = next.tools;

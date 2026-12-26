@@ -47,6 +47,67 @@ pub(crate) fn validate_terminal_profiles(profiles: &[TerminalProfile]) -> Result
     Ok(())
 }
 
+#[derive(Clone, Default, Deserialize, Serialize, PartialEq)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct MetadataGeneration {
+    providers: Vec<MetadataProvider>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    instructions: Option<String>,
+}
+
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct MetadataProvider {
+    provider: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thinking_option_id: Option<String>,
+}
+
+impl MetadataGeneration {
+    pub(crate) fn validate(&self) -> Result<()> {
+        let identifier =
+            |s: &str| !s.trim().is_empty() && s.len() <= 256 && !s.chars().any(char::is_control);
+        ensure!(
+            self.providers.len() <= 32
+                && self.providers.iter().all(|entry| {
+                    identifier(&entry.provider)
+                        && entry.model.as_deref().is_none_or(identifier)
+                        && entry.thinking_option_id.as_deref().is_none_or(identifier)
+                })
+                && self
+                    .instructions
+                    .as_deref()
+                    .is_none_or(|text| { text.len() <= 32 * 1024 && !text.contains('\0') }),
+            "invalid metadata generation preferences"
+        );
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn patched(&self, patch: &serde_json::Value) -> Result<Self> {
+        let fields = patch.as_object().context("expected metadata preferences")?;
+        ensure!(!fields.is_empty(), "empty metadata preferences");
+        let mut next = self.clone();
+        for (name, value) in fields {
+            match name.as_str() {
+                "providers" => next.providers = serde_json::from_value(value.clone())?,
+                "instructions" => {
+                    let text = value
+                        .as_str()
+                        .context("expected metadata instructions")?
+                        .trim();
+                    next.instructions = (!text.is_empty()).then(|| text.to_owned());
+                }
+                _ => anyhow::bail!("unknown metadata preference"),
+            }
+        }
+        next.validate()?;
+        Ok(next)
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct InvalidModeTransitions(String);
 
@@ -268,6 +329,8 @@ pub struct Config {
     pub providers: BTreeMap<String, ProviderConfig>,
     #[serde(default, skip_serializing)]
     pub(crate) agent_profiles: Vec<super::profiles::AgentProfile>,
+    #[serde(skip_serializing)]
+    pub(crate) metadata_generation: MetadataGeneration,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) terminal_profiles: Option<Vec<TerminalProfile>>,
     pub password_file: Option<PathBuf>,
@@ -294,6 +357,7 @@ impl Default for Config {
             tools: Default::default(),
             providers: BTreeMap::new(),
             agent_profiles: Vec::new(),
+            metadata_generation: MetadataGeneration::default(),
             terminal_profiles: None,
             password_file: None,
             password_verifier: None,
@@ -344,6 +408,7 @@ impl Config {
             hostnames.validate()?;
         }
         super::profiles::validate(&config.agent_profiles)?;
+        config.metadata_generation.validate()?;
         validate_terminal_profiles(config.terminal_profiles.as_deref().unwrap_or_default())?;
         if let Some(command) = &config.voice {
             command.validate()?;
