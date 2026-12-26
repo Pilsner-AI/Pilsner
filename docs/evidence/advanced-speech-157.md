@@ -21,7 +21,7 @@ For an explicitly configured OpenAI speech site, `PILSNER_STT_MODEL`, `PILSNER_T
 
 Only the authenticated owner sees speech settings. The view exposes saved editable values and names of active environment variables; it excludes all credential values, environment override contents, the model directory, and local command details. Live settings ignore `PASEO_*`.
 
-The reference is Paseo `78ce8ef31e010c3aaa8045b946b644d2a57e6db1`, specifically its `speech/providers/local/config.ts` and `speech/providers/openai/config.ts`. This qualifies Pilsner's command adapters rather than the upstream bundled speech engines. `CONFIG-D20661875CBC` (voice LLM provider) remains open: the pinned upstream resolves it in `config.ts` but no consumer was found in the voice runtime, and Pilsner sends recognized utterances to the already bound, authorized agent.
+The reference is Paseo `78ce8ef31e010c3aaa8045b946b644d2a57e6db1`, specifically its `speech/providers/local/config.ts` and `speech/providers/openai/config.ts`. This qualifies Pilsner's command adapters rather than the upstream bundled speech engines. See [host verification](host-180.md) for the later voice LLM settings implementation. Pilsner sends recognized utterances to the already bound, authorized agent.
 
 The following passed on the isolated Meshify SSD with loopback-only networking:
 

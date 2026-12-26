@@ -39,10 +39,27 @@ struct Dictation {
 
 #[derive(Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
+struct VoiceLlm {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provider: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
+}
+
+impl VoiceLlm {
+    fn is_empty(&self) -> bool {
+        self.provider.is_none() && self.model.is_none()
+    }
+}
+
+#[derive(Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
 struct Voice {
     enabled: Option<bool>,
     stt: Site,
     tts: Site,
+    #[serde(skip_serializing_if = "VoiceLlm::is_empty")]
+    llm: VoiceLlm,
 }
 
 #[derive(Clone, Default, Deserialize, Serialize, PartialEq, Eq)]
@@ -313,6 +330,12 @@ impl Settings {
     }
 
     pub(crate) fn validate(&self) -> Result<()> {
+        let llm = &self.voice_mode.llm;
+        ensure!(
+            llm.provider.as_deref().is_none_or(|s| bounded(s, 128))
+                && llm.model.as_deref().is_none_or(|s| bounded(s, 256)),
+            "invalid voice language model preference"
+        );
         ensure!(
             self.local_models_dir
                 .as_deref()
@@ -373,6 +396,19 @@ impl Settings {
             for (field, value) in fields {
                 match field.as_str() {
                     "enabled" => doc[section][field] = value.clone(),
+                    "llm" if section == "voiceMode" => {
+                        let fields = value
+                            .as_object()
+                            .filter(|o| !o.is_empty())
+                            .context("invalid voice language model settings")?;
+                        for (name, value) in fields {
+                            ensure!(
+                                matches!(name.as_str(), "provider" | "model"),
+                                "unknown voice language model setting"
+                            );
+                            doc[section][field][name] = value.clone();
+                        }
+                    }
                     "stt" | "tts" if field == "stt" || section == "voiceMode" => {
                         let site = value
                             .as_object()
@@ -531,9 +567,18 @@ impl Settings {
         {
             overrides["features.localModelsDir"] = json!("PILSNER_LOCAL_MODELS_DIR");
         }
-        let view = json!({"dictation":{"enabled":dictation_enabled,"stt":effective_site(Kind::Dictation,&mut overrides)},
+        let mut view = json!({"dictation":{"enabled":dictation_enabled,"stt":effective_site(Kind::Dictation,&mut overrides)},
                           "voiceMode":{"enabled":voice_enabled,"stt":effective_site(Kind::VoiceIn,&mut overrides),
                             "tts":effective_site(Kind::VoiceOut,&mut overrides)}});
+        // A preference never changes the agent bound to an active voice session.
+        let mut llm = self.voice_mode.llm.clone();
+        if let Some(provider) = env_text(env, "PILSNER_VOICE_LLM_PROVIDER", 128) {
+            overrides["features.voiceMode.llm.provider"] = json!("PILSNER_VOICE_LLM_PROVIDER");
+            llm.provider = Some(provider.to_ascii_lowercase());
+        }
+        if !llm.is_empty() {
+            view["voiceMode"]["llm"] = json!(llm);
+        }
         (view, overrides)
     }
 }
@@ -677,6 +722,74 @@ pub(crate) async fn collect(response: reqwest::Response, max: usize) -> Result<V
 mod tests {
     use super::*;
     use axum::{Router, body::Bytes, http::HeaderMap, routing::post};
+
+    #[test]
+    fn speech_provider_overrides_are_independent_and_never_rewrite_saved_preferences() -> Result<()>
+    {
+        let saved = Settings::default().patched(&json!({
+            "dictation":{"stt":{"provider":"local"}},
+            "voiceMode":{"stt":{"provider":"openai"},"tts":{"provider":"local"},
+                "llm":{"provider":"codex","model":"saved-model"}}
+        }))?;
+        let config = config::Config::default();
+        let overrides = |key: &str| match key {
+            "PILSNER_DICTATION_STT_PROVIDER" | "PILSNER_VOICE_TTS_PROVIDER" => {
+                Some("openai".into())
+            }
+            "PILSNER_VOICE_STT_PROVIDER" => Some(" local ".into()),
+            "PILSNER_VOICE_LLM_PROVIDER" => Some(" Claude ".into()),
+            _ => None,
+        };
+        let (effective, sources) = saved.view_with(&config, &overrides);
+        assert_eq!(effective["dictation"]["stt"]["provider"], "openai");
+        assert_eq!(effective["voiceMode"]["stt"]["provider"], "local");
+        assert_eq!(effective["voiceMode"]["tts"]["provider"], "openai");
+        assert_eq!(
+            effective["voiceMode"]["llm"],
+            json!({"provider":"claude","model":"saved-model"})
+        );
+        assert_eq!(
+            sources,
+            json!({
+                "features.dictation.stt.provider":"PILSNER_DICTATION_STT_PROVIDER",
+                "features.voiceMode.stt.provider":"PILSNER_VOICE_STT_PROVIDER",
+                "features.voiceMode.tts.provider":"PILSNER_VOICE_TTS_PROVIDER",
+                "features.voiceMode.llm.provider":"PILSNER_VOICE_LLM_PROVIDER"
+            })
+        );
+        let (fallback, sources) = saved.view_with(&config, &|key| match key {
+            "PASEO_VOICE_LLM_PROVIDER" => Some("claude".into()),
+            "PILSNER_VOICE_LLM_PROVIDER" => Some("  ".into()),
+            _ => Some("invalid speech backend".into()),
+        });
+        assert_eq!(fallback["voiceMode"]["llm"]["provider"], "codex");
+        assert_eq!(fallback["voiceMode"]["stt"]["provider"], "openai");
+        assert_eq!(fallback["voiceMode"]["tts"]["provider"], "local");
+        assert_eq!(fallback["dictation"]["stt"]["provider"], "local");
+        assert!(sources.get("features.voiceMode.llm.provider").is_none());
+        let cleared = saved.patched(&json!({"voiceMode":{"llm":{"provider":null}}}))?;
+        let (view, _) = cleared.view_with(&config, &|_| None);
+        assert_eq!(view["voiceMode"]["llm"], json!({"model":"saved-model"}));
+        let cleared = cleared.patched(&json!({"voiceMode":{"llm":{"model":null}}}))?;
+        assert!(
+            serde_json::to_value(cleared)?["voiceMode"]
+                .get("llm")
+                .is_none()
+        );
+        for invalid in [
+            json!({"apiKey":"private"}),
+            json!({"provider":" "}),
+            json!({"model":42}),
+            json!({"provider":"x".repeat(129)}),
+        ] {
+            assert!(
+                saved
+                    .patched(&json!({"voiceMode":{"llm":invalid}}))
+                    .is_err()
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn credentials_do_not_follow_an_endpoint_to_another_origin() -> Result<()> {

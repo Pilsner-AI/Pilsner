@@ -144,7 +144,8 @@ async fn speech_settings_advertise_only_to_owner_and_keep_credentials_private() 
     assert_ne!(viewer.info["features"]["speechSettings"], true);
     let secret = "synthetic-key-not-returned";
     let change = json!({"type":"set_daemon_config_request","requestId":"save","config":{
-        "features":{"voiceMode":{"tts":{"provider":"openai","apiKey":secret}}}
+        "features":{"voiceMode":{"tts":{"provider":"openai","apiKey":secret},
+            "llm":{"provider":"codex","model":"private-voice-model"}}}
     }});
     viewer.send_session(change.clone()).await?;
     assert_eq!(
@@ -170,8 +171,17 @@ async fn speech_settings_advertise_only_to_owner_and_keep_credentials_private() 
         assert!(!config.to_string().contains(secret));
         assert!(!config.to_string().contains("private-speech-model-root"));
         assert_eq!(config["config"]["features"].is_object(), expected);
+        assert_eq!(
+            config["config"]["features"]["voiceMode"]["llm"]["model"] == "private-voice-model",
+            expected
+        );
     }
-    assert!(fs::read_to_string(home.join("config.json"))?.contains(secret));
+    let persisted: Value = serde_json::from_slice(&fs::read(home.join("config.json"))?)?;
+    assert!(persisted.to_string().contains(secret));
+    assert_eq!(
+        persisted["features"]["voiceMode"]["llm"],
+        json!({"provider":"codex","model":"private-voice-model"})
+    );
     daemon.stop(&mut owner).await
 }
 
