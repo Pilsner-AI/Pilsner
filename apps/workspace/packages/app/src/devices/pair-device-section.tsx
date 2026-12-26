@@ -155,7 +155,12 @@ function PilsnerPairingSection({
           </View>
         </View>
       ) : configurable && relay?.configured === false ? (
-        <Alert size="sm" variant="warning" description={t("pairing.device.pilsnerRelayDisabled")} />
+        <Alert
+          size="sm"
+          variant="warning"
+          description={t("pairing.device.pilsnerRelayDisabled")}
+          testID="pilsner-pairing-relay-disabled"
+        />
       ) : state.phase === "ready" ? (
         <>
           <Text style={styles.consentDescription}>{t("pairing.device.pilsnerPrivate")}</Text>

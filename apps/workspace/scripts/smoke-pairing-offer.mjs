@@ -110,21 +110,24 @@ async function exercise(address, width = 1380) {
     const open = async () => {
       await page.getByTestId("devices-pair-button").filter({ visible: true }).first().click();
       await page.getByTestId("devices-pilsner-invitation").filter({ visible: true }).first().click();
-      await expect(page.getByTestId("pilsner-pairing-invitation-generate")).toBeVisible();
+      if (address) {
+        await expect(page.getByTestId("pilsner-pairing-invitation-generate")).toBeVisible();
+      } else {
+        await expect(page.getByTestId("pilsner-pairing-relay-disabled")).toBeVisible();
+      }
     };
     await open();
     assert.equal(requests, 0);
-    await page.getByTestId("pilsner-pairing-invitation-generate").click();
     const qr = page.getByTestId("pilsner-pairing-invitation-qr");
     const toggleQr = page.getByTestId("pilsner-pairing-invitation-qr-toggle");
     if (!address) {
-      await expect(page.getByTestId("pilsner-pairing-relay-disabled")).toBeVisible();
       await expect(toggleQr).toHaveCount(0);
       await expect(qr).toHaveCount(0);
-      assert.equal(requests, 1);
+      assert.equal(requests, 0);
       assert.ok(!existsSync(join(home, "identities/links/owner.db")));
       return;
     }
+    await page.getByTestId("pilsner-pairing-invitation-generate").click();
     const copy = page.getByTestId("pilsner-pairing-invitation-copy");
     await copy.click();
     await expect.poll(() => page.evaluate(() =>
