@@ -4185,9 +4185,12 @@
     "capability": "agent/index.ts: --thinking <id>",
     "source": "paseo/packages/cli/src/commands/agent/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/agent_update_cli_journey.py",
+      "tests/onboard_no_mcp_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-0625F0A0F8BC",
@@ -4803,9 +4806,11 @@
     "capability": "onboard.ts: --no-mcp",
     "source": "paseo/packages/cli/src/commands/onboard.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/onboard_no_mcp_cli_journey.py"
+    ]
   },
   {
     "id": "FLAG-568355A79ECA",
@@ -4917,9 +4922,11 @@
     "capability": "host/index.ts: --connection <connection>",
     "source": "paseo/packages/cli/src/commands/host/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/host_connection_rotation_journey.py"
+    ]
   },
   {
     "id": "FLAG-66CD6A841A98",
@@ -5178,9 +5185,12 @@
     "capability": "daemon/stop.ts: --kill-timeout <seconds>",
     "source": "paseo/packages/cli/src/commands/daemon/stop.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/daemon_force_stop_journey.py",
+      "crates/cli/src/daemon_lifecycle/force.rs"
+    ]
   },
   {
     "id": "FLAG-85D72C438E1D",
@@ -5606,9 +5616,12 @@
     "capability": "daemon/stop.ts: --force",
     "source": "paseo/packages/cli/src/commands/daemon/stop.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/daemon_force_stop_journey.py",
+      "crates/cli/src/daemon_lifecycle/force.rs"
+    ]
   },
   {
     "id": "FLAG-C9A337B7A4C9",
@@ -6171,9 +6184,11 @@
     "capability": "daemon/index.ts: --remove",
     "source": "paseo/packages/cli/src/commands/daemon/index.ts",
     "target": "cli",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": []
+    "evidence": [
+      "tests/daemon_password_journey.py"
+    ]
   },
   {
     "id": "FLAG-FCAD45A1DFDD",
@@ -8708,18 +8723,25 @@
     "capability": "discord.md",
     "source": "paseo/public-docs/hub/triggers/discord.md",
     "target": "hub",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Delivery, rejection, deduplication and recovery",
-    "evidence": []
+    "evidence": [
+      "crates/hub/src/ingress.rs",
+      "crates/hub/src/ingress/chat_tests.rs",
+      "docs/evidence/hub-trigger-qualification-20261225.md"
+    ]
   },
   {
     "id": "TRIGGER-65EEE1FB3473",
     "capability": "linear.md",
     "source": "paseo/public-docs/hub/triggers/linear.md",
     "target": "hub",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Delivery, rejection, deduplication and recovery",
-    "evidence": []
+    "evidence": [
+      "crates/hub/src/ingress.rs",
+      "docs/evidence/hub-trigger-qualification-20261225.md"
+    ]
   },
   {
     "id": "TRIGGER-6C9C72DFBAC3",
@@ -8759,9 +8781,13 @@
     "capability": "slack.md",
     "source": "paseo/public-docs/hub/triggers/slack.md",
     "target": "hub",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Delivery, rejection, deduplication and recovery",
-    "evidence": []
+    "evidence": [
+      "crates/hub/src/ingress.rs",
+      "crates/hub/src/ingress/chat_tests.rs",
+      "docs/evidence/hub-trigger-qualification-20261225.md"
+    ]
   },
   {
     "id": "TRIGGER-C800B3132F1A",
@@ -12189,9 +12215,12 @@
     "capability": "onboarding.spec.ts",
     "source": "paseo/packages/app/e2e/browser/onboarding.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/onboarding.spec.ts",
+      "docs/evidence/browser-rust-20261226.md"
+    ]
   },
   {
     "id": "WIRE-005A1D1D0156",
@@ -12574,9 +12603,12 @@
     "capability": "session",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/timeline_notifications_journey.py",
+      "tests/timeline_notifications_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-0FDBAE3BA119",
@@ -13404,9 +13436,12 @@
     "capability": "assistant_message",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/reasoning_projection_journey.py",
+      "tests/reasoning_projection_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-39F01AD38826",
@@ -15003,9 +15038,12 @@
     "capability": "user_message",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/reasoning_projection_journey.py",
+      "tests/reasoning_projection_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-74461555C0D8",
@@ -15126,9 +15164,12 @@
     "capability": "thread_started",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/timeline_notifications_journey.py",
+      "tests/timeline_notifications_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-797EC2311EBA",
@@ -15233,9 +15274,12 @@
     "capability": "timeline",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/timeline_notifications_journey.py",
+      "tests/timeline_notifications_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-7F8A5E197983",
@@ -18271,9 +18315,12 @@
     "capability": "notification",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/timeline_notifications_journey.py",
+      "tests/timeline_notifications_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-E988C0618081",
@@ -18585,9 +18632,12 @@
     "capability": "reasoning",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/reasoning_projection_journey.py",
+      "tests/reasoning_projection_codec.mjs"
+    ]
   },
   {
     "id": "WIRE-F50B0CDA2DF1",

@@ -1,5 +1,29 @@
 # Integration evidence
 
+## 2026-12-26 UTC: Linux packaging, purchase and recovery
+
+- The [hosted Stripe sandbox journey](evidence/stripe-sandbox-20261226.md)
+  covered paid two- and three-machine revisions through offline import.
+  Real vendor webhook delivery and accelerated renewals remain unverified.
+- The [web and desktop cases](evidence/browser-rust-20261226.md) include 14/14
+  setup scenarios, a clean dependency install, packaged profile separation
+  and a draft surviving a real local daemon restart.
+- The [Hub event fixtures](evidence/hub-trigger-qualification-20261225.md)
+  now include signed Slack, Discord and Linear receipts. Hub schema 22 passed
+  34 PostgreSQL cases. `hub-backup-153-postgres.log` separately covers a
+  version 21 dump, restoration, migration, receipts and leases.
+- `signed-update-release-153.log`: four tests passed. The real CLI and
+  terminal worker ran after both installations and rollback. The synthetic
+  signed versions contained one optimized executable revision.
+- `host-153-package-fixtures.log`: all seven release CLI checks passed.
+  `host-154-integrated.log` repeats MCP opt-out on the rebuilt debug binary,
+  verifies same-scope device rotation and exercises signed updates and SQLite
+  backup. An earlier build started before the install dependencies arrived
+  and its stale binary did not understand the new option.
+- `wire-153-timeline.log`: canonical, projected and live Rust messages passed
+  both pinned Paseo client codecs for user and assistant messages, reasoning,
+  thread start and notification delivery, including restart and cursor checks.
+
 ## 2026-12-26 UTC: integrated host, Hub, identity and web checks
 
 The `v0.1.0` GitHub artifact is a private Linux development preview. See

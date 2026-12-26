@@ -7,6 +7,12 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
+| M0.09 client dependencies | Verified locally; GitHub refresh pending | Coordinator | Axios 1.22.0 clean install, web build, type check, native/Wasm parity and packaged Linux desktop passed. Check alerts 401 and 402 after push. |
+| M3.07/M3.09 browser verification | Active | Coordinator and runtime worker | 60 host and 14 onboarding cases passed. New browser-154-ui-first run exposed workspace path and missing prompt-index advertisement. Verify fixes and remaining UI failures. |
+| M4.07 device rotation | Verified locally | CLI worker and coordinator | Scoped single-use replacement, identity and endpoint pins, explicit prior-device revocation. See host-154-integrated.log. |
+| M5 delivery and recovery | Verified locally | Hub worker and coordinator | 34 PostgreSQL cases on schema 22, dump/restore migration, signed chat affinity and uncertain reply reconciliation. Live third-party delivery remains open. |
+| M8 paid capacity changes | Verified in sandbox | Coordinator | [Hosted checkout to offline import](evidence/stripe-sandbox-20261226.md). Qualify real webhook delivery, cancellation and renewal next. |
+| M9.09 Linux updates | Verified locally | Distribution worker | Signed staging, install, active selection and rollback with seven executables; two test envelopes used the same binary revision. See signed-update-release-153.log. |
 | M0/M9 release correction | Verified | Coordinator | Private Linux prerelease, corrected notes, manifest and SHA-256. No long soak. See production-release.md and release-readiness.md. |
 | M0.06 ledger audit | Active | Coordinator | Missing native and vendor coverage restored; only mark browser files verified after running the file successfully. See parity.md. |
 | M1/M2 host isolation and provider adapters | Verified locally | Coordinator and CLI worker | Ambient settings ignored, rotating local tokens, native MCP configuration and admission validation. See host-153-integrated.log, rust-153-focused.log. |

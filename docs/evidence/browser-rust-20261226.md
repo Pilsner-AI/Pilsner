@@ -32,4 +32,22 @@ the distinct Metro development server. All nine focused cases passed in
 `browser-153-archive-flush`. The complete `browser-153-host/report.json`
 run passed all 60 cases across eight files, with zero skips, retries or
 failures. That run includes all archive-tab, settings-toggle-tab-regression
-and startup-loading cases. Onboarding has its own unfinished run.
+and startup-loading cases.
+
+`browser-153-setup-3/report.json` passed the full 14-case onboarding file.
+The compact layout now inherits the selected appearance in the setup portal,
+and tool and skill writes no longer race the same host configuration lock.
+A temporary Rust relay binds to loopback for the phone step. The test enables
+the configured endpoint and reveals a one-use invitation; there is no physical
+phone in the fixture. Synthetic Claude history is explicitly scoped to the
+fixture home. These tests do not exercise live provider accounts.
+
+`npm-153-clean.log` and `client-153-clean-rebuild.log` cover a clean npm
+installation, Axios 1.22.0 resolution, the generated ACP catalog, the production
+web export, size limits, type checking and a browser rendering check.
+`desktop-154-package.log` records agreement between the Rust native and Wasm
+engines and the four packaged host executable byte checks. The first launch
+selected Wayland without a compositor. Using X11 in the private Xvfb display,
+`desktop-154-host-x11.log` passed agent, workspace and project routing,
+profile isolation, automatic authentication, live sync and restart with an
+unsent draft.

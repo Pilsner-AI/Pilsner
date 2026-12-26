@@ -45,7 +45,10 @@ set `status` to `pass` and `qualified` to true. Each required check in
 `scripts/release_candidate.py:QUALIFICATIONS` names a local evidence file with
 its SHA-256 digest and status. Native checks live under `platforms`. A stale
 report, missing log, mismatched digest or unrelated commit cannot qualify the build.
-The script packages the Linux CLI and worker; it does not sign or publish them.
+The script writes a USTAR archive of the CLI, terminal worker, MCP, automation,
+Hub, Hub connector, relay and four legal/readme files. It does not sign or
+publish them. For installation, verified active paths and rollback, see
+[signed Linux updates](signed-updates.md).
 
 The public website has an independent release path. Follow
 [the website export procedure](../commercial/site/README.md). Record the
