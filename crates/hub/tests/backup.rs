@@ -50,7 +50,7 @@ fn seed(store: &Store) -> Expected {
         .claim(&worker.id, &worker.token, leased_at)
         .unwrap()
         .unwrap();
-    assert_eq!(receipt.run_ids, [issued.run_id.clone()]);
+    assert_eq!(receipt.run_ids, std::slice::from_ref(&issued.run_id));
     Expected {
         worker,
         receipt,
