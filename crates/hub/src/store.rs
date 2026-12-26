@@ -19,7 +19,7 @@ pub(crate) mod activity;
 pub(crate) mod cli_login;
 mod enrollment;
 mod events;
-mod execution_mcp;
+pub(crate) mod execution_mcp;
 pub(crate) mod idle;
 pub(crate) mod projects;
 pub(crate) mod public_manual;
@@ -38,7 +38,7 @@ type ExistingLease = (
     bool,
 );
 pub const LEASE_MS: i64 = 30_000;
-const VERSION: i64 = 19;
+const VERSION: i64 = 20;
 const WEBHOOK_LIMIT: i64 = 60;
 const SCOPES: &[&str] = &[
     "configure",
@@ -211,6 +211,8 @@ pub struct Job {
     pub output_schema: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution_mcp: Option<ExecutionMcp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_mcp: Option<ExecutionMcp>,
     pub attempt: i64,
     pub agent_id: Option<String>,
 }
@@ -234,6 +236,7 @@ pub(crate) struct ClaimFeatures {
     pub idle: bool,
     pub output: bool,
     pub execution_mcp: bool,
+    pub session_mcp: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -392,6 +395,10 @@ impl Store {
                 migration.batch(include_str!("project_execution_mcp.sql"))?;
                 migration.batch("PRAGMA user_version = 19")?;
             }
+            if version < 20 {
+                migration.batch(include_str!("project_session_mcp.sql"))?;
+                migration.batch("PRAGMA user_version = 20")?;
+            }
         } else {
             // Schema installation can flush many new relations. Keep the
             // regular query and lock budgets for all subsequent requests.
@@ -463,6 +470,9 @@ impl Store {
             }
             if version < 19 {
                 migration.batch(include_str!("project_execution_mcp.sql"))?;
+            }
+            if version < 20 {
+                migration.batch(include_str!("project_session_mcp.sql"))?;
                 migration.execute(
                     "UPDATE pilsner_hub_schema_version SET version=?1 WHERE singleton=TRUE",
                     params![VERSION],
@@ -1113,7 +1123,7 @@ impl Store {
               r.get::<String>(0)?,r.get::<String>(1)?,r.get::<String>(2)?,r.get::<String>(3)?,r.get::<i64>(4)?,r.get::<i64>(5)?,r.get::<Option<String>>(6)?,r.get::<bool>(7)?,r.get::<Option<i64>>(8)?
             ))
         ).optional()?.map(|(run_id,workspace,agent,prompt,deadline_ms,attempts,agent_id,project,idle_timeout_ms)| -> Result<_> {
-            Ok((Job{run_id,expected_cwd:None,output_schema:None,execution_mcp:None,workspace,agent:serde_json::from_str(&agent)?,prompt,deadline_ms,idle_timeout_ms,
+            Ok((Job{run_id,expected_cwd:None,output_schema:None,execution_mcp:None,session_mcp:None,workspace,agent:serde_json::from_str(&agent)?,prompt,deadline_ms,idle_timeout_ms,
                 lease_token:token(),attempt:attempts+1,agent_id},project))
         }).transpose()?;
         if let Some((job, project)) = result.as_mut() {
@@ -1129,10 +1139,22 @@ impl Store {
             idle::first_claim(&tx, job, now)?;
             tx.execute("UPDATE runs SET state='leased',worker=?2,lease_verifier=?3,lease_until_ms=?4,attempts=?5,status_changed_ms=?6,resume_agent_id=?7 WHERE id=?1",
                 params![job.run_id,worker,digest(&job.lease_token).as_slice(),(now+LEASE_MS).min(job.deadline_ms),job.attempt,now,job.agent_id])?;
-            if *project && let Some((step, schema)) = sequence::worker_job(&tx, &job.run_id)? {
-                job.run_id = step;
-                job.output_schema = schema;
-                job.execution_mcp = execution_mcp::claim(&tx, job, features.execution_mcp)?;
+            if *project && let Some(step) = sequence::worker_job(&tx, &job.run_id)? {
+                job.run_id = step.id;
+                job.output_schema = step.schema;
+                // The daemon's idempotent launch requires an identical prompt
+                // on recovery, even if a connector changes its MCP preference.
+                let use_session = features.session_mcp && (job.attempt == 1 || step.has_session);
+                if use_session {
+                    job.session_mcp = execution_mcp::claim(&tx, job, true, true)?;
+                } else {
+                    job.execution_mcp =
+                        execution_mcp::claim(&tx, job, features.execution_mcp, false)?;
+                }
+                if use_session || step.has_session {
+                    job.prompt
+                        .push_str(&format!("\n\nHub execution ID: {}", job.run_id));
+                }
             }
         }
         tx.commit()?;

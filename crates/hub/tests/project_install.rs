@@ -3509,3 +3509,237 @@ async fn postgres_execution_mcp_finishes_scoped_sequence_steps() {
         std::env::var("PILSNER_TEST_POSTGRES_URL").expect("set an isolated test database URL");
     assert_execution_mcp(|| Store::open_postgres(&dsn, BOOTSTRAP).unwrap()).await;
 }
+
+async fn assert_session_mcp(open: impl Fn() -> Store) {
+    const CAPS: &[&str] = &[
+        PROJECT_BINDING,
+        "x-pilsner-step-output",
+        "x-pilsner-session-mcp",
+    ];
+    let temp = tempfile::tempdir().unwrap();
+    let grants = temp.path().join("session-grants.json");
+    let org = format!("session-mcp-{}", uuid::Uuid::new_v4().simple());
+    let store = open();
+    store.create_org(&org, &org).unwrap();
+    let config = store
+        .issue_key(&org, vec!["configure".into()])
+        .unwrap()
+        .token;
+    let dispatch = store
+        .issue_key(&org, vec!["runs:dispatch".into()])
+        .unwrap()
+        .token;
+    let worker = store
+        .enroll(&org, "primary", [WORKSPACE.into()].into())
+        .unwrap();
+    let app = application(store, &grants, &org, WORKSPACE);
+    let revision = install_reply(
+        request(&app, INSTALL, &config, Some(bundle(HUB, TYPED_SEQUENCE))).await,
+        1,
+    );
+    assert!(claim_json(&app, &worker, CAPS).await.is_null());
+    let first_run = manual(&revision["versionId"], "session-first");
+    let second_run = manual(&revision["versionId"], "session-second");
+    for run in [&first_run, &second_run] {
+        assert_eq!(
+            request(&app, MANUAL, &dispatch, Some(run.clone())).await.0,
+            StatusCode::OK
+        );
+    }
+    let job = claim_json(&app, &worker, CAPS).await;
+    let other = claim_json(&app, &worker, CAPS).await;
+    let execution = job["run_id"].as_str().unwrap();
+    let other_execution = other["run_id"].as_str().unwrap();
+    let path = job["session_mcp"]["path"].as_str().unwrap();
+    let token = job["session_mcp"]["token"].as_str().unwrap();
+    let other_path = other["session_mcp"]["path"].as_str().unwrap();
+    let other_token = other["session_mcp"]["token"].as_str().unwrap();
+    let session = path
+        .strip_prefix("/agent-sessions/")
+        .unwrap()
+        .strip_suffix("/mcp")
+        .unwrap();
+    assert!(uuid::Uuid::parse_str(session).is_ok());
+    assert_ne!(session, execution);
+    assert_ne!(other_path, path);
+    assert_ne!(other_token, token);
+    assert!(job.get("execution_mcp").is_none());
+    assert!(
+        job["prompt"]
+            .as_str()
+            .unwrap()
+            .ends_with(&format!("Hub execution ID: {execution}"))
+    );
+    assert!(!job["prompt"].as_str().unwrap().contains(token));
+    for method in [Method::GET, Method::DELETE] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(response.headers()[header::ALLOW], "POST");
+    }
+
+    let hello = execution_rpc(
+        &app,
+        path,
+        token,
+        1,
+        "initialize",
+        json!({"protocolVersion":"2025-03-26","capabilities":{},
+               "clientInfo":{"name":"synthetic-session","version":"1"}}),
+    )
+    .await;
+    assert_eq!(hello.0, StatusCode::OK);
+    assert_eq!(
+        hello.1["result"]["serverInfo"]["name"],
+        "pilsner-hub-session"
+    );
+
+    let discovered = execution_rpc(&app, path, token, 2, "tools/list", json!({})).await;
+    assert_eq!(discovered.0, StatusCode::OK);
+    let [tool] = discovered.1["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .as_slice()
+    else {
+        panic!("the session must expose only its granted tool");
+    };
+    assert_eq!(tool["name"], "finish_execution");
+    let mut output_schema = job["output_schema"].clone();
+    output_schema["$id"] = json!("urn:paseo:hub:finish-execution-output");
+    assert_eq!(
+        tool["inputSchema"],
+        json!({
+            "type":"object","additionalProperties":false,"required":["output","executionId"],
+            "properties":{"output":output_schema,"executionId":{"type":"string","format":"uuid",
+                "description":"Execution ID supplied with the request prompt."}},
+        })
+    );
+
+    let output = json!({"repo":"session-scoped","detail":{"count":3}});
+    let valid = json!({"executionId":execution,"output":output});
+    let legacy_path = format!("/agent-executions/{execution}/mcp");
+    for (path, bearer) in [
+        (path, worker.token.as_str()),
+        (path, job["lease_token"].as_str().unwrap()),
+        (other_path, token),
+        (legacy_path.as_str(), token),
+    ] {
+        assert_eq!(
+            execute_finish(&app, path, bearer, 3, valid.clone()).await.0,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    for (id, args) in [
+        (4, json!({"output":output})),
+        (5, json!({"executionId":"invalid","output":output})),
+        (6, json!({"executionId":other_execution,"output":output})),
+        (
+            7,
+            json!({"executionId":execution,"output":output,"other":true}),
+        ),
+        (8, json!({"executionId":execution,"output":{"repo":7}})),
+    ] {
+        execution_result(execute_finish(&app, path, token, id, args).await, true);
+    }
+    assert!(claim_json(&app, &worker, CAPS).await.is_null());
+    execution_result(
+        execute_finish(&app, path, token, 9, valid.clone()).await,
+        false,
+    );
+
+    // A lost HTTP acknowledgement is safe to retry even after Hub restarts.
+    drop(app);
+    let reopened = application(open(), &grants, &org, WORKSPACE);
+    execution_result(
+        execute_finish(&reopened, path, token, 10, valid.clone()).await,
+        false,
+    );
+    execution_result(
+        execute_finish(
+            &reopened,
+            path,
+            token,
+            11,
+            json!({"executionId":execution,"output":{"repo":"changed","detail":{"count":3}}}),
+        )
+        .await,
+        true,
+    );
+    assert_eq!(
+        execution_rpc(&reopened, path, token, 12, "tools/list", json!({}))
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    let successor = claim_json(&reopened, &worker, CAPS).await;
+    let successor_id = successor["run_id"].as_str().unwrap();
+    assert_ne!(successor["session_mcp"]["path"], job["session_mcp"]["path"]);
+    execution_result(
+        execute_finish(
+            &reopened,
+            path,
+            token,
+            13,
+            json!({"executionId":successor_id}),
+        )
+        .await,
+        true,
+    );
+
+    // Revoking an operator project binding blocks discovery and terminalizes the job.
+    let ungranted = application(open(), &grants, &org, "ws_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    assert_eq!(
+        execution_rpc(
+            &ungranted,
+            other_path,
+            other_token,
+            14,
+            "tools/list",
+            json!({})
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    let restored = application(open(), &grants, &org, WORKSPACE);
+    let denied = request(&restored, MANUAL, &dispatch, Some(second_run)).await;
+    assert_eq!(denied.1["workflowStatus"], "failed");
+
+    open().revoke_worker(&org, &worker.id).unwrap();
+    assert_eq!(
+        execute_finish(
+            &restored,
+            successor["session_mcp"]["path"].as_str().unwrap(),
+            successor["session_mcp"]["token"].as_str().unwrap(),
+            15,
+            json!({"executionId":successor_id})
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn sqlite_session_mcp_binds_discovery_completion_and_recovery() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session-mcp.sqlite");
+    assert_session_mcp(|| Store::open(&path, BOOTSTRAP).unwrap()).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
+async fn postgres_session_mcp_binds_discovery_completion_and_recovery() {
+    let dsn =
+        std::env::var("PILSNER_TEST_POSTGRES_URL").expect("set an isolated test database URL");
+    assert_session_mcp(|| Store::open_postgres(&dsn, BOOTSTRAP).unwrap()).await;
+}

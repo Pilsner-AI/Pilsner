@@ -52,6 +52,9 @@ struct Options {
     /// Complete opted-in Hub jobs through the execution MCP endpoint.
     #[arg(long)]
     finish_execution_mcp: bool,
+    /// Complete opted-in project jobs through the session MCP endpoint.
+    #[arg(long, conflicts_with = "finish_execution_mcp")]
+    finish_session_mcp: bool,
 }
 
 #[derive(Deserialize)]
@@ -72,6 +75,8 @@ struct Job {
     output_schema: Option<Value>,
     #[serde(default)]
     execution_mcp: Option<Value>,
+    #[serde(default)]
+    session_mcp: Option<Value>,
     #[serde(default)]
     agent_id: Option<String>,
 }
@@ -379,7 +384,9 @@ impl Connector {
         } else {
             request
         };
-        let request = if self.execute_jobs && self.options.finish_execution_mcp {
+        let request = if self.execute_jobs && self.options.finish_session_mcp {
+            request.header("x-pilsner-session-mcp", "1")
+        } else if self.execute_jobs && self.options.finish_execution_mcp {
             request.header("x-pilsner-execution-mcp", "1")
         } else {
             request
@@ -398,8 +405,8 @@ impl Connector {
         if !self.execute_jobs {
             return Ok(false);
         }
-        let capability = if self.options.finish_execution_mcp {
-            execution_mcp::Capability::from_job(self, &job)?
+        let capability = if self.options.finish_session_mcp || self.options.finish_execution_mcp {
+            execution_mcp::Capability::from_job(self, &job, self.options.finish_session_mcp)?
         } else {
             None
         };

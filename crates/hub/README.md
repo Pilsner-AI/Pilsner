@@ -630,7 +630,17 @@ project steps through Hub's job-specific MCP endpoint. The connector
 negotiates the tool, checks the exact output schema and submits the
 completed initial turn's result. The provider gets no Hub credential.
 Jobs without this capability still use worker reports. This option does
-not install a Hub server in the provider or enable session-wide tools.
+not install a Hub server in the provider.
+
+Use `--finish-session-mcp` instead to complete eligible project steps
+through `/agent-sessions/{sessionId}/mcp`. Hub adds the execution ID to the
+step prompt and requires that ID when calling the session's
+`finish_execution` tool. The connector holds the bearer and checks the
+advertised schema before calling the tool. Each project step has its own
+session ID, which stays the same across lease recovery. A replacement claim
+invalidates the previous bearer. After completion, only an identical finish
+retry can recover the receipt before the job deadline.
+
 Keep the state directory across retries. If the acknowledgement is lost,
 follow [Hub recovery](../../docs/recovery.md#unconfirmed-hub-changes).
 
@@ -744,7 +754,7 @@ manual prompts.
 
 Current differences from Paseo Hub include worker polling, no
 legacy bundle/DB import, organization browser login/invitation flows, billing,
-or scoped MCP tools.
+or provider-installed Hub MCP servers.
 
 ## Completion replies
 

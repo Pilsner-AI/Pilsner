@@ -177,6 +177,10 @@ pub fn router_with_catalog(
         .route("/v1/workers/{id}/claim", post(worker_claim))
         .route("/v1/workers/{id}/runs/{run}", post(worker_report))
         .route("/agent-executions/{id}/mcp", post(execution_mcp::handle))
+        .route(
+            "/agent-sessions/{id}/mcp",
+            post(execution_mcp::handle_session),
+        )
         .route("/hooks/{org}/{name}", post(webhook))
         .route("/integrations/github/events", post(github_event));
     native
@@ -713,9 +717,12 @@ async fn worker_claim(
         let verified = h
             .get("x-pilsner-project-binding")
             .is_some_and(|value| value == "1");
-        let mut execution = h.get_all("x-pilsner-execution-mcp").iter();
-        let execution_mcp =
-            execution.next().is_some_and(|value| value == "1") && execution.next().is_none();
+        let opted_in = |name: &str| {
+            let mut values = h.get_all(name).iter();
+            values.next().is_some_and(|value| value == "1") && values.next().is_none()
+        };
+        let execution_mcp = opted_in("x-pilsner-execution-mcp");
+        let session_mcp = opted_in("x-pilsner-session-mcp");
         let job = s.store.claim_job(
             &id,
             bearer(&h)?,
@@ -725,6 +732,7 @@ async fn worker_claim(
                 idle: h.get("x-pilsner-agent-idle").is_some_and(|v| v == "1"),
                 output: h.get("x-pilsner-step-output").is_some_and(|v| v == "1"),
                 execution_mcp,
+                session_mcp,
             },
         )?;
         Ok(Json(json!({"job":job})))

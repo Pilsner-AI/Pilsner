@@ -1,4 +1,4 @@
-//! Client for the job-scoped, opt-in Hub completion tool.
+//! Client for the opt-in Hub completion capability.
 use super::{Connector, Job, now};
 use anyhow::{Result, anyhow, ensure};
 use reqwest::{StatusCode, Url, header};
@@ -15,6 +15,7 @@ const MCP_TIMEOUT: Duration = Duration::from_secs(4);
 pub(super) struct Capability {
     endpoint: Url,
     token: String,
+    session: bool,
 }
 
 #[derive(Deserialize)]
@@ -25,13 +26,34 @@ struct Offer {
 }
 
 impl Capability {
-    pub(super) fn from_job(connector: &Connector, job: &Job) -> Result<Option<Self>> {
-        let Some(offer) = job.execution_mcp.clone() else {
+    pub(super) fn from_job(
+        connector: &Connector,
+        job: &Job,
+        session: bool,
+    ) -> Result<Option<Self>> {
+        let (expected, unexpected) = if session {
+            (&job.session_mcp, &job.execution_mcp)
+        } else {
+            (&job.execution_mcp, &job.session_mcp)
+        };
+        ensure!(unexpected.is_none(), "unexpected Hub MCP capability scope");
+        let Some(offer) = expected.clone() else {
             return Ok(None);
         };
         let offer: Offer = serde_json::from_value(offer)
             .map_err(|_| anyhow!("invalid Hub execution MCP capability"))?;
-        let expected = format!("/agent-executions/{}/mcp", job.run_id);
+        let expected = if session {
+            let id = offer
+                .path
+                .strip_prefix("/agent-sessions/")
+                .and_then(|path| path.strip_suffix("/mcp"))
+                .and_then(|id| uuid::Uuid::parse_str(id).ok())
+                .filter(|id| *id != job.run_id)
+                .ok_or_else(|| anyhow!("invalid Hub session MCP endpoint"))?;
+            format!("/agent-sessions/{id}/mcp")
+        } else {
+            format!("/agent-executions/{}/mcp", job.run_id)
+        };
         ensure!(
             job.agent_id.is_none()
                 && offer.path == expected
@@ -51,6 +73,7 @@ impl Capability {
         Ok(Some(Self {
             endpoint,
             token: offer.token,
+            session,
         }))
     }
 }
@@ -164,7 +187,7 @@ fn rpc(id: u64, method: &str, params: Value) -> Value {
     json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})
 }
 
-fn expected_schema(schema: Option<&Value>) -> Value {
+fn expected_schema(schema: Option<&Value>, session: bool) -> Value {
     let mut expected = json!({"type":"object","properties":{},"additionalProperties":false});
     if let Some(schema) = schema {
         let mut schema = schema.clone();
@@ -173,6 +196,17 @@ fn expected_schema(schema: Option<&Value>) -> Value {
         }
         expected["properties"]["output"] = schema;
         expected["required"] = json!(["output"]);
+    }
+    if session {
+        expected["properties"]["executionId"] = json!({
+            "type":"string","format":"uuid",
+            "description":"Execution ID supplied with the request prompt.",
+        });
+        if let Some(required) = expected["required"].as_array_mut() {
+            required.push(json!("executionId"));
+        } else {
+            expected["required"] = json!(["executionId"]);
+        }
     }
     expected
 }
@@ -249,7 +283,8 @@ pub(super) async fn finish(
         discovered["tools"].as_array().is_some_and(|tools| {
             tools.len() == 1
                 && tools[0]["name"] == TOOL
-                && tools[0]["inputSchema"] == expected_schema(job.output_schema.as_ref())
+                && tools[0]["inputSchema"]
+                    == expected_schema(job.output_schema.as_ref(), capability.session)
         }),
         "Hub execution MCP tool schema does not match the job"
     );
@@ -258,7 +293,10 @@ pub(super) async fn finish(
     connector
         .report(job, "running", Some(agent), false, None)
         .await?;
-    let arguments = output.map_or_else(|| json!({}), |output| json!({"output":output}));
+    let mut arguments = output.map_or_else(|| json!({}), |output| json!({"output":output}));
+    if capability.session {
+        arguments["executionId"] = json!(job.run_id);
+    }
     let call = rpc(3, "tools/call", json!({"name":TOOL,"arguments":arguments}));
     let remaining = check(connector, job).await?;
     let response = match exchange(connector, capability, &call, Some(3), remaining).await {
@@ -292,10 +330,10 @@ mod tests {
         assert!(!valid_token(&"ab01".repeat(15)));
         let schema = json!({"type":"object","properties":{}});
         assert_eq!(
-            expected_schema(Some(&schema))["properties"]["output"]["$id"],
+            expected_schema(Some(&schema), false)["properties"]["output"]["$id"],
             OUTPUT_ID
         );
-        assert_eq!(expected_schema(None)["properties"], json!({}));
+        assert_eq!(expected_schema(None, false)["properties"], json!({}));
     }
 
     #[test]

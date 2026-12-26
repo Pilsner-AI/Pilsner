@@ -348,22 +348,32 @@ impl Selected {
     }
 }
 
+pub(in crate::store) struct WorkerJob {
+    pub id: String,
+    pub schema: Option<Value>,
+    pub has_session: bool,
+}
+
 // The public run remains the lease owner in the existing scheduler. Only
 // the worker sees the unique per-step ID, including after lease renewal.
-pub(in crate::store) fn worker_job(
-    conn: &Connection,
-    run: &str,
-) -> Result<Option<(String, Option<Value>)>> {
+pub(in crate::store) fn worker_job(conn: &Connection, run: &str) -> Result<Option<WorkerJob>> {
     conn.query_row(
-        "SELECT s.job_id,s.output_schema FROM project_run_sequences q JOIN runs r ON r.id=q.run_id
+        "SELECT s.job_id,s.output_schema,s.capability_session_id IS NOT NULL
+             FROM project_run_sequences q JOIN runs r ON r.id=q.run_id
              LEFT JOIN project_run_steps s ON s.run_id=q.run_id AND s.position=q.position
                AND s.state='active' AND s.worker=r.worker AND s.workspace=r.workspace
              WHERE q.run_id=?1",
         params![run],
-        |r| Ok((r.get::<String>(0)?, r.get::<Option<String>>(1)?)),
+        |r| Ok((r.get(0)?, r.get::<Option<String>>(1)?, r.get(2)?)),
     )
     .optional()?
-    .map(|(job, raw)| Ok((job, raw.as_deref().map(serde_json::from_str).transpose()?)))
+    .map(|(id, raw, has_session)| {
+        Ok(WorkerJob {
+            id,
+            schema: raw.as_deref().map(serde_json::from_str).transpose()?,
+            has_session,
+        })
+    })
     .transpose()
 }
 

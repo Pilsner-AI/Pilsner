@@ -1,9 +1,9 @@
-//! Stateless MCP endpoint for a single execution capability.
+//! Stateless MCP endpoints for execution and session capabilities.
 use super::{AppState, background};
 use crate::{
     project_grants::ProjectGrants,
     step_output,
-    store::{Fault, now_ms},
+    store::{Fault, execution_mcp::Scope, now_ms},
 };
 use axum::{
     Extension, Json,
@@ -184,14 +184,43 @@ fn output(schema: Option<&Value>, args: Option<&Value>) -> Result<Option<Value>,
 pub(super) async fn handle(
     State(state): State<AppState>,
     Extension(grants): Extension<ProjectGrants>,
-    Path(job): Path<String>,
+    Path(id): Path<String>,
     headers: HeaderMap,
     body: Bytes,
+) -> Response {
+    serve(state, grants, id, headers, body, false).await
+}
+
+pub(super) async fn handle_session(
+    State(state): State<AppState>,
+    Extension(grants): Extension<ProjectGrants>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    serve(state, grants, id, headers, body, true).await
+}
+
+fn scope(id: &str, session: bool) -> Scope<'_> {
+    if session {
+        Scope::Session(id)
+    } else {
+        Scope::Execution(id)
+    }
+}
+
+async fn serve(
+    state: AppState,
+    grants: ProjectGrants,
+    resource: String,
+    headers: HeaderMap,
+    body: Bytes,
+    session: bool,
 ) -> Response {
     let Some(token) = bearer(&headers).map(str::to_owned) else {
         return http_error(StatusCode::UNAUTHORIZED, "unauthorized");
     };
-    if uuid::Uuid::parse_str(&job).is_err() {
+    if uuid::Uuid::parse_str(&resource).is_err() {
         return http_error(StatusCode::UNAUTHORIZED, "unauthorized");
     }
     if body.len() > MAX_BODY {
@@ -208,13 +237,20 @@ pub(super) async fn handle(
     }
     let request = decode(&body);
     let store = state.store;
-    let schema = {
-        let (store, job, token, grants) =
-            (store.clone(), job.clone(), token.clone(), grants.clone());
-        background(move || store.execution_schema(&job, &token, &grants, now_ms())).await
+    let execution = {
+        let (store, resource, token, grants) = (
+            store.clone(),
+            resource.clone(),
+            token.clone(),
+            grants.clone(),
+        );
+        background(move || {
+            store.execution_capability(scope(&resource, session), &token, &grants, now_ms())
+        })
+        .await
     };
-    let schema = match schema {
-        Ok(schema) => schema,
+    let execution = match execution {
+        Ok(execution) => execution,
         Err(Fault::Unauthorized) => return http_error(StatusCode::UNAUTHORIZED, "unauthorized"),
         Err(Fault::Forbidden) => return http_error(StatusCode::FORBIDDEN, "execution_unavailable"),
         Err(Fault::Conflict(_)) => {
@@ -249,7 +285,12 @@ pub(super) async fn handle(
             );
         }
     };
-    let params = request.params.unwrap_or_else(|| json!({}));
+    // A completed session can verify an identical completion receipt, but
+    // cannot advertise tools or begin another exchange.
+    if session && execution.completed && request.method != "tools/call" {
+        return http_error(StatusCode::CONFLICT, "execution_not_live");
+    }
+    let mut params = request.params.unwrap_or_else(|| json!({}));
     let Some(id) = request.id else {
         return if request.method.starts_with("notifications/") {
             // Unsupported notifications are inert and have no JSON-RPC reply.
@@ -278,22 +319,63 @@ pub(super) async fn handle(
                 id,
                 json!({
                     "protocolVersion":version,"capabilities":{"tools":{}},
-                    "serverInfo":{"name":"pilsner-hub-execution","version":"1.0.0"},
+                    "serverInfo":{"name":if session {"pilsner-hub-session"} else {"pilsner-hub-execution"},"version":"1.0.0"},
                 }),
             )
         }
         "ping" if fields(&params, &[]) => reply(id, json!({})),
         "tools/list" if fields(&params, &[]) => {
-            reply(id, json!({"tools":[schema_definition(schema)]}))
+            let mut tool = schema_definition(execution.schema);
+            if session {
+                let input = &mut tool["inputSchema"];
+                input["properties"]["executionId"] = json!({
+                    "type":"string","format":"uuid",
+                    "description":"Execution ID supplied with the request prompt.",
+                });
+                if let Some(required) = input["required"].as_array_mut() {
+                    required.push(json!("executionId"));
+                } else {
+                    input["required"] = json!(["executionId"]);
+                }
+            }
+            reply(id, json!({"tools":[tool]}))
         }
         "tools/call" if fields(&params, &["name", "arguments"]) && params["name"].is_string() => {
             if params["name"] != TOOL {
                 return rpc_error(StatusCode::OK, id, -32602, "Unknown tool");
             }
+            let job = if session {
+                let execution_id = params["arguments"]
+                    .as_object_mut()
+                    .and_then(|args| args.remove("executionId"));
+                if !execution_id
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+                {
+                    return reply(id, tool_result("A valid executionId is required.", true));
+                }
+                if execution_id.as_ref().and_then(Value::as_str) != Some(execution.job.as_str()) {
+                    return reply(
+                        id,
+                        tool_result("Execution is not live in this agent session.", true),
+                    );
+                }
+                execution.job
+            } else {
+                resource.clone()
+            };
             let result = background(move || {
-                let output = output(schema.as_ref(), params.get("arguments"))
+                let output = output(execution.schema.as_ref(), params.get("arguments"))
                     .map_err(|()| Fault::Invalid(String::new()))?;
-                store.finish_execution(&job, &token, output, &grants, now_ms())
+                store.finish_execution(
+                    scope(&resource, session),
+                    &job,
+                    &token,
+                    output,
+                    &grants,
+                    now_ms(),
+                )
             })
             .await;
             match result {

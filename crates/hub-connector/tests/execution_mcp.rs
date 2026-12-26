@@ -43,13 +43,17 @@ struct Observed {
     reports: Vec<String>,
 }
 
-async fn poll(root: &Path, hub: &str, worker: &str) -> std::process::Output {
+async fn poll(root: &Path, hub: &str, worker: &str, session: bool) -> std::process::Output {
     timeout(
         Duration::from_secs(30),
         Command::new(env!("CARGO_BIN_EXE_pilsner-hub-connector"))
             .args([
                 "--once",
-                "--finish-execution-mcp",
+                if session {
+                    "--finish-session-mcp"
+                } else {
+                    "--finish-execution-mcp"
+                },
                 "--hub",
                 hub,
                 "--worker",
@@ -83,6 +87,7 @@ fn mcp(
     body: Bytes,
     schema: &Value,
     observed: &Mutex<Observed>,
+    execution: Option<Uuid>,
 ) -> Response {
     let expected_token = if case == Case::WrongToken {
         BAD_TOKEN
@@ -121,17 +126,26 @@ fn mcp(
             assert_eq!(id, 2);
             let mut output = schema.clone();
             output["$id"] = json!("urn:paseo:hub:finish-execution-output");
+            let mut input = json!({"type":"object","additionalProperties":false,
+                "required":["output"],"properties":{"output":output}});
+            if execution.is_some() {
+                input["required"] = json!(["output", "executionId"]);
+                input["properties"]["executionId"] = json!({
+                    "type":"string","format":"uuid",
+                    "description":"Execution ID supplied with the request prompt.",
+                });
+            }
             json!({"tools":[{"name":"finish_execution","description":"Finish the synthetic step",
-                "inputSchema":{"type":"object","additionalProperties":false,
-                    "required":["output"],"properties":{"output": output}}}]})
+                "inputSchema":input}]})
         }
         "tools/call" => {
             assert_eq!(id, 3);
             assert_eq!(message["params"]["name"], "finish_execution");
-            assert!(
-                message["params"]["arguments"] == json!({"output":{"selected":LABEL}}),
-                "finish request must contain only the completed step output"
-            );
+            let mut expected = json!({"output":{"selected":LABEL}});
+            if let Some(id) = execution {
+                expected["executionId"] = json!(id);
+            }
+            assert_eq!(message["params"]["arguments"], expected);
             assert!(
                 observed.reports.iter().any(|status| status == "running"),
                 "finish requested before lease preflight"
@@ -172,7 +186,7 @@ fn verify_redacted(data: &[u8]) {
     );
 }
 
-async fn exercise(case: Case) {
+async fn exercise(case: Case, session: bool) {
     let root = tempfile::tempdir().unwrap();
     let fake = root.path().join("pilsner");
     fs::write(&fake, include_str!("fake-pilsner.py")).unwrap();
@@ -191,15 +205,27 @@ async fn exercise(case: Case) {
     .unwrap();
     let worker = Uuid::new_v4().to_string();
     let run = Uuid::new_v4();
-    let path = format!("/agent-executions/{run}/mcp");
-    let bad_path = format!("/agent-executions/{}/mcp", Uuid::new_v4());
-    let job = json!({"job":{
+    let execution_path = format!("/agent-executions/{run}/mcp");
+    let (path, bad_path, offer_name) = if session {
+        (
+            format!("/agent-sessions/{}/mcp", Uuid::new_v4()),
+            execution_path,
+            "session_mcp",
+        )
+    } else {
+        (
+            execution_path,
+            format!("/agent-executions/{}/mcp", Uuid::new_v4()),
+            "execution_mcp",
+        )
+    };
+    let mut job = json!({"job":{
         "run_id":run,"lease_token":LEASE_TOKEN,"workspace":WORKSPACE,
         "agent":{"provider":"fixture"},"agent_id":null,
-        "output_schema":schema,"prompt":"test","deadline_ms":now_ms()+60_000,
-        "execution_mcp":{"path":if case == Case::WrongPath {&bad_path} else {&path},
-            "token":if case == Case::WrongToken {BAD_TOKEN} else {TOKEN}}
+        "output_schema":schema,"prompt":"test","deadline_ms":now_ms()+60_000
     }});
+    job["job"][offer_name] = json!({"path":if case == Case::WrongPath {&bad_path} else {&path},
+        "token":if case == Case::WrongToken {BAD_TOKEN} else {TOKEN}});
     let observed = Arc::new(Mutex::new(Observed::default()));
     let report_sink = observed.clone();
     let mcp_sink = observed.clone();
@@ -212,7 +238,11 @@ async fn exercise(case: Case) {
                     for header in [
                         "x-pilsner-project-binding",
                         "x-pilsner-step-output",
-                        "x-pilsner-execution-mcp",
+                        if session {
+                            "x-pilsner-session-mcp"
+                        } else {
+                            "x-pilsner-execution-mcp"
+                        },
                     ] {
                         assert_eq!(req.headers()[header], "1");
                     }
@@ -256,14 +286,14 @@ async fn exercise(case: Case) {
             post(move |headers: HeaderMap, body: Bytes| {
                 let schema = schema.clone();
                 let sink = mcp_sink.clone();
-                async move { mcp(case, headers, body, &schema, &sink) }
+                async move { mcp(case, headers, body, &schema, &sink, session.then_some(run)) }
             }),
         );
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(axum::serve(listener, app).into_future());
 
-    let output = poll(root.path(), &url, &worker).await;
+    let output = poll(root.path(), &url, &worker, session).await;
     verify_redacted(&output.stdout);
     verify_redacted(&output.stderr);
     let log = root.path().join("create-attempts");
@@ -336,17 +366,26 @@ async fn exercise(case: Case) {
 
 #[tokio::test]
 async fn finish_execution_retries_only_a_lost_ack_without_recreating_the_agent() {
-    exercise(Case::LostAck).await;
+    exercise(Case::LostAck, false).await;
 }
 
 #[tokio::test]
 async fn finish_execution_reports_only_definite_invalid_output_as_failed() {
-    exercise(Case::InvalidOutput).await;
-    exercise(Case::Ambiguous).await;
+    exercise(Case::InvalidOutput, false).await;
+    exercise(Case::Ambiguous, false).await;
 }
 
 #[tokio::test]
 async fn finish_execution_refuses_bad_capability_token_or_path() {
-    exercise(Case::WrongToken).await;
-    exercise(Case::WrongPath).await;
+    exercise(Case::WrongToken, false).await;
+    exercise(Case::WrongPath, false).await;
+}
+
+#[tokio::test]
+async fn session_mcp_retries_bound_finish_and_rejects_mismatched_offers() {
+    exercise(Case::LostAck, true).await;
+    exercise(Case::InvalidOutput, true).await;
+    exercise(Case::Ambiguous, true).await;
+    exercise(Case::WrongToken, true).await;
+    exercise(Case::WrongPath, true).await;
 }

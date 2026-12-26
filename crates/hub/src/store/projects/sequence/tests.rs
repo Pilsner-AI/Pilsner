@@ -326,7 +326,7 @@ fn successor_and_retry(store: Store) {
     assert!(f.claim(at + 60_000).is_none());
 }
 
-fn execution_leases(store: Store) {
+fn execution_leases(store: Store, session: bool) {
     let f = Fixture::new(store);
     let (run, at) = f.admit("tool-reclaim", "5m", "3m", None);
     let claim = |time| {
@@ -339,26 +339,43 @@ fn execution_leases(store: Store) {
                 ClaimFeatures {
                     idle: true,
                     output: true,
-                    execution_mcp: true,
+                    execution_mcp: !session,
+                    session_mcp: session,
                 },
             )
             .unwrap()
             .unwrap()
     };
+    fn access(job: &Job) -> &ExecutionMcp {
+        job.session_mcp
+            .as_ref()
+            .or(job.execution_mcp.as_ref())
+            .unwrap()
+    }
     let finish = |job: &Job, time| {
-        f.store.finish_execution(
-            &job.run_id,
-            &job.execution_mcp.as_ref().unwrap().token,
-            None,
-            &f.grants,
-            time,
-        )
+        let cap = access(job);
+        let scope = if session {
+            execution_mcp::Scope::Session(
+                cap.path
+                    .strip_prefix("/agent-sessions/")
+                    .unwrap()
+                    .strip_suffix("/mcp")
+                    .unwrap(),
+            )
+        } else {
+            execution_mcp::Scope::Execution(&job.run_id)
+        };
+        f.store
+            .finish_execution(scope, &job.run_id, &cap.token, None, &f.grants, time)
     };
     let first = claim(at);
     let expired = at + LEASE_MS;
     assert!(matches!(finish(&first, expired), Err(Fault::Conflict(_))));
     let replacement = claim(expired);
     assert_eq!(first.run_id, replacement.run_id);
+    assert_eq!(first.prompt, replacement.prompt);
+    assert_eq!(access(&first).path, access(&replacement).path);
+    assert_ne!(access(&first).token, access(&replacement).token);
     assert!(matches!(
         finish(&first, expired + 1),
         Err(Fault::Unauthorized)
@@ -368,7 +385,8 @@ fn execution_leases(store: Store) {
     // Reclaiming with an ordinary worker explicitly removes delegated access.
     let ordinary = f.claim(expired + LEASE_MS).unwrap();
     assert_eq!(ordinary.run_id, replacement.run_id);
-    assert!(ordinary.execution_mcp.is_none());
+    assert_eq!(ordinary.prompt, replacement.prompt);
+    assert!(ordinary.execution_mcp.is_none() && ordinary.session_mcp.is_none());
     assert!(matches!(
         finish(&replacement, expired + LEASE_MS + 1),
         Err(Fault::Unauthorized)
@@ -382,6 +400,7 @@ fn execution_leases(store: Store) {
     .unwrap();
     let last = claim(expired + LEASE_MS + 3);
     assert_ne!(last.run_id, first.run_id);
+    assert_ne!(access(&last).path, access(&first).path);
     let now = expired + LEASE_MS + 4;
     finish(&last, now).unwrap();
     finish(&last, now + 1).unwrap();
@@ -472,8 +491,8 @@ fn migration(open: impl Fn() -> anyhow::Result<Store>) {
     assert_eq!(old_ids[0], first.run_id);
     let set_version = |db: &Connection, version: i64| match (db.is_sqlite(), version) {
         (true, 14) => db.batch("PRAGMA user_version = 14").unwrap(),
-        (true, 19) => db.batch("PRAGMA user_version = 19").unwrap(),
         (true, 20) => db.batch("PRAGMA user_version = 20").unwrap(),
+        (true, 21) => db.batch("PRAGMA user_version = 21").unwrap(),
         (false, version) => {
             db.execute(
                 "UPDATE pilsner_hub_schema_version SET version=?1 WHERE singleton=TRUE",
@@ -494,7 +513,10 @@ fn migration(open: impl Fn() -> anyhow::Result<Store>) {
     {
         let db = fixture.store.lock().unwrap();
         db.batch(
-            "ALTER TABLE project_run_steps DROP COLUMN execution_verifier;
+            "DROP INDEX project_step_capability_sessions;
+                  ALTER TABLE project_run_steps DROP COLUMN capability_session_id;
+                  ALTER TABLE project_run_steps DROP COLUMN capability_scope;
+                  ALTER TABLE project_run_steps DROP COLUMN execution_verifier;
                   ALTER TABLE project_run_steps DROP COLUMN execution_deadline_ms;
                   ALTER TABLE project_run_sequences DROP COLUMN value_sources;
                   ALTER TABLE project_run_sequences DROP COLUMN final_values;
@@ -513,7 +535,7 @@ fn migration(open: impl Fn() -> anyhow::Result<Store>) {
     drop(single_fixture.store);
     drop(fixture.store);
     fixture.store = open().unwrap();
-    assert_eq!(read_version(&fixture.store.lock().unwrap()), 19);
+    assert_eq!(read_version(&fixture.store.lock().unwrap()), 20);
     assert_eq!(ids(&fixture.store, &run), old_ids);
     assert_eq!(ids(&fixture.store, &queued_run), queued_ids);
     assert_eq!(fixture.install("old-multi", "5m", "3m", None, true), multi);
@@ -579,17 +601,17 @@ fn migration(open: impl Fn() -> anyhow::Result<Store>) {
     assert!(fixture.claim(leased_at + 6).is_none());
 
     let db = fixture.store.lock().unwrap();
-    set_version(&db, 20);
+    set_version(&db, 21);
     let result = open();
     assert!(
         result
             .err()
             .unwrap()
             .to_string()
-            .contains("database version 20")
+            .contains("database version 21")
     );
-    assert_eq!(read_version(&db), 20);
-    set_version(&db, 19);
+    assert_eq!(read_version(&db), 21);
+    set_version(&db, 20);
 }
 
 #[test]
@@ -608,7 +630,9 @@ fn postgres_sequence_v14_upgrade_preserves_jobs_and_receipts() {
 #[test]
 fn sqlite_sequence_deadlines_and_terminal_retries() {
     let root = tempfile::tempdir().unwrap();
-    execution_leases(Store::open(&root.path().join("tools.db"), BOOTSTRAP).unwrap());
+    let tools = Store::open(&root.path().join("tools.db"), BOOTSTRAP).unwrap();
+    execution_leases(tools.clone(), false);
+    execution_leases(tools, true);
     deadlines(Store::open(&root.path().join("deadlines.db"), BOOTSTRAP).unwrap());
     successor_and_retry(Store::open(&root.path().join("successor.db"), BOOTSTRAP).unwrap());
     missing_step(Store::open(&root.path().join("incomplete.db"), BOOTSTRAP).unwrap());
@@ -618,7 +642,9 @@ fn sqlite_sequence_deadlines_and_terminal_retries() {
 #[ignore = "requires an isolated PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
 fn postgres_sequence_deadlines_and_terminal_retries() {
     let dsn = std::env::var("PILSNER_TEST_POSTGRES_URL").unwrap();
-    execution_leases(Store::open_postgres(&dsn, BOOTSTRAP).unwrap());
+    let tools = Store::open_postgres(&dsn, BOOTSTRAP).unwrap();
+    execution_leases(tools.clone(), false);
+    execution_leases(tools, true);
     deadlines(Store::open_postgres(&dsn, BOOTSTRAP).unwrap());
     successor_and_retry(Store::open_postgres(&dsn, BOOTSTRAP).unwrap());
     missing_step(Store::open_postgres(&dsn, BOOTSTRAP).unwrap());

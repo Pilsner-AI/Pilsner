@@ -2,50 +2,87 @@
 use super::*;
 use crate::project_grants::ProjectGrants;
 
+#[derive(Clone, Copy)]
+pub(crate) enum Scope<'a> {
+    Execution(&'a str),
+    Session(&'a str),
+}
+
+impl Scope<'_> {
+    fn id(&self) -> &str {
+        match self {
+            Self::Execution(id) | Self::Session(id) => id,
+        }
+    }
+
+    fn session(self) -> bool {
+        matches!(self, Self::Session(_))
+    }
+}
+
 pub(super) fn claim(
     tx: &Transaction<'_>,
     job: &Job,
     enabled: bool,
+    session: bool,
 ) -> Result<Option<ExecutionMcp>> {
     if !enabled {
         tx.execute(
-            "UPDATE project_run_steps SET execution_verifier=NULL, execution_deadline_ms=NULL
-             WHERE job_id=?1 AND execution_verifier IS NOT NULL",
+            "UPDATE project_run_steps SET execution_verifier=NULL,execution_deadline_ms=NULL,
+             capability_scope=NULL WHERE job_id=?1 AND execution_verifier IS NOT NULL",
             params![job.run_id],
         )?;
         return Ok(None);
     }
     let token = token();
+    let scope = if session { "session" } else { "execution" };
+    let session_id = session.then(id);
     if tx.execute(
-        "UPDATE project_run_steps SET execution_verifier=?2,execution_deadline_ms=?3
+        "UPDATE project_run_steps SET execution_verifier=?2,execution_deadline_ms=?3,
+         capability_session_id=COALESCE(capability_session_id,?4),capability_scope=?5
          WHERE job_id=?1 AND state='active'",
-        params![job.run_id, digest(&token).as_slice(), job.deadline_ms],
+        params![
+            job.run_id,
+            digest(&token).as_slice(),
+            job.deadline_ms,
+            session_id,
+            scope
+        ],
     )? != 1
     {
         return Err(Fault::Internal);
     }
-    Ok(Some(ExecutionMcp {
-        path: format!("/agent-executions/{}/mcp", job.run_id),
-        token,
-    }))
+    let path = if session {
+        let session_id: String = tx.query_row(
+            "SELECT capability_session_id FROM project_run_steps WHERE job_id=?1",
+            params![job.run_id],
+            |row| row.get(0),
+        )?;
+        format!("/agent-sessions/{session_id}/mcp")
+    } else {
+        format!("/agent-executions/{}/mcp", job.run_id)
+    };
+    Ok(Some(ExecutionMcp { path, token }))
 }
 
-struct Execution {
+pub(crate) struct Execution {
     run: String,
     org: String,
     worker: String,
-    schema: Option<Value>,
-    completed: bool,
+    lease: Option<Vec<u8>>,
+    pub(crate) job: String,
+    pub(crate) schema: Option<Value>,
+    pub(crate) completed: bool,
 }
 
 fn lookup(
     tx: &Transaction<'_>,
-    job: &str,
+    scope: Scope<'_>,
     auth: &str,
     grants: &ProjectGrants,
     now: i64,
 ) -> Result<Execution> {
-    if auth.len() != 64 || Uuid::parse_str(job).is_err() {
+    if auth.len() != 64 || Uuid::parse_str(scope.id()).is_err() {
         return Err(Fault::Unauthorized);
     }
     let row = tx
@@ -55,13 +92,15 @@ fn lookup(
                 (s.position=q.position AND s.worker=r.worker AND s.workspace=r.workspace
                  AND r.state IN ('running','leased') AND r.lease_until_ms>?2
                  AND r.deadline_ms>?2 AND q.deadline_ms>?2
-                 AND (i.idle_until_ms IS NULL OR i.idle_until_ms>?2))
+                 AND (i.idle_until_ms IS NULL OR i.idle_until_ms>?2)),s.job_id,r.lease_verifier
          FROM project_run_steps s JOIN runs r ON r.id=s.run_id
          JOIN project_run_sequences q ON q.run_id=r.id
          JOIN workers w ON w.id=s.worker AND w.org=r.org AND w.revoked_ms IS NULL
          LEFT JOIN run_idle i ON i.run_id=r.id
-         WHERE s.job_id=?1 AND s.execution_verifier IS NOT NULL AND s.execution_deadline_ms>?2",
-            params![job, now],
+         WHERE ((?3 AND s.capability_session_id=?1 AND s.capability_scope='session')
+                OR (NOT ?3 AND s.job_id=?1 AND COALESCE(s.capability_scope,'execution')='execution'))
+               AND s.execution_verifier IS NOT NULL AND s.execution_deadline_ms>?2",
+            params![scope.id(), now, scope.session()],
             |r| {
                 Ok((
                     r.get::<Vec<u8>>(0)?,
@@ -74,12 +113,27 @@ fn lookup(
                     r.get::<String>(7)?,
                     r.get::<String>(8)?,
                     r.get::<Option<bool>>(9)?,
+                    r.get::<String>(10)?,
+                    r.get::<Option<Vec<u8>>>(11)?,
                 ))
             },
         )
         .optional()?
         .ok_or(Fault::Unauthorized)?;
-    let (verifier, run, org, worker, schema, state, binding, workspaces, workspace, live) = row;
+    let (
+        verifier,
+        run,
+        org,
+        worker,
+        schema,
+        state,
+        binding,
+        workspaces,
+        workspace,
+        live,
+        job,
+        lease,
+    ) = row;
     if !verify(&verifier, auth) {
         return Err(Fault::Unauthorized);
     }
@@ -99,22 +153,24 @@ fn lookup(
         run,
         org,
         worker,
+        job,
+        lease,
         schema: schema.as_deref().map(serde_json::from_str).transpose()?,
         completed,
     })
 }
 
 impl Store {
-    pub(crate) fn execution_schema(
+    pub(crate) fn execution_capability(
         &self,
-        job: &str,
+        scope: Scope<'_>,
         auth: &str,
         grants: &ProjectGrants,
         now: i64,
-    ) -> Result<Option<Value>> {
+    ) -> Result<Execution> {
         let mut db = self.lock()?;
         let tx = db.transaction()?;
-        let result = lookup(&tx, job, auth, grants, now).map(|execution| execution.schema);
+        let result = lookup(&tx, scope, auth, grants, now);
         // Grant loss is itself a terminal transition, even on a discovery request.
         if matches!(result, Err(Fault::Forbidden)) {
             tx.commit()?;
@@ -124,6 +180,7 @@ impl Store {
 
     pub(crate) fn finish_execution(
         &self,
+        scope: Scope<'_>,
         job: &str,
         auth: &str,
         output: Option<Value>,
@@ -132,13 +189,18 @@ impl Store {
     ) -> Result<()> {
         let mut db = self.lock()?;
         let tx = db.transaction()?;
-        let execution = match lookup(&tx, job, auth, grants, now) {
+        let execution = match lookup(&tx, scope, auth, grants, now) {
             Err(Fault::Forbidden) => {
                 tx.commit()?;
                 return Err(Fault::Forbidden);
             }
             result => result?,
         };
+        if job != execution.job {
+            return Err(Fault::Conflict(
+                "execution is not bound to this session".into(),
+            ));
+        }
         match (&execution.schema, &output) {
             (Some(schema), Some(value)) if crate::step_output::accepts(schema, value) => {}
             (None, None) => {}
@@ -158,6 +220,7 @@ impl Store {
             org,
             worker,
             completed,
+            lease,
             ..
         } = execution;
         match sequence::report_target(&tx, &org, &worker, job, &report)? {
@@ -168,11 +231,12 @@ impl Store {
         if tx.execute(
             "UPDATE runs SET state='succeeded',details=NULL,status_changed_ms=?2,
              session_available=FALSE,lease_verifier=NULL,lease_until_ms=NULL
-             WHERE id=?1 AND state IN ('leased','running')",
-            params![run, now],
+             WHERE id=?1 AND state IN ('leased','running') AND lease_verifier=?3
+             AND lease_until_ms>?2 AND deadline_ms>?2",
+            params![run, now, lease.as_deref().ok_or(Fault::Internal)?],
         )? != 1
         {
-            return Err(Fault::Internal);
+            return Err(Fault::Conflict("execution lease changed".into()));
         }
         idle::finish(&tx, &run)?;
         sequence::finish(&tx, &run, &org, &report, grants, now)?;
