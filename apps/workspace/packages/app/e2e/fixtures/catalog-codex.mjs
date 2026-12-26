@@ -5,6 +5,30 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 const fixtureSendPrefix = "Fixture send: ";
+const callbacks = new Map();
+
+async function fixtureQuestion(params, turnId) {
+  const id = randomUUID();
+  const answer = new Promise((resolve) => callbacks.set(id, resolve));
+  send({
+    id,
+    method: "item/tool/requestUserInput",
+    params: {
+      threadId: params.threadId,
+      turnId,
+      itemId: randomUUID(),
+      questions: [
+        { id: "repository", header: "Repository", question: "What is the GitHub private repo URL to push to?" },
+        { id: "commit", header: "Commit", question: "What should the first commit message be?" },
+      ],
+    },
+  });
+  const response = await answer;
+  if (!response?.answers?.repository?.answers?.length || !response?.answers?.commit?.answers?.length) {
+    throw new Error("Expected two fixture answers");
+  }
+  return "Both fixture answers received.";
+}
 
 async function fixtureReply(params) {
   const input = params.input?.find((item) => item.type === "text")?.text;
@@ -79,7 +103,12 @@ function respond(method, params) {
           params: { threadId: params.threadId, turn: { id: turnId } },
         });
         try {
-          const text = await fixtureReply(params);
+          const prompt = params.input?.find((item) => item.type === "text")?.text;
+          const text =
+            process.env.FIXTURE_CODEX_QUESTIONS === "1" &&
+            prompt === "Emit synthetic questions: two free-write questions."
+              ? await fixtureQuestion(params, turnId)
+              : await fixtureReply(params);
           send({
             method: "item/completed",
             params: {
@@ -116,6 +145,12 @@ if (process.argv.includes("--version")) {
   readline.createInterface({ input: process.stdin }).on("line", (line) => {
     const request = JSON.parse(line);
     if (request.id === undefined) return;
+    const callback = callbacks.get(request.id);
+    if (callback && !request.method) {
+      callbacks.delete(request.id);
+      callback(request.result);
+      return;
+    }
     try {
       send({ id: request.id, result: respond(request.method, request.params ?? {}) });
     } catch (error) {

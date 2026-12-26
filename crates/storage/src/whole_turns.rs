@@ -61,7 +61,11 @@ impl Store {
 }
 
 const SHAPE: &str = "
- SELECT seq,kind,
+ SELECT seq,CASE
+          WHEN kind='native' AND json_extract(data,'$.kind') IN
+            ('mock_tool_call','mock_submission_tool','hoplite_workspace_phase','muse_tool_call')
+            THEN 'tool_call'
+          ELSE kind END,
    CASE WHEN kind='user_message' THEN json_type(data,'$.steered') IS 'true'
         WHEN kind='tool_call' THEN json_extract(data,'$.name') IN
           ('heartbeat','agent_message','agent_finished','agent_errored','agent_needs_permission','agent_closed')
@@ -338,6 +342,31 @@ mod tests {
         let stale = db.turn_window(AGENT, "before", Some(1), Some("stale"), 1)?;
         assert!(stale.stale);
         assert_eq!(seqs(&stale), [8, 9, 10]);
+        Ok(())
+    }
+
+    #[test]
+    fn visible_native_tool_rows_count_toward_whole_turn_page_size() -> Result<()> {
+        let (_temp, mut db) = fixture()?;
+        add(
+            &mut db,
+            [
+                ("user_message", json!({"text":"Older"})),
+                ("text_delta", json!({"text":"Older reply"})),
+                ("user_message", json!({"text":"New"})),
+                ("native", json!({"kind":"mock_tool_call"})),
+                ("native", json!({"kind":"other_internal_event"})),
+                ("text_delta", json!({"text":"New reply"})),
+            ],
+        )?;
+        assert_eq!(
+            seqs(&db.turn_window(AGENT, "tail", None, None, 3)?),
+            [3, 4, 5, 6]
+        );
+        assert_eq!(
+            seqs(&db.turn_window(AGENT, "tail", None, None, 4)?),
+            [1, 2, 3, 4, 5, 6]
+        );
         Ok(())
     }
 

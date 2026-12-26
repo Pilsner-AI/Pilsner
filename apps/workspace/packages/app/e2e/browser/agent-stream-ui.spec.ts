@@ -25,6 +25,7 @@ import {
   seedRunningMockAgentWorkspace,
 } from "../support/helpers/mock-agent";
 import { useSyntheticProviderHost } from "../support/helpers/synthetic-provider-host";
+import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 
 useSyntheticProviderHost();
 
@@ -330,6 +331,7 @@ test.describe("Agent stream UI", () => {
 test("reveals Thinking paragraph breaks with the next paragraph", async ({ page }) => {
   const firstParagraph = "Diagnostic first paragraph.";
   const secondParagraph = "Diagnostic second paragraph.";
+  const gate = rustMock ? await installDaemonWebSocketGate(page) : undefined;
   await page.addInitScript(() => {
     localStorage.setItem(
       "@pilsner:app-settings",
@@ -340,12 +342,16 @@ test("reveals Thinking paragraph breaks with the next paragraph", async ({ page 
     repoPrefix: "thinking-paragraphs-",
     title: "Thinking paragraphs",
     featureValues: rustMock
-      ? { mockReasoningResponse: `${firstParagraph}\n\n${secondParagraph}` }
+      ? {
+          mockReasoningChunks: [firstParagraph, "\n\n", secondParagraph],
+          mockStreamingAssistantIntervalMs: 500,
+        }
       : undefined,
   });
   try {
     await openAgentRoute(page, agent);
     await expectComposerVisible(page);
+    await gate?.waitForServerMessage("fetch_agent_timeline_response");
     const trace = await page.getByTestId("agent-chat-scroll").evaluateHandle((scroll, first) => {
       const samples: string[] = [];
       const observer = new MutationObserver(() => {
@@ -369,6 +375,7 @@ test("reveals Thinking paragraph breaks with the next paragraph", async ({ page 
       await trace.dispose();
     }
   } finally {
+    gate?.restore();
     await agent.cleanup();
   }
 });

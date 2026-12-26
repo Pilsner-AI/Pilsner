@@ -15,16 +15,28 @@ export async function withStreamingMarkdown(
   const agent = await seedMockAgentWorkspace({
     repoPrefix: "streaming-markdown-",
     title: "Streaming Markdown",
-    featureValues: {
-      mockStreamingAssistantResponse:
-        "**Bold text stays bold** and [Paseo docs](https://example.com/documentation). Done.",
-      mockStreamingAssistantIntervalMs: 400,
-    },
+    featureValues: process.env.PILSNER_E2E_BINARY
+      ? {
+          mockStreamingAssistantChunks: [
+            "**Bold text",
+            " stays bold** and [Paseo docs",
+            "](https://example.com/documentation). Done.",
+          ],
+          mockStreamingAssistantIntervalMs: 750,
+        }
+      : {
+          mockStreamingAssistantResponse:
+            "**Bold text stays bold** and [Paseo docs](https://example.com/documentation). Done.",
+          mockStreamingAssistantIntervalMs: 400,
+        },
   });
   const stream = await holdAssistantStream(page, agent.agentId);
   try {
     await openAgentRoute(page, agent);
     await stream.waitForInitialTimeline();
+    if (process.env.PILSNER_E2E_BINARY) {
+      await expect(page.getByTestId("agent-chat-scroll").filter({ visible: true })).toHaveCount(1);
+    }
     await run({ ...agent, stream });
   } finally {
     stream.release();

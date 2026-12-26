@@ -365,7 +365,7 @@ fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
             return;
         }
         let mut chunks = VecDeque::new();
-        let mut reasoning = None;
+        let mut reasoning = VecDeque::new();
         let mut interval = interval;
         let mut tasks = fixture
             .todo_stress(&request.prompt)
@@ -377,7 +377,7 @@ fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
         let mut tools = 0..tool_count;
         let tool_group = (tool_count != 0).then(uuid::Uuid::new_v4);
         if !request.prompt.is_empty() || !request.images.is_empty() {
-            reasoning = fixture.reasoning();
+            reasoning = fixture.reasoning().into();
             if !tools.is_empty() {
                 interval = Duration::ZERO;
                 chunks.push_back(format!("Completed {tool_count} commands"));
@@ -422,7 +422,7 @@ fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
                             return;
                         }
                         Operation::Steer(next) => {
-                            let streaming = reasoning.is_some() || submission_tool.is_some() || !separate_replies.is_empty() || !tools.is_empty() || !tasks.is_empty() || !chunks.is_empty() || complete_at_next_tick;
+                            let streaming = !reasoning.is_empty() || submission_tool.is_some() || !separate_replies.is_empty() || !tools.is_empty() || !tasks.is_empty() || !chunks.is_empty() || complete_at_next_tick;
                             let text = if streaming {
                                 format!("\nFixture received: {next}\n")
                             } else {
@@ -440,11 +440,14 @@ fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
                     }
                 }
                 permit = async { sleep_until(due).await; event_tx.reserve().await },
-                    if reasoning.is_some() || submission_tool.is_some() || !separate_replies.is_empty() || !tools.is_empty() || !tasks.is_empty() || !chunks.is_empty() || complete_at_next_tick =>
+                    if !reasoning.is_empty() || submission_tool.is_some() || !separate_replies.is_empty() || !tools.is_empty() || !tasks.is_empty() || !chunks.is_empty() || complete_at_next_tick =>
                 {
                     let Ok(permit) = permit else { return };
-                    if let Some(text) = reasoning.take() {
+                    if let Some(text) = reasoning.pop_front() {
                         permit.send(ProviderEvent::ReasoningDelta { text });
+                        if !reasoning.is_empty() {
+                            due = Instant::now() + fixture.stream_interval();
+                        }
                     } else if let (Some(group), Some(index)) = (tool_group, tools.next()) {
                         permit.send(ProviderEvent::Native {
                             kind: "mock_tool_call".into(),
@@ -470,7 +473,11 @@ fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
                             }),
                         });
                         if *started {
-                            submission_tool = None;
+                            if matches!(*shape, "read-and-burst" | "edit-and-burst") {
+                                submission_tool = Some(("burst", None, uuid::Uuid::new_v4(), false));
+                            } else {
+                                submission_tool = None;
+                            }
                         } else {
                             *started = true;
                         }

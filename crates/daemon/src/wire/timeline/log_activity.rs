@@ -87,7 +87,17 @@ pub(super) fn bundled_tool(data: &Value, provider: &str, show_detail: bool) -> O
         }
         "mock_submission_tool" if provider == "mock" && id.starts_with("mock-submission:") => {
             let (name, detail) = match payload["shape"].as_str()? {
-                "read" => ("Read", json!({"type":"read","filePath":"fixture.txt"})),
+                "read" | "read-and-burst" => {
+                    ("Read", json!({"type":"read","filePath":"fixture.txt"}))
+                }
+                "edit-and-burst" => (
+                    "Edit",
+                    json!({"type":"edit","filePath":"fixture.txt","oldString":"before","newString":"after"}),
+                ),
+                "burst" => (
+                    "Bash",
+                    json!({"type":"shell","command":"node scripts/simulate-stream-burst.mjs","output":"[burst] tick 1 userIsAtBottom=true"}),
+                ),
                 "claude-shell" => ("Bash", json!({"type":"shell","command":"fixture command"})),
                 "codex-shell" => (
                     "Command",

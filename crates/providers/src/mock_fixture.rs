@@ -7,6 +7,7 @@ const RESPONSES: &str = "mockAssistantResponses";
 const STREAM: &str = "mockStreamingAssistantResponse";
 const STREAM_CHUNKS: &str = "mockStreamingAssistantChunks";
 const REASONING: &str = "mockReasoningResponse";
+const REASONING_CHUNKS: &str = "mockReasoningChunks";
 const INTERVAL: &str = "mockStreamingAssistantIntervalMs";
 const REJECTIONS: &str = "mockPromptRejections";
 const REWIND_ERROR: &str = "mockRewindError";
@@ -23,7 +24,7 @@ pub struct MockFixture {
     response: Option<String>,
     responses: Vec<String>,
     stream: Option<Vec<String>>,
-    reasoning: Option<String>,
+    reasoning: Vec<String>,
     interval: u64,
     cursor: usize,
     prompt_rejections: u8,
@@ -44,6 +45,7 @@ impl MockFixture {
                 | STREAM
                 | STREAM_CHUNKS
                 | REASONING
+                | REASONING_CHUNKS
                 | INTERVAL
                 | REJECTIONS
                 | REWIND_ERROR
@@ -91,7 +93,22 @@ impl MockFixture {
                         .ok_or_else(invalid)?;
                     config.stream = Some(list.iter().map(&mut text).collect::<Result<_, _>>()?);
                 }
-                REASONING => config.reasoning = Some(text(value)?),
+                REASONING | REASONING_CHUNKS => {
+                    if !config.reasoning.is_empty() {
+                        return Err(invalid());
+                    }
+                    config.reasoning = if key == REASONING {
+                        vec![text(value)?]
+                    } else {
+                        value
+                            .as_array()
+                            .filter(|list| (1..=MAX_CHUNKS).contains(&list.len()))
+                            .ok_or_else(invalid)?
+                            .iter()
+                            .map(&mut text)
+                            .collect::<Result<_, _>>()?
+                    };
+                }
                 REWIND_ERROR => {
                     let message = text(value)?;
                     if message.len() > 1024 || message.chars().any(char::is_control) {
@@ -120,9 +137,8 @@ impl MockFixture {
                 _ => return Err(invalid()),
             }
         }
-        if config.stream.as_ref().is_some_and(|chunks| {
-            chunks.len() > MAX_CHUNKS || chunks.len() as u64 * config.interval > MAX_STREAM_MS
-        }) {
+        let streamed = config.stream.as_ref().map_or(0, Vec::len) + config.reasoning.len();
+        if streamed > MAX_CHUNKS || streamed as u64 * config.interval > MAX_STREAM_MS {
             return Err(invalid());
         }
         Ok(config)
@@ -152,8 +168,12 @@ impl MockFixture {
         self.set_prior_prompts(self.cursor + 1);
     }
 
-    pub(crate) fn reasoning(&self) -> Option<String> {
+    pub(crate) fn reasoning(&self) -> Vec<String> {
         self.reasoning.clone()
+    }
+
+    pub(crate) fn stream_interval(&self) -> Duration {
+        Duration::from_millis(self.interval)
     }
 
     pub(crate) fn output(
@@ -246,6 +266,10 @@ pub(crate) fn submission_reply_count(prompt: &str) -> usize {
 
 pub(crate) fn submission_tool(prompt: &str) -> Option<(&'static str, Option<&'static str>)> {
     match prompt {
+        "Inspect the scroll container" => Some(("read-and-burst", None)),
+        _ if prompt.starts_with("Make the fix and run the burst script.\n") => {
+            Some(("edit-and-burst", None))
+        }
         "Hold this submission." => Some((
             "read",
             Some("I'll take a look at the scroll anchor behavior you described.\n\n"),
@@ -383,10 +407,7 @@ mod tests {
                 Duration::from_secs(1)
             ))
         );
-        assert_eq!(
-            fixture.reasoning().as_deref(),
-            Some("Check the closing fence.")
-        );
+        assert_eq!(fixture.reasoning(), ["Check the closing fence."]);
 
         let too_long = BTreeMap::from([
             (STREAM_CHUNKS.to_owned(), json!(vec!["word"; 121])),

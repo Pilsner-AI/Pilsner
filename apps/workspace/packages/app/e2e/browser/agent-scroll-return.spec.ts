@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import path from "node:path";
 import { test } from "../support/fixtures";
 import {
   readScrollMetrics,
@@ -19,9 +20,58 @@ import {
   seedLongMockAgentTimeline,
 } from "../support/helpers/timeline-pagination";
 import { switchWorkspaceViaSidebar } from "../support/helpers/workspace-ui";
-import { useSyntheticProviderHost } from "../support/helpers/synthetic-provider-host";
+import { syntheticProviderHostConfig } from "../support/helpers/synthetic-provider-host";
+import { seedWorkspace } from "../support/helpers/seed-client";
 
-useSyntheticProviderHost();
+const rust = Boolean(process.env.PILSNER_E2E_BINARY);
+if (rust) {
+  test.use({
+    e2eDaemonConfig: syntheticProviderHostConfig({
+      codex: {
+        adapter: "codex",
+        command: process.execPath,
+        args: [path.resolve("e2e/fixtures/catalog-codex.mjs")],
+        env: { FIXTURE_CODEX_QUESTIONS: "1" },
+        probe: false,
+        models: [{ id: "gpt-6.1-sol", label: "Fixture Codex", isDefault: true }],
+      },
+    }),
+  });
+}
+
+async function seedQuestionChat(): Promise<MockAgentWorkspace & { newestPrompt: string }> {
+  if (!rust) return seedLongMockAgentTimeline({ turns: 30 });
+  const workspace = await seedWorkspace({ repoPrefix: "embedded-questions-" });
+  try {
+    const agent = await workspace.client.createAgent({
+      provider: "codex",
+      cwd: workspace.repoPath,
+      workspaceId: workspace.workspaceId,
+      model: "gpt-6.1-sol",
+      title: "Embedded questions",
+    });
+    let newestPrompt = "";
+    for (let index = 0; index < 30; index += 1) {
+      newestPrompt = `Embedded question history turn ${index}`;
+      await workspace.client.sendAgentMessage(agent.id, newestPrompt);
+      expect((await workspace.client.waitForFinish(agent.id, 10_000)).status).toBe("idle");
+    }
+    return {
+      agentId: agent.id,
+      workspaceId: workspace.workspaceId,
+      cwd: workspace.repoPath,
+      client: workspace.client,
+      newestPrompt,
+      cleanup: async () => {
+        await workspace.client.cancelAgent(agent.id).catch(() => undefined);
+        await workspace.cleanup();
+      },
+    };
+  } catch (error) {
+    await workspace.cleanup();
+    throw error;
+  }
+}
 
 async function expectChatAtBottom(page: Page): Promise<void> {
   await expect
@@ -189,7 +239,7 @@ test("a retained chat preserves an intentional reading position", async ({ page 
 
 test("editing keys in an embedded question keep output following", async ({ page }) => {
   test.setTimeout(240_000);
-  const longChat = await seedLongMockAgentTimeline({ turns: 30 });
+  const longChat = await seedQuestionChat();
   const questionPrompt = "Emit synthetic questions: two free-write questions.";
   const firstQuestion = "What is the GitHub private repo URL to push to?";
   const secondQuestion = "What should the first commit message be?";
@@ -201,6 +251,7 @@ test("editing keys in an embedded question keep output following", async ({ page
     await expectChatAtBottom(page);
 
     await longChat.client.sendAgentMessage(longChat.agentId, questionPrompt);
+    if (rust) await page.getByRole("button", { name: "View questions", exact: true }).click();
     await waitForQuestionPrompt(page, 30_000);
     await fillQuestionAnswer(page, {
       question: firstQuestion,

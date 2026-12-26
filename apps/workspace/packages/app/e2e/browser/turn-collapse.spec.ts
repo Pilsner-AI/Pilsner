@@ -758,8 +758,11 @@ test("reasoning follows Expand thinking when opening its turn", async ({ page })
   const agent = await seedMockAgentWorkspace({
     repoPrefix: "thinking-group-",
     title: "Thinking with tools",
-    model: "ten-second-stream",
+    model: process.env.PILSNER_E2E_BINARY ? "e2e-fast-stream" : "ten-second-stream",
     initialPrompt: "Inspect the scroll container",
+    featureValues: process.env.PILSNER_E2E_BINARY
+      ? { mockReasoningResponse: "Need to find the scroll container, the layout effect, and the scroll anchor." }
+      : undefined,
   });
   try {
     await agent.client.waitForFinish(agent.agentId, 30_000);
@@ -866,6 +869,9 @@ test("a scheduled heartbeat opens a separate turn without reopening the previous
     title: "Heartbeat turns",
     model: "ten-second-stream",
     initialPrompt: "Inspect the scroll container",
+    featureValues: process.env.PILSNER_E2E_BINARY
+      ? { mockReasoningResponse: "Need to find the scroll container before checking the completed work." }
+      : undefined,
   });
   const schedules = agent.client as unknown as Pick<
     DaemonClient,
