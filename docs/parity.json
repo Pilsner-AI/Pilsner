@@ -3311,9 +3311,13 @@
     "capability": "features/app-update-service.ts",
     "source": "paseo/packages/desktop/src/features/app-update-service.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/desktop-updater-diagnostics-20261226.md",
+      "apps/workspace/packages/desktop/src/features/app-update-service.test.ts",
+      "apps/workspace/packages/desktop/src/features/auto-updater.test.ts"
+    ]
   },
   {
     "id": "DESKTOP-1E9DA9DD28AC",
@@ -3490,9 +3494,13 @@
     "capability": "features/app-update-version.ts",
     "source": "paseo/packages/desktop/src/features/app-update-version.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/desktop-updater-diagnostics-20261226.md",
+      "apps/workspace/packages/desktop/src/features/app-update-service.test.ts",
+      "apps/workspace/packages/desktop/src/features/auto-updater.test.ts"
+    ]
   },
   {
     "id": "DESKTOP-34A5BFCC1017",
@@ -3949,9 +3957,13 @@
     "capability": "features/app-update-rollout.ts",
     "source": "paseo/packages/desktop/src/features/app-update-rollout.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/desktop-updater-diagnostics-20261226.md",
+      "apps/workspace/packages/desktop/src/features/app-update-service.test.ts",
+      "apps/workspace/packages/desktop/src/features/auto-updater.test.ts"
+    ]
   },
   {
     "id": "DESKTOP-9278BDECD2FD",
@@ -4261,9 +4273,13 @@
     "capability": "diagnostics/tail-file.ts",
     "source": "paseo/packages/desktop/src/diagnostics/tail-file.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/desktop-updater-diagnostics-20261226.md",
+      "apps/workspace/packages/desktop/src/features/app-update-service.test.ts",
+      "apps/workspace/packages/desktop/src/features/auto-updater.test.ts"
+    ]
   },
   {
     "id": "DESKTOP-D5418CA0063B",
@@ -4344,18 +4360,26 @@
     "capability": "diagnostics/updater.ts",
     "source": "paseo/packages/desktop/src/diagnostics/updater.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/desktop-updater-diagnostics-20261226.md",
+      "apps/workspace/packages/desktop/src/features/app-update-service.test.ts",
+      "apps/workspace/packages/desktop/src/features/auto-updater.test.ts"
+    ]
   },
   {
     "id": "DESKTOP-E5E92C5F2561",
     "capability": "features/auto-updater.ts",
     "source": "paseo/packages/desktop/src/features/auto-updater.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/desktop-updater-diagnostics-20261226.md",
+      "apps/workspace/packages/desktop/src/features/app-update-service.test.ts",
+      "apps/workspace/packages/desktop/src/features/auto-updater.test.ts"
+    ]
   },
   {
     "id": "DESKTOP-E7A194D2C0E0",
@@ -4439,9 +4463,13 @@
     "capability": "features/app-update-pacing.ts",
     "source": "paseo/packages/desktop/src/features/app-update-pacing.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/desktop-updater-diagnostics-20261226.md",
+      "apps/workspace/packages/desktop/src/features/app-update-service.test.ts",
+      "apps/workspace/packages/desktop/src/features/auto-updater.test.ts"
+    ]
   },
   {
     "id": "DESKTOP-F4DDB9E81ECC",
