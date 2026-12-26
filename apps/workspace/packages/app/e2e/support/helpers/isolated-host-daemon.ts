@@ -244,6 +244,12 @@ export async function startIsolatedHostDaemon(
   if (process.env.PILSNER_E2E_BINARY) {
     const saved = existsSync(configPath) ? JSON.parse(await readFile(configPath, "utf8")) : {};
     const config = { ...saved, ...options.config };
+    if (config.daemon && Object.hasOwn(config.daemon, "terminalProfiles")) {
+      const { terminalProfiles, ...daemon } = config.daemon;
+      config.terminalProfiles ??= terminalProfiles;
+      if (Object.keys(daemon).length > 0) config.daemon = daemon;
+      else delete config.daemon;
+    }
     if (!config.providers) config.providers = { mock: rustMockProvider };
     if (options.password) {
       config.passwordFile = path.join(paseoHome, "fixture-password");
