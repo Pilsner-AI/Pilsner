@@ -64,7 +64,27 @@ impl Schedule {
 pub struct Invocation {
     pub schedule: Schedule,
     pub key: String,
+    pub(super) dispatch_token: Option<String>,
     _lock: ScheduleLock,
+}
+
+fn dispatch_key(id: &str, token: &str) -> String {
+    format!(
+        "automation-{id}-{}",
+        base16ct::lower::encode_string(&Sha256::digest(token))
+    )
+}
+
+pub(super) fn dispatch_identity(schedule: &Schedule) -> (String, Option<String>) {
+    if matches!(&schedule.spec.target, Target::Agent { .. }) {
+        let token = Uuid::new_v4().simple().to_string();
+        (dispatch_key(&schedule.id, &token), Some(token))
+    } else {
+        (
+            format!("automation-{}-{}", schedule.id, Uuid::new_v4().simple()),
+            None,
+        )
+    }
 }
 
 #[derive(Debug)]
@@ -124,6 +144,38 @@ pub(super) fn creation(
 }
 
 impl Store {
+    /// Verify a live scheduler reservation without taking the scheduler's dispatch lock.
+    /// The public invocation key is a digest of the random token, never the token itself.
+    pub fn heartbeat_dispatch(
+        home: &Path,
+        key: &str,
+        token: &str,
+        params: &Value,
+    ) -> Result<String> {
+        ensure!(
+            token.len() == 32 && token.bytes().all(|b| b.is_ascii_hexdigit()),
+            "invalid scheduler dispatch"
+        );
+        let db = Connection::open_with_flags(
+            home.join("automation/schedules.db"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        db.busy_timeout(Duration::from_millis(250))?;
+        let (id, spec): (String, String) = db.query_row(
+            "SELECT schedules.id,spec FROM schedule_runs JOIN schedules ON schedules.id=schedule_id
+             WHERE invocation=?1 AND status='started'",
+            [key],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).optional()?.context("invalid scheduler dispatch")?;
+        let spec: Spec = serde_json::from_str(&spec)?;
+        let (method, expected) = spec.request();
+        ensure!(
+            key == dispatch_key(&id, token) && method == "agent.send" && *params == expected,
+            "invalid scheduler dispatch"
+        );
+        Ok(spec.name)
+    }
+
     pub fn runs(&self, id: &str) -> Result<Vec<Run>> {
         self.get(id)?;
         let mut stmt=self.db.prepare("SELECT invocation,scheduled_for,started,ended,status,agent_id,workspace_id FROM schedule_runs WHERE schedule_id=?1 ORDER BY started DESC,rowid DESC LIMIT 100")?;
@@ -174,11 +226,15 @@ impl Store {
         } else {
             None
         };
-        let key = reserve(&tx, &schedule, now, now, specific)?;
+        let (key, dispatch_token) = specific
+            .map(|key| (key, None))
+            .unwrap_or_else(|| dispatch_identity(&schedule));
+        reserve(&tx, &schedule, now, now, &key)?;
         tx.commit()?;
         Ok(Some(Invocation {
             schedule,
             key,
+            dispatch_token,
             _lock: lock,
         }))
     }
@@ -226,6 +282,42 @@ impl Store {
             params![status, schedule.id, key],
         )?;
         tx.commit()?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn heartbeat_dispatch_requires_the_private_token_and_exact_reserved_request() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let mut store = Store::open(home.path())?;
+        let job = store.add(
+            Spec {
+                name: "Check progress".into(),
+                target: Target::Agent { id: "agent".into() },
+                trigger: Trigger::Heartbeat { seconds: 10 },
+                prompt: "Inspect progress".into(),
+            },
+            true,
+            100,
+        )?;
+        let run = store.begin_manual(&job.id, None, 110)?.unwrap();
+        let token = run.dispatch_token.as_deref().unwrap();
+        let (_, request) = job.spec.request();
+        let verify =
+            |key, token, request| Store::heartbeat_dispatch(home.path(), key, token, request);
+        assert_eq!(verify(&run.key, token, &request)?, job.spec.name);
+        assert!(verify(&run.key, "00000000000000000000000000000000", &request).is_err());
+        assert!(verify("automation-fake", token, &request).is_err());
+        let mut altered = request.clone();
+        altered["prompt"] = json!("Something else");
+        assert!(verify(&run.key, token, &altered).is_err());
+        let (key, token) = (run.key.clone(), token.to_owned());
+        store.finish(run, Some(&Value::Null), 111)?;
+        assert!(Store::heartbeat_dispatch(home.path(), &key, &token, &request).is_err());
         Ok(())
     }
 }

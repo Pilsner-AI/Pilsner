@@ -49,6 +49,71 @@ fn reply(rows: &[Value]) -> String {
 }
 
 #[tokio::test]
+async fn only_reserved_schedule_sends_start_heartbeat_turns() -> Result<()> {
+    use pilsner_automation::{Spec, Store, Target, Trigger};
+
+    let fixture = tempfile::tempdir()?;
+    let home = fixture.path().join("host");
+    init_home(&home)?;
+    fs::write(
+        home.join("config.json"),
+        json!({"listen":"127.0.0.1:0","providers":{"mock":{"adapter":"mock","probe":false}}})
+            .to_string(),
+    )?;
+    let (daemon, mut client) = connect(&home).await?;
+    let agent = client
+        .request(
+            "agent.create",
+            json!({
+                "provider":"mock","cwd":fixture.path(),"model":"e2e-fast-stream"
+            }),
+        )
+        .await?;
+    let id = agent["id"].as_str().unwrap();
+    let params = json!({"id":id,"prompt":"Check the work"});
+    let mut bogus = params.clone();
+    bogus["scheduleDispatchToken"] = json!("00000000000000000000000000000000");
+    assert!(
+        client
+            .request_keyed("agent.send", bogus, "automation-forged")
+            .await
+            .is_err()
+    );
+    client
+        .request_keyed("agent.send", params, "automation-ordinary")
+        .await?;
+    let rows = logs(&mut client, id, |rows| count(rows, "completed") == 1).await?;
+    assert_eq!(count(&rows, "user_message"), 1);
+    assert_eq!(count(&rows, "tool_call"), 0);
+
+    let schedule = Store::open(&home)?.add(
+        Spec {
+            name: "Check the work".into(),
+            target: Target::Agent { id: id.into() },
+            prompt: "Check the work".into(),
+            trigger: Trigger::Heartbeat { seconds: 10 },
+        },
+        false,
+        chrono::Utc::now().timestamp(),
+    )?;
+    client
+        .send_session(json!({
+            "type":"schedule/run-once","scheduleId":schedule.id,"requestId":"run-schedule"
+        }))
+        .await?;
+    let rows = logs(&mut client, id, |rows| count(rows, "completed") == 2).await?;
+    let trigger = rows.iter().find(|row| row["kind"] == "tool_call").unwrap();
+    assert_eq!(trigger["data"]["name"], "heartbeat");
+    assert_eq!(trigger["data"]["detail"]["label"], "Check the work");
+    assert_eq!(count(&rows, "user_message"), 1);
+    assert!(
+        rows.iter().any(|row| row["kind"] == "turn_started"
+            && row["data"]["turnId"] == trigger["data"]["turnId"])
+    );
+    daemon.stop(&mut client).await
+}
+
+#[tokio::test]
 async fn mock_handled_commands_keep_the_active_turn_and_replay_without_duplication() -> Result<()> {
     let fixture = tempfile::tempdir()?;
     let home = fixture.path().join("host");

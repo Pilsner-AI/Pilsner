@@ -907,7 +907,10 @@ impl Store {
                 let text = text
                     .filter(|v| !v.trim().is_empty())
                     .context("empty prompt")?;
-                tx.execute("UPDATE queue SET prompt=?1 WHERE id=?2", params![text, msg])?;
+                tx.execute(
+                    "UPDATE queue SET prompt=?1,turn_trigger=NULL WHERE id=?2",
+                    params![text, msg],
+                )?;
                 prompt_parts::check_budget(&tx, agent)?;
                 false
             }
@@ -965,11 +968,21 @@ impl Store {
     }
     pub fn pending_has_parts(&self, agent: &str, msg: &str) -> Result<bool> {
         Ok(self.0.query_row(
-            "SELECT output_schema IS NOT NULL OR provider_switch IS NOT NULL OR attachments!='[]' OR EXISTS(SELECT 1 FROM queue_images WHERE message_id=q.id)
+            "SELECT turn_trigger IS NOT NULL OR output_schema IS NOT NULL OR provider_switch IS NOT NULL OR attachments!='[]' OR EXISTS(SELECT 1 FROM queue_images WHERE message_id=q.id)
             FROM queue q WHERE agent_id=?1 AND id=?2 AND dispatch='pending'",
             params![agent, msg],
             |r| r.get(0),
         )?)
+    }
+    pub fn pending_agent_notices(&self, agent: &str) -> Result<Vec<String>> {
+        let mut query = self.0.prepare_cached(
+            "SELECT DISTINCT json_extract(turn_trigger,'$.agent_completion.source')
+             FROM queue WHERE agent_id=?1 AND dispatch='pending' AND held=0
+             AND json_type(turn_trigger,'$.agent_completion.source')='text'",
+        )?;
+        Ok(query
+            .query_map([agent], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
     }
     pub fn claim(&mut self, agent: &str) -> Result<Option<(String, Event)>> {
         Ok(self
@@ -999,9 +1012,9 @@ impl Store {
         {
             return Ok(None);
         }
-        let Some((msg, text, client_id, attachments, images, sender, provider_switch, output_schema)) = tx
+        let Some((msg, text, client_id, attachments, images, sender, provider_switch, output_schema, turn_trigger)) = tx
             .query_row(
-                "SELECT id,prompt,COALESCE(client_id,id),attachments,coalesce(i.images,'[]'),sender,provider_switch,output_schema
+                "SELECT id,prompt,COALESCE(client_id,id),attachments,coalesce(i.images,'[]'),sender,provider_switch,output_schema,turn_trigger
              FROM queue q LEFT JOIN queue_images i ON i.message_id=q.id
              WHERE agent_id=?1 AND held=0 AND dispatch='pending' ORDER BY ordinal LIMIT 1",
                 [agent],
@@ -1015,6 +1028,7 @@ impl Store {
                         optional_json(r, 5)?,
                         optional_json(r, 6)?,
                         optional_json(r, 7)?,
+                        r.get::<_, Option<String>>(8)?,
                     ))
                 },
             )
@@ -1032,6 +1046,10 @@ impl Store {
             sender,
             provider_switch,
             output_schema,
+            turn_trigger: turn_trigger
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()?,
         };
         ensure!(
             accept_parts
@@ -1076,7 +1094,14 @@ impl Store {
             }
             data["imageCount"] = json!(parts.images.len());
         }
-        let event = append(&tx, agent, "user_message", &data)?;
+        let event = match &parts.turn_trigger {
+            Some(trigger) => {
+                let mut marker = trigger.event_data(&msg);
+                marker["clientMessageId"] = json!(client_id);
+                append(&tx, agent, "tool_call", &marker)?
+            }
+            None => append(&tx, agent, "user_message", &data)?,
+        };
         if parts.output_schema.is_some() {
             tx.execute(
                 "INSERT INTO run_output_turn(agent_id,start_seq) VALUES(?1,?2)
@@ -1117,7 +1142,7 @@ impl Store {
         let tx = self.0.transaction()?;
         let (text,client,sender):(String,String,Option<String>)=tx.query_row(
             "UPDATE queue SET dispatch='steering' WHERE agent_id=?1 AND id=?2 AND dispatch='pending' AND held=0
-            AND (?3 OR sender IS NULL) AND provider_switch IS NULL AND output_schema IS NULL AND attachments='[]' AND NOT EXISTS(SELECT 1 FROM queue_images WHERE message_id=?2)
+            AND (?3 OR sender IS NULL) AND turn_trigger IS NULL AND provider_switch IS NULL AND output_schema IS NULL AND attachments='[]' AND NOT EXISTS(SELECT 1 FROM queue_images WHERE message_id=?2)
             AND EXISTS(SELECT 1 FROM queue WHERE agent_id=?1 AND dispatch='started') RETURNING prompt,coalesce(client_id,id),sender",
             params![agent,msg,attributed], |row|Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?;
         let sender = sender.map(|s| serde_json::from_str(&s)).transpose()?;

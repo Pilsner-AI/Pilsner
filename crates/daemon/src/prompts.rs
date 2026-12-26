@@ -94,6 +94,7 @@ pub(super) async fn prepare(host: &Host, actor: &Principal, args: &Value) -> Res
         output_schema: args.get("outputSchema").cloned(),
         sender: None,
         provider_switch: None,
+        turn_trigger: None,
     })
 }
 
@@ -200,6 +201,39 @@ impl Host {
         mode: Receipt,
         notify: Option<agent_completion::Request>,
     ) -> Result<Value> {
+        self.accept_prompt(principal, action, args, key, mode, notify, None)
+            .await
+    }
+
+    pub(super) async fn scheduled_prompt_action(
+        self: &Arc<Self>,
+        principal: Principal,
+        args: &Value,
+        key: String,
+        label: String,
+    ) -> Result<Value> {
+        self.accept_prompt(
+            principal,
+            "agent.send",
+            args,
+            key,
+            Receipt::Legacy,
+            None,
+            Some(pilsner_storage::TurnTrigger::Heartbeat { label }),
+        )
+        .await
+    }
+
+    async fn accept_prompt(
+        self: &Arc<Self>,
+        principal: Principal,
+        action: &str,
+        args: &Value,
+        key: String,
+        mode: Receipt,
+        notify: Option<agent_completion::Request>,
+        trigger: Option<pilsner_storage::TurnTrigger>,
+    ) -> Result<Value> {
         let detailed = !matches!(mode, Receipt::Legacy);
         let id = string(args, "id")?;
         let mut parts = if action == "agent.send" {
@@ -208,6 +242,7 @@ impl Host {
         } else {
             PromptParts::default()
         };
+        parts.turn_trigger = trigger;
         let source = if action == "agent.send" {
             agent_sender::parse(args)?
         } else {
@@ -327,6 +362,7 @@ impl Host {
                     && parts.sender.is_none()
                     && parts.output_schema.is_none()
                     && parts.provider_switch.is_none()
+                    && parts.turn_trigger.is_none()
                     && notify.is_none()
                     && mock_catalog.as_ref().is_some_and(|catalog| {
                         catalog.enabled_adapter(&record.provider)
@@ -612,7 +648,7 @@ impl Host {
             .call(move |db| {
                 let row = db.finish_steer(&a, &m, outcome)?;
                 match outcome {
-                    SteerResult::Delivered => completion.activate(&a, &m),
+                    SteerResult::Delivered => completion.activate(&a, &m, None),
                     SteerResult::Unknown => completion.withdraw(&m),
                     SteerResult::Rejected => {}
                 }

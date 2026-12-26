@@ -2,10 +2,37 @@ import readline from "node:readline";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { setTimeout as delay } from "node:timers/promises";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 const execFileAsync = promisify(execFile);
 const fixtureSendPrefix = "Fixture send: ";
+const fixtureDelegatePrefix = "Fixture delegate: ";
 const callbacks = new Map();
+const toolsByThread = new Map();
+
+async function fixtureDelegate(threadId, args) {
+  const servers = Object.values(toolsByThread.get(threadId) ?? {});
+  const server = servers.find((item) => item.command && item.env?.PILSNER_CLI);
+  if (!server || server.env.PILSNER_AGENT_ID !== process.env.PILSNER_AGENT_ID ||
+      server.env.PILSNER_WORKSPACE_ID !== process.env.PILSNER_WORKSPACE_ID) {
+    throw new Error("Expected daemon-injected local tools with this provider's launch scope.");
+  }
+  const mcp = new Client({ name: "catalog-codex-fixture", version: "1" });
+  try {
+    await mcp.connect(new StdioClientTransport({
+      command: server.command, args: server.args, env: server.env,
+    }));
+    const result = await mcp.callTool({ name: "create_agent", arguments: args });
+    if (result.isError || typeof result.structuredContent?.agentId !== "string") {
+      throw new Error("The scoped create_agent fixture failed: " + (result.content?.[0]?.text ?? "missing agent ID"));
+    }
+    return "Delegated to " + args.title + ".";
+  } finally {
+    await mcp.close();
+  }
+}
 
 async function fixtureQuestion(params, turnId) {
   const id = randomUUID();
@@ -32,6 +59,13 @@ async function fixtureQuestion(params, turnId) {
 
 async function fixtureReply(params) {
   const input = params.input?.find((item) => item.type === "text")?.text;
+  if (input?.startsWith(fixtureDelegatePrefix)) {
+    return fixtureDelegate(params.threadId, JSON.parse(input.slice(fixtureDelegatePrefix.length)));
+  }
+  if (input === "Fixture slow delegation") {
+    await delay(10_000);
+    return "Finished the slow work.";
+  }
   const cli = process.env.FIXTURE_PILSNER_CLI;
   if (!cli || !input?.startsWith(fixtureSendPrefix)) return "Ready to work on this project.";
   const { target, message } = JSON.parse(input.slice(fixtureSendPrefix.length));
@@ -89,9 +123,13 @@ function respond(method, params) {
     case "thread/list":
     case "thread/loaded/list":
       return { data: [] };
-    case "thread/start":
-      return { thread: { id: randomUUID() }, model: params.model };
+    case "thread/start": {
+      const id = randomUUID();
+      toolsByThread.set(id, params.config?.mcp_servers);
+      return { thread: { id }, model: params.model };
+    }
     case "thread/resume":
+      toolsByThread.set(params.threadId, params.config?.mcp_servers);
       return { thread: { id: params.threadId } };
     case "thread/read":
       return { thread: { id: params.threadId, turns: [] } };
@@ -125,7 +163,13 @@ function respond(method, params) {
             method: "turn/completed",
             params: { threadId: params.threadId, turn: { id: turnId, status: "completed" } },
           });
-        } catch {
+        } catch (error) {
+          send({
+            method: "item/completed",
+            params: { threadId: params.threadId, turnId, item: {
+              id: randomUUID(), type: "agentMessage", text: String(error),
+            }},
+          });
           send({
             method: "turn/completed",
             params: { threadId: params.threadId, turn: { id: turnId, status: "failed" } },

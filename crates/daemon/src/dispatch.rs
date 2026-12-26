@@ -310,7 +310,7 @@ impl Host {
             return Box::pin(self.run_agent(principal, args, key, false)).await;
         }
         if mcp_create::handles(action) {
-            return self.mcp_create(principal, args, key).await;
+            return Box::pin(self.mcp_create(principal, args, key)).await;
         }
         if mcp_actions::handles(action) {
             return self.mcp_agent_action(principal, action, args, key).await;
@@ -977,7 +977,35 @@ impl Host {
             "agent.rewind" | "agent.rewind.status" | "agent.rewind.keep-original" => {
                 self.rewind(&principal, action, &args, &key).await
             }
-            "agent.send" => self.prompt_action(principal, action, &args, key).await,
+            "agent.send" => {
+                let mut args = args;
+                if let Some(token) = args
+                    .as_object_mut()
+                    .and_then(|v| v.remove("scheduleDispatchToken"))
+                {
+                    ensure!(
+                        matches!(
+                            principal.origin,
+                            access::Origin::Local
+                                | access::Origin::ManagedLocal
+                                | access::Origin::RecoveryLocal
+                        ),
+                        "local scheduler dispatch required"
+                    );
+                    let home = self.home.clone();
+                    let (label, args, key) = tokio::task::spawn_blocking(move || -> Result<_> {
+                        let token = token.as_str().context("invalid scheduler dispatch")?;
+                        let label = pilsner_automation::Store::heartbeat_dispatch(
+                            &home, &key, token, &args,
+                        )?;
+                        Ok((label, args, key))
+                    })
+                    .await??;
+                    Box::pin(self.scheduled_prompt_action(principal, &args, key, label)).await
+                } else {
+                    self.prompt_action(principal, action, &args, key).await
+                }
+            }
             "agent.send.scoped" => self.send_scoped(&principal, args, key).await,
             "permission.list" => {
                 let id = string(&args, "id")?;

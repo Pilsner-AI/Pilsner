@@ -75,6 +75,10 @@ fn item(ev: &Event, features: ItemCapabilities, provider: &str, log: bool) -> Op
             })
         }
         "native" => log_activity::bundled_tool(data, provider, !log)?,
+        "tool_call" => json!({
+            "type":"tool_call","callId":data["callId"],"name":data["name"],
+            "status":data["status"],"detail":data["detail"],"error":data["error"]
+        }),
         "user_message" | "handled_user_message" => {
             if let Some(attribution) = data["clientMessageId"].as_str().and_then(|message| {
                 agent_sender::timeline_item(&data["sender"], data["text"].as_str()?, message)

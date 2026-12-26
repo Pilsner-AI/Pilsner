@@ -1,7 +1,8 @@
-//! One-shot local MCP callbacks. Authority lives only as long as this daemon.
+//! Local MCP callbacks. Authority lives only as long as this daemon.
 use super::*;
 use crate::access::Principal;
 use pilsner_storage::Agent;
+use std::collections::HashSet;
 
 const LIMIT: usize = 4096;
 pub(super) const GUIDANCE: &str =
@@ -44,12 +45,15 @@ struct Notice {
     actor: Principal,
     permit: mpsc::OwnedPermit<Agent>,
     at_ms: u64,
+    turn: String,
+    expected: HashSet<String>,
 }
 
 #[derive(Default)]
 struct State {
     queued: HashMap<String, Notice>,
     running: HashMap<String, Vec<Notice>>,
+    waiting: HashMap<String, Vec<Notice>>,
 }
 
 #[derive(Clone)]
@@ -98,6 +102,8 @@ impl Registrations {
                 actor,
                 permit,
                 at_ms: chrono::Utc::now().timestamp_millis().max(0) as u64,
+                turn: message.to_owned(),
+                expected: HashSet::new(),
             },
         );
         self.changed(&workspace);
@@ -113,6 +119,7 @@ impl Registrations {
             .queued
             .values()
             .chain(state.running.values().flatten())
+            .chain(state.waiting.values().flatten())
         {
             if notice.request.foreground {
                 priorities.add_wait(&notice.request.workspace, notice.at_ms);
@@ -120,8 +127,29 @@ impl Registrations {
         }
     }
 
-    pub(super) fn activate(&self, target: &str, message: &str) {
+    pub(super) fn activate(&self, target: &str, message: &str, completion: Option<&str>) {
         let mut state = self.state.lock().unwrap();
+        if let Some(source) = completion
+            && let Some(notices) = state.waiting.remove(target)
+        {
+            for mut notice in notices {
+                if notice.expected.contains(source) {
+                    notice.expected.clear();
+                    notice.turn = message.to_owned();
+                    state
+                        .running
+                        .entry(target.to_owned())
+                        .or_default()
+                        .push(notice);
+                } else {
+                    state
+                        .waiting
+                        .entry(target.to_owned())
+                        .or_default()
+                        .push(notice);
+                }
+            }
+        }
         if let Some(notice) = state.queued.remove(message)
             && notice.target == target
         {
@@ -134,13 +162,38 @@ impl Registrations {
     }
 
     pub(super) fn withdraw(&self, message: &str) {
-        if let Some(notice) = self.state.lock().unwrap().queued.remove(message) {
+        let mut state = self.state.lock().unwrap();
+        if let Some(notice) = state.queued.remove(message) {
             self.changed(&notice.request.workspace);
+            self.forget_source(&mut state, &notice.request.caller, message);
+        }
+    }
+
+    fn forget_source(&self, state: &mut State, target: &str, source: &str) {
+        if let Some(notices) = state.waiting.get_mut(target) {
+            notices.retain_mut(|notice| {
+                notice.expected.remove(source);
+                if notice.expected.is_empty() {
+                    self.changed(&notice.request.workspace);
+                    false
+                } else {
+                    true
+                }
+            });
+            if notices.is_empty() {
+                state.waiting.remove(target);
+            }
         }
     }
 
     pub(super) fn hold(&self, target: &str) {
-        self.state.lock().unwrap().queued.retain(|_, notice| {
+        let mut state = self.state.lock().unwrap();
+        if let Some(notices) = state.waiting.remove(target) {
+            for notice in notices {
+                self.changed(&notice.request.workspace);
+            }
+        }
+        state.queued.retain(|_, notice| {
             let keep = notice.target != target;
             if !keep {
                 self.changed(&notice.request.workspace);
@@ -170,12 +223,26 @@ impl Registrations {
             });
             !notices.is_empty()
         });
+        state.waiting.retain(|target, notices| {
+            notices.retain(|n| {
+                let keep = target != agent && n.request.caller != agent;
+                if !keep {
+                    self.changed(&n.request.workspace);
+                }
+                keep
+            });
+            !notices.is_empty()
+        });
     }
 
     pub(super) fn archive_workspace(&self, workspace: &str) {
         let mut state = self.state.lock().unwrap();
         state.queued.retain(|_, n| n.request.workspace != workspace);
         state.running.retain(|_, notices| {
+            notices.retain(|n| n.request.workspace != workspace);
+            !notices.is_empty()
+        });
+        state.waiting.retain(|_, notices| {
             notices.retain(|n| n.request.workspace != workspace);
             !notices.is_empty()
         });
@@ -200,36 +267,61 @@ impl Delivery {
             "cancelled" => "cancelled",
             _ => return,
         };
-        let notices = self
-            .registrations
-            .state
-            .lock()
-            .unwrap()
-            .running
-            .remove(target);
+        let (notices, mut expected) = {
+            let mut state = self.registrations.state.lock().unwrap();
+            let notices = state.running.remove(target);
+            let expected = state
+                .queued
+                .values()
+                .chain(state.running.values().flatten())
+                .chain(state.waiting.values().flatten())
+                .filter(|notice| outcome == "completed" && notice.request.caller == target)
+                .map(|notice| notice.message.clone())
+                .collect::<HashSet<_>>();
+            (notices, expected)
+        };
         if kind != "completed" && !(kind == "cancelled" && replacing) {
             self.registrations.hold(target);
         }
         if *self.stop.borrow() {
             return;
         }
+        if notices.is_some() && outcome == "completed" {
+            expected.extend(db.pending_agent_notices(target).unwrap_or_default());
+        }
         for notice in notices.into_iter().flatten() {
             self.registrations.changed(&notice.request.workspace);
-            if let Err(error) = self.enqueue(db, notice, outcome) {
+            let caller = notice.request.caller.clone();
+            let source = notice.message.clone();
+            if let Err(error) = self.enqueue(db, notice, outcome, &expected) {
+                self.registrations.forget_source(
+                    &mut self.registrations.state.lock().unwrap(),
+                    &caller,
+                    &source,
+                );
                 tracing::debug!(%error, "local agent completion notice was not queued");
             }
         }
     }
 
-    fn enqueue(&self, db: &mut Store, notice: Notice, outcome: &str) -> Result<()> {
+    fn enqueue(
+        &self,
+        db: &mut Store,
+        notice: Notice,
+        outcome: &str,
+        expected: &HashSet<String>,
+    ) -> Result<()> {
         let Notice {
             request,
             target,
             message,
             actor,
             permit,
+            at_ms,
+            turn,
             ..
         } = notice;
+        let waiting = !expected.is_empty();
         let recipient = db.agent(&target)?;
         ensure!(!recipient.archived, "target agent is archived");
         request.check(db, &recipient.workspace_id)?;
@@ -249,12 +341,55 @@ impl Delivery {
         } else {
             "the delegated agent".to_owned()
         };
-        let text = format!("Agent completion notice: {subject} {outcome} (message {message}).");
-        let key = format!("agent-completion-{message}");
-        let (id, fresh) = db.enqueue_with_message(&request.caller, &key, &text, Some(&key))?;
+        // Only the original creator's observation follows the child's delegated
+        // work. The next activation must be an actual local completion prompt.
+        let again = if waiting && recipient.parent_id.as_deref() == Some(&request.caller) {
+            self.registrations.reserve().ok()
+        } else {
+            None
+        };
+        let suffix = if waiting {
+            " It still has agents it is waiting on."
+        } else {
+            ""
+        };
+        let text =
+            format!("Agent completion notice: {subject} {outcome} (message {message}).{suffix}");
+        let key = format!("agent-completion-{message}-{turn}");
+        let parts = pilsner_storage::PromptParts {
+            turn_trigger: Some(pilsner_storage::TurnTrigger::AgentCompletion {
+                label: recipient.title.chars().take(512).collect(),
+                outcome: outcome.to_owned(),
+                waiting,
+                source: message.clone(),
+            }),
+            ..Default::default()
+        };
+        let (id, fresh) =
+            db.enqueue_with_parts(&request.caller, &key, &text, Some(&key), &parts)?;
         if fresh {
-            self.grants.assign(&request.caller, &id, actor);
-            permit.send(db.agent(&request.caller)?);
+            let caller = db.agent(&request.caller)?;
+            self.grants.assign(&request.caller, &id, actor.clone());
+            permit.send(caller);
+            if let Some(permit) = again {
+                self.registrations
+                    .state
+                    .lock()
+                    .unwrap()
+                    .waiting
+                    .entry(target.clone())
+                    .or_default()
+                    .push(Notice {
+                        request,
+                        target,
+                        message,
+                        actor,
+                        permit,
+                        at_ms,
+                        turn,
+                        expected: expected.clone(),
+                    });
+            }
         }
         Ok(())
     }

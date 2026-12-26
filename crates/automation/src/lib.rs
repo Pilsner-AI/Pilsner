@@ -690,7 +690,8 @@ impl Store {
         let run = self
             .begin_manual(id, None, now)?
             .context("manual dispatch unavailable")?;
-        self.dispatch(cli, run.schedule, run.key).await
+        self.dispatch(cli, &run.schedule, run.key, run.dispatch_token.as_deref())
+            .await
     }
 
     pub async fn tick(&mut self, cli: &LocalCli, now: i64) -> Result<Option<Receipt>> {
@@ -728,26 +729,38 @@ impl Store {
             tx.commit()?;
             return Ok(None);
         }
-        let key = reserve(
+        let (key, token) = history::dispatch_identity(&job);
+        reserve(
             &tx,
             &job,
             job.next_at.context("due schedule missing next time")?,
             now,
-            None,
+            &key,
         )?;
         tx.commit()?;
-        self.dispatch(cli, job, key).await.map(Some)
+        self.dispatch(cli, &job, key, token.as_deref())
+            .await
+            .map(Some)
     }
 
-    async fn dispatch(&mut self, cli: &LocalCli, job: Schedule, key: String) -> Result<Receipt> {
-        let (method, params) = job.spec.request();
+    async fn dispatch(
+        &mut self,
+        cli: &LocalCli,
+        job: &Schedule,
+        key: String,
+        token: Option<&str>,
+    ) -> Result<Receipt> {
+        let (method, mut params) = job.spec.request();
+        if let Some(token) = token {
+            params["scheduleDispatchToken"] = json!(token);
+        }
         let result = cli.request_private(method, &params, &key).await;
         let status = if result.is_ok() {
             "accepted"
         } else {
             "unknown"
         };
-        self.complete_dispatch(&job, &key, result.as_ref().ok(), Utc::now().timestamp())?;
+        self.complete_dispatch(job, &key, result.as_ref().ok(), Utc::now().timestamp())?;
         if let Err(error) = result {
             anyhow::bail!(
                 "schedule {} outcome unknown ({error}); invocation {key} was not retried",
@@ -755,7 +768,7 @@ impl Store {
             );
         }
         Ok(Receipt {
-            schedule_id: job.id,
+            schedule_id: job.id.clone(),
             key,
             status,
             result: result.ok(),
@@ -775,16 +788,9 @@ fn mark_uncertain(tx: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn reserve(
-    tx: &Connection,
-    schedule: &Schedule,
-    due: i64,
-    now: i64,
-    specific: Option<String>,
-) -> Result<String> {
+fn reserve(tx: &Connection, schedule: &Schedule, due: i64, now: i64, key: &str) -> Result<()> {
     ensure!(!schedule.completed(now), "schedule has completed");
     let id = &schedule.id;
-    let key = specific.unwrap_or_else(|| format!("automation-{id}-{}", Uuid::new_v4().simple()));
     tx.execute("INSERT INTO schedule_runs(invocation,schedule_id,scheduled_for,started,status) VALUES(?1,?2,?3,?4,'started')",params![key,id,due,now])?;
     tx.execute(
         "UPDATE schedules SET last_run=?1,last_status='started',last_attempt_at=?2,updated_at=?2,run_count=run_count+1,
@@ -792,7 +798,7 @@ fn reserve(
          next_at=CASE WHEN run_count+1>=max_runs THEN NULL ELSE next_at END WHERE id=?3",
         params![key, now, id],
     )?;
-    Ok(key)
+    Ok(())
 }
 
 fn get(conn: &Connection, id: &str) -> Result<Schedule> {

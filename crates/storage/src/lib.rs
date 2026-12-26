@@ -33,7 +33,7 @@ mod paired_prompt;
 mod project_registration;
 mod prompt_parts;
 pub use history::{HistoryPage, HistoryRow};
-pub use prompt_parts::{ClaimedPrompt, PromptParts};
+pub use prompt_parts::{ClaimedPrompt, PromptParts, TurnTrigger};
 mod records;
 mod rewind;
 mod scheduled_runs;
@@ -61,7 +61,7 @@ use serde_json::Value;
 pub use wal_checkpoint::{CheckpointOutcome, WalCheckpoint};
 
 const HOST_SYNCHRONOUS: &str = "NORMAL";
-const SCHEMA_VERSION: i64 = 30;
+const SCHEMA_VERSION: i64 = 31;
 use sha2::{Digest, Sha256};
 use std::{path::Path, time::Duration};
 pub use turns::{DispatchHead, LaunchSettings, SteerResult, TimelineHead, TurnWriteTiming, Window};
@@ -370,6 +370,9 @@ impl Store {
             }
             if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 29 {
                 tx.execute_batch(include_str!("030-mobile-push.sql"))?;
+            }
+            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 30 {
+                tx.execute_batch(include_str!("031-turn-trigger.sql"))?;
             }
             ensure!(
                 tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?

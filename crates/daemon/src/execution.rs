@@ -547,7 +547,16 @@ impl Host {
                 .runtime
                 .send_turn(prompt, images, schema, SendBehavior::Queue)
                 .await?;
-            self.completion.activate(id, &claim.id);
+            self.completion.activate(
+                id,
+                &claim.id,
+                match &claim.parts.turn_trigger {
+                    Some(pilsner_storage::TurnTrigger::AgentCompletion { source, .. }) => {
+                        Some(source)
+                    }
+                    _ => None,
+                },
+            );
             let mut jobs = Some(self.background.native.start(
                 id,
                 scope["workspaceId"].as_str().context("missing workspace")?,

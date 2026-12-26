@@ -155,6 +155,17 @@ async fn invoke(
     let (method, params) = invocation.schedule.spec.request();
     let outcome = async {
         principal.check(h.policy.as_ref(), method, &params)?;
+        if method == "agent.send" {
+            principal.check(h.policy.as_ref(), "schedule/run-once", &params)?;
+            return h
+                .scheduled_prompt_action(
+                    principal.clone(),
+                    &params,
+                    invocation.key.clone(),
+                    invocation.schedule.spec.name.clone(),
+                )
+                .await;
+        }
         // A manual schedule nests another dispatch under the current socket handler.
         Box::pin(h.dispatch(principal, method, params, invocation.key.clone())).await
     }

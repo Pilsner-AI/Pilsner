@@ -427,6 +427,7 @@ fn rich_queue_edit_recovery_receipt_and_cleanup() -> anyhow::Result<()> {
         sender: None,
         provider_switch: None,
         output_schema: None,
+        turn_trigger: None,
         attachments: vec![json!({"type":"text","text":"private context","mimeType":"text/plain"})],
         images: vec![json!({"mimeType":"image/png","data":"opaque-fixture"})],
     };

@@ -23,20 +23,24 @@ import { getE2EDaemonPort, getE2EMcpRequestInit } from "../support/helpers/daemo
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { syntheticProviderHostConfig } from "../support/helpers/synthetic-provider-host";
+import { seedWorkspace } from "../support/helpers/seed-client";
 
 const codexProtocolFixture = path.resolve("e2e/fixtures/catalog-codex.mjs");
 if (process.env.PILSNER_E2E_BINARY) {
   test.use({
-    e2eDaemonConfig: syntheticProviderHostConfig({
-      codex: {
-        adapter: "codex",
-        command: process.execPath,
-        args: [codexProtocolFixture],
-        env: { FIXTURE_PILSNER_CLI: process.env.PILSNER_E2E_BINARY },
-        probe: false,
-        models: [{ id: "gpt-6.1-sol", label: "Fixture Codex", isDefault: true }],
-      },
-    }),
+    e2eDaemonConfig: {
+      ...syntheticProviderHostConfig({
+        codex: {
+          adapter: "codex",
+          command: process.execPath,
+          args: [codexProtocolFixture],
+          env: { FIXTURE_PILSNER_CLI: process.env.PILSNER_E2E_BINARY },
+          probe: false,
+          models: [{ id: "gpt-6.1-sol", label: "Fixture Codex", isDefault: true }],
+        },
+      }),
+      tools: { enabled: true },
+    },
   });
 } else {
   test.use({
@@ -369,32 +373,66 @@ test("a delegated child reports each turn end as a compact tool call until its o
     });
   });
   const childNoticeFrames = () => frames.filter((frame) => frame.includes('"label":"Child"'));
-  const parent = await seedMockAgentWorkspace({ repoPrefix: "child-notices-", title: "Lead" });
+  const rust = Boolean(process.env.PILSNER_E2E_BINARY);
+  const parent = rust
+    ? await seedWorkspace({ repoPrefix: "child-notices-" }).then(async (workspace) => {
+        try {
+          const agent = await workspace.client.createAgent({
+            provider: "codex", model: "gpt-6.1-sol",
+            cwd: workspace.repoPath, workspaceId: workspace.workspaceId, title: "Lead",
+          });
+          return { ...workspace, agentId: agent.id, cwd: workspace.repoPath };
+        } catch (error) {
+          await workspace.cleanup();
+          throw error;
+        }
+      })
+    : await seedMockAgentWorkspace({ repoPrefix: "child-notices-", title: "Lead" });
   try {
     await openAgentRoute(page, parent);
     await expectComposerVisible(page);
-    const child = await callPaseoToolAs(parent.agentId, "create_agent", {
-      workspaceId: parent.workspaceId,
-      title: "Child",
-      provider: "mock/e2e-fast-stream",
-      settings: { modeId: "load-test" },
-      initialPrompt: "Delegate the slow part",
-    });
-    const childId = String(child.agentId);
-    // The child's own delegate outlives the child's first turn.
-    const grandchild = await callPaseoToolAs(childId, "create_agent", {
+    const grandchildArgs = {
       workspaceId: parent.workspaceId,
       title: "Grandchild",
       provider: "mock/ten-second-stream",
       settings: { modeId: "load-test" },
       initialPrompt: "Take your time",
-    });
+    };
+    let grandchildId: string;
+    if (rust) {
+      const delegate = (args: Record<string, unknown>) => `Fixture delegate: ${JSON.stringify(args)}`;
+      await parent.client.sendAgentMessage(parent.agentId, delegate({
+        title: "Child",
+        provider: "codex/gpt-6.1-sol",
+        initialPrompt: delegate({
+          title: grandchildArgs.title,
+          provider: "codex/gpt-6.1-sol",
+          initialPrompt: "Fixture slow delegation",
+        }),
+      }));
+      const findGrandchild = async () =>
+        (await parent.client.fetchAgents({ scope: "active" })).entries.find(({ agent }) =>
+          agent.title === "Grandchild" && agent.workspaceId === parent.workspaceId,
+        )?.agent;
+      await expect.poll(async () => (await findGrandchild())?.id).toBeTruthy();
+      grandchildId = (await findGrandchild())!.id;
+    } else {
+      const child = await callPaseoToolAs(parent.agentId, "create_agent", {
+        workspaceId: parent.workspaceId,
+        title: "Child",
+        provider: "mock/e2e-fast-stream",
+        settings: { modeId: "load-test" },
+        initialPrompt: "Delegate the slow part",
+      });
+      const grandchild = await callPaseoToolAs(String(child.agentId), "create_agent", grandchildArgs);
+      grandchildId = String(grandchild.agentId);
+    }
     const notices = page.getByRole("button", { name: /^Agent .*Child/ });
     const finished = page.getByRole("button", { name: /^Agent finished.*Child/ });
 
     // The child ended its turn while waiting on its delegate: the parent hears it now.
     await expect(finished).toHaveCount(1, { timeout: 30_000 });
-    const delegate = await parent.client.waitForAgentUpsert(String(grandchild.agentId), () => true);
+    const delegate = await parent.client.waitForAgentUpsert(grandchildId, () => true);
     expect(delegate.status, "the delegate must still be running").toBe("running");
     expect(
       childNoticeFrames().some((frame) => frame.includes("It still has agents it is waiting on.")),
@@ -891,7 +929,11 @@ test("a scheduled heartbeat opens a separate turn without reopening the previous
       .evaluate((element) => element.closest("[data-message-id]")!.getAttribute("data-message-id"));
     const created = await schedules.scheduleCreate({
       name: "Check the completed work",
-      prompt: "Inspect the scroll container again",
+      // The Rust Mock scripts tool output for this exact prompt. Both turns need
+      // a tool for the collapse view to show a summary.
+      prompt: process.env.PILSNER_E2E_BINARY
+        ? "Inspect the scroll container"
+        : "Inspect the scroll container again",
       cadence: { type: "cron", expression: "0 0 1 1 *" },
       target: { type: "self", agentId: agent.agentId },
       runOnCreate: false,

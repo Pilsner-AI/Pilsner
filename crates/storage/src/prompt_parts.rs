@@ -10,6 +10,55 @@ pub struct PromptParts {
     pub sender: Option<Value>,
     pub provider_switch: Option<Value>,
     pub output_schema: Option<Value>,
+    pub turn_trigger: Option<TurnTrigger>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnTrigger {
+    Heartbeat {
+        label: String,
+    },
+    AgentCompletion {
+        label: String,
+        outcome: String,
+        waiting: bool,
+        source: String,
+    },
+}
+
+impl TurnTrigger {
+    pub(super) fn event_data(&self, msg: &str) -> Value {
+        let (name, label, text) = match self {
+            Self::Heartbeat { label } => ("heartbeat", label, "Scheduled heartbeat."),
+            Self::AgentCompletion {
+                label,
+                outcome,
+                waiting,
+                ..
+            } => (
+                match outcome.as_str() {
+                    "failed" => "agent_errored",
+                    "cancelled" => "agent_closed",
+                    _ => "agent_finished",
+                },
+                label,
+                if *waiting {
+                    "It finished its turn. It still has agents it is waiting on."
+                } else if outcome == "failed" {
+                    "Its turn failed."
+                } else if outcome == "cancelled" {
+                    "Its turn was cancelled."
+                } else {
+                    "It finished its work."
+                },
+            ),
+        };
+        json!({
+            "type":"tool_call","callId":msg,"name":name,"status":"completed",
+            "detail":{"type":"plain_text","label":label,"text":text},"error":null,"turnId":msg
+        })
+    }
 }
 
 pub struct ClaimedPrompt {
@@ -27,6 +76,11 @@ impl PromptParts {
     }
 
     pub(super) fn bind(&self, body: &mut Value) -> Result<()> {
+        if let Some(trigger) = &self.turn_trigger {
+            body.as_array_mut()
+                .context("invalid receipt payload")?
+                .push(json!({"turnTrigger":trigger}));
+        }
         if let Some(schema) = &self.output_schema {
             ensure!(
                 schema.is_object() && serde_json::to_vec(schema)?.len() <= 64 * 1024,
@@ -76,7 +130,7 @@ impl PromptParts {
             "prompt is empty"
         );
         tx.execute(
-            "INSERT INTO queue(id,agent_id,prompt,client_id,attachments,sender,provider_switch,output_schema) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+            "INSERT INTO queue(id,agent_id,prompt,client_id,attachments,sender,provider_switch,output_schema,turn_trigger) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9)",
             params![
                 id,
                 agent,
@@ -85,7 +139,8 @@ impl PromptParts {
                 serde_json::to_string(&self.attachments)?,
                 self.sender.as_ref().map(serde_json::to_string).transpose()?,
                 self.provider_switch.as_ref().map(serde_json::to_string).transpose()?,
-                self.output_schema.as_ref().map(serde_json::to_string).transpose()?
+                self.output_schema.as_ref().map(serde_json::to_string).transpose()?,
+                self.turn_trigger.as_ref().map(serde_json::to_string).transpose()?,
             ],
         )?;
         if !self.images.is_empty() {
@@ -108,7 +163,7 @@ pub(super) fn check_budget(tx: &Transaction<'_>, agent: &str) -> Result<()> {
     let bytes: i64 = tx.query_row(
         "SELECT coalesce(sum(octet_length(json_quote(q.prompt)) + octet_length(q.attachments) + coalesce(octet_length(q.sender),0)
             + coalesce(octet_length(i.images),0) + coalesce(octet_length(q.provider_switch),0)
-            + coalesce(octet_length(q.output_schema),0)),0)
+            + coalesce(octet_length(q.output_schema),0) + coalesce(octet_length(q.turn_trigger),0)),0)
          FROM queue q LEFT JOIN queue_images i ON i.message_id=q.id
          WHERE q.agent_id=?1 AND q.dispatch!='imported'",
         [agent],
