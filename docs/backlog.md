@@ -13,6 +13,12 @@ routing; source cache recovery is locally verified but still needs one
 successful remote population and dependency submission. No long soak
 is scheduled.
 
+The latest Linux candidate (`b962dbec`) has 1,205 verified, 359 inventoried
+and 105 excluded parity rows. Its reproducible archive is recorded in
+`docs/release-readiness.md`; production publication remains blocked until the
+remaining parity, native-platform, external-integration and commercial
+qualification evidence is current.
+
 The 2026-12-24 GitHub App review found Dependabot alert #293 (`rsa` via
 `openidconnect 4.1.0`). It is dismissed as `tolerable_risk`: Enterprise only
 uses RSA for public OIDC signature verification, while `openidconnect 4.1.0`
