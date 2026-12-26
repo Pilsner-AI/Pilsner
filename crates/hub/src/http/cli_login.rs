@@ -16,6 +16,10 @@ use std::net::SocketAddr;
 pub struct LoginOrigin(Option<String>);
 
 impl LoginOrigin {
+    pub(super) fn into_url(self) -> Option<String> {
+        self.0
+    }
+
     pub fn new(selected: Option<&str>, listener: SocketAddr) -> anyhow::Result<Self> {
         let Some(raw) = selected else {
             return Ok(Self(

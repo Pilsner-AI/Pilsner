@@ -610,6 +610,17 @@ authenticated normalized `POST /v1/organizations/{org}/events` endpoint also
 accepts `{delivery_key,event}`. Native ingress does not set up OAuth, register
 provider apps, subscribe to Discord Gateway mentions, or send run results.
 
+Signed Discord `/pilsner` attachment options and Slack mention files can
+produce private download links in the worker's job claim. Set
+`PILSNER_HUB_SLACK_ATTACHMENT_TOKEN` to a bot token that can read files for
+the configured Slack connection; Discord CDN downloads need no bot token.
+Hub uses its configured public origin for the links. Keep them private.
+Links cover only the job and files from its signed event, and work only
+while its worker lease and grants are valid. They expire within 15 minutes
+of event intake or at the job deadline, whichever comes first. Hub accepts
+up to four files per event and at most 8 MiB per file. The regular
+connector does not insert the signed links into the provider prompt.
+
 ## Worker enrollment
 
 On Unix, use a private Pilsner home. Sign in with `pilsner hub login`

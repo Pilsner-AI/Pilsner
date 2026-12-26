@@ -19,6 +19,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod attachments;
 mod cli_login;
 mod execution_mcp;
 pub use cli_login::LoginOrigin;
@@ -180,6 +181,10 @@ pub fn router_with_catalog(
         .route(
             "/agent-sessions/{id}/mcp",
             post(execution_mcp::handle_session),
+        )
+        .route(
+            "/agent-executions/{id}/attachments/{attachment}",
+            get(attachments::handle),
         )
         .route("/hooks/{org}/{name}", post(webhook))
         .route("/integrations/github/events", post(github_event));
@@ -711,6 +716,7 @@ async fn worker_claim(
     State(s): State<AppState>,
     Path(id): Path<String>,
     Extension(grants): Extension<ProjectGrants>,
+    origin: Option<Extension<LoginOrigin>>,
     h: HeaderMap,
 ) -> Result<impl IntoResponse, Fault> {
     background(move || {
@@ -723,7 +729,7 @@ async fn worker_claim(
         };
         let execution_mcp = opted_in("x-pilsner-execution-mcp");
         let session_mcp = opted_in("x-pilsner-session-mcp");
-        let job = s.store.claim_job(
+        let mut job = s.store.claim_job(
             &id,
             bearer(&h)?,
             store::now_ms(),
@@ -735,6 +741,12 @@ async fn worker_claim(
                 session_mcp,
             },
         )?;
+        if let (Some(job), Some(origin)) = (&mut job, origin.and_then(|origin| origin.0.into_url()))
+        {
+            for file in &mut job.attachments {
+                file.url.insert_str(0, &origin);
+            }
+        }
         Ok(Json(json!({"job":job})))
     })
     .await

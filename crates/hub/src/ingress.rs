@@ -22,6 +22,7 @@ pub struct NativeIngress {
     slack: Option<Endpoint<Vec<u8>>>,
     linear: Option<Endpoint<Vec<u8>>>,
     discord: Option<Endpoint<VerifyingKey>>,
+    slack_attachment_auth: Option<reqwest::header::HeaderValue>,
 }
 
 #[derive(Clone)]
@@ -47,7 +48,30 @@ impl NativeIngress {
                     || anyhow::anyhow!("invalid Discord public key"),
                 )?)?)
             })?,
+            slack_attachment_auth: setting("PILSNER_HUB_SLACK_ATTACHMENT_TOKEN")?
+                .map(attachment_auth)
+                .transpose()?,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn attachment_fixture(org: &str, key: VerifyingKey, slack_key: &[u8]) -> Self {
+        Self {
+            slack: Some(Endpoint {
+                org: org.into(),
+                connection: "slack".into(),
+                key: slack_key.to_vec(),
+            }),
+            slack_attachment_auth: Some(
+                attachment_auth("synthetic-test-slack-token".into()).unwrap(),
+            ),
+            discord: Some(Endpoint {
+                org: org.into(),
+                connection: "discord".into(),
+                key,
+            }),
+            ..Self::default()
+        }
     }
 
     pub(crate) fn has_connection(&self, org: &str, provider: &str, connection: &str) -> bool {
@@ -68,6 +92,22 @@ impl NativeIngress {
         }
     }
 
+    pub(crate) fn attachment_auth(
+        &self,
+        org: &str,
+        provider: &str,
+        connection: &str,
+    ) -> Option<Option<reqwest::header::HeaderValue>> {
+        if !self.has_connection(org, provider, connection) {
+            return None;
+        }
+        match provider {
+            "discord" => Some(None),
+            "slack" => self.slack_attachment_auth.clone().map(Some),
+            _ => None,
+        }
+    }
+
     pub(crate) fn route(self, router: Router<AppState>) -> Router<AppState> {
         router
             .route("/integrations/slack/events", post(slack))
@@ -75,6 +115,17 @@ impl NativeIngress {
             .route("/integrations/discord/interactions", post(discord))
             .layer(Extension(self))
     }
+}
+
+fn attachment_auth(token: String) -> anyhow::Result<reqwest::header::HeaderValue> {
+    anyhow::ensure!(
+        token.len() >= 24 && token.len() <= 1024 && token.bytes().all(|b| b.is_ascii_graphic()),
+        "invalid Slack attachment token"
+    );
+    let mut header = reqwest::header::HeaderValue::from_str(&format!("Bearer {token}"))
+        .map_err(|_| anyhow::anyhow!("invalid Slack attachment token"))?;
+    header.set_sensitive(true);
+    Ok(header)
 }
 
 fn endpoint<T>(
@@ -251,8 +302,19 @@ async fn slack(
             };
             ReplyTarget::slack(channel, thread)
         })();
-        s.store
-            .ingest_signed_with_reply(&cfg.org, delivery, &signature, event, target)?;
+        let attachments = if config.slack_attachment_auth.is_some() {
+            crate::attachments::slack(&raw)
+        } else {
+            Vec::new()
+        };
+        s.store.ingest_signed_with_attachments(
+            &cfg.org,
+            delivery,
+            &signature,
+            event,
+            target,
+            attachments,
+        )?;
         Ok(StatusCode::OK.into_response())
     })
     .await
@@ -395,9 +457,14 @@ async fn discord(
         } else {
             None
         };
-        let receipt = s
-            .store
-            .ingest_signed_with_reply(&cfg.org, id, &signature, event, target)?;
+        let receipt = s.store.ingest_signed_with_attachments(
+            &cfg.org,
+            id,
+            &signature,
+            event,
+            target,
+            crate::attachments::discord(&raw),
+        )?;
         let content = if receipt.run_ids.is_empty() {
             "No Pilsner trigger matched."
         } else {
@@ -491,6 +558,7 @@ mod tests {
                 integration: None,
             },
             NativeIngress {
+                slack_attachment_auth: None,
                 slack: secret("slack"),
                 linear: secret("linear"),
                 discord: Some(Endpoint {

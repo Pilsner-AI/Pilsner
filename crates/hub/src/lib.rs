@@ -1,3 +1,4 @@
+mod attachments;
 pub mod catalog;
 mod database;
 pub mod http;

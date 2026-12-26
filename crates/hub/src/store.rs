@@ -16,6 +16,7 @@ use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
 pub(crate) mod activity;
+pub(crate) mod attachments;
 pub(crate) mod cli_login;
 mod enrollment;
 mod events;
@@ -38,7 +39,7 @@ type ExistingLease = (
     bool,
 );
 pub const LEASE_MS: i64 = 30_000;
-const VERSION: i64 = 20;
+const VERSION: i64 = 21;
 const WEBHOOK_LIMIT: i64 = 60;
 const SCOPES: &[&str] = &[
     "configure",
@@ -213,6 +214,8 @@ pub struct Job {
     pub execution_mcp: Option<ExecutionMcp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_mcp: Option<ExecutionMcp>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<crate::attachments::AttachmentLink>,
     pub attempt: i64,
     pub agent_id: Option<String>,
 }
@@ -399,6 +402,10 @@ impl Store {
                 migration.batch(include_str!("project_session_mcp.sql"))?;
                 migration.batch("PRAGMA user_version = 20")?;
             }
+            if version < 21 {
+                migration.batch(include_str!("execution_attachments.sql"))?;
+                migration.batch("PRAGMA user_version = 21")?;
+            }
         } else {
             // Schema installation can flush many new relations. Keep the
             // regular query and lock budgets for all subsequent requests.
@@ -473,6 +480,9 @@ impl Store {
             }
             if version < 20 {
                 migration.batch(include_str!("project_session_mcp.sql"))?;
+            }
+            if version < 21 {
+                migration.batch(include_str!("execution_attachments.sql"))?;
                 migration.execute(
                     "UPDATE pilsner_hub_schema_version SET version=?1 WHERE singleton=TRUE",
                     params![VERSION],
@@ -973,6 +983,25 @@ impl Store {
         event: Event,
         target: Option<ReplyTarget>,
     ) -> Result<Receipt> {
+        self.ingest_signed_with_attachments(
+            org,
+            delivery,
+            verified_signature,
+            event,
+            target,
+            Vec::new(),
+        )
+    }
+
+    pub(crate) fn ingest_signed_with_attachments(
+        &self,
+        org: &str,
+        delivery: &str,
+        verified_signature: &[u8],
+        event: Event,
+        target: Option<ReplyTarget>,
+        files: Vec<crate::attachments::Attachment>,
+    ) -> Result<Receipt> {
         let mut database = self.lock()?;
         let tx = database.transaction()?;
         require_org(&tx, org)?;
@@ -994,6 +1023,9 @@ impl Store {
             target.as_ref(),
             now_ms(),
         )?;
+        if !result.duplicate && !result.run_ids.is_empty() {
+            attachments::register(&tx, &result.receipt_id, connection, files)?;
+        }
         tx.execute(
             "INSERT INTO signed_deliveries VALUES(?1,?2,?3,?4)",
             params![org, connection, fingerprint.as_slice(), result.receipt_id],
@@ -1123,7 +1155,7 @@ impl Store {
               r.get::<String>(0)?,r.get::<String>(1)?,r.get::<String>(2)?,r.get::<String>(3)?,r.get::<i64>(4)?,r.get::<i64>(5)?,r.get::<Option<String>>(6)?,r.get::<bool>(7)?,r.get::<Option<i64>>(8)?
             ))
         ).optional()?.map(|(run_id,workspace,agent,prompt,deadline_ms,attempts,agent_id,project,idle_timeout_ms)| -> Result<_> {
-            Ok((Job{run_id,expected_cwd:None,output_schema:None,execution_mcp:None,session_mcp:None,workspace,agent:serde_json::from_str(&agent)?,prompt,deadline_ms,idle_timeout_ms,
+            Ok((Job{run_id,expected_cwd:None,output_schema:None,execution_mcp:None,session_mcp:None,attachments:Vec::new(),workspace,agent:serde_json::from_str(&agent)?,prompt,deadline_ms,idle_timeout_ms,
                 lease_token:token(),attempt:attempts+1,agent_id},project))
         }).transpose()?;
         if let Some((job, project)) = result.as_mut() {
@@ -1139,6 +1171,7 @@ impl Store {
             idle::first_claim(&tx, job, now)?;
             tx.execute("UPDATE runs SET state='leased',worker=?2,lease_verifier=?3,lease_until_ms=?4,attempts=?5,status_changed_ms=?6,resume_agent_id=?7 WHERE id=?1",
                 params![job.run_id,worker,digest(&job.lease_token).as_slice(),(now+LEASE_MS).min(job.deadline_ms),job.attempt,now,job.agent_id])?;
+            let parent = job.run_id.clone();
             if *project && let Some(step) = sequence::worker_job(&tx, &job.run_id)? {
                 job.run_id = step.id;
                 job.output_schema = step.schema;
@@ -1156,6 +1189,7 @@ impl Store {
                         .push_str(&format!("\n\nHub execution ID: {}", job.run_id));
                 }
             }
+            job.attachments = attachments::links(&tx, &self.bootstrap, job, &parent)?;
         }
         tx.commit()?;
         Ok(result.map(|(job, _)| job))
