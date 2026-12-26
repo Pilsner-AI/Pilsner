@@ -304,10 +304,7 @@ async fn paired_hosts_owner_policy_and_socket_observation_revocation() -> Result
         .as_str()
         .context("missing link route")?;
     let mut browser_errors = Vec::new();
-    for (client, code) in [
-        (&mut owner, "forbidden"),
-        (&mut visitor, "forbidden"),
-    ] {
+    for (client, code) in [(&mut owner, "forbidden"), (&mut visitor, "forbidden")] {
         let registration = request(client, json!({
             "type":"browser.host.register.request","hostKind":"desktop","supportedCommands":["list_tabs"]
         })).await?;
