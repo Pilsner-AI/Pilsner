@@ -1,5 +1,6 @@
 use crate::{
     approval::{ApprovalRequest, MAX_APPROVAL_SECONDS},
+    audit_hold::AuditHoldRange,
     audit_policy::AuditPolicy,
     enrollment::EnrollmentProof,
     fleet::{
@@ -206,6 +207,14 @@ impl Management {
                 "/v1/organizations/{org}/audit/delivery/{sink}",
                 get(audit_delivery_status),
             )
+            .route("/v1/organizations/{org}/audit-holds", get(audit_holds))
+            .route(
+                "/v1/organizations/{org}/audit-holds/{hold}",
+                get(audit_hold)
+                    .put(place_audit_hold)
+                    .delete(release_audit_hold)
+                    .layer(DefaultBodyLimit::max(1024)),
+            )
             .route(
                 "/v1/organizations/{org}/audit-policy",
                 get(audit_policy).put(set_audit_policy),
@@ -336,6 +345,12 @@ impl IntoResponse for ApiError {
             Self::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "request_too_large"),
             Self::Store(StoreError::WrongScope) => (StatusCode::FORBIDDEN, "wrong_scope"),
             Self::Store(StoreError::PolicyDenied) => (StatusCode::FORBIDDEN, "policy_denied"),
+            Self::Store(StoreError::AuditHoldNotFound) => {
+                (StatusCode::NOT_FOUND, "audit_hold_not_found")
+            }
+            Self::Store(StoreError::AuditHoldConflict) => {
+                (StatusCode::CONFLICT, "audit_hold_conflict")
+            }
             Self::Store(StoreError::AuditCapacity) => {
                 (StatusCode::SERVICE_UNAVAILABLE, "audit_capacity_exhausted")
             }
@@ -358,6 +373,7 @@ impl IntoResponse for ApiError {
             ),
             Self::Store(
                 StoreError::Signature(_)
+                | StoreError::InvalidAuditHold
                 | StoreError::InvalidPaging
                 | StoreError::InvalidRollout
                 | StoreError::InvalidEnrollment
@@ -716,6 +732,63 @@ async fn audit(
     state.authorize(&headers, &org, false)?;
     state
         .db(move |store, _| store.audit_events(&org, page.after, page.limit.unwrap_or(100)))
+        .await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AuditHoldPage {
+    after: Option<String>,
+    limit: Option<u32>,
+}
+
+async fn audit_holds(
+    State(state): State<Management>,
+    Path(org): Path<String>,
+    headers: HeaderMap,
+    Query(page): Query<AuditHoldPage>,
+) -> Result<impl IntoResponse, ApiError> {
+    state.authorize(&headers, &org, true)?;
+    let result = state
+        .db(move |store, _| {
+            store.audit_holds(&org, page.after.as_deref(), page.limit.unwrap_or(25))
+        })
+        .await?;
+    Ok(([(axum::http::header::CACHE_CONTROL, "no-store")], result))
+}
+
+async fn audit_hold(
+    State(state): State<Management>,
+    Path((org, hold)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, ApiError> {
+    state.authorize(&headers, &org, true)?;
+    let result = state
+        .db(move |store, _| store.audit_hold(&org, &hold))
+        .await?;
+    Ok(([(axum::http::header::CACHE_CONTROL, "no-store")], result))
+}
+
+async fn place_audit_hold(
+    State(state): State<Management>,
+    Path((org, hold)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(range): Json<AuditHoldRange>,
+) -> Result<impl IntoResponse, ApiError> {
+    state.authorize(&headers, &org, true)?;
+    state
+        .db(move |store, now| store.place_audit_hold(&org, &hold, range, now))
+        .await
+}
+
+async fn release_audit_hold(
+    State(state): State<Management>,
+    Path((org, hold)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, ApiError> {
+    state.authorize(&headers, &org, true)?;
+    state
+        .db(move |store, now| store.release_audit_hold(&org, &hold, now))
         .await
 }
 

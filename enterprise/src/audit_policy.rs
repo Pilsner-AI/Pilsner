@@ -100,15 +100,21 @@ fn prune(
 ) -> Result<u64, StoreError> {
     let cutoff = now.saturating_sub(i64::from(policy.retention_days) * DAY);
     let floor = crate::audit_outbox::protected_floor(tx, org)?;
-    for sql in [
-        "DELETE FROM audit_targets WHERE sequence IN (SELECT sequence FROM audit WHERE organization_id=?1 AND at<?2 AND (?3 IS NULL OR sequence<=?3))",
-        "DELETE FROM audit_decisions WHERE sequence IN (SELECT sequence FROM audit WHERE organization_id=?1 AND at<?2 AND (?3 IS NULL OR sequence<=?3))",
-        "DELETE FROM audit_context WHERE sequence IN (SELECT sequence FROM audit WHERE organization_id=?1 AND at<?2 AND (?3 IS NULL OR sequence<=?3))",
-    ] {
-        tx.execute(sql, params![org, cutoff, floor])?;
+    let eligible = "SELECT a.sequence FROM audit a
+        WHERE a.organization_id=?1 AND a.at<?2 AND (?3 IS NULL OR a.sequence<=?3)
+        AND NOT EXISTS(
+            SELECT 1 FROM audit_holds h WHERE h.org=a.organization_id
+            AND h.released_at IS NULL AND h.first_sequence<=a.sequence
+            AND (h.last_sequence IS NULL OR a.sequence<=h.last_sequence)
+        )";
+    for table in ["audit_targets", "audit_decisions", "audit_context"] {
+        tx.execute(
+            &format!("DELETE FROM {table} WHERE sequence IN ({eligible})"),
+            params![org, cutoff, floor],
+        )?;
     }
     Ok(tx.execute(
-        "DELETE FROM audit WHERE organization_id=?1 AND at<?2 AND (?3 IS NULL OR sequence<=?3)",
+        &format!("DELETE FROM audit WHERE sequence IN ({eligible})"),
         params![org, cutoff, floor],
     )? as u64)
 }

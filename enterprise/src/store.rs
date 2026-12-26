@@ -71,6 +71,12 @@ pub enum StoreError {
     AuditCapacity,
     #[error("invalid audit outbox configuration")]
     InvalidAuditOutbox,
+    #[error("invalid audit hold")]
+    InvalidAuditHold,
+    #[error("audit hold not found")]
+    AuditHoldNotFound,
+    #[error("audit hold ID is already used with different bounds or has been released")]
+    AuditHoldConflict,
     #[error("another process is delivering this audit stream")]
     AuditDeliveryBusy,
     #[error("invalid, expired or already consumed machine enrollment")]
@@ -266,6 +272,23 @@ impl Store {
                 org TEXT PRIMARY KEY, retention_days INTEGER NOT NULL, redact_identifiers INTEGER NOT NULL,
                 pseudonymous_context INTEGER NOT NULL, salt TEXT NOT NULL
              ) STRICT;
+             CREATE TABLE IF NOT EXISTS audit_holds (
+                org TEXT NOT NULL, hold_id TEXT NOT NULL,
+                first_sequence INTEGER NOT NULL CHECK (first_sequence > 0),
+                last_sequence INTEGER CHECK (last_sequence >= first_sequence),
+                placed_at INTEGER NOT NULL, released_at INTEGER,
+                PRIMARY KEY (org,hold_id)
+             ) STRICT;
+             CREATE INDEX IF NOT EXISTS active_audit_holds
+                 ON audit_holds (org,first_sequence,last_sequence) WHERE released_at IS NULL;
+             CREATE TRIGGER IF NOT EXISTS audit_hold_delete_guard
+             BEFORE DELETE ON audit
+             WHEN EXISTS (
+                SELECT 1 FROM audit_holds h WHERE h.org=OLD.organization_id
+                AND h.released_at IS NULL AND h.first_sequence<=OLD.sequence
+                AND (h.last_sequence IS NULL OR OLD.sequence<=h.last_sequence)
+             )
+             BEGIN SELECT RAISE(ABORT, 'audit record is held'); END;
              CREATE TABLE IF NOT EXISTS audit_context (
                 sequence INTEGER PRIMARY KEY REFERENCES audit(sequence),
                 subject_fingerprint TEXT, resource_fingerprint TEXT

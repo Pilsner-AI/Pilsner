@@ -993,3 +993,374 @@ async fn enrolled_machine_uses_signed_policy_and_admin_approval_and_audit_is_ing
         assert!(!exported.contains(confidential));
     }
 }
+
+#[tokio::test]
+async fn audit_holds_preserve_overlapping_ranges_across_prune_export_and_restart() {
+    use pilsner_enterprise::identity::Principal;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join("audit-holds.sqlite");
+    let license_key = SigningKey::from_bytes(&[69; 32]);
+    let policy_key = SigningKey::from_bytes(&[70; 32]);
+    let restart = || open(&path, &license_key, &policy_key);
+    let store = restart();
+    const OTHER_ORG: &str = "other-organization";
+    const AGED: i64 = START + 2 * 86_400;
+    for org in [ORG, OTHER_ORG] {
+        let terms = LicenseTerms {
+            schema: 1,
+            license_id: "hold-fixture".into(),
+            organization_id: org.into(),
+            revision: 1,
+            not_before: START - 1,
+            expires_at: AGED + 10,
+            max_machines: 1,
+            machine_ids: BTreeSet::from([MACHINE.into()]),
+            revoked: false,
+        };
+        store
+            .install_license(
+                org,
+                &envelope(Domain::License, "license-fixture", &license_key, &terms),
+                START,
+            )
+            .unwrap();
+    }
+    let event_for = |store: &Store, org, name: &str, at| {
+        let user = store
+            .put_user(
+                org,
+                None,
+                Principal {
+                    id: String::new(),
+                    user_name: name.into(),
+                    display_name: None,
+                    external_id: None,
+                    active: true,
+                },
+                at,
+            )
+            .unwrap();
+        store
+            .audit_events(org, 0, 100)
+            .unwrap()
+            .into_iter()
+            .find(|event| event.object_id.as_deref() == Some(&user.id))
+            .unwrap()
+    };
+    let first = event_for(&store, ORG, "first", START);
+    let outside = event_for(&store, OTHER_ORG, "outside", START);
+    let second = event_for(&store, ORG, "second", START);
+    assert!(first.sequence < outside.sequence && outside.sequence < second.sequence);
+    drop(store);
+
+    // Reopen a database whose existing audit tables predate the hold schema.
+    let prior_schema = rusqlite::Connection::open(&path).unwrap();
+    prior_schema
+        .execute_batch(
+            "DROP TRIGGER audit_hold_delete_guard;
+         DROP TABLE audit_holds;",
+        )
+        .unwrap();
+    drop(prior_schema);
+    let time = Arc::new(AtomicI64::new(START + 1));
+    let local = Client::builder().no_proxy().build().unwrap();
+    let api = Service::start(management(restart(), time.clone())).await;
+    let holds = format!("{ORG_PATH}/audit-holds");
+    let a = format!("{holds}/case-a");
+    let b = format!("{holds}/case-b");
+    let a_range = json!({"first_sequence":first.sequence,"last_sequence":second.sequence});
+    let b_range = json!({"first_sequence":second.sequence});
+    for token in [READER, OTHER] {
+        api.json(
+            &local,
+            Method::PUT,
+            &a,
+            Some(token),
+            Some(a_range.clone()),
+            StatusCode::FORBIDDEN,
+        )
+        .await;
+    }
+    api.json(
+        &local,
+        Method::PUT,
+        &a,
+        Some(ADMIN),
+        Some(json!({"first_sequence":second.sequence,"last_sequence":first.sequence})),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    let placed = api
+        .json(
+            &local,
+            Method::PUT,
+            &a,
+            Some(ADMIN),
+            Some(a_range.clone()),
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(placed["first_sequence"], first.sequence);
+    assert_eq!(placed["last_sequence"], second.sequence);
+    assert_eq!(placed["placed_at"], START + 1);
+    assert!(placed["released_at"].is_null());
+    assert_eq!(
+        api.json(
+            &local,
+            Method::PUT,
+            &a,
+            Some(ADMIN),
+            Some(a_range.clone()),
+            StatusCode::OK
+        )
+        .await,
+        placed
+    );
+    api.json(
+        &local,
+        Method::PUT,
+        &a,
+        Some(ADMIN),
+        Some(b_range.clone()),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let open_ended = api
+        .json(
+            &local,
+            Method::PUT,
+            &b,
+            Some(ADMIN),
+            Some(b_range),
+            StatusCode::OK,
+        )
+        .await;
+    assert!(open_ended["last_sequence"].is_null());
+    let future = event_for(&restart(), ORG, "future", START + 2);
+    assert!(future.sequence > second.sequence);
+
+    // Old versions delete the child row and parent within the same prune transaction.
+    let mut legacy = rusqlite::Connection::open(&path).unwrap();
+    let tx = legacy.transaction().unwrap();
+    tx.execute(
+        "DELETE FROM audit_targets WHERE sequence=?1",
+        [first.sequence],
+    )
+    .unwrap();
+    let error = tx
+        .execute("DELETE FROM audit WHERE sequence=?1", [first.sequence])
+        .unwrap_err();
+    assert_eq!(
+        error.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::ConstraintViolation)
+    );
+    tx.rollback().unwrap();
+    drop(legacy);
+
+    time.store(AGED, SeqCst);
+    let policy =
+        json!({"retention_days":1,"redact_identifiers":false,"pseudonymous_context":false});
+    api.json(
+        &local,
+        Method::PUT,
+        &format!("{ORG_PATH}/audit-policy"),
+        Some(ADMIN),
+        Some(policy),
+        StatusCode::OK,
+    )
+    .await;
+    let sibling = restart();
+    sibling
+        .set_audit_policy(
+            OTHER_ORG,
+            pilsner_enterprise::audit_policy::AuditPolicy {
+                retention_days: 1,
+                ..Default::default()
+            },
+            AGED,
+        )
+        .unwrap();
+    assert!(
+        !sibling
+            .audit_events(OTHER_ORG, 0, 100)
+            .unwrap()
+            .contains(&outside)
+    );
+    drop(sibling);
+
+    drop(api);
+    let api = Service::start(management(restart(), time.clone())).await;
+    let get = |path: String| {
+        let api = &api;
+        let local = &local;
+        async move {
+            api.json(local, Method::GET, &path, Some(ADMIN), None, StatusCode::OK)
+                .await
+        }
+    };
+    assert_eq!(get(a.clone()).await, placed);
+    assert_eq!(get(format!("{holds}?limit=1")).await, json!([placed]));
+    assert_eq!(
+        get(format!("{holds}?after=case-a")).await,
+        json!([open_ended])
+    );
+    let export = || {
+        let api = &api;
+        let local = &local;
+        async move {
+            serde_json::from_value::<Vec<AuditEvent>>(
+                api.json(
+                    local,
+                    Method::GET,
+                    &format!("{ORG_PATH}/audit"),
+                    Some(READER),
+                    None,
+                    StatusCode::OK,
+                )
+                .await,
+            )
+            .unwrap()
+        }
+    };
+    let items = export().await;
+    assert!(items.contains(&first) && items.contains(&second) && items.contains(&future));
+    assert!(!items.iter().any(|event| event.kind == "license_installed"));
+    assert_eq!(
+        items
+            .iter()
+            .filter(|event| event.kind == "audit_hold_placed")
+            .count(),
+        2
+    );
+    assert_eq!(restart().prune_audit(ORG, AGED).unwrap(), 0);
+
+    time.store(AGED + 11, SeqCst); // Compliance actions remain available after license expiry.
+    api.json(
+        &local,
+        Method::DELETE,
+        &a,
+        Some(READER),
+        None,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    let released = api
+        .json(
+            &local,
+            Method::DELETE,
+            &a,
+            Some(ADMIN),
+            None,
+            StatusCode::OK,
+        )
+        .await;
+    assert_eq!(released["released_at"], AGED + 11);
+    assert_eq!(
+        api.json(
+            &local,
+            Method::DELETE,
+            &a,
+            Some(ADMIN),
+            None,
+            StatusCode::OK
+        )
+        .await,
+        released
+    );
+    api.json(
+        &local,
+        Method::PUT,
+        &a,
+        Some(ADMIN),
+        Some(a_range),
+        StatusCode::CONFLICT,
+    )
+    .await;
+    assert_eq!(restart().prune_audit(ORG, AGED + 11).unwrap(), 1);
+    let items = export().await;
+    assert!(!items.contains(&first));
+    assert!(items.contains(&second) && items.contains(&future));
+    assert_eq!(
+        items
+            .iter()
+            .filter(|event| event.kind == "audit_hold_released")
+            .count(),
+        1
+    );
+
+    api.json(
+        &local,
+        Method::DELETE,
+        &b,
+        Some(ADMIN),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    api.json(
+        &local,
+        Method::DELETE,
+        &format!("{holds}/missing"),
+        Some(ADMIN),
+        None,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    assert_eq!(restart().prune_audit(ORG, AGED + 11).unwrap(), 4);
+    let items = export().await;
+    assert!(!items.contains(&second) && !items.contains(&future));
+    assert_eq!(
+        items
+            .iter()
+            .filter(|event| event.kind == "audit_hold_released")
+            .count(),
+        2
+    );
+    assert!(get(b).await["released_at"].is_number());
+
+    let c = format!("{holds}/case-c");
+    let d = format!("{holds}/case-d");
+    let range = json!({"first_sequence":1});
+    let third = api
+        .json(
+            &local,
+            Method::PUT,
+            &c,
+            Some(ADMIN),
+            Some(range.clone()),
+            StatusCode::OK,
+        )
+        .await;
+    restart()
+        .configure_audit_outbox(ORG, 1, &["required".into()])
+        .unwrap();
+    api.json(
+        &local,
+        Method::DELETE,
+        &c,
+        Some(ADMIN),
+        None,
+        StatusCode::SERVICE_UNAVAILABLE,
+    )
+    .await;
+    assert_eq!(get(c).await, third);
+    api.json(
+        &local,
+        Method::PUT,
+        &d,
+        Some(ADMIN),
+        Some(range),
+        StatusCode::SERVICE_UNAVAILABLE,
+    )
+    .await;
+    api.json(
+        &local,
+        Method::GET,
+        &d,
+        Some(ADMIN),
+        None,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+}
