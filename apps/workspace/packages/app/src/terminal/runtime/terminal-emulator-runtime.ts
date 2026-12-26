@@ -975,6 +975,10 @@ export class TerminalEmulatorRuntime {
     this.terminal?.paste(text);
   }
 
+  selectedText(): string {
+    return this.terminal?.getSelection() ?? "";
+  }
+
   private isDispatchingUserInput(): boolean {
     return (this.userInputEvent?.eventPhase ?? Event.NONE) !== Event.NONE;
   }

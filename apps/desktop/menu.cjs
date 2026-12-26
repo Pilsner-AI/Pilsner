@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu } = require("electron");
+const { app, BrowserWindow, clipboard, Menu } = require("electron");
 
 function installMenu(ipcMain, { openWindow, activeBrowser, trustedFrame }) {
   const capturing = new WeakSet();
@@ -55,9 +55,15 @@ function installMenu(ipcMain, { openWindow, activeBrowser, trustedFrame }) {
     if (!trustedFrame(event) || input?.kind !== "terminal") return;
     const window = BrowserWindow.fromWebContents(event.sender);
     if (!window) return;
+    const selection = typeof input.selectionText === "string" &&
+      input.selectionText.length <= 1024 * 1024 ? input.selectionText : "";
     Menu.buildFromTemplate([
-      { role: "copy", enabled: input.hasSelection === true },
-      { role: "paste" },
+      { label: "Copy", id: "terminal-copy", enabled: selection.length > 0, click: () => {
+        if (!window.isDestroyed() && trustedFrame(event)) clipboard.writeText(selection);
+      } },
+      { label: "Paste", id: "terminal-paste", click: () => {
+        if (!window.isDestroyed() && trustedFrame(event)) window.webContents.paste();
+      } },
     ]).popup({ window });
   });
   app.on("browser-window-focus", (_event, window) => {

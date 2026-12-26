@@ -557,10 +557,11 @@ export default function TerminalEmulator({
       return;
     }
 
-    const hasSelection = Boolean(window.getSelection()?.toString());
+    const selectionText = runtimeRef.current?.selectedText() ?? "";
     void showContextMenu({
       kind: "terminal",
-      hasSelection,
+      hasSelection: selectionText.length > 0,
+      selectionText,
     });
   }, []);
 

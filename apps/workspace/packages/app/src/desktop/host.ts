@@ -96,7 +96,11 @@ export interface DesktopWebUtilsBridge {
 }
 
 export interface DesktopMenuBridge {
-  showContextMenu?: (input?: { kind?: "terminal"; hasSelection?: boolean }) => Promise<void>;
+  showContextMenu?: (input?: {
+    kind?: "terminal";
+    hasSelection?: boolean;
+    selectionText?: string;
+  }) => Promise<void>;
   setCapturingShortcut?: (capturing: boolean) => Promise<void>;
 }
 
