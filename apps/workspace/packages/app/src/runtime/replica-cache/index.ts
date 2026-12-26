@@ -403,6 +403,12 @@ const StoredTimelineSchema = z.strictObject({
       epoch: z.string(),
       startSeq: z.number().int().nonnegative(),
       endSeq: z.number().int().nonnegative(),
+      pageTail: z
+        .strictObject({
+          endSeq: z.number().int().nonnegative(),
+          visibleSeq: z.number().int().nonnegative(),
+        })
+        .optional(),
       activeSegmentStartSeq: z.number().int().nonnegative().optional(),
     })
     .nullable(),
@@ -946,6 +952,11 @@ function serializeTimeline(timeline: CachedTimeline): StoredTimeline | null {
     .map(serializeTimelineItem)
     .filter((item) => item !== null);
   const range = timeline.range;
+  const pageTail = range?.pageTail;
+  const storedVisibleEnd =
+    pageTail && range && pageTail.endSeq === range.endSeq && pageTail.visibleSeq < range.endSeq
+      ? pageTail.visibleSeq
+      : range?.endSeq;
   const canPersistCoverage =
     range !== null &&
     range.retainedRanges === undefined &&
@@ -956,9 +967,9 @@ function serializeTimeline(timeline: CachedTimeline): StoredTimeline | null {
         isTimelineItemStoredLosslessly(item) &&
         item.timelineCursor?.epoch === range.epoch &&
         item.timelineCursor.seq >= range.startSeq &&
-        item.timelineCursor.seq <= range.endSeq,
+        item.timelineCursor.seq <= (storedVisibleEnd ?? range.endSeq),
     ) &&
-    canonicalItems.some((item) => item.timelineCursor?.seq === range.endSeq);
+    canonicalItems.some((item) => item.timelineCursor?.seq === storedVisibleEnd);
   return {
     agentId: timeline.agentId,
     items,
@@ -967,6 +978,7 @@ function serializeTimeline(timeline: CachedTimeline): StoredTimeline | null {
           epoch: range.epoch,
           startSeq: range.startSeq,
           endSeq: range.endSeq,
+          ...(pageTail && storedVisibleEnd === pageTail.visibleSeq ? { pageTail } : {}),
           ...(range.activeSegmentStartSeq !== undefined
             ? { activeSegmentStartSeq: range.activeSegmentStartSeq }
             : {}),

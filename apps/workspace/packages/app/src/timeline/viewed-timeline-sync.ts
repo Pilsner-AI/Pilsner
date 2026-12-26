@@ -232,6 +232,41 @@ function clearAgentInitializingFlag(serverId: string, agentId: string): void {
   });
 }
 
+function withTimelinePageTail(
+  range: AgentTimelineCursorState | null,
+  previous: AgentTimelineCursorState | undefined,
+  payload: TimelineResponsePayload,
+  synchronized: boolean,
+  result: ProcessTimelineResponseOutput,
+): AgentTimelineCursorState | null {
+  if (!range) return null;
+  const visibleSeq = payload.entries.at(-1)?.seqEnd;
+  if (
+    synchronized &&
+    payload.direction !== "before" &&
+    range.epoch === payload.epoch &&
+    payload.startCursor &&
+    range.endSeq === payload.endCursor?.seq &&
+    range.endSeq === payload.window.maxSeq &&
+    visibleSeq !== undefined &&
+    visibleSeq >= range.startSeq &&
+    visibleSeq < range.endSeq &&
+    !result.sideEffects.some(({ type }) => type === "catch_up")
+  ) {
+    return { ...range, pageTail: { endSeq: range.endSeq, visibleSeq } };
+  }
+  const pageTail = previous?.pageTail;
+  if (
+    !payload.reset &&
+    previous?.epoch === range.epoch &&
+    pageTail?.endSeq === range.endSeq &&
+    pageTail.visibleSeq >= range.startSeq
+  ) {
+    return { ...range, pageTail };
+  }
+  return range;
+}
+
 function commitProcessedTimeline(input: {
   serverId: string;
   payload: TimelineResponsePayload;
@@ -254,7 +289,13 @@ function commitProcessedTimeline(input: {
     store.applyAgentTimelineResponseState(serverId, agentId, {
       items: result.tail,
       head: result.head,
-      range: result.cursorChanged ? (result.cursor ?? null) : (currentCursor ?? null),
+      range: withTimelinePageTail(
+        result.cursorChanged ? (result.cursor ?? null) : (currentCursor ?? null),
+        currentCursor,
+        payload,
+        synchronized,
+        result,
+      ),
       older: result.older,
       newer:
         payload.direction === "before"

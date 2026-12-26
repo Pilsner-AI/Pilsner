@@ -447,6 +447,8 @@ export interface AgentTimelineCursorState {
   epoch: string;
   startSeq: number;
   endSeq: number;
+  /** A complete daemon page can end after its final displayable row. */
+  pageTail?: { endSeq: number; visibleSeq: number };
   activeSegmentStartSeq?: number;
   retainedRanges?: Array<{
     startSeq: number;

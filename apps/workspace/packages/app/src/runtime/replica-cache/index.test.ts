@@ -258,6 +258,29 @@ it("keeps the unsettled turn with the cached messages", async () => {
   expect(await createCache(storage).readTimeline(SERVER_ID, "agent-1")).toEqual(cached);
 });
 
+it("persists a daemon page cursor beyond its final stored visible row", async () => {
+  const storage = new MemoryStorage();
+  const writer = createCache(storage);
+  const range = { epoch: "epoch-1", startSeq: 1, endSeq: 15 };
+  const certified = {
+    ...timeline(),
+    range: { ...range, pageTail: { endSeq: 15, visibleSeq: 12 } },
+  };
+  writer.commitTimeline(SERVER_ID, "agent-1", certified);
+  await writer.flush();
+  expect(await createCache(storage).readTimeline(SERVER_ID, "agent-1")).toEqual(certified);
+
+  for (const invalidRange of [range, { ...certified.range, endSeq: 16 }]) {
+    writer.commitTimeline(SERVER_ID, "agent-1", { ...certified, range: invalidRange });
+    await writer.flush();
+    expect(await createCache(storage).readTimeline(SERVER_ID, "agent-1")).toEqual({
+      ...certified,
+      range: null,
+      hasOlder: false,
+    });
+  }
+});
+
 function commitDirectory(
   cache: ReplicaCache,
   serverId: string,
