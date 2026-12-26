@@ -374,6 +374,9 @@ pub(super) fn as_frame(
         "turn_started" => json!({"type":"turn_started","provider":provider}),
         "completed" => {
             let mut event = json!({"type":"turn_completed","provider":provider});
+            if e.data["nextTurnPending"] == true {
+                event["nextTurnPending"] = json!(true);
+            }
             if let Some(usage) = e.data.get("usage") {
                 event["usage"] = usage.clone();
             }

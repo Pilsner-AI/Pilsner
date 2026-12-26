@@ -1280,7 +1280,7 @@ impl Store {
     ) -> Result<Event> {
         let started = timing.is_some().then(Instant::now);
         let tx = self.0.transaction()?;
-        let ev = append(&tx, agent, kind, &data)?;
+        let mut ev = append(&tx, agent, kind, &data)?;
         match kind {
             "usage_updated" => {
                 ensure!(data["usage"].is_object(), "invalid usage snapshot");
@@ -1339,6 +1339,11 @@ impl Store {
                     "idle"
                 };
                 let deferred = (started && next && kind == "completed").then_some(&ev.at);
+                // This live handoff hint belongs to the exact terminal transaction,
+                // not a later snapshot or a replay of historical events.
+                if deferred.is_some() {
+                    ev.data["nextTurnPending"] = json!(true);
+                }
                 tx.execute(
                     "UPDATE agents SET status=?1, deferred_finish_at=
                          CASE WHEN ?3 THEN deferred_finish_at ELSE ?4 END WHERE id=?2",

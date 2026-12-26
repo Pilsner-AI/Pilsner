@@ -731,6 +731,9 @@ fn deferred_attention_is_published_when_the_last_follow_up_is_removed() -> anyho
     let (first, _) = db.enqueue(&id, "follow-up-first", "First")?;
     let (last, _) = db.enqueue(&id, "follow-up-last", "Last")?;
     let done = db.record(&id, "completed", json!({}))?;
+    assert_eq!(done.data["nextTurnPending"], true);
+    let persisted = db.timeline(&id, done.seq - 1, 1)?;
+    assert!(persisted[0].data.get("nextTurnPending").is_none());
     assert!(!db.update_pending(&id, &first, "remove", None)?);
     assert_eq!(db.agent(&id)?.status, "initializing");
     assert!(db.agent(&id)?.attention_reason.is_none());
