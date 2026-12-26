@@ -47,6 +47,18 @@ pub(crate) fn validate_terminal_profiles(profiles: &[TerminalProfile]) -> Result
     Ok(())
 }
 
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct UsageSetting {
+    pub enabled: bool,
+}
+
+impl Default for UsageSetting {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
+}
+
 #[derive(Clone, Default, Deserialize, Serialize, PartialEq)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct MetadataGeneration {
@@ -322,6 +334,7 @@ pub struct Config {
     pub(crate) dictation: Option<super::voice::Command>,
     pub dictation_partials: bool,
     pub idle_runtime_cleanup: bool,
+    pub(crate) usage: UsageSetting,
     pub voice_input: bool,
     pub speech_enabled: bool,
     pub mobile_push_delivery: bool,
@@ -351,6 +364,7 @@ impl Default for Config {
             dictation: None,
             dictation_partials: false,
             idle_runtime_cleanup: true,
+            usage: UsageSetting::default(),
             voice_input: false,
             speech_enabled: true,
             mobile_push_delivery: false,

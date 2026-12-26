@@ -22,7 +22,17 @@ pub(super) fn agent_usage(sample: &ProviderUsage) -> Option<Value> {
 }
 
 impl Host {
+    // A toggle drops cached reports and cancels pending reads, including profile lookups.
+    pub(super) fn replace_usage_service(&self, enabled: bool) {
+        self.usage
+            .send_replace(Arc::new(pilsner_usage::UsageService::new(
+                &self.home, enabled,
+            )));
+    }
+
     pub(super) async fn usage_messages(&self, request: &Value) -> Result<Vec<Value>> {
+        let mut updates = self.usage.subscribe();
+        let service = updates.borrow_and_update().clone();
         let scope = if let Some(id) = request["agentId"].as_str() {
             let id = id.to_owned();
             self.db
@@ -42,10 +52,15 @@ impl Host {
         } else {
             None
         };
-        self.usage
-            .wire(request, scope.as_ref())
-            .await
-            .context("invalid usage request")
+        tokio::select! {
+            biased;
+            _ = updates.changed() => {
+                // Never retry against a newly enabled service without a fresh request.
+                pilsner_usage::UsageService::new(&self.home, false).wire(request, None).await
+            }
+            frames = service.wire(request, scope.as_ref()) => frames,
+        }
+        .context("invalid usage request")
     }
 
     pub(super) async fn usage_reports(&self, mut args: Value) -> Result<Value> {

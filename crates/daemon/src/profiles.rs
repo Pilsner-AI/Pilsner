@@ -128,7 +128,13 @@ impl Host {
         {
             return Ok(result);
         }
-        let reports = self.usage.for_profiles(&targets).await;
+        let mut updates = self.usage.subscribe();
+        let service = updates.borrow_and_update().clone();
+        let reports = tokio::select! {
+            biased;
+            _ = updates.changed() => return Ok(result),
+            reports = service.for_profiles(&targets) => reports,
+        };
         actor.check(self.policy.as_ref(), "provider.tools.profiles", args)?;
         if reports.is_empty()
             || actor

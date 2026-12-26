@@ -73,6 +73,11 @@ impl Host {
                 next.agent_profiles != current.agent_profiles,
             ),
             (
+                "metadataGeneration",
+                next.metadata_generation != current.metadata_generation,
+            ),
+            ("usage", next.usage != current.usage),
+            (
                 "terminalProfiles",
                 next.terminal_profiles != current.terminal_profiles,
             ),
@@ -123,12 +128,21 @@ impl Host {
         let changed = next.password_file != current.password_file
             || self.password_sessions.changed(&next.file_revision)
             || next.password_verifier != current.password_verifier;
+        if current.usage != next.usage {
+            self.replace_usage_service(next.usage.enabled);
+        }
         *current = next;
         self.publish_idle_runtime_cleanup(current.idle_runtime_cleanup);
         if applied.iter().any(|key| {
             matches!(
                 *key,
-                "idleRuntimeCleanup" | "agentProfiles" | "terminalProfiles" | "providers" | "tools"
+                "idleRuntimeCleanup"
+                    | "agentProfiles"
+                    | "terminalProfiles"
+                    | "providers"
+                    | "tools"
+                    | "usage"
+                    | "metadataGeneration"
             )
         }) {
             let _ = self.events.send(json!({"daemonSettingsChanged":true,

@@ -579,6 +579,7 @@ async fn authenticate(
             "pilsnerDaemonSettings",
             "agentProfiles",
             "metadataGenerationInstructions",
+            "usageSetting",
             "idleRuntimeCleanupSetting",
             "providerRemoval",
         ] {

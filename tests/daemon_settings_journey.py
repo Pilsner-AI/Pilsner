@@ -23,7 +23,7 @@ GET = "get_daemon_config_request"
 SET = "set_daemon_config_request"
 CHANGED = "daemon_config_changed"
 EVENT = "status." + CHANGED
-FLAGS = ("agentProfiles", "idleRuntimeCleanupSetting", "pilsnerDaemonSettings", "metadataGenerationInstructions")
+FLAGS = ("agentProfiles", "idleRuntimeCleanupSetting", "pilsnerDaemonSettings", "metadataGenerationInstructions", "usageSetting")
 LAUNCH = "fixture-private-launch"
 ENV = "fixture-private-env"
 PROFILE = "fixture-private-profile"
@@ -221,7 +221,11 @@ def exercise(binary, root, sdk):
             request(visitor, SET, rejected="forbidden", config={"idleRuntimeCleanup": False})
             request(visitor, SET, rejected="forbidden", config={"terminalProfiles": [terminal_profile]})
             request(visitor, SET, rejected="forbidden", config={"metadataGeneration": {"instructions": "denied"}})
+            request(visitor, SET, rejected="forbidden", config={"usage": {"enabled": False}})
             for patch in (
+                {"usage": {}},
+                {"usage": {"enabled": "yes"}},
+                {"usage": {"enabled": True, "command": "denied"}},
                 {"metadataGeneration": {}},
                 {"metadataGeneration": {"instructions": 7}},
                 {"metadataGeneration": {"instructions": "x" * 32769}},
@@ -246,7 +250,24 @@ def exercise(binary, root, sdk):
             quiet(observer)
             quiet(visitor)
 
-            patch = {"idleRuntimeCleanup": False, "agentProfiles": [updated_profile],
+            # Block a real manual usage probe and switch the host off from a second socket.
+            usage_probe = root / "usage-blocked"
+            usage_probe.write_text("#!/bin/sh\n: > usage-started\nexec /bin/sleep 15\n")
+            usage_probe.chmod(0o700)
+            usage_source = home / "data/usage-sources.json"
+            usage_source.write_text(json.dumps({"version": 1, "accounts": [{
+                "source": "antigravity", "key": "delayed", "manual": True,
+                "cli": {"executable": str(usage_probe)},
+            }]}))
+            pending_usage = str(uuid4())
+            observer.send("usage.list_reports.request", requestId=pending_usage,
+                          reportIds=["antigravity:delayed"], forceRefresh=True)
+            deadline = time.monotonic() + 5
+            while not (home / "usage-started").is_file():
+                assert time.monotonic() < deadline, "Manual usage request was not started"
+                time.sleep(0.02)
+
+            patch = {"idleRuntimeCleanup": False, "usage": {"enabled": False}, "agentProfiles": [updated_profile],
                      "metadataGeneration": {"providers": [{"provider": "codex", "model": "fixture-model"},
                                                           {"provider": "claude", "thinkingOptionId": "high"}]},
                      "providers": {"codex": {"enabled": True, "shownModels": ["fixture-model"],
@@ -254,6 +275,12 @@ def exercise(binary, root, sdk):
                                                                   "label": "Fixture model"}]}}}
             persisted = request(writer, SET, config=patch)["config"]
             assert persisted["idleRuntimeCleanup"] is False
+            assert persisted["usage"] == {"enabled": False}
+            stopped = server_message(observer, lambda msg: msg.get("payload", {}).get("requestId") == pending_usage,
+                                     timeout=5)
+            assert stopped["type"] == "usage.list_reports.response", "Old report delivered after disabling usage"
+            assert stopped["payload"]["error"] == "Usage is off on this host."
+            usage_source.unlink()
             assert persisted["agentProfiles"] == [updated_profile]
             assert persisted["metadataGeneration"] == patch["metadataGeneration"]
             for key, value in patch["providers"]["codex"].items():
@@ -264,13 +291,15 @@ def exercise(binary, root, sdk):
             persisted = request(writer, SET, config={"metadataGeneration": {"instructions": "  Brief titles.  "}})["config"]
             assert persisted["metadataGeneration"] == {**patch["metadataGeneration"], "instructions": "Brief titles."}
             assert changed(writer) == changed(observer) == persisted
+            assert request(observer, "usage.list_reports.request")["error"] == "Usage is off on this host."
+            request(observer, "provider.usage.list.request", rejected="provider_usage_list_failed")
             visitor_read(visitor)
             quiet(visitor)
             assert_preserved()
 
             # Touch each editable family through the file, then attempt the same live patch.
             unchanged = config.read_bytes()
-            for family in ("idleRuntimeCleanup", "agentProfiles", "metadataGeneration", "providers"):
+            for family in ("idleRuntimeCleanup", "agentProfiles", "metadataGeneration", "usage", "providers"):
                 external = deepcopy(on_disk())
                 if family == "idleRuntimeCleanup":
                     external[family] = True
@@ -278,6 +307,8 @@ def exercise(binary, root, sdk):
                     external[family] = [baseline_profile]
                 elif family == "metadataGeneration":
                     external[family] = {"providers": []}
+                elif family == "usage":
+                    external[family] = {"enabled": True}
                 else:
                     external[family]["codex"]["disabled"] = True
                 config.write_text(json.dumps(external))
@@ -330,6 +361,9 @@ def exercise(binary, root, sdk):
             cleared = request(current, SET, config={"metadataGeneration": {"instructions": ""}})["config"]
             assert cleared["metadataGeneration"] == patch["metadataGeneration"]
             assert on_disk()["metadataGeneration"] == patch["metadataGeneration"]
+            assert request(current, "usage.list_reports.request")["error"] == "Usage is off on this host."
+            request(current, SET, config={"usage": {"enabled": True}})
+            assert request(current, "usage.list_reports.request")["error"] is None
             visitor_read(visitor)
             ping(visitor)
         assert_preserved()
