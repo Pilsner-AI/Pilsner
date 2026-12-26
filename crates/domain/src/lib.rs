@@ -61,6 +61,8 @@ pub struct Agent {
     pub metadata: std::collections::BTreeMap<String, serde_json::Value>,
     pub title: String,
     pub status: String,
+    #[serde(skip)]
+    pub next_turn_pending: bool,
     pub session_id: Option<String>,
     pub parent_id: Option<String>,
     pub background: bool,

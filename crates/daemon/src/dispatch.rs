@@ -481,6 +481,7 @@ impl Host {
                         metadata,
                         title,
                         status: "idle".into(),
+                        next_turn_pending: false,
                         session_id: None,
                         parent_id,
                         background,

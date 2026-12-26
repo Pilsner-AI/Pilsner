@@ -178,6 +178,7 @@ impl Host {
                     metadata: Default::default(),
                     title: String::new(),
                     status: "idle".into(),
+                    next_turn_pending: false,
                     parent_id: None,
                     background: false,
                     archived: false,

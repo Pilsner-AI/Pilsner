@@ -73,6 +73,7 @@ pub(crate) fn agent(r: &Row<'_>) -> Result<Agent> {
             })?,
         title: r.get(4)?,
         status: r.get(5)?,
+        next_turn_pending: r.get::<_, Option<String>>("deferred_finish_at")?.is_some(),
         session_id: r.get(6)?,
         parent_id: r.get(7)?,
         background: r.get(8)?,

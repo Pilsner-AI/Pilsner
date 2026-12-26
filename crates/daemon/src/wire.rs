@@ -176,6 +176,10 @@ fn snapshot(a: &Agent, w: &Workspace) -> Value {
        "supportsReasoningStream":true,"supportsToolInvocations":true},"currentModeId":a.mode_id,
        "thinkingOptionId":a.thinking_option_id,
        "availableModes":[],"pendingPermissions":[],"persistence":null,"labels":a.labels,"archivedAt":a.archived_at});
+    if a.status == "initializing" && a.next_turn_pending {
+        result["activeTurn"] = Value::Null;
+        result["nextTurnPending"] = json!(true);
+    }
     if let Some(usage) = &a.last_usage {
         result["lastUsage"] = usage.clone();
     }

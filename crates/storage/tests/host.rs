@@ -19,6 +19,7 @@ fn prepare(db: &mut Store) -> anyhow::Result<Agent> {
         workspace_id: w.id,
         title: "Review".into(),
         status: "idle".into(),
+        next_turn_pending: false,
         provider: "codex".into(),
         model: None,
         mode_id: None,
@@ -736,6 +737,7 @@ fn deferred_attention_is_published_when_the_last_follow_up_is_removed() -> anyho
     assert!(persisted[0].data.get("nextTurnPending").is_none());
     assert!(!db.update_pending(&id, &first, "remove", None)?);
     assert_eq!(db.agent(&id)?.status, "initializing");
+    assert!(db.agent(&id)?.next_turn_pending);
     assert!(db.agent(&id)?.attention_reason.is_none());
     drop(db);
 
@@ -743,6 +745,7 @@ fn deferred_attention_is_published_when_the_last_follow_up_is_removed() -> anyho
     assert!(db.update_pending(&id, &last, "remove", None)?);
     let agent = db.agent(&id)?;
     assert_eq!(agent.status, "idle");
+    assert!(!agent.next_turn_pending);
     assert_eq!(agent.attention_reason.as_deref(), Some("finished"));
     assert_eq!(agent.attention_timestamp.as_deref(), Some(done.at.as_str()));
 
