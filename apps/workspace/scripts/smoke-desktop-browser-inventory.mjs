@@ -19,12 +19,18 @@ const env = { ...process.env, PILSNER_HOME: home, PILSNER_DESKTOP_LOCAL: "1",
   XDG_CONFIG_HOME: join(profile, "config"), XDG_CACHE_HOME: join(profile, "cache"),
   XDG_DATA_HOME: join(profile, "data") };
 delete env.PILSNER_DESKTOP_RENDERER;
-env.PILSNER_DESKTOP_BROWSER_AUTOMATION = mode === "--observe" ? "1" : "0";
+const observeEnabled = mode === "--observe" || mode === "--click";
+env.PILSNER_DESKTOP_BROWSER_AUTOMATION = observeEnabled ? "1" : "0";
+env.PILSNER_DESKTOP_BROWSER_ACTIONS = mode === "--click" ? "1" : "0";
 const cli = (...args) => JSON.parse(execFileSync(binary, ["--home", home, "--json", ...args],
   { env, timeout: 20000, encoding: "utf8" }));
 const guest = createServer((_request, response) => {
   response.setHeader("Content-Type", "text/html");
-  response.end("<!doctype html><title>Disposable browser inventory fixture</title><h1>Local page</h1><button>Fixture control</button><input type=password value=fixture-password>");
+  response.end(`<!doctype html><title>Disposable browser inventory fixture</title>
+    <h1>Local page</h1><button>Fixture control</button><input type=password value=fixture-password><p></p>
+    <script>document.querySelector("button").addEventListener("click", event => {
+      document.querySelector("p").textContent = event.isTrusted ? "Trusted click received" : "Untrusted click received";
+    });</script>`);
 });
 let app;
 let socket;
@@ -56,6 +62,11 @@ try {
   }
   const address = page.getByRole("textbox", { name: "Browser URL" });
   await page.locator("webview[data-registered-partition]").first().waitFor({ state: "attached" });
+  await page.waitForFunction(() => {
+    const view = document.querySelector("webview[data-registered-partition]");
+    try { return view?.getURL() === "about:blank" && !view.isLoading(); }
+    catch { return false; }
+  });
   await address.fill(localUrl);
   await address.press("Enter");
   const credential = readFileSync(join(home, "runtime/local-credential"), "utf8").trim();
@@ -69,7 +80,7 @@ try {
   async function query(message) {
     const requestId = String(++seq);
     socket.send(JSON.stringify({ type: "session", message: { ...message, requestId } }));
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < 150; i++) {
       const reply = frames.find(frame => frame.message?.payload?.requestId === requestId);
       if (reply) return reply.message;
       await delay(50);
@@ -103,7 +114,7 @@ try {
   const observe = (command, args = {}, workspaceId = target.id) => query({
     type: "browser.automation.request", workspaceId, command: { command, args: { browserId, ...args } },
   });
-  if (mode !== "--observe") {
+  if (!observeEnabled) {
     assert.equal((await observe("snapshot")).payload.code, "browser_no_host");
     console.log("PASS: the Desktop does not advertise or serve snapshots by default");
   } else {
@@ -121,6 +132,29 @@ try {
     assert.equal((await observe("wait", { url: "/fixture", timeoutMs: 200 })).payload.result?.matched, "url");
     assert.equal((await observe("wait", { text: "Absent", timeoutMs: 100 })).payload.code, "browser_timeout");
     console.log("PASS: Rust relays a real ARIA snapshot plus bounded text and URL waits");
+    const ref = /button "Fixture control".*(@e\d+)/.exec(result.snapshot)?.[1];
+    assert.ok(ref);
+    if (mode === "--click") {
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].focus());
+      assert.equal((await observe("click", { ref, button: "right" })).payload.code, "invalid_request");
+      assert.equal((await observe("click", { ref }, other.id)).payload.code, "browser_tab_not_found");
+      assert.equal((await observe("click", { ref: "@e999999999" })).payload.code, "browser_stale_ref");
+      assert.equal((await observe("snapshot")).type, "browser.automation.response");
+      const clicked = await observe("click", { ref });
+      assert.deepEqual(clicked.payload.result, { command: "click", browserId, ref });
+      assert.equal((await observe("wait", { text: "Trusted click received", timeoutMs: 1000 })).payload.result?.matched, "text");
+      assert.equal((await observe("click", { ref })).payload.code, "browser_stale_ref");
+      console.log("PASS: opt-in Rust click sends trusted input to the selected guest and consumes the snapshot.");
+
+      assert.equal((await observe("snapshot")).type, "browser.automation.response");
+      await address.focus();
+      await address.dispatchEvent("compositionstart", { bubbles: true, data: "composing" });
+      assert.equal((await observe("click", { ref })).payload.code, "browser_denied");
+      await address.dispatchEvent("compositionend", { bubbles: true, data: "" });
+      console.log("PASS: a composing workspace input rejects the browser click.");
+    } else {
+      assert.equal((await observe("click", { ref })).payload.code, "browser_no_host");
+    }
     assert.equal((await observe("snapshot", {}, other.id)).payload.code, "browser_tab_not_found");
     assert.equal((await observe("evaluate", { expression: "document.title" })).payload.code, "invalid_request");
     assert.equal((await observe("wait", { text: "Local page", url: "/fixture" })).payload.code, "invalid_request");

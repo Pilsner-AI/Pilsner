@@ -232,6 +232,8 @@ function open({ route = null, projectPath = null } = {}) {
         ...(bridge ? ["--pilsner-server-id=" + bridge.serverId] : []),
         ...(bridge && process.env.PILSNER_DESKTOP_BROWSER_AUTOMATION === "1"
           ? ["--pilsner-browser-automation"] : []),
+        ...(bridge && process.env.PILSNER_DESKTOP_BROWSER_AUTOMATION === "1" &&
+          process.env.PILSNER_DESKTOP_BROWSER_ACTIONS === "1" ? ["--pilsner-browser-actions"] : []),
       ],
     },
   });

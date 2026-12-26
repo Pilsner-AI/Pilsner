@@ -32,6 +32,7 @@ interface FocusGuardIpc {
 export async function guardHostPointerFocus(input: {
   hostContents: FocusGuardHostWebContents;
   browserId: string;
+  authorize?: (event: { sender: { id: number } }) => boolean;
   ipc?: FocusGuardIpc;
   timeoutMs?: number;
 }): Promise<PointerFocusGuardResult> {
@@ -60,7 +61,8 @@ export async function guardHostPointerFocus(input: {
     resolveOutcome(next);
   };
   const onReady = (event: { sender: { id: number } }, reply: unknown): void => {
-    if (event.sender.id !== hostId || typeof reply !== "object" || reply === null) {
+    if (event.sender.id !== hostId || input.authorize?.(event) === false ||
+        typeof reply !== "object" || reply === null) {
       return;
     }
     const record = reply as Record<string, unknown>;

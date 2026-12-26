@@ -19,6 +19,7 @@ struct BrowserHost {
     tx: mpsc::Sender<Job>,
     snapshot: bool,
     wait: bool,
+    click: bool,
 }
 
 impl BrowserHost {
@@ -27,6 +28,7 @@ impl BrowserHost {
             "list_tabs" => true,
             "snapshot" => self.snapshot,
             "wait" => self.wait,
+            "click" => self.click,
             _ => false,
         }
     }
@@ -82,6 +84,8 @@ fn error(kind: &str, id: &Value, code: &str) -> Value {
         "browser_tab_not_found" => "Select the browser tab in its workspace first.",
         "browser_timeout" => "The desktop browser did not respond before the deadline.",
         "browser_unknown_error" => "The selected browser tab could not complete the request.",
+        "browser_stale_ref" => "Take a fresh snapshot before clicking that browser element.",
+        "browser_denied" => "The selected tab cannot receive browser input right now.",
         _ => "The desktop browser host is unavailable.",
     };
     catalog_error(kind, id, code, text)
@@ -153,6 +157,7 @@ impl Socket {
                 tx,
                 snapshot: commands.iter().any(|item| item == "snapshot"),
                 wait: commands.iter().any(|item| item == "wait"),
+                click: commands.iter().any(|item| item == "click"),
             },
         );
         self.0 = Some(Registration {
@@ -263,6 +268,7 @@ fn automation_command(command: &Value) -> Option<Value> {
     }
     match name {
         "snapshot" if args.len() == 1 => Some(command.clone()),
+        "click" if args.len() == 2 && valid_ref(&command["args"]["ref"]) => Some(command.clone()),
         "wait" => {
             let count = ["text", "url"]
                 .into_iter()
@@ -283,6 +289,12 @@ fn automation_command(command: &Value) -> Option<Value> {
         }
         _ => None,
     }
+}
+
+fn valid_ref(value: &Value) -> bool {
+    bounded(value, 12)
+        .and_then(|value| value.strip_prefix("@e"))
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
 pub(super) async fn request(h: Arc<Host>, actor: Principal, local: bool, m: Value) -> Value {
@@ -332,6 +344,11 @@ pub(super) async fn request(h: Arc<Host>, actor: Principal, local: bool, m: Valu
         .collect::<Vec<_>>();
     if hosts.is_empty() {
         return error(kind, id, "browser_no_host");
+    }
+    // Observation may fan out. An input action must only reach one desktop, even if
+    // several opt-in windows claim an identical target.
+    if name == "click" && hosts.len() != 1 {
+        return error(kind, id, "browser_tab_not_found");
     }
     let mut replies = Vec::new();
     for (subscription, tx) in hosts {
@@ -432,6 +449,8 @@ async fn collect_automation(
                 Some("browser_unknown_error") if failure != "browser_timeout" => {
                     failure = "browser_unknown_error";
                 }
+                Some("browser_denied") if name == "click" => failure = "browser_denied",
+                Some("browser_stale_ref") if name == "click" => failure = "browser_stale_ref",
                 _ => {}
             }
             continue;
@@ -450,6 +469,12 @@ async fn collect_automation(
                 continue;
             }
             json!({"command":name,"browserId":browser,"matched":condition})
+        } else if name == "click" {
+            let reference = &command["args"]["ref"];
+            if result["ref"] != *reference {
+                continue;
+            }
+            json!({"command":name,"browserId":browser,"ref":reference})
         } else {
             let Some(snapshot) = result["snapshot"]
                 .as_str()

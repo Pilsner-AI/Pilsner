@@ -27,7 +27,8 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
     PaseoBrowserWebviewRegistry, PendingBrowserWindowOpenRequests,
     buildBrowserPopupWebPreferences, clearPaseoBrowserProfile, createBrowserProfileCatalog,
     createBrowserCaptureService, decideBrowserWindowOpenRequest, installBrowserWebviewSessionPermissions,
-    executeAutomationCommand, getPaseoBrowserProfileSessions, listBrowserPartitionDirectories, parseBrowserPartition,
+    executeAutomationCommand, getPaseoBrowserProfileSessions, guardHostPointerFocus,
+    listBrowserPartitionDirectories, parseBrowserPartition,
     pruneOrphanedBrowserProfilePartitions,
   } = require("./dist/browser-features.cjs");
   const windows = new WeakMap();
@@ -36,6 +37,7 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
   const guestOwners = new Map();
   const localServerId = () => endpoint()?.serverId;
   const automationEnabled = process.env.PILSNER_DESKTOP_BROWSER_AUTOMATION === "1";
+  const actionsEnabled = automationEnabled && process.env.PILSNER_DESKTOP_BROWSER_ACTIONS === "1";
   const registry = new PaseoBrowserWebviewRegistry();
   const keyboard = new BrowserKeyboard(registry);
   const pendingOpens = new PendingBrowserWindowOpenRequests();
@@ -145,6 +147,7 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
     const state = {
       guests: new Set(), popups: new Set(), tabs: new Map(), active: new Map(), menuBrowser: null,
       snapshots: automationEnabled ? new BrowserSnapshotEngine() : null, selectionVersion: 0,
+      clickSnapshot: null, clickInFlight: false,
     };
     windows.set(contents, state);
     const contentsId = contents.id;
@@ -180,11 +183,16 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
       }
       guestPartitions.set(guestId, matching[0]);
       guestOwners.set(guestId, contents);
+      const invalidateClickSnapshot = () => {
+        if (state.clickSnapshot?.guest === guest) state.clickSnapshot = null;
+      };
+      guest.on("did-start-navigation", invalidateClickSnapshot);
       if (parseBrowserPartition(matching[0])?.route === "host") {
         guest.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
       }
       attachWindowPolicy(guest, { sourceId: guestId, owner: contents, state, partitionName: matching[0] });
       guest.once("destroyed", () => {
+        invalidateClickSnapshot();
         state.guests.delete(guestId);
         guestPartitions.delete(guestId);
         guestOwners.delete(guestId);
@@ -357,7 +365,8 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
     }
     const command = request.command?.command;
     if (command !== "list_tabs") {
-      if (!automationEnabled || (command !== "snapshot" && command !== "wait")) {
+      if (!automationEnabled || !["snapshot", "wait", "click"].includes(command) ||
+          (command === "click" && !actionsEnabled)) {
         return failure("browser_unsupported", "This browser command is unavailable.");
       }
       const parsed = BrowserAutomationExecuteRequestSchema.safeParse(request);
@@ -365,7 +374,9 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
       const args = parsed.data.command.args;
       const id = args.browserId;
       if (!valid(id, browserId) || (command === "wait" &&
-          ((args.text?.length ?? args.url?.length ?? 0) > 512 || (args.timeoutMs ?? 0) > 5000))) {
+          ((args.text?.length ?? args.url?.length ?? 0) > 512 || (args.timeoutMs ?? 0) > 5000)) ||
+          (command === "click" && (args.ref.length > 12 || args.button !== "left" ||
+            args.doubleClick || args.modifiers.length > 0))) {
         return failure("browser_denied", "Invalid browser arguments.");
       }
       const selectionVersion = state.selectionVersion;
@@ -385,30 +396,75 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
       };
       const guest = selected();
       if (!guest) return failure("browser_tab_not_found", "Select the browser tab in its workspace first.");
+      const clickSnapshot = state.clickSnapshot;
+      const activeWindow = () => BrowserWindow.fromWebContents(event.sender)?.isFocused();
+      if (command === "snapshot") {
+        if (state.clickInFlight) return failure("browser_denied", "A browser click is in progress.");
+        state.clickSnapshot = null;
+      }
+      if (command === "click") {
+        if (state.clickInFlight || !activeWindow()) return failure("browser_denied", "The browser window cannot receive input.");
+        if (!clickSnapshot || clickSnapshot.guest !== guest || clickSnapshot.selectionVersion !== selectionVersion) {
+          return failure("browser_stale_ref", "Take a fresh browser snapshot before clicking.");
+        }
+        state.clickInFlight = true;
+      }
+      let attachedHere = false;
+      const current = () => selected() === guest && (command !== "click" ||
+        (activeWindow() && state.clickSnapshot === clickSnapshot));
       const scope = { serverId, workspaceId };
       const selectedRegistry = {
         getBrowserScope: target => target === id ? scope : null,
         getTabContents: target => target === id ? {
           getURL: () => {
-            if (selected() !== guest) throw new Error("The browser selection changed.");
+            if (!current()) throw new Error("The browser selection changed.");
             return guest.getURL();
           },
           getTitle: () => guest.getTitle(),
           isDestroyed: () => guest.isDestroyed(),
           executeJavaScript: code => {
-            if (selected() !== guest) throw new Error("The browser selection changed.");
+            if (!current()) throw new Error("The browser selection changed.");
             const bounded = command === "wait" ? "document.body?.innerText.slice(0, 1048576) ?? ''" : code;
             return guest.executeJavaScriptInIsolatedWorld(1041, [{ code: bounded }]);
           },
+          ...(command === "click" ? {
+            guardPointerFocus: () => guardHostPointerFocus({
+              hostContents: event.sender, browserId: id,
+              authorize: acknowledged => current() && stateFor(acknowledged) === state,
+            }),
+            async sendDebugCommand(method, params) {
+              if (!current() || !["Emulation.setFocusEmulationEnabled", "Input.dispatchMouseEvent"].includes(method)) {
+                throw new Error("The browser selection changed.");
+              }
+              if (!guest.debugger.isAttached()) {
+                guest.debugger.attach("1.3");
+                attachedHere = true;
+              } else if (!attachedHere) {
+                throw new Error("The browser debugger is busy.");
+              }
+              return guest.debugger.sendCommand(method, params);
+            },
+          } : {}),
         } : null,
       };
       try {
         const response = await executeAutomationCommand(parsed.data, selectedRegistry,
           { serverId, uploadRoot: null }, { snapshotEngine: state.snapshots });
-        if (selected() === guest) return response;
+        if (selected() === guest) {
+          if (command === "snapshot" && response.ok) state.clickSnapshot = { guest, selectionVersion };
+          return response;
+        }
       } catch {
         state.snapshots.clearBrowser(id);
         if (selected() === guest) return failure("browser_unknown_error", "The browser tab did not answer.");
+      } finally {
+        if (command === "click") {
+          state.clickInFlight = false;
+          state.clickSnapshot = null;
+          if (attachedHere && !guest.isDestroyed() && guest.debugger.isAttached()) {
+            guest.debugger.detach();
+          }
+        }
       }
       state.snapshots.clearBrowser(id);
       return failure("browser_tab_not_found", "The browser selection changed.");

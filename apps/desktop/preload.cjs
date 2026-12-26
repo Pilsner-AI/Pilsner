@@ -16,6 +16,7 @@ if (process.isMainFrame && process.argv.includes("--pilsner-navigation")) {
     "browser-shortcut": "paseo:event:browser-shortcut",
     "browser-shortcut-input": "paseo:event:browser-shortcut-input",
     "browser-new-tab-request": "paseo:event:browser-new-tab-request",
+    "browser-focus-guard": "paseo:event:browser-focus-guard",
     "browser-proxy-ticket-request": "paseo:event:browser-proxy-ticket-request",
     "browser-proxy-status": "paseo:event:browser-proxy-status",
   };
@@ -93,7 +94,8 @@ if (process.isMainFrame && initial) {
   Object.assign(desktop, {
     browserHostLabel: "Pilsner Desktop",
     browserAutomationCommands: process.argv.includes("--pilsner-browser-automation")
-      ? ["list_tabs", "snapshot", "wait"] : ["list_tabs"],
+      ? ["list_tabs", "snapshot", "wait",
+        ...(process.argv.includes("--pilsner-browser-actions") ? ["click"] : [])] : ["list_tabs"],
     browser: {
       profilePartition: "persist:paseo-browser",
       listProfiles: () => ipcRenderer.invoke("pilsner:browser:profiles"),
@@ -114,6 +116,7 @@ if (process.isMainFrame && initial) {
       setWorkspaceActiveBrowser: input => ipcRenderer.invoke("pilsner:browser:active", input),
       executeAutomationCommand: (request, context) =>
         ipcRenderer.invoke("pilsner:browser:inventory", request, context),
+      acknowledgeFocusGuard: input => ipcRenderer.send("paseo:browser:focus-guard-ready", input),
     },
   });
 }
