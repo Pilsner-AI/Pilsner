@@ -40,6 +40,11 @@ def provider():
         elif method == "turn/start":
             emit(id=request["id"], result={"turn": {"id": TURN}})
             notify("turn/started", turn={"id": TURN})
+            notify("item/started", item={"id": "private-compaction-a", "type": "contextCompaction"})
+            notify("thread/compacted")
+            notify("item/completed", item={"id": "private-compaction-a", "type": "contextCompaction"})
+            notify("item/started", item={"id": "private-compaction-b", "type": "contextCompaction"})
+            emit(method="thread/compacted", params={"threadId": THREAD, "turnId": "stale-turn"})
             notify("turn/plan/updated", plan=[
                 {"step": "Read fixture", "status": "completed"},
                 {"step": "Compare versions", "status": "inProgress"},
@@ -95,6 +100,8 @@ def acp_provider():
             update("tool_call", toolCallId="acp-fetch", kind="fetch", title="Fetch reference",
                    rawInput={"url": "https://example.invalid/reference"}, status="pending")
             update("tool_call_update", toolCallId="acp-fetch", status="failed")
+            update("tool_call", toolCallId="acp-generic", kind="other", title="Generic tool",
+                   rawInput={"private": SECRET}, status="completed")
             update("agent_message_chunk", content={"type": "text", "text": "ACP turn complete"})
             emit(id=request["id"], result={"stopReason": "end_turn"})
         else:
@@ -188,7 +195,7 @@ def exercise(binary, root):
                 all_frames = [frame for _, frame in peer.capture + legacy.capture]
                 assert all(frame["message"]["type"] != "assistant_chunk" for frame in all_frames)
                 assert all(secret not in json.dumps(all_frames) for secret in (
-                    SECRET, token, "shell-private-id", "private-child-id",
+                    SECRET, token, "shell-private-id", "private-child-id", "private-compaction-",
                 ))
                 capture[name] = {
                     "agent": agent,

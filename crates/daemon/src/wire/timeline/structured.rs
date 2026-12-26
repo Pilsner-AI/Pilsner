@@ -9,6 +9,11 @@ pub(super) fn item(data: &Value, provider: &str) -> Option<Value> {
     let kind = data["kind"].as_str()?;
     let payload = &data["payload"];
     match kind {
+        "codex_context_compaction" if provider == "codex" => {
+            let status = payload["status"].as_str()?;
+            matches!(status, "loading" | "completed")
+                .then(|| json!({"type":"compaction","status":status}))
+        }
         "codex_sub_agent" => {
             let mut row = tool(
                 provider,

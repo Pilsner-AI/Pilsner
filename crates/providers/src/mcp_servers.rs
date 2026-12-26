@@ -176,15 +176,15 @@ fn translate(
     Ok((Some(native), private))
 }
 
-pub(crate) fn check_acp(servers: &[Value], reported: &Value) -> Result<(), ProviderError> {
+pub(crate) fn check_acp(servers: &[Value], (http, sse): (bool, bool)) -> Result<(), ProviderError> {
     for server in servers {
         match server["type"].as_str() {
-            Some("http") if reported["http"] != true => {
+            Some("http") if !http => {
                 return Err(ProviderError::Unsupported(
                     "ACP HTTP MCP; choose an ACP provider that advertises HTTP MCP or remove the HTTP server",
                 ));
             }
-            Some("sse") if reported["sse"] != true => {
+            Some("sse") if !sse => {
                 return Err(ProviderError::Unsupported(
                     "ACP SSE MCP; choose an ACP provider that advertises SSE MCP or remove the SSE server",
                 ));

@@ -44,6 +44,10 @@ await withPinnedClients(deps, release, main, async (label, { WSOutboundMessageSc
       }
     }
     if (provider === "codex") {
+      const compactions = items => items.filter(item => item.type === "compaction").map(item => item.status);
+      assert.deepEqual(compactions(live), ["loading", "completed", "loading", "completed"]);
+      assert.deepEqual(compactions(canonical.entries.map(entry => entry.item)), compactions(live));
+      assert.equal(events.at(-2).event.item?.status, "completed");
       assert.deepEqual([...shapes.keys()], ["shell", "edit", "write", "search", "unknown", "plan", "sub_agent"]);
       assert.deepEqual(shapes.get("shell").map(item => item.status), ["running", "failed"]);
       assert.deepEqual(shapes.get("search").map(item => item.status), ["running", "canceled"]);
@@ -55,11 +59,13 @@ await withPinnedClients(deps, release, main, async (label, { WSOutboundMessageSc
       assert.match(shapes.get("read")[1].detail.content, /export function ConversationList/);
     } else {
       assert.equal(provider, "structured-acp");
-      assert.deepEqual([...shapes.keys()], ["read", "fetch"]);
+      assert.deepEqual([...shapes.keys()], ["read", "fetch", "plain_text"]);
       assert.deepEqual(shapes.get("read").map(item => [item.status, item.detail.filePath]),
         [["running", "source.txt"], ["completed", "source.txt"]]);
       assert.deepEqual(shapes.get("fetch").map(item => [item.status, item.detail.url]),
         [["running", "https://example.invalid/reference"], ["failed", "https://example.invalid/reference"]]);
+      assert.deepEqual(shapes.get("plain_text").map(item => [item.status, item.detail]),
+        [["completed", { type: "plain_text" }]]);
       assert.equal(tools.find(item => item.type === "todo").items[0].status, "in_progress");
     }
     for (const group of shapes.values()) {

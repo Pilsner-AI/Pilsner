@@ -12,15 +12,23 @@ import subprocess
 import sys
 import tempfile
 import time
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from mcp_fixture import FixtureHost
+from mcp_voice_journey import Wire
 
 
 ID = "workspace-fixture"
 PRIVATE = "synthetic-private-workspace-error"
 REQUEST = "workspace.setup.run.request"
 RESPONSE = "workspace.setup.run.response"
+STATUS_REQUEST = "workspace_setup_status_request"
+STATUS_RESPONSE = "workspace_setup_status_response"
+
+
+class SetupWire(Wire):
+    capture_inbound = {STATUS_REQUEST}
+    capture_outbound = {STATUS_RESPONSE}
 
 
 def peer(listener, scenario):
@@ -160,14 +168,17 @@ def exercise(binary, root):
     print("PASS: scoped, malformed, and SSH invocations fail before connecting")
 
 
-def recovery(binary, root):
+def recovery(binary, root, capture=None):
     home, repo = root / "isolated", root / "project"
     home.mkdir(mode=0o700)
     repo.mkdir()
     env = {"HOME": str(root), "PATH": os.defpath, "TMPDIR": str(root),
            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
     config = home / "config.json"
-    config.write_text(json.dumps({"listen": "127.0.0.1:0"}))
+    config_base = {"listen": "127.0.0.1:0", "providers": {
+        name: {"disabled": True, "probe": False} for name in ("claude", "codex", "copilot", "omp", "opencode", "pi")
+    }}
+    config.write_text(json.dumps(config_base))
 
     def cli(*args, fail=False):
         result = subprocess.run([binary, "--home", home, *args], text=True, env=env, cwd=repo,
@@ -184,12 +195,25 @@ def recovery(binary, root):
     git("add", "pilsner.json")
     git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "seed")
     with FixtureHost(binary, home, env) as host:
-        host.start()
+        endpoint = host.start()
         source = cli("--json", "workspace", "create", str(repo))["id"]
         row = cli("workspace", "create", "--path", str(repo), "--isolation", "worktree",
                   "--new-branch", "setup-interruption", "--base", "main", "--format", "json")
         wid, tree = row["workspaceId"], Path(row["cwd"])
-        config.write_text(json.dumps({"listen": "127.0.0.1:0", "trustedWorkspaces": [source, wid]}))
+        def assert_setup(expected_status):
+            token = (home / "runtime/local-credential").read_text().strip()
+            request = uuid4().hex
+            with SetupWire(endpoint["listen"], token, uuid4().hex, capture) as wire:
+                wire.send(STATUS_REQUEST, workspaceId=wid, requestId=request)
+                reply = wire.receive(STATUS_RESPONSE, request)
+            detail = reply["snapshot"]["detail"]
+            assert reply["snapshot"]["status"] == expected_status, reply
+            assert detail["type"] == "worktree_setup", detail
+            assert detail["worktreePath"] == str(tree), detail
+            assert detail["branchName"] == "setup-interruption", detail
+
+        assert_setup("blocked")
+        config.write_text(json.dumps({**config_base, "trustedWorkspaces": [source, wid]}))
         cli("--json", "daemon", "reload")
         setup = ("workspace", "setup", wid, "--json")
         assert cli(*setup)["status"] == "started"
@@ -198,7 +222,9 @@ def recovery(binary, root):
             assert time.monotonic() < end, "setup did not begin"
             time.sleep(0.02)
         assert cli(*setup)["status"] == "already_allowed"
-        host.restart()
+        assert_setup("running")
+        endpoint = host.restart()
+        assert_setup("failed")
         (tree / "release").touch()
         assert cli(*setup, fail=True)["error"]["code"] == "WORKSPACE_SETUP_FAILED"
         with sqlite3.connect((home / "data/pilsner.db").as_uri() + "?mode=ro", uri=True) as db:
@@ -211,8 +237,12 @@ def recovery(binary, root):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit(f"usage: {Path(sys.argv[0]).name} /absolute/path/to/pilsner")
+    if len(sys.argv) not in (2, 3):
+        sys.exit(f"usage: {Path(sys.argv[0]).name} /absolute/path/to/pilsner [CAPTURE_JSON]")
     with tempfile.TemporaryDirectory(prefix="pilsner-workspace-setup-") as directory:
         exercise(Path(sys.argv[1]).resolve(strict=True), Path(directory))
-        recovery(Path(sys.argv[1]).resolve(strict=True), Path(directory))
+        captured = []
+        recovery(Path(sys.argv[1]).resolve(strict=True), Path(directory), captured)
+        if len(sys.argv) == 3:
+            with Path(sys.argv[2]).open("x") as output:
+                json.dump(captured, output)

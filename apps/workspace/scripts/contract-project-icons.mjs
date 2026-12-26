@@ -12,12 +12,6 @@ import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const scripts = process.env.PILSNER_WORKSPACE_SCRIPTS ?? dirname(fileURLToPath(import.meta.url));
-const workspace = pathToFileURL(resolve(scripts, "../package.json"));
-const { WebSocket } = createRequire(workspace)("ws");
-const { WSInboundMessageSchema: inbound, WSOutboundMessageSchema: outbound } =
-  await import(new URL("./packages/protocol/dist/messages.js", workspace));
-
 const SET = "project.icon.set.request";
 const GET = "project.icon.get.request";
 const LEGACY = "project_icon_request";
@@ -34,7 +28,7 @@ function automaticRevision(bytes) {
 const reset = { type: "automatic" };
 const upload = { type: "upload", data: CUSTOM };
 
-function checkCodec() {
+function checkCodec({ WSInboundMessageSchema: inbound, WSOutboundMessageSchema: outbound }) {
   const requestId = "icons";
   const projectId = "project-fixture";
   const cwd = "/fixture";
@@ -61,15 +55,31 @@ function checkCodec() {
   }
 }
 
-checkCodec();
-if (process.argv[2] === "--codec-only") {
-  console.log("PASS: frozen project icon request and response codecs");
+const [binary, ...pins] = process.argv.slice(2);
+assert.ok(binary, "Pass the path to the Rust pilsner executable or --codec-only");
+if (pins.length) {
+  assert.equal(pins.length, 3, "Expected optional DEPS PASEO_0_20_1 PASEO_0_21_3");
+  const { withPinnedClients } = await import("../../../tests/pinned_clients.mjs");
+  await withPinnedClients(...pins, async (label, sdk, WebSocket) => {
+    checkCodec(sdk);
+    await run(resolve(binary), sdk, WebSocket, label === "0.20.1");
+    console.log("PASS: frozen " + label + " uploaded and reset the real Rust project icon");
+  });
 } else {
-  assert.ok(process.argv[2], "Pass the path to the Rust pilsner executable");
-  await run(resolve(process.argv[2]));
+  const scripts = process.env.PILSNER_WORKSPACE_SCRIPTS ?? dirname(fileURLToPath(import.meta.url));
+  const workspace = pathToFileURL(resolve(scripts, "../package.json"));
+  const { WebSocket } = createRequire(workspace)("ws");
+  const sdk = await import(new URL("./packages/protocol/dist/messages.js", workspace));
+  checkCodec(sdk);
+  if (binary === "--codec-only") {
+    console.log("PASS: project icon request and response codecs");
+  } else {
+    await run(resolve(binary), sdk, WebSocket);
+  }
 }
 
-async function run(binary) {
+async function run(binary, { WSInboundMessageSchema: inbound, WSOutboundMessageSchema: outbound }, WebSocket,
+                   legacyWorkspace = false) {
   const fixture = mkdtempSync(join(tmpdir(), "pilsner-project-icons-"));
   const home = join(fixture, "home");
   const repo = join(fixture, "Project");
@@ -170,7 +180,11 @@ async function run(binary) {
     const configPath = join(repo, "pilsner.json");
     const config = JSON.stringify({ worktree: { setup: command }, scripts: { probe: { command } } });
     writeFileSync(configPath, config);
-    writeFileSync(join(home, "config.json"), JSON.stringify({ listen: "127.0.0.1:0" }), { mode: 0o600 });
+    writeFileSync(join(home, "config.json"), JSON.stringify({
+      listen: "127.0.0.1:0",
+      providers: Object.fromEntries(["claude", "codex", "copilot", "omp", "opencode", "pi"]
+        .map(name => [name, { disabled: true, probe: false }])),
+    }), { mode: 0o600 });
     cli("daemon", "start");
     const workspace = cli("workspace", "create", repo);
     assert.ok(workspace.projectId && workspace.id);
@@ -182,15 +196,18 @@ async function run(binary) {
       const project = projects.find((entry) => entry.projectId === projectId);
       assert.ok(project);
       assert.equal(project.projectRootPath, realpathSync(repo));
-      const snapshot = await request(ws, "fetch_workspace_request", { workspaceId: workspace.id });
-      assert.equal(snapshot.error, null);
-      assert.equal(snapshot.workspace.projectId, projectId);
+      const snapshot = legacyWorkspace ? null :
+        await request(ws, "fetch_workspace_request", { workspaceId: workspace.id });
+      if (snapshot) {
+        assert.equal(snapshot.error, null);
+        assert.equal(snapshot.workspace.projectId, projectId);
+      }
       if (custom === null) {
         assert.equal(project.projectCustomIconRevision ?? null, null);
-        assert.equal(snapshot.workspace.projectCustomIconRevision ?? null, null);
+        if (snapshot) assert.equal(snapshot.workspace.projectCustomIconRevision ?? null, null);
       } else {
         assert.equal(project.projectCustomIconRevision, custom);
-        assert.equal(snapshot.workspace.projectCustomIconRevision, custom);
+        if (snapshot) assert.equal(snapshot.workspace.projectCustomIconRevision, custom);
         assert.match(project.projectIconRevision, /^custom:[0-9a-f]{64}$/);
       }
       return project;

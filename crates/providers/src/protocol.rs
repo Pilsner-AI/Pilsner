@@ -21,6 +21,7 @@ const CODEX_CONFIG_ID: u64 = 5;
 const CODEX_CONFIG_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CODEX_WARNINGS: usize = 64;
 const MAX_CODEX_WARNING_BYTES: usize = 4 * 1024;
+const MAX_CODEX_COMPACTIONS: usize = 64;
 const CLAUDE_INIT_ID: &str = "pilsner-init";
 const CLAUDE_INIT_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CLAUDE_PRIVATE_TOOLS: usize = 256;
@@ -58,6 +59,7 @@ pub struct Session {
     pi_thinking_phase: u8,
     codex_setup: Option<CodexSetup>,
     codex_children: Children,
+    codex_compactions: Compactions,
     codex_warnings: HashSet<String>,
     claude_interactive: bool,
     claude_init: Option<Instant>,
@@ -69,6 +71,70 @@ enum CodexSetup {
     Initializing,
     ReadingConfig(Instant),
     OpeningThread,
+}
+
+#[derive(Default)]
+struct Compactions {
+    pending: Vec<String>,
+    seen: HashSet<String>,
+    unpaired_notifications: usize,
+    unpaired_items: usize,
+}
+
+impl Compactions {
+    fn emit(status: &str, next: &mut Step) {
+        next.events.push(ProviderEvent::Native {
+            kind: "codex_context_compaction".into(),
+            payload: json!({"status":status}),
+        });
+    }
+
+    fn item(&mut self, item: &Value, finished: bool, next: &mut Step) {
+        let Some(id) = item["id"]
+            .as_str()
+            .filter(|id| !id.is_empty() && id.len() <= 512)
+        else {
+            return;
+        };
+        if !finished {
+            if self.seen.len() < MAX_CODEX_COMPACTIONS && self.seen.insert(id.into()) {
+                self.pending.push(id.into());
+                Self::emit("loading", next);
+            }
+        } else if let Some(position) = self.pending.iter().position(|pending| pending == id) {
+            self.pending.remove(position);
+            self.unpaired_items += 1;
+            Self::emit("completed", next);
+        } else if self.pending.is_empty()
+            && self.seen.len() < MAX_CODEX_COMPACTIONS
+            && self.seen.insert(id.into())
+        {
+            if self.unpaired_notifications > 0 {
+                self.unpaired_notifications -= 1;
+            } else {
+                self.unpaired_items += 1;
+                Self::emit("completed", next);
+            }
+        }
+    }
+
+    fn notification(&mut self, next: &mut Step) {
+        if self.unpaired_items > 0 {
+            self.unpaired_items -= 1;
+        } else if !self.pending.is_empty() {
+            self.pending.remove(0);
+            Self::emit("completed", next);
+        } else if self.unpaired_notifications < MAX_CODEX_COMPACTIONS {
+            self.unpaired_notifications += 1;
+            Self::emit("completed", next);
+        }
+    }
+
+    fn settle(&mut self, next: &mut Step) {
+        for _ in self.pending.drain(..) {
+            Self::emit("completed", next);
+        }
+    }
 }
 
 fn rpc(id: u64, method: &str, params: Value) -> Value {
@@ -159,6 +225,7 @@ impl Session {
             pi_thinking_phase: 0,
             codex_setup,
             codex_children: Children::default(),
+            codex_compactions: Compactions::default(),
             codex_warnings: HashSet::new(),
             claude_interactive,
             claude_init: None,
@@ -326,6 +393,7 @@ impl Session {
     fn update_codex_turn(&mut self, id: &str) {
         if self.turn_id.as_deref() != Some(id) {
             self.permissions.clear_codex_items();
+            self.codex_compactions = Compactions::default();
             self.turn_id = Some(id.to_owned());
         }
     }
@@ -359,9 +427,15 @@ impl Session {
                 "provider sent a non-object JSON line".into(),
             ));
         }
+        // Capability names can also be the owner's literal header values.
+        // Read these booleans before redacting data that may leave the adapter.
+        let acp_mcp = (self.request.provider == Provider::Acp && frame["id"] == 1).then(|| {
+            let capabilities = &frame["result"]["agentCapabilities"]["mcpCapabilities"];
+            (capabilities["http"] == true, capabilities["sse"] == true)
+        });
         self.private_mcp.redact(&mut frame);
         let native = match self.request.provider {
-            Provider::Codex | Provider::Acp => self.jsonrpc(&frame, &mut next)?,
+            Provider::Codex | Provider::Acp => self.jsonrpc(&frame, &mut next, acp_mcp)?,
             Provider::Claude => self.claude(&frame, &mut next)?,
             Provider::Pi | Provider::Omp => self.pi(&frame, &mut next)?,
             Provider::OpenCode => self.opencode(&frame, &mut next),
@@ -476,7 +550,12 @@ impl Session {
         }
     }
 
-    fn jsonrpc(&mut self, frame: &Value, next: &mut Step) -> Result<Option<String>, ProviderError> {
+    fn jsonrpc(
+        &mut self,
+        frame: &Value,
+        next: &mut Step,
+        acp_mcp: Option<(bool, bool)>,
+    ) -> Result<Option<String>, ProviderError> {
         let codex = self.request.provider == Provider::Codex;
         let private_setup = codex_instructions::custom(&self.request);
         if let Some(method) = frame.get("method").and_then(Value::as_str) {
@@ -581,6 +660,33 @@ impl Session {
                     self.permissions.observe_codex_item(method, &p["item"]);
                 }
                 match method {
+                    "item/started" | "item/completed"
+                        if matches!(
+                            str_at(p, &["/item/type"]),
+                            Some("contextCompaction" | "context_compaction")
+                        ) =>
+                    {
+                        if self
+                            .turn_id
+                            .as_deref()
+                            .is_some_and(|turn| p["turnId"] == turn)
+                        {
+                            self.codex_compactions.item(
+                                &p["item"],
+                                method == "item/completed",
+                                next,
+                            );
+                        }
+                        return Ok(None);
+                    }
+                    "thread/compacted" => {
+                        if self.turn_id.as_deref().is_some_and(|turn| {
+                            p.get("turnId").is_none_or(|id| id.is_null() || id == turn)
+                        }) {
+                            self.codex_compactions.notification(next);
+                        }
+                        return Ok(None);
+                    }
                     "thread/tokenUsage/updated" => {
                         let sample = self
                             .session_id
@@ -620,6 +726,7 @@ impl Session {
                             return Ok(None);
                         }
                         self.permissions.clear_codex_items();
+                        self.codex_compactions.settle(next);
                         next.terminal = Some(match str_at(p, &["/turn/status"]) {
                             Some("completed") => ProviderEvent::Completed,
                             Some("interrupted") | Some("cancelled") | Some("canceled") => {
@@ -816,10 +923,7 @@ impl Session {
                     .and_then(Value::as_array)
                     .map(Vec::as_slice)
                     .unwrap_or_default();
-                crate::mcp_servers::check_acp(
-                    mcp_servers,
-                    &r["agentCapabilities"]["mcpCapabilities"],
-                )?;
+                crate::mcp_servers::check_acp(mcp_servers, acp_mcp.unwrap_or_default())?;
                 let mut params = json!({"cwd":self.request.cwd, "mcpServers":mcp_servers});
                 let method = if let Some(id) = &self.request.session_id {
                     params["sessionId"] = json!(id);
