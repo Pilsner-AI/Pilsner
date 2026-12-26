@@ -81,7 +81,7 @@ pub enum HostCommand {
         host: String,
         agent: Option<String>,
     },
-    /// Update a local host label or metadata without connecting to the host.
+    /// Edit a saved label or metadata offline, or renew a pinned device connection.
     Update {
         host: String,
         /// Use "-" to read a fresh invitation for the same host, relay and scope.

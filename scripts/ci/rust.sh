@@ -168,6 +168,7 @@ case "$mode" in
         python3 tests/service_journey.py "$PWD/target/debug/pilsner"
         python3 tests/rewind_journey.py target/debug/pilsner
         python3 tests/pairing.py target/debug/pilsner
+        python3 -B tests/host_connection_rotation_journey.py "$PWD/target/debug/pilsner"
         python3 tests/ssh_journey.py target/debug/pilsner
         python3 tests/tunnel_journey.py target/debug/pilsner
     fi

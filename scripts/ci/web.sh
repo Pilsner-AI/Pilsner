@@ -72,6 +72,8 @@ case "$mode" in
         cargo +1.100.1 build --locked --offline -p pilsner-cli -p pilsner-terminal-worker -p pilsner-relay -p pilsner-automation -p pilsner-mcp -p pilsner-hub
         PILSNER_PLAYWRIGHT_MODULE=/work/apps/workspace/node_modules/playwright \
             node crates/hub/tests/events-browser.mjs "$CARGO_TARGET_DIR/debug/pilsner-hub" /usr/bin/chromium
+        PILSNER_PLAYWRIGHT_MODULE=/work/apps/workspace/node_modules/playwright \
+            node crates/hub/tests/reply-browser.mjs "$CARGO_TARGET_DIR/debug/pilsner-hub" /usr/bin/chromium
         TMPDIR=/tmp python3 -B tests/mcp_voice_journey.py "$CARGO_TARGET_DIR/debug/pilsner" --voice-codec apps/workspace/packages/protocol/dist/messages.js
         TMPDIR=/tmp python3 -B tests/dictation_journey.py "$CARGO_TARGET_DIR/debug/pilsner" --voice-codec apps/workspace/packages/protocol/dist/messages.js
         TMPDIR=/tmp python3 -B tests/live_voice_journey.py "$CARGO_TARGET_DIR/debug/pilsner" --voice-codec apps/workspace/packages/protocol/dist/messages.js
