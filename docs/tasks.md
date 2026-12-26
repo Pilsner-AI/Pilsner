@@ -9,7 +9,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | --- | --- | --- | --- |
 | M0.08/M0.10 runner and graph | Verified on main | Coordinator | Core run 52017579340 verified the source cache. Run 52020479941 resolved all five Cargo graphs and submitted the snapshot for 0b9e4b15. |
 | M9.10 Community requalification | Verified at 1eb339a1 | Coordinator | Job 160851215783: 7,261 checksums, 29 manifests and 156 journeys passed. Verify the next export after the lock and Explorer fixes. |
-| M8.13 signed invoice intake | Active | Coordinator | Stripe CLI forwarded a real test invoice after hosted checkout. Complete offline import with separate policy trust and confirm cancellation. |
+| M8.13 signed invoice intake | Verified in sandbox | Coordinator | Hosted Checkout, Stripe CLI forwarding, paid seat increase, offline revisions, stale refusal, account recovery and period-end cancellation passed. See stripe-sandbox-20261226.md. Test clocks and public endpoint remain unqualified. |
 | M0.06/M3 behavioral checks | Active | Wire, desktop and browser workers | Qualify outstanding protocol, packaged desktop and Chromium scenarios in isolated worktrees; attach individual test evidence to the ledger. |
 | M8 paid plan changes | Verified locally | Coordinator | `0bf2733a` advances stored expiration on a paid `subscription_update` and keeps quantity/proration behavior intact. Billing tests and strict Clippy pass. |
 | M0.09 client dependencies | Verified | Coordinator | Axios 1.22.0 clean install, web build, type check, native/Wasm parity and packaged Linux desktop passed. GitHub reported zero open alerts after a6b32364. Review remaining upgrade PRs separately. |

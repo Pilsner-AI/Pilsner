@@ -1,5 +1,14 @@
 # Integration evidence
 
+## 2026-12-26 UTC: Stripe signed delivery
+
+The full [sandbox journey](evidence/stripe-sandbox-20261226.md) passed with
+CLI-forwarded signed invoices and real test-mode Checkout. The receipt, issuer,
+offline verifier and account agreed on both paid revisions. The dedicated
+test subscription was marked for cancellation at the end of the paid term.
+The test profile cannot create a clock. Separate billing and issuer fixtures
+passed early renewal, late delivery, retry and enrollment checks.
+
 ## 2026-12-26 UTC: integration 181
 
 - GitHub job 160851215783 at `1eb339a1` passed 7,261 checksums before and after the build, 29 independent manifests, the Rust workspace suite and all 156 offline Community journeys. Core, management, managed host, issuer and billing passed. Browser CI caught a preview cleanup typing error. The corrected attachment test passed both Chromium cases and the integrated app typecheck.

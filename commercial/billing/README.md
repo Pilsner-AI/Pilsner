@@ -1,5 +1,27 @@
 # Pilsner billing
 
+Run the opt-in [sandbox journey](../../scripts/stripe_sandbox_journey.py) from
+the repository root with a dedicated Stripe CLI configuration file and
+current local binaries. It creates a new test customer and subscription.
+Use a private test-only profile with a restricted test key and exactly one
+monthly and one yearly recurring price for a single product. The harness
+requires Stripe CLI, Python with cryptography, the installed workspace
+dependencies and Chromium for Playwright. Do not pass credentials as flags.
+
+```sh
+python3 -B scripts/stripe_sandbox_journey.py --profile /private/test/stripe.toml \
+  --stripe /tools/stripe --billing /build/pilsner-billing \
+  --issuer /build/pilsner-issuer --management /build/pilsner-enterprise
+```
+
+The local listener receives Stripe CLI forwarded test events. The script
+uses temporary signing, policy and handoff keys and a new loopback database.
+Only the test organization it creates is eligible for cleanup. Set the
+corresponding test subscription to cancel at period end if the harness is
+forcibly interrupted. For deployment use a secret store for restricted API
+and webhook credentials. Check active Stripe Tax registrations before
+enabling tax collection; this rehearsal does not enable automatic tax.
+
 This private test service serves the storefront and handles recurring Enterprise purchases, quoted per machine. Checkout and customer account management use Stripe-hosted pages. Pilsner does not collect card data. The service refuses live API keys and live webhook events.
 
 Build with `cargo build --locked --manifest-path commercial/billing/Cargo.toml`. In a private disposable directory, run:

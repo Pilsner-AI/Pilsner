@@ -20,8 +20,9 @@ remain. A checked-in filename or a matching symbol does not prove behavior.
   dump/restore drill from schema 21. Live third-party
   webhook and provider delivery still need verification.
 - Commercial: hosted [Stripe sandbox checkout](evidence/stripe-sandbox-20261226.md),
-  paid proration, billing reconciliation and offline revision import passed.
-  Verify direct webhook delivery, renewal and cancellation. No live purchases.
+  signed CLI-forwarded invoice delivery, paid proration, offline revisions,
+  account recovery and cancellation at term end passed. Verify a public
+  endpoint and a provider-driven automatic renewal. No live purchases.
 - Distribution: refresh the clean Community export, native packages, signed
   updates, rollback, license attribution and comparable performance results.
 
