@@ -1,3 +1,4 @@
+// Modified for Pilsner: no automatic reprompt after denial or without a push project.
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
 import * as Notifications from "expo-notifications";
@@ -22,7 +23,9 @@ function getExpoProjectId(): string | null {
 async function ensurePushPermission(): Promise<boolean> {
   const existing = await Notifications.getPermissionsAsync();
   if (existing.status === Notifications.PermissionStatus.GRANTED) return true;
-  if (!existing.canAskAgain) return false;
+  if (!existing.canAskAgain || existing.status !== Notifications.PermissionStatus.UNDETERMINED) {
+    return false;
+  }
   const requested = await Notifications.requestPermissionsAsync();
   return requested.status === Notifications.PermissionStatus.GRANTED;
 }
@@ -36,6 +39,8 @@ export async function removeCachedExpoPushToken(serverId: string): Promise<void>
 }
 
 export async function resolveExpoPushToken(serverId: string): Promise<string | null> {
+  const projectId = getExpoProjectId();
+  if (!projectId) return null;
   const key = storageKey(serverId);
   const cached = await readValidatedString(AsyncStorage, key, ExpoPushTokenSchema);
   if (!(await ensurePushPermission())) {
@@ -48,12 +53,6 @@ export async function resolveExpoPushToken(serverId: string): Promise<string | n
       name: "default",
       importance: Notifications.AndroidImportance.DEFAULT,
     });
-  }
-
-  const projectId = getExpoProjectId();
-  if (!projectId) {
-    console.warn("[PushNotifications] Missing EAS projectId; cannot fetch Expo push token");
-    return cached;
   }
 
   const result = await Notifications.getExpoPushTokenAsync({ projectId });

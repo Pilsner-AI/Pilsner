@@ -1,3 +1,4 @@
+// Modified for Pilsner: direct users to Pilsner resources.
 import { useCallback, useMemo, useReducer, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Text, View } from "react-native";
@@ -208,7 +209,7 @@ function PairLinkModalContent({
           nativeID="pair-link-input"
           accessibilityLabel={t("pairing.link.label")}
           onChangeText={handleChangeOfferUrl}
-          placeholder="https://app.paseo.sh/#offer=..."
+          placeholder="relay://..."
           autoFocus
           autoCapitalize="none"
           autoCorrect={false}

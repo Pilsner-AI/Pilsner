@@ -78,6 +78,14 @@ extra=()
 if [[ "${PILSNER_OFFLINE:-0}" == 1 ]]; then
     extra+=(--unshare-net --setenv CARGO_NET_OFFLINE true --setenv npm_config_offline true)
 fi
+if [[ "${PILSNER_ANDROID_EMULATOR:-0}" == 1 ]]; then
+    # Expose the virtualization device only to the isolated emulator session.
+    [[ "${PILSNER_OFFLINE:-0}" == 1 && -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]] || {
+        echo "The Android emulator needs accessible KVM and PILSNER_OFFLINE=1." >&2
+        exit 1
+    }
+    extra+=(--dev-bind /dev/kvm /dev/kvm)
+fi
 if rg_bin=$(command -v rg); then
     extra+=(--ro-bind "$rg_bin" "$rg_bin")
 fi

@@ -1,3 +1,4 @@
+// Modified for Pilsner: direct users to Pilsner resources.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
@@ -22,7 +23,7 @@ import { buildSelectableProviderSelectorProviders } from "@/provider-selection/p
 import { useHostFeature } from "@/runtime/host-features";
 import { settingsStyles } from "@/styles/settings";
 
-const METADATA_GENERATION_DOCS_URL = "https://paseo.sh/docs/metadata-generation";
+const METADATA_GENERATION_DOCS_URL = "https://pilsner.app/guides/project-setup";
 type SelectionMode = "automatic" | "preferred";
 
 function MetadataInstructionsSheet({

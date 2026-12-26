@@ -1,6 +1,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
-const pkg = require("./package.json");
+// Modified for Pilsner: native releases follow the product, not the upstream UI package.
+const pkg = require("../../package.json");
 const withAndroidAsyncStorageSize = require("./plugins/with-android-async-storage-size");
 const withAndroidDisableViewPreallocation = require("./plugins/with-android-disable-view-preallocation");
 const withAndroidIgnoreBoldText = require("./plugins/with-android-ignore-bold-text");
@@ -133,7 +134,6 @@ export default {
         foregroundImage: "./assets/images/android-icon-foreground.png",
         monochromeImage: "./assets/images/android-icon-monochrome.png",
       },
-      edgeToEdgeEnabled: true,
       predictiveBackGestureEnabled: false,
       softwareKeyboardLayoutMode: "resize",
       // Allow HTTP connections for local network hosts (required for release builds)

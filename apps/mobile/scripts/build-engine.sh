@@ -23,7 +23,11 @@ case "${1:-}" in
     tools="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$host_tag/bin"
     while read -r abi target compiler; do
       mkdir -p "$output/$abi"
-      cargo build --locked --release -p pilsner-client-mobile --target "$target"
+      # The shared engine also builds a cdylib. Link it with this ABI's NDK,
+      # never the host compiler that Cargo would otherwise select.
+      linker_var=$(printf '%s' "$target" | tr '[:lower:]-' '[:upper:]_')
+      env "CARGO_TARGET_${linker_var}_LINKER=$tools/$compiler" \
+        cargo build --locked --release -p pilsner-client-mobile --target "$target"
       "$tools/$compiler" -shared -O2 -fPIC -fvisibility=hidden \
         -Wl,--exclude-libs,ALL -Wl,-z,defs -Wl,-z,max-page-size=16384 \
         -I crates/client-mobile/include "$module/android/src/main/c/projection.c" \

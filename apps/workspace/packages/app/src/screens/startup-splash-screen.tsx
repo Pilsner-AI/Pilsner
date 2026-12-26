@@ -1,3 +1,4 @@
+// Modified for Pilsner: direct users to Pilsner resources.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import Animated, {
@@ -34,7 +35,7 @@ interface StartupSplashScreenProps {
 }
 
 const GITHUB_ISSUE_URL = "https://github.com/getpaseo/paseo/issues/new";
-const DOCS_URL = "https://paseo.sh/docs";
+const DOCS_URL = "https://pilsner.app/docs";
 
 // On native this screen sits under the launch splash and takes over when it fades, so its logo
 // matches the launch logo: 135dp wide, which the glyph reaches at this SVG size.

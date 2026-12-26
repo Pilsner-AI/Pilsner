@@ -1917,7 +1917,7 @@ export function createWorkspaceLayoutStore(
             }
             return nextState;
           });
-          if (changed && broadcast && typeof window !== "undefined") {
+          if (changed && broadcast && supportsLayoutBroadcast) {
             try {
               window.localStorage.setItem(
                 "@pilsner:layout-agent-removed",
@@ -2553,7 +2553,10 @@ export function createWorkspaceLayoutStore(
 
 export const useWorkspaceLayoutStore = createWorkspaceLayoutStore();
 
-if (typeof window !== "undefined") {
+// React Native exposes window but does not implement browser storage events.
+const supportsLayoutBroadcast =
+  typeof window !== "undefined" && typeof window.addEventListener === "function";
+if (supportsLayoutBroadcast) {
   window.addEventListener("storage", (event) => {
     if (event.key !== "@pilsner:layout-agent-removed" || !event.newValue) return;
     try {

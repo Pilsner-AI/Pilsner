@@ -36,7 +36,7 @@ import { PairedHostControls } from "./paired-host-controls";
 import { PairedHostJoin } from "./paired-host-join";
 import { PairedAgentReader } from "./paired-agent-reader";
 
-const UPDATES_DOCS_URL = "https://paseo.sh/docs/updates";
+const UPDATES_DOCS_URL = "https://pilsner.app/changelog";
 const RELATIVE_TIME_REFRESH_MS = 60_000;
 
 type StatusDotTone = "online" | "warning" | "error" | "offline";

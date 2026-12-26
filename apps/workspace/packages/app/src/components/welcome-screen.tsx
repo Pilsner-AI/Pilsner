@@ -1,3 +1,4 @@
+// Modified for Pilsner: direct users to Pilsner resources.
 import { useAddHost } from "@/hosts/add-host";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
@@ -179,8 +180,8 @@ export function WelcomeScreen() {
     [router],
   );
 
-  const handleOpenPaseoSite = useCallback(() => {
-    void openExternalUrl("https://paseo.sh");
+  const handleOpenPilsnerSite = useCallback(() => {
+    void openExternalUrl("https://pilsner.app");
   }, []);
 
   const handleOpenSettings = useCallback(() => {
@@ -269,8 +270,8 @@ export function WelcomeScreen() {
             <Text style={styles.title}>{t("onboarding.title")}</Text>
             <Text style={styles.subtitle}>{t("onboarding.subtitle")}</Text>
             {isNative ? (
-              <Pressable style={styles.setupLink} onPress={handleOpenPaseoSite}>
-                <Text style={styles.setupLinkText}>paseo.sh</Text>
+              <Pressable style={styles.setupLink} onPress={handleOpenPilsnerSite}>
+                <Text style={styles.setupLinkText}>pilsner.app</Text>
                 <ExternalLink size={14} color={theme.colors.accent} />
               </Pressable>
             ) : null}

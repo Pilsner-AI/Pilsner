@@ -26,8 +26,8 @@ import { FormTextInput } from "@/components/ui/form-field";
 import type { EditingTextInputHandle } from "@/components/ui/text-input";
 import { createPilsnerPairingInvitation } from "./pilsner-pairing-invitation";
 
-const RELAY_DOCS_URL = "https://paseo.sh/docs/security";
-export const CONNECTIVITY_DOCS_URL = "https://paseo.sh/docs/connectivity";
+const RELAY_DOCS_URL = "https://pilsner.app/security";
+export const CONNECTIVITY_DOCS_URL = "https://pilsner.app/guides/remote-development";
 const TAILSCALE_DOCS_URL = `${CONNECTIVITY_DOCS_URL}#tailscale`;
 const FLEX_ONE_STYLE = { flex: 1 } as const;
 const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);

@@ -28,6 +28,14 @@ Verify `rustc --version` and `node --version` inside the slot before testing;
 older worktrees can target different releases. These are build tools, not
 additional host dependencies.
 
+For Android qualification, keep the SDK, Gradle user home, AVD and native
+project copy under `build/pilsner/`. Set `PILSNER_ANDROID_EMULATOR=1` together
+with `PILSNER_OFFLINE=1` on the launcher to pass only the KVM device to the
+emulator. Start ADB, the emulator and its fixture host in that same launcher
+invocation. Separate launcher invocations get independent loopback networks.
+Use `APP_VARIANT=development` for the separate `app.pilsner.mobile.debug`
+identity, even when building a release-mode bundle for the emulator.
+
 Use a dedicated slot for each independent Cargo workspace or feature set.
 Start the launcher inside the intended checkout. Cargo targets go in
 `build/pilsner/cargo/SLOT` on main and

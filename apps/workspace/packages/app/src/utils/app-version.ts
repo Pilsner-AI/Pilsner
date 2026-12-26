@@ -1,5 +1,6 @@
 import Constants from "expo-constants";
-import appPackage from "../../package.json";
+// Modified for Pilsner: keep the UI and host handshake on the packaged version.
+import appPackage from "../../../../package.json";
 
 function toVersionOrNull(value: unknown): string | null {
   if (typeof value !== "string") {
