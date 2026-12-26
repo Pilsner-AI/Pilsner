@@ -144,6 +144,40 @@
     <h2>Audit trail</h2>
     <div class="audit-wrap"><table><thead><tr><th scope="col">Sequence</th><th scope="col">Time (UTC)</th><th scope="col">Event</th><th scope="col">Object</th></tr></thead><tbody id="audit-rows"></tbody></table></div>
     <button type="button" class="secondary" id="more">Load audit events</button>
+    <section id="audit-holds" class="fleet hold-panel" aria-labelledby="audit-hold-title">
+      <div class="fleet-heading">
+        <h3 id="audit-hold-title">Audit preservation holds</h3>
+        <button type="button" class="secondary" id="audit-hold-refresh" aria-controls="audit-hold-results" disabled>Refresh holds</button>
+      </div>
+      <p id="audit-hold-help">Holds keep existing local audit events available. Both sequence bounds are inclusive; leave the last sequence blank to include future events. Redaction still applies.</p>
+      <p id="audit-hold-note" class="notice" role="status">Connect as an organization administrator to manage holds.</p>
+      <div id="audit-hold-results" aria-busy="false">
+        <ul class="fleet-rows" id="audit-hold-rows" aria-label="Preservation holds"></ul>
+      </div>
+      <nav class="actions fleet-pages" id="audit-hold-pages" aria-label="Hold pages" hidden>
+        <button type="button" class="secondary" id="audit-hold-first" aria-controls="audit-hold-results" disabled>First holds page</button>
+        <button type="button" class="secondary" id="audit-hold-next" aria-controls="audit-hold-results" disabled>Next holds page</button>
+      </nav>
+      <div id="audit-hold-confirm" class="hold-confirm" role="group" aria-labelledby="audit-hold-confirm-text" hidden>
+        <p id="audit-hold-confirm-text"></p>
+        <div class="actions">
+          <button type="button" class="secondary" id="audit-hold-cancel">Keep hold</button>
+          <button type="button" id="audit-hold-release">Release selected hold</button>
+        </div>
+      </div>
+      <form id="audit-hold-place" aria-describedby="audit-hold-help">
+        <fieldset id="audit-hold-fields" disabled>
+          <legend>Place a hold</legend>
+          <label>Case ID<input name="case_id" autocomplete="off" maxlength="128" required aria-describedby="audit-hold-case-help"></label>
+          <p id="audit-hold-case-help">Use a reference without personal information. A case ID cannot be reused.</p>
+          <div class="hold-range">
+            <label>First sequence<input name="first_sequence" inputmode="numeric" maxlength="19" required></label>
+            <label>Last sequence (optional)<input name="last_sequence" inputmode="numeric" maxlength="19"></label>
+          </div>
+          <div class="actions"><button type="submit">Place hold</button></div>
+        </fieldset>
+      </form>
+    </section>
   </section>
 </div>
 </main>

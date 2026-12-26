@@ -83,6 +83,8 @@ Organization administrators can read or update `GET / PUT /v1/organizations/{org
 
 Updating the policy applies redaction and prunes existing records according to the new window. Run `audit-prune ORG` regularly to enforce retention on the schedule you need. Collector checkpoints survive local pruning. These policies affect the local DB and subsequent exports; separately retained backups and already-delivered external copies require their own retention controls.
 
+In `/console`, connect with the organization's administrator token and find Audit preservation holds under Audit trail to list, place, or release holds. The release confirmation names the case and organization; another active case can still protect the same events.
+
 Organization administrators can place an audit preservation hold with `PUT /v1/organizations/{org}/audit-holds/{case-id}` and a JSON body such as `{"first_sequence":125,"last_sequence":400}`. Both bounds are inclusive. Omit `last_sequence` to cover future records from `first_sequence` onward, or start at 1 to hold the entire organization. Use a case reference that contains no personal data. `GET /v1/organizations/{org}/audit-holds` lists holds by ID, including released holds; page with `?after=CASE_ID&limit=25`. `GET` on a case path reads that case.
 
 Release a hold with `DELETE /v1/organizations/{org}/audit-holds/{case-id}`. Releasing one case leaves overlapping holds in force. An identical retry of a placement or release does not create a second audit event. IDs are not reusable; use a new case ID to establish a different range. Release does not run a purge. Covered records become eligible the next time pruning runs, subject to the retention window and required collector checkpoints.

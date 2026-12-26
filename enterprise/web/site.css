@@ -75,3 +75,13 @@ th{font:700 .8rem "Courier New",monospace;color:var(--leaf)}
 .policy-history-row{display:grid;grid-template-columns:minmax(8rem,1fr) minmax(0,3fr) auto;gap:.65rem;align-items:start;border:1px solid #d4d9c9;border-radius:.45rem;padding:.65rem}
 .policy-history-row button[aria-pressed=true]{background:var(--light);border-color:var(--leaf)}
 @media(max-width:680px){.policy-history-row{grid-template-columns:1fr}.policy-history-row button{justify-self:start}}
+
+.hold-panel{border-top:1px solid var(--line);margin-top:1.4rem;padding-top:1rem}
+.hold-panel h3{font:700 1.35rem Georgia,"Times New Roman",serif;margin:0}
+.hold-panel form{max-width:38rem}
+.hold-panel fieldset{border:1px solid var(--line);border-radius:.45rem;display:grid;gap:.55rem;margin:0;min-inline-size:0;padding:.7rem}
+.hold-panel legend{font-weight:700;padding:0 .3rem}
+.hold-range{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem}
+.hold-row{grid-template-columns:minmax(8rem,1fr) minmax(0,3fr) auto}
+.hold-confirm{padding:.65rem;border:1px solid var(--accent);border-radius:.45rem;margin-top:.7rem}
+@media(max-width:680px){.hold-row,.hold-range{grid-template-columns:1fr}.hold-row button{justify-self:start}}

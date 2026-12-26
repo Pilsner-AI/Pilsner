@@ -18,14 +18,15 @@ function message(value, error = false) {
 async function request(path, options = {}, session = scope) {
   if (!session.org || !session.token) throw new Error("Connect with a management token first.");
   session.abort.signal.throwIfAborted();
+  const { decode = (response) => response.json(), ...init } = options;
   const response = await fetch(`/v1/organizations/${id(session.org)}${path}`, {
-    ...options,
+    ...init,
     cache: "no-store",
     credentials: "omit",
     signal: session.abort.signal,
     headers: { Authorization: `Bearer ${session.token}`, "Content-Type": "application/json", ...options.headers },
   });
-  const payload = response.status === 204 ? null : await response.json().catch(() => null);
+  const payload = response.status === 204 ? null : await decode(response).catch(() => null);
   session.abort.signal.throwIfAborted();
   if (!response.ok) throw Object.assign(new Error(human(payload?.detail || payload?.error || `request failed (${response.status})`)), { status: response.status, code: payload?.code ?? payload?.error });
   return payload;
@@ -688,6 +689,216 @@ action("restore-publish", async (_, session) => {
   }
 });
 
+const HOLD_PAGE = 25;
+const holdId = /^[a-zA-Z0-9_.:@-]{1,128}$/;
+const sequence = (value) => typeof value === "string" && /^[1-9][0-9]{0,18}$/.test(value)
+  && BigInt(value) <= 9223372036854775807n;
+const holdForm = el("audit-hold-place");
+const holdRows = el("audit-hold-rows");
+let holdList;
+
+function holdNote(value, error = false) {
+  el("audit-hold-note").textContent = value;
+  el("audit-hold-note").classList.toggle("error", error);
+}
+
+function holdControls() {
+  const { access, busy, after, next, selected } = holdList;
+  el("audit-hold-results").setAttribute("aria-busy", String(busy));
+  el("audit-hold-refresh").disabled = busy || !scope.org || !scope.token;
+  el("audit-hold-fields").disabled = busy || !access;
+  el("audit-hold-pages").hidden = !after && !next;
+  el("audit-hold-first").disabled = busy || !after;
+  el("audit-hold-next").disabled = busy || !next;
+  el("audit-hold-confirm").hidden = !selected;
+  el("audit-hold-cancel").disabled = busy;
+  el("audit-hold-release").disabled = busy;
+  for (const button of holdRows.querySelectorAll("button")) button.disabled = busy;
+}
+
+function resetHolds() {
+  holdList = { access: false, busy: false, after: "", next: "", selected: null };
+  holdForm.reset();
+  holdRows.replaceChildren();
+  el("audit-hold-confirm-text").textContent = "";
+  holdNote("Connect as an organization administrator to manage holds.");
+  holdControls();
+}
+
+async function decodeHold(response) {
+  // Keep 64-bit sequence numbers exact; JSON numbers otherwise round in JavaScript.
+  return JSON.parse(await response.text(), (key, value, context) => {
+    if ((key === "first_sequence" || key === "last_sequence") && typeof value === "number") {
+      return context?.source ?? (Number.isSafeInteger(value) ? String(value) : undefined);
+    }
+    return value;
+  });
+}
+
+function validHold(hold) {
+  return typeof hold?.id === "string" && holdId.test(hold.id) && sequence(hold.first_sequence) &&
+    (hold.last_sequence === null || (sequence(hold.last_sequence) &&
+      BigInt(hold.last_sequence) >= BigInt(hold.first_sequence))) &&
+    Number.isSafeInteger(hold.placed_at) && (hold.released_at === null || Number.isSafeInteger(hold.released_at));
+}
+
+function holdRow(hold) {
+  const active = hold.released_at === null;
+  const row = element("li", undefined, "fleet-machine hold-row");
+  const identity = element("div", undefined, "fleet-identity");
+  identity.append(element("strong", hold.id),
+    element("span", active ? "Active" : "Released", "fleet-state" + (active ? " served" : "")));
+  const facts = element("dl", undefined, "fleet-machine-facts");
+  for (const [label, value] of [
+    ["First sequence", hold.first_sequence], ["Last sequence", hold.last_sequence ?? "No upper limit"],
+    ["Placed (UTC)", utc(hold.placed_at)], ["Released (UTC)", utc(hold.released_at)],
+  ]) {
+    const item = element("div");
+    item.append(element("dt", label), element("dd", value));
+    facts.append(item);
+  }
+  row.append(identity, facts);
+  if (active) {
+    const button = element("button", "Release", "secondary");
+    button.type = "button";
+    button.setAttribute("aria-label", `Release hold ${hold.id}`);
+    button.setAttribute("aria-controls", "audit-hold-confirm");
+    button.addEventListener("click", () => {
+      if (holdList.busy || !holdList.access) return;
+      holdList.selected = { id: hold.id, button };
+      el("audit-hold-confirm-text").textContent =
+        `Release ${hold.id} for ${scope.org}? Events may be pruned later under the retention policy. Overlapping holds continue to apply.`;
+      holdControls();
+      el("audit-hold-cancel").focus();
+    });
+    row.append(button);
+  }
+  return row;
+}
+
+async function readHolds(current, session, after = "") {
+  const query = new URLSearchParams({ limit: String(HOLD_PAGE + 1) });
+  if (after) query.set("after", after);
+  const page = await request(`/audit-holds?${query}`, { decode: decodeHold }, session);
+  let previous = after;
+  if (!Array.isArray(page) || page.length > HOLD_PAGE + 1 || !page.every((hold) => {
+    if (!validHold(hold) || hold.id <= previous) return false;
+    previous = hold.id;
+    return true;
+  })) throw new Error("Invalid hold page");
+  if (current !== holdList) return;
+  const rows = page.slice(0, HOLD_PAGE);
+  current.access = true;
+  current.after = after;
+  current.next = page.length > HOLD_PAGE ? rows.at(-1).id : "";
+  holdRows.replaceChildren(...rows.map(holdRow));
+  return rows.length
+    ? `Showing ${rows.length} ${rows.length === 1 ? "hold" : "holds"} for ${session.org}.`
+    : `No preservation holds for ${session.org} on this page.`;
+}
+
+function holdLoadError(error, current, session) {
+  current.access = false;
+  current.after = current.next = "";
+  holdRows.replaceChildren();
+  if (error.status === 401 || error.status === 403) return `An administrator token for ${session.org} is required to manage holds.`;
+  return `Could not load holds for ${session.org}. Refresh holds to try again.`;
+}
+
+async function loadHolds(after = "") {
+  const current = holdList;
+  const session = scope;
+  if (current.busy || !session.org || !session.token) return;
+  current.busy = true;
+  current.selected = null;
+  holdControls();
+  holdNote(`Loading holds for ${session.org}...`);
+  try {
+    const status = await readHolds(current, session, after);
+    if (current === holdList) holdNote(status);
+  } catch (error) {
+    if (current === holdList && error.name !== "AbortError") holdNote(holdLoadError(error, current, session), true);
+  } finally {
+    if (current === holdList) {
+      current.busy = false;
+      holdControls();
+    }
+  }
+}
+
+async function writeHold(method, caseId, body, session) {
+  const current = holdList;
+  if (current.busy || !current.access || session !== scope) return;
+  const placing = method === "PUT";
+  current.busy = true;
+  current.selected = null;
+  holdControls();
+  holdNote(`${placing ? "Placing" : "Releasing"} ${caseId} for ${session.org}...`);
+  let confirmed = false;
+  try {
+    const hold = await request(`/audit-holds/${id(caseId)}`, { method, body, decode: decodeHold }, session);
+    if (current !== holdList) return;
+    if (!validHold(hold) || hold.id !== caseId || (hold.released_at === null) !== placing) {
+      throw new Error("Invalid hold response");
+    }
+    confirmed = true;
+    if (placing) holdForm.reset();
+    await readHolds(current, session, placing ? "" : current.after);
+    if (current === holdList) holdNote(`Hold ${caseId} ${placing ? "is active" : "released"} for ${session.org}.`);
+  } catch (error) {
+    if (current !== holdList || error.name === "AbortError") return;
+    if (confirmed) {
+      holdNote(`Hold ${caseId} ${placing ? "is active" : "was released"}, but the list could not be refreshed. ` +
+        holdLoadError(error, current, session), true);
+    } else if (error.status === 401 || error.status === 403) {
+      holdNote(holdLoadError(error, current, session), true);
+    } else if (error.code === "audit_hold_conflict") {
+      holdNote("That case ID is already used with a different range or was released. Use a new case ID.", true);
+    } else if (error.code === "audit_capacity_exhausted") {
+      holdNote("Audit delivery is at capacity. Drain the required collector or raise the organization limit before retrying.", true);
+    } else {
+      holdLoadError(error, current, session);
+      holdNote(`Could not confirm the change to ${caseId}. Refresh holds before retrying.`, true);
+    }
+  } finally {
+    if (current === holdList) {
+      current.busy = false;
+      holdControls();
+      (placing && current.access ? holdForm.elements.case_id : el("audit-hold-refresh")).focus();
+    }
+  }
+}
+
+resetHolds();
+action("audit-hold-refresh", () => loadHolds());
+action("audit-hold-first", () => loadHolds());
+action("audit-hold-next", () => loadHolds(holdList.next));
+action("audit-hold-place", async (values, session) => {
+  const caseId = values.get("case_id").trim();
+  const first = values.get("first_sequence").trim();
+  const last = values.get("last_sequence").trim();
+  if (!holdId.test(caseId)) {
+    holdNote("Enter a case ID using letters, numbers, periods, colons, at signs, hyphens or underscores.", true);
+    holdForm.elements.case_id.focus();
+    return;
+  }
+  if (!sequence(first) || (last && (!sequence(last) || BigInt(last) < BigInt(first)))) {
+    holdNote("Enter positive whole sequences. The last sequence must be at least the first.", true);
+    (!sequence(first) ? holdForm.elements.first_sequence : holdForm.elements.last_sequence).focus();
+    return;
+  }
+  await writeHold("PUT", caseId, `{"first_sequence":${first},"last_sequence":${last || "null"}}`, session);
+});
+action("audit-hold-cancel", () => {
+  const selected = holdList.selected;
+  holdList.selected = null;
+  holdControls();
+  selected?.button.focus();
+});
+action("audit-hold-release", (_values, session) => {
+  if (holdList.selected) return writeHold("DELETE", holdList.selected.id, undefined, session);
+});
+
 action("scope", async (values) => {
   scope.abort.abort();
   const session = {
@@ -708,6 +919,8 @@ action("scope", async (values) => {
   resetRollout("Choose a policy batch to preview.");
   auditAfter = 0;
   el("audit-rows").replaceChildren();
+  resetHolds();
+  void loadHolds();
   el("directory-list").replaceChildren();
   for (const field of ["edition", "reason", "expiration", "revision"]) el(field).textContent = "-";
   resetFleet();

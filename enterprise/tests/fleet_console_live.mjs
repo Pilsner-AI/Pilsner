@@ -132,7 +132,11 @@ try {
     organization_id, role, token_sha256: createHash("sha256").update(token).digest("hex"),
   }))));
   origin = await startService();
-  browser = await chromium.launch({ channel: "chrome", headless: true });
+  const executablePath = process.env.PILSNER_CHROMIUM_EXECUTABLE;
+  browser = await chromium.launch({
+    ...(executablePath ? { executablePath } : { channel: "chrome" }),
+    headless: true, args: ["--no-proxy-server", "--disable-background-networking"],
+  });
   const page = await browser.newPage({ viewport: { width: 1200, height: 850 } });
   page.setDefaultTimeout(7_500);
   const errors = [];
@@ -311,16 +315,85 @@ try {
     "--management-origin", origin, "--key-file", keyFile);
   assert.equal(restored.policy_revision, 4);
 
+  const holds = page.getByRole("region", { name: "Audit preservation holds" });
+  const holdStatus = (value) => holds.getByRole("status").getByText(value, { exact: true }).waitFor();
+  const holdRows = holds.getByRole("list", { name: "Preservation holds" });
+  const holdRow = (caseId) => holdRows.getByRole("listitem").filter({
+    has: page.getByText(caseId, { exact: true }),
+  });
+  const holdForm = holds.getByRole("group", { name: "Place a hold" });
+  const place = holdForm.getByRole("button", { name: "Place hold" });
+  const apiHolds = "/v1/organizations/" + org + "/audit-holds";
+  const fields = async (caseId, first, last = "") => {
+    await holdForm.getByLabel("Case ID").fill(caseId);
+    await holdForm.getByLabel("First sequence").fill(first);
+    await holdForm.getByLabel("Last sequence (optional)").fill(last);
+    await place.click();
+  };
+  await holdStatus("No preservation holds for " + org + " on this page.");
+  await fields("case-one", "5", "4");
+  await holdStatus("Enter positive whole sequences. The last sequence must be at least the first.");
+  assert.deepEqual(await http("GET", apiHolds, undefined, administrator), []);
+
+  await fields("case-one", "1", "9223372036854775807");
+  await holdStatus("Hold case-one is active for " + org + ".");
+  await holdRow("case-one").getByText("9223372036854775807", { exact: true }).waitFor();
+  await fields("case-two", "1");
+  await holdStatus("Hold case-two is active for " + org + ".");
+  await holdRow("case-two").getByText("No upper limit", { exact: true }).waitFor();
+  await fields("case-one", "2", "3");
+  await holdStatus("That case ID is already used with a different range or was released. Use a new case ID.");
+  await holdRow("case-one").getByText("9223372036854775807", { exact: true }).waitFor();
+
+  await page.setViewportSize({ width: 390, height: 780 });
+  assert.ok(await holds.evaluate((panel) => panel.scrollWidth <= panel.clientWidth), "Holds overflow at mobile width");
+  const releaseOne = holdRow("case-one").getByRole("button", { name: "Release hold case-one" });
+  await releaseOne.focus();
+  await page.keyboard.press("Enter");
+  const keep = holds.getByRole("button", { name: "Keep hold" });
+  assert.ok(await keep.evaluate((button) => button === document.activeElement));
+  await holds.getByText("Overlapping holds continue to apply.", { exact: false }).waitFor();
+  await page.keyboard.press("Enter");
+  assert.ok(await releaseOne.evaluate((button) => button === document.activeElement));
+  assert.equal((await http("GET", apiHolds + "/case-one", undefined, administrator)).released_at, null);
+
+  await releaseOne.click();
+  await holds.getByRole("button", { name: "Release selected hold" }).click();
+  await holdStatus("Hold case-one released for " + org + ".");
+  await holdRow("case-one").getByText("Released", { exact: true }).waitFor();
+  await holdRow("case-two").getByText("Active", { exact: true }).waitFor();
+  assert.notEqual((await http("GET", apiHolds + "/case-one", undefined, administrator)).released_at, null);
+  assert.equal((await http("GET", apiHolds + "/case-two", undefined, administrator)).released_at, null);
+
+  // Two pages let the operator browse all cases without fetching an unbounded list.
+  for (let i = 0; i < 24; i += 1) {
+    await http("PUT", apiHolds + "/extra-" + String(i).padStart(2, "0"), { first_sequence: 1 }, administrator);
+  }
+  await holds.getByRole("button", { name: "Refresh holds" }).click();
+  await holdStatus("Showing 25 holds for " + org + ".");
+  await holds.getByRole("button", { name: "Next holds page" }).click();
+  await holdStatus("Showing 1 hold for " + org + ".");
+  await holdRow("extra-23").getByText("Active", { exact: true }).waitFor();
+  await holds.getByRole("button", { name: "First holds page" }).click();
+  await holdStatus("Showing 25 holds for " + org + ".");
+
   await connect(org, reader);
+  await holdStatus("An administrator token for " + org + " is required to manage holds.");
+  assert.ok(await place.isDisabled());
+  assert.equal(await holdRows.getByRole("listitem").count(), 0);
   await notice("Showing 2 machines for " + org + ".");
   await connect("denied-organization", reader);
   await notice(denied);
+  await holdStatus("An administrator token for denied-organization is required to manage holds.");
+  assert.ok(await place.isDisabled());
+  assert.equal(await holdRows.getByRole("listitem").count(), 0);
   assert.equal(await results.getByRole("listitem").count(), 0);
   assert.ok(await inventory.locator("#fleet-summary").isHidden());
   assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
   const text = await page.locator("body").innerText();
   assert.ok(privateValues.every((secret) => !text.includes(secret)), "Console exposed fixture credentials or proof");
   assert.deepEqual(errors, []);
+  console.log("PASS live audit holds: scope, exact 64-bit range, invalid and conflicting input, keyboard confirmation, overlap, paging and mobile layout");
   console.log("PASS live fleet console: license installation, seat use, renewal, signed rollouts, group revision fencing and denied scope");
 } finally {
   await browser?.close();
