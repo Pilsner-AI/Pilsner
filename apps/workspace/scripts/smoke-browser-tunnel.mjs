@@ -12,7 +12,9 @@ import {
   NetworkTunnelCloseReason,
 } from "@getpaseo/protocol/network-tunnel";
 
-const [binary] = process.argv.slice(2);
+const [binary, ...pins] = process.argv.slice(2);
+assert.ok(pins.length === 0 || pins.length === 4, "Expected optional DEPS RELEASE MAIN TAILSCALE_CAPTURE");
+const handshakes = [];
 assert.ok(binary);
 const { WebSocket } = createRequire(import.meta.url)("ws");
 const root = mkdtempSync(join(tmpdir(), "pilsner-network-tunnel-"));
@@ -69,8 +71,9 @@ async function hello(type, token) {
 }
 async function redeem(ticket, expected) {
   const tunnel = await peer();
-  tunnel.send({ type: "tunnel_hello", ticket });
-  await tunnel.next(frame => frame.type === expected);
+  const hello = { type: "tunnel_hello", ticket };
+  tunnel.send(hello);
+  handshakes.push([hello, await tunnel.next(frame => frame.type === expected)]);
   return tunnel;
 }
 try {
@@ -148,4 +151,35 @@ try {
   try { cli("daemon", "stop"); } catch {}
   for (const fixture of fixtures) fixture.close();
   rmSync(root, { recursive: true, force: true });
+}
+
+if (pins.length) {
+  const { withPinnedClients } = await import("../../../tests/pinned_clients.mjs");
+  const [deps, release, main, capture] = pins;
+  const tailnet = JSON.parse(readFileSync(capture, "utf8"));
+  await withPinnedClients(deps, release, main, async (label, sdk) => {
+    assert.equal(tailnet.length, 4);
+    for (let index = 0; index < 4; index += 2) {
+      const [inbound, request] = tailnet[index];
+      const [outbound, response] = tailnet[index + 1];
+      assert.equal(inbound, "inbound");
+      assert.equal(outbound, "outbound");
+      const command = sdk.WSInboundMessageSchema.parse(request).message;
+      const reply = sdk.WSOutboundMessageSchema.parse(response).message;
+      assert.equal(command.type, "daemon.tailscale.set.request");
+      assert.equal(reply.type, "daemon.tailscale.set.response");
+      assert.equal(command.requestId, reply.payload.requestId);
+      assert.equal(command.enabled, index === 0);
+      assert.equal(reply.payload.tailscale.state, command.enabled ? "waiting" : "off");
+      assert.equal(reply.payload.extraListeners.length, command.enabled ? 1 : 0);
+    }
+    assert.equal(handshakes.length, 4);
+    for (const [index, [request, response]] of handshakes.entries()) {
+      assert.equal(sdk.WSTunnelHelloMessageSchema.safeParse(request).success, true);
+      const handshake = sdk.WSTunnelHandshakeResponseSchema.parse(response);
+      assert.equal(handshake.type, index === 0 ? "tunnel_ready" : "tunnel_error");
+      if (index !== 0) assert.equal(handshake.code, "invalid_ticket");
+    }
+    console.log("PASS: frozen " + label + " accepted tailnet settings and one-use tunnel handshakes");
+  });
 }

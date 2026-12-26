@@ -8,6 +8,12 @@ import sys
 import tempfile
 
 from mcp_fixture import FixtureHost
+from mcp_voice_journey import Wire
+
+
+class TailnetWire(Wire):
+    capture_inbound = {"daemon.tailscale.set.request"}
+    capture_outbound = {"daemon.tailscale.set.response"}
 
 
 def exercise(binary, root):
@@ -41,14 +47,33 @@ def exercise(binary, root):
         pending = command("enable")
         assert pending["state"] == "waiting"
         assert pending["address"] == "100.71.42.8:" + listen.rsplit(":", 1)[1]
-        host.restart()
+        listen = host.restart()["listen"]
         assert command("status")["state"] == "waiting"
         assert command("disable")["state"] == "off"
         assert json.loads((home / "tailscale.json").read_text()) is False
+        token = (home / "runtime/local-credential").read_text().strip()
+        capture = []
+        with TailnetWire(listen, token, "tailscale-operator", capture) as wire:
+            assert wire.server_info["features"]["tailscale"] is True
+            for enabled in (True, False):
+                request = "enable" if enabled else "disable"
+                wire.send("daemon.tailscale.set.request", requestId=request, enabled=enabled)
+                response = wire.receive("daemon.tailscale.set.response", request)
+                assert response["confirmationRequired"] is False
+                status = response["tailscale"]
+                assert status["state"] == ("waiting" if enabled else "off")
+                assert status["ip"] == "100.71.42.8"
+                assert response["extraListeners"] == (
+                    [{"address": status["address"], "state": "waiting"}] if enabled else [])
+        assert len(capture) == 4 and token not in json.dumps(capture)
     print("PASS: native Tailscale CLI reports a discovered address, persists intent, and disables it")
+    return capture
 
 
 if __name__ == "__main__":
-    assert len(sys.argv) == 2
+    assert len(sys.argv) in (2, 3), "Usage: tailscale_cli_journey.py PILSNER [CAPTURE_JSON]"
     with tempfile.TemporaryDirectory(prefix="tailscale-cli-") as root:
-        exercise(Path(sys.argv[1]), Path(root))
+        captured = exercise(Path(sys.argv[1]), Path(root))
+    if len(sys.argv) == 3:
+        with Path(sys.argv[2]).open("x") as output:
+            json.dump(captured, output)
