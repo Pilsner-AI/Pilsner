@@ -13,20 +13,58 @@ jobs:
     outputs:
       graph: ${{ steps.snapshot.outputs.graph }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: ci-dependencies
-          sparse-checkout: |
-            scripts
-            crates
-            enterprise
-            enterprise-host
-            commercial/billing
-            commercial/issuer
-          persist-credentials: false
+      - name: Fetch the exact workflow revision
+        id: source
+        shell: bash
+        env:
+          CHECKOUT_TOKEN: ${{ github.token }}
+          GIT_TERMINAL_PROMPT: '0'
+          GIT_CONFIG_NOSYSTEM: '1'
+          GIT_CONFIG_GLOBAL: /dev/null
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          root=$(mktemp -d "$RUNNER_TEMP/pilsner-source.XXXXXXXX")
+          cd "$root"
+          git init -q
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git config http.version HTTP/1.1
+          export GIT_ASKPASS="$root/.git/askpass"
+          trap 'rm -f "$GIT_ASKPASS"' EXIT
+          cat > "$GIT_ASKPASS" <<'SCRIPT'
+          #!/bin/sh
+          case "$1" in
+            Username*) echo x-access-token ;;
+            Password*) printf '%s\n' "$CHECKOUT_TOKEN" ;;
+            *) exit 1 ;;
+          esac
+          SCRIPT
+          chmod 700 "$GIT_ASKPASS"
+          depth=1
+          case "$GITHUB_JOB" in
+            route)
+              depth=32
+              git sparse-checkout set scripts/ci .github/workflows deploy/community deploy/enterprise ;;
+            private|resolve)
+              git sparse-checkout set scripts crates enterprise enterprise-host commercial/billing commercial/issuer commercial/site ;;
+          esac
+          fetch=(--no-tags --no-recurse-submodules --depth="$depth")
+          if git config --bool --get core.sparseCheckout | grep -qx true; then
+            fetch+=(--filter=blob:none)
+          fi
+          for attempt in 1 2 3; do
+            if git fetch "${fetch[@]}" origin "$GITHUB_SHA" && git switch --quiet --detach "$GITHUB_SHA"; then
+              break
+            fi
+            if (( attempt == 3 )); then exit 1; fi
+            sleep "$((attempt * 4))"
+          done
+          test "$(git rev-parse --verify HEAD)" = "$GITHUB_SHA"
+          echo "directory=$root" >> "$GITHUB_OUTPUT"
       - name: Resolve locked dependency graph
+        working-directory: ${{ steps.source.outputs.directory }}
         id: snapshot
-        working-directory: ci-dependencies
         run: |
           set -euo pipefail
           python3 -B scripts/ci/check_storage.py

@@ -27,21 +27,59 @@ jobs:
       enterprise_web: ${{ steps.paths.outputs.enterprise_web }}
       private: ${{ steps.paths.outputs.private }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # Keep the blobless router separate: a subsequent full checkout in
-          # the same Git directory can lazily fetch the preceding job's tree.
-          path: ci-route
-          fetch-depth: 32
-          sparse-checkout: |
-            scripts/ci
-            .github/workflows
-            deploy/community
-            deploy/enterprise
-          persist-credentials: false
+      - &checkout
+        name: Fetch the exact workflow revision
+        id: source
+        shell: bash
+        env:
+          CHECKOUT_TOKEN: ${{ github.token }}
+          GIT_TERMINAL_PROMPT: '0'
+          GIT_CONFIG_NOSYSTEM: '1'
+          GIT_CONFIG_GLOBAL: /dev/null
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          root=$(mktemp -d "$RUNNER_TEMP/pilsner-source.XXXXXXXX")
+          cd "$root"
+          git init -q
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git config http.version HTTP/1.1
+          export GIT_ASKPASS="$root/.git/askpass"
+          trap 'rm -f "$GIT_ASKPASS"' EXIT
+          cat > "$GIT_ASKPASS" <<'SCRIPT'
+          #!/bin/sh
+          case "$1" in
+            Username*) echo x-access-token ;;
+            Password*) printf '%s\n' "$CHECKOUT_TOKEN" ;;
+            *) exit 1 ;;
+          esac
+          SCRIPT
+          chmod 700 "$GIT_ASKPASS"
+          depth=1
+          case "$GITHUB_JOB" in
+            route)
+              depth=32
+              git sparse-checkout set scripts/ci .github/workflows deploy/community deploy/enterprise ;;
+            private|resolve)
+              git sparse-checkout set scripts crates enterprise enterprise-host commercial/billing commercial/issuer commercial/site ;;
+          esac
+          fetch=(--no-tags --no-recurse-submodules --depth="$depth")
+          if git config --bool --get core.sparseCheckout | grep -qx true; then
+            fetch+=(--filter=blob:none)
+          fi
+          for attempt in 1 2 3; do
+            if git fetch "${fetch[@]}" origin "$GITHUB_SHA" && git switch --quiet --detach "$GITHUB_SHA"; then
+              break
+            fi
+            if (( attempt == 3 )); then exit 1; fi
+            sleep "$((attempt * 4))"
+          done
+          test "$(git rev-parse --verify HEAD)" = "$GITHUB_SHA"
+          echo "directory=$root" >> "$GITHUB_OUTPUT"
       - name: Select jobs and verify runner
+        working-directory: ${{ steps.source.outputs.directory }}
         id: paths
-        working-directory: ci-route
         env:
           BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
@@ -57,17 +95,13 @@ jobs:
     if: needs.route.outputs.core == 'true'
     runs-on: [self-hosted, Linux, X64, local-docker]
     timeout-minutes: 35
-    defaults:
-      run:
-        working-directory: ci-source
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: ci-source
-          persist-credentials: false
+      - *checkout
       - name: Verify parity inputs
+        working-directory: ${{ steps.source.outputs.directory }}
         run: python3 scripts/parity.py
       - name: Format, lint, test, and exercise the CLI, PTY and relay
+        working-directory: ${{ steps.source.outputs.directory }}
         run: bash scripts/ci/check-rust.sh core
 
   private:
@@ -81,20 +115,9 @@ jobs:
       matrix:
         workspace: ${{ fromJSON(needs.route.outputs.private) }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: ci-private
-          sparse-checkout: |
-            scripts
-            crates
-            enterprise
-            enterprise-host
-            commercial/billing
-            commercial/issuer
-            commercial/site
-          persist-credentials: false
+      - *checkout
       - name: Check locked private workspace and local fixtures
-        working-directory: ci-private
+        working-directory: ${{ steps.source.outputs.directory }}
         env:
           WORKSPACE: ${{ matrix.workspace }}
         run: bash scripts/ci/check-rust.sh "$WORKSPACE"
@@ -104,15 +127,10 @@ jobs:
     if: needs.route.outputs.web == 'true' || needs.route.outputs.billing_web == 'true' || needs.route.outputs.enterprise_web == 'true'
     runs-on: [self-hosted, Linux, X64, local-docker]
     timeout-minutes: 35
-    defaults:
-      run:
-        working-directory: ci-source
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: ci-source
-          persist-credentials: false
+      - *checkout
       - name: Build the web app and run local browser fixtures
+        working-directory: ${{ steps.source.outputs.directory }}
         env:
           CHECK_WEB: ${{ needs.route.outputs.web }}
           CHECK_BILLING_WEB: ${{ needs.route.outputs.billing_web }}
@@ -124,15 +142,10 @@ jobs:
     if: needs.route.outputs.export == 'true'
     runs-on: [self-hosted, Linux, X64, local-docker]
     timeout-minutes: 45
-    defaults:
-      run:
-        working-directory: ci-source
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: ci-source
-          persist-credentials: false
+      - *checkout
       - name: Build and exercise the read-only Community export offline
+        working-directory: ${{ steps.source.outputs.directory }}
         run: bash scripts/ci/export.sh
 
   packages:
@@ -140,15 +153,10 @@ jobs:
     if: needs.route.outputs.packages == 'true'
     runs-on: [self-hosted, Linux, X64, local-docker]
     timeout-minutes: 45
-    defaults:
-      run:
-        working-directory: ci-source
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: ci-source
-          persist-credentials: false
+      - *checkout
       - name: Validate manifests and smoke test images
+        working-directory: ${{ steps.source.outputs.directory }}
         run: python3 scripts/ci/packages.py
 
   result:
