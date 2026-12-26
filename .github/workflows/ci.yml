@@ -76,6 +76,15 @@ jobs:
             done
           }
           retry git fetch "${fetch[@]}" origin "$GITHUB_SHA"
+          blobs() {
+            env -u CHECKOUT_TOKEN -u GIT_ASKPASS GIT_NO_LAZY_FETCH=1 \
+              python3 -IB .git/source_blobs.py "$1" "$GITHUB_SHA"
+          }
+          if [[ "$GITHUB_JOB" != route ]]; then
+            # The cached data never supplies a verifier, refs, hooks or paths.
+            retry git cat-file blob "$GITHUB_SHA:scripts/ci/source_blobs.py" > .git/source_blobs.py
+            blobs restore
+          fi
           archive_checkout() {
             # Fetch the verifier from the pinned Git tree, never from the archive.
             git cat-file blob "$GITHUB_SHA:scripts/ci/archive_blobs.py" > .git/archive_blobs.py || return 1
@@ -97,22 +106,29 @@ jobs:
             env -u CHECKOUT_TOKEN -u GIT_ASKPASS GIT_NO_LAZY_FETCH=1 \
               python3 -IB .git/archive_blobs.py "$GITHUB_SHA" .git/source.tar.gz
           }
-          if [[ "$GITHUB_JOB" != route && "${GITHUB_API_URL:-}" == https://api.github.com ]] && archive_checkout; then
-            # All paths and modes still come from the exact commit, including sparse jobs.
-            export GIT_NO_LAZY_FETCH=1
-          elif ! git config --bool --get core.sparseCheckout | grep -qx true; then
-            echo 'Using Git blob batches for checkout'
-            git ls-tree -r "$GITHUB_SHA" | awk '$2 == "blob" { print $3 }' |
-              LC_ALL=C sort -u | split -l 128 - .git/checkout-batch-
-            fetch_batch() {
-              git -c fetch.negotiationAlgorithm=noop fetch --quiet --no-tags --no-write-fetch-head \
-                --no-recurse-submodules --filter=blob:none --stdin origin < "$1"
-            }
-            for batch in .git/checkout-batch-*; do retry fetch_batch "$batch"; done
+          if [[ "$GITHUB_JOB" != route ]]; then
+            missing=$(wc -l < .git/missing-blobs)
+            if [[ "$missing" -gt 1024 && "${GITHUB_API_URL:-}" == https://api.github.com ]] && archive_checkout; then
+              export GIT_NO_LAZY_FETCH=1
+            elif [[ "$missing" -eq 0 ]]; then
+              export GIT_NO_LAZY_FETCH=1
+            elif ! git config --bool --get core.sparseCheckout | grep -qx true; then
+              echo "Fetching $missing missing source objects"
+              split -l 64 .git/missing-blobs .git/checkout-batch-
+              fetch_batch() {
+                timeout 75 git -c fetch.negotiationAlgorithm=noop fetch --quiet --no-tags --no-write-fetch-head \
+                  --no-recurse-submodules --no-auto-maintenance --filter=blob:none --stdin origin < "$1"
+              }
+              for batch in .git/checkout-batch-*; do retry fetch_batch "$batch"; done
+              export GIT_NO_LAZY_FETCH=1
+            fi
           fi
           rm -f .git/source.tar.gz .git/archive_blobs.py
           retry git switch --quiet --detach "$GITHUB_SHA"
           test "$(git rev-parse --verify HEAD)" = "$GITHUB_SHA"
+          if [[ "$GITHUB_JOB" != route && "${GITHUB_REF:-}" == refs/heads/main ]]; then
+            blobs save || echo "Source cache unavailable; using the verified checkout"
+          fi
           echo "directory=$root" >> "$GITHUB_OUTPUT"
       - name: Select jobs and verify runner
         working-directory: ${{ steps.source.outputs.directory }}
