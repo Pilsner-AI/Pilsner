@@ -113,7 +113,7 @@ async function selectRenderer() {
 const registerProjection = installProjection({ app, ipcMain });
 
 function isTrustedFrame({ sender, senderFrame }) {
-  return registered.has(sender) && senderFrame && senderFrame === sender.mainFrame &&
+  return registered.has(sender) && !sender.isDestroyed() && senderFrame && senderFrame === sender.mainFrame &&
     matchesRenderer(senderFrame.url, renderer);
 }
 
@@ -244,6 +244,22 @@ void app
       app.dock.setIcon(join(__dirname, "../workspace/packages/desktop/assets/icon-dev.png"));
     }
     renderer = await selectRenderer();
+    if (launchFeatures) {
+      launchFeatures.registerNotificationHandlers({
+        trust: isTrustedFrame,
+        icon: app.isPackaged ? join(process.resourcesPath, "icon.png") : undefined,
+      });
+      ipcMain.handle("pilsner:desktop:notification-settings", (event, command, args) => {
+        if (!isTrustedFrame(event)) throw new Error("Desktop settings request refused.");
+        const settings = launchFeatures.getDesktopSettingsStore();
+        if (command === "get_desktop_settings") return settings.get();
+        if (command === "patch_desktop_settings" && args && Object.keys(args).length === 1 &&
+            typeof args.notifications?.playSound === "boolean") {
+          return settings.patch({ notifications: { playSound: args.notifications.playSound } });
+        }
+        throw new Error("Desktop settings command unavailable.");
+      });
+    }
     const policies = join(__dirname, "dist/browser-features.cjs");
     if (bundledRenderer && (app.isPackaged || existsSync(policies))) {
       const { extractOrigin, installAppSessionPermissions, registerDialogHandlers } = require(policies);

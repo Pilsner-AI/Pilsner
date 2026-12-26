@@ -12,6 +12,7 @@ if (process.isMainFrame && process.argv.includes("--pilsner-navigation")) {
   const channel = "pilsner:navigation:open";
   const channels = {
     "open-agent": channel,
+    "notification-click": "paseo:event:notification-click",
     "browser-shortcut": "paseo:event:browser-shortcut",
     "browser-shortcut-input": "paseo:event:browser-shortcut-input",
     "browser-new-tab-request": "paseo:event:browser-new-tab-request",
@@ -30,6 +31,11 @@ if (process.isMainFrame && process.argv.includes("--pilsner-navigation")) {
     ready: () => ipcRenderer.invoke("pilsner:navigation:ready"),
   };
   desktop.getPendingOpenProject = () => ipcRenderer.invoke("pilsner:desktop:pending-open-project");
+  desktop.invoke = (command, args) => ipcRenderer.invoke("pilsner:desktop:notification-settings", command, args);
+  desktop.notification = {
+    isSupported: () => ipcRenderer.invoke("paseo:notification:isSupported"),
+    sendNotification: input => ipcRenderer.invoke("paseo:notification:send", input),
+  };
   desktop.menu = {
     setCapturingShortcut: value => ipcRenderer.invoke("pilsner:menu:capture", value),
     showContextMenu: input => ipcRenderer.invoke("pilsner:menu:context", input),

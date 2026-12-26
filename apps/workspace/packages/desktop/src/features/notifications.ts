@@ -29,8 +29,9 @@ function toRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-function getNotificationIcon(): Electron.NativeImage | null {
+function getNotificationIcon(packagedIcon?: string): Electron.NativeImage | null {
   const candidates = [
+    ...(packagedIcon ? [packagedIcon] : []),
     path.resolve(__dirname, "../assets/icon.png"),
     path.resolve(__dirname, "../assets/64x64.png"),
     path.resolve(__dirname, "../assets/128x128.png"),
@@ -50,7 +51,7 @@ function getNotificationIcon(): Electron.NativeImage | null {
 }
 
 function focusSenderWindow(sender: Electron.WebContents): BrowserWindow | null {
-  const win = BrowserWindow.fromWebContents(sender) ?? BrowserWindow.getAllWindows()[0] ?? null;
+  const win = !sender.isDestroyed() ? BrowserWindow.fromWebContents(sender) : null;
   if (!win || win.isDestroyed()) {
     return null;
   }
@@ -78,25 +79,38 @@ export function ensureNotificationCenterRegistration(): void {
   probe.show();
 }
 
-export function registerNotificationHandlers(): void {
-  ipcMain.handle("paseo:notification:isSupported", () => {
-    return Notification.isSupported();
+export function registerNotificationHandlers(options?: {
+  trust?: (event: Electron.IpcMainInvokeEvent) => boolean;
+  icon?: string;
+}): void {
+  const trust = (event: Electron.IpcMainInvokeEvent) => options?.trust?.(event) ?? true;
+  ipcMain.handle("paseo:notification:isSupported", (event) => {
+    return trust(event) && Notification.isSupported();
   });
 
-  ipcMain.handle("paseo:notification:send", async (event, rawInput?: NotificationInput) => {
-    if (!Notification.isSupported()) {
+  ipcMain.handle("paseo:notification:send", async (event, rawInput?: NotificationInput | string) => {
+    if (!trust(event) || !Notification.isSupported() || activeNotifications.size >= 32) {
       return false;
     }
 
-    const title = toTrimmedString(rawInput?.title);
+    const title = toTrimmedString(typeof rawInput === "string" ? rawInput : rawInput?.title);
     if (!title) {
       return false;
     }
 
-    const body = toTrimmedString(rawInput?.body) ?? undefined;
-    const data = toRecord(rawInput?.data);
-    const icon = getNotificationIcon();
+    const body = toTrimmedString(typeof rawInput === "string" ? null : rawInput?.body) ?? undefined;
+    const data = toRecord(typeof rawInput === "string" ? null : rawInput?.data);
+    if (title.length > 200 || (body?.length ?? 0) > 4000) return false;
+    if (data) {
+      try {
+        if (Buffer.byteLength(JSON.stringify(data)) > 8192) return false;
+      } catch {
+        return false;
+      }
+    }
+    const icon = getNotificationIcon(options?.icon);
     const settings = await getDesktopSettingsStore().get();
+    if (!trust(event) || activeNotifications.size >= 32) return false;
     const notification = new Notification({
       title,
       ...(body ? { body } : {}),
@@ -107,19 +121,32 @@ export function registerNotificationHandlers(): void {
     activeNotifications.add(notification);
 
     notification.on("click", () => {
-      const win = focusSenderWindow(event.sender);
+      const win = trust(event) ? focusSenderWindow(event.sender) : null;
       if (win && data && Object.keys(data).length > 0) {
         const payload: NotificationClickPayload = { data };
         win.webContents.send("paseo:event:notification-click", payload);
       }
-      activeNotifications.delete(notification);
     });
 
-    notification.on("close", () => {
-      activeNotifications.delete(notification);
+    return new Promise<boolean>((resolve) => {
+      const settle = (ok: boolean) => { clearTimeout(timer); resolve(ok); };
+      const cleanup = () => {
+        activeNotifications.delete(notification);
+        event.sender.removeListener("destroyed", onSenderDestroyed);
+      };
+      const onSenderDestroyed = () => {
+        cleanup();
+        notification.close();
+        settle(false);
+      };
+      const timer = setTimeout(onSenderDestroyed, 5000);
+      timer.unref();
+      notification.once("show", () => settle(true));
+      notification.once("click", cleanup);
+      notification.once("close", () => { cleanup(); settle(false); });
+      notification.once("failed", () => { cleanup(); settle(false); });
+      event.sender.once("destroyed", onSenderDestroyed);
+      notification.show();
     });
-
-    notification.show();
-    return true;
   });
 }
