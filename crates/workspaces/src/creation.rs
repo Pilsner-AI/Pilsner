@@ -654,8 +654,17 @@ fn suffix(name: &str, i: usize) -> String {
 }
 
 async fn free_path(parent: &Path, slug: &str, rows: &[Value]) -> Result<PathBuf> {
+    ensure!(
+        !slug.starts_with("retained-wks_"),
+        "worktree name is reserved for recovery"
+    );
     for i in 0..1000 {
         let path = parent.join(suffix(slug, i));
+        match fs::symlink_metadata(retirement_receipt(&path)?).await {
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+            Err(error) => return Err(error.into()),
+        }
         if rows.iter().any(|row| {
             row["worktree"]
                 .as_str()
@@ -670,6 +679,21 @@ async fn free_path(parent: &Path, slug: &str, rows: &[Value]) -> Result<PathBuf>
         }
     }
     bail!("No available worktree destination")
+}
+
+/// Reserve a moved checkout's original slug outside the checkout itself.
+pub fn retirement_receipt(source: &Path) -> Result<PathBuf> {
+    use sha2::{Digest, Sha256};
+    let name = source.file_name().context("invalid retirement source")?;
+    let hash: String = Sha256::digest(name.as_encoded_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    Ok(source
+        .parent()
+        .context("invalid retirement parent")?
+        .join(".pilsner-creation")
+        .join(format!("retirement-{hash}.json")))
 }
 
 async fn verified_dir(path: &Path) -> Result<PathBuf> {

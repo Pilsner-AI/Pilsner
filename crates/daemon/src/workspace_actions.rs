@@ -6,7 +6,7 @@ use pilsner_storage::Workspace;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::path::Path;
-mod retirement;
+pub(crate) mod retirement;
 mod worktrees;
 
 const CREATE: &str = "mcp.workspace.create";

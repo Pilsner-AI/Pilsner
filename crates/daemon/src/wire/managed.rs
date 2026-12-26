@@ -35,9 +35,10 @@ pub(crate) fn is_managed(home: &Path, w: &Workspace) -> bool {
     w.kind == "worktree"
         && w.id.starts_with("wks_")
         && path.parent() == Some(home.join("worktrees").join(bucket(&w.project_id)).as_path())
-        && path
-            .file_name()
-            .is_some_and(|s| !s.as_encoded_bytes().starts_with(b"."))
+        && path.file_name().is_some_and(|s| {
+            !s.as_encoded_bytes().starts_with(b".")
+                && !s.as_encoded_bytes().starts_with(b"retained-wks_")
+        })
 }
 
 pub(super) async fn setup(h: &Host, m: &Value) -> Result<Value> {

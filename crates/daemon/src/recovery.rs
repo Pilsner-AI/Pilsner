@@ -62,8 +62,11 @@ pub(super) fn check_worktrees(home: &Path, store: &Store) -> Result<Missing> {
                     worktree.id, worktree.cwd,
                 ));
         }
+        if crate::workspace_actions::retirement::check_recovery(&home, &worktree, Path::new(&project))? {
+            return Ok(());
+        }
         match check_checkout(&home, Path::new(&worktree.cwd), Path::new(&project)) {
-            Ok(Checkout::Present) => {}
+            Ok(Checkout::Present(_)) => {}
             Ok(Checkout::Missing) => {
                 missing.count += 1;
                 if missing.ids.len() < 128 {
@@ -83,16 +86,19 @@ pub(super) fn check_worktrees(home: &Path, store: &Store) -> Result<Missing> {
 }
 
 enum Checkout {
-    Present,
+    Present(std::path::PathBuf),
     Missing,
 }
 
-pub(super) fn verify_managed_checkout(home: &Path, checkout: &Path, project: &Path) -> Result<()> {
-    ensure!(
-        matches!(check_checkout(home, checkout, project)?, Checkout::Present),
-        "managed checkout is unavailable"
-    );
-    Ok(())
+pub(super) fn verify_managed_checkout(
+    home: &Path,
+    checkout: &Path,
+    project: &Path,
+) -> Result<std::path::PathBuf> {
+    match check_checkout(home, checkout, project)? {
+        Checkout::Present(admin) => Ok(admin),
+        Checkout::Missing => anyhow::bail!("managed checkout is unavailable"),
+    }
 }
 
 fn check_checkout(home: &Path, checkout: &Path, project: &Path) -> Result<Checkout> {
@@ -132,7 +138,7 @@ fn check_checkout(home: &Path, checkout: &Path, project: &Path) -> Result<Checko
         backlink.canonicalize().ok().as_deref() == Some(gitfile.as_path()),
         "Git administration points to a different checkout"
     );
-    Ok(Checkout::Present)
+    Ok(Checkout::Present(admin))
 }
 
 fn common_dir(project: &Path) -> Result<std::path::PathBuf> {

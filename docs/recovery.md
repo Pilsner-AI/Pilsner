@@ -1,5 +1,21 @@
 # Recovery
 
+## Restore a retired worktree
+
+`pilsner workspace archive ID --force` and `pilsner worktree archive NAME
+--force` can move an idle managed checkout intact to a recovery path. The
+archive leaves the branch, Git index, and tracked, untracked, and ignored
+files in place at that path. Use `pilsner workspace restore ID` as the local
+owner to return the checkout to its original location and unarchive it.
+
+The host records the checkout's Git identity before the move. If the daemon
+stops during a move, retry restore after restarting it. Restore verifies the
+Git links and refuses an occupied original path, missing identity record,
+or conflicting checkout. It does not create a fresh checkout. Leave both
+locations intact until you have identified the conflicting files and moved
+them independently. Keep the hidden creation and retirement records with
+the worktree bucket when copying or restoring a home.
+
 ## Interrupted explorer operations
 
 On Linux, duplicating a directory prepares a private sibling under

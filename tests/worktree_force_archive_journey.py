@@ -24,8 +24,8 @@ def exercise(binary, root):
                                         "-c", "commit.gpgsign=false", *args],
                                        env=env, text=True, timeout=20).strip()
 
-    def cli(*args, fail=None, extra=None):
-        reply = subprocess.run([binary, "--home", home, "--format", "json", *args], cwd=repo,
+    def cli(*args, fail=None, extra=None, mode=("--format", "json")):
+        reply = subprocess.run([binary, "--home", home, *mode, *args], cwd=repo,
                                env={**env, **(extra or {})}, text=True, capture_output=True,
                                timeout=35)
         if fail:
@@ -48,6 +48,8 @@ def exercise(binary, root):
             row = cli("workspace", "create", "--path", repo, "--isolation", "worktree",
                       "--mode", "branch-off", "--new-branch", name)
             source = Path(row["cwd"])
+            (source / "tracked").write_text("staged\n")
+            git(source, "add", "tracked")
             (source / "tracked").write_text("edited\n")
             (source / "scratch").write_text("untracked\n")
             (source / "ignored").write_text("ignored\n")
@@ -67,8 +69,29 @@ def exercise(binary, root):
             assert (retained / "ignored").read_text() == "ignored\n"
             assert git(retained, "branch", "--show-current") == name
             assert cli(*args) == result
+            assert git(retained, "show", ":tracked") == "staged"
+            cli("workspace", "create", "--path", retained, fail="reserved")
+            # Even raw local registration cannot treat a retained checkout as another project.
+            cli("rpc", "project.create", json.dumps({"cwd": str(retained)}), fail="reserved",
+                mode=("--json",))
+            source.mkdir()
+            (source / "collision").write_text("independent contents\n")
+            daemon.restart()
+            cli("workspace", "restore", row["workspaceId"], fail="occupied", mode=("--json",))
+            assert (source / "collision").read_text() == "independent contents\n"
+            assert (retained / "ignored").read_text() == "ignored\n"
+            (source / "collision").unlink()
+            source.rmdir()
+            restored = cli("workspace", "restore", row["workspaceId"], mode=("--json",))
+            assert restored["archived"] is False and not retained.exists()
+            assert cli("workspace", "restore", row["workspaceId"], mode=("--json",)) == restored
+            assert git(source, "show", ":tracked") == "staged"
+            assert git(source, "branch", "--show-current") == name
+            assert (source / "tracked").read_text() == "edited\n"
+            assert (source / "scratch").read_text() == "untracked\n"
+            assert (source / "ignored").read_text() == "ignored\n"
         assert git(repo, "branch", "--show-current") == "main"
-    print("PASS: explicit local force retires only managed checkouts and retains dirty and ignored files")
+    print("PASS: managed retirement and restore preserve mixed Git changes across collision and restart")
 
 
 if __name__ == "__main__":

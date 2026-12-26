@@ -585,10 +585,16 @@ impl Host {
                 if !archive {
                     let key = id.clone();
                     let workspace = self.db.call(move |db| db.workspace(&key)).await?;
+                    principal.check(self.policy.as_ref(), "workspace.restore",
+                        &json!({"id":workspace.id,"workspaceId":workspace.id,"projectId":workspace.project_id,"cwd":workspace.cwd}))?;
+                    let recovered =
+                        crate::workspace_actions::retirement::restore(self, &principal, &workspace)
+                            .await?;
                     ensure!(
-                        tokio::fs::metadata(&workspace.cwd)
-                            .await
-                            .is_ok_and(|info| info.is_dir()),
+                        recovered
+                            || tokio::fs::metadata(&workspace.cwd)
+                                .await
+                                .is_ok_and(|info| info.is_dir()),
                         "restore the workspace directory before unarchiving"
                     );
                 }
@@ -634,6 +640,13 @@ impl Host {
                 ensure!(
                     p.is_absolute() && p.is_dir(),
                     "directory must exist on the host"
+                );
+                ensure!(
+                    !crate::workspace_actions::retirement::is_retained_path(
+                        &self.home,
+                        &p.canonicalize()?
+                    ),
+                    "retained checkout paths are reserved for the original workspace"
                 );
                 let git = p.join(".git").exists();
                 let override_name = pilsner_storage::normalized_title(&args["name"])?;
