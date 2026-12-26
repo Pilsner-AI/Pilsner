@@ -19,6 +19,8 @@ import {
   expectReconnectingToastVisible,
 } from "../support/helpers/workspace-ui";
 import { useSyntheticProviderHost } from "../support/helpers/synthetic-provider-host";
+import { parseWsJsonFrame } from "../support/helpers/ws-frames";
+import { startLoopbackDaemonRoute } from "../support/helpers/loopback-daemon-route";
 
 useSyntheticProviderHost();
 
@@ -248,20 +250,20 @@ async function expectCurrentChatWithoutCatchUp(page: Page, message: string) {
   await expect(page.getByRole("alert").filter({ hasText: "Updating messages" })).toHaveCount(0);
 }
 
-async function delayActiveDaemonPongs(page: Page, port: string) {
+async function delayActiveDaemonPongs(page: Page, endpoint: string) {
   let deliveredPongs = 0;
   let inFlightPings = 0;
   const delayedPongs = new Set<ReturnType<typeof setTimeout>>();
   await page.routeWebSocket(
-    (url) => url.hostname === "localhost" && url.port === port,
+    (url) => url.host === endpoint,
     (socket) => {
       const server = socket.connectToServer();
       socket.onMessage((message) => {
-        if (typeof message === "string" && JSON.parse(message).type === "ping") inFlightPings += 1;
+        if (parseWsJsonFrame<{ type?: string }>(message)?.type === "ping") inFlightPings += 1;
         server.send(message);
       });
       server.onMessage((message) => {
-        if (typeof message === "string" && JSON.parse(message).type === "pong") {
+        if (parseWsJsonFrame<{ type?: string }>(message)?.type === "pong") {
           const timer = setTimeout(() => {
             delayedPongs.delete(timer);
             socket.send(message);
@@ -380,13 +382,18 @@ async function advanceToOnlineReplacement(
 test.describe("Viewed agent timelines", () => {
   test("an online connection replacement keeps every open chat synchronized", async ({
     page,
+    baseURL,
   }, testInfo) => {
     test.setTimeout(180_000);
     await page.clock.install();
     const port = getE2EDaemonPort();
-    const delayedEndpoint = `localhost:${port}`;
-    const fasterEndpoint = `127.0.0.1:${port}`;
-    const delayedPongs = await delayActiveDaemonPongs(page, port);
+    const rust = Boolean(process.env.PILSNER_E2E_BINARY);
+    const delayedEndpoint = `${rust ? "127.0.0.1" : "localhost"}:${port}`;
+    const alternate = rust
+      ? await startLoopbackDaemonRoute(Number(port), new URL(baseURL!).origin)
+      : undefined;
+    const fasterEndpoint = alternate?.endpoint ?? `127.0.0.1:${port}`;
+    const delayedPongs = await delayActiveDaemonPongs(page, delayedEndpoint);
     const subscriptions = observeTimelineSubscriptions(page);
     const scenario = await seedViewedTimelineScenario();
     let connectionObservation:
@@ -429,7 +436,7 @@ test.describe("Viewed agent timelines", () => {
           await runtime.upsertDirectConnection({ serverId, endpoint });
           return before.clientGeneration;
         },
-        { serverId: getServerId(), endpoint: fasterEndpoint, activeEndpoint: delayedEndpoint },
+        { serverId: getServerId(), endpoint: fasterEndpoint, activeEndpoint: `localhost:${port}` },
       );
       subscriptions.reset();
       await advanceToOnlineReplacement(page, delayedPongs, beforeGeneration);
@@ -463,7 +470,7 @@ test.describe("Viewed agent timelines", () => {
         await connectionObservation?.stop();
       } finally {
         delayedPongs.dispose();
-        await scenario.cleanup();
+        await Promise.all([scenario.cleanup(), alternate?.close()]);
       }
     }
   });

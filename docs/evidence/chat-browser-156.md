@@ -1,0 +1,23 @@
+# Segmented chat and timeline browser verification
+
+The isolated Chromium runs used the Rust host and the fresh `timeline-browser-155/cache-web` export. External provider accounts and soak cases were excluded. Raw logs and traces are on the Meshify SSD under `evidence/chat-browser-156`; paths below are relative to that directory.
+
+| Spec | Initial passed / failed / skipped | Verified passing after follow-ups |
+| --- | --- | --- |
+| agent-scroll-return | 4 / 1 / 0 | 4; embedded question fixture missing |
+| agent-stream-ui | 4 / 5 / 0 | 8; segmented Thinking still fails |
+| agent-timeline-scroll-smoothness | 7 / 0 / 0 | 7 |
+| chat-outline | 14 / 0 / 0 | 14; two directory plugin cases excluded |
+| mermaid-streaming | 0 / 1 / 0 | 1 |
+| streaming-markdown | 0 / 1 / 0 | 0; unfinished bold test failed; two directory ACP cases excluded |
+| viewed-agent-timelines | 5 / 2 / 0 | 6; retained render counting needs a profiling export |
+| background-reconnect | 1 / 0 / 0 | 1 |
+| turn-collapse | 0 / 9 / 1 | 3; other grouping and orchestration cases remain unresolved |
+
+- `run.log`: initial 44-case suite (34 passed, 10 failed). `group-run.log`: initial 11-case shard (1 passed, 9 failed, 1 skipped).
+- `stream-retry.log` and `stream-final.log`: stable Markdown roots, viewport anchoring, tool hit targets, first-turn elapsed timer, and Mermaid streaming.
+- `attribution-semantic.log` and `clip-run.log`: desktop and compact sender attribution and preserved clipping while expanding the adjacent tool group.
+- `owner-attribution-contract.log`: local owner and launch-scoped attribution, rejection of password-authenticated, unknown, self, and remote senders, native steer, and queued recovery. `attribution-rust.log`: five sender tests passed.
+- `second-port.log`: online replacement passed using a distinct loopback listener, real pong latency, and the ordinary adaptive selector. Both chats remained synchronized. Synthetic authentication stayed inside the Node fixture.
+
+The original five timeline specs passed together in `evidence/timeline-browser-155/integrated-run.log`: 39 passed, one directory plugin case skipped. The corresponding `timeline-evidence.md` records each run and per-spec totals.
