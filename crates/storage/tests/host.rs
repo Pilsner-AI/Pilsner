@@ -326,7 +326,7 @@ fn schema_upgrade_keeps_queued_work_and_limits_new_schemas_to_their_turn() -> an
          DROP INDEX agent_live_session; DROP TABLE provider_child_turns;
          DROP TABLE provider_child_tools; DROP TABLE provider_child_items; DROP TABLE provider_children;
          DROP TABLE forge_operations; DROP INDEX historical_session_ids;
-         DROP TABLE agent_mcp_servers;
+         DROP TABLE mobile_push_registrations; DROP TABLE agent_mcp_servers;
          DROP TABLE agent_environment; DROP TABLE run_output_turn; ALTER TABLE queue DROP COLUMN output_schema;
          UPDATE host SET min_reader=21; PRAGMA user_version=21;",
     )?;

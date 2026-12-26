@@ -27,6 +27,7 @@ mod legacy_worktrees;
 mod lifecycle;
 mod local_merge;
 pub(super) mod managed;
+mod mobile_push;
 mod onboarding;
 mod paired_hosts;
 pub(super) fn can_read_paired_hosts(host: &Host, principal: &crate::access::Principal) -> bool {
@@ -252,6 +253,7 @@ async fn send(ws: &mut WebSocket, mut frame: Value) -> Result<()> {
 }
 struct Admission {
     client_id: String,
+    mobile: bool,
     providers: ProviderView,
     server_info: Value,
     password_socket: Option<Arc<()>>,
@@ -483,6 +485,11 @@ async fn authenticate(
         origin,
         session: session.as_deref().map(Into::into),
     };
+    let mobile = hello["clientType"] == "mobile";
+    if mobile_push::authorized(host, &actor, mobile) {
+        info["features"]["pushNotificationPreferences"] = json!(true);
+        info["features"]["pushTokenRevocation"] = json!(true);
+    }
     if tunnel_exposures::available(host, &actor, local_owner).await {
         info["features"]["tunnelExposures"] = Value::Bool(true);
     }
@@ -576,6 +583,7 @@ async fn authenticate(
     ws.negotiate(&hello["capabilities"]);
     Ok(Admission {
         providers: ProviderView::negotiate(&hello),
+        mobile,
         client_id: hello["clientId"]
             .as_str()
             .context("missing client ID")?
@@ -1201,6 +1209,7 @@ pub(super) async fn session(
     }
     let Ok(Admission {
         client_id,
+        mobile,
         providers: catalog_caps,
         mut server_info,
         password_socket: _password_socket,
@@ -1218,6 +1227,7 @@ pub(super) async fn session(
         origin,
         session: identity.as_deref().map(Into::into),
     };
+    let mut push = mobile_push::Socket::default();
     let mut terminals: Option<TerminalBridge> = None;
     let mut files = pilsner_workspace_bridge::Session::default();
     let mut transfers = file_stream::Transfers::default();
@@ -1700,6 +1710,11 @@ pub(super) async fn session(
                             continue;
                         }
                         match m["type"].as_str() {
+                            Some(mobile_push::REGISTER | mobile_push::UNREGISTER) => {
+                                if let Some(reply)=push.receive(&h,&principal,mobile,&client_id,m,text.len()).await
+                                    && send(&mut ws,reply).await.is_err(){break;}
+                                continue;
+                            }
                             Some(forge_write::PULL | forge_write::PUSH | forge_write::CREATE | forge_write::MERGE | forge_write::AUTO | forge_write::LEGACY_AUTO) => {
                                 let id=&m["requestId"];
                                 if !id.as_str().is_some_and(|id| !id.is_empty() && id.len()<=256) || text.len()>80*1024 {

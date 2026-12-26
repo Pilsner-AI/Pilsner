@@ -10,6 +10,7 @@ pub use annotations::{agent_labels, entity_metadata, normalized_title};
 pub use archive::ArchiveHead;
 mod backup;
 mod codex_history;
+mod mobile_push;
 pub use codex_history::{CodexHistoryCursor, SavedCodexTurn};
 mod diagnostics;
 mod directory;
@@ -60,7 +61,7 @@ use serde_json::Value;
 pub use wal_checkpoint::{CheckpointOutcome, WalCheckpoint};
 
 const HOST_SYNCHRONOUS: &str = "NORMAL";
-const SCHEMA_VERSION: i64 = 29;
+const SCHEMA_VERSION: i64 = 30;
 use sha2::{Digest, Sha256};
 use std::{path::Path, time::Duration};
 pub use turns::{DispatchHead, LaunchSettings, SteerResult, TimelineHead, TurnWriteTiming, Window};
@@ -366,6 +367,9 @@ impl Store {
             }
             if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 28 {
                 tx.execute_batch(include_str!("029-agent-mcp-servers.sql"))?;
+            }
+            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 29 {
+                tx.execute_batch(include_str!("030-mobile-push.sql"))?;
             }
             ensure!(
                 tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?
