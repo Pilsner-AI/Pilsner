@@ -351,7 +351,30 @@ test.describe("Composer queue", () => {
 
   test("queued prompts hand off to the transcript atomically on Send now, auto-dequeue, and scrolled-up Send now", async ({
     page,
-  }) => {
+  }, testInfo) => {
+    const wireOrder: string[] = [];
+    page.on("websocket", (socket) => {
+      socket.on("framereceived", ({ payload }) => {
+        if (wireOrder.length > 512) return;
+        try {
+          const frame = JSON.parse(payload.toString());
+          const type = frame.message?.type;
+          const data = frame.message?.payload;
+          if (type === "agent_stream") {
+            const event = data?.event;
+            wireOrder.push(`stream:${event?.item?.type ?? event?.type}:${data?.seq}`);
+          } else if (
+            type === "agent_update" ||
+            type === "agent.queue.update" ||
+            type === "agent.queue.promote.response"
+          ) {
+            wireOrder.push(`${type}:${data?.agent?.status ?? data?.seq ?? ""}`);
+          }
+        } catch {
+          // Other transport frames are unrelated to queue promotion.
+        }
+      });
+    });
     const workspace = await seedWorkspace({ repoPrefix: "queue-handoff-" });
     try {
       const agent = await createSettledMockAgent(workspace, "Queue handoff");
@@ -371,9 +394,20 @@ test.describe("Composer queue", () => {
         await expectAgentIdle(page);
         await expect(queuePausedNotice(page)).toBeVisible();
 
+        wireOrder.length = 0;
         const recorder = await startQueuedHandoffRecorder(page, promoted);
         await sendQueuedMessageNow(page, promoted);
         const frames = await recorder.finish();
+        await testInfo.attach("paused-promotion-wire-order", {
+          body: JSON.stringify(wireOrder),
+          contentType: "application/json",
+        });
+        if (process.env.PILSNER_E2E_BINARY) {
+          const promptFrame = wireOrder.findIndex((entry) => entry.startsWith("stream:user_message:"));
+          const runningFrame = wireOrder.indexOf("agent_update:running");
+          expect(promptFrame, "promoted prompt did not reach the timeline subscription").toBeGreaterThanOrEqual(0);
+          expect(runningFrame, "running snapshot preceded the committed prompt").toBeGreaterThan(promptFrame);
+        }
         expectAtomicQueuedHandoff(frames, { startedPaused: true, expectMonotonicUp: true });
         await cancelAgent(page);
         await expectAgentIdle(page);

@@ -400,7 +400,10 @@ impl Subscriptions {
                         | "agent_closed"
                 )
             );
-        if changed {
+        // A claimed prompt and the running status are one storage commit.
+        // Clients must see the prompt before a directory snapshot starts its footer.
+        let prompt_before_status = ev["kind"] == "user_message";
+        if changed && !prompt_before_status {
             if ev["permission"]["type"] == "requested" {
                 self.directories
                     .attention_agent(h, principal, ws, id, self.owned)
@@ -554,6 +557,11 @@ impl Subscriptions {
                     deliver(ws, frame, sub).await?;
                 }
             }
+        }
+        if prompt_before_status {
+            self.directories
+                .agent(h, principal, ws, id, self.owned)
+                .await?;
         }
         let viewed = selected().next().is_some();
         if !self.owned && viewed && changed && !self.directories.watches(true) {
