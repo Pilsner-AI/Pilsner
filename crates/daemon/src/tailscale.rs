@@ -393,7 +393,7 @@ mod tests {
         client.send_session(message).await?;
         // CI runners can be heavily loaded while the daemon starts and rotates
         // its listeners; keep the fixture bounded without making it flaky.
-        Ok(timeout(Duration::from_secs(15), async {
+        timeout(Duration::from_secs(15), async {
             loop {
                 let frame = client.recv().await?;
                 if frame["message"]["payload"]["requestId"] == id {
@@ -402,7 +402,7 @@ mod tests {
             }
         })
         .await
-        .context("tailscale RPC response")??)
+        .context("tailscale RPC response")?
     }
 
     async fn launch(
