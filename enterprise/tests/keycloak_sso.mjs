@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { promisify } from "node:util";
+import { inflateRawSync } from "node:zlib";
 
 const image = "quay.io/keycloak/keycloak@sha256:9409c59bdfb65dbffa20b11e6f18b8abb9281d480c7ca402f51ed3d5977e6007";
 assert.ok(process.argv[2], "Pass the compiled pilsner-enterprise executable");
@@ -21,14 +22,17 @@ const { chromium } = createRequire(import.meta.url)(process.env.PILSNER_PLAYWRIG
 const run = promisify(execFile);
 process.umask(0o077);
 const temp = await mkdtemp(join(tmpdir(), "pilsner-keycloak-"));
-const name = "pilsner-oidc-" + randomBytes(8).toString("hex");
+const name = "pilsner-sso-" + randomBytes(8).toString("hex");
 const org = "keycloak-fixture";
 const realm = "pilsner";
-const provider = "local-keycloak";
 const clientId = "pilsner-enterprise";
 const root = "/v1/organizations/" + org;
-const prefix = root + "/sso/" + provider;
-const callback = prefix + "/oidc";
+const oidc = "oidc";
+const saml = "saml";
+const provider = (protocol) => "local-keycloak-" + protocol;
+const callback = (protocol) => root + "/sso/" + provider(protocol) + "/" + protocol;
+const spEntityId = "urn:pilsner:keycloak:saml";
+const samlEndpoint = "/realms/" + realm + "/protocol/saml";
 const session = root + "/sso/session";
 const scim = root + "/scim/v2";
 const keyId = "keycloak-fixture";
@@ -90,7 +94,7 @@ async function testTls() {
     "-addext", "keyUsage=critical,keyCertSign", "-keyout", "ca.key", "-out", ca]);
   await local("openssl", ["req", "-new", "-newkey", "ec",
     "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
-    "-subj", "/CN=Loopback OIDC", "-keyout", "tls.key", "-out", "tls.csr"]);
+    "-subj", "/CN=Loopback SSO", "-keyout", "tls.key", "-out", "tls.csr"]);
   await writeFile(join(temp, "tls.ext"), [
     "subjectAltName=IP:127.0.0.1,IP:127.0.0.2", "basicConstraints=critical,CA:FALSE",
     "keyUsage=critical,digitalSignature", "extendedKeyUsage=serverAuth", "",
@@ -126,14 +130,14 @@ async function proxy(ip, target, tls) {
   return "https://" + ip + ":" + server.address().port;
 }
 
-async function getJson(url, caBundle) {
+async function getText(url, caBundle) {
   return new Promise((ok, fail) => {
     const req = httpsRequest(url, { ca: caBundle, timeout: 1000 }, async (response) => {
       try {
         assert.equal(response.statusCode, 200);
         const chunks = [];
         for await (const chunk of response) chunks.push(chunk);
-        ok(JSON.parse(Buffer.concat(chunks)));
+        ok(Buffer.concat(chunks).toString("utf8"));
       } catch (error) {
         fail(error);
       }
@@ -144,7 +148,7 @@ async function getJson(url, caBundle) {
   });
 }
 
-async function ready(label, check, tries = 120) {
+async function ready(label, check, tries = 180) {
   for (let attempt = 0; attempt < tries; attempt += 1) {
     try {
       const result = await check();
@@ -175,9 +179,18 @@ async function startKeycloak(idp, origin) {
     clients: [{
       clientId, enabled: true, protocol: "openid-connect", publicClient: false,
       secret, clientAuthenticatorType: "client-secret", standardFlowEnabled: true,
-      directAccessGrantsEnabled: false, redirectUris: [origin + callback],
+      directAccessGrantsEnabled: false, redirectUris: [origin + callback(oidc)],
       defaultClientScopes: ["profile", "email"],
       attributes: { "pkce.code.challenge.method": "S256" },
+    }, {
+      clientId: spEntityId, enabled: true, protocol: "saml",
+      redirectUris: [origin + callback(saml)],
+      attributes: {
+        "saml.force.post.binding": "true", "saml.server.signature": "true",
+        "saml.assertion.signature": "true", "saml.client.signature": "false",
+        "saml.signature.algorithm": "RSA_SHA256", "saml_name_id_format": "username",
+        "saml.force.name.id.format": "true", "saml_assertion_consumer_url_post": origin + callback(saml),
+      },
     }],
     users: [linked, unlinked].map((account) => ({
       ...account, enabled: true, emailVerified: true,
@@ -190,7 +203,7 @@ async function startKeycloak(idp, origin) {
   await docker("image", "inspect", image);
   // The private engine has no bridge. Keycloak listens on an ephemeral host loopback port.
   backend.keycloak = await freePort();
-  await docker("create", "--pull", "never", "--name", name, "--label", "pilsner.fixture=oidc",
+  await docker("create", "--pull", "never", "--name", name, "--label", "pilsner.fixture=keycloak-sso",
     "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--network", "host",
     "--env", "JAVA_OPTS_KC_HEAP=-Xms128m -Xmx512m",
     image, "start-dev", "--import-realm", "--hostname", idp, "--proxy-headers", "xforwarded",
@@ -200,22 +213,39 @@ async function startKeycloak(idp, origin) {
   await docker("start", name);
   const caBundle = await readFile(ca);
   const issuer = idp + "/realms/" + realm;
-  const info = await ready("Keycloak OIDC HTTPS discovery",
-    () => getJson(issuer + "/.well-known/openid-configuration", caBundle));
+  const info = JSON.parse(await ready("Keycloak OIDC HTTPS discovery",
+    () => getText(issuer + "/.well-known/openid-configuration", caBundle)));
   assert.equal(info.issuer, issuer);
   for (const key of ["jwks_uri", "authorization_endpoint", "token_endpoint"]) {
     assert.equal(new URL(info[key]).origin, idp);
   }
-  const jwks = await getJson(info.jwks_uri, caBundle);
+  const jwks = JSON.parse(await getText(info.jwks_uri, caBundle));
   assert.ok(jwks.keys.some((key) => key.kty === "RSA" && key.use === "sig"));
+  const idpSsoUrl = idp + samlEndpoint;
+  const metadata = await getText(idpSsoUrl + "/descriptor", caBundle);
+  assert.ok(metadata.includes('entityID="' + issuer + '"'));
+  assert.ok(metadata.includes('Location="' + idpSsoUrl + '"'));
+  const signingKeys = [...metadata.matchAll(/<(?:[\w-]+:)?KeyDescriptor\b[^>]*\buse="signing"[^>]*>(.*?)<\/(?:[\w-]+:)?KeyDescriptor>/gs)];
+  const certificates = signingKeys.map(([, entry]) => {
+    const [, base64] = entry.match(/<(?:[\w-]+:)?X509Certificate>([\sA-Za-z0-9+/=]+)<\//) ?? [];
+    assert.ok(base64, "Keycloak signing certificate in SAML metadata");
+    new X509Certificate(Buffer.from(base64, "base64"));
+    return base64.replace(/\s/g, "");
+  });
+  assert.ok(certificates.length > 0);
   await privateJson(sso, [{
-    organization_id: org, id: provider, protocol: {
-      protocol: "oidc", issuer, authorization_url: info.authorization_endpoint,
-      token_url: info.token_endpoint, redirect_url: origin + callback,
+    organization_id: org, id: provider(oidc), protocol: {
+      protocol: oidc, issuer, authorization_url: info.authorization_endpoint,
+      token_url: info.token_endpoint, redirect_url: origin + callback(oidc),
       client_id: clientId, client_secret: secret, jwks,
     },
+  }, {
+    organization_id: org, id: provider(saml), protocol: {
+      protocol: saml, idp_entity_id: issuer, idp_sso_url: idpSsoUrl,
+      sp_entity_id: spEntityId, acs_url: origin + callback(saml), idp_certificates: certificates,
+    },
   }]);
-  console.log("PASS Keycloak 26.4.7 HTTPS discovery and RSA signing keys");
+  console.log("PASS Keycloak 26.4.7 OIDC discovery and SAML metadata over HTTPS");
 }
 
 async function startEnterprise(origin, usePrivateCa = true) {
@@ -250,32 +280,66 @@ async function getConsole(origin) {
   });
 }
 
-async function login(context, origin, idp, account) {
+async function login(context, origin, idp, account, protocol = oidc, malformed = false) {
   const page = await context.newPage();
   await page.goto(origin + "/console");
   const form = page.locator("#sso");
   await form.getByLabel("Organization").fill(org);
-  await form.getByLabel("SSO provider").fill(provider);
-  const query = page.waitForResponse((response) => response.url().startsWith(idp) &&
-    new URL(response.url()).pathname.endsWith("/protocol/openid-connect/auth"));
+  await form.getByLabel("SSO provider").fill(provider(protocol));
+  const authorizationPath = protocol === oidc ? "/realms/" + realm + "/protocol/openid-connect/auth" : samlEndpoint;
+  const query = page.waitForResponse((response) => new URL(response.url()).origin === idp &&
+    new URL(response.url()).pathname === authorizationPath);
   await form.getByRole("button", { name: "Sign in with SSO" }).click();
-  const request = new URL((await query).url());
-  assert.equal(request.searchParams.get("response_type"), "code");
-  assert.equal(request.searchParams.get("code_challenge_method"), "S256");
-  assert.equal(request.searchParams.get("code_challenge").length, 43);
-  assert.match(request.searchParams.get("nonce"), /^[A-Za-z0-9_-]{43,}$/);
-  assert.equal(request.searchParams.get("state").length, 43);
+  const params = new URL((await query).url()).searchParams;
   const state = (await context.cookies(origin)).find((cookie) => cookie.name === "pilsner_sso_state");
   assert.ok(state?.secure && state.httpOnly && state.sameSite === "None");
+
+  const callbackUrl = origin + callback(protocol);
+  let requestId;
+  if (protocol === oidc) {
+    assert.equal(params.get("response_type"), "code");
+    assert.equal(params.get("code_challenge_method"), "S256");
+    assert.equal(params.get("code_challenge").length, 43);
+    assert.match(params.get("nonce"), /^[A-Za-z0-9_-]{43,}$/);
+    assert.equal(params.get("state"), state.value);
+  } else {
+    assert.equal(params.get("RelayState"), state.value);
+    const authn = inflateRawSync(Buffer.from(params.get("SAMLRequest"), "base64")).toString("utf8");
+    assert.ok(authn.includes('AssertionConsumerServiceURL="' + callbackUrl + '"'));
+    assert.ok(authn.includes(">" + spEntityId + "</"));
+    requestId = authn.match(/\bID="([_A-Za-z0-9-]+)"/)?.[1];
+    assert.ok(requestId, "SAML AuthnRequest has an ID");
+    if (malformed) {
+      await page.route(callbackUrl, async (route) => {
+        const fields = new URLSearchParams(route.request().postData());
+        fields.set("SAMLResponse", "not-base64!");
+        await route.continue({ postData: fields.toString() });
+      }, { times: 1 });
+    }
+  }
 
   await page.locator("#username").fill(account.username);
   await page.locator("#password").fill(password);
   const [response] = await Promise.all([
-    page.waitForResponse((result) => result.url().startsWith(origin + callback + "?")),
+    page.waitForResponse((result) => protocol === oidc ? result.url().startsWith(callbackUrl + "?")
+      : result.url() === callbackUrl && result.request().method() === "POST"),
     page.locator("#kc-login").click(),
   ]);
-  await page.waitForLoadState("domcontentloaded");
-  return { page, status: response.status() };
+  let samlPost;
+  if (protocol === saml && !malformed) {
+    samlPost = response.request().postData();
+    const fields = new URLSearchParams(samlPost);
+    assert.equal(fields.get("RelayState"), state.value);
+    const assertion = Buffer.from(fields.get("SAMLResponse"), "base64").toString("utf8");
+    assert.ok(assertion.includes('InResponseTo="' + requestId + '"'));
+    assert.ok(assertion.includes(">" + account.username + "</saml:NameID>"));
+    assert.match(assertion, /<(?:[\w-]+:)?Signature\b/);
+  }
+  await page.waitForURL((url) => url.origin === origin &&
+    (url.pathname === callback(protocol) ||
+      (url.pathname === "/console" && url.searchParams.get("org") === org)),
+  { waitUntil: "domcontentloaded" });
+  return { page, status: response.status(), state, samlPost };
 }
 
 async function browserRequest(page, path, method = "GET", headers = {}, data) {
@@ -322,7 +386,10 @@ async function qualify(origin, idp, tls) {
     schemas: [groupSchema], displayName: "SSO fixture group", members: [{ value: directory.id }],
   });
   await manage(root + "/identity-links", "POST", 200, {
-    provider, subject: linked.id, user_id: directory.id,
+    provider: provider(oidc), subject: linked.id, user_id: directory.id,
+  });
+  await manage(root + "/identity-links", "POST", 200, {
+    provider: provider(saml), subject: linked.username, user_id: directory.id,
   });
 
   const incorrect = await context();
@@ -332,9 +399,9 @@ async function qualify(origin, idp, tls) {
   assert.ok(!(await incorrect.cookies(origin)).some((cookie) => cookie.name === "pilsner_session"));
   console.log("PASS signed but unlinked subject cannot sign in using a matching directory username");
 
-  async function linkedSession() {
+  async function linkedSession(protocol = oidc) {
     const signedIn = await context();
-    const { page, status } = await login(signedIn, origin, idp, linked);
+    const { page, status, state, samlPost } = await login(signedIn, origin, idp, linked, protocol);
     assert.equal(status, 303);
     await page.waitForURL(origin + "/console?org=" + org);
     const note = page.locator("#sso-session");
@@ -352,7 +419,7 @@ async function qualify(origin, idp, tls) {
     assert.equal(identity.user.id, directory.id);
     assert.equal(identity.user.user_name, unlinked.username);
     assert.deepEqual(identity.groups, [group.id]);
-    return { signedIn, cookie, page };
+    return { signedIn, cookie, page, state, samlPost };
   }
 
   const { signedIn, cookie, page } = await linkedSession();
@@ -378,7 +445,35 @@ async function qualify(origin, idp, tls) {
   const revoked = await manage(root + "/users/" + directory.id + "/sessions", "DELETE", 200);
   assert.equal(revoked.revoked, 1);
   assert.equal((await browserRequest(another.page, session)).status, 401);
-  console.log("PASS scoped administrator revocation invalidates an already issued session");
+  console.log("PASS scoped administrator revocation invalidates an already issued OIDC session");
+
+  const samlUnlinked = await login(await context(), origin, idp, unlinked, saml);
+  assert.equal(samlUnlinked.status, 401);
+  assert.equal((await browserRequest(samlUnlinked.page, session)).status, 401);
+  console.log("PASS signed but unlinked SAML NameID cannot sign in using a matching directory username");
+
+  const invalid = await login(await context(), origin, idp, linked, saml, true);
+  assert.equal(invalid.status, 401);
+  assert.equal((await browserRequest(invalid.page, session)).status, 401);
+  console.log("PASS malformed SAML response is refused even with a current browser state");
+
+  const linkedSaml = await linkedSession(saml);
+  console.log("PASS Keycloak signed SAML POST resolves the linked NameID to the expected SCIM user and group");
+  const samlReplay = await context();
+  await samlReplay.addCookies([linkedSaml.state]);
+  const samlReplayPage = await samlReplay.newPage();
+  await samlReplayPage.goto(origin + "/console");
+  const replayStatus = await samlReplayPage.evaluate(async ({ path, body }) => (await fetch(path, {
+    method: "POST", body: new URLSearchParams(body),
+  })).status, { path: callback(saml), body: linkedSaml.samlPost });
+  assert.equal(replayStatus, 401);
+  assert.equal((await browserRequest(samlReplayPage, session)).status, 401);
+  console.log("PASS consumed SAML request rejects a replay of the signed response and original state");
+
+  const samlRevoked = await manage(root + "/users/" + directory.id + "/sessions", "DELETE", 200);
+  assert.equal(samlRevoked.revoked, 1);
+  assert.equal((await browserRequest(linkedSaml.page, session)).status, 401);
+  console.log("PASS scoped administrator revocation invalidates an already issued SAML session");
 
   await stopEnterprise();
   await startEnterprise(origin, false);
