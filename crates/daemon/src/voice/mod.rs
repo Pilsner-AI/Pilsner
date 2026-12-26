@@ -4,9 +4,11 @@ mod segment;
 mod synthesis;
 
 pub(super) use input::Arrival;
+pub(super) use synthesis::speak as synthesize_backend;
 
 use super::*;
 use crate::access::{Origin, Principal};
+use crate::speech_settings::{Backend, Kind};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use std::sync::Mutex as Registry;
@@ -70,7 +72,7 @@ pub(super) struct Listener(Option<Binding>);
 
 pub(super) struct Audio {
     caller: Principal,
-    command: Command,
+    command: Backend,
     wav: Vec<u8>,
     played: oneshot::Sender<()>,
 }
@@ -90,7 +92,7 @@ impl Host {
         agent: &str,
         workspace: Option<&str>,
         action: &str,
-    ) -> Result<Command> {
+    ) -> Result<Backend> {
         ensure!(
             !agent.is_empty() && agent.len() <= 256,
             "invalid voice target"
@@ -117,8 +119,7 @@ impl Host {
         self.config
             .read()
             .await
-            .voice
-            .clone()
+            .speech_backend(Kind::VoiceOut)
             .context("voice output is not configured")
     }
 
@@ -162,7 +163,7 @@ impl Host {
                 let _permit = SYNTHESIZERS
                     .try_acquire()
                     .context("voice synthesizers are busy")?;
-                synthesis::synthesize(&command.executable, &command.args, text).await?
+                synthesize_backend(&command, text).await?
             };
             let (played, received) = oneshot::channel();
             tx.try_send(Audio {

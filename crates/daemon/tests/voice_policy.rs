@@ -112,6 +112,65 @@ async fn set_mode(client: &mut Client, id: &str, request_id: &str) -> Result<Val
     receive(client, "set_voice_mode_response", Some(request_id)).await
 }
 
+#[tokio::test]
+async fn speech_settings_advertise_only_to_owner_and_keep_credentials_private() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let home = root.path().join("host");
+    pilsner_daemon::init_home(&home)?;
+    let password = "isolated-voice-password";
+    let password_file = home.join("fixture-password");
+    fs::write(&password_file, password)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&password_file, fs::Permissions::from_mode(0o600))?;
+    }
+    fs::write(
+        home.join("config.json"),
+        json!({
+            "passwordFile":password_file, "listen":"127.0.0.1:0"
+        })
+        .to_string(),
+    )?;
+    let daemon =
+        DaemonFixture::start(&home, pilsner_daemon::serve(home.clone(), None, None)).await?;
+    let url = format!("ws://{}/ws", daemon.endpoint.listen);
+    let token = fs::read_to_string(home.join("runtime/local-credential"))?;
+    let mut owner = Client::connect(&url, Auth::Local(token)).await?;
+    let mut viewer = Client::connect(&url, Auth::Password(password.into())).await?;
+    assert_eq!(owner.info["features"]["speechSettings"], true);
+    assert_ne!(viewer.info["features"]["speechSettings"], true);
+    let secret = "synthetic-key-not-returned";
+    let change = json!({"type":"set_daemon_config_request","requestId":"save","config":{
+        "features":{"voiceMode":{"tts":{"provider":"openai","apiKey":secret}}}
+    }});
+    viewer.send_session(change.clone()).await?;
+    assert_eq!(
+        receive(&mut viewer, "rpc_error", Some("save")).await?["code"],
+        "forbidden"
+    );
+    owner.send_session(change).await?;
+    assert!(
+        !receive(&mut owner, "set_daemon_config_response", Some("save"))
+            .await?
+            .to_string()
+            .contains(secret)
+    );
+    for (client, expected) in [(&mut owner, true), (&mut viewer, false)] {
+        client
+            .send_session(json!({"type":"get_daemon_config_request","requestId":"read"}))
+            .await?;
+        let config = receive(client, "get_daemon_config_response", Some("read")).await?;
+        assert_eq!(
+            config["config"]["features"]["voiceMode"]["tts"]["hasApiKey"] == true,
+            expected
+        );
+        assert!(!config.to_string().contains(secret));
+    }
+    assert!(fs::read_to_string(home.join("config.json"))?.contains(secret));
+    daemon.stop(&mut owner).await
+}
+
 fn utterance() -> Value {
     let pcm = 3000_i16.to_le_bytes().repeat(4800);
     json!({

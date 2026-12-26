@@ -14,6 +14,39 @@ const WAVE_HEADER_BYTES: usize = 44;
 const STREAMING_RIFF_SIZE: u32 = 0x7fff_f024;
 const STREAMING_DATA_SIZE: u32 = 0x7fff_f000;
 
+pub(crate) async fn speak(
+    backend: &crate::speech_settings::Backend,
+    text: &str,
+) -> Result<Vec<u8>> {
+    use crate::speech_settings::{Backend, collect, request_client};
+    let Backend::Openai {
+        key,
+        url,
+        model,
+        voice,
+        ..
+    } = backend
+    else {
+        let Backend::Local(command) = backend else {
+            unreachable!()
+        };
+        return synthesize(&command.executable, &command.args, text).await;
+    };
+    let response = request_client()?
+        .post(url.join("audio/speech")?)
+        .bearer_auth(key)
+        .timeout(SYNTHESIS_TIMEOUT)
+        .json(
+            &serde_json::json!({"model":model,"voice":voice.as_deref().unwrap_or("alloy"),
+          "input":text,"response_format":"wav"}),
+        )
+        .send()
+        .await
+        .map_err(|_| anyhow!("speech endpoint could not be reached"))?;
+    normalize_wave(collect(response, MAX_WAVE_BYTES).await?)
+        .ok_or_else(|| anyhow!("invalid speech WAV"))
+}
+
 pub(crate) async fn synthesize(executable: &Path, args: &[String], text: &str) -> Result<Vec<u8>> {
     synthesize_with_timeout(executable, args, text, SYNTHESIS_TIMEOUT).await
 }

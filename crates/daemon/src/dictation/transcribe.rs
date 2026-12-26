@@ -11,6 +11,61 @@ const MAX_PCM_BYTES: usize = 16 * 1024 * 1024;
 const MAX_TEXT_BYTES: usize = 128 * 1024;
 const WAVE_HEADER_BYTES: usize = 44;
 
+pub(super) async fn recognize(
+    backend: &crate::speech_settings::Backend,
+    rate: u32,
+    pcm: Vec<u8>,
+) -> Result<String> {
+    use crate::speech_settings::{Backend, collect, request_client};
+    let Backend::Openai {
+        key,
+        url,
+        model,
+        language,
+        ..
+    } = backend
+    else {
+        let Backend::Local(command) = backend else {
+            unreachable!()
+        };
+        return transcribe(&command.executable, &command.args, rate, pcm).await;
+    };
+    let header = wave_header(rate, pcm.len())?;
+    let boundary = format!("pilsner-{}", uuid::Uuid::new_v4().simple());
+    let mut body = Vec::with_capacity(pcm.len() + 1024);
+    for (name, value) in [
+        ("model", Some(model.as_str())),
+        ("language", language.as_deref()),
+    ] {
+        if let Some(value) = value {
+            body.extend(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").as_bytes());
+        }
+    }
+    body.extend(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\nContent-Type: audio/wav\r\n\r\n").as_bytes());
+    body.extend(header);
+    body.extend(pcm);
+    body.extend(format!("\r\n--{boundary}--\r\n").as_bytes());
+    let response = request_client()?
+        .post(url.join("audio/transcriptions")?)
+        .bearer_auth(key)
+        .header(
+            "content-type",
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .body(body)
+        .send()
+        .await
+        .map_err(|_| anyhow!("speech endpoint could not be reached"))?;
+    let bytes = collect(response, MAX_TEXT_BYTES).await?;
+    let reply: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|_| anyhow!("invalid transcription response"))?;
+    Ok(reply["text"]
+        .as_str()
+        .ok_or_else(|| anyhow!("invalid transcription response"))?
+        .trim()
+        .to_owned())
+}
+
 pub(crate) async fn transcribe(
     executable: &Path,
     args: &[String],

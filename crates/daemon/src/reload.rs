@@ -82,6 +82,7 @@ impl Host {
                 next.terminal_profiles != current.terminal_profiles,
             ),
             ("dictation", next.dictation != current.dictation),
+            ("features", next.features != current.features),
             (
                 "dictationPartials",
                 next.dictation_partials != current.dictation_partials,
@@ -143,6 +144,7 @@ impl Host {
                     | "tools"
                     | "usage"
                     | "metadataGeneration"
+                    | "features"
             )
         }) {
             let _ = self.events.send(json!({"daemonSettingsChanged":true,

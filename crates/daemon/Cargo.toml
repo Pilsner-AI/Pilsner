@@ -36,6 +36,7 @@ subtle = "2"
 ring = "0.17.14"
 zeroize = "1"
 tower-http = { version = "0.7.1", features = ["fs", "trace"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
 tracing-subscriber = { version="0.3", features=["env-filter"] }
 pilsner-providers = {path="../providers"}
 pilsner-runtime = {path="../runtime"}

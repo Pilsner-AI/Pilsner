@@ -337,6 +337,8 @@ pub struct Config {
     pub(crate) usage: UsageSetting,
     pub voice_input: bool,
     pub speech_enabled: bool,
+    #[serde(skip_serializing)]
+    pub(crate) features: super::speech_settings::Settings,
     pub mobile_push_delivery: bool,
     pub(crate) tools: super::orchestration_tools::Tools,
     pub providers: BTreeMap<String, ProviderConfig>,
@@ -367,6 +369,7 @@ impl Default for Config {
             usage: UsageSetting::default(),
             voice_input: false,
             speech_enabled: true,
+            features: Default::default(),
             mobile_push_delivery: false,
             tools: Default::default(),
             providers: BTreeMap::new(),
@@ -427,6 +430,7 @@ impl Config {
         if let Some(command) = &config.voice {
             command.validate()?;
         }
+        config.features.validate()?;
         if let Some(command) = &config.dictation {
             command.validate().context("invalid dictation command")?;
         }

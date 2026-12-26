@@ -2546,6 +2546,7 @@ dependencies = [
  "pilsner-usage",
  "pilsner-workspace-bridge",
  "pilsner-workspaces",
+ "reqwest",
  "ring",
  "rustix",
  "serde",

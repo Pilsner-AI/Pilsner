@@ -3,7 +3,10 @@ mod buffer;
 mod transcribe;
 
 use super::*;
-use crate::{access::Principal, voice::Command};
+use crate::{
+    access::Principal,
+    speech_settings::{Backend, Kind},
+};
 use buffer::Buffer;
 use tokio::{
     sync::{Semaphore, SemaphorePermit},
@@ -19,13 +22,13 @@ static PROCESSES: Semaphore = Semaphore::const_new(2);
 // A preview may use one idle worker, never both transcription slots.
 static PREVIEWS: Semaphore = Semaphore::const_new(1);
 
-pub(super) async fn recognize(command: &Command, rate: u32, pcm: Vec<u8>) -> Result<String> {
+pub(super) async fn recognize(command: &Backend, rate: u32, pcm: Vec<u8>) -> Result<String> {
     let _permit = PROCESSES.try_acquire().context("transcriber busy")?;
-    transcribe::transcribe(&command.executable, &command.args, rate, pcm).await
+    transcribe::recognize(command, rate, pcm).await
 }
 
 struct Stream {
-    command: Command,
+    command: Backend,
     partials: bool,
     buffer: Option<Buffer>,
     task: Option<AbortHandle>,
@@ -50,7 +53,7 @@ pub(super) struct Session {
 
 pub(super) struct Outcome {
     id: String,
-    command: Command,
+    command: Backend,
     partial: bool,
     result: Result<String>,
 }
@@ -107,7 +110,10 @@ impl Session {
             self.streams.remove(id);
             let (command, partials) = {
                 let config = host.config.read().await;
-                (config.dictation.clone(), config.dictation_partials)
+                let backend = config.speech_backend(Kind::Dictation);
+                let partials =
+                    config.dictation_partials && matches!(backend, Some(Backend::Local(_)));
+                (backend, partials)
             };
             let Some(command) = command.filter(|_| authorize(host, actor).is_ok()) else {
                 return Some(error(id, "Dictation is unavailable", false));
@@ -203,7 +209,9 @@ impl Session {
 impl Outcome {
     pub(super) async fn response(self, host: &Host, actor: &Principal) -> Option<Value> {
         let config = host.config.read().await;
-        if authorize(host, actor).is_err() || config.dictation.as_ref() != Some(&self.command) {
+        if authorize(host, actor).is_err()
+            || config.speech_backend(Kind::Dictation).as_ref() != Some(&self.command)
+        {
             return (!self.partial).then(|| error(&self.id, "Dictation is unavailable", false));
         }
         if self.partial && !config.dictation_partials {
@@ -295,7 +303,13 @@ impl Stream {
         };
         if buffer.ready() {
             if authorize(host, actor).is_err()
-                || host.config.read().await.dictation.as_ref() != Some(&self.command)
+                || host
+                    .config
+                    .read()
+                    .await
+                    .speech_backend(Kind::Dictation)
+                    .as_ref()
+                    != Some(&self.command)
             {
                 return Err(("Dictation is unavailable", false));
             }
@@ -321,10 +335,15 @@ impl Stream {
                 }
                 authorize(&host, &actor)?;
                 ensure!(
-                    host.config.read().await.dictation.as_ref() == Some(&command),
+                    host.config
+                        .read()
+                        .await
+                        .speech_backend(Kind::Dictation)
+                        .as_ref()
+                        == Some(&command),
                     "dictation command changed"
                 );
-                transcribe::transcribe(&command.executable, &command.args, rate, pcm).await
+                transcribe::recognize(&command, rate, pcm).await
             }));
         } else if self.partials
             && self.task.is_none()
@@ -335,13 +354,13 @@ impl Stream {
         {
             let config = host.config.read().await;
             if config.dictation_partials
-                && config.dictation.as_ref() == Some(&self.command)
+                && config.speech_backend(Kind::Dictation).as_ref() == Some(&self.command)
                 && authorize(host, actor).is_ok()
             {
                 let command = self.command.clone();
                 self.task = Some(jobs.spawn(async move {
                     let _permits = (preview, worker);
-                    transcribe::transcribe(&command.executable, &command.args, rate, pcm).await
+                    transcribe::recognize(&command, rate, pcm).await
                 }));
             }
         }

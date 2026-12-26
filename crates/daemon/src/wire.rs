@@ -361,10 +361,11 @@ async fn authenticate(
     }
     let (voice_output, dictation, voice_input, script_tunnels) = {
         let config = host.config.read().await;
+        use crate::speech_settings::Kind;
         (
-            config.voice.is_some(),
-            config.dictation.is_some(),
-            config.voice_input,
+            config.speech_backend(Kind::VoiceOut).is_some(),
+            config.speech_backend(Kind::Dictation).is_some(),
+            config.speech_backend(Kind::VoiceIn).is_some(),
             config.tunnels.scripts_supported(),
         )
     };
@@ -599,6 +600,7 @@ async fn authenticate(
             "metadataGenerationInstructions",
             "usageSetting",
             "idleRuntimeCleanupSetting",
+            "speechSettings",
             "providerRemoval",
         ] {
             info["features"][feature] = json!(true);

@@ -11,7 +11,7 @@ const MAX_CHUNK: usize = 256 * 1024;
 const MAX_PENDING: usize = 2;
 
 pub(super) struct Input {
-    command: Command,
+    command: Backend,
     detector: Detector,
     recognition: FuturesOrdered<BoxFuture<'static, Result<String>>>,
 }
@@ -26,7 +26,7 @@ impl Host {
         &self,
         actor: &Principal,
         agent: &str,
-        expected: &Command,
+        expected: &Backend,
     ) -> Result<bool> {
         let id = agent.to_owned();
         let (workspace, running) = self
@@ -57,7 +57,7 @@ impl Host {
         }
         let settings = self.config.read().await;
         ensure!(
-            settings.voice_input && settings.dictation.as_ref() == Some(expected),
+            settings.speech_backend(Kind::VoiceIn).as_ref() == Some(expected),
             "live voice configuration changed"
         );
         Ok(running)
@@ -68,13 +68,10 @@ impl Input {
     pub(super) async fn bind(host: &Host, actor: &Principal, agent: &str) -> Result<Option<Self>> {
         let command = {
             let config = host.config.read().await;
-            if !config.voice_input {
+            let Some(backend) = config.speech_backend(Kind::VoiceIn) else {
                 return Ok(None);
-            }
-            config
-                .dictation
-                .clone()
-                .context("voice input is not configured")?
+            };
+            backend
         };
         host.input_access(actor, agent, &command).await?;
         Ok(Some(Self {
@@ -91,7 +88,7 @@ impl Input {
         std::future::pending().await
     }
 
-    pub(super) fn command(&self) -> &Command {
+    pub(super) fn command(&self) -> &Backend {
         &self.command
     }
 

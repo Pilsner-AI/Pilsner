@@ -15,6 +15,7 @@ mod change_request_watches;
 mod checkout_scope;
 mod checkpoint_diagnostics;
 mod config;
+mod speech_settings;
 #[cfg(unix)]
 #[doc(hidden)]
 pub mod config_home;

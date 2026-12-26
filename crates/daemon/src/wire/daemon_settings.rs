@@ -89,6 +89,9 @@ async fn view(h: &Host, actor: &Principal, local: bool) -> Edit<Value> {
         result["agentProfiles"] = json!(settings.agent_profiles);
         result["metadataGeneration"] = json!(settings.metadata_generation);
         result["usage"] = json!(settings.usage);
+        let (speech, overrides) = settings.features.view(&settings.config);
+        result["features"] = speech;
+        result["envOverrides"] = overrides;
         if let Some(profiles) = &settings.terminal_profiles {
             result["terminalProfiles"] = json!(profiles);
         }
@@ -192,6 +195,7 @@ impl Edits {
                                 | "providers"
                                 | "removeProviders"
                                 | "idleRuntimeCleanup"
+                                | "features"
                                 | "tools"
                                 | "mcp"
                                 | "relay"
@@ -322,6 +326,9 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
     if let Some(usage) = patch.get("usage") {
         document["usage"] = usage.clone();
     }
+    if let Some(speech) = patch.get("features") {
+        document["features"] = json!(disk.features.patched(speech).map_err(|_| INVALID)?);
+    }
     if let Some(entries) = patch.get("providers") {
         providers::apply(&mut document, entries).map_err(|_| INVALID)?;
     }
@@ -354,6 +361,7 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
         || disk.terminal_profiles != live.terminal_profiles
         || disk.idle_runtime_cleanup != live.idle_runtime_cleanup
         || disk.usage != live.usage
+        || disk.features != live.features
         || disk.tools != live.tools
         || (relay.is_some()
             && (disk.relay_url != live.relay_url || disk.relay_enabled != live.relay_enabled))
@@ -383,6 +391,7 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
         && next.terminal_profiles == disk.terminal_profiles
         && next.idle_runtime_cleanup == disk.idle_runtime_cleanup
         && next.usage == disk.usage
+        && next.features == disk.features
         && next.tools == disk.tools
         && next.relay_enabled == disk.relay_enabled
         && relay_update.is_none()
@@ -413,6 +422,7 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
         live.config.usage = next.usage;
     }
     live.config.tools = next.tools;
+    live.config.features = next.features;
     if relay.is_some() {
         live.config.relay_enabled = next.relay_enabled;
     }
