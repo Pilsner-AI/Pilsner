@@ -25,6 +25,11 @@ let registerMenu;
 const registered = new WeakSet();
 const bundledRenderer = !process.env.PILSNER_DESKTOP_RENDERER &&
   (app.isPackaged || !!process.env.PILSNER_DESKTOP_CLI);
+const projectRouting = bundledRenderer ? require("./dist/open-project.cjs") : null;
+const pendingProjects = projectRouting ? new projectRouting.PendingOpenProjectStore() : null;
+const projectPathFromArgv = argv => projectRouting?.parseOpenProjectPathFromArgv({
+  argv, isDefaultApp: Boolean(process.defaultApp),
+}) ?? null;
 if (bundledRenderer) {
   if (!app.requestSingleInstanceLock()) {
     app.quit();
@@ -35,8 +40,9 @@ if (bundledRenderer) {
   }]);
 }
 let started = false;
-let upcomingRoute;
-let upcomingLink = bundledRenderer ? linkFromArgv(process.argv) : null;
+const upcomingWindows = [];
+const initialLink = bundledRenderer ? linkFromArgv(process.argv) : null;
+let upcomingLink = initialLink;
 const navigation = bundledRenderer ? installNavigation(ipcMain, isTrustedFrame) : null;
 const editorBundle = join(__dirname, "dist/editor-targets.cjs");
 const editorEnabled = bundledRenderer && (app.isPackaged || existsSync(editorBundle));
@@ -59,6 +65,8 @@ function focusedAppWindow() {
     : BrowserWindow.getAllWindows().find(window => registered.has(window.webContents));
 }
 if (bundledRenderer) {
+  ipcMain.handle("pilsner:desktop:pending-open-project", event =>
+    isTrustedFrame(event) ? pendingProjects.take(event.sender.id) : null);
   app.on("open-url", (event, url) => {
     event.preventDefault();
     receiveLink(parseInternalLink(url));
@@ -68,13 +76,14 @@ app.on("second-instance", (_event, argv) => {
   if (receiveLink(linkFromArgv(argv))) return;
   const route = desktopRoute(argv);
   if (!route && argv.some(arg => /^[a-z][a-z0-9+.-]*:\/\//i.test(arg))) return;
+  const projectPath = route ? null : projectPathFromArgv(argv);
   if (!started) {
-    if (route) upcomingRoute = route;
+    if (route || projectPath) upcomingWindows.push({ route, projectPath });
     return;
   }
   const existing = focusedAppWindow();
-  if (route || !existing) {
-    open(route);
+  if (route || projectPath || !existing) {
+    open({ route, projectPath });
   } else {
     if (existing.isMinimized()) existing.restore();
     existing.focus();
@@ -153,7 +162,7 @@ const windowState = createWindowState(profile, () => {
     .map(display => display.workArea);
 });
 
-function open(route = null) {
+function open({ route = null, projectPath = null } = {}) {
   const persistState = bundledRenderer && BrowserWindow.getAllWindows().length === 0;
   const { bounds, maximized } = windowState.placement(persistState);
   const window = new BrowserWindow({
@@ -181,6 +190,11 @@ function open(route = null) {
     },
   });
   registered.add(window.webContents);
+  if (projectPath) {
+    const id = window.webContents.id;
+    pendingProjects.set(id, projectPath);
+    window.webContents.once("destroyed", () => pendingProjects.delete(id));
+  }
   navigation?.attach(window.webContents, url => matchesRenderer(url, renderer));
   registerProjection?.(window.webContents, renderer);
   registerBrowser?.(window.webContents);
@@ -242,13 +256,15 @@ void app
       activeBrowser: contents => registerBrowser?.activeBrowser(contents),
       trustedFrame: isTrustedFrame,
     });
-    const firstWindow = open(bundledRenderer ? desktopRoute(process.argv) : null);
+    const route = bundledRenderer ? desktopRoute(process.argv) : null;
+    const projectPath = route || initialLink ? null : projectPathFromArgv(process.argv);
+    const firstWindow = open({ route, projectPath });
     started = true;
     if (upcomingLink) {
       receiveLink(upcomingLink, firstWindow);
       upcomingLink = null;
     }
-    if (upcomingRoute) open(upcomingRoute);
+    for (const target of upcomingWindows.splice(0)) open(target);
     app.on("activate", () => {
       if (BrowserWindow.getAllWindows().length === 0) open();
     });

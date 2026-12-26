@@ -9,6 +9,7 @@ async function buildEditorTargets() {
       "editor-targets": "editor-targets.ts",
       "browser-features": "browser-features.ts",
       "browser-guest": "../workspace/packages/desktop/src/features/browser-keyboard/guest-preload.ts",
+      "open-project": "open-project.ts",
     },
     outdir: "dist",
     outExtension: { ".js": ".cjs" },

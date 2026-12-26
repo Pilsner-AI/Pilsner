@@ -29,6 +29,7 @@ if (process.isMainFrame && process.argv.includes("--pilsner-navigation")) {
   desktop.agentNavigation = {
     ready: () => ipcRenderer.invoke("pilsner:navigation:ready"),
   };
+  desktop.getPendingOpenProject = () => ipcRenderer.invoke("pilsner:desktop:pending-open-project");
   desktop.menu = {
     setCapturingShortcut: value => ipcRenderer.invoke("pilsner:menu:capture", value),
     showContextMenu: input => ipcRenderer.invoke("pilsner:menu:context", input),
