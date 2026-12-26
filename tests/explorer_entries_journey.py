@@ -70,7 +70,7 @@ def file_flow(entries, workspace):
     assert not (workspace / ".draft copy").exists() and (workspace / ".draft").read_bytes() == BINARY
 
 
-def directory_flow(entries, workspace, outside):
+def directory_flow(entries, workspace, outside, home):
     call = entries.call
     call("create", "folder.name", parentPath=".", name="folder.name", kind="directory")
     call("create", "folder.name/nested", parentPath="folder.name", name="nested", kind="directory")
@@ -98,8 +98,16 @@ def directory_flow(entries, workspace, outside):
     call("rename", "renamed.name", path="folder.name copy 2", name="renamed.name")
     assert not (workspace / "folder.name copy 2").exists()
     content("renamed.name")
-    call("delete", path="renamed.name")
+    trash = home / "workspace-trash"
+    call("delete", path="renamed.name", denied=True)
+    content("renamed.name")
+    assert not trash.exists()
+    call("delete", path="renamed.name", confirmedDirectory=True)
     assert not (workspace / "renamed.name").exists()
+    receipt, = trash.glob(".pilsner-remove-*/original.json")
+    assert json.loads(receipt.read_bytes()) == {"workspace": str(workspace), "path": "renamed.name"}
+    assert receipt.stat().st_mode & 0o077 == 0
+    content(receipt.parent / "tree")
     content("folder.name")
 
     git = workspace / ".git"
@@ -112,15 +120,16 @@ def directory_flow(entries, workspace, outside):
     for action, fields in [
         ("rename", {"path": ".", "name": "moved-root"}),
         ("duplicate", {"path": "."}),
-        ("delete", {"path": "."}),
+        ("delete", {"path": ".", "confirmedDirectory": True}),
         ("create", {"parentPath": ".git", "name": "new", "kind": "file"}),
         ("rename", {"path": ".git/keep", "name": "changed"}),
         ("duplicate", {"path": ".git"}),
-        ("delete", {"path": ".git"}),
+        ("delete", {"path": ".git", "confirmedDirectory": True}),
         ("create", {"parentPath": "outside-link", "name": "new", "kind": "file"}),
         ("rename", {"path": "outside-link", "name": "moved-link"}),
         ("duplicate", {"path": "outside-link"}),
-        ("delete", {"path": "outside-link"}),
+        ("delete", {"path": "outside-link", "confirmedDirectory": True}),
+        ("delete", {"path": "folder.name", "confirmedDirectory": True}),
         ("duplicate", {"path": "folder.name"}),
     ]:
         call(action, denied=True, **fields)
@@ -153,7 +162,7 @@ def nested_workspace_flow(entries, workspace, cli):
         for action, fields in [
             ("duplicate", {}),
             ("rename", {"name": "moved-parent"}),
-            ("delete", {}),
+            ("delete", {"confirmedDirectory": True}),
         ]:
             entries.call(action, denied=True, path="protected-parent", **fields)
             assert not (workspace / "protected-parent copy").exists()
@@ -191,7 +200,7 @@ def exercise(binary, root, files_only):
             entries = Entries(wire, workspace, token)
             file_flow(entries, workspace)
             if not files_only:
-                directory_flow(entries, workspace, outside)
+                directory_flow(entries, workspace, outside, home)
                 nested_workspace_flow(entries, workspace, cli)
     assert token not in daemon.log.read_text(encoding="utf-8")
     print("PASS: explorer file entry responses" if files_only else
