@@ -9,6 +9,8 @@ mod codex_instructions;
 mod codex_rewind;
 mod codex_schema;
 mod images;
+mod mcp_servers;
+pub use mcp_servers::validate_mcp_servers;
 mod muse;
 mod muse_permission;
 mod muse_questions;

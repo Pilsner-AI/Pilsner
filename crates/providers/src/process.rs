@@ -198,6 +198,7 @@ pub async fn launch(
 ) -> Result<ProviderRun, ProviderError> {
     // Apply provider-independent instruction validation before the deterministic mock shortcut.
     codex_instructions::validate(&request)?;
+    let private_mcp = crate::mcp_servers::prepare(&mut request)?;
     if request.provider == Provider::Mock {
         return launch_mock(request);
     }
@@ -218,9 +219,11 @@ pub async fn launch(
         None
     };
     let mut session = Session::new(request, listener, local_images);
+    session.private_mcp = private_mcp;
     let private_instructions = codex_instructions::custom(&session.request).is_some()
         || session.request.provider == Provider::Muse
-        || session.claude_interactive();
+        || session.claude_interactive()
+        || session.private_mcp.configured();
     let stderr = if private_instructions {
         Stdio::null()
     } else {

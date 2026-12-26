@@ -34,6 +34,7 @@ pub struct Step {
 
 pub struct Session {
     pub(crate) request: LaunchRequest,
+    pub(crate) private_mcp: crate::mcp_servers::PrivateMcp,
     local_images: Option<LocalImages>,
     pub(crate) permissions: Permissions,
     session_id: Option<String>,
@@ -133,6 +134,7 @@ impl Session {
         let claude_interactive = request.provider == Provider::Claude && permissions.interactive();
         Self {
             request,
+            private_mcp: Default::default(),
             local_images,
             permissions,
             session_id: None,
@@ -355,6 +357,7 @@ impl Session {
                 "provider sent a non-object JSON line".into(),
             ));
         }
+        self.private_mcp.redact(&mut frame);
         let native = match self.request.provider {
             Provider::Codex | Provider::Acp => self.jsonrpc(&frame, &mut next)?,
             Provider::Claude => self.claude(&frame, &mut next)?,
@@ -714,6 +717,12 @@ impl Session {
             if id == 6 {
                 return Ok(Some("interrupt_rejected".into()));
             }
+            if id == 2 && self.private_mcp.configured() {
+                return Err(ProviderError::Protocol(
+                    "provider rejected session startup; check the MCP server settings and endpoint"
+                        .into(),
+                ));
+            }
             return Err(ProviderError::Protocol(message(frame, "request rejected")));
         }
         let r = &frame["result"];
@@ -745,21 +754,13 @@ impl Session {
                     .request
                     .mcp_servers
                     .as_ref()
-                    .map(|servers| {
-                        servers
-                            .as_object()
-                            .unwrap_or(&serde_json::Map::new())
-                            .iter()
-                            .map(|(name, config)| {
-                                let mut entry = config.clone();
-                                if let Some(object) = entry.as_object_mut() {
-                                    object.insert("name".into(), json!(name));
-                                }
-                                entry
-                            })
-                            .collect::<Vec<_>>()
-                    })
+                    .and_then(Value::as_array)
+                    .map(Vec::as_slice)
                     .unwrap_or_default();
+                crate::mcp_servers::check_acp(
+                    mcp_servers,
+                    &r["agentCapabilities"]["mcpCapabilities"],
+                )?;
                 let mut params = json!({"cwd":self.request.cwd, "mcpServers":mcp_servers});
                 let method = if let Some(id) = &self.request.session_id {
                     params["sessionId"] = json!(id);
