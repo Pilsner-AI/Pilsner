@@ -748,6 +748,9 @@ async function recordDelayedRunningTransition(
   // Hold every running snapshot until release so the prompt-commit emitState does not leak early.
   gate.holdAgentUpdates(agent.agentId, "running");
   gate.holdNextServerMessage("send_agent_message_response");
+  // Dropping the user echo creates a cursor gap. Hold catch-up replies too:
+  // otherwise the first assistant paragraph can render during the start-only sample.
+  gate.holdTimelineResponses(agent.agentId);
   gate.setAgentStreamSuppressed(true);
   await recordTurnFrames(page, prompt);
   await installActivityContinuityOracle(page, prompt);
@@ -802,12 +805,16 @@ async function recordDelayedRunningTransition(
     expectActivityContinuity(checkpoints);
     expect(elapsedBeforeAuthoritative).toBe(0);
     gate.setAgentStreamSuppressed(false);
+    gate.releaseHeldTimelineResponses();
+    await expect(page.getByTestId("assistant-message")).toHaveCount(2);
+    await expect(page.getByTestId("user-message").filter({ hasText: prompt })).toHaveCount(1);
     return { frames, checkpoints };
   } finally {
     if (!turnReleased) gate.releaseHeldAgentStreamEvent("turn_started");
     if (!snapshotReleased) gate.releaseHeldAgentUpdates(agent.agentId, "running");
     if (!responseReleased) gate.releaseHeldServerMessage("send_agent_message_response");
     gate.setAgentStreamSuppressed(false);
+    gate.releaseHeldTimelineResponses();
   }
 }
 
