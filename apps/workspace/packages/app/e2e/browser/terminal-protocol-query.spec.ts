@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
+import { crc32, deflateSync } from "node:zlib";
 import type { Page } from "@playwright/test";
 import { test, expect } from "../support/fixtures";
 import { holdFileUploadResponse } from "../support/helpers/file-upload-gate";
@@ -195,7 +196,21 @@ process.stdin.on("data", (chunk) => {
 `;
 
 function pngBytes(seed: number): Buffer {
-  return Buffer.concat([Buffer.from("iVBORw0KGgo=", "base64"), Buffer.from([seed])]);
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+    const length = Buffer.alloc(4);
+    const checksum = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    checksum.writeUInt32BE(crc32(body));
+    return Buffer.concat([length, body, checksum]);
+  };
+  const header = Buffer.from([0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0]);
+  return Buffer.concat([
+    Buffer.from("iVBORw0KGgo=", "base64"),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(Buffer.from([0, seed, 0, 0, 255]))),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
 }
 
 function fileRead(bytes: Buffer, location: "upload" | "local"): string {
