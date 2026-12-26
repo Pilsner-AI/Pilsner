@@ -129,3 +129,10 @@ rewind menus (7), closing fences (10), pagination (11), resume (6) and sync
 retry (2) passed in full. Chat Find passed ten cases; its mixed file remains
 open. See [submission](mock-submission-rewind-20261226.md) and
 [timeline](timeline-browser-20261226.md) for individual fixes and fixtures.
+
+The complete browser-153 host report also has zero skips, retries and
+failures for these full spec files: `appearance-font-family.spec.ts`,
+`archive-tab.spec.ts`, `keyboard-shortcut-sequence.spec.ts`,
+`new-workspace-entry.spec.ts`, `settings-navigation.spec.ts`,
+`settings-toggle-tab-regression.spec.ts`, and `startup-loading.spec.ts`.
+Their report is `browser-153-host/report.json`.
