@@ -123,6 +123,8 @@ struct Hello {
     input_mode_replay_capability: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     palette_capability: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    mouse_capability: bool,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -173,6 +175,10 @@ enum Request {
         id: String,
         colors: crate::TerminalColors,
     },
+    Mouse {
+        id: String,
+        event: crate::TerminalMouse,
+    },
     Replay {
         id: String,
     },
@@ -218,6 +224,8 @@ struct Capabilities {
     input_mode_replay: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     palette: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    mouse: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -319,6 +327,7 @@ pub struct TerminalClient {
     terminal_drain: bool,
     input_mode_replay: bool,
     palette: bool,
+    mouse: bool,
 }
 
 /// A frozen roster on one authenticated socket. Dropping it aborts the reservation.
@@ -417,6 +426,7 @@ impl TerminalClient {
             terminal_drain: false,
             input_mode_replay: false,
             palette: false,
+            mouse: false,
         };
         let (_, capabilities) = client.authenticate(true, true).await?;
         client.terminal_tools = capabilities.terminal_tools;
@@ -426,6 +436,7 @@ impl TerminalClient {
         client.terminal_drain = capabilities.terminal_drain;
         client.input_mode_replay = capabilities.input_mode_replay;
         client.palette = capabilities.palette;
+        client.mouse = capabilities.mouse;
         Ok(client)
     }
 
@@ -464,6 +475,7 @@ impl TerminalClient {
                 terminal_drain_capability,
                 input_mode_replay_capability: script_capability,
                 palette_capability: script_capability,
+                mouse_capability: script_capability,
             },
         )
         .await?;
@@ -784,6 +796,23 @@ impl TerminalClient {
         self.palette
     }
 
+    pub async fn send_mouse(
+        &self,
+        id: &str,
+        event: crate::TerminalMouse,
+    ) -> Result<(), TerminalError> {
+        if !self.mouse {
+            // Previous workers ignored structured events. Clients can still send
+            // escape sequences through the regular input path.
+            return Ok(());
+        }
+        self.mutation(Request::Mouse {
+            id: id.into(),
+            event,
+        })
+        .await
+    }
+
     pub async fn set_palette(
         &self,
         id: &str,
@@ -900,6 +929,7 @@ async fn handle(
                 terminal_drain: hello.terminal_drain_capability,
                 input_mode_replay: hello.input_mode_replay_capability,
                 palette: hello.palette_capability,
+                mouse: hello.mouse_capability,
             },
         },
     )
@@ -1022,6 +1052,10 @@ async fn handle(
             .map(|()| Response::Ok),
         Request::Palette { id, colors } => terminals
             .set_palette(&id, colors)
+            .await
+            .map(|()| Response::Ok),
+        Request::Mouse { id, event } => terminals
+            .send_mouse(&id, event)
             .await
             .map(|()| Response::Ok),
         Request::Replay { id } => terminals
@@ -1335,6 +1369,18 @@ mod tests {
         assert!(!client.supports_terminal_activity());
         assert!(!client.supports_input_mode_replay());
         assert!(!client.supports_palette());
+        client
+            .send_mouse(
+                "terminal",
+                crate::TerminalMouse {
+                    row: 0,
+                    col: 0,
+                    button: 0,
+                    action: crate::MouseAction::Down,
+                },
+            )
+            .await
+            .unwrap();
         assert!(!client.supports_drain());
         assert!(client.prepare_drain().await.is_err());
         assert!(matches!(

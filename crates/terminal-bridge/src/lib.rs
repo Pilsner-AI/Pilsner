@@ -237,7 +237,11 @@ impl TerminalBridge {
                             .await?
                     }
                     "palette" => self.palette(id, input).await?,
-                    "mouse" => (),
+                    "mouse" => {
+                        self.client
+                            .send_mouse(id, serde_json::from_value(input.clone())?)
+                            .await?
+                    }
                     _ => anyhow::bail!("unsupported terminal input type"),
                 }
                 Ok(Vec::new())

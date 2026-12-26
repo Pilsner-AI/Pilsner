@@ -978,6 +978,31 @@ impl TerminalManager {
         .map_err(blocking_result)?
     }
 
+    pub(crate) async fn send_mouse(
+        &self,
+        id: &str,
+        event: crate::TerminalMouse,
+    ) -> Result<(), TerminalError> {
+        let terminal = self.get(id)?;
+        tokio::task::spawn_blocking(move || {
+            let bytes = {
+                let state = terminal.state.lock().unwrap_or_else(|e| e.into_inner());
+                if state.info.exit_code.is_some() {
+                    return Err(TerminalError::Exited(state.info.id.clone()));
+                }
+                event.encode(state.parser.screen())
+            };
+            if let Some(bytes) = bytes {
+                let mut writer = terminal.writer.lock().unwrap_or_else(|e| e.into_inner());
+                writer.write_all(&bytes)?;
+                writer.flush()?;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(blocking_result)?
+    }
+
     pub(crate) async fn capture_lines(
         &self,
         id: &str,

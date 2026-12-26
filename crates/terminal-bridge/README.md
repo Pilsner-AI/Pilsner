@@ -16,6 +16,10 @@ exit ends live observation while the worker retains its last screen.
 
 The adapter implements both the chunked replay capability and the older
 single restore frame, bounded replay and input, ANSI or plain capture,
-terminal collections, and size claims. Titles and workspace associations
-recorded by the bridge last for the host process. The worker does not
-expose mouse modes, palette queries, or agent hooks through this bridge.
+terminal collections, size claims, and palette ownership. Titles and workspace
+associations recorded by the bridge last for the host process. The worker
+answers palette queries and translates structured mouse events when the
+foreground program enables reporting. Mouse coordinates and button numbers
+are zero-based; buttons 0 through 2 are the primary buttons and 3 denotes
+motion without a button. Browser-encoded mouse sequences still travel as
+ordinary terminal input.
