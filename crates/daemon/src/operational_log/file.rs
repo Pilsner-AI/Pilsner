@@ -113,9 +113,9 @@ impl Rotating {
         for index in (1..self.generations).rev() {
             match fs::renameat(
                 &self.directory,
-                &self.archive(index),
+                self.archive(index),
                 &self.directory,
-                &self.archive(index + 1),
+                self.archive(index + 1),
             ) {
                 Ok(()) | Err(Errno::NOENT) => (),
                 Err(error) => return Err(error.into()),
@@ -125,7 +125,7 @@ impl Rotating {
             &self.directory,
             &self.name,
             &self.directory,
-            &self.archive(1),
+            self.archive(1),
         )?;
         self.file = open_file(&self.directory, &self.name, self.owner)?;
         self.size = 0;

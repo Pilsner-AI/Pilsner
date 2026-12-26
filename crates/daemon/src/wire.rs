@@ -517,7 +517,9 @@ async fn authenticate(
     if local_owner {
         info["features"]["agentMessageProvenance"] = json!(true);
     }
-    if grant.is_some() && local_owner && host.network_tunnel.available()
+    if grant.is_some()
+        && local_owner
+        && host.network_tunnel.available()
         && crate::network_tunnel::allowed(host, origin)
     {
         info["features"]["networkTunnel"] = json!(true);

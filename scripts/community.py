@@ -33,6 +33,8 @@ ALLOW = [
     "tests/hub_init_journey.py", "tests/hub_run_journey.py",
     "tests/hub_onboarding_journey.py",
     "tests/daemon_status_cli_journey.py",
+    "tests/host_logging_journey.py",
+    "tests/daemon_update_journey.py", "tests/daemon_update_codec.mjs",
     "tests/daemon_config_cli_journey.py",
     "tests/daemon_settings_journey.py", "tests/daemon_catalog_race_journey.py",
     "tests/daemon_password_journey.py", "tests/password_management_journey.py",

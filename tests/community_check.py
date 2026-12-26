@@ -16,6 +16,7 @@ JOURNEYS = (
     "hub_onboarding_journey", "hub_execution_mcp_journey",
     "hub_sequence_journey --finish-execution-mcp",
     "daemon_status_cli_journey", "daemon_config_cli_journey", "daemon_settings_journey",
+    "host_logging_journey",
     "daemon_catalog_race_journey", "event_subscription_journey", "project_events_journey",
     "daemon_password_journey", "password_management_journey", "editor_bridge_journey", "hooks_cli_journey",
     "creation_journey", "creation_disconnect_journey",
