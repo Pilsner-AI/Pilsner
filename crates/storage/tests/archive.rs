@@ -59,6 +59,56 @@ fn project(db: &Connection) -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn parent_archive_applies_only_authorized_actions_and_keeps_busy_children() -> Result<()> {
+    let mut f = Fixture::new()?;
+    for workspace in ["main", "other"] {
+        f.workspace(workspace, workspace, false)?;
+    }
+    for (id, parent, workspace) in [
+        ("root", None, "main"),
+        ("child", Some("root"), "main"),
+        ("grandchild", Some("child"), "main"),
+        ("open", Some("root"), "main"),
+        ("busy", Some("root"), "main"),
+        ("denied", Some("root"), "main"),
+        ("cross", Some("root"), "other"),
+    ] {
+        f.agent(
+            workspace,
+            id,
+            id,
+            Visibility {
+                parent,
+                ..Default::default()
+            },
+        )?;
+    }
+    f.sql.execute_batch(
+        r#"UPDATE workspaces SET archived=0,archived_at=NULL;
+           UPDATE agents SET archived=0,archived_at=NULL;
+           UPDATE agents SET status='running' WHERE id='busy';
+           UPDATE agents SET labels='{"paseo.open-agent-tab.test":"true","user":"kept"}' WHERE id='open';"#,
+    )?;
+    let root = f.store.agent("root")?;
+    f.store.archive_agent_tree(&root, |agent, detach| {
+        agent.id != "denied" && (agent.workspace_id == "main" || detach)
+    })?;
+    for id in ["root", "child", "grandchild"] {
+        assert!(f.store.agent(id)?.archived);
+    }
+    for id in ["busy", "denied", "open", "cross"] {
+        let child = f.store.agent(id)?;
+        assert!(!child.archived);
+        let attached = matches!(id, "busy" | "denied");
+        assert_eq!(child.parent_id.as_deref(), attached.then_some("root"));
+    }
+    let open = f.store.agent("open")?;
+    assert_eq!(open.labels.len(), 1);
+    assert_eq!(open.labels["user"], "kept");
+    Ok(())
+}
+
 fn page(path: &Path, options: Value) -> Result<(Vec<Value>, bool)> {
     let reply = Store::archived_workspaces(path, &options)?;
     Ok((

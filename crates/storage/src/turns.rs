@@ -1499,18 +1499,69 @@ impl Store {
     }
 
     pub fn archive_agent(&mut self, agent: &str, archived: bool) -> Result<Agent> {
-        self.0
-            .query_row(
-                "UPDATE agents SET archived=?1, archived_at=CASE WHEN ?1 THEN
+        Self::set_agent_archive(&self.0, agent, archived)
+    }
+
+    /// Apply the cascade atomically. The caller must authorize every child action.
+    pub fn archive_agent_tree(
+        &mut self,
+        agent: &Agent,
+        mut authorized: impl FnMut(&Agent, bool) -> bool,
+    ) -> Result<(Agent, Vec<(Agent, bool)>)> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let root = Self::set_agent_archive(&tx, &agent.id, true)?;
+        let mut pending = vec![root.id.clone()];
+        let mut changes = Vec::new();
+        while let Some(parent) = pending.pop() {
+            let children = {
+                let mut query = tx.prepare_cached(
+                    "SELECT a.* FROM agents a JOIN workspaces w ON w.id=a.workspace_id
+                     WHERE a.parent_id=?1 AND a.archived=0 AND a.internal=0 AND w.archived=0
+                       AND NOT EXISTS(SELECT 1 FROM rewinds r WHERE r.agent_id=a.id AND r.status='unknown')
+                     ORDER BY a.id",
+                )?;
+                query
+                    .query_map([parent], records::agent)?
+                    .collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            for child in children {
+                let detach = child.workspace_id != root.workspace_id
+                    || child.labels.iter().any(|(key, value)| {
+                        key.starts_with("paseo.open-agent-tab.") && value == "true"
+                    });
+                if (!detach && matches!(child.status.as_str(), "running" | "initializing"))
+                    || !authorized(&child, detach)
+                {
+                    continue;
+                }
+                if detach {
+                    let child = Self::clear_agent_parent(&tx, child)?;
+                    changes.push((child, false));
+                } else {
+                    let child = Self::set_agent_archive(&tx, &child.id, true)?;
+                    pending.push(child.id.clone());
+                    changes.push((child, true));
+                }
+            }
+        }
+        tx.commit()?;
+        Ok((root, changes))
+    }
+
+    fn set_agent_archive(db: &Connection, agent: &str, archived: bool) -> Result<Agent> {
+        db.query_row(
+            "UPDATE agents SET archived=?1, archived_at=CASE WHEN ?1 THEN
                 coalesce(archived_at,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ELSE NULL END
              WHERE id=?2 AND internal=0 AND status NOT IN ('running','initializing')
                AND EXISTS(SELECT 1 FROM workspaces WHERE id=agents.workspace_id AND archived=0)
              RETURNING *",
-                params![archived, agent],
-                records::agent,
-            )
-            .optional()?
-            .context("agent busy, missing or in an archived workspace")
+            params![archived, agent],
+            records::agent,
+        )
+        .optional()?
+        .context("agent busy, missing or in an archived workspace")
     }
 }
 

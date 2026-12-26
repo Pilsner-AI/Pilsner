@@ -113,6 +113,32 @@ impl Store {
         archive_candidates(&self.0, workspace)
     }
 
+    pub fn archive_workspace_with_agents(
+        &mut self,
+        workspace: &str,
+        mut authorize: impl FnMut(&str) -> Result<()>,
+    ) -> Result<(Option<String>, Vec<String>)> {
+        let tx = self.0.transaction()?;
+        let (archived, archived_at) = tx
+            .query_row(
+                "SELECT archived,archived_at FROM workspaces WHERE id=?1",
+                [workspace],
+                |row| Ok((row.get::<_, bool>(0)?, row.get::<_, Option<String>>(1)?)),
+            )
+            .optional()?
+            .context("workspace not found")?;
+        if archived {
+            return Ok((archived_at, Vec::new()));
+        }
+        let agents = archive_candidates(&tx, workspace)?;
+        for id in &agents {
+            authorize(id)?;
+        }
+        let at = archive_workspace_agents(&tx, workspace, &agents)?;
+        tx.commit()?;
+        Ok((Some(at), agents))
+    }
+
     pub fn mcp_archive_workspace(
         &mut self,
         key: &str,
@@ -128,19 +154,8 @@ impl Store {
             candidates == authorized_agents,
             "workspace agents changed; retry"
         );
+        archive_workspace_agents(&tx, workspace, &candidates)?;
         let agents = json!(candidates).to_string();
-        let updated = tx.execute(
-            "UPDATE workspaces SET archived=1, archived_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),
-             metadata=json_set(metadata,'$.mcpArchivedAgentIds',json(?2))
-             WHERE id=?1 AND archived=0",
-            params![workspace, agents],
-        )?;
-        ensure!(updated == 1, "workspace is already archived");
-        tx.execute(
-            "UPDATE agents SET archived=1, archived_at=(SELECT archived_at FROM workspaces WHERE id=?1)
-             WHERE workspace_id=?1 AND archived=0 AND internal=0",
-            [workspace],
-        )?;
         let digest = Sha256::digest(workspace.as_bytes());
         tx.execute(
             "INSERT INTO operations(kind,key,digest,resource_id,phase) VALUES (?1,?2,?3,?4,?5)",
@@ -149,6 +164,29 @@ impl Store {
         tx.commit()?;
         Ok(candidates)
     }
+}
+
+fn archive_workspace_agents(
+    tx: &Transaction<'_>,
+    workspace: &str,
+    agents: &[String],
+) -> Result<String> {
+    let at: String = tx
+        .query_row(
+            "UPDATE workspaces SET archived=1, archived_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+         metadata=json_set(metadata,'$.mcpArchivedAgentIds',json(?2))
+         WHERE id=?1 AND archived=0 RETURNING archived_at",
+            params![workspace, json!(agents).to_string()],
+            |row| row.get(0),
+        )
+        .optional()?
+        .context("workspace is already archived")?;
+    tx.execute(
+        "UPDATE agents SET archived=1, archived_at=?2
+         WHERE workspace_id=?1 AND archived=0 AND internal=0",
+        params![workspace, at],
+    )?;
+    Ok(at)
 }
 
 fn archive_candidates(db: &Connection, workspace: &str) -> Result<Vec<String>> {

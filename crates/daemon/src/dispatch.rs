@@ -133,10 +133,27 @@ impl Host {
                 if agent.archived && agent.archived_at.is_some() {
                     return Ok(agent.archived_at);
                 }
-                let updated = db.archive_agent(&id, true)?;
+                let (updated, descendants) = db.archive_agent_tree(&agent, |child, detach| {
+                    let scope = json!({"id":child.id,"agentId":child.id,"workspaceId":child.workspace_id});
+                    let workspace_scope = json!({"id":child.workspace_id,"workspaceId":child.workspace_id});
+                    let action = if detach { "agent.detach.request" } else { "agent.archive" };
+                    actor.check(policy.as_ref(), "workspace.get", &workspace_scope).is_ok()
+                        && actor.check(policy.as_ref(), "agent.get", &scope).is_ok()
+                        && actor.check(policy.as_ref(), action, &scope).is_ok()
+                        && (detach || actor.check(policy.as_ref(), "archive_agent_request", &scope).is_ok())
+                })?;
                 completion.stop(&id);
                 // Publish inside the accepted writer operation even if the requesting socket drops.
                 Self::notify_agent_archive(&events, &id, &updated.workspace_id, true);
+                for (child, archived) in descendants {
+                    if archived {
+                        completion.stop(&child.id);
+                        Self::notify_agent_archive(&events, &child.id, &child.workspace_id, true);
+                    } else {
+                        let _ = events.send(json!({"agentId":child.id,"kind":"agent_detached"}));
+                        let _ = events.send(json!({"workspaceChanged":child.workspace_id,"archiveChanged":"agents"}));
+                    }
+                }
                 Ok(updated.archived_at)
             })
             .await
@@ -852,14 +869,23 @@ impl Host {
                 }
                 let indexed = id.clone();
                 let completion = self.completion.clone();
-                let archived_at = self
+                let actor = principal.clone();
+                let policy = self.policy.clone();
+                let (archived_at, agents) = self
                     .db
                     .call(move |db| {
-                        let result = db.archive_workspace(&id, archive)?;
                         if archive {
+                            let workspace = db.workspace(&id)?;
+                            let result = db.archive_workspace_with_agents(&id, |agent| {
+                                let target = json!({"id":agent,"agentId":agent,"workspaceId":id,
+                                    "projectId":workspace.project_id,"cwd":workspace.cwd});
+                                actor.check(policy.as_ref(), "agent.archive", &target)
+                            })?;
                             completion.archive_workspace(&id);
+                            Ok(result)
+                        } else {
+                            Ok((db.archive_workspace(&id, false)?, Vec::new()))
                         }
-                        Ok(result)
                     })
                     .await?;
                 if archive {
@@ -874,6 +900,16 @@ impl Host {
                 let _ = self
                     .events
                     .send(json!({"workspaceChanged":indexed,"archiveChanged":"workspaces"}));
+                for agent in &agents {
+                    let _ = self
+                        .events
+                        .send(json!({"agentId":agent,"kind":"agent_archived"}));
+                }
+                if !agents.is_empty() {
+                    let _ = self
+                        .events
+                        .send(json!({"workspaceChanged":indexed,"archiveChanged":"agents"}));
+                }
                 if !archive {
                     let _ = self.events.send(json!({"archiveChanged":"agents"}));
                 }

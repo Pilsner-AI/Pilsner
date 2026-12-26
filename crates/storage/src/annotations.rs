@@ -27,23 +27,29 @@ impl Store {
     /// Remove a parent and its derived presentation labels without changing the
     /// provider, queue, workspace, or archived status.
     pub fn detach_agent_parent(&mut self, id: &str) -> Result<(Agent, bool)> {
-        let mut agent = self.agent(id)?;
+        let agent = self.agent(id)?;
         let changed = agent.parent_id.is_some();
-        if changed {
-            agent.labels.retain(|label, _| {
-                !matches!(
-                    label.as_str(),
-                    "paseo.parent-agent-id" | "paseo.parent-server-id"
-                ) && !label.starts_with("paseo.open-agent-tab.")
-            });
-            self.0.execute(
-                "UPDATE agents SET parent_id=NULL,labels=?1,updated=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-                 WHERE id=?2 AND internal=0 AND parent_id IS NOT NULL",
-                params![serde_json::to_string(&agent.labels)?, id],
-            )?;
-            agent = self.agent(id)?;
-        }
+        let agent = if changed {
+            Self::clear_agent_parent(&self.0, agent)?
+        } else {
+            agent
+        };
         Ok((agent, changed))
+    }
+
+    pub(super) fn clear_agent_parent(db: &Connection, mut agent: Agent) -> Result<Agent> {
+        agent.labels.retain(|label, _| {
+            !matches!(
+                label.as_str(),
+                "paseo.parent-agent-id" | "paseo.parent-server-id"
+            ) && !label.starts_with("paseo.open-agent-tab.")
+        });
+        Ok(db.query_row(
+            "UPDATE agents SET parent_id=NULL,labels=?1,updated=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+             WHERE id=?2 AND internal=0 AND parent_id IS NOT NULL RETURNING *",
+            params![serde_json::to_string(&agent.labels)?, agent.id],
+            records::agent,
+        )?)
     }
 }
 
