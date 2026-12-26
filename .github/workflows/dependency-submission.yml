@@ -74,6 +74,7 @@ jobs:
           archive_checkout() {
             # Fetch the verifier from the pinned Git tree, never from the archive.
             git cat-file blob "$GITHUB_SHA:scripts/ci/archive_blobs.py" > .git/archive_blobs.py || return 1
+            git cat-file blob "$GITHUB_SHA:scripts/ci/download_archive.py" > .git/download_archive.py || return 1
             # Only the runner sees the repository credential. Pass the short-lived
             # archive URL on stdin; keep it out of arguments and container metadata.
             local url
@@ -82,13 +83,7 @@ jobs:
                 --connect-timeout 12 --max-time 40 --retry 1 --output /dev/null --write-out '%{redirect_url}' \
                 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA") || return 1
             [[ "$url" =~ ^https://codeload\.github\.com/[a-zA-Z0-9.%_/?=~:+\&-]+$ ]] || return 1
-            local downloader=(curl -q --silent --show-error --fail --proto '=https'
-              --connect-timeout 12 --max-time 150 --max-filesize 134217728 --config -)
-            if ! printf 'url = "%s"\n' "$url" |
-              docker run --rm --pull=never --network host --read-only --cap-drop=ALL \
-                --security-opt no-new-privileges -i rust:1.100.1-bookworm "${downloader[@]}" > .git/source.tar.gz; then
-              printf 'url = "%s"\n' "$url" | "${downloader[@]}" > .git/source.tar.gz || return 1
-            fi
+            printf '%s\n' "$url" | python3 -IB .git/download_archive.py .git/source.tar.gz || return 1
             env -u CHECKOUT_TOKEN -u GIT_ASKPASS GIT_NO_LAZY_FETCH=1 \
               python3 -IB .git/archive_blobs.py "$GITHUB_SHA" .git/source.tar.gz
           }
@@ -103,7 +98,7 @@ jobs:
               exit 74
             fi
           fi
-          rm -f .git/source.tar.gz .git/archive_blobs.py
+          rm -f .git/source.tar.gz .git/archive_blobs.py .git/download_archive.py
           retry git switch --quiet --detach "$GITHUB_SHA"
           test "$(git rev-parse --verify HEAD)" = "$GITHUB_SHA"
           if [[ "$GITHUB_JOB" != route && "${GITHUB_REF:-}" == refs/heads/main ]]; then
