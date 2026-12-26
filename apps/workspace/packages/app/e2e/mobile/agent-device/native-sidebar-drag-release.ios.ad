@@ -1,5 +1,6 @@
 context platform=ios timeout=60000 retries=0
-env APP_ID=sh.paseo.debug
+# Modified for Pilsner: use the isolated mobile app identity.
+env APP_ID=app.pilsner.mobile.debug
 
 # Start with the sidebar closed. WORKSPACE_ROW is the testID of a visible,
 # unselected PINNED workspace row. Ordinary workspace rows are not draggable.

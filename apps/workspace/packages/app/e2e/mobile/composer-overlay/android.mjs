@@ -1,3 +1,4 @@
+// Modified for Pilsner: target the isolated mobile app.
 // Start on a completed conversation in the connected Android dev client.
 // node android.mjs <session> <daemon-ws-url> <workspace-id> <agent-id> [app-id] [metro-port]
 import assert from "node:assert/strict";
@@ -9,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { WebSocket } from "ws";
 import { DaemonClient } from "../../../../client/dist/daemon-client.js";
 
-const [, , session, daemonUrl, workspaceId, agentId, appId = "sh.paseo.debug", metroPort = "8081"] =
+const [, , session, daemonUrl, workspaceId, agentId, appId = "app.pilsner.mobile.debug", metroPort = "8081"] =
   process.argv;
 assert(
   session && daemonUrl && workspaceId && agentId,
@@ -19,7 +20,7 @@ const url = new URL(daemonUrl);
 assert(["127.0.0.1", "localhost"].includes(url.hostname), "Use an isolated loopback daemon");
 assert(!["", "6767", "6768"].includes(url.port), "Do not use the installed or development daemon");
 const directory = await mkdtemp(path.join(tmpdir(), "paseo-composer-overlay-"));
-const artifacts = process.env.PASEO_OVERLAY_ARTIFACTS_DIR ?? path.join(directory, "evidence");
+const artifacts = process.env.PILSNER_OVERLAY_ARTIFACTS_DIR ?? path.join(directory, "evidence");
 await mkdir(artifacts, { recursive: true });
 const pluginId = "composer-overlay-mobile-repro";
 const pillLabel = "Overlay regression pill";

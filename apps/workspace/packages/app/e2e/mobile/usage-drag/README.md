@@ -10,7 +10,7 @@ Open Usage with two cards that fit without scrolling. Run:
 ANDROID_SERIAL=emulator-5580 node packages/app/e2e/mobile/usage-drag/android.mjs
 ```
 
-Set `PASEO_DEVICE_SESSION` to reuse your Agent Device session. The test holds the first handle, moves within its slot, drops it, then swipes the sheet body. It asserts sheet movement while the finger is still down: after release, the sheet can snap back to its starting position.
+Set `PILSNER_DEVICE_SESSION` to reuse your Agent Device session. The test holds the first handle, moves within its slot, drops it, then swipes the sheet body. It asserts sheet movement while the finger is still down: after release, the sheet can snap back to its starting position.
 
 ## Old-order frame
 
@@ -25,3 +25,5 @@ Create a JSON map of label names to screenshot rectangles `[x, y, width, height]
 ```
 
 The check requires recognized labels in the first and last frames and a changed final order. After every label first reaches its final slot, it fails on any frame showing all original slots again. It prints the offending frame numbers for each recording. This exercises the Android compositor; a JavaScript render test cannot establish which intermediate commit reached the screen.
+
+<!-- Modified for Pilsner: use the isolated mobile app identity. -->

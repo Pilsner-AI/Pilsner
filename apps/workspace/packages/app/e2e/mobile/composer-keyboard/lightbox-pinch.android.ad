@@ -1,6 +1,7 @@
+# Modified for Pilsner: use the isolated mobile app identity.
 # CHAT_URL opens a connected chat containing a visible Markdown image with alt text IMAGE_LABEL.
 context platform=android timeout=120000 retries=0
-env APP_ID=sh.paseo.debug
+env APP_ID=app.pilsner.mobile.debug
 env IMAGE_LABEL="Test image"
 
 open "${APP_ID}" "${CHAT_URL}"

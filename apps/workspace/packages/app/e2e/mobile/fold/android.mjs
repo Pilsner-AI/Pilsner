@@ -1,3 +1,4 @@
+// Modified for Pilsner: target the isolated mobile app.
 // Run a release build with a connected workspace open and the keyboard hidden.
 // ANDROID_SERIAL=emulator-5574 node packages/app/e2e/mobile/fold/android.mjs
 import assert from "node:assert/strict";
@@ -8,7 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 const serial = process.env.ANDROID_SERIAL;
 assert(serial, "Set ANDROID_SERIAL to a booted Android foldable emulator");
-const appId = process.env.PASEO_MOBILE_APP_ID ?? "sh.paseo.debug";
+const appId = process.env.PILSNER_MOBILE_APP_ID ?? "app.pilsner.mobile.debug";
 const session = "android-fold";
 const artifacts = resolve(".dev/agent-device-artifacts/android-fold");
 const env = {

@@ -1,4 +1,5 @@
-appId: sh.paseo.debug
+appId: app.pilsner.mobile.debug
+# Modified for Pilsner: use the isolated mobile app identity.
 ---
 - assertVisible:
     id: workspace-tabs-scroll
