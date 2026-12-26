@@ -41,7 +41,7 @@ def provider():
             raise AssertionError(method)
 
 
-def exercise(binary, node, deps, older, current, root):
+def exercise(binary, node, deps, older, current, root, renewal=False):
     home, cwd = root / "home", root / "repo"
     home.mkdir(mode=0o700)
     cwd.mkdir()
@@ -87,9 +87,10 @@ def exercise(binary, node, deps, older, current, root):
             "Authorization": "Bearer " + bootstrap, "If-Match": "0", "Content-Type": "application/yaml",
         }), timeout=5) as response:
             assert response.status == 200
-        # Load frozen codecs before starting the short-lived job leases.
-        subprocess.run([node, Path(__file__).with_name("hub_execution_wire_codec.mjs"),
-                        deps, older, current, listen, origin, str(cwd), workspace, worker["id"]],
+        script = "hub_execution_lease_renewal.mjs" if renewal else "hub_execution_wire_codec.mjs"
+        pins = [] if renewal else [older, current]
+        subprocess.run([node, Path(__file__).with_name(script),
+                        deps, *pins, listen, origin, str(cwd), workspace, worker["id"]],
                        env={**env, "FIXTURE_HUB_TOKEN": bootstrap, "FIXTURE_WORKER_TOKEN": worker["token"],
                             "FIXTURE_DAEMON_TOKEN": local_token}, check=True, timeout=150)
 
@@ -97,6 +98,10 @@ def exercise(binary, node, deps, older, current, root):
 if __name__ == "__main__":
     if sys.argv[1:] == ["--provider", "app-server"]:
         provider()
+    elif sys.argv[1:2] == ["--renewal"]:
+        assert len(sys.argv) == 5
+        with tempfile.TemporaryDirectory(prefix="hub-execution-renewal-") as tmp:
+            exercise(Path(sys.argv[2]), *sys.argv[3:], None, None, Path(tmp), renewal=True)
     else:
         assert len(sys.argv) == 6
         with tempfile.TemporaryDirectory(prefix="hub-execution-wire-") as tmp:

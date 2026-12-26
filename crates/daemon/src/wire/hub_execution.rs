@@ -96,16 +96,14 @@ async fn admit(host: &Host, headers: &HeaderMap) -> Result<Scope> {
         binding,
         cwd,
     };
-    scope.check(host).await?;
+    scope.check_local(host).await?;
+    ensure!(scope.binding.expires_ms > now_ms(), DENIED);
     Ok(scope)
 }
 
 impl Scope {
-    async fn check(&self, host: &Host) -> Result<()> {
-        ensure!(
-            self.binding.expires_ms > now_ms() && active_worker(host).await? == self.worker,
-            DENIED
-        );
+    async fn check_local(&self, host: &Host) -> Result<()> {
+        ensure!(active_worker(host).await? == self.worker, DENIED);
         let workspace = self.binding.workspace.clone();
         let cwd = self.cwd.clone();
         host.db
@@ -117,13 +115,36 @@ impl Scope {
             .await
     }
 
-    async fn confirm(&self, host: &Host) -> Result<()> {
-        self.check(host).await?;
-        let current =
-            pilsner_hub_connector::status::execution_binding(&self.worker, self.run, &self.lease)
-                .await?;
-        ensure!(current == self.binding, DENIED);
-        self.check(host).await
+    async fn check(&mut self, host: &Host) -> Result<()> {
+        self.check_local(host).await?;
+        if self.binding.expires_ms <= now_ms() {
+            // The worker may have renewed since the last socket check.
+            self.confirm(host).await?;
+        }
+        Ok(())
+    }
+
+    async fn confirm(&mut self, host: &Host) -> Result<()> {
+        self.check_local(host).await?;
+        let ExecutionBinding {
+            run_id,
+            workspace,
+            agent,
+            prompt,
+            expires_ms,
+        } = pilsner_hub_connector::status::execution_binding(&self.worker, self.run, &self.lease)
+            .await?;
+        ensure!(
+            run_id == self.binding.run_id
+                && workspace == self.binding.workspace
+                && agent == self.binding.agent
+                && prompt == self.binding.prompt,
+            DENIED
+        );
+        self.check_local(host).await?;
+        ensure!(expires_ms > now_ms(), DENIED);
+        self.binding.expires_ms = expires_ms;
+        Ok(())
     }
 
     fn settings(&self) -> Value {
@@ -193,7 +214,7 @@ async fn validated(host: &Host, principal: &access::Principal, scope: &Scope) ->
     .await
 }
 
-async fn session(socket: axum::extract::ws::WebSocket, host: Arc<Host>, scope: Scope) {
+async fn session(socket: axum::extract::ws::WebSocket, host: Arc<Host>, mut scope: Scope) {
     let mut ws = WebSocket::new(socket);
     let Ok(origin) = host.policy.bind(Origin::Local) else {
         return;
