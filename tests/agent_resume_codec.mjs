@@ -9,12 +9,13 @@ assert.match(listen, /^127\.0\.0\.1:\d+$/);
 assert.ok(credential && agentId && sessionId);
 await withPinnedClients(deps, old, current, async (label, sdk, WebSocket) => {
   const frames = [];
+  let socket;
   const client = new sdk.DaemonClient({
     url: "ws://" + listen + "/ws", clientId: randomUUID(), clientType: "browser",
     localCredential: () => credential, reconnect: { enabled: false }, livenessHeartbeat: false,
     logger: { debug() {}, info() {}, warn() {}, error() {} },
     webSocketFactory(url) {
-      const socket = new WebSocket(url, { handshakeTimeout: 5000 });
+      socket = new WebSocket(url, { handshakeTimeout: 5000 });
       socket.on("message", (data, binary) => {
         if (!binary) frames.push(JSON.parse(data.toString()));
       });
@@ -39,7 +40,17 @@ await withPinnedClients(deps, old, current, async (label, sdk, WebSocket) => {
     assert.equal(cancelled.agent.id, agentId);
     assert.equal(cancelled.error, null);
     assert.ok(cancelled.requestId && cancelled.requestId !== resumed.requestId);
-    console.log("PASS: " + label + " SDK resumed a saved agent and cancelled idle work");
+    const uncorrelatedCancel = { type: "session", message: {
+      type: "cancel_agent_request", agentId: "missing-fixture",
+    } };
+    socket.send(JSON.stringify(sdk.WSInboundMessageSchema.parse(uncorrelatedCancel)));
+    await client.ping();
+    const event = payload("activity_log");
+    assert.equal(event.type, "error");
+    assert.ok(event.id && event.timestamp instanceof Date);
+    assert.match(event.content, /cancel/i);
+    assert.doesNotMatch(event.content, /missing-fixture/);
+    console.log("PASS: " + label + " SDK resumed a saved agent, cancelled idle work and decoded a safe activity error");
   } finally {
     await client.close();
   }

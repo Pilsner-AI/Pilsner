@@ -477,15 +477,16 @@ impl Subscriptions {
         };
         if let Some(event) = ev.get("permission") {
             let provider = selected().next().map(|(_, head)| head.provider.clone());
-            if !self.owned && provider.is_none() {
-                return Ok(());
-            }
-            if self.owned
-                && !self.events.values().any(|v| {
-                    v.contains("agent_permission_request")
-                        || v.contains("agent_permission_resolved")
-                })
-            {
+            let resolution = event["type"] == "resolved";
+            let kind = if resolution {
+                "agent_permission_resolved"
+            } else {
+                "agent_permission_request"
+            };
+            let legacy = !self.owned && provider.is_some();
+            let explicit = self.owned && self.listeners(kind).next().is_some();
+            let stream = resolution && provider.is_some();
+            if !legacy && !explicit && !stream {
                 return Ok(());
             }
             principal.check(h.policy.as_ref(), "permission.list", &json!({"id":id}))?;
@@ -497,14 +498,29 @@ impl Subscriptions {
                 }
             };
             let frame = permissions::frame(id, &provider, event, h.plan_visible_to(principal, id))?;
-            if !self.owned {
+            if stream {
+                let body = &frame["message"]["payload"];
+                let timestamp = chrono::Utc::now().to_rfc3339();
+                for (sub, head) in selected() {
+                    let message = session_frame(
+                        "agent_stream",
+                        json!({
+                            "agentId":id,"timestamp":timestamp,"event":{
+                                "type":"permission_resolved","provider":head.provider,
+                                "requestId":body["requestId"],"resolution":body["resolution"],
+                            },
+                        }),
+                    );
+                    deliver(ws, message, sub).await?;
+                }
+            }
+            if legacy {
                 return send(ws, frame).await;
             }
-            let kind = frame["message"]["type"]
-                .as_str()
-                .context("invalid permission event")?;
-            for sub in self.listeners(kind) {
-                deliver(ws, frame.clone(), sub).await?;
+            if explicit {
+                for sub in self.listeners(kind) {
+                    deliver(ws, frame.clone(), sub).await?;
+                }
             }
             return Ok(());
         }

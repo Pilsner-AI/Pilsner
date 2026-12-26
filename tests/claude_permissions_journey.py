@@ -13,6 +13,10 @@ from uuid import UUID
 from mcp_fixture import FixtureHost
 from mcp_voice_journey import Wire
 
+
+class ResolutionWire(Wire):
+    capture_outbound = {"agent_stream"}
+
 SESSION = "fe7c4f00-391f-419b-8e80-32e09e15622c"
 PRIVATE = "CLAUDE-FIXTURE-PRIVATE-"
 NATIVE = "claude-fixture-native-"
@@ -131,7 +135,7 @@ def peer(root):
     })
 
 
-def exercise(binary, root):
+def exercise(binary, root, capture=None):
     home, checkout = root / "home", root / "checkout"
     home.mkdir(mode=0o700)
     checkout.mkdir()
@@ -212,9 +216,13 @@ def exercise(binary, root):
         agent = create()
         token = (home / "runtime/local-credential").read_text().strip()
         plan_agent = create()
-        with Wire(endpoint["listen"], token, "claude-plan-fixture") as wire:
+        with ResolutionWire(endpoint["listen"], token, "claude-plan-fixture", capture) as wire, \
+                ResolutionWire(endpoint["listen"], token, "claude-modern-plan", capture, owned=True) as modern, \
+                Wire(endpoint["listen"], token, "claude-no-plan-subscription") as outsider:
             wire.send("agent.timeline.set_subscription.request", requestId="subscribe-plan", agentIds=[plan_agent])
             wire.receive("agent.timeline.set_subscription.response", "subscribe-plan")
+            modern.send("agent.timeline.set_subscription.request", requestId="modern-plan", agentIds=[plan_agent])
+            owned = modern.receive("agent.timeline.set_subscription.response", "modern-plan")["subscriptionId"]
             cli("send", plan_agent, "plan")
             event = wire.receive("agent_permission_request", timeout=15)["request"]
             assert event["kind"] == "plan" and event["metadata"]["planText"] == PLAN_TEXT
@@ -226,6 +234,17 @@ def exercise(binary, root):
             wire.send("agent_permission_response", agentId=plan_agent, requestId=event["id"],
                       response={"behavior": "allow", "selectedActionId": "implement"})
             wire.receive("agent_permission_resolved", timeout=15)
+            for attempt in range(20):
+                observed = modern.receive("agent_stream", timeout=15)
+                if observed["event"]["type"] == "permission_resolved":
+                    assert observed["subscriptionId"] == owned and observed["agentId"] == plan_agent
+                    assert observed["event"]["requestId"] == event["id"]
+                    break
+            else:
+                raise AssertionError("missing nested permission resolution")
+            outsider.send("ping", requestId="outside-barrier")
+            outsider.receive("pong", "outside-barrier",
+                             reject_unexpected=("agent_permission_resolved", "agent_stream"))
         done(plan_agent, "plan")
         redacted(cli("logs", plan_agent))
 
@@ -293,8 +312,16 @@ def exercise(binary, root):
 if __name__ == "__main__":
     if len(sys.argv) >= 4 and sys.argv[1] == "--peer":
         peer(Path(sys.argv[2]))
-    elif len(sys.argv) == 2 and Path(sys.argv[1]).is_absolute():
+    elif len(sys.argv) in (2, 3) and Path(sys.argv[1]).is_absolute():
         with tempfile.TemporaryDirectory(prefix="pilsner-claude-permissions-") as directory:
-            exercise(Path(sys.argv[1]).resolve(strict=True), Path(directory).resolve())
+            frames = []
+            exercise(Path(sys.argv[1]).resolve(strict=True), Path(directory).resolve(), frames)
+            resolutions = [
+                frame for _, frame in frames
+                if frame["message"]["payload"]["event"]["type"] == "permission_resolved"
+            ]
+            assert len(resolutions) == 2, resolutions
+            if len(sys.argv) == 3:
+                Path(sys.argv[2]).write_text(json.dumps(resolutions))
     else:
         sys.exit(f"usage: {Path(sys.argv[0]).name} /absolute/path/to/pilsner")
