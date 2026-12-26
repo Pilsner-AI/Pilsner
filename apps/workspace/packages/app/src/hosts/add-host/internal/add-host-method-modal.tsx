@@ -52,6 +52,7 @@ export interface AddHostMethodModalProps {
   onRemoteSsh: () => void;
   onScanQr: () => void;
   onPasteLink: () => void;
+  onNativeRelay?: () => void;
 }
 
 export function AddHostMethodModal({
@@ -61,6 +62,7 @@ export function AddHostMethodModal({
   onRemoteSsh,
   onScanQr,
   onPasteLink,
+  onNativeRelay,
 }: AddHostMethodModalProps) {
   const { t } = useTranslation();
   const header = useMemo<SheetHeader>(() => ({ title: t("pairing.connectionMethods.title") }), [t]);
@@ -103,6 +105,21 @@ export function AddHostMethodModal({
           </Text>
         </View>
       </PressHighlight>
+      {onNativeRelay ? (
+        <PressHighlight
+          style={styles.option}
+          onPress={onNativeRelay}
+          accessibilityRole="button"
+          accessibilityLabel={t("devices.nativeRelay.title")}
+          testID="add-host-method-native-relay"
+        >
+          <ThemedLink2 size={18} uniProps={foregroundIconMapping} />
+          <View style={styles.optionBody}>
+            <Text style={styles.optionText}>{t("devices.nativeRelay.title")}</Text>
+            <Text style={styles.optionSubtext}>{t("devices.nativeRelay.description")}</Text>
+          </View>
+        </PressHighlight>
+      ) : null}
 
       {isElectronRuntime() ? (
         <PressHighlight

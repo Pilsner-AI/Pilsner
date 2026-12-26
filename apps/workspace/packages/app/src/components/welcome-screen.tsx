@@ -22,9 +22,10 @@ import { openExternalUrl } from "@/utils/open-external-url";
 import { isFdroidBuild } from "@/constants/build-profile";
 import { isWeb, isNative } from "@/constants/platform";
 import { isElectronRuntime } from "@/desktop/host";
+import { nativeRelayLink } from "@/devices/native-relay-link";
 
 interface WelcomeAction {
-  key: "scan-qr" | "direct-connection" | "remote-ssh" | "paste-pairing-link";
+  key: "scan-qr" | "direct-connection" | "remote-ssh" | "paste-pairing-link" | "native-relay";
   label: string;
   testID: string;
   primary: boolean;
@@ -192,6 +193,7 @@ export function WelcomeScreen() {
   const handleOpenRemoteSsh = useAddHost({ method: "ssh", onAdded: finishOnboarding });
   const handleOpenPasteLink = useAddHost({ method: "link", onAdded: finishOnboarding });
   const handleScanQr = useAddHost({ method: "scan", onAdded: finishOnboarding });
+  const handleRelay = useAddHost({ method: "relay" });
 
   const actions: WelcomeAction[] =
     isWeb || isFdroidBuild
@@ -248,6 +250,17 @@ export function WelcomeScreen() {
       primary: false,
       icon: Terminal,
       onPress: handleOpenRemoteSsh,
+    });
+  }
+
+  if (nativeRelayLink) {
+    actions.push({
+      key: "native-relay",
+      label: t("devices.nativeRelay.title"),
+      testID: "welcome-native-relay",
+      primary: false,
+      icon: Link2,
+      onPress: handleRelay,
     });
   }
 

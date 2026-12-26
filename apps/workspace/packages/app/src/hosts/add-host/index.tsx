@@ -7,6 +7,8 @@ import { AddRemoteSshHostModal } from "./internal/add-remote-ssh-host-modal";
 import { PairLinkModal } from "./internal/pair-link-modal";
 import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
 import { PairScanContent } from "./internal/scan";
+import { NativeRelayAccess } from "@/devices/native-relay-access";
+import { nativeRelayLink } from "@/devices/native-relay-link";
 import { createAddHostFlow, type AddHostOptions, type AddHostSession } from "./internal/model";
 
 const Context = createContext<ReturnType<typeof createAddHostFlow> | null>(null);
@@ -47,6 +49,7 @@ function AddHostSessionView({ session }: { session: AddHostSession }) {
   const ssh = useCallback(() => session.choose("ssh"), [session]);
   const link = useCallback(() => session.choose("link"), [session]);
   const scan = useCallback(() => session.choose("scan"), [session]);
+  const relay = useCallback(() => session.choose("relay"), [session]);
   const scanned = useCallback((serverId: string) => session.complete({ serverId }), [session]);
   const header = useMemo(
     () => ({ title: t("pairing.scan.title"), back: { onPress: back } }),
@@ -55,12 +58,13 @@ function AddHostSessionView({ session }: { session: AddHostSession }) {
   return (
     <>
       <AddHostMethodModal
-        visible={method === null}
+        visible={method === null || (method === "relay" && !nativeRelayLink)}
         onClose={session.close}
         onDirectConnection={direct}
         onRemoteSsh={ssh}
         onPasteLink={link}
         onScanQr={scan}
+        onNativeRelay={nativeRelayLink ? relay : undefined}
       />
       <AddHostModal
         visible={method === "direct"}
@@ -90,6 +94,17 @@ function AddHostSessionView({ session }: { session: AddHostSession }) {
           desktopHeight="85%"
         >
           <PairScanContent onConnected={scanned} onClose={back} />
+        </AdaptiveModalSheet>
+      ) : null}
+      {method === "relay" && nativeRelayLink ? (
+        <AdaptiveModalSheet
+          header={{ title: t("devices.nativeRelay.title"), back: { onPress: back } }}
+          visible
+          onClose={session.close}
+          snapPoints={SCAN_SNAP_POINTS}
+          testID="native-relay-modal"
+        >
+          <NativeRelayAccess link={nativeRelayLink} />
         </AdaptiveModalSheet>
       ) : null}
     </>

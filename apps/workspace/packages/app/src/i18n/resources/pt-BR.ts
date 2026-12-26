@@ -2053,6 +2053,7 @@ export const ptBR: TranslationResources = {
     },
   },
   devices: {
+    nativeRelay: en.devices.nativeRelay,
     hub: {
       registration: "Registro do host",
       registered: "Registrado",

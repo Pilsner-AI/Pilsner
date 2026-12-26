@@ -2059,6 +2059,7 @@ export const ru: TranslationResources = {
     },
   },
   devices: {
+    nativeRelay: en.devices.nativeRelay,
     hub: {
       registration: "Регистрация хоста",
       registered: "Зарегистрирован",

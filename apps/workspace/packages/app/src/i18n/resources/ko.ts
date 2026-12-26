@@ -2045,6 +2045,7 @@ export const ko: TranslationResources = {
     },
   },
   devices: {
+    nativeRelay: en.devices.nativeRelay,
     hub: {
       registration: "호스트 등록",
       registered: "등록됨",

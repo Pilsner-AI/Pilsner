@@ -2067,6 +2067,7 @@ export const fr: TranslationResources = {
     },
   },
   devices: {
+    nativeRelay: en.devices.nativeRelay,
     hub: {
       registration: "Enregistrement de l’hôte",
       registered: "Enregistré",

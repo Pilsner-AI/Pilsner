@@ -2069,6 +2069,7 @@ export const es: TranslationResources = {
     },
   },
   devices: {
+    nativeRelay: en.devices.nativeRelay,
     hub: {
       registration: "Registro del equipo",
       registered: "Registrado",

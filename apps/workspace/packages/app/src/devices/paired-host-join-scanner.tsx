@@ -15,7 +15,7 @@ const QR_ONLY: BarcodeSettings = { barcodeTypes: ["qr"] };
 const key = "devices.hosts.join";
 
 type Props = {
-  client: Pick<DaemonClient, "isConnected" | "subscribeConnectionStatus">;
+  client?: Pick<DaemonClient, "isConnected" | "subscribeConnectionStatus">;
   onInvitation: (invitation: string) => void;
 };
 
@@ -38,7 +38,7 @@ function NativeScanner({ client, onInvitation }: Props) {
   }, []);
 
   useLayoutEffect(() => {
-    const connection = client.subscribeConnectionStatus(({ status }) => {
+    const connection = client?.subscribeConnectionStatus(({ status }) => {
       if (status !== "connected") stop();
     });
     const visibility = AppState.addEventListener("change", (status) => {
@@ -46,7 +46,7 @@ function NativeScanner({ client, onInvitation }: Props) {
     });
     return () => {
       active.current = null;
-      connection();
+      connection?.();
       visibility.remove();
     };
   }, [client, stop]);
@@ -58,7 +58,7 @@ function NativeScanner({ client, onInvitation }: Props) {
   }
 
   async function begin() {
-    if (active.current !== null || !client.isConnected || AppState.currentState === "background") {
+    if (active.current !== null || client?.isConnected === false || AppState.currentState === "background") {
       return;
     }
     const id = ++sequence.current;
@@ -79,7 +79,7 @@ function NativeScanner({ client, onInvitation }: Props) {
   }
 
   function read(id: number, data: unknown) {
-    if (active.current !== id || !client.isConnected || AppState.currentState === "background") {
+    if (active.current !== id || client?.isConnected === false || AppState.currentState === "background") {
       return;
     }
     if (

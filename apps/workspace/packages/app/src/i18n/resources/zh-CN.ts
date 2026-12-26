@@ -2001,6 +2001,7 @@ export const zhCN: TranslationResources = {
     },
   },
   devices: {
+    nativeRelay: en.devices.nativeRelay,
     hub: {
       registration: "主机注册",
       registered: "已注册",

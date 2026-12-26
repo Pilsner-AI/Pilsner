@@ -2036,6 +2036,7 @@ export const ar: TranslationResources = {
     },
   },
   devices: {
+    nativeRelay: en.devices.nativeRelay,
     hub: {
       registration: "تسجيل المضيف",
       registered: "مسجّل",

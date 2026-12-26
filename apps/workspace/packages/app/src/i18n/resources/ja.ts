@@ -2039,6 +2039,7 @@ export const ja: TranslationResources = {
     },
   },
   devices: {
+    nativeRelay: en.devices.nativeRelay,
     hub: {
       registration: "ホストの登録",
       registered: "登録済み",

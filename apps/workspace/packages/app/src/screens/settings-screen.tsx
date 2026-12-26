@@ -3,6 +3,7 @@ import { registerRouteLeaveGuard } from "@/navigation/route-leave-guard";
 import { AppearanceText as Text } from "@/appearance/text";
 import { useHardwareKeyboardPresent } from "@/keyboard";
 import { useAddHost } from "@/hosts/add-host";
+import { nativeRelayLink } from "@/devices/native-relay-link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentType, ReactNode } from "react";
 import {
@@ -1511,6 +1512,7 @@ export default function SettingsScreen({ view }: SettingsScreenProps) {
   );
 
   const handleAddHost = useAddHost({ onAdded: handleHostAdded });
+  const handleNativeRelay = useAddHost({ method: "relay" });
   const enableBuiltInDaemonOption = useEnableBuiltInDaemonOption();
   const { registerBeforeLeave, guardNavigation } = useSettingsBeforeLeaveGuard();
 
@@ -1721,11 +1723,25 @@ export default function SettingsScreen({ view }: SettingsScreenProps) {
           );
         case "hosts":
           return (
-            <ClientHostsSection
-              onSelectHost={handleSelectClientHost}
-              onAddHost={handleAddHost}
-              enableBuiltInDaemonOption={enableBuiltInDaemonOption}
-            />
+            <>
+              <ClientHostsSection
+                onSelectHost={handleSelectClientHost}
+                onAddHost={handleAddHost}
+                enableBuiltInDaemonOption={enableBuiltInDaemonOption}
+              />
+              {nativeRelayLink ? (
+                <SettingsSection title={t("devices.nativeRelay.title")}>
+                  <SettingsCard>
+                    <SettingsDetailRow
+                      label={t("devices.nativeRelay.title")}
+                      hint={t("devices.nativeRelay.description")}
+                      onPress={handleNativeRelay}
+                      testID="settings-native-relay"
+                    />
+                  </SettingsCard>
+                </SettingsSection>
+              ) : null}
+            </>
           );
         case "chat":
           return (
