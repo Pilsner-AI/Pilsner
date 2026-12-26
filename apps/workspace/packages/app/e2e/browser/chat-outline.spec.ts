@@ -351,7 +351,7 @@ test.describe("desktop chat outline", () => {
   });
 });
 
-test("indexes a new agent's prompts only once the agent exists", async ({ page }) => {
+test("indexes a new agent's prompts only once the agent exists", async ({ page, e2eWorkerClient }) => {
   const promptIndex = await observePromptIndexRequests(page);
   const creation = await createCreationScenario(page);
   try {
@@ -364,6 +364,8 @@ test("indexes a new agent's prompts only once the agent exists", async ({ page }
     expect(agentIds).toHaveLength(1);
     await promptIndex.waitForRequestFor(agentIds[0]!);
     expect(promptIndex.requestedAgentIds()).toEqual(agentIds);
+    // The outline assertion can succeed before the turn settles. Let the host archive it in cleanup.
+    await e2eWorkerClient.waitForFinish(agentIds[0]!, 15_000);
   } finally {
     await creation.cleanup();
   }

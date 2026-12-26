@@ -118,12 +118,26 @@ impl MockFixture {
         let seconds = model_duration(model)?;
         Some((
             (0..seconds)
-                .map(|index| format!("Synthetic stream step {}.\n\n", index + 1))
+                .map(|index| {
+                    format!(
+                        "Synthetic stream step {}. {STREAM_PARAGRAPH}\n\n",
+                        index + 1
+                    )
+                })
                 .collect(),
             Duration::from_secs(1),
         ))
     }
 }
+
+// Timed streams exercise reading position while a single reply grows beyond a viewport.
+const STREAM_PARAGRAPH: &str = concat!(
+    "The fixture is still writing this reply. Each new paragraph ",
+    "extends the same assistant message while the earlier text remains in the conversation. ",
+    "That gives a reader enough text to scroll back and revisit a previous paragraph. The next ",
+    "paragraph will extend the reply again, so the chat can keep rendering new text while the ",
+    "reader is looking elsewhere in the same turn.",
+);
 
 fn model_duration(model: Option<&str>) -> Option<u32> {
     match model {
