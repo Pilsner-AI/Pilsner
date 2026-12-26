@@ -562,7 +562,7 @@ async fn collect(root: &Path, blocked: &[PathBuf], compare: &Compare) -> Result<
                 && !data.contains(&0)
             {
                 remaining -= data.len();
-                let lines = text
+                let mut lines = text
                     .lines()
                     .map(|line| Line {
                         kind: "add",
@@ -571,9 +571,21 @@ async fn collect(root: &Path, blocked: &[PathBuf], compare: &Compare) -> Result<
                     .collect::<Vec<_>>();
                 if !lines.is_empty() {
                     file.additions = lines.len();
+                    let new_range = if file.additions == 1 {
+                        "1".to_owned()
+                    } else {
+                        format!("1,{}", file.additions)
+                    };
+                    lines.insert(
+                        0,
+                        Line {
+                            kind: "header",
+                            content: format!("@@ -0,0 +{new_range} @@"),
+                        },
+                    );
                     file.hunks.push(Hunk {
                         new_start: 1,
-                        new_count: lines.len(),
+                        new_count: file.additions,
                         lines,
                         ..Default::default()
                     });
@@ -774,17 +786,11 @@ fn parse(patch: &str) -> Vec<File> {
                         "remove"
                     }
                     Some(b' ') => "context",
-                    Some(b'\\') => "header",
                     _ => continue,
-                };
-                let content = if line_kind == "header" {
-                    line
-                } else {
-                    &line[1..]
                 };
                 h.lines.push(Line {
                     kind: line_kind,
-                    content: content.into(),
+                    content: line[1..].into(),
                 });
             } else if let Some(path) = line.strip_prefix("rename from ") {
                 file.old_path = Some(decode_path(path));
@@ -825,7 +831,10 @@ fn hunk(line: &str) -> Option<Hunk> {
         old_count,
         new_start,
         new_count,
-        lines: Vec::new(),
+        lines: vec![Line {
+            kind: "header",
+            content: format!("@@ -{old} +{new} @@"),
+        }],
     })
 }
 

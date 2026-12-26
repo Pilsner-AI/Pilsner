@@ -273,8 +273,22 @@ async fn legacy_and_binary_diff_report_real_git_changes_without_leaking_blocked_
     let files = legacy["files"].as_array().unwrap();
     assert_eq!(files.len(), 2, "{legacy}");
     assert_eq!(files[0]["path"], "tracked.txt");
-    assert_eq!(files[0]["hunks"][0]["lines"][1]["content"], "working");
+    assert_eq!(
+        files[0]["hunks"][0]["lines"],
+        json!([
+            {"type":"header","content":"@@ -1 +1 @@"},
+            {"type":"remove","content":"old"},
+            {"type":"add","content":"working"}
+        ])
+    );
     assert_eq!(files[1]["path"], "new.txt");
+    assert_eq!(
+        files[1]["hunks"][0]["lines"],
+        json!([
+            {"type":"header","content":"@@ -0,0 +1 @@"},
+            {"type":"add","content":"new"}
+        ])
+    );
     assert!(!legacy.to_string().contains("not for clients"));
 
     let out = handle(
@@ -294,6 +308,7 @@ async fn legacy_and_binary_diff_report_real_git_changes_without_leaking_blocked_
         [0x40, 0x41, 0x42]
     );
     assert!(binary[1].windows(6).any(|window| window == b"staged"));
+    assert!(binary[1].windows(11).any(|window| window == b"@@ -1 +1 @@"));
     assert!(!binary[1].windows(7).any(|window| window == b"working"));
     git(&root, &["add", "--", "tracked.txt"]);
     let pushed = bridge
