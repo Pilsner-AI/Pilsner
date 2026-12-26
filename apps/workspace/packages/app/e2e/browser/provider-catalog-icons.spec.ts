@@ -9,6 +9,9 @@ import {
   openSettingsHost,
   openSettingsHostSection,
 } from "../support/helpers/settings";
+import { useSyntheticProviderHost } from "../support/helpers/synthetic-provider-host";
+
+useSyntheticProviderHost();
 
 async function openProviderCatalog(page: Page, viewport?: { width: number; height: number }) {
   await gotoAppShell(page);

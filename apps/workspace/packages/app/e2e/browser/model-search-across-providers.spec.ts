@@ -31,6 +31,9 @@ import { clickNewChat, clickNewTerminal, gotoWorkspace } from "../support/helper
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import { seedWorkspace } from "../support/helpers/seed-client";
 import { waitForSettledPosition } from "../support/helpers/sheet-layout";
+import { replaceSyntheticProvider, useSyntheticProviderHost } from "../support/helpers/synthetic-provider-host";
+
+useSyntheticProviderHost();
 
 const MOCK_PROVIDER_LABEL = "Mock Load Test";
 
@@ -64,9 +67,36 @@ const LARGE_CATALOG = {
   })),
 };
 
+async function seedFixtureModelProvider(input: Parameters<typeof seedModelProvider>[0]) {
+  if (!process.env.PILSNER_E2E_BINARY) return seedModelProvider(input);
+  const client = await connectDaemonClient<DaemonClient>({ clientIdPrefix: "fixture-model-provider" });
+  try {
+    await replaceSyntheticProvider(client, input.id, {
+      adapter: input.extends ?? "claude",
+      label: input.label,
+      command: input.command?.[0] ?? "/bin/false",
+      args: input.command?.slice(1) ?? [],
+      models: input.models,
+      probe: false,
+    });
+  } catch (error) {
+    await client.close();
+    throw error;
+  }
+  return {
+    async restore() {
+      try {
+        await replaceSyntheticProvider(client, input.id);
+      } finally {
+        await client.close();
+      }
+    },
+  };
+}
+
 test.describe("Cross-provider model search", () => {
   test("one query reaches every provider and names each result's provider", async ({ page }) => {
-    const provider = await seedModelProvider(STUDIO);
+    const provider = await seedFixtureModelProvider(STUDIO);
     const profile = await seedAgentProfiles([ROOT_VIEW_PROFILE]);
     const workspace = await seedWorkspace({ repoPrefix: "model-search-providers-" });
 
@@ -131,7 +161,7 @@ test.describe("Cross-provider model search", () => {
   test("desktop search keeps its frame stable and virtualizes a host-wide catalog", async ({
     page,
   }) => {
-    const provider = await seedModelProvider(LARGE_CATALOG);
+    const provider = await seedFixtureModelProvider(LARGE_CATALOG);
     const profile = await seedAgentProfiles([ROOT_VIEW_PROFILE]);
     const workspace = await seedWorkspace({ repoPrefix: "model-search-large-catalog-" });
 
@@ -200,13 +230,13 @@ test.describe("Cross-provider model search", () => {
   test("arrow keys move between the rail, the model list, and search results in the composer", async ({
     page,
   }) => {
-    const provider = await seedModelProvider(STUDIO);
+    const provider = await seedFixtureModelProvider(STUDIO);
     const profile = await seedAgentProfiles([
       {
         id: "agent_profile_e2e_arrows",
         name: "Arrow Profile",
         provider: STUDIO.id,
-        modelId: "studio-fast",
+        model: "studio-fast",
       },
     ]);
     const workspace = await seedWorkspace({ repoPrefix: "model-picker-arrows-" });
@@ -382,7 +412,7 @@ test.describe("Cross-provider model search", () => {
   test("choosing a model restores composer focus in workspace drafts and New Workspace", async ({
     page,
   }) => {
-    const provider = await seedModelProvider(STUDIO);
+    const provider = await seedFixtureModelProvider(STUDIO);
     const workspace = await seedWorkspace({ repoPrefix: "model-picker-focus-" });
 
     try {
@@ -419,7 +449,7 @@ test.describe("Cross-provider model search", () => {
   test("reopening a deep selected model lands at its scroll offset on the first paint on desktop and mobile", async ({
     page,
   }) => {
-    const provider = await seedModelProvider(LARGE_CATALOG);
+    const provider = await seedFixtureModelProvider(LARGE_CATALOG);
     const workspace = await seedWorkspace({ repoPrefix: "model-picker-initial-scroll-" });
 
     try {
@@ -603,20 +633,27 @@ async function readScrollSamples(page: Page, listTestId: string): Promise<number
 }
 
 async function setRuntimeCatalog(client: DaemonClient, count: number, cwd: string) {
-  await client.patchDaemonConfig({
-    providers: {
-      gemini: {
-        extends: "acp",
-        label: "Catalog provider",
-        enabled: true,
-        command: [
-          process.execPath,
-          path.resolve(__dirname, "../support/fixtures/catalog-acp.cjs"),
-          String(count),
-        ],
+  const fixture = path.resolve(__dirname, "../support/fixtures/catalog-acp.cjs");
+  if (process.env.PILSNER_E2E_BINARY) {
+    await replaceSyntheticProvider(client, "gemini", {
+      adapter: "acp",
+      label: "Catalog provider",
+      probe: true,
+      command: process.execPath,
+      args: [fixture, String(count)],
+    });
+  } else {
+    await client.patchDaemonConfig({
+      providers: {
+        gemini: {
+          extends: "acp",
+          label: "Catalog provider",
+          enabled: true,
+          command: [process.execPath, fixture, String(count)],
+        },
       },
-    },
-  });
+    });
+  }
   await expect
     .poll(
       async () =>
@@ -671,7 +708,8 @@ const catalogTest = test.extend<{ catalogClient: DaemonClient }>({
       await provide(client);
     } finally {
       try {
-        await client.patchDaemonConfig({ removeProviders: ["gemini"] });
+        if (process.env.PILSNER_E2E_BINARY) await replaceSyntheticProvider(client, "gemini");
+        else await client.patchDaemonConfig({ removeProviders: ["gemini"] });
       } finally {
         await client.close();
       }

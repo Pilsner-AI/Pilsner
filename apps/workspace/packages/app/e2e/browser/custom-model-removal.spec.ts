@@ -16,6 +16,9 @@ import {
   openSettingsHost,
   openSettingsHostSection,
 } from "../support/helpers/settings";
+import { replaceSyntheticProvider, useSyntheticProviderHost } from "../support/helpers/synthetic-provider-host";
+
+useSyntheticProviderHost();
 
 const longModelId = "custom-model-with-a-long-name-".repeat(6);
 const shortModelId = "custom-short";
@@ -45,6 +48,7 @@ const FAILING_PROVIDER = { id: "failing-acp", name: "Failing ACP" } as const;
 interface ProviderConfigClient {
   connect(): Promise<void>;
   close(): Promise<void>;
+  reloadDaemonConfig(): Promise<{ appliedPaths: string[] }>;
   patchDaemonConfig(config: {
     providers?: Record<string, { extends: string; label: string; command: string[] }>;
     removeProviders?: string[];
@@ -59,22 +63,32 @@ test("adds and removes a custom model while the provider fails", async ({ page }
     clientIdPrefix: "custom-model-failing-e2e",
   });
   try {
-    await client.patchDaemonConfig({
-      providers: {
-        [FAILING_PROVIDER.id]: {
-          extends: "acp",
-          label: FAILING_PROVIDER.name,
-          command: [
-            "node",
-            "-e",
-            'const { existsSync } = require("node:fs");' +
-              "const exitIfReleased = () => { if (!existsSync(process.argv[1])) process.exit(1); };" +
-              "exitIfReleased(); setInterval(exitIfReleased, 25);",
-            discoveryGate,
-          ],
+    const commandArgs = [
+      "-e",
+      'const { existsSync } = require("node:fs");' +
+        "const exitIfReleased = () => { if (!existsSync(process.argv[1])) process.exit(1); };" +
+        "exitIfReleased(); setInterval(exitIfReleased, 25);",
+      discoveryGate,
+    ];
+    if (process.env.PILSNER_E2E_BINARY) {
+      await replaceSyntheticProvider(client, FAILING_PROVIDER.id, {
+        adapter: "acp",
+        label: FAILING_PROVIDER.name,
+        command: process.execPath,
+        args: commandArgs,
+        probe: true,
+      });
+    } else {
+      await client.patchDaemonConfig({
+        providers: {
+          [FAILING_PROVIDER.id]: {
+            extends: "acp",
+            label: FAILING_PROVIDER.name,
+            command: [process.execPath, ...commandArgs],
+          },
         },
-      },
-    });
+      });
+    }
     await gotoAppShell(page);
     await openSettings(page);
     await openSettingsHost(page, getServerId());
@@ -96,9 +110,11 @@ test("adds and removes a custom model while the provider fails", async ({ page }
     await removeListedCustomModel(page, shortModelId);
   } finally {
     await rm(discoveryGate, { force: true });
-    await client
-      .patchDaemonConfig({ removeProviders: [FAILING_PROVIDER.id] })
-      .catch(() => undefined);
-    await client.close().catch(() => undefined);
+    try {
+      if (process.env.PILSNER_E2E_BINARY) await replaceSyntheticProvider(client, FAILING_PROVIDER.id);
+      else await client.patchDaemonConfig({ removeProviders: [FAILING_PROVIDER.id] });
+    } finally {
+      await client.close();
+    }
   }
 });

@@ -1,6 +1,9 @@
 import { expect, test } from "../support/fixtures";
 import { openCustomModels, removeCustomModel } from "../support/helpers/custom-models";
 import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
+import { useSyntheticProviderHost } from "../support/helpers/synthetic-provider-host";
+
+useSyntheticProviderHost();
 
 // A pressed control shows its own progress while the daemon answers, the way Button's `loading`
 // does: a spinner in place of its icon, no further presses and, on a labelled button, a

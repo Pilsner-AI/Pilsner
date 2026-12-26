@@ -17,6 +17,9 @@ import {
 } from "../support/helpers/settings";
 import { approveClientPluginsInUi } from "../support/helpers/plugin-execution-approval";
 import { copyPluginExample } from "../support/helpers/plugin-fixture";
+import { useSyntheticProviderHost } from "../support/helpers/synthetic-provider-host";
+
+useSyntheticProviderHost();
 
 const CUSTOM_PROVIDER = {
   id: "junie",
@@ -48,6 +51,13 @@ interface ProviderRemovalDaemonClient {
 
 async function removeCustomProvider(client: ProviderRemovalDaemonClient): Promise<void> {
   await client.patchDaemonConfig({ removeProviders: [CUSTOM_PROVIDER.id] });
+}
+
+async function clearCustomProvider(client: ProviderRemovalDaemonClient): Promise<void> {
+  const { entries } = await client.getProvidersSnapshot();
+  if (entries.some((entry) => entry.provider === CUSTOM_PROVIDER.id)) {
+    await removeCustomProvider(client);
+  }
 }
 
 async function expectProviderSource(
@@ -111,7 +121,7 @@ test.describe("provider removal", () => {
     });
 
     try {
-      await removeCustomProvider(client);
+      await clearCustomProvider(client);
 
       const gate = await installDaemonWebSocketGate(page);
       await gotoAppShell(page);
@@ -157,7 +167,7 @@ test.describe("provider removal", () => {
         }),
       ).toHaveCount(0);
     } finally {
-      await removeCustomProvider(client).catch(() => undefined);
+      await clearCustomProvider(client).catch(() => undefined);
       await client.close().catch(() => undefined);
     }
   });
@@ -171,7 +181,7 @@ test.describe("provider removal", () => {
     });
 
     try {
-      await removeCustomProvider(client);
+      await clearCustomProvider(client);
       await gotoAppShell(page);
       await openSettings(page);
       await openSettingsHost(page, getServerId());
@@ -184,12 +194,16 @@ test.describe("provider removal", () => {
       await removeCustomProvider(client);
       await expectProviderNotOnHost(page);
     } finally {
-      await removeCustomProvider(client).catch(() => undefined);
+      await clearCustomProvider(client).catch(() => undefined);
       await client.close().catch(() => undefined);
     }
   });
 
   test("does not offer Remove for a plugin-registered provider", async ({ page }) => {
+    test.skip(
+      Boolean(process.env.PILSNER_E2E_BINARY),
+      "Rust does not load directory plugins or expose their providers to Settings.",
+    );
     test.setTimeout(120_000);
     const client = await connectDaemonClient<ProviderRemovalDaemonClient>({
       clientIdPrefix: "provider-removal-e2e",
