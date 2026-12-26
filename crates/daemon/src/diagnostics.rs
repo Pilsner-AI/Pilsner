@@ -87,7 +87,8 @@ impl Host {
         result["runtime"] = json!({
             "uptimeSeconds":self.started.elapsed().as_secs(),
             "agentWorkers":workers, "pendingPermissions":permissions,
-            "connections":self.events.receiver_count(),
+            // The event bus also serves push delivery and transient agent operations.
+            "connections":self.presence.connection_count(),
             "bufferedEvents":self.events.len(),
             "databaseQueue":{"depth":capacity-self.db.0.capacity(),"capacity":capacity},
         });

@@ -21,6 +21,10 @@ pub(super) struct Socket {
 }
 
 impl Presence {
+    pub(super) fn connection_count(&self) -> usize {
+        self.0.lock().unwrap().len()
+    }
+
     #[cfg(unix)]
     pub(super) fn has_recent_subscriber(&self, terminal: bool) -> bool {
         let now = chrono::Utc::now().timestamp_millis();
