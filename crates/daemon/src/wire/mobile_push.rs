@@ -1,5 +1,5 @@
 //! Pinned Paseo mobile push registration message shapes (FSL-1.1-ALv2).
-use super::{Host, Origin, protocol_error, session_frame};
+use super::{Host, Origin, session_frame};
 use crate::access::Principal;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -137,13 +137,16 @@ impl Socket {
                     .all(|b| b.is_ascii_alphanumeric() || b"-_:. ".contains(&b))
         });
         let id = request.map_or(Value::Null, |id| json!(id));
-        let invalid = || Some(protocol_error(&id, "Invalid mobile push request"));
-        let denied = || {
-            Some(protocol_error(
-                &id,
-                "Mobile push registration is unavailable",
+        let failure = |code: &str, error: &str| {
+            Some(session_frame(
+                "rpc_error",
+                json!({"requestId":request.unwrap_or_default(),
+                    "requestType":if register { REGISTER } else { UNREGISTER },
+                    "code":code,"error":error}),
             ))
         };
+        let invalid = || failure("invalid_request", "Invalid mobile push request");
+        let denied = || failure("forbidden", "Mobile push registration is unavailable");
         let mode = match principal.origin {
             Origin::Local => b"local".as_slice(),
             Origin::Password => b"password".as_slice(),

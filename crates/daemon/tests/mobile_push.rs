@@ -243,7 +243,7 @@ async fn mobile_registration_checks_token_possession_across_reconnect_and_device
     let url = format!("ws://{}/ws", host.endpoint.listen);
     let mut browser = Wire::open(&url, &credential, "phone-a", "browser").await?;
     browser.register(A).await?;
-    browser.expect("error", None).await?;
+    browser.expect("rpc_error", None).await?;
     drop(browser);
     let mut a = Wire::open(&url, &credential, "phone-a", "mobile").await?;
     a.register(A).await?;
@@ -254,13 +254,13 @@ async fn mobile_registration_checks_token_possession_across_reconnect_and_device
     drop(a);
     let mut b = Wire::open(&url, &credential, "phone-b", "mobile").await?;
     b.register(A).await?;
-    b.expect("error", None).await?;
+    b.expect("rpc_error", None).await?;
     b.register(B).await?;
     b.unregister(A).await?;
     let mut a = Wire::open(&url, &credential, "phone-a", "mobile").await?;
     // A caller-supplied clientId does not prove an earlier registration.
     a.register(NEW).await?;
-    a.expect("error", None).await?;
+    a.expect("rpc_error", None).await?;
     a.register(A).await?;
     a.register(NEW).await?;
     a.barrier().await?;
@@ -281,7 +281,7 @@ async fn mobile_registration_checks_token_possession_across_reconnect_and_device
     drop(b);
     let mut b = Wire::open(&url, &credential, "phone-b", "mobile").await?;
     b.register(NEW).await?;
-    b.expect("error", None).await?; // B must still prove its own active token.
+    b.expect("rpc_error", None).await?; // B must still prove its own active token.
     b.register(B).await?;
     b.barrier().await?;
     drop(a);

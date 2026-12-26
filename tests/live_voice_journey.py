@@ -28,7 +28,7 @@ SPEECH = b"".join(struct.pack("<h", round(5000 * math.sin(2 * math.pi * 220 * i 
 SILENCE = bytes(2 * RATE)
 INBOUND = {"set_voice_mode", "voice_audio_chunk", "abort_request"}
 OUTBOUND = {"set_voice_mode_response", "voice_input_state", "transcription_result"}
-PRIVATE_OUTPUT = {"voice_input_state", "transcription_result"}
+PRIVATE_OUTPUT = {"voice_input_state", "transcription_result", "assistant_chunk"}
 
 TRANSCRIBER = r"""import io, json, os, struct, sys, time, wave
 from pathlib import Path
@@ -126,7 +126,7 @@ def assert_unauthenticated(listen, client_id, agent):
         assert rejection["reason"] == "password_required", rejection
 
 
-def exercise(binary, root, codec=None):
+def exercise(binary, root, codec=None, capture_path=None):
     home, workspace_path, other_path = (root / name for name in ("host", "workspace", "other"))
     for directory in (home, workspace_path, other_path):
         directory.mkdir(mode=0o700)
@@ -168,7 +168,7 @@ def exercise(binary, root, codec=None):
     def settled(agent, count):
         return sum(row["kind"] == "completed" for row in rpc("agent.logs", id=agent)) == count
 
-    capture = [] if codec is not None else None
+    capture = [] if codec is not None or capture_path is not None else None
     client_id = str(uuid4())
     hold = root / "hold"
 
@@ -268,7 +268,10 @@ def exercise(binary, root, codec=None):
     assert [row["held"] for row in audit_records(root)] == [False, True, False, True, True, True], (
         "Unexpected transcriber invocations"
     )
-    if capture is not None:
+    if capture_path is not None:
+        with capture_path.open("x", encoding="utf-8") as output:
+            json.dump(capture, output)
+    if codec is not None:
         validator = ROOT / "apps/workspace/scripts/test-support/live-voice-frames.mjs"
         subprocess.run(["node", validator, codec], input=json.dumps(capture),
                        text=True, check=True, timeout=30)
@@ -281,8 +284,9 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path)
     parser.add_argument("--voice-codec", type=Path, metavar="MESSAGES_JS",
                         help="validate captured frames using Node and the built protocol dist/messages.js")
+    parser.add_argument("--capture", type=Path, help="save synthetic wire frames for pinned codec validation")
     args = parser.parse_args()
     if args.voice_codec is not None and not args.voice_codec.is_file():
         parser.error("--voice-codec must point to the built protocol dist/messages.js")
     with tempfile.TemporaryDirectory(prefix="pilsner-live-voice-") as temp:
-        exercise(args.binary.resolve(), Path(temp).resolve(), args.voice_codec)
+        exercise(args.binary.resolve(), Path(temp).resolve(), args.voice_codec, args.capture)
