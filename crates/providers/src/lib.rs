@@ -12,7 +12,7 @@ mod images;
 mod mcp_servers;
 pub use mcp_servers::validate_mcp_servers;
 mod mock_fixture;
-pub use mock_fixture::MockFixture;
+pub use mock_fixture::{MOCK_MODELS, MockFixture};
 mod muse;
 mod muse_permission;
 mod muse_questions;

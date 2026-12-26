@@ -220,3 +220,104 @@ async fn mock_rejects_before_prompt_admission_then_runs_the_long_stream_until_st
     assert_eq!(count(&cancelled, "completed"), 0);
     daemon.stop(&mut client).await
 }
+
+async fn workspace_status(client: &mut Client, workspace: &str, expected: &[&str]) -> Result<()> {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        for attempt in 0..500 {
+            let request_id = format!("workspace-{attempt}");
+            client
+                .send_session(json!({"type":"fetch_workspace_request",
+                "workspaceId":workspace,"requestId":request_id}))
+                .await?;
+            loop {
+                let frame = client.recv().await?;
+                let payload = &frame["message"]["payload"];
+                if payload["requestId"] == request_id {
+                    if payload["workspace"]["status"]
+                        .as_str()
+                        .is_some_and(|status| expected.contains(&status))
+                    {
+                        return Ok(());
+                    }
+                    break;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        anyhow::bail!("workspace did not report {expected:?}")
+    })
+    .await?
+}
+
+#[tokio::test]
+async fn mock_catalog_exposes_thinking_and_five_minute_workspace_tracks_live_status() -> Result<()>
+{
+    let fixture = tempfile::tempdir()?;
+    let home = fixture.path().join("host");
+    init_home(&home)?;
+    fs::write(
+        home.join("config.json"),
+        serde_json::to_vec(&json!({
+            "listen":"127.0.0.1:0","providers":{"mock":{"adapter":"mock","probe":false}}
+        }))?,
+    )?;
+    let (daemon, mut client) = connect(&home).await?;
+    let listings = client.request("provider.list", json!({})).await?;
+    let models = listings["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["provider"] == "mock")
+        .unwrap()["models"]
+        .as_array()
+        .unwrap();
+    let named = |name: &str| models.iter().find(|model| model["id"] == name).unwrap();
+    for model in [named("ten-second-stream"), named("five-minute-stream")] {
+        assert_eq!(model["defaultThinkingOptionId"], "low");
+        assert_eq!(
+            model["thinkingOptions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|choice| choice["id"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["low", "medium", "high"]
+        );
+    }
+    assert_eq!(
+        named("max-only-thinking-stream")["defaultThinkingOptionId"],
+        "max"
+    );
+    assert_eq!(
+        named("five-minute-stream")["aliases"],
+        json!(["legacy-five-minute-stream"])
+    );
+    assert!(
+        listings["providers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["provider"] != "mock")
+            .flat_map(|entry| entry["models"].as_array().into_iter().flatten())
+            .all(|model| model["id"] != "five-minute-stream")
+    );
+
+    let agent = client
+        .request(
+            "agent.create",
+            json!({
+                "provider":"mock","cwd":fixture.path(),"model":"five-minute-stream",
+                "prompt":"Keep working on checkout retries"
+            }),
+        )
+        .await?;
+    let id = agent["id"].as_str().unwrap();
+    let workspace = agent["workspaceId"].as_str().unwrap();
+    workspace_status(&mut client, workspace, &["running"]).await?;
+    logs(&mut client, id, |rows| count(rows, "text_delta") > 0).await?;
+    workspace_status(&mut client, workspace, &["running"]).await?;
+    client.request("agent.stop", json!({"id":id})).await?;
+    logs(&mut client, id, |rows| count(rows, "cancelled") == 1).await?;
+    workspace_status(&mut client, workspace, &["done", "attention"]).await?;
+    daemon.stop(&mut client).await
+}

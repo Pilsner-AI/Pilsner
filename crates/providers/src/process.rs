@@ -309,7 +309,16 @@ pub async fn launch(
 /// Run the deterministic in-process provider used by isolated browser and protocol fixtures.
 /// It deliberately has no subprocess, network or credential dependencies.
 fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
-    let slow_model = request.model.as_deref() == Some("one-minute-stream");
+    let model = crate::MOCK_MODELS.iter().find(|model| {
+        request
+            .model
+            .as_deref()
+            .is_some_and(|id| model.id == id || model.aliases.contains(&id))
+    });
+    let duration = model.map_or(0, |model| model.seconds);
+    let ticks = duration.clamp(1, 60);
+    let override_duration = request.env.contains_key("PILSNER_MOCK_STREAM_CHUNKS")
+        || request.env.contains_key("PILSNER_MOCK_STREAM_INTERVAL_MS");
     let settings = |name: &str, default: u64, min: u64, max: u64| {
         request.env.get(name).map_or(Ok(default), |raw| {
             raw.parse::<u64>()
@@ -320,19 +329,14 @@ fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
                 })
         })
     };
-    let count = settings(
-        "PILSNER_MOCK_STREAM_CHUNKS",
-        if slow_model { 60 } else { 1 },
-        1,
-        120,
-    )?;
+    let count = settings("PILSNER_MOCK_STREAM_CHUNKS", ticks, 1, 120)?;
     let interval = settings(
         "PILSNER_MOCK_STREAM_INTERVAL_MS",
-        if slow_model { 1000 } else { 0 },
+        1000 * duration / ticks,
         0,
         10_000,
     )?;
-    if count * interval > 120_000 {
+    if override_duration && count * interval > 120_000 {
         return Err(ProviderError::Protocol(
             "mock stream duration exceeds 120 seconds".into(),
         ));

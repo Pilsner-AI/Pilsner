@@ -186,3 +186,44 @@ fn chunks(text: &str) -> Vec<String> {
     }
     result
 }
+
+/// Models available only when the host enables a deterministic mock adapter.
+pub struct MockModel {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub thinking: &'static [&'static str],
+    pub aliases: &'static [&'static str],
+    pub seconds: u64,
+}
+
+const LEVELS: &[&str] = &["low", "medium", "high"];
+pub const MOCK_MODELS: &[MockModel] = &[
+    MockModel {
+        id: "five-minute-stream",
+        label: "Five minute stream",
+        thinking: LEVELS,
+        aliases: &["legacy-five-minute-stream"],
+        seconds: 300,
+    },
+    MockModel {
+        id: "one-minute-stream",
+        label: "One minute stream",
+        thinking: &[],
+        aliases: &[],
+        seconds: 60,
+    },
+    MockModel {
+        id: "ten-second-stream",
+        label: "Ten second stream",
+        thinking: LEVELS,
+        aliases: &[],
+        seconds: 10,
+    },
+    MockModel {
+        id: "max-only-thinking-stream",
+        label: "Max-only thinking stream",
+        thinking: &["max"],
+        aliases: &[],
+        seconds: 10,
+    },
+];

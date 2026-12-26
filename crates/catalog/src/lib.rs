@@ -611,6 +611,42 @@ impl Catalog {
                 catalog.models.push(new);
             }
         }
+        if profile.adapter == Adapter::Mock && profile.enabled {
+            for fixture in pilsner_providers::MOCK_MODELS {
+                let model = if let Some(model) = catalog
+                    .models
+                    .iter_mut()
+                    .find(|model| model.id == fixture.id)
+                {
+                    model
+                } else {
+                    catalog
+                        .models
+                        .push(Model::basic(id, fixture.id, fixture.label));
+                    catalog.models.last_mut().expect("added mock model")
+                };
+                for alias in fixture.aliases {
+                    if !model.aliases.iter().any(|existing| existing == alias) {
+                        model.aliases.push((*alias).into());
+                    }
+                }
+                model.thinking_options = fixture
+                    .thinking
+                    .iter()
+                    .map(|level| {
+                        let mut label = level.to_string();
+                        label[..1].make_ascii_uppercase();
+                        ThinkingOption {
+                            id: (*level).into(),
+                            label,
+                            description: None,
+                        }
+                    })
+                    .collect();
+                model.default_thinking_option_id =
+                    fixture.thinking.first().map(|level| (*level).into());
+            }
+        }
         if let Some(default) = &profile.default_model {
             for model in &mut catalog.models {
                 model.is_default = model.id == *default || model.aliases.contains(default);
