@@ -54,6 +54,7 @@ try {
     throw error;
   }
   const address = page.getByRole("textbox", { name: "Browser URL" });
+  await page.locator("webview[data-registered-partition]").first().waitFor({ state: "attached" });
   await address.fill(localUrl);
   await address.press("Enter");
   const credential = readFileSync(join(home, "runtime/local-credential"), "utf8").trim();
@@ -85,7 +86,7 @@ try {
     if (tabs.some(tab => tab.title === "Disposable browser inventory fixture")) break;
     await delay(100);
   }
-  if (tabs.length !== 1) {
+  if (tabs.length !== 1 || tabs[0]?.url !== localUrl) {
     console.error("Electron browser state", await page.evaluate(() => [...document.querySelectorAll("webview")]
       .map(guest => ({ partition: guest.getAttribute("partition"), src: guest.getAttribute("src"),
         registered: guest.dataset.registeredPartition, url: (() => { try { return guest.getURL(); } catch { return null; } })() }))));

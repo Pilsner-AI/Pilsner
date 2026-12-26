@@ -1,0 +1,14 @@
+export { parseBrowserPartition } from "../workspace/packages/desktop/src/features/browser-partition.js";
+export {
+  clearPaseoBrowserProfile,
+  getPaseoBrowserProfileSessions,
+  listBrowserPartitionDirectories,
+  pruneOrphanedBrowserProfilePartitions,
+} from "../workspace/packages/desktop/src/features/browser-profile.js";
+export { createBrowserProfileCatalog } from "../workspace/packages/desktop/src/features/browser-profile-catalog.js";
+export { BrowserKeyboard } from "../workspace/packages/desktop/src/features/browser-keyboard/index.js";
+export { PaseoBrowserWebviewRegistry } from "../workspace/packages/desktop/src/features/browser-webviews/registry.js";
+export {
+  decideBrowserWindowOpenRequest,
+  PendingBrowserWindowOpenRequests,
+} from "../workspace/packages/desktop/src/features/browser-webviews/window-open.js";

@@ -10,12 +10,18 @@ if (process.isMainFrame && process.argv.includes("--pilsner-editor-targets")) {
 }
 if (process.isMainFrame && process.argv.includes("--pilsner-navigation")) {
   const channel = "pilsner:navigation:open";
+  const channels = {
+    "open-agent": channel,
+    "browser-shortcut": "paseo:event:browser-shortcut",
+    "browser-shortcut-input": "paseo:event:browser-shortcut-input",
+    "browser-new-tab-request": "paseo:event:browser-new-tab-request",
+  };
   desktop.events = {
     on(name, handler) {
-      if (name !== "open-agent" || typeof handler !== "function") return;
+      if (!Object.hasOwn(channels, name) || typeof handler !== "function") return;
       const listener = (_event, target) => handler(target);
-      ipcRenderer.on(channel, listener);
-      return () => ipcRenderer.removeListener(channel, listener);
+      ipcRenderer.on(channels[name], listener);
+      return () => ipcRenderer.removeListener(channels[name], listener);
     },
   };
   desktop.agentNavigation = {
@@ -50,6 +56,13 @@ if (process.isMainFrame && initial) {
     browserAutomationCommands: ["list_tabs"],
     browser: {
       profilePartition: "persist:paseo-browser",
+      listProfiles: () => ipcRenderer.invoke("pilsner:browser:profiles"),
+      createProfile: input => ipcRenderer.invoke("pilsner:browser:create-profile", input),
+      renameProfile: input => ipcRenderer.invoke("pilsner:browser:rename-profile", input),
+      removeProfile: input => ipcRenderer.invoke("pilsner:browser:remove-profile", input),
+      clearProfile: input => ipcRenderer.invoke("pilsner:browser:clear-profile", input),
+      setShortcutPolicy: input => ipcRenderer.invoke("paseo:browser:set-shortcut-policy", input),
+      focus: id => ipcRenderer.invoke("pilsner:browser:focus", id),
       registerAttachedBrowser: input => ipcRenderer.invoke("pilsner:browser:register", input),
       unregisterWorkspaceBrowser: id => ipcRenderer.invoke("pilsner:browser:unregister", id),
       setWorkspaceActiveBrowser: input => ipcRenderer.invoke("pilsner:browser:active", input),

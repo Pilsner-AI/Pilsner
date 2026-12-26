@@ -63,9 +63,9 @@ export class BrowserKeyboard {
 
   public constructor(private readonly browserRegistry: PaseoBrowserWebviewRegistry) {}
 
-  public registerIpc(): void {
+  public registerIpc(authorize?: (event: Electron.IpcMainInvokeEvent) => boolean): void {
     ipcMain.handle(POLICY_INPUT_CHANNEL, (event, rawPolicy: unknown) => {
-      this.publish(event.sender.id, rawPolicy);
+      if (!authorize || authorize(event)) this.publish(event.sender.id, rawPolicy);
     });
     ipcMain.on(SHORTCUT_INPUT_CHANNEL, (event, rawInput: unknown) => {
       this.forwardShortcutInput(event.sender, rawInput);

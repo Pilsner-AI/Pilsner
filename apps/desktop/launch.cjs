@@ -139,7 +139,7 @@ async function connectLocal() {
       return null;
     }
   });
-  registerBrowser = installBrowser(ipcMain, mayUseLocalHost, () => bridge?.serverId);
+  registerBrowser = await installBrowser(ipcMain, mayUseLocalHost, () => bridge?.serverId, profile);
 }
 
 const windowState = createWindowState(profile, () => {

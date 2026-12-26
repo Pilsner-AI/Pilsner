@@ -5,8 +5,13 @@ async function buildEditorTargets() {
   const root = join(__dirname, "..");
   await build({
     absWorkingDir: root,
-    entryPoints: ["editor-targets.ts"],
-    outfile: "dist/editor-targets.cjs",
+    entryPoints: {
+      "editor-targets": "editor-targets.ts",
+      "browser-features": "browser-features.ts",
+      "browser-guest": "../workspace/packages/desktop/src/features/browser-keyboard/guest-preload.ts",
+    },
+    outdir: "dist",
+    outExtension: { ".js": ".cjs" },
     bundle: true,
     platform: "node",
     format: "cjs",

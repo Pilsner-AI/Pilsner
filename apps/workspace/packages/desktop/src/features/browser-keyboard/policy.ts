@@ -88,7 +88,7 @@ function parsePrefix(value: unknown): BrowserShortcutPrefix | null {
 }
 
 function parsePrefixes(value: unknown): BrowserShortcutPrefix[] | null {
-  if (!Array.isArray(value)) {
+  if (!Array.isArray(value) || value.length > 512) {
     return null;
   }
   const prefixes: BrowserShortcutPrefix[] = [];

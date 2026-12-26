@@ -16,6 +16,8 @@ files:
   - launch.cjs
   - browser.cjs
   - dist/editor-targets.cjs
+  - dist/browser-features.cjs
+  - dist/browser-guest.cjs
   - menu.cjs
   - navigation.cjs
   - preload.cjs
