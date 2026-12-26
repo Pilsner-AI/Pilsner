@@ -17,6 +17,11 @@
 - GitHub App inspection found no open security alerts. The self-hosted
   runner failed at source transfer for core and Community on `592104ba`
   before invoking the build. See CI run 51914995339.
+  Run 51923051614 also reached the runner and failed during the source
+  checkout fallback: Git's 75-second missing-blob fetch timed out while
+  populating the new cache. The isolated SSD recovery suite passed cold,
+  corrupted, symlink, warm, sparse and pull-request cache cases
+  (ci-165-full.log), but the remote cache remains unpopulated.
 
 ## 2026-12-26 UTC: host recovery, desktop and mobile
 

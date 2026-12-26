@@ -9,7 +9,8 @@ Current focus: verify the prompt/queue event ordering change, restore
 workspace-scoped absolute image reads and qualify desktop browser commands.
 Continue shared mobile scenarios and the 155-journey clean export. The
 self-hosted runner has repeatable Git transfer failures despite successful
-routing; close the remote check and dependency submission. No long soak
+routing; source cache recovery is locally verified but still needs one
+successful remote population and dependency submission. No long soak
 is scheduled.
 
 The 2026-12-24 GitHub App review found Dependabot alert #293 (`rsa` via
