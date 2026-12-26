@@ -22,6 +22,11 @@ impl AcpTools {
         let Some(update) = update.as_object_mut() else {
             return;
         };
+        if !fresh {
+            // Keep the distinction for the log projection; structured history
+            // still uses the merged kind while CLI activity labels updates as Tool.
+            update.insert("pilsnerPartialUpdate".into(), Value::Bool(true));
+        }
         let mut fields = if fresh {
             Map::new()
         } else {

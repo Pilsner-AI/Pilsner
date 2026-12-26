@@ -228,18 +228,30 @@ fn native_tool<'a>(kind: &str, frame: &'a Value) -> Option<(&'a str, &'a str, &'
             let status = match item["sessionUpdate"].as_str()? {
                 "tool_call" => item["status"].as_str().unwrap_or("pending"),
                 // An update carrying title, content, or output need not change status.
-                "tool_call_update" => item["status"].as_str()?,
+                "tool_call_update" => {
+                    let status = item["status"].as_str()?;
+                    // The provider adapter fills a status into detail-only updates;
+                    // the initial tool_call already published the running row.
+                    if matches!(status, "pending" | "inProgress" | "in_progress" | "running") {
+                        return None;
+                    }
+                    status
+                }
                 _ => return None,
             };
-            let name = match item["kind"].as_str() {
-                Some("execute") => "Bash",
-                Some("read") => "Read",
-                Some("edit") => "Edit",
-                Some("delete") => "Delete",
-                Some("move") => "Move",
-                Some("search") => "Search",
-                Some("fetch") => "Fetch",
-                _ => "Tool",
+            let name = if item["pilsnerPartialUpdate"] == true {
+                "Tool"
+            } else {
+                match item["kind"].as_str() {
+                    Some("execute") => "Bash",
+                    Some("read") => "Read",
+                    Some("edit") => "Edit",
+                    Some("delete") => "Delete",
+                    Some("move") => "Move",
+                    Some("search") => "Search",
+                    Some("fetch") => "Fetch",
+                    _ => "Tool",
+                }
             };
             (item["toolCallId"].as_str()?, name, status)
         }

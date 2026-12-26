@@ -79,7 +79,9 @@ fn item(ev: &Event, features: ItemCapabilities, provider: &str, log: bool) -> Op
         }
         "native" => log_activity::bundled_tool(data, provider, !log)
             .or_else(|| (!log).then(|| structured::item(data, provider)).flatten())?,
-        "tool_call" => json!({
+        // Plain tool rows belong to the private activity projection. Native
+        // provider events are projected separately through structured/log activity.
+        "tool_call" if log => json!({
             "type":"tool_call","callId":data["callId"],"name":data["name"],
             "status":data["status"],"detail":data["detail"],"error":data["error"]
         }),
@@ -204,6 +206,9 @@ async fn page(
     let dir = direction.to_owned();
     let canonical = m["projection"] == "canonical";
     let log_activity = m["logActivity"] == true;
+    // Keep a pending approval's internal tool details in the private log until
+    // the owner resolves it; the normal conversation projection stays clean.
+    let hide_pending_tools = !log_activity && !h.pending_permissions(&agent_id).await.is_empty();
     let live_logs = log_activity && canonical && direction == "after";
     let whole_turns = m["wholeTurns"] == true;
     let path = h.home.join("data/pilsner.db");
@@ -246,6 +251,14 @@ async fn page(
             entries
         } else {
             pilsner_client_engine::project(entries)
+        };
+        let entries = if hide_pending_tools {
+            entries
+                .into_iter()
+                .filter(|row| row["item"]["type"] != "tool_call")
+                .collect()
+        } else {
+            entries
         };
         Ok::<_, anyhow::Error>((a, w, window, segment, entries))
     })
