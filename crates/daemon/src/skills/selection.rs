@@ -142,8 +142,10 @@ pub(super) fn execute(
             let preserved: Names = before.preserved.difference(&desired).cloned().collect();
             if !plan.removals.is_subset(&confirmed) || !preserved.is_subset(&acknowledged) {
                 let mut preview = status(&settings, &before)?;
-                preview["confirmationRequired"] =
-                    json!({"removals":plan.removals,"preserved":preserved});
+                preview["confirmationRequired"] = json!({"removals":plan.removals});
+                if !preserved.is_empty() {
+                    preview["confirmationRequired"]["preserved"] = json!(preserved);
+                }
                 return Ok(preview);
             }
             (Change::Save(next), plan)
@@ -153,7 +155,15 @@ pub(super) fn execute(
             plan.removals.clear();
             (Change::Reconcile, plan)
         }
-        Command::Uninstall => (Change::Uninstall, Plan::new(&before, &Names::new())),
+        Command::Uninstall => {
+            // Uninstall has no confirmation step. Refuse the entire operation
+            // if a selected skill has changed, before touching healthy siblings.
+            ensure!(
+                before.blocked.is_disjoint(&selection.desired()?),
+                "selected skill has unowned content"
+            );
+            (Change::Uninstall, Plan::new(&before, &Names::new()))
+        }
     };
     ensure!(
         before.blocked.is_disjoint(&plan.writes) && before.blocked.is_disjoint(&plan.removals),
