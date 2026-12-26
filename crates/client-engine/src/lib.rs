@@ -6,6 +6,7 @@ mod drafts;
 mod engine;
 mod markdown;
 mod outline;
+mod rendered_find;
 mod timeline;
 pub mod workspace;
 pub use engine::{ClientEngine, MAX_INPUT_BYTES};
@@ -49,14 +50,16 @@ pub struct Location {
     pub count: usize,
 }
 
-/// Adjacent text chunks may split a search term. Retain only a partial match,
-/// never the conversation, while scanning one agent's indexed sequence.
+/// Adjacent text chunks may split a search term or Markdown syntax. Keep the
+/// raw matcher streaming and buffer only the current assistant message for
+/// rendered candidates.
 pub struct Finder {
-    pattern: Vec<char>,
-    fail: Vec<usize>,
+    literal: rendered_find::Pattern,
+    visible: rendered_find::Pattern,
     matched: usize,
     current: Option<Location>,
     last: Option<i64>,
+    assistant: Option<String>,
 }
 impl Finder {
     pub fn new(query: &str) -> Option<Self> {
@@ -64,29 +67,36 @@ impl Finder {
         if pattern.is_empty() || pattern.len() > 1024 {
             return None;
         }
-        let mut fail = vec![0; pattern.len()];
-        for i in 1..pattern.len() {
-            let mut j = fail[i - 1];
-            while j > 0 && pattern[i] != pattern[j] {
-                j = fail[j - 1];
-            }
-            if pattern[i] == pattern[j] {
-                j += 1
-            }
-            fail[i] = j;
-        }
         Some(Self {
-            pattern,
-            fail,
+            literal: rendered_find::Pattern::new(pattern),
+            visible: rendered_find::Pattern::new(
+                query
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .chars()
+                    .flat_map(char::to_lowercase)
+                    .collect(),
+            ),
             matched: 0,
             current: None,
             last: None,
+            assistant: None,
         })
     }
     pub fn finish(&mut self) -> Option<Location> {
         self.last = None;
         self.matched = 0;
-        self.current.take().filter(|l| l.count != 0)
+        let assistant = self.assistant.take();
+        let mut location = self.current.take()?;
+        if let Some(markdown) = assistant {
+            // The browser verifies candidates and computes exact highlight
+            // offsets from its own rendered text. Keep literal hits too.
+            location.count = location
+                .count
+                .max(rendered_find::count_visible(&markdown, &self.visible));
+        }
+        (location.count > 0).then_some(location)
     }
     pub fn accept(&mut self, seq: i64, kind: &str, text: &str) -> Option<Location> {
         let role = match kind {
@@ -101,23 +111,16 @@ impl Finder {
                 .as_ref()
                 .is_some_and(|row| row.role == "assistant");
         let previous = if same { None } else { self.finish() };
+        if self.current.is_none() && role == "assistant" {
+            self.assistant = Some(String::new());
+        }
         let entry = self.current.get_or_insert(Location {
             seq,
             role,
             count: 0,
         });
-        for ch in text.chars().flat_map(char::to_lowercase) {
-            while self.matched > 0 && self.pattern[self.matched] != ch {
-                self.matched = self.fail[self.matched - 1];
-            }
-            if self.pattern[self.matched] == ch {
-                self.matched += 1;
-            }
-            if self.matched == self.pattern.len() {
-                entry.count += 1;
-                self.matched = 0;
-            }
-        }
+        entry.count += self.literal.count(text.chars(), &mut self.matched);
+        rendered_find::append_markdown(&mut self.assistant, text);
         self.last = Some(seq);
         previous
     }
