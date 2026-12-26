@@ -382,7 +382,7 @@ pub(super) async fn request(h: Arc<Host>, actor: Principal, local: bool, m: Valu
                 }
             }
             answered
-                .then(|| Value::Array(tabs))
+                .then_some(Value::Array(tabs))
                 .ok_or("browser_no_host")
         })
         .await
