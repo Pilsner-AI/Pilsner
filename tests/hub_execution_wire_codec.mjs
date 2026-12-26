@@ -30,8 +30,9 @@ await withPinnedClients(deps, older, current, async (label, {
       const socket = new WebSocket("ws://" + host + "/ws/hub-execution", { headers, handshakeTimeout: 6500 });
       socket.once("open", () => resolve(socket));
       socket.once("error", reject);
-      socket.once("unexpected-response", (_, response) => {
-        response.resume();
+      socket.once("unexpected-response", (request, response) => {
+        // Handling a failed upgrade makes us responsible for closing its HTTP socket.
+        request.destroy();
         resolve(response.statusCode);
       });
     });
@@ -127,7 +128,7 @@ await withPinnedClients(deps, older, current, async (label, {
     }
     await Promise.race([
       new Promise(resolve => socket.once("close", resolve)),
-      delay(8500).then(() => { assert.equal(socket.readyState, WebSocket.CLOSED); }),
+      delay(8500, undefined, { ref: false }).then(() => { assert.equal(socket.readyState, WebSocket.CLOSED); }),
     ]);
     assert.equal(await open(headers), 403);
     console.log("PASS: frozen " + label + " validate/create/stream/update/control with scoped Rust Hub lease");

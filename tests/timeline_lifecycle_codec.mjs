@@ -35,6 +35,14 @@ await withPinnedClients(deps, release, main, async (label, { WSOutboundMessageSc
       assert.equal(events.at(-1).type, type);
       assert.equal(events.at(-1).provider, "codex");
       assert.ok(events.some(event => event.type === "thread_started"));
+      const starts = events.filter(event => event.type === "turn_started");
+      assert.equal(starts.length, 1);
+      assert.equal(starts[0].provider, "codex");
+      const raw = view[status].map(frame => frame.message.payload.event);
+      const turn = raw.find(event => event.type === "turn_started").turnId;
+      assert.ok(typeof turn === "string" && turn.length > 0);
+      assert.equal(raw.at(-1).turnId, turn);
+      assert.equal(raw.find(event => event.item?.type === "user_message").turnId, turn);
       if (status === "completed") {
         assert.ok(events.some(event => event.type === "timeline"
           && event.item.type === "assistant_message" && event.item.text === "Synthetic assistant reply"));
