@@ -13,6 +13,9 @@ import {
   withStreamingReader,
   holdParagraphThroughCompletion,
 } from "../support/helpers/timeline-scroll-smoothness";
+import { useSyntheticProviderHost } from "../support/helpers/synthetic-provider-host";
+
+useSyntheticProviderHost();
 
 test("scroll detector distinguishes entered image growth from a simultaneous viewport jump", () => {
   const before: ScrollFrame = {

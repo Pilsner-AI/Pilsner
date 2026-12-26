@@ -24,6 +24,11 @@ import {
   seedMockAgentWorkspace,
   seedRunningMockAgentWorkspace,
 } from "../support/helpers/mock-agent";
+import { useSyntheticProviderHost } from "../support/helpers/synthetic-provider-host";
+
+useSyntheticProviderHost();
+
+const rustMock = Boolean(process.env.PILSNER_E2E_BINARY);
 
 const SCROLL_AWAY_MIN_SCROLLABLE_DISTANCE = 360;
 
@@ -71,6 +76,18 @@ test.describe("Agent stream UI", () => {
       prefix: "stream-markdown-root-",
       model: "one-minute-stream",
       prompt: "Stream for Markdown root stability test.",
+      featureValues: rustMock
+        ? {
+            mockStreamingAssistantChunks: [
+              "I'm walking through the scroll behavior. ",
+              ...Array.from(
+                { length: 25 },
+                () => "The same paragraph keeps growing while the Markdown stays mounted. ",
+              ),
+            ],
+            mockStreamingAssistantIntervalMs: 750,
+          }
+        : undefined,
     });
     try {
       const assistantMessage = page.getByTestId("assistant-message").last();
@@ -147,7 +164,7 @@ test.describe("Agent stream UI", () => {
     const agent = await seedMockAgentWorkspace({
       repoPrefix: "stream-scroll-away-",
       title: "Scroll-away anchor",
-      model: "five-minute-stream",
+      model: rustMock ? "one-minute-stream" : "five-minute-stream",
       initialPrompt: "emit 120 agent stream updates for scroll-away setup.",
     });
     try {
@@ -195,7 +212,7 @@ test.describe("Agent stream UI", () => {
       timeout: 30_000,
     });
     await expectComposerVisible(page);
-    await selectModel(page, "Five minute stream");
+    await selectModel(page, rustMock ? "One minute stream" : "Five minute stream");
 
     const prompt = "Stream for delayed authoritative history scroll-away test.";
     const composer = page.getByRole("textbox", { name: "Message agent..." }).first();
@@ -212,7 +229,10 @@ test.describe("Agent stream UI", () => {
     });
     // Reasoning rows collapse when the mock starts its next assistant response. Wait past
     // that transition so their temporary height cannot satisfy the scroll-away setup.
-    await awaitAssistantMessage(page, "Now I have a clearer picture.");
+    await awaitAssistantMessage(
+      page,
+      rustMock ? "Synthetic stream step" : "Now I have a clearer picture.",
+    );
     await waitForScrollableChat(page, {
       minScrollableDistance: SCROLL_AWAY_MIN_SCROLLABLE_DISTANCE,
       timeout: 45_000,
@@ -225,6 +245,10 @@ test.describe("Agent stream UI", () => {
     timelineGate.release();
     await timelineGate.waitForForwardedResponse();
     await expectScrollStaysFixed(page, baseline);
+    if (rustMock) {
+      await page.getByRole("button", { name: /stop|cancel/i }).first().click();
+      await expectAgentIdle(page, 10_000);
+    }
   });
 
   test("keeps tool calls clickable beside the scroll-to-bottom button", async ({ page }) => {
@@ -233,7 +257,9 @@ test.describe("Agent stream UI", () => {
       repoPrefix: "stream-scroll-button-hit-area-",
       title: "Scroll button hit area",
       model: "ten-second-stream",
-      initialPrompt: "Stream enough content to exercise the scroll button hit area.",
+      initialPrompt: rustMock
+        ? "Emit 20 tool agent stream updates"
+        : "Stream enough content to exercise the scroll button hit area.",
     });
     try {
       await agent.client.waitForFinish(agent.agentId, 30_000);
@@ -285,6 +311,7 @@ test.describe("Agent stream UI", () => {
       state: "hidden",
       timeout: 30_000,
     });
+    if (rustMock) await selectModel(page, "One minute stream");
     const prompt = "Stream briefly for first app-created turn timer test.";
     const composer = page.getByRole("textbox", { name: "Message agent..." }).first();
     await composer.fill(prompt);
@@ -293,6 +320,10 @@ test.describe("Agent stream UI", () => {
     await awaitAssistantMessage(page);
     await expectInlineWorkingIndicator(page);
     await page.getByTestId("turn-working-elapsed").waitFor({ state: "visible", timeout: 5_000 });
+    if (rustMock) {
+      await page.getByRole("button", { name: /stop|cancel/i }).first().click();
+      await expectAgentIdle(page, 10_000);
+    }
   });
 });
 
@@ -308,6 +339,9 @@ test("reveals Thinking paragraph breaks with the next paragraph", async ({ page 
   const agent = await seedMockAgentWorkspace({
     repoPrefix: "thinking-paragraphs-",
     title: "Thinking paragraphs",
+    featureValues: rustMock
+      ? { mockReasoningResponse: `${firstParagraph}\n\n${secondParagraph}` }
+      : undefined,
   });
   try {
     await openAgentRoute(page, agent);

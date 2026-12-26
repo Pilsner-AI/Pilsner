@@ -8,6 +8,10 @@ import {
   waitForDiagramTurnToComplete,
 } from "../support/helpers/diagram";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
+import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
+import { useSyntheticProviderHost } from "../support/helpers/synthetic-provider-host";
+
+useSyntheticProviderHost();
 
 const STREAMED_MERMAID = [
   "```mermaid",
@@ -35,19 +39,29 @@ test("keeps a Mermaid diagram rendered while its message streams, completes, and
   page,
 }) => {
   test.setTimeout(120_000);
+  const rust = Boolean(process.env.PILSNER_E2E_BINARY);
+  const gate = rust ? await installDaemonWebSocketGate(page) : undefined;
   let diagramTurnCompleted!: Promise<void>;
 
   const agent = await seedMockAgentWorkspace({
     repoPrefix: "mermaid-streaming-",
     title: "Streaming Mermaid",
-    featureValues: {
-      mockStreamingAssistantResponse: STREAMED_MERMAID,
-      mockStreamingAssistantIntervalMs: 150,
-    },
+    featureValues: rust
+      ? {
+          mockStreamingAssistantChunks: STREAMED_MERMAID.split("\n").map((line, index) =>
+            index ? `\n${line}` : line,
+          ),
+          mockStreamingAssistantIntervalMs: 650,
+        }
+      : {
+          mockStreamingAssistantResponse: STREAMED_MERMAID,
+          mockStreamingAssistantIntervalMs: 150,
+        },
   });
   try {
     await test.step("Open the conversation and request a diagram", async () => {
       await openAgentRoute(page, agent);
+      await gate?.waitForServerMessage("fetch_agent_timeline_response");
       await requestDiagram(agent);
       diagramTurnCompleted = waitForDiagramTurnToComplete(agent);
     });
@@ -67,6 +81,7 @@ test("keeps a Mermaid diagram rendered while its message streams, completes, and
       await expectCompletedDiagram(page, ["Start", "Done", "Release"]);
     });
   } finally {
+    gate?.restore();
     await agent.cleanup();
   }
 });

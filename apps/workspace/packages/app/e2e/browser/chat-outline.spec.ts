@@ -48,6 +48,9 @@ import {
   seedLongMockAgentTimeline,
   type LongTimelineAgent,
 } from "../support/helpers/timeline-pagination";
+import { useSyntheticProviderHost } from "../support/helpers/synthetic-provider-host";
+
+useSyntheticProviderHost();
 
 // Wide enough that the timeline panel clears the rail's MIN_PANEL_WIDTH with room
 // to spare. At 1280 the panel measures 960, which sits too close to the threshold
@@ -140,6 +143,7 @@ test.describe("desktop chat outline", () => {
   });
 
   test("jumps to prompts a timeline plugin draws", async ({ page }) => {
+    test.skip(Boolean(process.env.PILSNER_E2E_BINARY), "Rust does not load directory timeline plugins.");
     test.setTimeout(180_000);
     const agent = await seedLongMockAgentTimeline({ turns: 80 });
     try {
@@ -169,6 +173,7 @@ test.describe("desktop chat outline", () => {
   test("jumps to a loaded virtualized prompt a timeline plugin draws without fetching", async ({
     page,
   }) => {
+    test.skip(Boolean(process.env.PILSNER_E2E_BINARY), "Rust does not load directory timeline plugins.");
     test.setTimeout(180_000);
     const agent = await seedLongMockAgentTimeline({ turns: 80 });
     const prompt = agent.prompts[29]!;

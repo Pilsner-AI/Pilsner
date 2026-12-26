@@ -12,6 +12,9 @@ import {
   sampleStreamFrames,
   summarizeStreamSmoothness,
 } from "../support/helpers/stream-smoothness";
+import { useSyntheticProviderHost } from "../support/helpers/synthetic-provider-host";
+
+useSyntheticProviderHost();
 
 /**
  * Streaming smoothness, measured on the path the user actually sees.

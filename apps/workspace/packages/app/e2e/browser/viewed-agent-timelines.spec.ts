@@ -18,6 +18,9 @@ import {
   expectReconnectingToastGone,
   expectReconnectingToastVisible,
 } from "../support/helpers/workspace-ui";
+import { useSyntheticProviderHost } from "../support/helpers/synthetic-provider-host";
+
+useSyntheticProviderHost();
 
 interface ViewedTimelineScenario {
   client: SeedDaemonClient;

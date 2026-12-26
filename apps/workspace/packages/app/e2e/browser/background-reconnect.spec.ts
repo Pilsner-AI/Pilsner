@@ -6,11 +6,19 @@ import {
 } from "../support/helpers/isolated-host-daemon";
 import { seedSavedSettingsHosts } from "../support/helpers/settings";
 import { setTabVisibility } from "../support/helpers/workspace-ui";
+import {
+  syntheticProviderHostConfig,
+  useSyntheticProviderHost,
+} from "../support/helpers/synthetic-provider-host";
+
+useSyntheticProviderHost();
 
 const test = base.extend<{ reconnectHost: IsolatedHostDaemon }>({
   reconnectHost: async ({ e2eWorker }, provide) => {
     void e2eWorker;
-    const daemon = await startIsolatedHostDaemon("background-reconnect");
+    const daemon = await startIsolatedHostDaemon("background-reconnect", {
+      config: process.env.PILSNER_E2E_BINARY ? syntheticProviderHostConfig() : undefined,
+    });
     try {
       await provide(daemon);
     } finally {

@@ -13,6 +13,9 @@ import {
   requestStreamingMarkdown,
   withStreamingMarkdown,
 } from "../support/helpers/streaming-markdown";
+import { useSyntheticProviderHost } from "../support/helpers/synthetic-provider-host";
+
+useSyntheticProviderHost();
 
 test("formats unfinished Markdown while streaming and preserves the completed rendering", async ({
   page,
@@ -30,6 +33,7 @@ for (const width of [1100, 390]) {
   test(`ACP plugin chunks preserve Markdown and separate turns at ${width}px`, async ({
     page,
   }, testInfo) => {
+    test.skip(Boolean(process.env.PILSNER_E2E_BINARY), "Rust does not load directory ACP plugins.");
     await page.setViewportSize({ width, height: 844 });
     await withAcpStreamingMarkdown(page, async (agent) => {
       await requestAcpMarkdown(agent);
