@@ -56,6 +56,7 @@ case "$mode" in
                     src/stores/draft-store src/components/markdown/streaming.test.ts \
                     src/components/markdown/streaming-rust.test.ts \
                     src/devices/paired-host-join-scanner.test.tsx src/devices/pilsner-pairing-invitation.test.ts \
+                    src/devices/native-relay-access.test.tsx \
                     src/timeline/session-stream-reducers.test.ts src/timeline/viewed-timeline-sync.test.ts \
                     src/screens/settings/daemon-lifecycle.test.ts
             PILSNER_BROWSER_PATH=/usr/bin/chromium \

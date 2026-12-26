@@ -184,3 +184,62 @@ test("pages conversations and only retries an uncertain queue on explicit press 
     writes[0],
   ]);
 });
+
+test.each(["denied", "disconnected"])(
+  "drops relay content, cursors and interaction when refresh is %s",
+  async (failure) => {
+    let available = true;
+    const client = vi.fn(async (request: Request) => {
+      if (request.op === "list") return { ok: true, result: [registration] };
+      if (!available) {
+        if (failure === "disconnected") throw new Error("Disconnected");
+        return { ok: false, error: "unavailable" };
+      }
+      if (request.op === "agents") {
+        return { ok: true, result: { agents: [agent], nextCursor: "more", canQueue: true } };
+      }
+      if (request.op === "timeline") {
+        return {
+          ok: true,
+          result: {
+            lines: [{ role: "assistant", text: "Private reply" }],
+            earlier: { epoch: "epoch_1", seq: 1 },
+            newer: { epoch: "epoch_1", seq: 2 },
+            canQueue: true,
+          },
+        };
+      }
+      throw new Error("Unexpected fixture call");
+    });
+    render(<NativeRelayAccess link={client as RelayLink} />);
+    await screen.findByText(registration.label);
+    click(`${relayKey}.read`);
+    await screen.findByText(agent.title);
+    click(agent.title);
+    await screen.findByText("Private reply");
+    click(`${relayKey}.switchInteract`);
+    input(`${queueKey}.label`, "Private draft");
+    available = false;
+    click(`${relayKey}.refresh`);
+    await screen.findByText(`${relayKey}.error.unavailable`);
+    expect(screen.queryByText("Private reply")).toBeNull();
+    expect(screen.queryByText(agent.title)).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    for (const action of ["earlier", "newer", "moreAgents", "switchInteract", "switchObserve"]) {
+      expect(screen.queryByText(`${relayKey}.${action}`)).toBeNull();
+    }
+    available = true;
+    click(`${relayKey}.refresh`);
+    await screen.findByText(agent.title);
+    expect(client).toHaveBeenLastCalledWith({ op: "agents", registrationId: "reg_1" });
+    click(agent.title);
+    await screen.findByText(`${relayKey}.switchInteract`);
+    expect(screen.queryByRole("textbox")).toBeNull();
+    click("common.actions.back");
+    available = false;
+    click(`${relayKey}.moreAgents`);
+    await screen.findByText(`${relayKey}.error.unavailable`);
+    expect(screen.queryByText(agent.title)).toBeNull();
+    expect(screen.queryByText(`${relayKey}.moreAgents`)).toBeNull();
+  },
+);

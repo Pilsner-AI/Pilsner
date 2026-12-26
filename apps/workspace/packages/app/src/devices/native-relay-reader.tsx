@@ -36,6 +36,16 @@ export function NativeRelayReader({
   const pending = useRef(false);
   const generation = useRef(0);
 
+  const invalidate = useCallback((failure: RelayFailure) => {
+    // A failed read can mean the host revoked this device. Drop the whole view,
+    // including the conversation's cursors and composer, until a fresh list succeeds.
+    setAgent(null);
+    setAgents([]);
+    setCursor(null);
+    setCanQueue(false);
+    setError(failure);
+  }, []);
+
   const load = useCallback(
     async (next?: string) => {
       if (pending.current) return;
@@ -51,8 +61,7 @@ export function NativeRelayReader({
         });
         if (request !== generation.current) return;
         if (!reply.ok) {
-          setCanQueue(false);
-          setError(reply.error);
+          invalidate(reply.error);
           return;
         }
         setAgents((previous) =>
@@ -67,10 +76,7 @@ export function NativeRelayReader({
         setCursor(reply.result.nextCursor);
         setCanQueue(reply.result.canQueue);
       } catch {
-        if (request === generation.current) {
-          setCanQueue(false);
-          setError("unavailable");
-        }
+        if (request === generation.current) invalidate("unavailable");
       } finally {
         if (request === generation.current) {
           pending.current = false;
@@ -78,7 +84,7 @@ export function NativeRelayReader({
         }
       }
     },
-    [host.registrationId, link],
+    [host.registrationId, invalidate, link],
   );
 
   useEffect(() => {
@@ -102,13 +108,14 @@ export function NativeRelayReader({
           registrationId={host.registrationId}
           agent={agent}
           listAllowsQueue={canQueue}
+          onReadFailure={invalidate}
         />
       ) : (
         <>
           <Text style={styles.heading}>{host.label || host.serverId}</Text>
           {agents.map((result) => (
             <View key={result.id} style={styles.content}>
-              <Button variant="secondary" onPress={() => setAgent(result)}>
+              <Button variant="secondary" disabled={busy} onPress={() => setAgent(result)}>
                 {result.title || result.id}
               </Button>
               {result.status ? <Text style={styles.note}>{result.status}</Text> : null}
@@ -143,11 +150,13 @@ function Conversation({
   registrationId,
   agent,
   listAllowsQueue,
+  onReadFailure,
 }: {
   link: RelayLink;
   registrationId: string;
   agent: RelayAgent;
   listAllowsQueue: boolean;
+  onReadFailure: (failure: RelayFailure) => void;
 }) {
   const { t } = useTranslation();
   const [lines, setLines] = useState<RelayLine[]>([]);
@@ -156,7 +165,6 @@ function Conversation({
   const [canQueue, setCanQueue] = useState(false);
   const [interactive, setInteractive] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<RelayFailure | null>(null);
   const pending = useRef(false);
   const generation = useRef(0);
 
@@ -166,7 +174,6 @@ function Conversation({
       const request = generation.current;
       pending.current = true;
       setBusy(true);
-      setError(null);
       try {
         const reply = await link({
           op: "timeline",
@@ -177,8 +184,7 @@ function Conversation({
         });
         if (request !== generation.current) return;
         if (!reply.ok) {
-          setCanQueue(false);
-          setError(reply.error);
+          onReadFailure(reply.error);
           return;
         }
         const page = reply.result;
@@ -194,10 +200,7 @@ function Conversation({
         if (direction !== "after") setEarlier(page.earlier);
         if (direction !== "before") setNewer(page.newer);
       } catch {
-        if (request === generation.current) {
-          setCanQueue(false);
-          setError("unavailable");
-        }
+        if (request === generation.current) onReadFailure("unavailable");
       } finally {
         if (request === generation.current) {
           pending.current = false;
@@ -205,7 +208,7 @@ function Conversation({
         }
       }
     },
-    [agent.id, link, registrationId],
+    [agent.id, link, onReadFailure, registrationId],
   );
 
   useEffect(() => {
@@ -249,13 +252,8 @@ function Conversation({
           </Text>
         </View>
       ))}
-      {!busy && !error && lines.length === 0 ? (
+      {!busy && lines.length === 0 ? (
         <Text style={styles.note}>{t(`${key}.noMessages`)}</Text>
-      ) : null}
-      {error ? (
-        <Text accessibilityLiveRegion="polite" style={styles.error}>
-          {t(`${key}.error.${error}`)}
-        </Text>
       ) : null}
       {listAllowsQueue && canQueue ? (
         <>
