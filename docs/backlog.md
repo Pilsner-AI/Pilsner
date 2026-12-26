@@ -25,23 +25,15 @@ or historically incomplete. Do not merge them automatically. Evidence:
 | M2 | Connect remaining provider-specific options, OpenCode variants, ACP extensions and account usage sources. Verify non-image uploads, Windows private previews, upload retention controls, cross-host senders, handoff tool summaries, additional switch adapters, non-Codex rewind, file restoration, child sessions, runtime resumption and permission coverage. Close graphical worktree/service and forge gaps. Qualify Codex rewind and other providers on separate test accounts. |
 | M3 | Complete native bindings, draft/cache recovery, Markdown, tabs, browser surfaces, source control review and remaining desktop/mobile interaction paths. Profile representative projects. |
 | M4 | Finish bundled usage/tunnel equivalents, voice, notifications, mobile packaging, SDK compatibility, cross-host workflows and background helpers. Qualify client exports and unsupported native references beyond the large mixed-provider and interrupted-import fixtures. |
-| M5 | Finish provider-specific Hub outbound workflows, OAuth, gateway integrations, advanced calendar choices, membership, legacy import and deployment restoration. The isolated PostgreSQL qualification passed 31 scenarios; qualify real integrations and customer-operated deployment. |
-| M6 | The 1,000-machine enrollment and redistribution opt-ins, management suite and managed-host suite now pass on the SSD. Qualify real deployments beyond the loopback exercise, central PostgreSQL, identity-provider qualification and console workflows. Verify cross-host authority changes. |
-| M7 | Complete hook coverage. Qualify history and restore across signer rotation, concurrent administrators and distributed deployments. Expand named machine groups beyond exact signed batches of 100 enrolled targets. Review policy simulator coverage, content auditing and preservation holds. Qualify required audit streams with external collectors. Repeat the optimized synthetic fleet run on dedicated hardware with PostgreSQL and distributed refresh. |
+| M5 | Finish provider-specific Hub outbound workflows, OAuth, gateway integrations, advanced calendar choices, membership, legacy import and deployment restoration. The isolated PostgreSQL qualification passed 33 scenarios; qualify real integrations and customer-operated deployment. |
+| M6 | The 1,000-machine enrollment and redistribution opt-ins, management suite and managed-host suite now pass on the SSD. Qualify real deployments beyond the loopback exercise, central PostgreSQL, additional identity providers and console workflows beyond the Keycloak OIDC/SAML run. Verify cross-host authority changes. |
+| M7 | Complete hook coverage. Qualify history and restore across signer rotation, concurrent administrators and distributed deployments. Expand named machine groups beyond exact signed batches of 100 enrolled targets. Review policy simulator coverage and content auditing. Qualify audit holds across distributed stores. Qualify required audit streams with external collectors. Repeat the optimized synthetic fleet run on dedicated hardware with PostgreSQL and distributed refresh. |
 | M8 | The isolated issuer, billing and lost-reply fulfillment qualification now passes with a locally built issuer binary. Connect independent automatic fulfillment, customer onboarding/recovery and invoice workflows; verify paid revisions and machine replacement across offline installations, Stripe test mode and end-to-end renewal/cancellation. Live purchases remain disabled. |
-| M9 | Run all performance and durability gates, native OS/device qualification and signed update rehearsal. Close remaining parity and licensing evidence; verify the chosen glass branding, confirm pricing, seller and distribution before publishing. |
+| M9 | Run performance and bounded recovery checks, native OS/device qualification and signed update rehearsal. Close remaining parity and licensing evidence; verify the chosen glass branding, confirm pricing, seller and distribution before publishing. |
 
-Stability: the four wal-134 comparisons missed the deadline. Investigate
-writer transaction volume and recovery of started operations without
-extending the 25-second deadline or inferring failure from a lost reply.
-Require a passing rehearsal before the next long run.
-
-The earlier `5d481238` 24-hour attempt failed under foreground-build
-contention. The current release-profile run is `pilsner-soak-r5.service`, with
-20 mixed workers, two restarts, checkpoint diagnostics, SSD-only temporary
-homes and output at
-`/srv/meshify/.meshify-work/build/pilsner/benchmarks/host-24h-45103492-r5.jsonl`.
-The gate remains open until its final `complete` record is a pass.
+The long soak is canceled. Investigate the earlier WAL deadline misses with
+bounded foreground workloads. Keep the original operation deadlines and check
+replay receipts, work preservation and unconfirmed replies after restart.
 
 The 30-pair release startup comparison passed on Linux for Pilsner and both
 pinned Paseo hosts. Pilsner's fresh and warm medians were 128 ms and 13 ms,

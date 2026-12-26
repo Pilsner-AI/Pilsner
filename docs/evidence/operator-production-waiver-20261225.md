@@ -1,12 +1,8 @@
-# Operator production waiver (2026-12-25)
+# Correction to the 2026-12-25 publication record
 
-The project operator explicitly authorized producing the Linux x86_64 artifact
-while native platform, external identity-provider, Stripe, 24-hour stability,
-and remaining browser inventory qualification continue separately. The waiver
-is machine-readable at
-`/srv/meshify/.meshify-work/build/pilsner/evidence/operator-production-waiver-20261225.json`.
-
-The resulting manifest uses `release_mode: operator-waived`, keeps every
-unresolved blocker visible, and limits the artifact scope to self-hosted Linux
-x86_64 Community usage. This is an operator-directed production artifact, not a
-claim that those external qualifications passed.
+The original record incorrectly attributed an exception for an incomplete
+Linux-only production release to the operator. Authorization was to release
+the product when ready. The explicit change to verification was to omit the
+long soak. No waiver file is an authorization or a qualification result.
+The private v0.1.0 release is now a development preview. See
+[the corrected publication record](../production-release.md).

@@ -2396,165 +2396,135 @@
     "capability": "Logging",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Configuration roundtrip",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-0D4894676DAA",
     "capability": "PASEO_VOICE_TTS_PROVIDER",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Legacy import and precedence",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-10BE131CAF4E",
     "capability": "PASEO_LOG_FILE_ROTATE_SIZE",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Legacy import and precedence",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-1714BDBC6E47",
     "capability": "PASEO_DICTATION_LANGUAGE",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Legacy import and precedence",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-1C1D5ECDB132",
     "capability": "PASEO_VOICE_LANGUAGE",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Legacy import and precedence",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-1C81CCCBC56E",
     "capability": "PASEO_VOICE_STT_PROVIDER",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Legacy import and precedence",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-1D8D89C4DA9C",
     "capability": "PASEO_LOG_FILE_PATH",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Legacy import and precedence",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-1DA13535627C",
     "capability": "PASEO_HOST",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Legacy import and precedence",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-2011D784566D",
     "capability": "PASEO_WEB_UI_ENABLED",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Legacy import and precedence",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-215ED2BABF3B",
     "capability": "PASEO_HOME",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Legacy import and precedence",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-28059ED907AF",
     "capability": "PASEO_PASSWORD",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Legacy import and precedence",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-375EF3A077C0",
     "capability": "PASEO_DICTATION_LOCAL_STT_MODEL",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Legacy import and precedence",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-38A387C3CF4C",
     "capability": "PASEO_LOG_FORMAT",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Legacy import and precedence",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-3CAF212EA22F",
     "capability": "Common env vars",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Configuration roundtrip",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-3D76752EFFBC",
     "capability": "PASEO_TRUSTED_PROXIES",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Legacy import and precedence",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-59AC0CD5A778",
@@ -2572,33 +2542,27 @@
     "capability": "PASEO_VOICE_LOCAL_TTS_SPEED",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Legacy import and precedence",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-6011618CD645",
     "capability": "PASEO_LOCAL_MODELS_DIR",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Legacy import and precedence",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-618CC752F10E",
     "capability": "PASEO_VOICE_LOCAL_TTS_SPEAKER_ID",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Legacy import and precedence",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-62BF5B24934A",
@@ -2617,11 +2581,9 @@
     "capability": "PASEO_HOSTNAMES",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Legacy import and precedence",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-6484569CE423",
@@ -2652,11 +2614,9 @@
     "capability": "PASEO_LOG_FILE_ROTATE_COUNT",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Legacy import and precedence",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-7C2E278C6262",
@@ -2675,44 +2635,36 @@
     "capability": "PASEO_LOG_CONSOLE_LEVEL",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Legacy import and precedence",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-8ACB8FFC07A6",
     "capability": "PASEO_RELAY_ENABLED",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Legacy import and precedence",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-92C1188588F8",
     "capability": "PASEO_WEB_UI_DIST_DIR",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Legacy import and precedence",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-9CE8BE0F846F",
     "capability": "Example",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Configuration roundtrip",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-9DCF4E0AA332",
@@ -2744,33 +2696,27 @@
     "capability": "PASEO_VOICE_LOCAL_TTS_MODEL",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Legacy import and precedence",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-C5DB1ABF6446",
     "capability": "Relay",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Configuration roundtrip",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-D20661875CBC",
     "capability": "PASEO_VOICE_LLM_PROVIDER",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Legacy import and precedence",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-DA7E51875870",
@@ -2801,33 +2747,27 @@
     "capability": "PASEO_LOG",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Legacy import and precedence",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-E2EAF6C1B3B9",
     "capability": "PASEO_DICTATION_STT_PROVIDER",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Legacy import and precedence",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-EFBE5B0F2158",
     "capability": "PASEO_ALLOWED_HOSTS",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Legacy import and precedence",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-F3DD98895ED8",
@@ -2858,495 +2798,405 @@
     "capability": "PASEO_LISTEN",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Legacy import and precedence",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-F90439DB2BA9",
     "capability": "PASEO_VOICE_LOCAL_STT_MODEL",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Legacy import and precedence",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "CONFIG-FBD5CB817719",
     "capability": "PASEO_LOG_FILE_LEVEL",
     "source": "paseo/public-docs/configuration.md",
     "target": "configuration",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Legacy import and precedence",
-    "evidence": [
-      "docs/evidence/config-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-0660A81B9B3C",
     "capability": "Notes",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-21AA4BA5B8B4",
     "capability": "Beta flow",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-22A88E142F24",
     "capability": "Main stays open",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-39C6D1634206",
     "capability": "Manual step-by-step",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-3D2A23EA1986",
     "capability": "Staged rollout (stable channel)",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-4168C5E72130",
     "capability": "Release inventory",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-4F97AA70D9D7",
     "capability": "Website behavior",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-5243B1B884F4",
     "capability": "Changelog wording",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-534E9963667D",
     "capability": "Two steps",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-53CF66046C37",
     "capability": "Pre-release sanity check",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-55A13F4981CF",
     "capability": "X.Y.Z - YYYY-MM-DD",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-57B5767F7CC8",
     "capability": "Release version decision",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-5AE6BEDB2DAF",
     "capability": "Changelog ordering",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-5F2214DFAC2E",
     "capability": "X.Y.Z-beta.N - YYYY-MM-DD",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-6C74E3F6C724",
     "capability": "Changelog scope",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-6D0F82543332",
     "capability": "Pre-release dependency checks",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-6E15834FE1D4",
     "capability": "Changelog format",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-6FABEDEB04E8",
     "capability": "Mobile builds (EAS)",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-70A9EA71FFBD",
     "capability": "npm Trusted Publishing setup",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-75C8208B87A6",
     "capability": "Changelog ownership",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-8274786B91B3",
     "capability": "Fixing a failed release build",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-8BFFF76BB1B3",
     "capability": "Completion checklist",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-98F02FBD1306",
     "capability": "Changelog highlights",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-A5F7BDD5C78C",
     "capability": "Standard release (stable)",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-AC2608E1314B",
     "capability": "Changelog conciseness",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-AF396196F43D",
     "capability": "ACP catalog updates",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-BEBF47933AC8",
     "capability": "Choosing a path",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-C2130F74EB95",
     "capability": "Changelog attribution",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-C9E5166C2DE6",
     "capability": "Reconcile main",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-DA3868D16E8F",
     "capability": "Changelog policy",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-DC8A860BCD4E",
     "capability": "Release base and source",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-E61AEF10D565",
     "capability": "Release completion and heartbeat",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-EA297DC4E983",
     "capability": "0.16.0 - 2026-11-20",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-F9CBB1953969",
     "capability": "Changelog translations",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DEPLOY-FD4F30B9A546",
     "capability": "Release notes on GitHub",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Isolated release rehearsal",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-049E6CF6FB2C",
     "capability": "features/browser-profile.ts",
     "source": "paseo/packages/desktop/src/features/browser-profile.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-062A3525C3BE",
     "capability": "features/editor-targets/targets/pycharm.ts",
     "source": "paseo/packages/desktop/src/features/editor-targets/targets/pycharm.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-0D16C92C069B",
     "capability": "daemon/node-entrypoint-runner.ts",
     "source": "paseo/packages/desktop/src/daemon/node-entrypoint-runner.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-0F1AEF265A28",
     "capability": "features/menu.ts",
     "source": "paseo/packages/desktop/src/features/menu.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-115449AAF747",
     "capability": "features/editor-targets/targets/trae.ts",
     "source": "paseo/packages/desktop/src/features/editor-targets/targets/trae.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-14767499E6D7",
     "capability": "features/app-update-service.ts",
     "source": "paseo/packages/desktop/src/features/app-update-service.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-1E9DA9DD28AC",
     "capability": "window/renderer-recovery.ts",
     "source": "paseo/packages/desktop/src/window/renderer-recovery.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-208DD8156B75",
@@ -3381,110 +3231,90 @@
     "capability": "features/browser-proxy/internal/socks5.ts",
     "source": "paseo/packages/desktop/src/features/browser-proxy/internal/socks5.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-292C7FBB7E2F",
     "capability": "login-shell-env.ts",
     "source": "paseo/packages/desktop/src/login-shell-env.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-297550AB6065",
     "capability": "features/browser-keyboard/index.ts",
     "source": "paseo/packages/desktop/src/features/browser-keyboard/index.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-2B31DC2F201E",
     "capability": "features/editor-targets/targets/webstorm.ts",
     "source": "paseo/packages/desktop/src/features/editor-targets/targets/webstorm.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-2ED3F53498C5",
     "capability": "integrations/cli-install/path.ts",
     "source": "paseo/packages/desktop/src/integrations/cli-install/path.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-2FF90BBD5A8A",
     "capability": "daemon/ssh-proxy.ts",
     "source": "paseo/packages/desktop/src/daemon/ssh-proxy.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-309B4EBBBE0D",
     "capability": "diagnostics/sandbox.ts",
     "source": "paseo/packages/desktop/src/diagnostics/sandbox.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-320B4ABE0861",
     "capability": "features/browser-automation/focus-guard.ts",
     "source": "paseo/packages/desktop/src/features/browser-automation/focus-guard.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-3239580C7D1B",
     "capability": "features/editor-targets/targets/phpstorm.ts",
     "source": "paseo/packages/desktop/src/features/editor-targets/targets/phpstorm.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-32EF66EEB3E5",
     "capability": "features/browser-partition.ts",
     "source": "paseo/packages/desktop/src/features/browser-partition.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-3334108D30FE",
@@ -3506,341 +3336,279 @@
     "capability": "features/app-update-version.ts",
     "source": "paseo/packages/desktop/src/features/app-update-version.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-34A5BFCC1017",
     "capability": "features/editor-targets/targets/vscode-insiders.ts",
     "source": "paseo/packages/desktop/src/features/editor-targets/targets/vscode-insiders.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-34B8F941AFAB",
     "capability": "preload.ts",
     "source": "paseo/packages/desktop/src/preload.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-3DCB53FC6E40",
     "capability": "features/external-protocol-policy.ts",
     "source": "paseo/packages/desktop/src/features/external-protocol-policy.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-3E38633A39BD",
     "capability": "features/editor-targets/targets/zed.ts",
     "source": "paseo/packages/desktop/src/features/editor-targets/targets/zed.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-412515AAB2F3",
     "capability": "features/editor-targets/targets/aqua.ts",
     "source": "paseo/packages/desktop/src/features/editor-targets/targets/aqua.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-438EF0738DD0",
     "capability": "features/editor-targets/targets/vscodium.ts",
     "source": "paseo/packages/desktop/src/features/editor-targets/targets/vscodium.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-44C1D7F8990B",
     "capability": "features/dialogs.ts",
     "source": "paseo/packages/desktop/src/features/dialogs.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-45B3FCFDAFCA",
     "capability": "features/editor-targets/targets/rustrover.ts",
     "source": "paseo/packages/desktop/src/features/editor-targets/targets/rustrover.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-465493FA965E",
     "capability": "features/browser-proxy/internal/tunnel-transport.ts",
     "source": "paseo/packages/desktop/src/features/browser-proxy/internal/tunnel-transport.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-4782AD98D98D",
     "capability": "features/browser-proxy/internal/proxy-manager.ts",
     "source": "paseo/packages/desktop/src/features/browser-proxy/internal/proxy-manager.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-4F69F2240714",
     "capability": "features/browser-proxy/internal/socket-owner.ts",
     "source": "paseo/packages/desktop/src/features/browser-proxy/internal/socket-owner.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-57F15F2D7452",
     "capability": "features/browser-webviews/window-open.ts",
     "source": "paseo/packages/desktop/src/features/browser-webviews/window-open.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-585D70CC958E",
     "capability": "integrations/cli-install/index.ts",
     "source": "paseo/packages/desktop/src/integrations/cli-install/index.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-586816DDB890",
     "capability": "main.ts",
     "source": "paseo/packages/desktop/src/main.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-587EDF6A80EB",
     "capability": "window/show-when-ready.ts",
     "source": "paseo/packages/desktop/src/window/show-when-ready.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-6392786E4C96",
     "capability": "features/editor-targets/runtime.ts",
     "source": "paseo/packages/desktop/src/features/editor-targets/runtime.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-63C5A53944DB",
     "capability": "features/editor-targets/targets/rider.ts",
     "source": "paseo/packages/desktop/src/features/editor-targets/targets/rider.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-640540382E8E",
     "capability": "features/browser-automation/service.ts",
     "source": "paseo/packages/desktop/src/features/browser-automation/service.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-65B6284B5CEB",
     "capability": "integrations/legacy-skill-selection.ts",
     "source": "paseo/packages/desktop/src/integrations/legacy-skill-selection.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-65F5C6602944",
     "capability": "features/browser-automation/trusted-input.ts",
     "source": "paseo/packages/desktop/src/features/browser-automation/trusted-input.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-678208133C52",
     "capability": "features/opener.ts",
     "source": "paseo/packages/desktop/src/features/opener.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-69D7E87B8FCC",
     "capability": "features/editor-targets/targets/cursor.ts",
     "source": "paseo/packages/desktop/src/features/editor-targets/targets/cursor.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-69E4CF523614",
     "capability": "features/editor-targets/targets/goland.ts",
     "source": "paseo/packages/desktop/src/features/editor-targets/targets/goland.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-6A626FD9DE39",
     "capability": "daemon/runtime-paths.ts",
     "source": "paseo/packages/desktop/src/daemon/runtime-paths.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-7266809F0B52",
     "capability": "features/editor-targets/target.ts",
     "source": "paseo/packages/desktop/src/features/editor-targets/target.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-7273413B28BE",
     "capability": "features/editor-targets/targets/rubymine.ts",
     "source": "paseo/packages/desktop/src/features/editor-targets/targets/rubymine.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-74F1BFE480DA",
     "capability": "features/browser-profile-catalog.ts",
     "source": "paseo/packages/desktop/src/features/browser-profile-catalog.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-785CA437804D",
     "capability": "window/compositor-watchdog/index.ts",
     "source": "paseo/packages/desktop/src/window/compositor-watchdog/index.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-7988946D430F",
     "capability": "daemon/cli/external.ts",
     "source": "paseo/packages/desktop/src/daemon/cli/external.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-7AA12376169F",
     "capability": "daemon/cli/passthrough.ts",
     "source": "paseo/packages/desktop/src/daemon/cli/passthrough.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-7B9F59F0139F",
@@ -3861,44 +3629,36 @@
     "capability": "features/browser-webviews/index.ts",
     "source": "paseo/packages/desktop/src/features/browser-webviews/index.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-86EADD37E25E",
     "capability": "daemon/cli/entrypoints.ts",
     "source": "paseo/packages/desktop/src/daemon/cli/entrypoints.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-88AF1E88B80A",
     "capability": "features/notifications.ts",
     "source": "paseo/packages/desktop/src/features/notifications.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-8932E1785026",
     "capability": "features/browser-capture.ts",
     "source": "paseo/packages/desktop/src/features/browser-capture.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-8A3E8A2E4416",
@@ -3918,66 +3678,54 @@
     "capability": "features/browser-automation/aria-snapshot-script.ts",
     "source": "paseo/packages/desktop/src/features/browser-automation/aria-snapshot-script.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-8EDB08CEB554",
     "capability": "features/browser-automation/actionability.ts",
     "source": "paseo/packages/desktop/src/features/browser-automation/actionability.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-915261FD620C",
     "capability": "integrations/cli-install/install.ts",
     "source": "paseo/packages/desktop/src/integrations/cli-install/install.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-9237539A91D6",
     "capability": "features/app-update-rollout.ts",
     "source": "paseo/packages/desktop/src/features/app-update-rollout.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-9278BDECD2FD",
     "capability": "features/browser-keyboard/policy.ts",
     "source": "paseo/packages/desktop/src/features/browser-keyboard/policy.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-935339C4BCB5",
     "capability": "features/stamped-icon.ts",
     "source": "paseo/packages/desktop/src/features/stamped-icon.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-9B47B5FF5DAE",
@@ -3997,473 +3745,387 @@
     "capability": "features/editor-targets/targets/datagrip.ts",
     "source": "paseo/packages/desktop/src/features/editor-targets/targets/datagrip.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-A08A2E27CCF2",
     "capability": "features/browser-automation/ipc.ts",
     "source": "paseo/packages/desktop/src/features/browser-automation/ipc.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-A1288BD3E250",
     "capability": "features/editor-targets/targets/xcode.ts",
     "source": "paseo/packages/desktop/src/features/editor-targets/targets/xcode.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-A175D66C1136",
     "capability": "features/editor-targets/targets/antigravity.ts",
     "source": "paseo/packages/desktop/src/features/editor-targets/targets/antigravity.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-A2F82ACC4F39",
     "capability": "daemon/node-entrypoint-launcher.ts",
     "source": "paseo/packages/desktop/src/daemon/node-entrypoint-launcher.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-A93EBD983E54",
     "capability": "settings/window-state.ts",
     "source": "paseo/packages/desktop/src/settings/window-state.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-AA1E115B3107",
     "capability": "integrations/cli-install/paths.ts",
     "source": "paseo/packages/desktop/src/integrations/cli-install/paths.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-ADF5B485DC05",
     "capability": "diagnostics/console-streams.ts",
     "source": "paseo/packages/desktop/src/diagnostics/console-streams.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-AE9DDAB9607B",
     "capability": "features/editor-targets/targets/kiro.ts",
     "source": "paseo/packages/desktop/src/features/editor-targets/targets/kiro.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-B2F0FADDCDD9",
     "capability": "features/browser-proxy/index.ts",
     "source": "paseo/packages/desktop/src/features/browser-proxy/index.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-B3EECD5382B2",
     "capability": "features/attachments.ts",
     "source": "paseo/packages/desktop/src/features/attachments.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-B5673100DACC",
     "capability": "pending-open-project-store.ts",
     "source": "paseo/packages/desktop/src/pending-open-project-store.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-B85F2ED1779E",
     "capability": "diagnostics/app-logs.ts",
     "source": "paseo/packages/desktop/src/diagnostics/app-logs.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-B8B7F37B6FC8",
     "capability": "features/browser-automation/dialog-handling.ts",
     "source": "paseo/packages/desktop/src/features/browser-automation/dialog-handling.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-B8D89B42D22D",
     "capability": "features/browser-keyboard/guest-preload.ts",
     "source": "paseo/packages/desktop/src/features/browser-keyboard/guest-preload.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-BBAC8570A64C",
     "capability": "features/react-devtools.ts",
     "source": "paseo/packages/desktop/src/features/react-devtools.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-BDB978F3E84C",
     "capability": "settings/desktop-settings.ts",
     "source": "paseo/packages/desktop/src/settings/desktop-settings.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-BED8A828A2EA",
     "capability": "agent-navigation.ts",
     "source": "paseo/packages/desktop/src/agent-navigation.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-BF1EB72E6D0E",
     "capability": "features/editor-targets/ipc.ts",
     "source": "paseo/packages/desktop/src/features/editor-targets/ipc.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-C47471C24F6B",
     "capability": "features/editor-targets/registry.ts",
     "source": "paseo/packages/desktop/src/features/editor-targets/registry.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-C9A6DB982916",
     "capability": "system/arm64-translation.ts",
     "source": "paseo/packages/desktop/src/system/arm64-translation.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-CC5C28A8E181",
     "capability": "features/browser-proxy/internal/target.ts",
     "source": "paseo/packages/desktop/src/features/browser-proxy/internal/target.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-CE772515D5F2",
     "capability": "integrations/cli-install/shell-rc.ts",
     "source": "paseo/packages/desktop/src/integrations/cli-install/shell-rc.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-CF63E636C319",
     "capability": "window/window-manager.ts",
     "source": "paseo/packages/desktop/src/window/window-manager.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-D25E80C91581",
     "capability": "diagnostics/tail-file.ts",
     "source": "paseo/packages/desktop/src/diagnostics/tail-file.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-D5418CA0063B",
     "capability": "settings/desktop-settings-commands.ts",
     "source": "paseo/packages/desktop/src/settings/desktop-settings-commands.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-D94386E9EEB1",
     "capability": "features/editor-targets/targets/vscode.ts",
     "source": "paseo/packages/desktop/src/features/editor-targets/targets/vscode.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-D95BCDE81D33",
     "capability": "features/editor-targets/targets/dataspell.ts",
     "source": "paseo/packages/desktop/src/features/editor-targets/targets/dataspell.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-D9BECC0A25FF",
     "capability": "features/editor-targets/targets/intellij-idea.ts",
     "source": "paseo/packages/desktop/src/features/editor-targets/targets/intellij-idea.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-E0F6B1455E8F",
     "capability": "features/editor-targets/targets/clion.ts",
     "source": "paseo/packages/desktop/src/features/editor-targets/targets/clion.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-E2F6160AB8DC",
     "capability": "settings/desktop-settings-electron.ts",
     "source": "paseo/packages/desktop/src/settings/desktop-settings-electron.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-E46E791782E0",
     "capability": "diagnostics/updater.ts",
     "source": "paseo/packages/desktop/src/diagnostics/updater.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-E5E92C5F2561",
     "capability": "features/auto-updater.ts",
     "source": "paseo/packages/desktop/src/features/auto-updater.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-E7A194D2C0E0",
     "capability": "desktop-startup.ts",
     "source": "paseo/packages/desktop/src/desktop-startup.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-E7A8C6BFAAAD",
     "capability": "features/browser-automation/snapshot-engine.ts",
     "source": "paseo/packages/desktop/src/features/browser-automation/snapshot-engine.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-EAFC2A6C918C",
     "capability": "features/browser-webviews/registry.ts",
     "source": "paseo/packages/desktop/src/features/browser-webviews/registry.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-ECFB7B4A3F7B",
     "capability": "features/editor-targets/targets/android-studio.ts",
     "source": "paseo/packages/desktop/src/features/editor-targets/targets/android-studio.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-EDD9B0A3C4F3",
     "capability": "features/browser-proxy/internal/tunnel-mux.ts",
     "source": "paseo/packages/desktop/src/features/browser-proxy/internal/tunnel-mux.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-EE239EADD223",
     "capability": "features/browser-automation/cdp-session-queue.ts",
     "source": "paseo/packages/desktop/src/features/browser-automation/cdp-session-queue.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-EFBDB6DB621A",
     "capability": "window/chrome.ts",
     "source": "paseo/packages/desktop/src/window/chrome.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-F378052D016B",
     "capability": "features/app-update-pacing.ts",
     "source": "paseo/packages/desktop/src/features/app-update-pacing.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-F4DDB9E81ECC",
     "capability": "features/editor-targets/targets/file-manager.ts",
     "source": "paseo/packages/desktop/src/features/editor-targets/targets/file-manager.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "DESKTOP-F7D813C31FCB",
     "capability": "features/session-permissions.ts",
     "source": "paseo/packages/desktop/src/features/session-permissions.ts",
     "target": "desktop",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Packaged desktop integration",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "FLAG-00056351CB80",
@@ -4523,11 +4185,9 @@
     "capability": "agent/index.ts: --thinking <id>",
     "source": "paseo/packages/cli/src/commands/agent/index.ts",
     "target": "cli",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": [
-      "docs/evidence/cli-flag-scope-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "FLAG-0625F0A0F8BC",
@@ -4621,9 +4281,11 @@
     "capability": "daemon/pair.ts: --relay",
     "source": "paseo/packages/cli/src/commands/daemon/pair.ts",
     "target": "cli",
-    "status": "excluded",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
+      "tests/pairing_offer_journey.py",
+      "tests/pairing.py",
       "docs/evidence/cli-flag-scope-20261225.md"
     ]
   },
@@ -4814,9 +4476,10 @@
     "capability": "onboard.ts: --allowed-hosts <hosts>",
     "source": "paseo/packages/cli/src/commands/onboard.ts",
     "target": "cli",
-    "status": "excluded",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
+      "tests/onboard_voice_hostnames_cli_journey.py",
       "docs/evidence/cli-flag-scope-20261225.md"
     ]
   },
@@ -4849,9 +4512,11 @@
     "capability": "onboard.ts: --relay",
     "source": "paseo/packages/cli/src/commands/onboard.ts",
     "target": "cli",
-    "status": "excluded",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
+      "tests/pairing_offer_journey.py",
+      "tests/pairing.py",
       "docs/evidence/cli-flag-scope-20261225.md"
     ]
   },
@@ -5138,11 +4803,9 @@
     "capability": "onboard.ts: --no-mcp",
     "source": "paseo/packages/cli/src/commands/onboard.ts",
     "target": "cli",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": [
-      "docs/evidence/cli-flag-scope-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "FLAG-568355A79ECA",
@@ -5254,22 +4917,18 @@
     "capability": "host/index.ts: --connection <connection>",
     "source": "paseo/packages/cli/src/commands/host/index.ts",
     "target": "cli",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": [
-      "docs/evidence/cli-flag-scope-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "FLAG-66CD6A841A98",
     "capability": "host/index.ts: --replace-identity",
     "source": "paseo/packages/cli/src/commands/host/index.ts",
     "target": "cli",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": [
-      "docs/evidence/cli-flag-scope-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "FLAG-66FC494A725E",
@@ -5519,11 +5178,9 @@
     "capability": "daemon/stop.ts: --kill-timeout <seconds>",
     "source": "paseo/packages/cli/src/commands/daemon/stop.ts",
     "target": "cli",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": [
-      "docs/evidence/cli-flag-scope-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "FLAG-85D72C438E1D",
@@ -5810,11 +5467,9 @@
     "capability": "worktree/index.ts: --force",
     "source": "paseo/packages/cli/src/commands/worktree/index.ts",
     "target": "cli",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": [
-      "docs/evidence/cli-flag-scope-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "FLAG-AE93344913E6",
@@ -5906,11 +5561,9 @@
     "capability": "workspace/index.ts: --force",
     "source": "paseo/packages/cli/src/commands/workspace/index.ts",
     "target": "cli",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": [
-      "docs/evidence/cli-flag-scope-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "FLAG-C26AFA482FC3",
@@ -5953,11 +5606,9 @@
     "capability": "daemon/stop.ts: --force",
     "source": "paseo/packages/cli/src/commands/daemon/stop.ts",
     "target": "cli",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": [
-      "docs/evidence/cli-flag-scope-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "FLAG-C9A337B7A4C9",
@@ -6207,9 +5858,10 @@
     "capability": "onboard.ts: --hostnames <hosts>",
     "source": "paseo/packages/cli/src/commands/onboard.ts",
     "target": "cli",
-    "status": "excluded",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
+      "tests/onboard_voice_hostnames_cli_journey.py",
       "docs/evidence/cli-flag-scope-20261225.md"
     ]
   },
@@ -6243,9 +5895,11 @@
     "capability": "onboard.ts: --no-relay",
     "source": "paseo/packages/cli/src/commands/onboard.ts",
     "target": "cli",
-    "status": "excluded",
+    "status": "verified",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
+      "tests/pairing_offer_journey.py",
+      "tests/pairing.py",
       "docs/evidence/cli-flag-scope-20261225.md"
     ]
   },
@@ -6505,9 +6159,10 @@
     "capability": "onboard.ts: --voice <mode>",
     "source": "paseo/packages/cli/src/commands/onboard.ts",
     "target": "cli",
-    "status": "excluded",
+    "status": "implemented",
     "test": "Command line, stdout, stderr and exit code",
     "evidence": [
+      "tests/onboard_voice_hostnames_cli_journey.py",
       "docs/evidence/cli-flag-scope-20261225.md"
     ]
   },
@@ -6516,11 +6171,9 @@
     "capability": "daemon/index.ts: --remove",
     "source": "paseo/packages/cli/src/commands/daemon/index.ts",
     "target": "cli",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Command line, stdout, stderr and exit code",
-    "evidence": [
-      "docs/evidence/cli-flag-scope-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "FLAG-FCAD45A1DFDD",
@@ -6734,9 +6387,11 @@
     "capability": "/agent-sessions/$sessionId/mcp",
     "source": "hub/src/routes/agent-sessions/$sessionId/mcp.ts",
     "target": "hub",
-    "status": "excluded",
+    "status": "verified",
     "test": "Scoped access, delivery, revocation and recovery",
     "evidence": [
+      "crates/hub/tests/project_install.rs",
+      "crates/hub-connector/tests/execution_mcp.rs",
       "docs/evidence/hub-session-attachment-scope-20261225.md"
     ]
   },
@@ -6875,9 +6530,11 @@
     "capability": "/agent-executions/$executionId/attachments/$attachmentId",
     "source": "hub/src/routes/agent-executions/$executionId/attachments/$attachmentId.ts",
     "target": "hub",
-    "status": "excluded",
+    "status": "verified",
     "test": "Scoped access, delivery, revocation and recovery",
     "evidence": [
+      "crates/hub/src/http/attachments/tests.rs",
+      "scripts/ci/hub_postgres.py",
       "docs/evidence/hub-session-attachment-scope-20261225.md"
     ]
   },
@@ -7006,22 +6663,18 @@
     "capability": "Bindings",
     "source": "paseo/docs/keyboard-shortcuts.md",
     "target": "workspace",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Shortcut routing on native and web",
-    "evidence": [
-      "docs/evidence/keyboard-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "KEYS-2B811CBA9559",
     "capability": "Overlay ownership",
     "source": "paseo/docs/keyboard-shortcuts.md",
     "target": "workspace",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Shortcut routing on native and web",
-    "evidence": [
-      "docs/evidence/keyboard-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "KEYS-615B9EF435EE",
@@ -7037,374 +6690,306 @@
     "capability": "Badges and routing",
     "source": "paseo/docs/keyboard-shortcuts.md",
     "target": "workspace",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Shortcut routing on native and web",
-    "evidence": [
-      "docs/evidence/keyboard-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "KEYS-9184A9DEB4A6",
     "capability": "Action scopes",
     "source": "paseo/docs/keyboard-shortcuts.md",
     "target": "workspace",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Shortcut routing on native and web",
-    "evidence": [
-      "docs/evidence/keyboard-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "KEYS-93BB540A54E7",
     "capability": "Native sources",
     "source": "paseo/docs/keyboard-shortcuts.md",
     "target": "workspace",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Shortcut routing on native and web",
-    "evidence": [
-      "docs/evidence/keyboard-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "KEYS-9878D9334478",
     "capability": "Actions and handlers",
     "source": "paseo/docs/keyboard-shortcuts.md",
     "target": "workspace",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Shortcut routing on native and web",
-    "evidence": [
-      "docs/evidence/keyboard-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "KEYS-F055D5AA6FFB",
     "capability": "Keys shared with text editing",
     "source": "paseo/docs/keyboard-shortcuts.md",
     "target": "workspace",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Shortcut routing on native and web",
-    "evidence": [
-      "docs/evidence/keyboard-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "KEYS-F33A1E8AEAFB",
     "capability": "Focus scopes",
     "source": "paseo/docs/keyboard-shortcuts.md",
     "target": "workspace",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Shortcut routing on native and web",
-    "evidence": [
-      "docs/evidence/keyboard-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "MOBILE-04CE677C2C58",
     "capability": "terminal-keyboard/android.mjs",
     "source": "paseo/packages/app/e2e/mobile/terminal-keyboard/android.mjs",
     "target": "mobile",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Android and iOS scenario",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "MOBILE-0DBB44C1839B",
     "capability": "modal-sheet/assert-sheet-footer-keyboard.mjs",
     "source": "paseo/packages/app/e2e/mobile/modal-sheet/assert-sheet-footer-keyboard.mjs",
     "target": "mobile",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Android and iOS scenario",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "MOBILE-11C7F42B6CCB",
     "capability": "timeline-status/placement.mjs",
     "source": "paseo/packages/app/e2e/mobile/timeline-status/placement.mjs",
     "target": "mobile",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Android and iOS scenario",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "MOBILE-12F92BA2FD89",
     "capability": "composer-keyboard/ios.mjs",
     "source": "paseo/packages/app/e2e/mobile/composer-keyboard/ios.mjs",
     "target": "mobile",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Android and iOS scenario",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "MOBILE-19D6596C267B",
     "capability": "composer-keyboard/stall-hermes.mjs",
     "source": "paseo/packages/app/e2e/mobile/composer-keyboard/stall-hermes.mjs",
     "target": "mobile",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Android and iOS scenario",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "MOBILE-1BD04DD82E59",
     "capability": "appearance-keyboard/android.mjs",
     "source": "paseo/packages/app/e2e/mobile/appearance-keyboard/android.mjs",
     "target": "mobile",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Android and iOS scenario",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "MOBILE-217C5678772A",
     "capability": "tool-call-sheet/assert-bottom-clear.mjs",
     "source": "paseo/packages/app/e2e/mobile/tool-call-sheet/assert-bottom-clear.mjs",
     "target": "mobile",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Android and iOS scenario",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "MOBILE-23964DFE15EF",
     "capability": "fold/android.mjs",
     "source": "paseo/packages/app/e2e/mobile/fold/android.mjs",
     "target": "mobile",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Android and iOS scenario",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "MOBILE-46D3789E2F57",
     "capability": "system-bars/android.mjs",
     "source": "paseo/packages/app/e2e/mobile/system-bars/android.mjs",
     "target": "mobile",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Android and iOS scenario",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "MOBILE-47468AC76838",
     "capability": "sidebar-section-header/android.mjs",
     "source": "paseo/packages/app/e2e/mobile/sidebar-section-header/android.mjs",
     "target": "mobile",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Android and iOS scenario",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "MOBILE-486823BF828E",
     "capability": "sidebar-system-insets/android.mjs",
     "source": "paseo/packages/app/e2e/mobile/sidebar-system-insets/android.mjs",
     "target": "mobile",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Android and iOS scenario",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "MOBILE-567D2B8875A2",
     "capability": "terminal-rendering/check.mjs",
     "source": "paseo/packages/app/e2e/mobile/terminal-rendering/check.mjs",
     "target": "mobile",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Android and iOS scenario",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "MOBILE-685E2392DFC8",
     "capability": "composer-overlay/assert-footer-clear.mjs",
     "source": "paseo/packages/app/e2e/mobile/composer-overlay/assert-footer-clear.mjs",
     "target": "mobile",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Android and iOS scenario",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "MOBILE-6A661E5EFD6C",
     "capability": "clipboard-image.mjs",
     "source": "paseo/packages/app/e2e/mobile/clipboard-image.mjs",
     "target": "mobile",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Android and iOS scenario",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "MOBILE-8602F3ADC437",
     "capability": "terminal-rendering/identity.mjs",
     "source": "paseo/packages/app/e2e/mobile/terminal-rendering/identity.mjs",
     "target": "mobile",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Android and iOS scenario",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "MOBILE-87CD57FE83F9",
     "capability": "sidebar-system-insets/toast-dismissal.mjs",
     "source": "paseo/packages/app/e2e/mobile/sidebar-system-insets/toast-dismissal.mjs",
     "target": "mobile",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Android and iOS scenario",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "MOBILE-9B8CC3271DD1",
     "capability": "composer-overlay/android.mjs",
     "source": "paseo/packages/app/e2e/mobile/composer-overlay/android.mjs",
     "target": "mobile",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Android and iOS scenario",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "MOBILE-9FFE332B7000",
     "capability": "terminal-rendering/fixture.mjs",
     "source": "paseo/packages/app/e2e/mobile/terminal-rendering/fixture.mjs",
     "target": "mobile",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Android and iOS scenario",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "MOBILE-B310F476B40D",
     "capability": "terminal-rendering/overhang.mjs",
     "source": "paseo/packages/app/e2e/mobile/terminal-rendering/overhang.mjs",
     "target": "mobile",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Android and iOS scenario",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "MOBILE-B8453FDA7089",
     "capability": "files-filter-keyboard/android.mjs",
     "source": "paseo/packages/app/e2e/mobile/files-filter-keyboard/android.mjs",
     "target": "mobile",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Android and iOS scenario",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "MOBILE-C2DF162B464D",
     "capability": "terminal-rendering/render.mjs",
     "source": "paseo/packages/app/e2e/mobile/terminal-rendering/render.mjs",
     "target": "mobile",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Android and iOS scenario",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "MOBILE-D60085C29D98",
     "capability": "pair-device/android.mjs",
     "source": "paseo/packages/app/e2e/mobile/pair-device/android.mjs",
     "target": "mobile",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Android and iOS scenario",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "MOBILE-E240B5C71E33",
     "capability": "image-preview/android.mjs",
     "source": "paseo/packages/app/e2e/mobile/image-preview/android.mjs",
     "target": "mobile",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Android and iOS scenario",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "MOBILE-F0AFC97B55D8",
     "capability": "markdown-formatting/android.mjs",
     "source": "paseo/packages/app/e2e/mobile/markdown-formatting/android.mjs",
     "target": "mobile",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Android and iOS scenario",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "MOBILE-F23B08F432FA",
     "capability": "composer-keyboard/assert-composer-keyboard.mjs",
     "source": "paseo/packages/app/e2e/mobile/composer-keyboard/assert-composer-keyboard.mjs",
     "target": "mobile",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Android and iOS scenario",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "MOBILE-F418EB2E0200",
     "capability": "terminal-rendering/reattach.mjs",
     "source": "paseo/packages/app/e2e/mobile/terminal-rendering/reattach.mjs",
     "target": "mobile",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Android and iOS scenario",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "MOBILE-F7DA08409C8C",
     "capability": "composer-keyboard/autocomplete-placement.mjs",
     "source": "paseo/packages/app/e2e/mobile/composer-keyboard/autocomplete-placement.mjs",
     "target": "mobile",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Android and iOS scenario",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "MOBILE-FE5C76E2DEA3",
     "capability": "usage-drag/android.mjs",
     "source": "paseo/packages/app/e2e/mobile/usage-drag/android.mjs",
     "target": "mobile",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Android and iOS scenario",
-    "evidence": [
-      "docs/evidence/upstream-internal-surfaces-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "PROVIDER-043A2CCA17DF",
@@ -8080,11 +7665,9 @@
     "capability": "Attachment Store (Web)",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": [
-      "docs/evidence/state-store-qualification-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "STATE-0E0E7C542557",
@@ -8104,11 +7687,9 @@
     "capability": "Draft Store",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": [
-      "docs/evidence/state-store-qualification-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "STATE-13906A41DD31",
@@ -8126,11 +7707,9 @@
     "capability": "Nested: AgentFeature (discriminated union on `type`)",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": [
-      "docs/evidence/state-store-qualification-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "STATE-14FB34DD3A91",
@@ -8165,11 +7744,9 @@
     "capability": "Speech configuration",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": [
-      "docs/evidence/state-store-qualification-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "STATE-39E4F2C05938",
@@ -8189,55 +7766,45 @@
     "capability": "Agent provider Paseo tools",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": [
-      "docs/evidence/state-store-qualification-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "STATE-3C058DC7113A",
     "capability": "Nested: SerializableConfig",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": [
-      "docs/evidence/state-store-qualification-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "STATE-43E2EF6C0317",
     "capability": "Nested: ScheduleRun",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": [
-      "docs/evidence/state-store-qualification-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "STATE-469D8C233467",
     "capability": "Keying convention: directory-backed vs workspace-owned",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": [
-      "docs/evidence/state-store-qualification-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "STATE-47018ABE2FB3",
     "capability": "6. Push Token Store",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": [
-      "docs/evidence/state-store-qualification-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "STATE-470E8DC3FD0B",
@@ -8302,11 +7869,9 @@
     "capability": "AttachmentMetadata",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": [
-      "docs/evidence/state-store-qualification-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "STATE-5E0FA729F318",
@@ -8353,22 +7918,18 @@
     "capability": "Client-side stores (App)",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": [
-      "docs/evidence/state-store-qualification-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "STATE-83795A075AF1",
     "capability": "Replica row store",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": [
-      "docs/evidence/state-store-qualification-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "STATE-926CC81DA34A",
@@ -8489,11 +8050,9 @@
     "capability": "Store Surface Rules",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": [
-      "docs/evidence/state-store-qualification-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "TOOL-0460D09A688C",
@@ -9107,11 +8666,9 @@
     "capability": "index.md",
     "source": "paseo/public-docs/hub/triggers/index.md",
     "target": "hub",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Delivery, rejection, deduplication and recovery",
-    "evidence": [
-      "docs/evidence/hub-trigger-qualification-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "TRIGGER-4C3EDB480025",
@@ -9151,22 +8708,18 @@
     "capability": "discord.md",
     "source": "paseo/public-docs/hub/triggers/discord.md",
     "target": "hub",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Delivery, rejection, deduplication and recovery",
-    "evidence": [
-      "docs/evidence/hub-trigger-qualification-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "TRIGGER-65EEE1FB3473",
     "capability": "linear.md",
     "source": "paseo/public-docs/hub/triggers/linear.md",
     "target": "hub",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Delivery, rejection, deduplication and recovery",
-    "evidence": [
-      "docs/evidence/hub-trigger-qualification-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "TRIGGER-6C9C72DFBAC3",
@@ -9206,11 +8759,9 @@
     "capability": "slack.md",
     "source": "paseo/public-docs/hub/triggers/slack.md",
     "target": "hub",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Delivery, rejection, deduplication and recovery",
-    "evidence": [
-      "docs/evidence/hub-trigger-qualification-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "TRIGGER-C800B3132F1A",
@@ -9257,11 +8808,9 @@
     "capability": "workspace/workspace-explorer-toggle.tsx",
     "source": "paseo/packages/app/src/screens/workspace/workspace-explorer-toggle.tsx",
     "target": "workspace",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": [
-      "docs/evidence/ui-component-unit-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "UI-1FDB916FB46C",
@@ -9277,22 +8826,18 @@
     "capability": "workspace/adaptive-workspace-chrome.tsx",
     "source": "paseo/packages/app/src/screens/workspace/adaptive-workspace-chrome.tsx",
     "target": "workspace",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": [
-      "docs/evidence/ui-component-unit-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "UI-217109C78FA4",
     "capability": "workspace/post-unarchive-reveal-holds.tsx",
     "source": "paseo/packages/app/src/screens/workspace/post-unarchive-reveal-holds.tsx",
     "target": "workspace",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": [
-      "docs/evidence/ui-component-unit-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "UI-2188E0716DAA",
@@ -9335,11 +8880,9 @@
     "capability": "workspace/workspace-header-project-row.tsx",
     "source": "paseo/packages/app/src/screens/workspace/workspace-header-project-row.tsx",
     "target": "workspace",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": [
-      "docs/evidence/ui-component-unit-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "UI-2CD5E6C3575A",
@@ -9355,11 +8898,9 @@
     "capability": "workspace/use-file-tab-menu.tsx",
     "source": "paseo/packages/app/src/screens/workspace/use-file-tab-menu.tsx",
     "target": "workspace",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": [
-      "docs/evidence/ui-component-unit-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "UI-37EFB915B048",
@@ -9375,11 +8916,9 @@
     "capability": "settings-screen.tsx",
     "source": "paseo/packages/app/src/screens/settings-screen.tsx",
     "target": "workspace",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": [
-      "docs/evidence/ui-component-unit-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "UI-3E5DADCE22D2",
@@ -9395,11 +8934,9 @@
     "capability": "startup-splash-screen.tsx",
     "source": "paseo/packages/app/src/screens/startup-splash-screen.tsx",
     "target": "workspace",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": [
-      "docs/evidence/ui-component-unit-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "UI-4219D99334F6",
@@ -9457,22 +8994,18 @@
     "capability": "workspace/workspace-center-column.tsx",
     "source": "paseo/packages/app/src/screens/workspace/workspace-center-column.tsx",
     "target": "workspace",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": [
-      "docs/evidence/ui-component-unit-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "UI-567CFDB0D303",
     "capability": "workspace/workspace-header-menu.tsx",
     "source": "paseo/packages/app/src/screens/workspace/workspace-header-menu.tsx",
     "target": "workspace",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": [
-      "docs/evidence/ui-component-unit-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "UI-5A2AD8F8061A",
@@ -9521,11 +9054,9 @@
     "capability": "workspace/workspace-new-tab-menu.tsx",
     "source": "paseo/packages/app/src/screens/workspace/workspace-new-tab-menu.tsx",
     "target": "workspace",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": [
-      "docs/evidence/ui-component-unit-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "UI-65B8EE699B7E",
@@ -9559,11 +9090,9 @@
     "capability": "workspace/workspace-pane-content.tsx",
     "source": "paseo/packages/app/src/screens/workspace/workspace-pane-content.tsx",
     "target": "workspace",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": [
-      "docs/evidence/ui-component-unit-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "UI-76BC5331BD71",
@@ -9606,11 +9135,9 @@
     "capability": "workspace/use-workspace-tab-rename.tsx",
     "source": "paseo/packages/app/src/screens/workspace/use-workspace-tab-rename.tsx",
     "target": "workspace",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": [
-      "docs/evidence/ui-component-unit-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "UI-8008DD806B5F",
@@ -9666,22 +9193,18 @@
     "capability": "workspace/workspace-route-state-views.tsx",
     "source": "paseo/packages/app/src/screens/workspace/workspace-route-state-views.tsx",
     "target": "workspace",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": [
-      "docs/evidence/ui-component-unit-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "UI-A10B1D5DF1DA",
     "capability": "workspace/workspace-panel-host.tsx",
     "source": "paseo/packages/app/src/screens/workspace/workspace-panel-host.tsx",
     "target": "workspace",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": [
-      "docs/evidence/ui-component-unit-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "UI-AAF3687CF262",
@@ -9710,11 +9233,9 @@
     "capability": "workspace/workspace-desktop-tabs-row.tsx",
     "source": "paseo/packages/app/src/screens/workspace/workspace-desktop-tabs-row.tsx",
     "target": "workspace",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": [
-      "docs/evidence/ui-component-unit-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "UI-BADB55B6210A",
@@ -9763,11 +9284,9 @@
     "capability": "workspace/sheet-tabs.tsx",
     "source": "paseo/packages/app/src/screens/workspace/sheet-tabs.tsx",
     "target": "workspace",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": [
-      "docs/evidence/ui-component-unit-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "UI-D0FE15E71000",
@@ -9783,11 +9302,9 @@
     "capability": "schedules-screen.tsx",
     "source": "paseo/packages/app/src/screens/schedules-screen.tsx",
     "target": "workspace",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": [
-      "docs/evidence/ui-component-unit-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "UI-DCE90894C391",
@@ -9812,11 +9329,9 @@
     "capability": "workspace/workspace-tab-trailing-accessory.tsx",
     "source": "paseo/packages/app/src/screens/workspace/workspace-tab-trailing-accessory.tsx",
     "target": "workspace",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": [
-      "docs/evidence/ui-component-unit-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "UI-F67ABF482A5B",
@@ -9841,11 +9356,9 @@
     "capability": "workspace/workspace-tab-presentation.tsx",
     "source": "paseo/packages/app/src/screens/workspace/workspace-tab-presentation.tsx",
     "target": "workspace",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": [
-      "docs/evidence/ui-component-unit-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "UI-FBFF42F57E6D",
@@ -9861,11 +9374,9 @@
     "capability": "workspace/explorer-sidebar.tsx",
     "source": "paseo/packages/app/src/screens/workspace/explorer-sidebar.tsx",
     "target": "workspace",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": [
-      "docs/evidence/ui-component-unit-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WEB-012783555FD2",
@@ -9908,11 +9419,9 @@
     "capability": "rewind-flow.codex.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/rewind-flow.codex.real.spec.ts",
     "target": "workspace",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Browser scenario",
-    "evidence": [
-      "docs/evidence/browser-real-provider-scope-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WEB-04305F184EE4",
@@ -9928,11 +9437,9 @@
     "capability": "provider-subagents.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/provider-subagents.real.spec.ts",
     "target": "workspace",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Browser scenario",
-    "evidence": [
-      "docs/evidence/browser-real-provider-scope-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WEB-05DEBF668342",
@@ -9984,11 +9491,9 @@
     "capability": "import-session.opencode.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/import-session.opencode.real.spec.ts",
     "target": "workspace",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Browser scenario",
-    "evidence": [
-      "docs/evidence/browser-real-provider-scope-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WEB-0AC0B44423EE",
@@ -10058,9 +9563,12 @@
     "capability": "archive-tab.spec.ts",
     "source": "paseo/packages/app/e2e/browser/archive-tab.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/archive-tab.spec.ts",
+      "docs/evidence/browser-rust-20261226.md"
+    ]
   },
   {
     "id": "WEB-0FAC032E240D",
@@ -10094,9 +9602,12 @@
     "capability": "appearance-font-family.spec.ts",
     "source": "paseo/packages/app/e2e/browser/appearance-font-family.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/appearance-font-family.spec.ts",
+      "docs/evidence/browser-rust-20261226.md"
+    ]
   },
   {
     "id": "WEB-10D60A16E52A",
@@ -10175,11 +9686,9 @@
     "capability": "rewind-flow.opencode.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/rewind-flow.opencode.real.spec.ts",
     "target": "workspace",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Browser scenario",
-    "evidence": [
-      "docs/evidence/browser-real-provider-scope-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WEB-14E15FCF399A",
@@ -10204,9 +9713,12 @@
     "capability": "startup-loading.spec.ts",
     "source": "paseo/packages/app/e2e/browser/startup-loading.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/startup-loading.spec.ts",
+      "docs/evidence/browser-rust-20261226.md"
+    ]
   },
   {
     "id": "WEB-18C2DB753FB8",
@@ -10303,9 +9815,12 @@
     "capability": "settings-toggle-tab-regression.spec.ts",
     "source": "paseo/packages/app/e2e/browser/settings-toggle-tab-regression.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/settings-toggle-tab-regression.spec.ts",
+      "docs/evidence/browser-rust-20261226.md"
+    ]
   },
   {
     "id": "WEB-2160A04FC25E",
@@ -10438,22 +9953,18 @@
     "capability": "rewind-flow.claude.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/rewind-flow.claude.real.spec.ts",
     "target": "workspace",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Browser scenario",
-    "evidence": [
-      "docs/evidence/browser-real-provider-scope-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WEB-31C214469EF0",
     "capability": "provider-task-list.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/provider-task-list.real.spec.ts",
     "target": "workspace",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Browser scenario",
-    "evidence": [
-      "docs/evidence/browser-real-provider-scope-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WEB-31DA2DE69933",
@@ -10541,11 +10052,9 @@
     "capability": "new-workspace-model-memory.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/new-workspace-model-memory.real.spec.ts",
     "target": "workspace",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Browser scenario",
-    "evidence": [
-      "docs/evidence/browser-real-provider-scope-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WEB-3BC1A7554FB1",
@@ -10672,7 +10181,8 @@
     "status": "verified",
     "test": "Browser scenario",
     "evidence": [
-      "docs/evidence/ui-browser-smokes-expanded-20261225.md"
+      "apps/workspace/packages/app/e2e/browser/settings-navigation.spec.ts",
+      "docs/evidence/browser-rust-20261226.md"
     ]
   },
   {
@@ -10968,11 +10478,9 @@
     "capability": "archived-codex-agent.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/archived-codex-agent.real.spec.ts",
     "target": "workspace",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Browser scenario",
-    "evidence": [
-      "docs/evidence/browser-real-provider-scope-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WEB-5EBEB6EC742E",
@@ -11000,7 +10508,8 @@
     "status": "verified",
     "test": "Browser scenario",
     "evidence": [
-      "docs/evidence/ui-browser-smokes-expanded-20261225.md"
+      "apps/workspace/packages/app/e2e/browser/new-workspace-entry.spec.ts",
+      "docs/evidence/browser-rust-20261226.md"
     ]
   },
   {
@@ -11156,11 +10665,9 @@
     "capability": "plan-approval.claude.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/plan-approval.claude.real.spec.ts",
     "target": "workspace",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Browser scenario",
-    "evidence": [
-      "docs/evidence/browser-real-provider-scope-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WEB-6E9C065A489D",
@@ -11194,11 +10701,9 @@
     "capability": "claude-workflow-subagent.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/claude-workflow-subagent.real.spec.ts",
     "target": "workspace",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Browser scenario",
-    "evidence": [
-      "docs/evidence/browser-real-provider-scope-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WEB-74421B7E3CAB",
@@ -11250,11 +10755,9 @@
     "capability": "auto-archive-after-merge.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/auto-archive-after-merge.real.spec.ts",
     "target": "workspace",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Browser scenario",
-    "evidence": [
-      "docs/evidence/browser-real-provider-scope-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WEB-780D0D79A0E1",
@@ -11596,11 +11099,9 @@
     "capability": "paseo-tool-call-details.codex.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/paseo-tool-call-details.codex.real.spec.ts",
     "target": "workspace",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Browser scenario",
-    "evidence": [
-      "docs/evidence/browser-real-provider-scope-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WEB-9727BED2E305",
@@ -11932,22 +11433,18 @@
     "capability": "out-of-band-command.codex.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/out-of-band-command.codex.real.spec.ts",
     "target": "workspace",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Browser scenario",
-    "evidence": [
-      "docs/evidence/browser-real-provider-scope-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WEB-B5D48DC9BC9F",
     "capability": "permission-steer.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/permission-steer.real.spec.ts",
     "target": "workspace",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Browser scenario",
-    "evidence": [
-      "docs/evidence/browser-real-provider-scope-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WEB-B63BF4F7E3FB",
@@ -11990,11 +11487,9 @@
     "capability": "rewind-flow.pi.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/rewind-flow.pi.real.spec.ts",
     "target": "workspace",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Browser scenario",
-    "evidence": [
-      "docs/evidence/browser-real-provider-scope-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WEB-BA3C3E71832D",
@@ -12028,11 +11523,9 @@
     "capability": "acp-permission-choices.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/acp-permission-choices.real.spec.ts",
     "target": "workspace",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Browser scenario",
-    "evidence": [
-      "docs/evidence/browser-real-provider-scope-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WEB-BFAEBEC153A6",
@@ -12206,11 +11699,9 @@
     "capability": "hoplite-model-discovery.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/hoplite-model-discovery.real.spec.ts",
     "target": "workspace",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Browser scenario",
-    "evidence": [
-      "docs/evidence/browser-real-provider-scope-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WEB-CEC3DE94EA5A",
@@ -12235,20 +11726,21 @@
     "capability": "keyboard-shortcut-sequence.spec.ts",
     "source": "paseo/packages/app/e2e/browser/keyboard-shortcut-sequence.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/keyboard-shortcut-sequence.spec.ts",
+      "docs/evidence/browser-rust-20261226.md"
+    ]
   },
   {
     "id": "WEB-D0EB901C3037",
     "capability": "opencode-model-switch.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/opencode-model-switch.real.spec.ts",
     "target": "workspace",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Browser scenario",
-    "evidence": [
-      "docs/evidence/browser-real-provider-scope-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WEB-D34C9777671E",
@@ -12487,11 +11979,9 @@
     "capability": "relay-deployment-reconnect.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/relay-deployment-reconnect.real.spec.ts",
     "target": "workspace",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Browser scenario",
-    "evidence": [
-      "docs/evidence/browser-real-provider-scope-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WEB-F121D29D8B67",
@@ -12597,11 +12087,9 @@
     "capability": "claude-workflow-project-inspection.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/claude-workflow-project-inspection.real.spec.ts",
     "target": "workspace",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Browser scenario",
-    "evidence": [
-      "docs/evidence/browser-real-provider-scope-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WEB-F7F12D28183B",
@@ -12626,11 +12114,9 @@
     "capability": "worktree-codex-restore.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/worktree-codex-restore.real.spec.ts",
     "target": "workspace",
-    "status": "excluded",
+    "status": "inventoried",
     "test": "Browser scenario",
-    "evidence": [
-      "docs/evidence/browser-real-provider-scope-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WEB-FD3A1306E20B",
@@ -12676,7 +12162,8 @@
     "status": "verified",
     "test": "Browser scenario",
     "evidence": [
-      "docs/evidence/ui-browser-smokes-expanded-20261225.md"
+      "apps/workspace/packages/app/e2e/browser/host-confirmation.spec.ts",
+      "docs/evidence/browser-rust-20261226.md"
     ]
   },
   {
@@ -12702,11 +12189,9 @@
     "capability": "onboarding.spec.ts",
     "source": "paseo/packages/app/e2e/browser/onboarding.spec.ts",
     "target": "workspace",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Browser scenario",
-    "evidence": [
-      "docs/evidence/ui-browser-smokes-expanded-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-005A1D1D0156",
@@ -12798,11 +12283,9 @@
     "capability": "plan",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-03797BCDB86D",
@@ -12889,11 +12372,9 @@
     "capability": "upload",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-0831033D189A",
@@ -12942,11 +12423,9 @@
     "capability": "error",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-090E95FFE0D1",
@@ -12988,11 +12467,9 @@
     "capability": "daemon.tailscale.set.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-0B1EB2AE2F6A",
@@ -13060,11 +12537,9 @@
     "capability": "text",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-0D7CF373476E",
@@ -13099,11 +12574,9 @@
     "capability": "session",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-0FDBAE3BA119",
@@ -13171,11 +12644,9 @@
     "capability": "sub_agent",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-143A18BD0A04",
@@ -13207,22 +12678,18 @@
     "capability": "todo",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-16C416DA3744",
     "capability": "artifact",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-16C50AFA2BA5",
@@ -13242,11 +12709,9 @@
     "capability": "worktree_setup",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-16FE619356C9",
@@ -13365,22 +12830,18 @@
     "capability": "github_pr",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-1D79CE59CCD6",
     "capability": "hub.execution.agent.stream",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-1EB6111C6FBA",
@@ -13430,11 +12891,9 @@
     "capability": "send_agent_message",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-21CD9CCFF182",
@@ -13648,11 +13107,9 @@
     "capability": "compaction",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-2F16670DD545",
@@ -13682,11 +13139,9 @@
     "capability": "automatic",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-2FD224DAC362",
@@ -13792,11 +13247,9 @@
     "capability": "mouse",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-32FC453737EF",
@@ -13951,11 +13404,9 @@
     "capability": "assistant_message",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-39F01AD38826",
@@ -13976,22 +13427,18 @@
     "capability": "screen",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-3AF58804EA44",
     "capability": "hosts.link.open.response",
     "source": "paseo/packages/protocol/src/hosts.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Host directory, owned observation and routed connection contracts",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-3AFA50128325",
@@ -14076,11 +13523,9 @@
     "capability": "tunnel_ready",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-402F2C2E9DD5",
@@ -14471,11 +13916,9 @@
     "capability": "turn_canceled",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-4ED70DE42C14",
@@ -14518,11 +13961,9 @@
     "capability": "search",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-4F94E248FAAB",
@@ -14701,11 +14142,9 @@
     "capability": "provider.installation.update.cleared",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-568E7EE95E76",
@@ -14924,22 +14363,18 @@
     "capability": "resize",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-5E8C35C4E801",
     "capability": "fetch",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-5F0FC9AAB560",
@@ -15088,11 +14523,9 @@
     "capability": "github_issue",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-63708AF51328",
@@ -15222,22 +14655,18 @@
     "capability": "assistant_chunk",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-65DB36740058",
     "capability": "hosts.link.open.request",
     "source": "paseo/packages/protocol/src/hosts.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Host directory, owned observation and routed connection contracts",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-66E9A9F6738E",
@@ -15272,11 +14701,9 @@
     "capability": "browser.host.register.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-678D571B67CB",
@@ -15367,11 +14794,9 @@
     "capability": "hub.execution.agent.validate.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-6B90BAACEB23",
@@ -15438,11 +14863,9 @@
     "capability": "push.unregister.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-6E80ABC18F9E",
@@ -15505,11 +14928,9 @@
     "capability": "forge_issue",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-71D03CDD1B4B",
@@ -15541,11 +14962,9 @@
     "capability": "provider.installation.update.progress",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-7374685FC459",
@@ -15564,11 +14983,9 @@
     "capability": "edit",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-73B5E89AE318",
@@ -15586,11 +15003,9 @@
     "capability": "user_message",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-74461555C0D8",
@@ -15691,11 +15106,9 @@
     "capability": "daemon.update.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-793D847ABAC1",
@@ -15713,11 +15126,9 @@
     "capability": "thread_started",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-797EC2311EBA",
@@ -15822,11 +15233,9 @@
     "capability": "timeline",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-7F8A5E197983",
@@ -15881,11 +15290,9 @@
     "capability": "turn_failed",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-822DACBD9770",
@@ -15915,11 +15322,9 @@
     "capability": "hub.execution.control.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-82C62F4EE9DF",
@@ -15991,11 +15396,9 @@
     "capability": "plain_text",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-85695974670E",
@@ -16016,11 +15419,9 @@
     "capability": "register_push_token",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-858D0A63C144",
@@ -16140,11 +15541,9 @@
     "capability": "hosts.link.ack.request",
     "source": "paseo/packages/protocol/src/hosts.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Host directory, owned observation and routed connection contracts",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-897EF101977C",
@@ -16168,33 +15567,27 @@
     "capability": "review",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-89D018BE00CA",
     "capability": "sse",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-8A8EEFA1D9D2",
     "capability": "activity_log",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-8A92B598A58C",
@@ -16233,11 +15626,9 @@
     "capability": "daemon.update.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-8C7407F0AAEC",
@@ -16419,11 +15810,9 @@
     "capability": "tunnel_error",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-9159128E3FED",
@@ -16468,11 +15857,9 @@
     "capability": "stdio",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-94A6A4EDCD01",
@@ -16548,11 +15935,9 @@
     "capability": "rpc_error",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-98E57E80A659",
@@ -16626,22 +16011,18 @@
     "capability": "push.unregister.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-9B29775D99C3",
     "capability": "recording_state",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-9B42A240BC47",
@@ -16835,11 +16216,9 @@
     "capability": "turn_started",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-A2FCA02B21FE",
@@ -17036,11 +16415,9 @@
     "capability": "permission_resolved",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-AA831B901C02",
@@ -17084,11 +16461,9 @@
     "capability": "hub.execution.agent.validate.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-ABB19B18ABB6",
@@ -17259,22 +16634,18 @@
     "capability": "warning",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-AF5E2222E3E6",
     "capability": "palette",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-AF9258AD3BBF",
@@ -17306,11 +16677,9 @@
     "capability": "agent",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-B0460AE864DE",
@@ -17365,11 +16734,9 @@
     "capability": "tool_call",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-B1D1FF23233E",
@@ -17428,11 +16795,9 @@
     "capability": "agent_list",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-B30B62D8DA9D",
@@ -17520,22 +16885,18 @@
     "capability": "hub.execution.agent.create.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-B559871C865F",
     "capability": "info",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-B61A88722A28",
@@ -17656,11 +17017,9 @@
     "capability": "toggle",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-BAB2C82A4890",
@@ -17758,11 +17117,9 @@
     "capability": "daemon.update.progress",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-BEAABEA768DE",
@@ -17828,11 +17185,9 @@
     "capability": "hub.execution.control.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-C0B14D532266",
@@ -17850,11 +17205,9 @@
     "capability": "shell",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-C0E7605B85CB",
@@ -17924,11 +17277,9 @@
     "capability": "hub.execution.agent.create.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-C3F43110DB38",
@@ -17962,11 +17313,9 @@
     "capability": "forge_change_request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-C47647101256",
@@ -18092,11 +17441,9 @@
     "capability": "read",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-C9E7833E327A",
@@ -18380,11 +17727,9 @@
     "capability": "agent_status",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-D5574DB2E5E1",
@@ -18491,11 +17836,9 @@
     "capability": "browser.host.register.response",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-D761CD403CDD",
@@ -18570,11 +17913,9 @@
     "capability": "write",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-DA28435866E3",
@@ -18595,11 +17936,9 @@
     "capability": "turn_completed",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-DB31B0546C74",
@@ -18628,11 +17967,9 @@
     "capability": "workspace",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-DC74E9986FE0",
@@ -18746,11 +18083,9 @@
     "capability": "hub.execution.agent.update",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-E387A863F248",
@@ -18869,22 +18204,18 @@
     "capability": "unknown",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-E6E6205D41D6",
     "capability": "select",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-E6EB88C96E98",
@@ -18940,11 +18271,9 @@
     "capability": "notification",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-E988C0618081",
@@ -18999,11 +18328,9 @@
     "capability": "daemon.tailscale.set.request",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-EB33973CA030",
@@ -19106,11 +18433,9 @@
     "capability": "tunnel_hello",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-F0A0F43C41D6",
@@ -19214,11 +18539,9 @@
     "capability": "http",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-F42EB53E02F9",
@@ -19262,11 +18585,9 @@
     "capability": "reasoning",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-F50B0CDA2DF1",
@@ -19565,11 +18886,9 @@
     "capability": "input",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "verified",
+    "status": "inventoried",
     "test": "Cross-version codec roundtrip",
-    "evidence": [
-      "docs/evidence/wire-compatibility-20261225.md"
-    ]
+    "evidence": []
   },
   {
     "id": "WIRE-FE9AA7022F57",

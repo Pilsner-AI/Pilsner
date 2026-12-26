@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """Package a verified Linux candidate without writing outside Meshify storage."""
 import argparse
+import gzip
 import hashlib
 import json
 from pathlib import Path
 import subprocess
 import tarfile
+import tempfile
+import tomllib
+
+from parity import STATES, validate
 
 ROOT = Path(__file__).resolve().parents[1]
 MESHIFY = Path("/srv/meshify/.meshify-work")
@@ -22,22 +27,64 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+QUALIFICATIONS = {
+    "native-qualification": ("linux-x86_64", "linux-arm64", "windows-x64", "macos-arm64",
+                             "macos-x64", "ios", "android"),
+    "external-integration": ("hub", "identity_provider", "external_provider_webhooks"),
+    "commercial-qualification": ("issuer", "billing", "stripe_test_mode"),
+}
+
+
 def parity_counts() -> dict[str, int]:
     rows = json.loads((ROOT / "docs/parity.json").read_text())
-    return {state: sum(row["status"] == state for row in rows)
-            for state in ("verified", "inventoried", "excluded")}
+    validate(rows)
+    return {state: sum(row["status"] == state for row in rows) for state in sorted(STATES)}
 
 
-def passed_evidence(evidence_dir: Path, pattern: str) -> bool:
-    """Require a structured qualification record to explicitly pass."""
-    for path in evidence_dir.glob(pattern):
-        try:
-            record = json.loads(path.read_text())
-        except (OSError, json.JSONDecodeError):
+def qualified(directory: Path, category: str, commit: str) -> bool:
+    for path in directory.glob(f"{category}*.json"):
+        if path.is_symlink() or not path.is_file():
             continue
-        if record.get("status") == "pass" or record.get("qualified") is True:
+        try:
+            record = json.loads(path.read_bytes())
+        except (OSError, ValueError):
+            continue
+        if (not isinstance(record, dict) or record.get("commit") != commit
+                or record.get("status") != "pass" or record.get("qualified") is not True):
+            continue
+        checks = record.get("platforms") if category == "native-qualification" else record
+        if isinstance(checks, dict) and all(
+            check_passed(directory, checks.get(key)) for key in QUALIFICATIONS[category]
+        ):
             return True
     return False
+
+
+def check_passed(directory: Path, check: object) -> bool:
+    if not isinstance(check, dict) or check.get("status") != "pass":
+        return False
+    name = check.get("evidence")
+    if not isinstance(name, str) or not name or Path(name).name != name:
+        return False
+    path = directory / name
+    return (not path.is_symlink() and path.is_file() and path.stat().st_size > 0
+            and check.get("sha256") == sha256(path))
+
+
+def package_files(destination: Path, files: list[Path], epoch: int) -> None:
+    with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
+        pending = Path(staging) / "archive"
+        with pending.open("wb") as raw, gzip.GzipFile(
+            filename="", fileobj=raw, mode="wb", mtime=0
+        ) as zipped, tarfile.open(fileobj=zipped, mode="w") as archive:
+            for path in files:
+                info = tarfile.TarInfo(path.name)
+                info.mtime = epoch
+                info.size = path.stat().st_size
+                info.mode = 0o755 if path.name in REQUIRED else 0o644
+                with path.open("rb") as stream:
+                    archive.addfile(info, stream)
+        pending.replace(destination)
 
 
 def main() -> None:
@@ -48,75 +95,55 @@ def main() -> None:
     parser.add_argument("--production", action="store_true",
                         help="require parity evidence before packaging")
     parser.add_argument("--evidence-dir", type=Path, default=BUILD / "evidence")
-    parser.add_argument("--operator-waiver", type=Path,
-                        help="explicit operator waiver for unresolved release evidence")
     args = parser.parse_args()
 
     release_dir = args.release_dir.resolve()
     output_dir = args.output_dir.resolve()
-    for path in (release_dir, output_dir):
-        if not path.is_relative_to(MESHIFY):
-            raise SystemExit(f"refusing path outside Meshify storage: {path}")
-    counts = parity_counts()
     evidence_dir = args.evidence_dir.resolve()
-    if not evidence_dir.is_relative_to(MESHIFY):
-        raise SystemExit(f"refusing evidence path outside Meshify storage: {evidence_dir}")
-    blockers = []
-    if counts["inventoried"]:
-        blockers.append(f"{counts['inventoried']} parity rows remain inventoried")
-    if not any(evidence_dir.glob("host-24h*.jsonl")) and not passed_evidence(evidence_dir, "host-24h*.json"):
-        blockers.append("24-hour stability evidence is missing")
-    if not passed_evidence(evidence_dir, "native-qualification*.json"):
-        blockers.append("native Windows/macOS/iOS/Android qualification is missing")
-    if not passed_evidence(evidence_dir, "external-integration*.json"):
-        blockers.append("external Hub/identity-provider integration evidence is missing")
-    if not passed_evidence(evidence_dir, "commercial-qualification*.json"):
-        blockers.append("commercial/Stripe qualification evidence is missing")
-    waiver = None
-    if args.operator_waiver:
-        waiver_path = args.operator_waiver.resolve()
-        if not waiver_path.is_relative_to(MESHIFY) or not waiver_path.is_file():
-            raise SystemExit(f"invalid operator waiver path: {waiver_path}")
-        try:
-            waiver = json.loads(waiver_path.read_text())
-        except (OSError, json.JSONDecodeError) as error:
-            raise SystemExit(f"invalid operator waiver: {error}")
-        if waiver.get("authorized") is not True or not waiver.get("operator"):
-            raise SystemExit("operator waiver must set authorized=true and operator")
-    if args.production and blockers and waiver is None:
+    for path in (release_dir, output_dir, evidence_dir):
+        if not path.is_relative_to(BUILD) or (path.exists() and path.stat().st_dev != BUILD.stat().st_dev):
+            raise SystemExit(f"refusing path outside Pilsner build storage: {path}")
+    version = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"]
+    commit, timestamp = subprocess.check_output(
+        ["git", "show", "-s", "--format=%H %ct", "HEAD"], cwd=ROOT, text=True
+    ).split()
+    counts = parity_counts()
+    blockers = [f"{count} parity rows remain {state}" for state, count in counts.items()
+                if count and state not in {"verified", "excluded"}]
+    for category in QUALIFICATIONS:
+        if not qualified(evidence_dir, category, commit):
+            blockers.append(f"{category} has no complete passing record for {commit}")
+    if args.production and blockers:
         raise SystemExit("production release blocked: " + "; ".join(blockers))
     binaries = [release_dir / name for name in REQUIRED]
-    missing = [str(path) for path in binaries if not path.is_file()]
+    missing = [str(path) for path in binaries if path.is_symlink() or not path.is_file()]
     if missing:
         raise SystemExit("missing release binaries: " + ", ".join(missing))
     for name in LEGAL:
         if not (ROOT / name).is_file():
             raise SystemExit(f"missing legal file: {name}")
 
-    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     short = commit[:8]
     output_dir.mkdir(parents=True, exist_ok=True)
-    package = output_dir / f"pilsner-linux-x86_64-0.1.0-{short}.tar.gz"
-    with tarfile.open(package, "w:gz") as archive:
-        for path in binaries:
-            archive.add(path, arcname=path.name, recursive=False)
-        for name in LEGAL:
-            archive.add(ROOT / name, arcname=name, recursive=False)
+    package = output_dir / f"pilsner-linux-x86_64-{version}-{short}.tar.gz"
+    package_files(package, [*binaries, *(ROOT / name for name in LEGAL)], int(timestamp))
     manifest = {
         "product": "Pilsner",
-        "version": "0.1.0",
+        "version": version,
         "commit": commit,
-        "publishable": not blockers or waiver is not None,
-        "release_mode": "operator-waived" if blockers and waiver else "qualified",
+        "publishable": args.production and not blockers,
+        "release_mode": "qualified" if args.production else "candidate",
         "parity": counts,
         "blockers": blockers,
-        "waiver": waiver,
         "package": str(package),
         "sha256": sha256(package),
         "files": [*REQUIRED, *LEGAL],
     }
-    manifest_path = output_dir / f"pilsner-0.1.0-candidate-manifest-{short}.json"
-    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+    manifest_path = output_dir / f"pilsner-{version}-candidate-manifest-{short}.json"
+    with tempfile.TemporaryDirectory(dir=output_dir) as staging:
+        pending = Path(staging) / "manifest"
+        pending.write_text(json.dumps(manifest, indent=2) + "\n")
+        pending.replace(manifest_path)
     print(json.dumps(manifest, indent=2))
 
 

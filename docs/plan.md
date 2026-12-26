@@ -62,7 +62,7 @@ parallel worktrees, remote continuation, Hub follow-ups, identity and policy
 onboarding, offline expiry, owner recovery, and purchase through reactivation.
 Require direct evidence for desktop, browsers, mobile, Linux, Windows and macOS.
 Test signed updates and rollback, release artifacts, clean Community builds,
-deployment and recovery. Run the performance gates and 24-hour soak separately.
+deployment and recovery. Measure performance and exercise restart recovery. The owner removed the long soak requirement.
 
 Integrate isolated worktrees on private main. Keep build output on the dedicated
 build volume. Never commit installation credentials or private deployment data.

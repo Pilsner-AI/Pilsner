@@ -1,13 +1,14 @@
-# Production Release
+# Publication record
 
-Pilsner `v0.1.0` was published on 2026-12-25 as an operator-waived Linux
-x86_64 Community artifact:
+No production product release has been completed. The static website is live.
+The private GitHub release [v0.1.0](https://github.com/Pilsner-AI/Pilsner-Private/releases/tag/v0.1.0)
+is a Linux x86_64 development preview. The release was corrected to a prerelease
+on 2026-12-26 UTC. The archive is unchanged:
 
-- GitHub release: `Pilsner-AI/Pilsner-Private` tag `v0.1.0`
-- Archive: `pilsner-linux-x86_64-0.1.0-93dfcb5e.tar.gz`
+- File: `pilsner-linux-x86_64-0.1.0-93dfcb5e.tar.gz`
 - SHA-256: `13310feecde8c4505f776c027fb1d619ec7f35d2a40fa80e2344d6ecd8b2c456`
-- Release mode: `operator-waived`
 
-The release manifest preserves the unresolved qualification list. Native
-platform, external identity-provider, Stripe, 24-hour stability, and remaining
-browser inventory work continues after this Linux publication.
+The replacement notes and manifest were compared against GitHub's asset
+digests. The local copies are under `build/pilsner/release/correction-93dfcb5e`.
+Use a fresh version for the next release rather than replacing the tagged binary.
+See [release readiness](release-readiness.md) and [distribution](release.md).

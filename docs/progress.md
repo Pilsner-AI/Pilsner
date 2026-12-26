@@ -1,6 +1,30 @@
 # Integration evidence
 
-## Current release evidence (2026-12-25)
+## 2026-12-26 UTC: integrated host, Hub, identity and web checks
+
+The `v0.1.0` GitHub artifact is a private Linux development preview. See
+[the corrected record](production-release.md). There is no operator waiver.
+The owner canceled the soak. The archive packager now uses a reproducible
+timestamp, modes and ordering and verifies commit-specific qualification logs.
+
+On the Meshify SSD under `build/pilsner/evidence/`:
+
+- `host-153-integrated.log`: formatting, locked build, six isolated journeys,
+  strict Clippy for CLI, daemon, Hub, Hub connector and providers. Earlier
+  concurrent launches timed out. Sequential retries retained the deadlines.
+- `rust-153-focused.log`: CLI, providers, daemon and connector suites passed.
+  `host-153-claude.log`: Codex and explicit Claude metadata fixtures passed.
+- `hub-attachments-153-postgres.log`: all 33 PostgreSQL cases and teardown
+  passed. The Hub now has both session MCP and attachment routes. The connector
+  can stage attachments privately on Unix; no live Slack or Discord evidence.
+- `identity-keycloak-saml-153-03.log`: OIDC and SAML through a disposable
+  Keycloak 26.4.7 realm and Chromium. Unlinked identities and replay rejected.
+  `audit-hold-153-regression.log`: 33 cases. `audit-hold-console-153-02.log`:
+  scoped audit holds, overlapping ranges, paging and 390px layout.
+- `app-153-drafts-unit.log`: 74 draft and tab tests, two browser WebSocket
+  tests and the app type check passed. See [browser evidence](evidence/browser-rust-20261226.md).
+
+## Historical release evidence (2026-12-25; superseded by the audit above)
 
 Commit `1123c97e` records the protocol, configuration, CLI flag, keyboard, state, Hub trigger, and upstream-scope evidence updates. The production packager now validates structured qualification records instead of treating any filename as a pass. A locked Linux release candidate was rebuilt at `/srv/meshify/.meshify-work/build/pilsner/release/pilsner-linux-x86_64-0.1.0-1123c97e.tar.gz`; it remains intentionally non-publishable while parity, native-platform, external identity-provider, commercial/Stripe, and 24-hour stability evidence are open. See `docs/release-readiness.md`.
 

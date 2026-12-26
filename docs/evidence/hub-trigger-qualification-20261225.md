@@ -1,5 +1,9 @@
 # Hub trigger qualification (2026-12-25)
 
+> 2026-12-26 correction: the blanket scope/coverage conclusion below is
+> superseded. See [the ledger audit](../parity.md). Only direct scenario
+> evidence counts. A missing external account is not an exclusion.
+
 Hub trigger behavior is implemented in Rust and covered by the locked Hub
 qualification suite. The SQLite and isolated PostgreSQL scenarios exercise
 schedule parsing/replay, webhook intake and deduplication, GitHub event filters,

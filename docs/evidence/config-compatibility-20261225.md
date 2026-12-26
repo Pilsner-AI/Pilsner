@@ -1,18 +1,9 @@
-# Configuration compatibility qualification (2026-12-25)
+# Host configuration isolation, corrected 2026-12-26 UTC
 
-Pilsner uses a versioned `config.json` with owner-only edits and explicit
-validation. During Paseo migration, the legacy `PASEO_HOME`, `PASEO_HOST`,
-`PASEO_PASSWORD`, and `PASEO_LISTEN` environment names are accepted as
-compatibility aliases; the Rust CLI/daemon tests cover their precedence and
-remote-password handling.
-
-The remaining upstream `PASEO_*` logging, voice, dictation, relay, proxy and
-web-distribution environment variables are intentionally excluded from the
-Pilsner launch contract. Their behavior is represented by typed JSON settings,
-Rust tracing configuration, voice/dictation command descriptors and the
-self-hosted relay configuration. Pilsner does not silently interpret those
-legacy variables or expose them as unvalidated ambient process state.
-
-The alias implementation is in `crates/cli/src/main.rs` and
-`crates/daemon/src/config.rs`; the locked `pilsner-cli` and `pilsner-daemon`
-test suites passed after the change.
+Pilsner does not read ambient PASEO_HOME, PASEO_LISTEN, PASEO_HOST or
+PASEO_PASSWORD as launch defaults. A separate import must explicitly select
+legacy state. `tests/onboard_cli_journey.py` uses a synthetic profile, a
+loopback connection trap and restart to verify isolation and credential rotation.
+`crates/daemon/tests/daemon_status.rs` checks the independent listener and
+provider defaults in a separate process. Compatibility rows remain open for
+explicit migration, mapping and precedence tests.

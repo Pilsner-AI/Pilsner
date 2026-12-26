@@ -19,8 +19,9 @@
   losing the management link does not grant unrestricted access.
 - Customer-hosted Hub and relay are Community features. Vendor-operated remote
   control and managed compute remain post-launch.
-- Use separate private billing and signing systems. No live charges or software
-  publication during development. Dollar pricing and legal seller are not set.
+- Use separate private billing and signing systems. No live charges during development. Publish the complete production release
+  when ready; the long soak was canceled by the owner. The existing private
+  Linux prerelease is a development preview. Dollar pricing and legal seller are not set.
   The owner authorized the public static website before general availability.
   Keep checkout and account routes out of that export. The public site now
   has a single contact form, with private Cloudflare storage and delivery

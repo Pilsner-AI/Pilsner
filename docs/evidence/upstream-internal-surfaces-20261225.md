@@ -1,5 +1,9 @@
 # Upstream internal-surface reconciliation (2026-12-25)
 
+> 2026-12-26 correction: the blanket scope/coverage conclusion below is
+> superseded. See [the ledger audit](../parity.md). Only direct scenario
+> evidence counts. A missing external account is not an exclusion.
+
 The frozen Paseo inventory includes source-level implementation files and
 release-document headings that are not product contracts in Pilsner. Pilsner's
 Electron host is intentionally a small Rust-engine bridge (`apps/desktop/*.cjs`)

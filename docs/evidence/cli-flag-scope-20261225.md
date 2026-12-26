@@ -1,21 +1,14 @@
-# CLI flag scope qualification (2026-12-25)
+# CLI flag evidence, updated 2026-12-26 UTC
 
-The release-profile Rust CLI help was inspected from the SSD build and the
-remaining flag inventory was reconciled against Pilsner's deliberate command
-surface. The provider-facing `agent run --thinking`, `agent run --label`, and
-`agent run --name` options are implemented and covered by the CLI journey and
-help output. The other upstream flags are intentionally excluded: Pilsner uses
-scoped host invitations instead of the old `--connection`/`--replace-identity`
-flow, onboarding derives relay and allowed-host policy from the versioned JSON
-configuration, and destructive operations use explicit subcommands rather than
-an upstream `--force`/`--remove` shortcut. No behavior is silently claimed for
-those legacy-only spellings.
+The legacy help inspection did not establish parity for missing options.
+Unimplemented flags remain tracked. Agent naming and labels are covered by
+`tests/agent_run_cli_journey.py`. Relay toggles, preservation of a disabled
+URL, restart behavior and pairing with a checked endpoint are exercised in
+`tests/pairing_offer_journey.py` and `tests/pairing.py`. All three local
+onboarding and pairing journeys passed sequentially in
+`build/pilsner/evidence/host-153-serial-01.log`.
 
-Verification command:
-
-```text
-/srv/meshify/.meshify-work/build/pilsner/cargo/core/debug/pilsner agent run --help
-/srv/meshify/.meshify-work/build/pilsner/cargo/core/debug/pilsner agent update --help
-/srv/meshify/.meshify-work/build/pilsner/cargo/core/debug/pilsner onboard --help
-/srv/meshify/.meshify-work/build/pilsner/cargo/core/debug/pilsner host add --help
-```
+Both hostname aliases have positive and negative loopback requests in
+`tests/onboard_voice_hostnames_cli_journey.py`. Voice choices can enable
+configured local commands or retain them while disabled. Pilsner does not
+download upstream's default speech models. That difference remains tracked.

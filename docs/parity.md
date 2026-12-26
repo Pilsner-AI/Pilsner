@@ -21,6 +21,17 @@ subcommands or behavior. It is excluded as an empty compatibility shell;
 Pilsner's actual voice and dictation surfaces are tracked and tested through
 the daemon, MCP and live voice journeys.
 
+## 2026-12-26 ledger audit
+
+The earlier bulk classifications were reviewed against the 7e7023f7 inventory.
+Source matches do not establish cross-version wire behavior. A sibling component
+test does not verify a screen. A missing provider account, a different desktop
+architecture or an unexecuted mobile scenario is not an exclusion. Restore those
+rows and use actual tests before moving them back. Duplicate documentation
+indices and translated trigger copies remain excluded. The two previously
+unimplemented Hub routes now have direct HTTP and database tests.
+The complete ledger is regenerated only from the four pinned repositories.
+
 ## Running contract checks
 
 Use `tests/provider_visibility_journey.py` followed by

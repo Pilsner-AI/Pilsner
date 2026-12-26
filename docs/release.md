@@ -28,7 +28,7 @@ Verify license notices and third-party attribution for each installer and image.
 
 Before a candidate, run python3 scripts/parity.py --release and close every
 required gap. Require recovery and migration rehearsals, live integrations,
-performance and 24-hour stability evidence, managed downgrade and reactivation,
+performance measurements, managed downgrade and reactivation,
 payment lifecycle in test mode, supported native platforms, install/update
 and rollback, documented operations, branding, price and legal approval.
 Release manifests, production signatures and software publication are gated.
@@ -37,8 +37,15 @@ No development job publishes or charges customers.
 Use `python3 scripts/release_candidate.py --release-dir ...` to package a
 Linux candidate from a release-profile directory. The script keeps output under
 `/srv/meshify/.meshify-work`, includes the required legal files, records the
-SHA-256 manifest and refuses `--production` while parity, stability, native,
-external-integration or commercial evidence remains open.
+SHA-256 manifest and reads the version from Cargo.toml. The operator removed
+the 24-hour soak; crash recovery, migration and latency tests still apply.
+A candidate is never marked publishable. For `--production`, the ledger must
+be complete and each external qualification must name the current full commit,
+set `status` to `pass` and `qualified` to true. Each required check in
+`scripts/release_candidate.py:QUALIFICATIONS` names a local evidence file with
+its SHA-256 digest and status. Native checks live under `platforms`. A stale
+report, missing log, mismatched digest or unrelated commit cannot qualify the build.
+The script packages the Linux CLI and worker; it does not sign or publish them.
 
 The public website has an independent release path. Follow
 [the website export procedure](../commercial/site/README.md). Record the
