@@ -20,6 +20,7 @@ mod config;
 pub mod config_home;
 mod daemon_status;
 mod db_checkpoint;
+mod deployment;
 mod desktop_tickets;
 mod diagnostics;
 mod dictation;
@@ -183,6 +184,7 @@ struct Host {
     config: tokio::sync::RwLock<config::Settings>,
     // Under a launch override only, remember the last successfully read listen value.
     reload_lock: Mutex<Option<String>>,
+    deployment: deployment::Deployment,
     remote_listener: bool,
     tailscale: tailscale::Controller,
     password_checks: Arc<tokio::sync::Semaphore>,
@@ -409,14 +411,22 @@ async fn serve_inner(
         .open(runtime.join("host.lock"))?;
     lock.try_lock_exclusive()
         .context("another daemon is using this home")?;
-    let config = config::Settings::for_launch(&home, web.as_deref())?;
+    let config = config::Settings::for_launch(&home)?;
+    let deployment = deployment::Deployment::resolve(
+        &home,
+        &config.config,
+        listen.as_deref(),
+        web.as_deref(),
+        standalone,
+        standalone && supervisor.is_none(),
+    )?;
     let log_path = if standalone {
         operational_log::install(&home, config.log.resolve(&home)?)?
     } else {
         None
     };
-    let overridden_listen = listen.as_ref().map(|_| config.listen.clone());
-    let addr: std::net::SocketAddr = listen.unwrap_or_else(|| config.listen.clone()).parse()?;
+    let overridden_listen = deployment.listen_overridden.then(|| config.listen.clone());
+    let addr = deployment.address;
     ensure!(
         addr.ip().is_loopback() || config.allow_remote,
         "remote binding needs allowRemote in config.json and an authenticated transport"
@@ -456,7 +466,9 @@ async fn serve_inner(
         }
     };
     let pairing_issuer = config
-        .active_relay_url()
+        .relay_url
+        .as_deref()
+        .filter(|_| deployment.foreground_relay.unwrap_or(config.relay_enabled))
         .map(|relay| wire::pairing::Issuer::open(&home, &server_id, relay))
         .transpose()?;
     let host = Arc::new(Host {
@@ -499,6 +511,7 @@ async fn serve_inner(
         idle_runtime_cleanup: watch::channel(config.idle_runtime_cleanup).0,
         config: tokio::sync::RwLock::new(config),
         reload_lock: Mutex::new(overridden_listen),
+        deployment,
         remote_listener: !addr.ip().is_loopback(),
         stop,
         supervisor: supervisor
@@ -624,9 +637,9 @@ async fn serve_inner(
         router
     };
     let mut router = router.with_state(host.clone());
-    if let Some(dir) = web {
+    if let Some(dir) = &host.deployment.web {
         router = router
-            .fallback_service(ServeDir::new(&dir).fallback(ServeFile::new(dir.join("index.html"))));
+            .fallback_service(ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html"))));
     }
     router = router.layer(axum::middleware::from_fn_with_state(
         host.clone(),

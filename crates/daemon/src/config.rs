@@ -328,6 +328,8 @@ pub struct Config {
     pub relay_enabled: bool,
     pub relay_url: Option<String>,
     pub(crate) hostnames: Option<super::hostnames::Hostnames>,
+    #[serde(skip_serializing_if = "super::deployment::WebUi::is_default")]
+    pub(super) web_ui: super::deployment::WebUi,
     pub trusted_workspaces: Vec<String>,
     #[serde(skip_serializing)]
     pub forge: pilsner_forge::ForgeConfig,
@@ -366,6 +368,7 @@ impl Default for Config {
             relay_enabled: true,
             relay_url: None,
             hostnames: None,
+            web_ui: Default::default(),
             trusted_workspaces: Vec::new(),
             forge: Default::default(),
             voice: None,
@@ -401,11 +404,26 @@ impl Config {
 
     /// Preflight all operator configuration before stopping a working daemon.
     pub fn for_launch(home: &Path, web: Option<&Path>) -> Result<Self> {
-        let config = Settings::for_launch(home, web)?.config;
+        let (config, address) = Self::preflight_launch(home, None, web)?;
+        let mut config = config;
+        config.listen = address.to_string();
+        Ok(config)
+    }
+
+    /// Preflight using the same listener and web resolution as the standalone worker.
+    pub fn preflight_launch(
+        home: &Path,
+        listen: Option<&str>,
+        web: Option<&Path>,
+    ) -> Result<(Self, std::net::SocketAddr)> {
+        let config = Settings::for_launch(home)?.config;
+        let address =
+            super::deployment::Deployment::resolve(home, &config, listen, web, true, false)?
+                .address;
         let log = config.log.resolve(home)?;
         #[cfg(unix)]
         super::operational_log::preflight(home, &log)?;
-        Ok(config)
+        Ok((config, address))
     }
 
     /// Local reporting before there is a running worker's endpoint.
@@ -442,6 +460,7 @@ impl Config {
         let config: Self = serde_json::from_slice(bytes).context("invalid Pilsner config.json")?;
         let _: std::net::SocketAddr = config.listen.parse()?;
         config.log.validate()?;
+        config.web_ui.validate()?;
         ensure!(
             !config.mobile_push_delivery || cfg!(unix),
             "mobilePushDelivery requires a Unix host"
@@ -616,16 +635,10 @@ impl std::ops::Deref for Settings {
     }
 }
 impl Settings {
-    pub(super) fn for_launch(home: &Path, web: Option<&Path>) -> Result<Self> {
+    pub(super) fn for_launch(home: &Path) -> Result<Self> {
         let settings = Self::read(home)?;
         if let Some(url) = &settings.relay_url {
             pilsner_host_links::RelayEndpoint::parse(url)?;
-        }
-        if let Some(dir) = web {
-            ensure!(
-                dir.join("index.html").is_file(),
-                "web directory has no index.html"
-            );
         }
         Ok(settings)
     }

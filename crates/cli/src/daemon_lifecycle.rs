@@ -919,10 +919,12 @@ fn check_launch(home: &Path, start: &Launch) -> Outcome<()> {
 }
 
 fn check_launch_listener(home: &Path, start: &Launch, listener: Listener) -> Outcome<()> {
-    let config =
-        pilsner_daemon::Config::for_launch(home, start.web.as_deref()).map_err(|_| START_FAILED)?;
-    let listen = start.listen.as_deref().unwrap_or(&config.listen);
-    let addr = listen.parse::<SocketAddr>().map_err(|_| START_FAILED)?;
+    let (config, addr) = pilsner_daemon::Config::preflight_launch(
+        home,
+        start.listen.as_deref(),
+        start.web.as_deref(),
+    )
+    .map_err(|_| START_FAILED)?;
     if matches!(listener, Listener::Loopback) && !addr.ip().is_loopback() {
         return Err(DESKTOP_LISTENER);
     }

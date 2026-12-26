@@ -44,11 +44,34 @@ impl Host {
             restart.push("relayUrl");
         }
         if next.relay_enabled != current.relay_enabled {
-            restart.push("relayEnabled");
+            if self.deployment.foreground_relay.is_some() {
+                overrides.push("relayEnabled");
+            } else {
+                restart.push("relayEnabled");
+            }
         }
         if next.log != current.log {
             restart.push("log");
             next.config.log.clone_from(&current.config.log);
+        }
+        if next.web_ui.enabled != current.web_ui.enabled {
+            if self.deployment.web_enabled_overridden {
+                overrides.push("webUi.enabled");
+            } else {
+                restart.push("webUi.enabled");
+                next.config.web_ui.enabled = current.web_ui.enabled;
+            }
+        }
+        if next.web_ui.dist_dir != current.web_ui.dist_dir {
+            if self.deployment.web_dir_overridden {
+                overrides.push("webUi.distDir");
+            } else {
+                restart.push("webUi.distDir");
+                next.config
+                    .web_ui
+                    .dist_dir
+                    .clone_from(&current.web_ui.dist_dir);
+            }
         }
         // Never remove the password from an already-bound remote listener.
         if self.remote_listener && !next.password_configured() {
@@ -69,7 +92,9 @@ impl Host {
         }
         let saved_listen = std::mem::replace(&mut next.config.listen, current.listen.clone());
         next.config.allow_remote = current.allow_remote;
-        next.config.relay_enabled = current.relay_enabled;
+        if self.deployment.foreground_relay.is_none() {
+            next.config.relay_enabled = current.relay_enabled;
+        }
         next.config.relay_url.clone_from(&current.relay_url);
         let applied: Vec<_> = [
             (

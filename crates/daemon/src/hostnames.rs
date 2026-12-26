@@ -18,18 +18,7 @@ pub(crate) enum Hostnames {
 
 /// Convert the onboarding CLI's comma-separated patterns to the daemon config value.
 pub fn parse_hostnames(input: &str) -> Result<serde_json::Value> {
-    ensure!(input.len() <= 8192, "too many hostname patterns");
-    let input = input.trim();
-    if input.eq_ignore_ascii_case("true") {
-        return Ok(serde_json::Value::Bool(true));
-    }
-    let names = input
-        .split(',')
-        .map(|name| pattern(name.trim()))
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(|| anyhow::anyhow!("invalid hostname pattern"))?;
-    ensure!(names.len() <= 64, "too many hostname patterns");
-    Ok(serde_json::to_value(names)?)
+    Ok(serde_json::to_value(Hostnames::from_list(input)?)?)
 }
 
 fn dns_name(value: &str) -> bool {
@@ -70,6 +59,22 @@ fn pattern(raw: &str) -> Option<String> {
 }
 
 impl Hostnames {
+    pub(crate) fn from_list(input: &str) -> Result<Self> {
+        ensure!(input.len() <= 8192, "too many hostname patterns");
+        let input = input.trim();
+        if input.eq_ignore_ascii_case("true") {
+            return Ok(Self::Any(true));
+        }
+        let names = input
+            .split(',')
+            .map(|name| pattern(name.trim()))
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| anyhow::anyhow!("invalid hostname pattern"))?;
+        let result = Self::Names(names);
+        result.validate()?;
+        Ok(result)
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
         let Self::Names(names) = self else {
             ensure!(
@@ -86,11 +91,13 @@ impl Hostnames {
         Ok(())
     }
 
+    fn default_allows(host: &str) -> bool {
+        host.parse::<IpAddr>().is_ok() || host == "localhost" || host.ends_with(".localhost")
+    }
+
     fn allows(&self, host: &str) -> bool {
         matches!(self, Self::Any(true))
-            || host.parse::<IpAddr>().is_ok()
-            || host == "localhost"
-            || host.ends_with(".localhost")
+            || Self::default_allows(host)
             || matches!(self, Self::Names(names) if names.iter().filter_map(|name| pattern(name)).any(|name| {
                 if let Some(suffix) = name.strip_prefix('.') {
                     host == suffix
@@ -126,10 +133,12 @@ pub(crate) async fn check(
     request: Request,
     next: Next,
 ) -> Response {
-    let policy = host.config.read().await.hostnames.clone();
-    let Some(policy) = policy else {
+    let saved = host.config.read().await.hostnames.clone();
+    let extra = host.deployment.hostnames.as_ref();
+    let web_enabled = host.deployment.web.is_some();
+    if saved.is_none() && extra.is_none() && !web_enabled {
         return next.run(request).await;
-    };
+    }
     let mut headers = request.headers().get_all(HOST).iter();
     let header = match headers.next() {
         Some(raw) => match raw
@@ -158,7 +167,13 @@ pub(crate) async fn check(
         None => header,
     };
     match parts {
-        Some((name, _)) if policy.allows(&name) => next.run(request).await,
+        Some((name, _))
+            if saved.as_ref().is_some_and(|policy| policy.allows(&name))
+                || extra.is_some_and(|policy| policy.allows(&name))
+                || saved.is_none() && extra.is_none() && Hostnames::default_allows(&name) =>
+        {
+            next.run(request).await
+        }
         Some(_) => StatusCode::FORBIDDEN.into_response(),
         None => StatusCode::BAD_REQUEST.into_response(),
     }

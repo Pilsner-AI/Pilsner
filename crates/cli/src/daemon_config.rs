@@ -177,7 +177,7 @@ async fn local(path: &Path, op: Operation) -> std::result::Result<Value, Failure
 
     let restart = matches!(
         parts[0],
-        "listen" | "allowRemote" | "relayEnabled" | "relayUrl"
+        "listen" | "allowRemote" | "relayEnabled" | "relayUrl" | "webUi" | "log"
     );
     apply_saved(&home, restart).await
 }

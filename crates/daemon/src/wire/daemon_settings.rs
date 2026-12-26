@@ -71,7 +71,9 @@ pub(super) fn editable(h: &Host, actor: &Principal, local: bool) -> bool {
 }
 
 pub(super) fn relay_editable(h: &Host, actor: &Principal, local: bool) -> bool {
-    editable(h, actor, local) && pairing::authorized(h, actor, local)
+    h.deployment.foreground_relay.is_none()
+        && editable(h, actor, local)
+        && pairing::authorized(h, actor, local)
 }
 
 async fn view(h: &Host, actor: &Principal, local: bool) -> Edit<Value> {
