@@ -761,6 +761,27 @@ impl Store {
         tx.commit()?;
         Ok((id, rows))
     }
+    pub fn record_rejected_mock_prompt(
+        &mut self,
+        agent: &str,
+        prompt: &str,
+        error: &str,
+    ) -> Result<[Event; 2]> {
+        let tx = self.0.transaction()?;
+        // Keep the diagnostic exchange visible without acknowledging the failed submission.
+        let rows = [
+            append(&tx, agent, "handled_user_message", &json!({"text":prompt}))?,
+            append(
+                &tx,
+                agent,
+                "handled_assistant_message",
+                &json!({"text":format!("[System Error] {error}")}),
+            )?,
+        ];
+        tx.commit()?;
+        Ok(rows)
+    }
+
     pub fn pending(&self, agent: &str) -> Result<Vec<Pending>> {
         self.queue_rows(agent, false)
     }

@@ -429,6 +429,14 @@ impl Host {
                             let count = used.entry(fixture_key).or_default();
                             if *count < limit {
                                 *count += 1;
+                                drop(used);
+                                if !running {
+                                    for row in
+                                        db.record_rejected_mock_prompt(&id, prompt, message)?
+                                    {
+                                        let _ = events.send(serde_json::to_value(row)?);
+                                    }
+                                }
                                 anyhow::bail!("{message}");
                             }
                         }

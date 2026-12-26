@@ -100,8 +100,10 @@ const test = baseTest.extend<{
     const workspace = await seedWorkspace({
       repoPrefix: `message-submission-layout-${testInfo.workerIndex}-`,
     });
+    let runningAgentId: string | undefined;
     try {
       const agent = await createSettledMockAgent(workspace, "Message submission layout regression");
+      runningAgentId = agent.id;
       await appendSettledTimelineTurns(workspace.client, agent, 80);
       const image = await createSmallAssistantPng(workspace, {
         alt: "Existing timeline image",
@@ -120,7 +122,17 @@ const test = baseTest.extend<{
           "Emit settled assistant image Markdown: ![Existing timeline image](existing-timeline.png)",
       });
     } finally {
-      await workspace.cleanup();
+      try {
+        if (runningAgentId) {
+          const current = await workspace.client.fetchAgent({ agentId: runningAgentId });
+          if (current?.agent.status === "running") {
+            await workspace.client.cancelAgent(runningAgentId);
+            await workspace.client.waitForFinish(runningAgentId, 10_000);
+          }
+        }
+      } finally {
+        await workspace.cleanup();
+      }
     }
   },
   draftCreateScenario: async ({ page }, provide, testInfo) => {
