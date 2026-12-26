@@ -15,7 +15,10 @@ from parity import STATES, validate
 ROOT = Path(__file__).resolve().parents[1]
 MESHIFY = Path("/srv/meshify/.meshify-work")
 BUILD = MESHIFY / "build/pilsner"
-REQUIRED = ("pilsner", "pilsner-terminal-worker")
+REQUIRED = (
+    "pilsner", "pilsner-terminal-worker", "pilsner-mcp", "pilsner-automation",
+    "pilsner-hub", "pilsner-hub-connector", "pilsner-relay",
+)
 LEGAL = ("README.md", "LICENSE", "LICENSE-APACHE", "NOTICE")
 
 
@@ -76,7 +79,7 @@ def package_files(destination: Path, files: list[Path], epoch: int) -> None:
         pending = Path(staging) / "archive"
         with pending.open("wb") as raw, gzip.GzipFile(
             filename="", fileobj=raw, mode="wb", mtime=0
-        ) as zipped, tarfile.open(fileobj=zipped, mode="w") as archive:
+        ) as zipped, tarfile.open(fileobj=zipped, mode="w", format=tarfile.USTAR_FORMAT) as archive:
             for path in files:
                 info = tarfile.TarInfo(path.name)
                 info.mtime = epoch
@@ -90,7 +93,7 @@ def package_files(destination: Path, files: list[Path], epoch: int) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--release-dir", type=Path, required=True,
-                        help="release-profile directory containing the two binaries")
+                        help="release-profile directory containing the Community binaries")
     parser.add_argument("--output-dir", type=Path, default=BUILD / "release")
     parser.add_argument("--production", action="store_true",
                         help="require parity evidence before packaging")
