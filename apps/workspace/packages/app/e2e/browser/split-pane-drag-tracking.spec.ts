@@ -102,7 +102,7 @@ for (const hasTouch of [false, true]) {
       page,
     }) => {
       await page.setViewportSize({ width: 1600, height: 900 });
-      const creation = await createCreationScenario(page);
+      const creation = await createCreationScenario(page, { cleanupProjectWorkspaces: true });
       try {
         await creation.openWorkspaceForm("local");
         await creation.submitPrompt("Reply briefly.", "Create");

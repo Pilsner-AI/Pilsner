@@ -39,7 +39,7 @@ test.describe("New workspace: launch target memory", () => {
   let profileSeed: TerminalProfileSeed;
 
   test.beforeEach(async () => {
-    workspace = await seedWorkspace({ repoPrefix: "launch-memory-" });
+    workspace = await seedWorkspace({ repoPrefix: "launch-memory-", cleanupProjectWorkspaces: true });
     profileSeed = await seedTerminalProfiles([PROMPT_PROFILE]);
   });
 

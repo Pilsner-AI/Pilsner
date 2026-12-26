@@ -139,9 +139,9 @@ export async function retryNextAgentCreation(page: Page) {
   };
 }
 
-export async function createCreationScenario(page: Page) {
+export async function createCreationScenario(page: Page, options?: { cleanupProjectWorkspaces?: boolean }) {
   const requests = await observeCreationRequests(page);
-  const project = await seedWorkspace({ repoPrefix: "creation-idempotency-" });
+  const project = await seedWorkspace({ repoPrefix: "creation-idempotency-", ...options });
   let workspaceId = project.workspaceId;
   // Workspaces the scenario opens itself to evict the deck; they are not creations under test.
   const evictionWorkspaceIds = new Set<string>();

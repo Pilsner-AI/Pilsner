@@ -292,6 +292,8 @@ export async function seedWorkspace(options: {
   repo?: Parameters<typeof createTempGitRepo>[1];
   /** Set to false to seed a plain non-git directory instead of a git repo. */
   git?: boolean;
+  /** Close resources created by the browser in sibling fixture workspaces. */
+  cleanupProjectWorkspaces?: boolean;
 }): Promise<SeededWorkspace> {
   const project =
     options.git === false
@@ -327,15 +329,29 @@ export async function seedWorkspace(options: {
           // The Rust host refuses to archive a running workspace. Some UI
           // tests create the active mock through the page, not the seed client.
           if (process.env.PILSNER_E2E_BINARY) {
+            const active = options.cleanupProjectWorkspaces
+              ? (await client.fetchWorkspaces({ filter: { projectId: workspace.projectId } })).entries
+              : [workspace];
+            if (active.some((item) => item.projectId !== workspace.projectId)) {
+              throw new Error("Unexpected project in fixture cleanup");
+            }
+            const ids = new Set(active.map((item) => item.id));
             const { entries } = await client.fetchAgents({ scope: "active" });
             for (const { agent } of entries) {
-              if (
-                agent.workspaceId === workspace.id &&
-                agent.provider === "mock" &&
-                agent.status === "running"
-              ) {
+              if (!agent.workspaceId || !ids.has(agent.workspaceId)) continue;
+              if (agent.provider === "mock" && agent.status === "running") {
                 await client.cancelAgent(agent.id);
                 await client.waitForFinish(agent.id, 10_000);
+              }
+              if (options.cleanupProjectWorkspaces) await client.archiveAgent(agent.id);
+            }
+            if (options.cleanupProjectWorkspaces) {
+              for (const workspaceId of ids) {
+                const { terminals } = await client.listTerminals(undefined, undefined, { workspaceId });
+                for (const terminal of terminals) {
+                  const result = await client.killTerminal(terminal.id);
+                  if (result.error) throw new Error(result.error);
+                }
               }
             }
           }

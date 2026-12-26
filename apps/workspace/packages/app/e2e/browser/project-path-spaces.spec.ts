@@ -32,14 +32,21 @@ const test = base.extend<{ projectWithTrailingSpace: string }>({
       const added = await client.addProject(repoPath);
       expect(added.error).toBeNull();
       const projectId = added.project!.projectId;
+      let workspaceId: string | undefined;
       try {
         const created = await client.createWorkspace({
           source: { kind: "directory", path: repoPath, projectId },
         });
         expect(created.error).toBeNull();
-        await provide(created.workspace!.id);
+        workspaceId = created.workspace!.id;
+        await provide(workspaceId);
       } finally {
-        await client.removeProject(projectId);
+        if (process.env.PILSNER_E2E_BINARY && workspaceId) {
+          const archived = await client.archiveWorkspace(workspaceId);
+          expect(archived.error).toBeNull();
+        } else {
+          await client.removeProject(projectId);
+        }
       }
     } finally {
       await rm(root, { recursive: true, force: true });
