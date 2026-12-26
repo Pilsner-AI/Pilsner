@@ -53,7 +53,19 @@ export async function seedMockAgentWorkspace(
       workspaceId: workspace.workspaceId,
       cwd: workspace.repoPath,
       client: workspace.client,
-      cleanup: workspace.cleanup,
+      cleanup: async () => {
+        try {
+          if (process.env.PILSNER_E2E_BINARY) {
+            const current = await workspace.client.fetchAgent({ agentId: agent.id });
+            if (current?.agent.status === "running") {
+              await workspace.client.cancelAgent(agent.id);
+              await workspace.client.waitForFinish(agent.id, 10_000);
+            }
+          }
+        } finally {
+          await workspace.cleanup();
+        }
+      },
     };
   } catch (error) {
     await workspace.cleanup();

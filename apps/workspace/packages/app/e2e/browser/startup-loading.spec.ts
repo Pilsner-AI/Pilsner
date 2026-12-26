@@ -14,7 +14,9 @@ const MERMAID_RUNTIME = /mermaid\/runtime\/html\.gen\.ts$/;
 const KATEX = /\/katex\.m?js$/;
 
 const PLAIN_TEXT_REPLY_PROMPT = "Emit 1 assistant messages before synthetic user message.";
-const PLAIN_TEXT_REPLY = "Synthetic pre-echo message 1";
+const PLAIN_TEXT_REPLY = process.env.PILSNER_E2E_BINARY
+  ? `Fixture received: ${PLAIN_TEXT_REPLY_PROMPT}`
+  : "Synthetic pre-echo message 1";
 
 test.describe("Startup loading presentation", () => {
   test("mobile reconnect preserves the saved host shell", async ({ page }) => {

@@ -8,10 +8,10 @@ declare module "vitest" {
   }
 }
 
-function openPasswordlessRelayConnection(url: string): Promise<WebSocket> {
+function openBrowserConnection(url: string, protocols?: string[]): Promise<WebSocket> {
   const socket = createAppWebSocketFactory()(url, {
     headers: {},
-    protocols: undefined,
+    protocols,
   });
 
   return new Promise((resolve, reject) => {
@@ -33,8 +33,18 @@ function openPasswordlessRelayConnection(url: string): Promise<WebSocket> {
 
 describe("browser WebSocket transport", () => {
   test("opens a passwordless relay-style connection when the server selects no subprotocol", async () => {
-    const socket = await openPasswordlessRelayConnection(inject("passwordlessRelayUrl"));
+    const socket = await openBrowserConnection(inject("passwordlessRelayUrl"));
 
+    try {
+      expect(socket.protocol).toBe("");
+    } finally {
+      socket.close();
+    }
+  });
+  test("lets hello report a rejected password when no subprotocol is negotiated", async () => {
+    const socket = await openBrowserConnection(inject("passwordlessRelayUrl"), [
+      "paseo.bearer.synthetic-password",
+    ]);
     try {
       expect(socket.protocol).toBe("");
     } finally {

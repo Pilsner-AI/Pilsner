@@ -20,7 +20,7 @@ import {
 } from "@/screens/workspace/terminals/state";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 import { buildDraftStoreKey } from "@/stores/draft-keys";
-import { hasUnsavedDraft, useDraftStore } from "@/stores/draft-store";
+import { flushDraftPersistStorage, hasUnsavedDraft, useDraftStore } from "@/stores/draft-store";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import {
   canDismissPaneInLayout,
@@ -709,6 +709,9 @@ export function createWorkspaceTabClose(ports: WorkspaceTabClosePorts) {
       }
     }
 
+    // Archiving can finish before the typing checkpoint timer fires. Complete
+    // the pending write before the tab disappears and a reload can follow.
+    await flushDraftPersistStorage();
     const { tabState, ...position } = captureTabSnapshot(workspaceKey, tabId);
     const agentSnapshot = getAgent(serverId, agentId) ?? undefined;
     bumpAgentRecoveryEpoch(serverId, agentId);
@@ -919,6 +922,9 @@ export function createWorkspaceTabClose(ports: WorkspaceTabClosePorts) {
       return false;
     }
 
+    if (tabsToClose.some((tab) => tab.target.kind === "agent")) {
+      await flushDraftPersistStorage();
+    }
     const batchId = `batch-${++nextEntryId}`;
     const tabSnapshots = tabsToClose.map((tab) => {
       const { tabState, ...position } = captureTabSnapshot(workspaceKey, tab.tabId);

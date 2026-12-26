@@ -12,12 +12,14 @@ import { addProjectFlow, addProjectFlowInput, expectAddProjectTab } from "./add-
 import { connectDaemonClient } from "./daemon-client-loader";
 import { buildCreateAgentPreferences, buildSeededHost } from "./daemon-registry";
 import { startIsolatedHostDaemon, type IsolatedHostDaemonOptions } from "./isolated-host-daemon";
+import { installRustHostBridge } from "./rust-host";
 
 /** Points a fresh browser profile at one host, with no first-run record and no app settings. */
 export async function openAppAsNewUser(
   page: Page,
   host: { serverId: string; port: number },
 ): Promise<void> {
+  await installRustHostBridge(page, host.port);
   const seededHost = buildSeededHost({
     serverId: host.serverId,
     endpoint: `127.0.0.1:${host.port}`,
@@ -239,7 +241,7 @@ export async function startSetupHost(
     mutableRelay: options.mutableRelay,
   });
   return {
-    serverId,
+    serverId: daemon.serverId,
     port: daemon.port,
     close: async () => {
       await daemon.close();
@@ -273,6 +275,27 @@ async function seedClaudeHistory(cwds: readonly string[]): Promise<string> {
 }
 
 function claudeOnlyConfig(options: { withBrokenProvider: boolean }) {
+  if (process.env.PILSNER_E2E_BINARY) {
+    return {
+      providers: {
+        codex: { disabled: true },
+        copilot: { disabled: true },
+        omp: { disabled: true },
+        opencode: { disabled: true },
+        pi: { disabled: true },
+        ...(options.withBrokenProvider
+          ? {
+              "broken-acp": {
+                adapter: "acp",
+                command: "missing-agent-command",
+                args: ["acp"],
+                label: "Broken ACP",
+              },
+            }
+          : {}),
+      },
+    };
+  }
   const brokenProvider = {
     "broken-acp": {
       extends: "acp",

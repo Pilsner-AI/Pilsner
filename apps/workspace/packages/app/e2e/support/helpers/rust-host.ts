@@ -28,14 +28,15 @@ export function rustHostTicket(port: number): string | undefined {
   }
 }
 
-export async function installRustHostBridge(page: Page, port: number): Promise<void> {
+export async function installRustHostBridge(page: Page, port: number, baseURL?: string): Promise<void> {
   if (!process.env.PILSNER_E2E_BINARY) return;
   const context = page.context();
   if (installed.has(context)) return;
-  const origin = `http://localhost:${process.env.E2E_METRO_PORT}`;
+  const origin = new URL(baseURL ?? `http://localhost:${process.env.E2E_METRO_PORT}`).origin;
+  if (!/^http:\/\/localhost:\d+$/u.test(origin)) throw new Error("Unexpected test origin");
   await context.exposeBinding("pilsnerFixtureTicket", ({ frame }, target: string) => {
     if (frame.parentFrame() || new URL(frame.url()).origin !== origin) return undefined;
-    const match = /^localhost:(\d+)$/u.exec(target);
+    const match = /^127\.0\.0\.1:(\d+)$/u.exec(target);
     return match ? rustHostTicket(Number(match[1])) : undefined;
   });
   await context.addInitScript(
@@ -58,7 +59,7 @@ export async function installRustHostBridge(page: Page, port: number): Promise<v
           target === current ? bridge.pilsnerFixtureTicket(target) : undefined,
       };
     },
-    { origin, listen: `localhost:${port}` },
+    { origin, listen: `127.0.0.1:${port}` },
   );
   installed.add(context);
 }

@@ -351,7 +351,7 @@ export async function seedSavedSettingsHosts(
   );
 
   if (process.env.PILSNER_E2E_BINARY) {
-    const listen = hosts[0]!.endpoint.replace(/^127\.0\.0\.1/u, "localhost");
+    const listen = hosts[0]!.endpoint.replace(/^localhost:/u, "127.0.0.1:");
     await page.evaluate((nextListen) => {
       const bridge = (globalThis as { pilsnerLocalHost?: { setCurrent?: (listen: string) => void } })
         .pilsnerLocalHost;

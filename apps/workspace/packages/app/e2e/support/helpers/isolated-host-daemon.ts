@@ -44,6 +44,7 @@ export interface IsolatedHostDaemonOptions {
   /** Written to the daemon's config.json; `mutableRelay` adds `daemon.relay` to it. */
   config?: { daemon?: Record<string, unknown>; [key: string]: unknown };
   environment?: NodeJS.ProcessEnv;
+  password?: string;
   mutableRelay?: {
     enabled: boolean;
     endpoint?: string;
@@ -237,6 +238,10 @@ export async function startIsolatedHostDaemon(
     const saved = existsSync(configPath) ? JSON.parse(await readFile(configPath, "utf8")) : {};
     const config = { ...saved, ...options.config };
     if (!config.providers) config.providers = { mock: mockProvider };
+    if (options.password) {
+      config.passwordFile = path.join(paseoHome, "fixture-password");
+      await writeFile(config.passwordFile, options.password, { mode: 0o600, flag: "wx" });
+    }
     if (options.mutableRelay) {
       const relay = options.mutableRelay;
       config.relayUrl = `ws://${relay.endpoint ?? "127.0.0.1:9"}`;
@@ -288,6 +293,7 @@ export async function startIsolatedHostDaemon(
       env: withDisabledE2ESpeechEnv({
         ...process.env,
         ...options.environment,
+        PASEO_PASSWORD: process.env.PILSNER_E2E_BINARY ? undefined : options.password,
         PASEO_HOME: paseoHome,
         PASEO_SERVER_ID: serverId,
         PASEO_LISTEN: `127.0.0.1:${port}`,

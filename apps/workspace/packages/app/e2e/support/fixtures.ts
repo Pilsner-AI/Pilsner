@@ -123,7 +123,7 @@ const test = daemonTest.extend<{
   e2eOnboardingCompleted: [true, { option: true }],
   e2eSeedDefaultHost: [true, { option: true }],
   paseoE2ESetup: [
-    async ({ page, e2eOnboardingCompleted, e2eSeedDefaultHost }, provide, testInfo) => {
+    async ({ page, baseURL, e2eOnboardingCompleted, e2eSeedDefaultHost }, provide, testInfo) => {
       const daemonPort = getE2EDaemonPort();
       const metroPort = process.env.E2E_METRO_PORT;
       if (!metroPort) {
@@ -167,7 +167,7 @@ const test = daemonTest.extend<{
         });
         const createAgentPreferences = buildCreateAgentPreferences();
 
-        await installRustHostBridge(page, Number(daemonPort));
+        await installRustHostBridge(page, Number(daemonPort), baseURL);
 
         await page.addInitScript(
           ({ daemon, preferences, seedNonce: nonce, extraHostsKey, onboardingCompleted }) => {

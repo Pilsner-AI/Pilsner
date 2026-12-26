@@ -8,7 +8,35 @@ interface ProjectClient {
   close(): Promise<void>;
   createPaseoWorktree?: (...args: unknown[]) => Promise<OwnedResourceResult>;
   createWorkspace?: (...args: unknown[]) => Promise<OwnedResourceResult>;
+  fetchWorkspaces(options: { filter: { projectId: string } }): Promise<{
+    entries: Array<{ id: string; projectId: string }>;
+  }>;
+  archiveWorkspace(id: string): Promise<{ archivedAt: string | null; error: string | null }>;
   removeProject(projectId: string): Promise<unknown>;
+}
+
+async function disposeProject(client: ProjectClient, projectId: string): Promise<void> {
+  try {
+    await client.removeProject(projectId);
+  } catch (error) {
+    if (
+      !process.env.PILSNER_E2E_BINARY ||
+      !(error instanceof Error) ||
+      error.message !== "project still has workspaces or workspace-linked automation"
+    ) {
+      throw error;
+    }
+    // Rust preserves populated projects. Archive the owned workspaces; the
+    // disposable worker home owns their history until the worker shuts down.
+    const active = () => client.fetchWorkspaces({ filter: { projectId } });
+    const { entries } = await active();
+    for (const workspace of entries) {
+      if (workspace.projectId !== projectId) throw new Error("Unexpected project in cleanup");
+      const result = await client.archiveWorkspace(workspace.id);
+      if (result.error || !result.archivedAt) throw new Error(result.error ?? "Archive failed");
+    }
+    if ((await active()).entries.length) throw new Error("Fixture workspaces still active");
+  }
 }
 
 /**
@@ -51,10 +79,11 @@ export function withProjectOwnership<Client extends object>(client: Client): Cli
         return async () => {
           if (closed) return;
           closed = true;
-          for (const projectId of projectIds) {
-            await target.removeProject(projectId).catch(() => undefined);
+          try {
+            for (const projectId of projectIds) await disposeProject(target, projectId);
+          } finally {
+            await target.close();
           }
-          await target.close();
         };
       }
       const value = Reflect.get(target, property, target);
