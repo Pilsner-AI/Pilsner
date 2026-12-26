@@ -61,20 +61,32 @@ jobs:
             route)
               depth=32
               git sparse-checkout set scripts/ci .github/workflows deploy/community deploy/enterprise ;;
-            private|resolve)
+            resolve)
+              git sparse-checkout set scripts/ci crates enterprise enterprise-host commercial/billing commercial/issuer ;;
+            private)
               git sparse-checkout set scripts crates enterprise enterprise-host commercial/billing commercial/issuer commercial/site ;;
           esac
-          fetch=(--no-tags --no-recurse-submodules --depth="$depth")
-          if git config --bool --get core.sparseCheckout | grep -qx true; then
-            fetch+=(--filter=blob:none)
+          fetch=(--no-tags --no-recurse-submodules --depth="$depth" --filter=blob:none)
+          retry() {
+            local attempt
+            for attempt in 1 2 3; do
+              if "$@"; then return 0; fi
+              if (( attempt == 3 )); then return 1; fi
+              sleep "$((attempt * 4))"
+            done
+          }
+          retry git fetch "${fetch[@]}" origin "$GITHUB_SHA"
+          if ! git config --bool --get core.sparseCheckout | grep -qx true; then
+            # Retry only the interrupted batch on runners with unreliable large transfers.
+            git ls-tree -r "$GITHUB_SHA" | awk '$2 == "blob" { print $3 }' |
+              LC_ALL=C sort -u | split -l 512 - .git/checkout-batch-
+            fetch_batch() {
+              git -c fetch.negotiationAlgorithm=noop fetch --quiet --no-tags --no-write-fetch-head \
+                --no-recurse-submodules --filter=blob:none --stdin origin < "$1"
+            }
+            for batch in .git/checkout-batch-*; do retry fetch_batch "$batch"; done
           fi
-          for attempt in 1 2 3; do
-            if git fetch "${fetch[@]}" origin "$GITHUB_SHA" && git switch --quiet --detach "$GITHUB_SHA"; then
-              break
-            fi
-            if (( attempt == 3 )); then exit 1; fi
-            sleep "$((attempt * 4))"
-          done
+          retry git switch --quiet --detach "$GITHUB_SHA"
           test "$(git rev-parse --verify HEAD)" = "$GITHUB_SHA"
           echo "directory=$root" >> "$GITHUB_OUTPUT"
       - name: Select jobs and verify runner

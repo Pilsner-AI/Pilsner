@@ -8,8 +8,9 @@ permissions:
   contents: read
 jobs:
   resolve:
+    if: github.ref == 'refs/heads/main'
     runs-on: [self-hosted, Linux, X64, dependency-submission]
-    timeout-minutes: 15
+    timeout-minutes: 35
     outputs:
       graph: ${{ steps.snapshot.outputs.graph }}
     steps:
@@ -46,20 +47,32 @@ jobs:
             route)
               depth=32
               git sparse-checkout set scripts/ci .github/workflows deploy/community deploy/enterprise ;;
-            private|resolve)
+            resolve)
+              git sparse-checkout set scripts/ci crates enterprise enterprise-host commercial/billing commercial/issuer ;;
+            private)
               git sparse-checkout set scripts crates enterprise enterprise-host commercial/billing commercial/issuer commercial/site ;;
           esac
-          fetch=(--no-tags --no-recurse-submodules --depth="$depth")
-          if git config --bool --get core.sparseCheckout | grep -qx true; then
-            fetch+=(--filter=blob:none)
+          fetch=(--no-tags --no-recurse-submodules --depth="$depth" --filter=blob:none)
+          retry() {
+            local attempt
+            for attempt in 1 2 3; do
+              if "$@"; then return 0; fi
+              if (( attempt == 3 )); then return 1; fi
+              sleep "$((attempt * 4))"
+            done
+          }
+          retry git fetch "${fetch[@]}" origin "$GITHUB_SHA"
+          if ! git config --bool --get core.sparseCheckout | grep -qx true; then
+            # Retry only the interrupted batch on runners with unreliable large transfers.
+            git ls-tree -r "$GITHUB_SHA" | awk '$2 == "blob" { print $3 }' |
+              LC_ALL=C sort -u | split -l 512 - .git/checkout-batch-
+            fetch_batch() {
+              git -c fetch.negotiationAlgorithm=noop fetch --quiet --no-tags --no-write-fetch-head \
+                --no-recurse-submodules --filter=blob:none --stdin origin < "$1"
+            }
+            for batch in .git/checkout-batch-*; do retry fetch_batch "$batch"; done
           fi
-          for attempt in 1 2 3; do
-            if git fetch "${fetch[@]}" origin "$GITHUB_SHA" && git switch --quiet --detach "$GITHUB_SHA"; then
-              break
-            fi
-            if (( attempt == 3 )); then exit 1; fi
-            sleep "$((attempt * 4))"
-          done
+          retry git switch --quiet --detach "$GITHUB_SHA"
           test "$(git rev-parse --verify HEAD)" = "$GITHUB_SHA"
           echo "directory=$root" >> "$GITHUB_OUTPUT"
       - name: Resolve locked dependency graph
@@ -69,10 +82,18 @@ jobs:
           set -euo pipefail
           python3 -B scripts/ci/check_storage.py
           image=rust:1.100.1-bookworm
+          container="pilsner-graph-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           source_volume=$(docker volume create)
-          trap 'docker volume rm "$source_volume" >/dev/null' EXIT
+          cleanup() {
+            docker container rm -f "$container" >/dev/null 2>&1 || true
+            docker volume rm "$source_volume" >/dev/null
+          }
+          trap cleanup EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
           bash scripts/ci/source-volume.sh "$image" "$source_volume" dependencies
-          docker run --rm --network host \
+          docker run --name "$container" --rm --network host -e RUSTUP_TOOLCHAIN=1.100.1 \
+            --mount "type=volume,source=pilsner-graph-$GITHUB_REPOSITORY_ID-registry,target=/usr/local/cargo/registry,volume-nocopy" \
             --mount "type=volume,source=$source_volume,target=/source,readonly,volume-nocopy" \
             -w /source -e GITHUB_SHA -e GITHUB_REF -e GITHUB_RUN_ID \
             "$image" python3 -B scripts/cargo_snapshot.py > "$RUNNER_TEMP/snapshot.json"
