@@ -98,7 +98,7 @@ export function getDesktopBrowserHostRegistration(): BrowserHostRegistration | n
     hostKind: "desktop app",
     label: desktop.browserHostLabel,
     instanceId: desktop.browserHostInstanceId,
-    supportedCommands: [...BROWSER_AUTOMATION_COMMAND_NAMES],
+    supportedCommands: desktop.browserAutomationCommands ?? [...BROWSER_AUTOMATION_COMMAND_NAMES],
   };
 }
 

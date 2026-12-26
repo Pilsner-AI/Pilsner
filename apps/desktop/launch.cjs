@@ -1,6 +1,7 @@
 /* Pilsner's local renderer launcher. The inherited Electron integration remains in apps/workspace. */
 const { app, BrowserWindow, ipcMain, protocol } = require("electron");
 const { installProjection } = require("./projection.cjs");
+const { installBrowser } = require("./browser.cjs");
 const { startDesktopBridge } = require("./stdio-bridge.cjs");
 const { desktopRoute, assets, local, matchesRenderer, scheme } = require("./renderer.cjs");
 const { join, resolve } = require("node:path");
@@ -17,6 +18,7 @@ app.setAppUserModelId("app.pilsner.desktop");
 
 let renderer;
 let bridge;
+let registerBrowser;
 const registered = new WeakSet();
 const bundledRenderer = !process.env.PILSNER_DESKTOP_RENDERER &&
   (app.isPackaged || !!process.env.PILSNER_DESKTOP_CLI);
@@ -104,6 +106,7 @@ async function connectLocal() {
       return null;
     }
   });
+  registerBrowser = installBrowser(ipcMain, mayUseLocalHost, () => bridge?.serverId);
 }
 
 function open(route = null) {
@@ -120,6 +123,7 @@ function open(route = null) {
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
+      webviewTag: Boolean(registerBrowser),
       preload: join(__dirname, "preload.cjs"),
       additionalArguments: [
         ...(registerProjection ? ["--pilsner-native-projection"] : []),
@@ -129,6 +133,7 @@ function open(route = null) {
   });
   registered.add(window.webContents);
   registerProjection?.(window.webContents, renderer);
+  registerBrowser?.(window.webContents);
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event, destination) => {
     if (!matchesRenderer(destination, renderer)) event.preventDefault();

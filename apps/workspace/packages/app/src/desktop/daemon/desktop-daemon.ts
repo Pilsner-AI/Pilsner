@@ -179,7 +179,8 @@ function parseDesktopUpdaterDiagnostics(raw: unknown): DesktopUpdaterDiagnostics
 }
 
 export function shouldUseDesktopDaemon(): boolean {
-  return isElectronRuntime();
+  // The Pilsner shell owns its daemon through the one-use ticket bridge.
+  return isElectronRuntime() && !("pilsnerLocalHost" in globalThis);
 }
 
 export async function getDesktopDaemonStatus(): Promise<DesktopDaemonStatus> {

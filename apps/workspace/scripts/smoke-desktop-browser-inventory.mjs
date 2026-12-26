@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+
+const [desktop, binary] = process.argv.slice(2);
+assert.ok(desktop && binary, "Pass the packaged desktop and its Rust CLI");
+const require = createRequire(import.meta.url);
+const { _electron } = require("playwright");
+const { WebSocket } = require("ws");
+const profile = mkdtempSync(join(tmpdir(), "pilsner-browser-inventory-"));
+const home = join(profile, "host");
+const env = { ...process.env, PILSNER_HOME: home, PILSNER_DESKTOP_LOCAL: "1",
+  XDG_CONFIG_HOME: join(profile, "config"), XDG_CACHE_HOME: join(profile, "cache"),
+  XDG_DATA_HOME: join(profile, "data") };
+delete env.PILSNER_DESKTOP_RENDERER;
+const cli = (...args) => JSON.parse(execFileSync(binary, ["--home", home, "--json", ...args],
+  { env, timeout: 20000, encoding: "utf8" }));
+const guest = createServer((_request, response) => {
+  response.setHeader("Content-Type", "text/html");
+  response.end("<!doctype html><title>Disposable browser inventory fixture</title><p>Local page</p>");
+});
+let app;
+let socket;
+try {
+  mkdirSync(home, { mode: 0o700 });
+  const paths = ["Orchard", "Garden"].map(name => join(profile, name));
+  for (const path of paths) mkdirSync(path);
+  writeFileSync(join(home, "config.json"), JSON.stringify({
+    listen: "127.0.0.1:0",
+    providers: Object.fromEntries(["claude", "codex", "copilot", "omp", "opencode", "pi"]
+      .map(name => [name, { disabled: true, probe: false }])),
+  }), { mode: 0o600 });
+  guest.listen(0, "127.0.0.1");
+  await once(guest, "listening");
+  const localUrl = `http://127.0.0.1:${guest.address().port}/fixture`;
+  app = await _electron.launch({ executablePath: desktop, env, timeout: 45000 });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(15000);
+  const { listen } = JSON.parse(readFileSync(join(home, "runtime/endpoint.json"), "utf8"));
+  const [target, other] = paths.map(path => cli("workspace", "create", path));
+  const targetRow = page.locator('[data-testid^="sidebar-workspace-row-"]').filter({ hasText: "Orchard", visible: true }).first();
+  try {
+    await targetRow.click();
+    await page.getByTestId("workspace-new-tab-button").filter({ visible: true }).first().click();
+    await page.getByRole("menuitem", { name: /Browser/i }).first().click();
+  } catch (error) {
+    console.error((await page.locator("body").ariaSnapshot()).slice(0, 3500));
+    throw error;
+  }
+  const address = page.getByRole("textbox", { name: "Browser URL" });
+  await address.fill(localUrl);
+  await address.press("Enter");
+  const credential = readFileSync(join(home, "runtime/local-credential"), "utf8").trim();
+  socket = new WebSocket(`ws://${listen}/ws`);
+  await once(socket, "open");
+  const frames = [];
+  socket.on("message", raw => frames.push(JSON.parse(raw.toString())));
+  socket.send(JSON.stringify({ type: "hello", clientType: "cli", clientId: "browser-inventory-smoke",
+    protocolVersion: 1, auth: { kind: "localCredential", token: credential } }));
+  let seq = 0;
+  async function inventory(workspaceId) {
+    const requestId = String(++seq);
+    socket.send(JSON.stringify({ type: "session", message: {
+      type: "browser.tabs.list.request", workspaceId, requestId,
+    } }));
+    for (let i = 0; i < 100; i++) {
+      const reply = frames.find(frame => frame.message?.payload?.requestId === requestId);
+      if (reply) {
+        assert.equal(reply.message.type, "browser.tabs.list.response");
+        return reply.message.payload.tabs;
+      }
+      await delay(50);
+    }
+    throw new Error("No inventory response");
+  }
+  let tabs;
+  for (let attempt = 0; attempt < 40; attempt++) {
+    tabs = await inventory(target.id);
+    if (tabs.some(tab => tab.title === "Disposable browser inventory fixture")) break;
+    await delay(100);
+  }
+  if (tabs.length !== 1) {
+    console.error("Electron browser state", await page.evaluate(() => [...document.querySelectorAll("webview")]
+      .map(guest => ({ partition: guest.getAttribute("partition"), src: guest.getAttribute("src"),
+        registered: guest.dataset.registeredPartition, url: (() => { try { return guest.getURL(); } catch { return null; } })() }))));
+    console.error((await page.locator("body").ariaSnapshot()).slice(-3500));
+  }
+  assert.equal(tabs.length, 1);
+  assert.equal(tabs[0].url, localUrl);
+  assert.equal(tabs[0].title, "Disposable browser inventory fixture");
+  assert.equal(tabs[0].workspaceId, target.id);
+  assert.deepEqual(await inventory(other.id), []);
+  console.log("PASS: packaged Electron reported the local page only in its owning Rust workspace");
+} finally {
+  socket?.close();
+  if (app) await app.close();
+  try { cli("daemon", "stop"); } catch {}
+  guest.close();
+  rmSync(profile, { recursive: true, force: true });
+}

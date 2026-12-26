@@ -265,6 +265,7 @@ export interface DesktopHostBridge {
   windowChromeMode?: string;
   browserHostLabel?: string;
   browserHostInstanceId?: string;
+  browserAutomationCommands?: Parameters<import("@getpaseo/client/internal/daemon-client").DaemonClient["registerBrowserHost"]>[0]["supportedCommands"];
   invoke?: DesktopInvokeBridge["invoke"];
   getPendingOpenProject?: () => Promise<string | null>;
   agentNavigation?: DesktopAgentNavigationBridge;

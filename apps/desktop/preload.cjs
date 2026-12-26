@@ -18,6 +18,18 @@ if (process.isMainFrame && initial) {
       ? ipcRenderer.invoke("pilsner:desktop:ticket", target)
       : Promise.resolve(null),
   });
+  contextBridge.exposeInMainWorld("paseoDesktop", {
+    browserHostLabel: "Pilsner Desktop",
+    browserAutomationCommands: ["list_tabs"],
+    browser: {
+      profilePartition: "persist:paseo-browser",
+      registerAttachedBrowser: input => ipcRenderer.invoke("pilsner:browser:register", input),
+      unregisterWorkspaceBrowser: id => ipcRenderer.invoke("pilsner:browser:unregister", id),
+      setWorkspaceActiveBrowser: input => ipcRenderer.invoke("pilsner:browser:active", input),
+      executeAutomationCommand: (request, context) =>
+        ipcRenderer.invoke("pilsner:browser:inventory", request, context),
+    },
+  });
 }
 
 if (
