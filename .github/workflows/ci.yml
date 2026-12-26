@@ -93,15 +93,21 @@ jobs:
             git cat-file blob "$GITHUB_SHA:scripts/ci/download_archive.py" > .git/download_archive.py || return 1
             # Only the runner sees the repository credential. Pass the short-lived
             # archive URL on stdin; keep it out of arguments and container metadata.
-            local url
-            url=$(printf 'Authorization: Bearer %s\n' "$CHECKOUT_TOKEN" |
-              curl -q --silent --show-error --fail --proto '=https' --header @- \
-                --connect-timeout 12 --max-time 40 --retry 1 --output /dev/null --write-out '%{redirect_url}' \
-                "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA") || return 1
-            [[ "$url" =~ ^https://codeload\.github\.com/[a-zA-Z0-9.%_/?=~:+\&-]+$ ]] || return 1
-            printf '%s\n' "$url" | python3 -IB .git/download_archive.py .git/source.tar.gz || return 1
-            env -u CHECKOUT_TOKEN -u GIT_ASKPASS GIT_NO_LAZY_FETCH=1 \
-              python3 -IB .git/archive_blobs.py "$GITHUB_SHA" .git/source.tar.gz
+            local url attempt
+            for attempt in 1 2 3; do
+              url=$(printf 'Authorization: Bearer %s\n' "$CHECKOUT_TOKEN" |
+                curl -q --silent --show-error --fail --proto '=https' --header @- \
+                  --connect-timeout 12 --max-time 40 --retry 1 --output /dev/null --write-out '%{redirect_url}' \
+                  "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA") || continue
+              [[ "$url" =~ ^https://codeload\.github\.com/[a-zA-Z0-9.%_/?=~:+\&-]+$ ]] || continue
+              if printf '%s\n' "$url" | python3 -IB .git/download_archive.py .git/source.tar.gz && \
+                env -u CHECKOUT_TOKEN -u GIT_ASKPASS GIT_NO_LAZY_FETCH=1 \
+                  python3 -IB .git/archive_blobs.py "$GITHUB_SHA" .git/source.tar.gz; then
+                return 0
+              fi
+              sleep "$((attempt * 2))"
+            done
+            return 1
           }
           if [[ "$GITHUB_JOB" != route ]]; then
             missing=$(wc -l < .git/missing-blobs)

@@ -97,7 +97,12 @@ def download(url: str, output: Path) -> None:
                     raise ValueError("archive exceeds size limit") from error
             if attempt + 1 == ATTEMPTS:
                 raise RuntimeError("archive transfer did not complete") from error
-        except (HTTPError, URLError, TimeoutError, OSError) as error:
+        except HTTPError as error:
+            if error.code in (404, 410):
+                raise RuntimeError("archive URL expired") from error
+            if attempt + 1 == ATTEMPTS:
+                raise RuntimeError("archive transfer did not complete") from error
+        except (URLError, TimeoutError, OSError) as error:
             if attempt + 1 == ATTEMPTS:
                 raise RuntimeError("archive transfer did not complete") from error
         time.sleep(min(2.0, 0.1 * (attempt + 1)))
