@@ -34,7 +34,8 @@ it("keeps binary attachments and metadata across store connections", async () =>
       expect(response.headers.get("content-type")).toBe("application/pdf");
       expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
     } finally {
-      await second.releasePreviewUrl({ url });
+      expect(second.releasePreviewUrl).toBeTypeOf("function");
+      await second.releasePreviewUrl?.({ attachment, url });
     }
   } finally {
     await second.delete({ attachment });
