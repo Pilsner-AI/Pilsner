@@ -170,6 +170,10 @@ fn pg_query(query: &str) -> String {
             "json_each(?2)",
             "json_array_elements_text(CAST(CAST(?2 AS TEXT) AS JSON))",
         )
+        .replace(
+            "json_each(pw.workspaces)",
+            "jsonb_array_elements_text(CAST(pw.workspaces AS JSONB)) AS workspaces(value)",
+        )
         .replace('?', "$")
 }
 

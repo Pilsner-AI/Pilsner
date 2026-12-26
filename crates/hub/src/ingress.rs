@@ -23,6 +23,7 @@ pub struct NativeIngress {
     linear: Option<Endpoint<Vec<u8>>>,
     discord: Option<Endpoint<VerifyingKey>>,
     slack_attachment_auth: Option<reqwest::header::HeaderValue>,
+    slack_bot_user: Option<String>,
 }
 
 #[derive(Clone)]
@@ -48,6 +49,12 @@ impl NativeIngress {
                     || anyhow::anyhow!("invalid Discord public key"),
                 )?)?)
             })?,
+            slack_bot_user: setting("PILSNER_HUB_SLACK_BOT_USER_ID")?
+                .map(|id| {
+                    anyhow::ensure!(chat_id(&id), "invalid Slack bot user ID");
+                    Ok::<_, anyhow::Error>(id)
+                })
+                .transpose()?,
             slack_attachment_auth: setting("PILSNER_HUB_SLACK_ATTACHMENT_TOKEN")?
                 .map(attachment_auth)
                 .transpose()?,
@@ -238,6 +245,7 @@ fn event(
         actor: actor.map(str::to_owned),
         github_association: None,
         linear_scope: None,
+        chat: None,
         resource: resource.map(str::to_owned),
         channel: channel.map(str::to_owned),
         label: None,
@@ -250,6 +258,40 @@ fn event(
 
 fn ignored() -> Response {
     (StatusCode::ACCEPTED, Json(json!({"ignored":true}))).into_response()
+}
+
+fn chat_id(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 128
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+}
+
+fn discord_id(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 20 && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+// Based on the signed workspace/guild, channel, and root-thread identities
+// in Paseo Hub's Slack and Discord provider.ts (FSL-1.1-ALv2).
+fn chat(
+    org: &str,
+    connection: &str,
+    service: &str,
+    account: &str,
+    channel: &str,
+    thread: &str,
+    parent: Option<&str>,
+) -> model::ChatConversation {
+    let mut hash = Sha256::new();
+    hash.update(b"pilsner.hub.chat.v1\0");
+    for part in [org, connection, service, account, channel, thread] {
+        hash.update(part.as_bytes());
+        hash.update(b"\0");
+    }
+    model::ChatConversation {
+        key: base16ct::lower::encode_string(&hash.finalize()),
+        parent_channel: parent.map(str::to_owned),
+    }
 }
 
 async fn slack(
@@ -280,29 +322,62 @@ async fn slack(
         if raw["type"] != "event_callback"
             || raw["event"]["type"] != "app_mention"
             || !raw["event"]["bot_id"].is_null()
+            || !raw["event"]["bot_profile"].is_null()
+            || raw["event"]["subtype"] == "bot_message"
         {
             return Ok(ignored());
         }
         let delivery = str_at(&raw, "/event_id")
             .ok_or_else(|| Fault::Invalid("missing Slack event identifier".into()))?;
-        let event = event(
+        let user = str_at(&raw, "/event/user");
+        let mut prompt = str_at(&raw, "/event/text");
+        let invocation;
+        if let Some(bot) = &config.slack_bot_user {
+            if user == Some(bot.as_str()) {
+                return Ok(ignored());
+            }
+            let tag = format!("<@{bot}>");
+            let Some((_, rest)) = prompt.and_then(|text| text.split_once(&tag)) else {
+                return Ok(ignored());
+            };
+            invocation = rest.trim_start();
+            prompt = Some(invocation);
+        }
+        let mut event = event(
             "slack.mention",
-            cfg.connection,
-            str_at(&raw, "/event/user"),
+            cfg.connection.clone(),
+            user,
             str_at(&raw, "/team_id"),
             str_at(&raw, "/event/channel"),
-            str_at(&raw, "/event/text"),
+            prompt,
             json!({"slack":{"ts":raw["event"]["ts"],"thread_ts":raw["event"]["thread_ts"]}}),
         );
-        let target = (|| {
-            let channel = event.channel.as_deref()?;
-            let thread = if raw["event"]["thread_ts"].is_null() {
-                str_at(&raw, "/event/ts")?
-            } else {
-                str_at(&raw, "/event/thread_ts")?
-            };
-            ReplyTarget::slack(channel, thread)
-        })();
+        let channel = event.channel.as_deref();
+        let thread = if raw["event"]["thread_ts"].is_null() {
+            str_at(&raw, "/event/ts")
+        } else {
+            str_at(&raw, "/event/thread_ts")
+        };
+        let target = channel
+            .zip(thread)
+            .and_then(|(channel, thread)| ReplyTarget::slack(channel, thread));
+        if target.is_some()
+            && let Some((team, (channel, thread))) = event
+                .resource
+                .as_deref()
+                .filter(|team| chat_id(team))
+                .zip(channel.zip(thread))
+        {
+            event.chat = Some(chat(
+                &cfg.org,
+                &cfg.connection,
+                "slack",
+                team,
+                channel,
+                thread,
+                None,
+            ));
+        }
         let attachments = if config.slack_attachment_auth.is_some() {
             crate::attachments::slack(&raw)
         } else {
@@ -462,15 +537,21 @@ async fn discord(
             )
             .into_response());
         }
+        if raw["member"]["user"]["bot"] == true || raw["user"]["bot"] == true {
+            return Ok(Json(
+                json!({"type":4,"data":{"content":"No Pilsner trigger matched.","flags":64}}),
+            )
+            .into_response());
+        }
         let id = str_at(&raw, "/id")
             .ok_or_else(|| Fault::Invalid("missing Discord interaction identifier".into()))?;
         let prompt = raw["data"]["options"]
             .as_array()
             .and_then(|opts| opts.iter().find(|option| option["name"] == "prompt"))
             .and_then(|option| str_at(option, "/value"));
-        let event = event(
+        let mut event = event(
             "discord.mention",
-            cfg.connection,
+            cfg.connection.clone(),
             str_at(&raw, "/member/user/id").or_else(|| str_at(&raw, "/user/id")),
             str_at(&raw, "/guild_id"),
             str_at(&raw, "/channel_id"),
@@ -479,13 +560,32 @@ async fn discord(
         );
         // Do not save the interaction token or turn a private command in a root
         // channel into a public message. Thread replies use the operator's bot.
-        let target = if matches!(raw["channel"]["type"].as_u64(), Some(10..=12)) {
+        let thread = if matches!(raw["channel"]["type"].as_u64(), Some(10..=12)) {
             str_at(&raw, "/channel_id")
                 .filter(|channel| str_at(&raw, "/channel/id") == Some(*channel))
-                .and_then(ReplyTarget::discord)
+                .filter(|channel| discord_id(channel))
         } else {
             None
         };
+        if let Some((guild, thread)) = event
+            .resource
+            .as_deref()
+            .filter(|guild| discord_id(guild))
+            .zip(thread)
+        {
+            let parent = str_at(&raw, "/channel/parent_id").filter(|parent| discord_id(parent));
+            let channel = parent.unwrap_or(thread);
+            event.chat = Some(chat(
+                &cfg.org,
+                &cfg.connection,
+                "discord",
+                guild,
+                channel,
+                thread,
+                parent,
+            ));
+        }
+        let target = thread.and_then(ReplyTarget::discord);
         let receipt = s.store.ingest_signed_with_attachments(
             &cfg.org,
             id,
@@ -588,6 +688,7 @@ mod tests {
             },
             NativeIngress {
                 slack_attachment_auth: None,
+                slack_bot_user: None,
                 slack: secret("slack"),
                 linear: secret("linear"),
                 discord: Some(Endpoint {
@@ -929,3 +1030,6 @@ mod tests {
         assert_eq!(count(&reopened, "assigned"), 1);
     }
 }
+
+#[cfg(test)]
+mod chat_tests;

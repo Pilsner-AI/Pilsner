@@ -211,6 +211,8 @@ pub struct Event {
     pub(crate) github_association: Option<GitHubAssociation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) linear_scope: Option<linear::Scope>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) chat: Option<ChatConversation>,
     pub resource: Option<String>,
     pub channel: Option<String>,
     pub label: Option<String>,
@@ -223,6 +225,16 @@ pub struct Event {
     pub context: Option<Value>,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct ChatConversation {
+    pub(crate) key: String,
+    pub(crate) parent_channel: Option<String>,
+}
+
+pub(crate) fn chat_source(source: &str) -> bool {
+    matches!(source, "slack.mention" | "discord.mention")
+}
+
 impl Event {
     pub fn manual(actor: Option<String>, body: String, inputs: BTreeMap<String, Value>) -> Self {
         Self {
@@ -231,6 +243,7 @@ impl Event {
             actor,
             github_association: None,
             linear_scope: None,
+            chat: None,
             resource: None,
             channel: None,
             label: None,
@@ -385,7 +398,12 @@ impl Trigger {
                         || event
                             .channel
                             .as_ref()
-                            .is_some_and(|x| f.channels.contains(x)))
+                            .is_some_and(|x| f.channels.contains(x))
+                        || event
+                            .chat
+                            .as_ref()
+                            .and_then(|chat| chat.parent_channel.as_ref())
+                            .is_some_and(|parent| f.channels.contains(parent)))
                     && f.label.as_ref().is_none_or(|value| {
                         event
                             .label

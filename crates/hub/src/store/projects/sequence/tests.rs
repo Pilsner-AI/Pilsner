@@ -491,8 +491,8 @@ fn migration(open: impl Fn() -> anyhow::Result<Store>) {
     assert_eq!(old_ids[0], first.run_id);
     let set_version = |db: &Connection, version: i64| match (db.is_sqlite(), version) {
         (true, 14) => db.batch("PRAGMA user_version = 14").unwrap(),
+        (true, 23) => db.batch("PRAGMA user_version = 23").unwrap(),
         (true, 22) => db.batch("PRAGMA user_version = 22").unwrap(),
-        (true, 21) => db.batch("PRAGMA user_version = 21").unwrap(),
         (false, version) => {
             db.execute(
                 "UPDATE pilsner_hub_schema_version SET version=?1 WHERE singleton=TRUE",
@@ -513,7 +513,9 @@ fn migration(open: impl Fn() -> anyhow::Result<Store>) {
     {
         let db = fixture.store.lock().unwrap();
         db.batch(
-            "DROP TABLE execution_attachments;
+            "DROP INDEX runs_conversation;
+                  ALTER TABLE runs DROP COLUMN conversation_key;
+                  DROP TABLE execution_attachments;
                   DROP INDEX project_step_capability_sessions;
                   ALTER TABLE project_run_steps DROP COLUMN capability_session_id;
                   ALTER TABLE project_run_steps DROP COLUMN capability_scope;
@@ -536,7 +538,7 @@ fn migration(open: impl Fn() -> anyhow::Result<Store>) {
     drop(single_fixture.store);
     drop(fixture.store);
     fixture.store = open().unwrap();
-    assert_eq!(read_version(&fixture.store.lock().unwrap()), 21);
+    assert_eq!(read_version(&fixture.store.lock().unwrap()), 22);
     assert_eq!(ids(&fixture.store, &run), old_ids);
     assert_eq!(ids(&fixture.store, &queued_run), queued_ids);
     assert_eq!(fixture.install("old-multi", "5m", "3m", None, true), multi);
@@ -602,17 +604,17 @@ fn migration(open: impl Fn() -> anyhow::Result<Store>) {
     assert!(fixture.claim(leased_at + 6).is_none());
 
     let db = fixture.store.lock().unwrap();
-    set_version(&db, 22);
+    set_version(&db, 23);
     let result = open();
     assert!(
         result
             .err()
             .unwrap()
             .to_string()
-            .contains("database version 22")
+            .contains("database version 23")
     );
-    assert_eq!(read_version(&db), 22);
-    set_version(&db, 21);
+    assert_eq!(read_version(&db), 23);
+    set_version(&db, 22);
 }
 
 #[test]

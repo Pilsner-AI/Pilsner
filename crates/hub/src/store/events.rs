@@ -100,7 +100,7 @@ impl Store {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
         self.require_scopes(&tx, org, auth, &["activity", "dispatch"])?;
-        let event = unmatched(&tx, org, receipt)?;
+        let mut event = unmatched(&tx, org, receipt)?;
         if let Some(replay) = event.replay {
             return known_receipt(&tx, replay);
         }
@@ -110,6 +110,8 @@ impl Store {
             ));
         }
         let now = now_ms();
+        // An operator replay does not inherit a private provider conversation.
+        event.request.chat = None;
         // Use current routing without carrying forward provider reply authority.
         let result = admit(
             &tx,

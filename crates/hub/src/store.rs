@@ -39,7 +39,7 @@ type ExistingLease = (
     bool,
 );
 pub const LEASE_MS: i64 = 30_000;
-const VERSION: i64 = 21;
+const VERSION: i64 = 22;
 const WEBHOOK_LIMIT: i64 = 60;
 const SCOPES: &[&str] = &[
     "configure",
@@ -406,6 +406,10 @@ impl Store {
                 migration.batch(include_str!("execution_attachments.sql"))?;
                 migration.batch("PRAGMA user_version = 21")?;
             }
+            if version < 22 {
+                migration.batch(include_str!("chat_continuation.sql"))?;
+                migration.batch("PRAGMA user_version = 22")?;
+            }
         } else {
             // Schema installation can flush many new relations. Keep the
             // regular query and lock budgets for all subsequent requests.
@@ -483,6 +487,9 @@ impl Store {
             }
             if version < 21 {
                 migration.batch(include_str!("execution_attachments.sql"))?;
+            }
+            if version < 22 {
+                migration.batch(include_str!("chat_continuation.sql"))?;
                 migration.execute(
                     "UPDATE pilsner_hub_schema_version SET version=?1 WHERE singleton=TRUE",
                     params![VERSION],
@@ -957,6 +964,11 @@ impl Store {
                 "GitHub author associations require signed native intake".into(),
             ));
         }
+        if event.chat.is_some() {
+            return Err(Fault::Invalid(
+                "chat conversation facts require signed native intake".into(),
+            ));
+        }
         if event.linear_scope.is_some() {
             return Err(Fault::Invalid(
                 "Linear scope facts require signed native intake".into(),
@@ -1154,9 +1166,12 @@ impl Store {
              LEFT JOIN run_idle i ON i.run_id=r.id
              LEFT JOIN runs p ON r.continue_session=TRUE AND p.run_order=(
                SELECT q.run_order FROM runs q WHERE q.org=r.org AND q.trigger_name=r.trigger_name
-               AND q.trigger_revision=r.trigger_revision AND q.run_order<r.run_order ORDER BY q.run_order DESC LIMIT 1
+               AND q.trigger_revision=r.trigger_revision
+               AND q.conversation_key IS NOT DISTINCT FROM r.conversation_key
+               AND q.run_order<r.run_order ORDER BY q.run_order DESC LIMIT 1
              )
              LEFT JOIN workers pw ON pw.id=p.worker AND pw.revoked_ms IS NULL
+               AND (r.conversation_key IS NULL OR r.workspace IN (SELECT value FROM json_each(pw.workspaces)))
              WHERE r.org=?1 AND r.workspace IN (SELECT value FROM json_each(?2))
                AND (i.run_id IS NULL OR ?6)
                AND (?7 OR NOT EXISTS (SELECT 1 FROM project_run_steps s WHERE s.run_id=r.id
@@ -1446,6 +1461,7 @@ impl Store {
                     actor: None,
                     github_association: None,
                     linear_scope: None,
+                    chat: None,
                     resource: None,
                     channel: None,
                     label: None,
@@ -1742,11 +1758,21 @@ fn admit_with_reply(
         };
         let run_id = id();
         let deadline = now + model::runtime_ms(&trigger.run.max_runtime).map_err(Fault::Invalid)?;
+        let chat = model::chat_source(&event.source);
+        let conversation = chat.then(|| {
+            event
+                .chat
+                .as_ref()
+                .map(|chat| chat.key.clone())
+                .unwrap_or_else(|| format!("unbound:{run_id}"))
+        });
+        let continuation = trigger.run.continuation == model::Continuation::SameRevision
+            && (!chat || event.chat.is_some());
         tx.execute("INSERT INTO runs(id,org,receipt,trigger_name,trigger_revision,workspace,agent,prompt,state,
-            created_ms,deadline_ms,status_changed_ms,details,continue_session,run_order) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?10,?12,?13,
-             (SELECT COALESCE(MAX(run_order), 0) + 1 FROM runs))",
+            created_ms,deadline_ms,status_changed_ms,details,continue_session,run_order,conversation_key) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?10,?12,?13,
+             (SELECT COALESCE(MAX(run_order), 0) + 1 FROM runs),?14)",
             params![run_id,org,receipt_id,trigger.name,revision,trigger.run.target.workspace,
-              serde_json::to_string(&trigger.run.agent)?,prompt,state,now,deadline,details,trigger.run.continuation == model::Continuation::SameRevision])?;
+              serde_json::to_string(&trigger.run.agent)?,prompt,state,now,deadline,details,continuation,conversation])?;
         if state == "queued" {
             idle::register(tx, &run_id, &trigger.run)?;
         }

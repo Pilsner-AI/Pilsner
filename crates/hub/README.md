@@ -777,6 +777,13 @@ the worker that owns the agent. A revision change or unsuccessful predecessor
 starts a new session. Reserve these agents for Hub jobs to avoid contention with
 manual prompts.
 
+Signed Slack mentions keep the session within the same workspace, channel,
+and root thread. Signed Discord commands keep it within the same guild and
+verified thread; a channel filter can match the signed parent channel.
+New threads use separate sessions. The Slack setting
+`PILSNER_HUB_SLACK_BOT_USER_ID` requires an explicit mention of that bot and
+removes the mention before checking the prompt filter.
+
 Current differences from Paseo Hub include worker polling, no
 legacy bundle/DB import, organization browser login/invitation flows, billing,
 or provider-installed Hub MCP servers.
