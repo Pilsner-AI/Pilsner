@@ -306,8 +306,8 @@ fn create_import_workspace(tx: &Transaction<'_>, id: &str, project: &str, cwd: &
         .optional()?
         .context("unknown or inactive Codex import project root")?;
     tx.execute(
-        "INSERT INTO workspaces(id,project_id,name,cwd,kind) VALUES(?1,?2,?3,?4,?5)",
-        params![id, project, name, cwd, kind],
+        crate::INSERT_WORKSPACE,
+        params![id, project, name, cwd, kind, false, "{}"],
     )?;
     Ok(())
 }

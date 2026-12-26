@@ -44,9 +44,16 @@ impl Store {
                 "local_checkout"
             };
             tx.execute(
-                "INSERT INTO workspaces(id,project_id,name,cwd,kind,background,metadata)
-                 VALUES(?1,?2,?3,?4,?5,1,json_object('parentWorkspaceId',?6,'title',?3))",
-                params![run, source.project_id, name, source.cwd, kind, source.id],
+                INSERT_WORKSPACE,
+                params![
+                    run,
+                    source.project_id,
+                    name,
+                    source.cwd,
+                    kind,
+                    true,
+                    json!({"parentWorkspaceId":source.id,"title":name}).to_string()
+                ],
             )?;
             bind_run(&tx, &run, &source.id, key, archive_on_finish)?;
             tx.execute(

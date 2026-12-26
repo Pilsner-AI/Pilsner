@@ -32,10 +32,14 @@ pub(crate) fn check_sync_row(row: &Row<'_>, count: usize, bytes: &mut usize) -> 
 
 /// Live terminal status grouped by the owning workspace ID.
 #[derive(Clone, Default)]
-pub struct TerminalPriorities(BTreeMap<String, u8>);
+pub struct TerminalPriorities(BTreeMap<String, (u8, Option<u64>)>);
 
 impl TerminalPriorities {
     pub fn add(&mut self, workspace_id: &str, status: &str) {
+        self.add_at(workspace_id, status, None);
+    }
+
+    pub fn add_at(&mut self, workspace_id: &str, status: &str, at: Option<u64>) {
         let priority = match status {
             "needs_input" => 0,
             "running" => 2,
@@ -44,8 +48,12 @@ impl TerminalPriorities {
         };
         self.0
             .entry(workspace_id.to_owned())
-            .and_modify(|current| *current = (*current).min(priority))
-            .or_insert(priority);
+            .and_modify(|current| {
+                if priority < current.0 || (priority == current.0 && at > current.1) {
+                    *current = (priority, at);
+                }
+            })
+            .or_insert((priority, at));
     }
 }
 
@@ -62,6 +70,8 @@ pub struct WorkspaceRow {
     pub project: Project,
     pub fields: Option<Value>,
     pub activity_at: Option<String>,
+    pub last_user_message_at: Option<String>,
+    pub status_source_at: Option<String>,
     pub status: String,
     pub heartbeat_count: u32,
 }
@@ -225,33 +235,39 @@ fn normalize_cwd(input: &str) -> Result<String> {
 
 // Terminal reports supplement the persisted agent state by exact workspace ID.
 const BASE: &str = "
-    WITH terminal_priorities AS MATERIALIZED (SELECT key, value FROM json_each(?8)),
+    WITH terminal_priorities AS MATERIALIZED (
+            SELECT key, json_extract(value,'$[0]') AS priority,
+                   strftime('%Y-%m-%dT%H:%M:%fZ',json_extract(value,'$[1]')/1000.0,'unixepoch') AS changed_at
+            FROM json_each(?8)
+         ),
          heartbeat_counts AS MATERIALIZED (
             SELECT a.workspace_id, sum(h.value) AS total
             FROM json_each(?9) h JOIN agents a ON a.id=h.key
             WHERE NOT a.archived AND NOT a.internal AND NOT a.background
                 AND (?6 IS NULL OR a.workspace_id=?6)
             GROUP BY a.workspace_id
-         )
+         ),
+         observations AS (
     SELECT w.id,w.project_id,w.name,w.cwd,w.kind,w.archived,w.background,
            coalesce(p.custom_name,p.name),p.root,p.kind,w.metadata,
-           nullif(max(coalesce(json_extract(w.metadata,'$.createdAt'),''),
-                      coalesce(json_extract(w.metadata,'$.updatedAt'),''),
-                      coalesce((SELECT max(a.updated) FROM agents a WHERE a.workspace_id=w.id AND a.archived=0
-                                AND a.internal=0 AND (w.background OR NOT a.background)),''),
-                      coalesce((SELECT max((SELECT t.at FROM timeline t WHERE t.agent_id=a.id
-                                AND t.kind='user_message' AND t.retired_by IS NULL ORDER BY t.seq DESC LIMIT 1))
-                                FROM agents a WHERE a.workspace_id=w.id AND a.internal=0
-                                AND (w.background OR NOT a.background)),'')), '') AS activity,
-           min(coalesce((SELECT min(CASE
+           (SELECT max(a.updated) FROM agents a WHERE a.workspace_id=w.id AND a.archived=0
+                    AND a.internal=0 AND (w.background OR NOT a.background)) AS agent_updated,
+           (SELECT max((SELECT m.at FROM timeline m WHERE m.agent_id=a.id
+                    AND m.kind='user_message' AND m.retired_by IS NULL ORDER BY m.seq DESC LIMIT 1))
+                    FROM agents a WHERE a.workspace_id=w.id AND a.internal=0
+                    AND (w.background OR NOT a.background)) AS last_prompt,
+           (SELECT json_array(priority,changed_at) FROM (
+                SELECT CASE
                        WHEN a.id IN (SELECT value FROM json_each(?7)) OR a.status='needs_input' THEN 0
                        WHEN a.attention_reason='error' THEN 1
                        WHEN a.status='running' THEN 2
                        WHEN a.status IN ('initializing','waiting') THEN 3
                        WHEN a.attention_reason='finished' OR a.status='attention' THEN 4
-                       ELSE 5 END)
-                     FROM agents a WHERE a.workspace_id=w.id AND a.archived=0 AND a.internal=0
-                       AND (w.background OR NOT a.background)),5),coalesce(t.value,5)) AS status_priority,
+                       ELSE 5 END AS priority, coalesce(a.attention_at,a.updated) AS changed_at
+                FROM agents a WHERE a.workspace_id=w.id AND a.archived=0 AND a.internal=0
+                     AND (w.background OR NOT a.background)
+                UNION ALL SELECT t.priority,t.changed_at WHERE t.priority IS NOT NULL
+            ) ORDER BY priority,changed_at DESC LIMIT 1) AS winner,
            lower(w.name) AS name_sort, lower(w.project_id) AS project_sort,p.custom_name AS project_override,
            p.custom_icon_revision, coalesce(h.total,0) AS heartbeat_count
     FROM workspaces w JOIN projects p ON p.id=w.project_id
@@ -260,7 +276,13 @@ const BASE: &str = "
     WHERE w.archived=0 AND (?1 OR w.background=0 OR w.id=?2)
        AND (?3 IS NULL OR w.project_id=?3)
        AND (?4 IS NULL OR w.cwd=?4 OR substr(w.cwd,1,length(?5))=?5)
-       AND (?6 IS NULL OR w.id=?6)";
+       AND (?6 IS NULL OR w.id=?6)
+    )
+    SELECT *, coalesce(json_extract(winner,'$[0]'),5) AS status_priority,
+           nullif(max(coalesce(json_extract(metadata,'$.createdAt'),''),
+                      coalesce(json_extract(metadata,'$.updatedAt'),''),
+                      coalesce(agent_updated,''),coalesce(last_prompt,'')), '') AS activity
+    FROM observations";
 
 fn select() -> String {
     format!(
@@ -311,7 +333,13 @@ fn row(row: &Row<'_>) -> Result<WorkspaceRow> {
     };
     let metadata: String = row.get(10)?;
     let fields: Value = serde_json::from_str(&metadata)?;
-    let priority: u8 = row.get(12)?;
+    let priority: u8 = row.get("status_priority")?;
+    let winner: Option<String> = row.get("winner")?;
+    let status_source_at = if let Some(winner) = winner {
+        serde_json::from_str::<(u8, Option<String>)>(&winner)?.1
+    } else {
+        fields["createdAt"].as_str().map(str::to_owned)
+    };
     Ok(WorkspaceRow {
         workspace,
         project,
@@ -319,7 +347,9 @@ fn row(row: &Row<'_>) -> Result<WorkspaceRow> {
             .as_object()
             .is_some_and(|fields| !fields.is_empty())
             .then_some(fields),
-        activity_at: row.get(11)?,
+        activity_at: row.get("activity")?,
+        last_user_message_at: row.get("last_prompt")?,
+        status_source_at,
         heartbeat_count: row.get("heartbeat_count")?,
         status: [
             "needs_input",

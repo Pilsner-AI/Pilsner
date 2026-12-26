@@ -10,6 +10,8 @@ pub(in crate::wire) fn descriptor(w: &Workspace, p: &Project, fields: Option<&Va
     let mut entry = workspace(w, p);
     if let Some(fields) = fields {
         for key in [
+            "createdAt",
+            "updatedAt",
             "branch",
             "baseBranch",
             "setupStatus",
@@ -23,6 +25,8 @@ pub(in crate::wire) fn descriptor(w: &Workspace, p: &Project, fields: Option<&Va
                 entry[key] = value.clone();
             }
         }
+        entry["statusEnteredAt"] = fields["createdAt"].clone();
+        entry["activityAt"] = fields["updatedAt"].clone();
     }
     entry
 }

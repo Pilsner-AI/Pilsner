@@ -26,7 +26,7 @@ impl Monitor {
                     (_, Some(Reason::Finished)) => "attention",
                     _ => continue,
                 };
-                priorities.add(workspace, status);
+                priorities.add_at(workspace, status, Some(activity.changed_at));
             }
         }
         priorities

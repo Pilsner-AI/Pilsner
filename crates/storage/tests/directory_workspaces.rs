@@ -202,6 +202,54 @@ fn mixed_sort_cursor_is_stable_and_member_ignores_the_page() {
 }
 
 #[test]
+fn workspace_times_track_real_prompts_and_winning_sources() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("host.db");
+    let mut store = dataset(&path);
+    let (opened, _, _) = store.open_project("open", "/new", "New", false)?;
+    let original = store.workspace_fields(&opened.id)?;
+    assert!(original["createdAt"].is_string());
+    assert_eq!(original["createdAt"], original["updatedAt"]);
+    store.annotate_workspace(
+        &opened.id,
+        "workspace.title.set.request",
+        &json!({"title":"Renamed"}),
+    )?;
+    let (replayed, _, _) = store.open_project("open", "/new", "New", false)?;
+    assert_eq!(replayed.name, "Renamed");
+    assert_eq!(
+        store.workspace_fields(&replayed.id)?["createdAt"],
+        original["createdAt"]
+    );
+    Connection::open(&path)?.execute_batch(
+        "INSERT INTO agents(id,workspace_id,provider,title,status,background,updated)
+          VALUES ('background','word','fixture','Private','needs_input',1,'2026-04-09T00:00:00Z');
+         INSERT INTO timeline(agent_id,seq,kind,data,at,retired_by) VALUES
+            ('agent',1,'user_message','{}','2026-03-31T23:00:00Z',NULL),
+            ('agent',2,'user_message','{}','2026-04-02T00:00:00Z',1),
+            ('agent',3,'assistant_message','{}','2026-04-03T00:00:00Z',NULL),
+            ('background',1,'user_message','{}','2026-04-09T00:00:00Z',NULL);",
+    )?;
+    let mut terminals = TerminalPriorities::default();
+    terminals.add_at("word", "running", Some(1_775_088_000_000));
+    terminals.add_at("word", "running", Some(1_775_087_000_000));
+    terminals.add_at("word", "attention", Some(1_775_090_000_000));
+    let row = store
+        .workspace_directory_member_with_activity("word", &json!({}), &[], &terminals)?
+        .unwrap();
+    assert_eq!(
+        row.last_user_message_at.as_deref(),
+        Some("2026-03-31T23:00:00Z")
+    );
+    assert_eq!(row.status, "running");
+    assert_eq!(
+        row.status_source_at.as_deref(),
+        Some("2026-04-02T00:00:00.000Z")
+    );
+    Ok(())
+}
+
+#[test]
 fn terminal_activity_merges_by_workspace_id_before_status_paging() -> anyhow::Result<()> {
     let tmp = tempfile::tempdir()?;
     let path = tmp.path().join("host.db");

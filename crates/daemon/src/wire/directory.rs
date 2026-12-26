@@ -2,6 +2,42 @@ pub(super) use super::checkout_status::checkout;
 use super::*;
 use crate::dispatch::string;
 use pilsner_storage::{HistoryRow, WorkspaceRow};
+use std::collections::VecDeque;
+
+/// All directory views of the same host share one transition time. A rename,
+/// pin, or later event in the same status must not move the row to the top.
+#[derive(Default)]
+pub(super) struct StatusHistory {
+    rows: HashMap<String, (String, Option<String>)>,
+    order: VecDeque<String>,
+}
+
+impl StatusHistory {
+    fn observe(&mut self, row: &WorkspaceRow) -> Option<String> {
+        let id = &row.workspace.id;
+        let now = || chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        if let Some((status, entered)) = self.rows.get_mut(id) {
+            if *status != row.status {
+                status.clone_from(&row.status);
+                *entered = Some(now());
+            }
+            return entered.clone();
+        }
+        if self.rows.len() >= 65_536
+            && let Some(oldest) = self.order.pop_front()
+        {
+            self.rows.remove(&oldest);
+        }
+        let entered = row
+            .status_source_at
+            .clone()
+            .or_else(|| (row.status != "done").then(now));
+        self.order.push_back(id.clone());
+        self.rows
+            .insert(id.clone(), (row.status.clone(), entered.clone()));
+        entered
+    }
+}
 
 /// Project only the outgoing descriptor. Shared directory fingerprints and
 /// sequence numbers must always refer to the canonical status.
@@ -36,6 +72,14 @@ pub(super) fn workspace_item(h: &Host, row: WorkspaceRow) -> Value {
         .checkout_observations
         .decorate(&row.workspace, &mut item);
     item["activityAt"] = json!(row.activity_at);
+    item["lastUserMessageAt"] = json!(row.last_user_message_at);
+    item["statusEnteredAt"] = json!(
+        h.directories
+            .workspace_status
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .observe(&row)
+    );
     item["status"] = json!(row.status);
     item["heartbeatCount"] = json!(row.heartbeat_count);
     item

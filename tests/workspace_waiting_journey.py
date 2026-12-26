@@ -128,6 +128,11 @@ def exercise(binary, root):
             common = {failed: "failed", stable: "done"}
             views = ((modern, "waiting"), (legacy, "running"))
             snapshots = {}
+            initial = modern.exact(stable)
+            assert initial["createdAt"] == initial["updatedAt"] == initial["statusEnteredAt"]
+            assert initial["createdAt"] and initial["lastUserMessageAt"] is None
+            waiting_since = modern.exact(gated)["statusEnteredAt"]
+            assert waiting_since and legacy.exact(gated)["statusEnteredAt"] == waiting_since
             for wire, wanted in views:
                 expected = {**common, gated: wanted}
                 actual = wire.exact(gated)["status"]
@@ -151,6 +156,10 @@ def exercise(binary, root):
                                           sync["headSeq"], wanted)
                 changes = wire.list(sync={"generation": sync["generation"], "afterSeq": sync["headSeq"]})
                 assert changes["sync"]["mode"] == "changes" and statuses(changes) == {gated: wanted}
+                renamed = wire.exact(gated)
+                assert renamed["statusEnteredAt"] == waiting_since
+                assert renamed["lastUserMessageAt"] is None
+                assert renamed["updatedAt"] > waiting_since
 
             assert rpc("agent.archive", id=queued)["archived"] is True
             for wire, _ in views:
@@ -160,7 +169,9 @@ def exercise(binary, root):
                 changes = wire.list(sync={"generation": generation, "afterSeq": heads[wire]})
                 assert changes["sync"]["mode"] == "changes"
                 assert changes["sync"]["headSeq"] >= head and statuses(changes) == {gated: "done"}
-                assert wire.exact(gated)["status"] == "done"
+                finished = wire.exact(gated)
+                assert finished["status"] == "done" and finished["statusEnteredAt"] > waiting_since
+                assert finished["statusEnteredAt"] == changes["entries"][0]["statusEnteredAt"]
                 assert wire.pages() == {**common, gated: "done"}
 
             legacy.call("subscription.release.request", "subscription.release.response", subscriptionId=old_sub)

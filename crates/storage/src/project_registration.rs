@@ -56,8 +56,8 @@ impl Store {
                 None => {
                     let kind = if git { "local_checkout" } else { "directory" };
                     tx.execute(
-                        "INSERT INTO workspaces(id,project_id,name,cwd,kind) VALUES(?1,?2,?3,?4,?5)",
-                        params![saved, project.id, name, root, kind],
+                        crate::INSERT_WORKSPACE,
+                        params![saved, project.id, name, root, kind, false, "{}"],
                     )?;
                     workspace_by_id(&tx, &saved)?
                 }

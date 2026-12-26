@@ -329,13 +329,13 @@ pub(super) fn insert_worktree(
 ) -> Result<()> {
     validate_worktree(ws)?;
     tx.execute(
-        "INSERT INTO workspaces(id,project_id,name,cwd,kind,background,metadata)
-         VALUES(?1,?2,?3,?4,'worktree',?5,?6)",
+        INSERT_WORKSPACE,
         params![
             ws.id,
             ws.project_id,
             ws.name,
             ws.cwd,
+            ws.kind,
             ws.background,
             metadata.to_string()
         ],

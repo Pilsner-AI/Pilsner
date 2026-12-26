@@ -102,6 +102,7 @@ impl Scope {
 }
 
 pub(crate) struct Indexes {
+    pub(super) workspace_status: std::sync::Mutex<super::directory::StatusHistory>,
     pub(super) checkout_observations: super::checkout_status::Observations,
     generation: String,
     background: String,
@@ -116,6 +117,7 @@ impl Default for Indexes {
     fn default() -> Self {
         let generation = pilsner_domain::id("directories");
         Self {
+            workspace_status: Default::default(),
             checkout_observations: Default::default(),
             background: format!("{generation}:background"),
             background_workspaces: format!("{generation}:background-workspaces"),

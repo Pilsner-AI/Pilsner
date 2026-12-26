@@ -531,6 +531,14 @@ fn register_project(db: &Connection, root: &str, name: &str, git: bool) -> Resul
     Ok((project, inserted == 1))
 }
 
+// Generate directory times only after the operation key has been bound to
+// the caller's input. Retries must neither change that digest nor reset age.
+const INSERT_WORKSPACE: &str = "
+    INSERT INTO workspaces(id,project_id,name,cwd,kind,background,metadata)
+    VALUES(?1,?2,?3,?4,?5,?6,json_set(?7,
+        '$.createdAt',strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+        '$.updatedAt',strftime('%Y-%m-%dT%H:%M:%fZ','now')))";
+
 fn write_workspace(
     tx: &Transaction<'_>,
     identity: CreationIdentity<'_>,
@@ -564,7 +572,18 @@ fn write_workspace(
     }
     let (id, new) = creation_receipt(tx, "workspace", identity, &record, "ws")?;
     if new {
-        tx.execute("INSERT INTO workspaces(id,project_id,name,cwd,kind,background,metadata) VALUES(?1,?2,?3,?4,?5,?6,?7)",params![id,ws.project_id,ws.name,ws.cwd,ws.kind,ws.background,fields.to_string()])?;
+        tx.execute(
+            INSERT_WORKSPACE,
+            params![
+                id,
+                ws.project_id,
+                ws.name,
+                ws.cwd,
+                ws.kind,
+                ws.background,
+                fields.to_string()
+            ],
+        )?;
         tx.execute(
             "UPDATE operations SET phase='created' WHERE kind='workspace' AND key=?1",
             [identity.key],
