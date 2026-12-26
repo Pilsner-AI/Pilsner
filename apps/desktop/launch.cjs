@@ -1,5 +1,5 @@
 /* Pilsner's local renderer launcher. The inherited Electron integration remains in apps/workspace. */
-const { app, BrowserWindow, ipcMain, protocol } = require("electron");
+const { app, BrowserWindow, ipcMain, Menu, protocol } = require("electron");
 const { installProjection } = require("./projection.cjs");
 const { installBrowser } = require("./browser.cjs");
 const { startDesktopBridge } = require("./stdio-bridge.cjs");
@@ -135,8 +135,22 @@ function open(route = null) {
   registerProjection?.(window.webContents, renderer);
   registerBrowser?.(window.webContents);
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  window.webContents.on("will-navigate", (event, destination) => {
-    if (!matchesRenderer(destination, renderer)) event.preventDefault();
+  for (const name of ["will-navigate", "will-redirect", "will-frame-navigate"]) {
+    window.webContents.on(name, (event, destination) => {
+      if (!matchesRenderer(typeof destination === "string" ? destination : event.url, renderer)) {
+        event.preventDefault();
+      }
+    });
+  }
+  let reloads = [];
+  window.webContents.on("render-process-gone", (_event, details) => {
+    if (details.reason === "clean-exit" || window.isDestroyed() ||
+        !matchesRenderer(window.webContents.getURL(), renderer)) return;
+    const now = Date.now();
+    reloads = reloads.filter(at => now - at < 60_000);
+    if (reloads.length >= 3) return;
+    reloads.push(now);
+    window.webContents.reload();
   });
   void window.loadURL(route ? new URL(route, renderer).href : renderer.href);
 }
@@ -149,6 +163,16 @@ void app
     }
     renderer = await selectRenderer();
     await connectLocal();
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
+      ...(process.platform === "darwin" ? [{ role: "appMenu" }] : []),
+      { label: "File", submenu: [
+        { label: "New Window", accelerator: "CmdOrCtrl+Shift+N", click: () => open() },
+        { role: "close" },
+      ] },
+      { role: "editMenu" },
+      { role: "viewMenu" },
+      { role: "windowMenu" },
+    ]));
     open(bundledRenderer ? desktopRoute(process.argv) : null);
     started = true;
     if (upcomingRoute) open(upcomingRoute);
