@@ -14,7 +14,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
-    sync::{Semaphore, mpsc},
+    sync::{Semaphore, mpsc, oneshot},
     time::timeout,
 };
 
@@ -918,11 +918,16 @@ pub(crate) fn token_matches(expected: &str, incoming: &str) -> bool {
         == 0
 }
 
+struct DrainCompletion {
+    unpublished: oneshot::Sender<Result<(), TerminalError>>,
+    replied: oneshot::Receiver<()>,
+}
+
 async fn handle(
     mut stream: Stream,
     token: &str,
     terminals: TerminalManager,
-    drained: mpsc::Sender<()>,
+    drained: mpsc::Sender<DrainCompletion>,
 ) -> Result<(), TerminalError> {
     let hello: Hello = timeout(NETWORK_DEADLINE, read_frame(&mut stream))
         .await
@@ -974,7 +979,17 @@ async fn handle(
                     } else {
                         match drain.commit().await {
                             Ok(()) => {
+                                let (unpublished, ready) = oneshot::channel();
+                                let (replied, reply_attempt) = oneshot::channel();
+                                drained
+                                    .send(DrainCompletion {
+                                        unpublished,
+                                        replied: reply_attempt,
+                                    })
+                                    .await
+                                    .map_err(protocol)?;
                                 let confirmation = async {
+                                    ready.await.map_err(protocol)??;
                                     send_frame(&mut stream, &Response::DrainCommitted).await?;
                                     timeout(NETWORK_DEADLINE, stream.shutdown())
                                         .await
@@ -982,8 +997,7 @@ async fn handle(
                                     Ok(())
                                 }
                                 .await;
-                                // Manager admission stays closed even if the peer lost the reply.
-                                let _ = drained.try_send(());
+                                let _ = replied.send(());
                                 return confirmation;
                             }
                             Err(error) => Err(error),
@@ -1172,6 +1186,20 @@ fn write_record(path: &Path, descriptor: &WorkerDescriptor) -> Result<(), Termin
 }
 
 struct Cleanup(Vec<PathBuf>);
+
+impl Cleanup {
+    fn remove(&mut self) -> Result<(), TerminalError> {
+        for path in &self.0 {
+            match std::fs::remove_file(path) {
+                Ok(()) => (),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+                Err(error) => return Err(error.into()),
+            }
+        }
+        self.0.clear();
+        Ok(())
+    }
+}
 impl Drop for Cleanup {
     fn drop(&mut self) {
         for path in &self.0 {
@@ -1194,6 +1222,17 @@ impl Registration {
             Err(TerminalError::Io(error)) if error.kind() != io::ErrorKind::NotFound => None,
             Err(_) => Some(false),
         }
+    }
+
+    fn unpublish(&mut self) -> Result<(), TerminalError> {
+        if self.still_owned() != Some(true) {
+            return Err(protocol(
+                "terminal worker registration changed before drain confirmation",
+            ));
+        }
+        std::fs::remove_file(&self.path)?;
+        self.retired = true;
+        Ok(())
     }
 }
 
@@ -1292,11 +1331,19 @@ pub async fn serve_worker(
     );
     registrations.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let connections = Arc::new(Semaphore::new(128));
-    let (drained, mut completion) = mpsc::channel(1);
+    let (drained, mut completion) = mpsc::channel::<DrainCompletion>(1);
     tokio::pin!(stop);
     loop {
         tokio::select! {
-            Some(()) = completion.recv() => return Ok(()),
+            Some(drain) = completion.recv() => {
+                // Commit already sealed admission and reaped the children. Keep
+                // the accepted socket open until the receipt is written.
+                drop(listener);
+                let unpublished = registration.unpublish().and_then(|()| cleanup.remove());
+                let _ = drain.unpublished.send(unpublished);
+                let _ = drain.replied.await;
+                return Ok(());
+            }
             _ = &mut stop => break,
             _ = registrations.tick() => {
                 if registration.still_owned() == Some(false) && manager.retire_if_idle() {
@@ -1328,6 +1375,49 @@ pub async fn serve_worker(
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+
+    #[tokio::test]
+    async fn drain_does_not_acknowledge_until_registration_cleanup() {
+        let (client, worker) = Stream::pair().unwrap();
+        let (complete, mut completion) = mpsc::channel(1);
+        let task = tokio::spawn(handle(worker, "fixture", TerminalManager::new(), complete));
+        let mut client = client;
+        send_frame(
+            &mut client,
+            &json!({
+                "version": VERSION, "token":"fixture", "terminal_drain_capability":true
+            }),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            read_frame(&mut client).await.unwrap(),
+            Response::Authenticated { .. }
+        ));
+        send_frame(&mut client, &Request::PrepareDrain)
+            .await
+            .unwrap();
+        assert!(matches!(
+            read_frame(&mut client).await.unwrap(),
+            Response::DrainPrepared { .. }
+        ));
+        send_frame(&mut client, &Request::CommitDrain)
+            .await
+            .unwrap();
+        let cleanup = completion.recv().await.unwrap();
+        let mut byte = [0];
+        assert_eq!(
+            client.try_read(&mut byte).unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        cleanup.unpublished.send(Ok(())).unwrap();
+        assert!(matches!(
+            read_frame(&mut client).await.unwrap(),
+            Response::DrainCommitted
+        ));
+        cleanup.replied.await.unwrap();
+        task.await.unwrap().unwrap();
+    }
 
     #[tokio::test]
     async fn new_client_preserves_legacy_terminal_access_without_sending_script_commands() {
