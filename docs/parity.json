@@ -8153,9 +8153,12 @@
     "capability": "Speech configuration",
     "source": "paseo/docs/data-model.md",
     "target": "storage/migration",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Fresh, legacy and interrupted migration",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/config-storage-migration-20261226.md",
+      "crates/daemon/src/speech_settings.rs"
+    ]
   },
   {
     "id": "STATE-39E4F2C05938",
