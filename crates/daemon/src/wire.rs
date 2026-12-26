@@ -375,7 +375,10 @@ async fn authenticate(
         "workspaceBaseBranch":true,
         "commitsList":true,
         "commitBaseClassification":true,
+        "workspaceFileEditing":true,
         "fileByteWrites":true,
+        "fsEntryOps":true,
+        "fsEntryDuplicate":true,
         "timelineRewindOperations":hello["capabilities"]["timeline_rewind_operations"]==true,
     });
     for name in [
@@ -2333,6 +2336,23 @@ pub(super) async fn session(
                                 protected.as_slice()
                             } else { blocked };
                             if let Some(frames)=h.files.handle(session,roots,blocked,m,capabilities["binary_chunking_v1"]==true).await{
+                                if kind.starts_with("fs.entry.")
+                                    && let Some(pilsner_workspace_bridge::Frame::Json(reply)) = frames.first()
+                                    && reply["message"]["payload"]["success"] == true
+                                    && let Some(cwd) = m["cwd"].as_str()
+                                {
+                                    let payload = &reply["message"]["payload"];
+                                    let paths = match kind {
+                                        "fs.entry.rename.request" => [m["path"].as_str(), payload["renamedPath"].as_str()],
+                                        "fs.entry.duplicate.request" => [payload["duplicatedPath"].as_str(), None],
+                                        "fs.entry.create.request" => [payload["path"].as_str(), None],
+                                        _ => [m["path"].as_str(), None],
+                                    }.into_iter().flatten().map(PathBuf::from).collect();
+                                    // Apply the committed delta before the client's response-triggered requery.
+                                    if h.index.workspace_files_changed(PathBuf::from(cwd), paths).await.is_err() {
+                                        tracing::debug!("Workspace file index delta was not applied");
+                                    }
+                                }
                                 let changed=matches!(kind,"checkout_commit_request"|"checkout_switch_branch_request") && matches!(frames.first(),Some(pilsner_workspace_bridge::Frame::Json(v)) if v["message"]["payload"]["success"]==true);
                                 if file_frames(&mut ws,frames).await.is_err(){break;}
                                 if changed && let Ok(event)=checkout_status::edit_event(&h,&principal,m).await{

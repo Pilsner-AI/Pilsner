@@ -65,6 +65,25 @@ impl WorkspaceIndex {
         .await?
     }
 
+    pub(super) async fn workspace_files_changed(
+        &self,
+        cwd: PathBuf,
+        paths: Vec<PathBuf>,
+    ) -> Result<()> {
+        self.run(move |state| {
+            let Some(index) = &state.index else {
+                return Ok(());
+            };
+            for (id, slot) in &state.slots {
+                if slot.cwd == cwd {
+                    index.apply_fs_delta(id, &paths)?;
+                }
+            }
+            Ok(())
+        })
+        .await
+    }
+
     pub(super) async fn evict(&self, id: &str) -> Result<()> {
         let id = id.to_owned();
         self.run(move |state| {
