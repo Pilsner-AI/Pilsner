@@ -3590,6 +3590,8 @@ export const ar: TranslationResources = {
         chooseList: "المهارات المرفقة",
         chooseEmpty: "لا تتضمن هذه النسخة أي مهارات.",
         removeTitle: "إزالة المهارات غير المحددة؟",
+        preservedTitle: "الاحتفاظ بملفات المهارات الحالية؟",
+        preservedMessage: "هذه الملفات معدلة أو لا يديرها Pilsner وستبقى في مكانها: {{skills}}.",
         removeMessage:
           "سيتم حذف {{skills}} من ~/.agents و~/.claude و~/.codex و~/.gemini/config. كما يُحذف كل ما أضفته داخل مجلدات المهارات تلك.",
         saveFailed: "تعذر حفظ اختيار المهارات.",
@@ -3599,6 +3601,7 @@ export const ar: TranslationResources = {
         saveSelectionFailed: "غير قادر على حفظ اختيار مهارات التنسيق.",
         actions: {
           update: "تحديث",
+          keep: "الاحتفاظ بالملفات",
           working: "عمل...",
           remove: "إزالة",
           uninstall: "إلغاء التثبيت",

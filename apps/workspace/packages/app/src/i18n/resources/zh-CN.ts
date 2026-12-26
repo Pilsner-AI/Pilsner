@@ -3495,6 +3495,8 @@ export const zhCN: TranslationResources = {
         chooseList: "内置 skills",
         chooseEmpty: "此版本未内置 skills。",
         removeTitle: "移除取消勾选的 skills？",
+        preservedTitle: "保留现有技能文件？",
+        preservedMessage: "这些文件已被编辑或不受 Pilsner 管理，将保留在原处：{{skills}}。",
         removeMessage:
           "将从 ~/.agents、~/.claude、~/.codex、~/.gemini/config 中删除 {{skills}}。你在这些 skill 文件夹里添加的内容也会一并删除。",
         saveFailed: "无法保存你的 skills 选择。",
@@ -3504,6 +3506,7 @@ export const zhCN: TranslationResources = {
         saveSelectionFailed: "无法保存编排 skills 的选择。",
         actions: {
           update: "更新",
+          keep: "保留文件",
           working: "处理中...",
           remove: "移除",
           uninstall: "卸载",

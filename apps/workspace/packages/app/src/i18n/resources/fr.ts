@@ -3616,6 +3616,8 @@ export const fr: TranslationResources = {
         chooseList: "Skills fournis",
         chooseEmpty: "Cet hôte ne fournit aucun skill.",
         removeTitle: "Supprimer les skills décochés ?",
+        preservedTitle: "Conserver les fichiers de compétences existants ?",
+        preservedMessage: "Ces fichiers sont modifiés ou ne sont pas gérés par Pilsner et resteront en place : {{skills}}.",
         removeMessage:
           "{{skills}} seront supprimés de ~/.agents, ~/.claude, ~/.codex et ~/.gemini/config sur cet hôte. Tout ce que vous avez ajouté dans ces dossiers de skills sera également supprimé.",
         saveFailed: "Impossible d’enregistrer votre sélection de skills.",
@@ -3625,6 +3627,7 @@ export const fr: TranslationResources = {
         saveSelectionFailed: "Impossible d’enregistrer la sélection des skills d’orchestration.",
         actions: {
           update: "Mettre à jour",
+          keep: "Conserver les fichiers",
           working: "En cours…",
           remove: "Supprimer",
           uninstall: "Désinstaller",

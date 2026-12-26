@@ -3567,6 +3567,8 @@ export const ja: TranslationResources = {
         chooseList: "バンドルされたスキル",
         chooseEmpty: "このビルドにはスキルが含まれていません。",
         removeTitle: "選択を外したスキルを削除しますか？",
+        preservedTitle: "既存のスキルファイルを保持しますか？",
+        preservedMessage: "次のファイルは編集されているか、Pilsner の管理対象外のため、そのまま残ります: {{skills}}。",
         removeMessage:
           "{{skills}} を ~/.agents、~/.claude、~/.codex、~/.gemini/config から削除します。それらのスキルフォルダー内に追加したものもすべて削除されます。",
         saveFailed: "スキルの選択を保存できませんでした。",
@@ -3576,6 +3578,7 @@ export const ja: TranslationResources = {
         saveSelectionFailed: "オーケストレーションスキルの選択を保存できません。",
         actions: {
           update: "更新",
+          keep: "ファイルを保持",
           working: "処理中...",
           remove: "削除",
           uninstall: "アンインストール",

@@ -3608,6 +3608,8 @@ export const ru: TranslationResources = {
         chooseList: "Встроенные навыки",
         chooseEmpty: "На этом хосте нет встроенных навыков.",
         removeTitle: "Удалить снятые навыки?",
+        preservedTitle: "Сохранить существующие файлы навыков?",
+        preservedMessage: "Эти файлы изменены или не управляются Pilsner и останутся на месте: {{skills}}.",
         removeMessage:
           "{{skills}} будут удалены из ~/.agents, ~/.claude, ~/.codex и ~/.gemini/config на этом хосте. Всё, что вы добавили в эти папки навыков, тоже будет удалено.",
         saveFailed: "Не удалось сохранить выбор навыков.",
@@ -3617,6 +3619,7 @@ export const ru: TranslationResources = {
         saveSelectionFailed: "Не удалось сохранить выбор навыков оркестрации.",
         actions: {
           update: "Обновить",
+          keep: "Сохранить файлы",
           working: "Выполняется...",
           remove: "Удалить",
           uninstall: "Удалить",

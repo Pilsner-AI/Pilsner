@@ -3611,6 +3611,8 @@ export const es: TranslationResources = {
         chooseList: "Habilidades incluidas",
         chooseEmpty: "Esta versión no incluye habilidades.",
         removeTitle: "¿Eliminar las habilidades deseleccionadas?",
+        preservedTitle: "¿Conservar los archivos de habilidades existentes?",
+        preservedMessage: "Estos archivos se editaron o no están gestionados por Pilsner y se conservarán: {{skills}}.",
         removeMessage:
           "{{skills}} se eliminarán de ~/.agents, ~/.claude, ~/.codex y ~/.gemini/config. También se elimina todo lo que hayas añadido dentro de esas carpetas de habilidades.",
         saveFailed: "No se pudo guardar tu selección de habilidades.",
@@ -3620,6 +3622,7 @@ export const es: TranslationResources = {
         saveSelectionFailed: "No se puede guardar la selección de habilidades de orquestación.",
         actions: {
           update: "Actualizar",
+          keep: "Conservar archivos",
           working: "Laboral...",
           remove: "Eliminar",
           uninstall: "Desinstalar",

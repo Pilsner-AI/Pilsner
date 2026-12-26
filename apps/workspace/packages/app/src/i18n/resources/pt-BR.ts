@@ -3593,6 +3593,8 @@ export const ptBR: TranslationResources = {
         chooseList: "Skills incluídas",
         chooseEmpty: "Esta versão não inclui skills.",
         removeTitle: "Remover as skills desmarcadas?",
+        preservedTitle: "Manter os arquivos de habilidades existentes?",
+        preservedMessage: "Estes arquivos foram editados ou não são gerenciados pelo Pilsner e serão mantidos: {{skills}}.",
         removeMessage:
           "{{skills}} serão excluídas de ~/.agents, ~/.claude, ~/.codex e ~/.gemini/config. Tudo o que você adicionou dentro dessas pastas de skills também é excluído.",
         saveFailed: "Não foi possível salvar sua seleção de skills.",
@@ -3602,6 +3604,7 @@ export const ptBR: TranslationResources = {
         saveSelectionFailed: "Não foi possível salvar a seleção de skills de orquestração.",
         actions: {
           update: "Atualizar",
+          keep: "Manter arquivos",
           working: "Trabalhando...",
           remove: "Remover",
           uninstall: "Desinstalar",

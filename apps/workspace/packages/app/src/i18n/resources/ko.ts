@@ -3617,6 +3617,8 @@ export const ko: TranslationResources = {
         chooseList: "번들 스킬",
         chooseEmpty: "이 빌드에는 번들 스킬이 없습니다.",
         removeTitle: "선택 해제한 스킬을 제거할까요?",
+        preservedTitle: "기존 스킬 파일을 유지할까요?",
+        preservedMessage: "다음 파일은 수정되었거나 Pilsner에서 관리하지 않으므로 그대로 유지됩니다: {{skills}}.",
         removeMessage:
           "{{skills}}는 ~/.agents, ~/.claude, ~/.codex 및 ~/.gemini/config에서 삭제됩니다. 해당 스킬 폴더 안에 추가한 모든 항목도 삭제됩니다.",
         saveFailed: "선택한 스킬을 저장하지 못했습니다.",
@@ -3626,6 +3628,7 @@ export const ko: TranslationResources = {
         saveSelectionFailed: "오케스트레이션 스킬 선택을 저장하지 못했습니다.",
         actions: {
           update: "업데이트",
+          keep: "파일 유지",
           working: "작업 중...",
           remove: "제거",
           uninstall: "제거",
