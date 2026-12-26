@@ -104,3 +104,28 @@ was attempted.
 - `browser-155-views/report.json`: 82/85 passed together. Two review cases
   and one file autosave case missed deadlines. All three passed unchanged
   with tracing in browser-155-deadlines. The broad run was not clean.
+
+## Rewind
+
+The complete agent-message-rewind file passed all four cases, including a
+second client, reload, archive, unarchive and reconnect. The fixture uses the
+archived-agent route and leaves another agent active so closing the subject
+does not archive its entire workspace. See
+`browser-155-rewind-and-submission/rewind-with-sibling.log`.
+
+The initial rewind-menu.ui-contract run passed four of seven. The Rust Mock
+now emits a timed cycle heading, supports bounded refusal messages and
+implements the pinned Mock's three rewind modes. In files-only mode the
+synthetic provider checks the target but has no disk edits to reverse. The
+combined mode also retires the conversation. This matches the behavior in
+the pinned mock-load-test-agent.ts; these tests do not qualify file recovery
+for a real provider. `browser-156-rewind-menu-2/report.json` passed all seven,
+including retained drafts, Command Center controls and failure notifications.
+
+The integrated production export `web-156-967c6d26` passed the asset-size
+check. Its `browser-156-integrated/report.json` recorded 79 passes, no
+failures or retries and one plugin-only skip. Submission (29), rewind (4),
+rewind menus (7), closing fences (10), pagination (11), resume (6) and sync
+retry (2) passed in full. Chat Find passed ten cases; its mixed file remains
+open. See [submission](mock-submission-rewind-20261226.md) and
+[timeline](timeline-browser-20261226.md) for individual fixes and fixtures.

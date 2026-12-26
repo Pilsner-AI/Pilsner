@@ -36,4 +36,10 @@ A fresh browser export from the integrated host and the second-port fixture was 
 
 `run.log` and `final.log` are the full runs. `questions.log` confirms authorized inspection and answer submission over the Codex fixture. `stream-retry.log` confirms the first Thinking paragraph is shown before the second, and incomplete bold and links render correctly before completion and after reload. `group-run.log` passes all four targeted grouping cases; `whole-turn-unit.log` passes six storage cases. Directory plugins remain skipped.
 
-The delegated child case still expects the reference HTTP MCP endpoint. The scheduled heartbeat case initially failed SDK GUID validation. With the scheduler SDK fix, `heartbeat.log` confirms creation and execution, but the expected inline Heartbeat badge is still absent. The existing assertions for both cases remain in place.
+The first run of the delegated child case still used the reference HTTP endpoint. With the scheduler SDK fix, `heartbeat.log` confirmed schedule creation and execution before the Rust host emitted an inline badge.
+
+`triggers-committed.log` passes both remaining cases on the rebuilt Rust host (2 passed in 53.7s). The heartbeat preserves the previous summary and reply and produces its own badge, summary, and timing footer. The provider fixture uses the actual daemon-injected `pilsner-mcp` stdio configuration for the parent and child. It verifies the first compact Child completion while Grandchild is running and the second after Child handles the grandchild's completion, with no sender label or provider envelope in the browser output. Only local synthetic providers were used.
+
+The automation test rejects a forged token, a mismatched request, and a closed reservation. `triggers-automation-schedules.log` confirms all 13 scheduler integration cases, including that the original prompt travels unchanged on stdin and interrupted attempts do not replay.
+
+`triggers-host.log` passes all nine daemon checks, including rejection of a forged scheduler request over the socket and the actual heartbeat's durable turn identity. `triggers-migration-confirmed.log` and `triggers-legacy-host-migration.log` pass all seven storage checks, including upgrades from the old queue layouts and preservation of pending work.

@@ -1,5 +1,43 @@
 # Integration evidence
 
+## 2026-12-26 UTC: independent build and application recovery
+
+- `b029e0c8` passed 7,232 checksums and exact-file verification before
+  and after the build, 29 independent Cargo manifests, the full Rust
+  suite and 153 offline journeys. See `community-160-b029e0c8.log`.
+- `host-162-integrated.log` passed formatting, strict workspace Clippy,
+  all 134 daemon library tests and five integrated journeys: native Claude
+  fixture, host configuration, structured timeline, MCP permissions and
+  reload. Both frozen codecs passed in `wire-161-metrics.log`.
+- [Browser and timeline](evidence/chat-desktop-162.md), [plan decisions](evidence/browser-permission-159.md),
+  [mobile rendering and relay](evidence/android-20261226.md) and
+  [scoped browser proxy](evidence/desktop-browser-proxy-20261226.md) now
+  include reproducible checks. Both web exports passed size and TS checks.
+  The reviewed inventory contains 1,183 verified, 381 open, 105 excluded.
+- GitHub App inspection found no open security alerts. The self-hosted
+  runner failed at source transfer for core and Community on `592104ba`
+  before invoking the build. See CI run 51914995339.
+
+## 2026-12-26 UTC: host recovery, desktop and mobile
+
+- The independent export at `ffadfcb7` passed 7,164 source checksums,
+  29 independent manifest checks, Rust tests and all 151 offline journeys
+  (`community-156b-ffadfcb7.log`). Diagnostics no longer count an internal
+  push receiver as an authenticated client.
+- Chromium passed 79 cases, skipping one plugin test in
+  [the integrated run](evidence/browser-rust-20261226.md). Both pins
+  accepted [terminal input](evidence/flags-terminal-20261226.md) and
+  [timeline creation and completion](evidence/timeline-lifecycle-wire-20261226.md).
+  The host run passed 122 daemon, 93 storage and five Mock tests. A rejected
+  upgrade leaked a fixture socket; the corrected Hub rerun exited cleanly.
+- [Hub execution](evidence/hub-execution-wire-20261226.md) now validates
+  the precise worker, lease and workspace. Renewal and reconnect have
+  separate regressions. The PostgreSQL baseline passed 34 cases and two
+  backup/restore checks (`hub-execution-operational-156-postgres.log`).
+- [Android](evidence/android-20261226.md) now uses the Rust relay registry.
+  The [desktop broker](evidence/browser-host-broker-20261226.md) accepted
+  only the ticket-bearing socket. Desktop and mobile checks used isolated data.
+
 ## 2026-12-26 UTC: Android interaction and browser coverage
 
 Five Android scenarios passed on the offline emulator, including the tablet

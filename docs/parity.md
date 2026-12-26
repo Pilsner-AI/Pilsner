@@ -32,6 +32,10 @@ indices and translated trigger copies remain excluded. The two previously
 unimplemented Hub routes now have direct HTTP and database tests.
 The complete ledger is regenerated only from the four pinned repositories.
 
+See [chat and desktop](evidence/chat-desktop-162.md) for the suite-level
+results and [Android](evidence/android-20261226.md) for capture locations.
+Shared mobile scenarios still need the other applicable native platforms.
+
 ## Running contract checks
 
 Use `tests/provider_visibility_journey.py` followed by
@@ -71,8 +75,10 @@ public handle and uses the internal client for resize and live bytes.
 The CLI allows terminal creation only inside the selected workspace.
 The host fixture requires a sibling pilsner-relay executable. The directory
 covers reviewed Pilsner invitations, exact registrations and explicit
-checks. Arbitrary connection descriptors, identity replacement, and
-full multiplexed WebSocket channels are still outstanding. The paired
+checks. Identity replacement uses a scoped, single-use grant, verifies
+the endpoint and identity pins, and explicitly revokes the old device.
+Arbitrary connection descriptors and full multiplexed WebSocket channels
+are still outstanding. The paired
 route journey uses dedicated Pilsner grants to read another daemon's
 active agents and timeline over a real loopback relay. The Chromium
 Devices fixture verifies that closing a view or losing its grant clears

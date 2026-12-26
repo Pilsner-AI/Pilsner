@@ -5,6 +5,13 @@ scripts/parity.py --release to see whether the evidence gate is open. One
 row can refer to a protocol frame, screen or entire integration; counts
 are not a percent-complete estimate.
 
+Current focus: verify the prompt/queue event ordering change, restore
+workspace-scoped absolute image reads and qualify desktop browser commands.
+Continue shared mobile scenarios and the 155-journey clean export. The
+self-hosted runner has repeatable Git transfer failures despite successful
+routing; close the remote check and dependency submission. No long soak
+is scheduled.
+
 The 2026-12-24 GitHub App review found Dependabot alert #293 (`rsa` via
 `openidconnect 4.1.0`). It is dismissed as `tolerable_risk`: Enterprise only
 uses RSA for public OIDC signature verification, while `openidconnect 4.1.0`

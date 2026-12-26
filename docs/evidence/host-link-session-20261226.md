@@ -10,11 +10,11 @@ The Pilsner link does not negotiate upstream flow control. It accepts the
 one-way acknowledgement without changing route state. Invitation-backed
 outbound paired hosts retain their existing scoped transport.
 
-Both pinned upstream versions register browser hosts with a browser tools
-broker. The Rust daemon has no such broker and does not advertise browser
-tools. The owner receives a correlated unsupported error; other sessions
-receive a forbidden error. Neither response creates a subscription. The
-successful upstream browser registration response remains unimplemented.
+Both pinned upstream versions register browser hosts with a broker.
+Ordinary owner and visitor sessions receive a correlated forbidden error;
+neither response creates a subscription. The subsequent [desktop broker
+check](browser-host-broker-20261226.md) covers a browser socket using a
+one-use desktop ticket and the limited tab inventory operation.
 
 The `paired_hosts` integration test exercised link open, routed hello and
 workspace read, nested link denial, cross-socket isolation, policy revocation,

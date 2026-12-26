@@ -20,9 +20,9 @@ It also checked guest clipboard write and read refusal, the registered
 app's clipboard read, and absence of a native bridge in the popup.
 The inherited window-open and permission suites passed 28 tests.
 
-The Rust host does not implement the pinned browser tunnel ticket
-and multiplexed data endpoint. This package keeps routed host partitions
-disabled; it does not fall back to local traffic for a remote selection.
+This run predates the [local ticket and multiplexed tunnel](desktop-browser-proxy-20261226.md).
+It kept routed host partitions disabled. The subsequent local tunnel
+qualification does not cover remote routing.
 Native device integration, installed Chromium sandbox, and non-Linux
 platforms were not qualified.
 
