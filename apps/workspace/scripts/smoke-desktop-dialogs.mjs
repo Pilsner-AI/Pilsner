@@ -25,7 +25,9 @@ try {
     for (let i = 0; i < 100; i++) {
       const tree = execFileSync("xwininfo", ["-root", "-tree"], { encoding: "utf8" });
       const line = tree.split("\n").find(line => line.includes('"' + title + '"'));
-      if (line) return /^\s+(0x[0-9a-f]+)/.exec(line)?.[1];
+      const id = line && /^\s+(0x[0-9a-f]+)/.exec(line)?.[1];
+      if (id && /^\s*Map State: IsViewable$/m.test(execFileSync("xwininfo", ["-id", id],
+        { encoding: "utf8" }))) return id;
       await delay(100);
     }
     assert.fail(`Native dialog did not appear: ${title}`);

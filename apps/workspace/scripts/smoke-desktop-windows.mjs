@@ -136,6 +136,9 @@ x11.XCloseDisplay(display)
     "the recovered renderer switches to the new endpoint");
   await waitFor(() => liveWorkspace("AfterRestart"), "the recovered window displays live workspaces");
   assert.equal(await read(`window.pilsnerLocalHost.ticket(${JSON.stringify(initial.listen)})`), null);
+  const log = await read('window.paseoDesktop.invoke("desktop_app_logs")');
+  assert.match(log.contents, /Reloading renderer/);
+  assert.match(log.contents, /Local host endpoint changed/);
   console.log("PASS: a live window follows the restarted host and refuses the old endpoint.");
 
   for (const attempt of [2, 3]) {

@@ -1,5 +1,6 @@
 /* Pilsner's local renderer launcher. The inherited Electron integration remains in apps/workspace. */
 const { app, BrowserWindow, ipcMain, protocol, screen, session, shell } = require("electron");
+const { createAppLog } = require("./app-log.cjs");
 const { installProjection } = require("./projection.cjs");
 const { installBrowser } = require("./browser.cjs");
 const { installMenu } = require("./menu.cjs");
@@ -27,6 +28,7 @@ const bundledRenderer = !process.env.PILSNER_DESKTOP_RENDERER &&
   (app.isPackaged || !!process.env.PILSNER_DESKTOP_CLI);
 const launchFeatures = bundledRenderer ? require("./dist/launch-features.cjs") : null;
 launchFeatures?.protectConsoleStreams();
+const appLog = launchFeatures && createAppLog(profile, launchFeatures.tailFile);
 const pendingProjects = launchFeatures ? new launchFeatures.PendingOpenProjectStore() : null;
 const projectPathFromArgv = argv => launchFeatures?.parseOpenProjectPathFromArgv({
   argv, isDefaultApp: Boolean(process.defaultApp),
@@ -172,6 +174,7 @@ async function connectLocal() {
     listen: app.isPackaged ? undefined : "127.0.0.1:0",
     onEndpoint(change) {
       if (!bridge || bridge.serverId !== change.serverId) return;
+      appLog.write("Local host endpoint changed");
       void registerBrowser?.proxy.invalidate();
       for (const window of BrowserWindow.getAllWindows()) {
         const contents = window.webContents;
@@ -181,6 +184,7 @@ async function connectLocal() {
       }
     },
   });
+  appLog.write("Local host connected");
   ipcMain.on("pilsner:desktop:listen", event => {
     event.returnValue = mayUseLocalHost(event) ? bridge.listen : null;
   });
@@ -267,7 +271,11 @@ function open({ route = null, projectPath = null } = {}) {
         !matchesRenderer(window.webContents.getURL(), renderer)) return;
     const now = Date.now();
     reloads = reloads.filter(at => now - at < 60_000);
-    if (reloads.length >= 3) return;
+    if (reloads.length >= 3) {
+      appLog?.write(`Renderer recovery limit reached (${details.reason})`);
+      return;
+    }
+    appLog?.write(`Reloading renderer (${details.reason})`);
     reloads.push(now);
     window.webContents.reload();
   });
@@ -284,6 +292,7 @@ void app
       app.dock.setIcon(join(__dirname, "../workspace/packages/desktop/assets/icon-dev.png"));
     }
     renderer = await selectRenderer();
+    appLog?.write("Desktop renderer ready");
     if (launchFeatures) {
       installOpener();
       launchFeatures.registerWindowManager({
@@ -306,6 +315,14 @@ void app
       const commands = launchFeatures.createDesktopSettingsCommandHandlers({
         settingsStore: launchFeatures.getDesktopSettingsStore(),
       });
+      commands.desktop_sandbox_diagnostics = () => {
+        const disabledByEnvironment = Boolean(process.env.ELECTRON_DISABLE_SANDBOX);
+        return launchFeatures.describeSandbox({
+          disabled: app.commandLine.hasSwitch("no-sandbox") || disabledByEnvironment,
+          launcherReason: disabledByEnvironment ? "requested by ELECTRON_DISABLE_SANDBOX" : undefined,
+        });
+      };
+      commands.desktop_app_logs = () => appLog.read();
       ipcMain.handle("pilsner:desktop:settings", (event, command, args) => {
         if (!isTrustedFrame(event)) throw new Error("Desktop settings request refused.");
         if (typeof command !== "string" || !Object.hasOwn(commands, command)) {
@@ -343,6 +360,7 @@ void app
     });
   })
   .catch((error) => {
+    appLog?.write("Desktop startup failed");
     console.error(error.message);
     app.exit(1);
   });

@@ -5,7 +5,6 @@ from the repository root after installing the workspace dependencies:
 
 ```sh
 npm --prefix apps/workspace run build:desktop-main
-npm --prefix apps/workspace run build:web
 npm --prefix apps/desktop run build:package -- --dir
 ```
 
@@ -14,8 +13,11 @@ bridge and builds the Rust engine. The older Electron sources under
 `apps/workspace/packages/desktop` are a migration reference. They still
 import the upstream Node daemon and are not the Pilsner entry point.
 
-The package stages the Rust CLI, terminal worker, MCP and automation binaries
-next to the native addon and web export. Build on the target OS and architecture.
+The package builds the renderer with the Electron overlay, then stages the Rust
+CLI, terminal worker, MCP and automation binaries next to the native addon and
+renderer. A plain web export does not include the native browser pane. To build
+the renderer on its own, run `npm --prefix apps/desktop run build:renderer`.
+Build on the target OS and architecture.
 By default the packaged app starts or attaches to the loopback daemon in
 `PILSNER_HOME` (normally `~/.pilsner`). Closing the desktop leaves it running.
 Use `pilsner daemon stop` with the same home to stop it. Set

@@ -1,5 +1,7 @@
 // Pilsner adapter for inherited Desktop launcher behavior.
 export { protectConsoleStreams } from "../workspace/packages/desktop/src/diagnostics/console-streams";
+export { describeSandbox } from "../workspace/packages/desktop/src/diagnostics/sandbox";
+export { tailFile } from "../workspace/packages/desktop/src/diagnostics/tail-file";
 export { registerNotificationHandlers } from "../workspace/packages/desktop/src/features/notifications";
 export { createExternalProtocolPolicy } from "../workspace/packages/desktop/src/features/external-protocol-policy";
 export { createExternalUrlOpener } from "../workspace/packages/desktop/src/features/opener";
