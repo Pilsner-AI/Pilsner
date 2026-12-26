@@ -344,6 +344,13 @@ fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
         .session_id
         .unwrap_or_else(|| "mock-session".to_owned());
     let fixture = request.mock_fixture.unwrap_or_default();
+    let timed_model = if request.env.keys().any(|key| {
+        key.starts_with("PILSNER_MOCK_STREAM_") || key == "PILSNER_MOCK_ASSISTANT_RESPONSE"
+    }) {
+        None
+    } else {
+        request.model
+    };
     let fallback = request.env.get("PILSNER_MOCK_ASSISTANT_RESPONSE").cloned();
     tokio::spawn(async move {
         if event_tx
@@ -356,20 +363,15 @@ fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
         let mut chunks = VecDeque::new();
         let mut interval = interval;
         if !request.prompt.is_empty() {
-            let response =
-                fallback.unwrap_or_else(|| format!("Fixture received: {}", request.prompt));
-            if fixture.has_custom_output(&request.prompt) {
-                let (events, delay) = fixture.events(&request.prompt, response);
+            if let Some((output, delay)) = fixture.output(&request.prompt, timed_model.as_deref()) {
                 interval = delay;
-                for event in events {
-                    if let ProviderEvent::TextDelta { text } = event {
-                        chunks.push_back(text);
-                    }
-                }
+                chunks = output.into();
                 if chunks.is_empty() {
                     chunks.push_back(String::new());
                 }
             } else {
+                let response =
+                    fallback.unwrap_or_else(|| format!("Fixture received: {}", request.prompt));
                 let length = response.chars().count();
                 let count = count as usize;
                 let mut chars = response.chars();

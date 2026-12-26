@@ -279,6 +279,12 @@ impl Host {
         let policy = self.policy.clone();
         let launch = worker.map(Worker::scope);
         let updates = self.attention_updates();
+        let mock_catalog = if action == "agent.send" {
+            Some(self.config.read().await.catalog.clone())
+        } else {
+            None
+        };
+        let mock_rejections = self.mock_rejections.clone();
         let diagnostics = self.db.1.clone();
         let (record, mut receipt, behavior) = self
             .db
@@ -350,6 +356,32 @@ impl Host {
                     } else {
                         None
                     };
+                    if !running
+                        && record.provider_options.contains_key("mockPromptRejections")
+                        && mock_catalog.as_ref().is_some_and(|catalog| {
+                            catalog.enabled_adapter(&record.provider)
+                                == Some(pilsner_catalog::Adapter::Mock)
+                        })
+                        && !db.has_message_receipt(&key)?
+                    {
+                        let limit =
+                            pilsner_providers::MockFixture::parse(&record.provider_options)?
+                                .prompt_rejections();
+                        if limit > 0 {
+                            let mut used = mock_rejections
+                                .lock()
+                                .map_err(|_| anyhow::anyhow!("mock rejection state unavailable"))?;
+                            ensure!(
+                                used.contains_key(&id) || used.len() < 1_024,
+                                "mock rejection fixture limit reached"
+                            );
+                            let count = used.entry(id.clone()).or_default();
+                            if *count < limit {
+                                *count += 1;
+                                anyhow::bail!("Requested mock prompt rejection");
+                            }
+                        }
+                    }
                     let client_id = payload["clientMessageId"].as_str();
                     let (message, new) = if let Some(diagnostics) = &diagnostics {
                         let (result, timing) = db.enqueue_with_intent_timed(

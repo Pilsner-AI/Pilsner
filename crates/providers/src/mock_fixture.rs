@@ -1,4 +1,4 @@
-use crate::{ProviderError, ProviderEvent};
+use crate::ProviderError;
 use serde_json::Value;
 use std::{collections::BTreeMap, time::Duration};
 
@@ -6,6 +6,7 @@ const RESPONSE: &str = "mockAssistantResponse";
 const RESPONSES: &str = "mockAssistantResponses";
 const STREAM: &str = "mockStreamingAssistantResponse";
 const INTERVAL: &str = "mockStreamingAssistantIntervalMs";
+const REJECTIONS: &str = "mockPromptRejections";
 const MAX_BYTES: usize = 256 * 1024;
 const MAX_RESPONSES: usize = 100;
 const MAX_CHUNKS: usize = 16_384;
@@ -19,6 +20,7 @@ pub struct MockFixture {
     stream: Option<Vec<String>>,
     interval: u64,
     cursor: usize,
+    prompt_rejections: u8,
 }
 
 fn invalid() -> ProviderError {
@@ -27,7 +29,7 @@ fn invalid() -> ProviderError {
 
 impl MockFixture {
     pub fn supports_key(key: &str) -> bool {
-        matches!(key, RESPONSE | RESPONSES | STREAM | INTERVAL)
+        matches!(key, RESPONSE | RESPONSES | STREAM | INTERVAL | REJECTIONS)
     }
 
     pub fn parse(options: &BTreeMap<String, Value>) -> Result<Self, ProviderError> {
@@ -61,6 +63,12 @@ impl MockFixture {
                         .filter(|ms| (1..=1000).contains(ms))
                         .ok_or_else(invalid)?
                 }
+                REJECTIONS => {
+                    config.prompt_rejections = value
+                        .as_u64()
+                        .filter(|count| *count <= 20)
+                        .ok_or_else(invalid)? as u8
+                }
                 _ => return Err(invalid()),
             }
         }
@@ -70,6 +78,10 @@ impl MockFixture {
             return Err(invalid());
         }
         Ok(config)
+    }
+
+    pub fn prompt_rejections(&self) -> u8 {
+        self.prompt_rejections
     }
 
     pub fn has_response_sequence(&self) -> bool {
@@ -84,45 +96,40 @@ impl MockFixture {
         self.set_prior_prompts(self.cursor + 1);
     }
 
-    pub(crate) fn has_custom_output(&self, prompt: &str) -> bool {
-        self.stream.is_some()
-            || self.response.is_some()
-            || self.responses.get(self.cursor).is_some()
-            || coalesced_stress(prompt).is_some()
-    }
-
-    pub(crate) fn events(&self, prompt: &str, fallback: String) -> (Vec<ProviderEvent>, Duration) {
-        let (chunks, delay) = if let Some(chunks) = &self.stream {
-            (chunks.clone(), Duration::from_millis(self.interval))
-        } else if let Some(count) = coalesced_stress(prompt)
-            && self.responses.get(self.cursor).is_none()
-            && self.response.is_none()
-        {
-            (
+    pub(crate) fn output(
+        &self,
+        prompt: &str,
+        model: Option<&str>,
+    ) -> Option<(Vec<String>, Duration)> {
+        if let Some(chunks) = &self.stream {
+            return Some((chunks.clone(), Duration::from_millis(self.interval)));
+        }
+        if let Some(response) = self.responses.get(self.cursor).or(self.response.as_ref()) {
+            return Some((vec![response.clone()], Duration::ZERO));
+        }
+        if let Some(count) = coalesced_stress(prompt) {
+            return Some((
                 (0..count)
                     .map(|index| format!("stress-update-{index}"))
                     .collect(),
                 Duration::ZERO,
-            )
-        } else {
-            (
-                vec![
-                    self.responses
-                        .get(self.cursor)
-                        .or(self.response.as_ref())
-                        .cloned()
-                        .unwrap_or(fallback),
-                ],
-                Duration::ZERO,
-            )
-        };
-        let events = chunks
-            .into_iter()
-            .filter(|text| !text.is_empty())
-            .map(|text| ProviderEvent::TextDelta { text })
-            .chain(std::iter::once(ProviderEvent::Completed))
-            .collect();
-        (events, delay)
+            ));
+        }
+        let seconds = model_duration(model)?;
+        Some((
+            (0..seconds)
+                .map(|index| format!("Synthetic stream step {}.\n\n", index + 1))
+                .collect(),
+            Duration::from_secs(1),
+        ))
+    }
+}
+
+fn model_duration(model: Option<&str>) -> Option<u32> {
+    match model {
+        Some("ten-second-stream" | "max-only-thinking-stream") => Some(10),
+        Some("one-minute-stream" | "bursty-stream") => Some(60),
+        _ => None,
     }
 }
 

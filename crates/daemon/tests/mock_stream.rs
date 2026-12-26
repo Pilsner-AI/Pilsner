@@ -156,3 +156,67 @@ async fn mock_browser_options_stream_for_real_and_restore_response_sequence() ->
     assert_eq!(reply(&third), "first answersecond answerdefault answer");
     daemon.stop(&mut client).await
 }
+
+#[tokio::test]
+async fn mock_rejects_before_prompt_admission_then_runs_the_long_stream_until_stopped() -> Result<()>
+{
+    let fixture = tempfile::tempdir()?;
+    let home = fixture.path().join("host");
+    init_home(&home)?;
+    fs::write(
+        home.join("config.json"),
+        serde_json::to_vec(&json!({
+            "listen":"127.0.0.1:0","providers":{"mock":{"adapter":"mock","probe":false}}
+        }))?,
+    )?;
+    let (daemon, mut client) = connect(&home).await?;
+    let draft = json!({
+        "provider":"mock","cwd":fixture.path(),"model":"ten-second-stream",
+        "featureValues":{"mockPromptRejections":1}
+    });
+    let mut wrong_provider = draft.clone();
+    wrong_provider["provider"] = json!("codex");
+    assert!(
+        client
+            .request("agent.create", wrong_provider)
+            .await
+            .is_err()
+    );
+    let agent = client.request("agent.create", draft).await?;
+    let id = agent["id"].as_str().unwrap();
+    let prompt = "Keep this draft for retry.";
+    let rejected = client
+        .request_keyed("agent.send", json!({"id":id,"prompt":prompt}), "mock-retry")
+        .await
+        .unwrap_err();
+    assert!(
+        rejected
+            .to_string()
+            .contains("Requested mock prompt rejection")
+    );
+    let empty = client.request("agent.logs", json!({"id":id})).await?;
+    assert_eq!(count(empty.as_array().unwrap(), "user_message"), 0);
+    assert_eq!(
+        client.request("agent.get", json!({"id":id})).await?["status"],
+        "idle"
+    );
+
+    let accepted = client
+        .request_keyed("agent.send", json!({"id":id,"prompt":prompt}), "mock-retry")
+        .await?;
+    let replay = client
+        .request_keyed("agent.send", json!({"id":id,"prompt":prompt}), "mock-retry")
+        .await?;
+    assert_eq!(accepted["messageId"], replay["messageId"]);
+    let running = logs(&mut client, id, |rows| count(rows, "text_delta") >= 2).await?;
+    assert_eq!(count(&running, "user_message"), 1);
+    assert_eq!(count(&running, "completed"), 0);
+    assert_eq!(
+        client.request("agent.get", json!({"id":id})).await?["status"],
+        "running"
+    );
+    client.request("agent.stop", json!({"id":id})).await?;
+    let cancelled = logs(&mut client, id, |rows| count(rows, "cancelled") == 1).await?;
+    assert_eq!(count(&cancelled, "completed"), 0);
+    daemon.stop(&mut client).await
+}
