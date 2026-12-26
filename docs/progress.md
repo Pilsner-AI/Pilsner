@@ -1,5 +1,22 @@
 # Integration evidence
 
+## 2026-12-26 UTC: release transfer and billing corrections
+
+- `5d3d0824` replaced the runner's single-shot codeload transfer with a
+  resumable, range-checked archive downloader. The first remote attempt
+  exposed chunked `IncompleteRead` failures; `cf137e12` now preserves those
+  partial bytes and resumes from the exact offset. Four local regression tests
+  cover interrupted, chunked, corrupt-partial and URL-validation paths. The
+  runner retry is active in Actions run `51964221197`.
+- `0bf2733a` advances a paid entitlement when Stripe confirms a plan change
+  with a later expiration and unchanged machine quantity. Billing unit,
+  payment fixture and strict Clippy checks pass. The monthly-to-annual
+  regression is now recorded in `commercial/billing/src/lib.rs`.
+- The production verifier remains intentionally closed: parity has 1,183
+  verified, 381 open and 105 excluded rows; native Windows/macOS/iOS/ARM64,
+  external customer integrations and complete commercial qualification still
+  lack current-commit evidence. No production artifact has been published.
+
 ## 2026-12-26 UTC: independent build and application recovery
 
 - `b029e0c8` passed 7,232 checksums and exact-file verification before

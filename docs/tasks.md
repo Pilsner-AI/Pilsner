@@ -7,6 +7,8 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
+| M0.08 runner source recovery | Active | Coordinator | `5d3d0824` added range-resumable codeload recovery; `cf137e12` handles chunked `IncompleteRead` and preserves partial bytes. Local regression suite: 4/4. Actions run `51964221197` is the current remote verification. |
+| M8 paid plan changes | Verified locally | Coordinator | `0bf2733a` advances stored expiration on a paid `subscription_update` and keeps quantity/proration behavior intact. Billing tests and strict Clippy pass. |
 | M0.09 client dependencies | Verified | Coordinator | Axios 1.22.0 clean install, web build, type check, native/Wasm parity and packaged Linux desktop passed. GitHub reported zero open alerts after a6b32364. Review remaining upgrade PRs separately. |
 | M0.08/M0.10 runner | Active | Coordinator | The GitHub App confirmed zero open alerts. At 592104ba, CI 51914995339 routed successfully but both Docker and runner archive downloads timed out and Git lost TLS packets on core/Community. Test bounded reusable source transfers; verify graph submission. |
 | M2/M3 settings | Verified locally | Coordinator and settings worker | Owner speech settings, command adapters, isolated log rotation, web assets and restart preflight passed. See advanced-speech-157.md, host-logging-157.md and web-bind-deployment-157.md. No live speech engines used. |
