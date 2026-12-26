@@ -101,6 +101,7 @@ export function createWithWorkspace(page: Page): WithWorkspaceHandle {
           const { entries } = await owner.fetchAgents({ scope: "active" });
           for (const { agent } of entries) {
             if (
+              agent.workspaceId !== undefined &&
               workspaceIds.has(agent.workspaceId) &&
               agent.provider === "mock" &&
               agent.status === "running"
