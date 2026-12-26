@@ -323,6 +323,7 @@ impl Subscriptions {
                     &json!({"agentId":id}),
                 )?;
                 h.decorate(&mut agent).await;
+                h.reveal_pending_plans(principal, &mut agent).await;
                 snapshots.insert(id, agent);
             }
             // Decorating permission state can yield. A concurrent commit must
@@ -492,7 +493,7 @@ impl Subscriptions {
                     h.db.call(move |db| Ok(db.agent(&key)?.provider)).await?
                 }
             };
-            let frame = permissions::frame(id, &provider, event)?;
+            let frame = permissions::frame(id, &provider, event, h.plan_visible_to(principal, id))?;
             if !self.owned {
                 return send(ws, frame).await;
             }

@@ -22,6 +22,8 @@ NARRATION = "The blue plan costs less. Please choose a color."
 NOTE = "What " + PRIVATE + "note?"
 ANSWER = PRIVATE + "chosen-note"
 READ_INPUT = {"file_path": "/fixture/" + PRIVATE + "file"}
+PLAN_TEXT = "# Proposed " + PRIVATE + "plan\n\nDo the next fixture step."
+PLAN_INPUT = {"plan": PLAN_TEXT, "other": PRIVATE + "tool-input"}
 QUESTION_INPUT = {"questions": [
     {"question": QUESTION, "header": "Color", "multiSelect": True, "options": [
         {"label": "Blue", "description": PRIVATE + "blue-description"},
@@ -33,7 +35,7 @@ PUBLIC_QUESTIONS = [
     {"header": "Color", "question": QUESTION, "choices": ["Blue", "Red"], "multiple": True},
     {"header": "Note", "question": NOTE, "choices": [], "multiple": False},
 ]
-CASES = ("tool-allow", "tool-deny", "question", "cancel")
+CASES = ("tool-allow", "tool-deny", "question", "cancel", "plan")
 
 
 def wait_for(check, what, timeout=35):
@@ -105,6 +107,9 @@ def peer(root):
         expect_response(ident, behavior="allow", updatedInput={
             **QUESTION_INPUT, "answers": {QUESTION: "Blue, Red", NOTE: ANSWER},
         })
+    elif case == "plan":
+        ident = request(case, "ExitPlanMode", PLAN_INPUT)
+        expect_response(ident, behavior="allow", updatedInput=PLAN_INPUT)
     elif case == "cancel":
         withdrawn = request("withdrawn")
         wait_for((root / "cancel-withdraw").exists, "withdrawal instruction")
@@ -206,6 +211,24 @@ def exercise(binary, root):
 
         agent = create()
         token = (home / "runtime/local-credential").read_text().strip()
+        plan_agent = create()
+        with Wire(endpoint["listen"], token, "claude-plan-fixture") as wire:
+            wire.send("agent.timeline.set_subscription.request", requestId="subscribe-plan", agentIds=[plan_agent])
+            wire.receive("agent.timeline.set_subscription.response", "subscribe-plan")
+            cli("send", plan_agent, "plan")
+            event = wire.receive("agent_permission_request", timeout=15)["request"]
+            assert event["kind"] == "plan" and event["metadata"]["planText"] == PLAN_TEXT
+            assert [choice["id"] for choice in event["actions"]] == ["implement", "dismiss"]
+            redacted({**event, "metadata": {}})
+            wire.send("fetch_agent_request", requestId="fetch-plan", agentId=plan_agent)
+            fetched = wire.receive("fetch_agent_response")["agent"]["pendingPermissions"]
+            assert fetched[0]["metadata"]["planText"] == PLAN_TEXT
+            wire.send("agent_permission_response", agentId=plan_agent, requestId=event["id"],
+                      response={"behavior": "allow", "selectedActionId": "implement"})
+            wire.receive("agent_permission_resolved", timeout=15)
+        done(plan_agent, "plan")
+        redacted(cli("logs", plan_agent))
+
         with Wire(endpoint["listen"], token, "claude-question-fixture") as wire:
             wire.send("agent.timeline.set_subscription.request", requestId="subscribe", agentIds=[agent])
             wire.receive("agent.timeline.set_subscription.response", "subscribe")
@@ -264,7 +287,7 @@ def exercise(binary, root):
         assert cli("logs", agent) == history and listed() == []
         cli("permit", "inspect", ref, req, fail=True)
         redacted(host.log.read_text())
-    print("PASS: Claude stdio consent, denial, private questions, correlation, cancellation and restart")
+    print("PASS: Claude stdio consent, denial, private plans and questions, correlation, cancellation and restart")
 
 
 if __name__ == "__main__":

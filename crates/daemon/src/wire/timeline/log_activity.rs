@@ -13,7 +13,7 @@ pub(super) fn item(event: &Event, provider: &str) -> Option<(Value, Vec<Value>)>
     let first = match event.kind.as_str() {
         "permission_requested" => {
             let kind = match data["kind"].as_str()? {
-                kind @ ("command" | "file_change" | "tool") => kind,
+                kind @ ("command" | "file_change" | "tool" | "plan") => kind,
                 _ => return None,
             };
             json!({"type":"permission_requested","requestId":request_id()?,"kind":kind})

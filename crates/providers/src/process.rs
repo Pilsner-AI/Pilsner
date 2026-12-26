@@ -200,7 +200,7 @@ pub async fn launch(
     codex_instructions::validate(&request)?;
     let private_mcp = crate::mcp_servers::prepare(&mut request)?;
     if request.provider == Provider::Mock {
-        return launch_mock(request);
+        return launch_mock(request, listener);
     }
     crate::codex_controls::validate(&request)?;
     crate::acp_selection::validate_boolean_options(&request)?;
@@ -308,7 +308,13 @@ pub async fn launch(
 
 /// Run the deterministic in-process provider used by isolated browser and protocol fixtures.
 /// It deliberately has no subprocess, network or credential dependencies.
-fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
+fn launch_mock(
+    request: LaunchRequest,
+    listener: Option<PermissionListener>,
+) -> Result<ProviderRun, ProviderError> {
+    if let Some(fixture) = crate::mock_permissions::Fixture::from_prompt(&request.prompt) {
+        return Ok(fixture.start(request.session_id, listener));
+    }
     let model = crate::MOCK_MODELS.iter().find(|model| {
         request
             .model
@@ -443,7 +449,7 @@ fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
                             }
                         }
                         Operation::Permission(_, _) => {
-                            let _ = control.reply.send(Ok(()));
+                            let _ = control.reply.send(Err(ProviderError::UnknownPermission));
                         }
                     }
                 }

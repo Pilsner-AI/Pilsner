@@ -107,6 +107,7 @@ pub enum PermissionKind {
     Command,
     FileChange,
     Tool,
+    Plan,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,6 +145,8 @@ pub struct PermissionRequest {
     #[serde(skip)]
     pub questions: Option<PermissionQuestions>,
     #[serde(skip)]
+    plan_text: Option<PlanText>,
+    #[serde(skip)]
     tool: Option<PermissionTool>,
 }
 
@@ -151,6 +154,19 @@ impl PermissionRequest {
     /// A tool name established by the parser, when the callback identifies one.
     pub fn tool(&self) -> Option<&PermissionTool> {
         self.tool.as_ref()
+    }
+
+    pub fn plan_text(&self) -> Option<&str> {
+        self.plan_text.as_ref().map(|plan| plan.0.as_str())
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct PlanText(String);
+
+impl fmt::Debug for PlanText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("PlanText")
     }
 }
 
@@ -242,6 +258,7 @@ enum Options {
     Muse(MuseStage),
     MuseQuestion(MuseQuestion),
     Codex,
+    MockPlan,
     CodexQuestion(Vec<Question>),
     CodexProtectedQuestion,
     Claude(claude::ClaudePermission),
@@ -355,6 +372,14 @@ impl Options {
         }
     }
 
+    fn plan_text(&self) -> Option<String> {
+        match self {
+            Self::MockPlan => Some(crate::mock_permissions::PLAN_TEXT.to_owned()),
+            Self::Claude(stage) => stage.plan_text().map(str::to_owned),
+            _ => None,
+        }
+    }
+
     fn supports_allow(&self) -> bool {
         match self {
             Self::Muse(stage) => return stage.has_allow(),
@@ -364,6 +389,7 @@ impl Options {
         matches!(
             self,
             Self::Codex
+                | Self::MockPlan
                 | Self::MuseQuestion(_)
                 | Self::CodexQuestion(_)
                 | Self::Acp {
@@ -382,7 +408,7 @@ impl Options {
                     .decision(id, choice, None, None)
                     .expect("Claude automatic settlement is a refusal");
             }
-            Self::Codex => json!({"decision": match choice {
+            Self::Codex | Self::MockPlan => json!({"decision": match choice {
                 PermissionChoice::AllowOnce => "accept",
                 PermissionChoice::Deny => "decline",
                 PermissionChoice::Cancel => "cancel",
@@ -633,6 +659,18 @@ impl Permissions {
         .then_some(fallback)
     }
 
+    pub(crate) fn offer_mock_plan(&mut self) -> Option<PermissionId> {
+        self.offer(PermissionOffer {
+            provider: Provider::Mock,
+            kind: PermissionKind::Plan,
+            title: "Plan".into(),
+            detail: Some("Review the proposed plan before implementation starts.".into()),
+            native_id: Value::Null,
+            options: Options::MockPlan,
+            tool: None,
+        })
+    }
+
     pub(crate) fn offer_muse(
         &mut self,
         stage: MuseStage,
@@ -703,6 +741,7 @@ impl Permissions {
         let accepts_input = options.accepts_input();
         let accepts_message = options.accepts_message();
         let questions = options.public_questions();
+        let plan_text = options.plan_text().map(PlanText);
         self.pending.insert(
             normalized,
             Pending {
@@ -723,6 +762,7 @@ impl Permissions {
                 accepts_input,
                 accepts_message,
                 questions,
+                plan_text,
                 tool,
             },
         });

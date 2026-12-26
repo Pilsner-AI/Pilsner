@@ -1076,7 +1076,8 @@ async fn handle(
         "cancel_agent_request" => Ok(agent_resume::cancel_reply(h, principal, m).await),
         "fetch_agent_request" => {
             let id = super::dispatch::string(m, "agentId")?;
-            let agent = timeline::snapshot_for(h, id.clone()).await?;
+            let mut agent = timeline::snapshot_for(h, id.clone()).await?;
+            h.reveal_pending_plans(principal, &mut agent).await;
             Ok(frame(
                 "fetch_agent_response",
                 json!({"agentId":id,"agent":agent,"error":null}),

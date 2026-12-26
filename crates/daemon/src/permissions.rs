@@ -77,6 +77,9 @@ impl TurnAuthority {
         provider: &str,
         request: &PermissionRequest,
     ) -> Option<PermissionDecision> {
+        if request.kind == pilsner_runtime::PermissionKind::Plan {
+            return None;
+        }
         // A question may name the originating tool. That does not authorize
         // answering on the user's behalf; only the unmatched policy applies.
         let tool = request
@@ -169,21 +172,35 @@ fn public_question(request: &PermissionRequest) -> bool {
 
 pub(super) fn broadcast_event(agent: &str, event: &PermissionEvent) -> Value {
     let mut frame = json!({"agentId":agent,"permission":event});
-    if let PermissionEvent::Requested { request } = event
-        && public_question(request)
-    {
-        frame["permission"]["pilsnerQuestion"] = json!(true);
+    if let PermissionEvent::Requested { request } = event {
+        if public_question(request) {
+            frame["permission"]["pilsnerQuestion"] = json!(true);
+        }
+        if let Some(plan) = request.plan_text() {
+            frame["permission"]["planText"] = json!(plan);
+        }
     }
     frame
 }
 
 pub(super) fn request_payload(request: &PermissionRequest, provider: &str) -> Value {
-    let actions=request.choices.iter().map(|choice|match choice {
-        PermissionChoice::AllowOnce=>json!({"id":"allow_once","label":"Allow once","behavior":"allow","variant":"primary"}),
-        PermissionChoice::Deny=>json!({"id":"deny","label":"Deny","behavior":"deny"}),
-        PermissionChoice::Cancel=>json!({"id":"cancel","label":"Cancel","behavior":"deny"}),
+    let plan = request.kind == pilsner_runtime::PermissionKind::Plan;
+    let actions = request.choices.iter().filter_map(|choice| match (plan, choice) {
+        (true, PermissionChoice::AllowOnce) => Some(json!({"id":"implement","label":"Implement","behavior":"allow","variant":"primary","intent":"implement"})),
+        (true, PermissionChoice::Deny) => Some(json!({"id":"dismiss","label":"Dismiss","behavior":"deny","variant":"secondary","intent":"dismiss"})),
+        (true, PermissionChoice::Cancel) => None,
+        (false, PermissionChoice::AllowOnce) => Some(json!({"id":"allow_once","label":"Allow once","behavior":"allow","variant":"primary"})),
+        (false, PermissionChoice::Deny) => Some(json!({"id":"deny","label":"Deny","behavior":"deny"})),
+        (false, PermissionChoice::Cancel) => Some(json!({"id":"cancel","label":"Cancel","behavior":"deny"})),
     }).collect::<Vec<_>>();
-    let mut payload = json!({"id":request.id,"provider":provider,"kind":"tool","name":request.kind,"title":request.title,"actions":actions});
+    let kind = if plan { "plan" } else { "tool" };
+    let mut payload = json!({"id":request.id,"provider":provider,"kind":kind,"name":request.kind,"title":request.title,"actions":actions});
+    if plan
+        && request.provider == pilsner_providers::Provider::Mock
+        && let Some(text) = request.plan_text()
+    {
+        payload["metadata"]["planText"] = json!(text);
+    }
     if let Some(detail) = &request.detail {
         payload["description"] = json!(detail);
     }
@@ -220,12 +237,12 @@ pub(super) fn response(m: &Value) -> Result<PermissionDecision> {
         "only a denial can interrupt a turn"
     );
     let choice = match (reply["behavior"].as_str(), selected) {
-        (Some("allow"), None | Some("allow_once")) => PermissionChoice::AllowOnce,
+        (Some("allow"), None | Some("allow_once" | "implement")) => PermissionChoice::AllowOnce,
         (Some("deny"), Some("cancel")) => PermissionChoice::Cancel,
-        (Some("deny"), None | Some("deny")) if reply["interrupt"] == true => {
+        (Some("deny"), None | Some("deny" | "dismiss")) if reply["interrupt"] == true => {
             PermissionChoice::Cancel
         }
-        (Some("deny"), None | Some("deny")) => PermissionChoice::Deny,
+        (Some("deny"), None | Some("deny" | "dismiss")) => PermissionChoice::Deny,
         _ => anyhow::bail!("unsupported permission response"),
     };
     Ok(PermissionDecision::new(
@@ -235,10 +252,20 @@ pub(super) fn response(m: &Value) -> Result<PermissionDecision> {
     )?)
 }
 
-pub(super) fn frame(agent: &str, provider: &str, event: &Value) -> Result<Value> {
+pub(super) fn frame(
+    agent: &str,
+    provider: &str,
+    event: &Value,
+    reveal_plan: bool,
+) -> Result<Value> {
     let (kind, payload) = match serde_json::from_value(event.clone())? {
         PermissionEvent::Requested { request } => {
             let mut projected = request_payload(&request, provider);
+            if (reveal_plan || request.provider == pilsner_providers::Provider::Mock)
+                && let Some(plan) = event["planText"].as_str()
+            {
+                projected["metadata"]["planText"] = json!(plan);
+            }
             if event["pilsnerQuestion"] == true {
                 projected["metadata"] = json!({"pilsnerQuestion":true});
             }
@@ -309,6 +336,35 @@ impl Host {
             snapshot["requiresAttention"] = json!(true);
             snapshot["attentionReason"] = json!("permission");
             snapshot["attentionTimestamp"] = Value::Null;
+        }
+    }
+
+    pub(super) fn plan_visible_to(&self, actor: &access::Principal, id: &str) -> bool {
+        authorized(self, actor, &json!({"agentId":id,"id":id}))
+    }
+
+    pub(super) async fn reveal_pending_plans(
+        &self,
+        actor: &access::Principal,
+        snapshot: &mut Value,
+    ) {
+        let Some(id) = snapshot["id"].as_str() else {
+            return;
+        };
+        if !self.plan_visible_to(actor, id) {
+            return;
+        }
+        let pending = self.pending_permissions(id).await;
+        if let Some(projected) = snapshot["pendingPermissions"].as_array_mut() {
+            for item in projected {
+                if let Some(text) = pending.iter().find_map(|request| {
+                    (item["id"] == json!(request.id))
+                        .then_some(request.plan_text())
+                        .flatten()
+                }) {
+                    item["metadata"]["planText"] = json!(text);
+                }
+            }
         }
     }
 

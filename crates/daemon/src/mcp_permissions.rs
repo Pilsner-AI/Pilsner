@@ -134,6 +134,7 @@ fn payload(request: &PermissionRequest, agent: &Agent) -> Value {
         PermissionKind::Command => "Approve command execution",
         PermissionKind::FileChange => "Approve file changes",
         PermissionKind::Tool => "Approve tool action",
+        PermissionKind::Plan => "Review proposed plan",
     };
     json!({
         "id":request.id,"provider":agent.provider,"kind":"tool","name":request.kind,

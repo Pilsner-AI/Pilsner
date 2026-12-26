@@ -13,6 +13,7 @@ pub(super) struct ClaudePermission {
     tool_use: String,
     input: Value,
     questions: Option<PermissionQuestions>,
+    trusted_plan_tool: bool,
 }
 
 impl ClaudePermission {
@@ -23,15 +24,21 @@ impl ClaudePermission {
         if !input.is_object() || serde_json::to_vec(input).ok()?.len() > 64 * 1024 {
             return None;
         }
+        let trusted_plan_tool = tool == "ExitPlanMode" && request["mcp_server"].is_null();
+        let displayed_plan = trusted_plan_tool
+            && input["plan"]
+                .as_str()
+                .is_some_and(|text| valid_text(text, 32 * 1024));
         let questions = if tool == "AskUserQuestion" {
             if !request["mcp_server"].is_null() {
                 return None;
             }
             Some(parse_questions(input)?)
         } else {
-            if request
-                .get("requires_user_interaction")
-                .is_some_and(|value| value != false)
+            if !displayed_plan
+                && request
+                    .get("requires_user_interaction")
+                    .is_some_and(|value| value != false)
             {
                 // The generic tool card cannot reproduce the required interaction.
                 return None;
@@ -43,7 +50,17 @@ impl ClaudePermission {
             tool_use: tool_use.into(),
             input: input.clone(),
             questions,
+            trusted_plan_tool,
         })
+    }
+
+    pub(super) fn plan_text(&self) -> Option<&str> {
+        if !self.trusted_plan_tool {
+            return None;
+        }
+        self.input["plan"]
+            .as_str()
+            .filter(|text| valid_text(text, 32 * 1024))
     }
 
     pub(super) fn questions(&self) -> Option<PermissionQuestions> {
@@ -146,10 +163,16 @@ impl Permissions {
         let kind = match stage.tool.as_str() {
             "Bash" | "PowerShell" => PermissionKind::Command,
             "Edit" | "Write" | "NotebookEdit" => PermissionKind::FileChange,
+            "ExitPlanMode" if stage.trusted_plan_tool => PermissionKind::Plan,
             _ => PermissionKind::Tool,
         };
         let (title, detail) = if stage.questions.is_some() {
             ("Answer a Claude question".into(), None)
+        } else if kind == PermissionKind::Plan {
+            (
+                "Plan".into(),
+                Some("Review the proposed plan before implementation starts.".into()),
+            )
         } else {
             (
                 "Approve Claude tool use".into(),
@@ -331,6 +354,40 @@ mod tests {
             panic!("missing permission request");
         };
         request
+    }
+
+    #[tokio::test]
+    async fn exit_plan_approval_restores_native_input_without_serializing_it() {
+        let (mut state, mut events) = setup(Duration::from_secs(1));
+        let input = json!({"plan":"# Private fixture plan", "private":"PRIVATE-INPUT"});
+        let frame = callback("plan", "ExitPlanMode", input.clone());
+        assert!(state.claude_control(&frame).unwrap().is_none());
+        let local = requested(&mut events);
+        assert_eq!(local.kind, PermissionKind::Plan);
+        assert_eq!(local.plan_text(), Some("# Private fixture plan"));
+        assert!(!local.accepts_input);
+        let wire = serde_json::to_string(&local).unwrap();
+        assert!(!wire.contains("Private fixture plan") && !wire.contains("PRIVATE-INPUT"));
+        let decision = state
+            .resolve(local.id, PermissionChoice::AllowOnce.into())
+            .unwrap();
+        assert_eq!(
+            decision.frame["response"]["response"]["updatedInput"],
+            input
+        );
+        assert_eq!(decision.frame["response"]["response"]["behavior"], "allow");
+        decision.delivered();
+        assert!(matches!(
+            events.try_recv().unwrap(),
+            PermissionEvent::Resolved { .. }
+        ));
+
+        let mut mimicked = callback("mcp", "ExitPlanMode", json!({"plan":"not trusted"}));
+        mimicked["request"]["mcp_server"] = json!("test");
+        assert!(state.claude_control(&mimicked).unwrap().is_none());
+        let local = requested(&mut events);
+        assert_ne!(local.kind, PermissionKind::Plan);
+        assert!(local.plan_text().is_none());
     }
 
     #[tokio::test]
