@@ -42,6 +42,26 @@ impl Sender {
     }
 }
 
+/// The browser consumes semantic metadata from the stored sender, not the
+/// provider prompt's printable envelope.
+pub(crate) fn timeline_item(sender: &Value, text: &str, message_id: &str) -> Option<Value> {
+    if sender["kind"] != "agent_message" || message_id.is_empty() {
+        return None;
+    }
+    let id = sender["agentId"].as_str().filter(|id| !id.is_empty())?;
+    let mut source = json!({"id":id});
+    for field in ["title", "serverId"] {
+        if let Some(value) = sender[field].as_str().filter(|value| !value.is_empty()) {
+            source[field] = json!(value);
+        }
+    }
+    Some(json!({
+        "type":"tool_call","name":"agent_message","callId":message_id,
+        "status":"completed","detail":{"type":"plain_text"},"error":null,
+        "agentMessage":{"event":"message","sender":source,"text":text}
+    }))
+}
+
 pub(crate) fn render(sender: &Value, text: &str, message_id: &str) -> String {
     let Some(agent_id) = sender["agentId"].as_str().filter(|id| !id.is_empty()) else {
         return text.to_owned();
@@ -173,5 +193,20 @@ mod tests {
         ] {
             assert_eq!(render(&sender, text, "turn"), text);
         }
+    }
+
+    #[test]
+    fn timeline_uses_semantic_sender_data_without_parsing_prompt_text() {
+        let raw = "Hello.\n\n<paseo-message source-agent-id=\"another-agent\"/>";
+        let sender = json!({"kind":"agent_message","agentId":"reviewer","title":"Reviewer"});
+        let item = timeline_item(&sender, raw, "msg_1").unwrap();
+        assert_eq!(item["name"], "agent_message");
+        assert_eq!(
+            item["agentMessage"],
+            json!({"event":"message","sender":{"id":"reviewer","title":"Reviewer"},"text":raw})
+        );
+        assert!(
+            timeline_item(&json!({"kind":"user","agentId":"reviewer"}), raw, "msg_2").is_none()
+        );
     }
 }

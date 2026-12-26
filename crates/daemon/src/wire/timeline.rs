@@ -76,6 +76,11 @@ fn item(ev: &Event, features: ItemCapabilities, provider: &str, log: bool) -> Op
         }
         "native" => log_activity::bundled_tool(data, provider, !log)?,
         "user_message" | "handled_user_message" => {
+            if let Some(attribution) = data["clientMessageId"].as_str().and_then(|message| {
+                agent_sender::timeline_item(&data["sender"], data["text"].as_str()?, message)
+            }) {
+                return Some(attribution);
+            }
             let mut item = json!({"type":"user_message","text":data["text"]});
             if let Some(images) = data["images"].as_array().filter(|v| !v.is_empty()) {
                 item["images"] = json!(images);
@@ -92,13 +97,6 @@ fn item(ev: &Event, features: ItemCapabilities, provider: &str, log: bool) -> Op
             }
             if let Some(client) = data["clientMessageId"].as_str() {
                 item["clientMessageId"] = json!(client);
-                if let Some(sender) = data.get("sender") {
-                    item["text"] = json!(agent_sender::render(
-                        sender,
-                        data["text"].as_str().unwrap_or_default(),
-                        client
-                    ));
-                }
             }
             if ev.kind == "user_message" && data["steered"] != true {
                 item["messageId"] = json!(format!("prompt:{}", ev.seq));

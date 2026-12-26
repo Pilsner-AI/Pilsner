@@ -6,27 +6,30 @@ import { getE2EDaemonPort } from "./daemon-port";
 import { rustHostTicket } from "./rust-host";
 import { rustMockProvider } from "./isolated-host-daemon";
 
-// Settings must never discover or diagnose a developer's installed CLI.
+export function syntheticProviderHostConfig(overrides: Record<string, unknown> = {}) {
+  return {
+    providers: {
+      mock: rustMockProvider,
+      claude: {
+        label: "Claude",
+        command: "/bin/false",
+        probe: false,
+        models: [{ id: "fixture-claude", label: "Fixture Claude", isDefault: true }],
+      },
+      codex: { disabled: true },
+      copilot: { disabled: true },
+      opencode: { disabled: true },
+      pi: { disabled: true },
+      omp: { disabled: true },
+      ...overrides,
+    },
+  };
+}
+
+// Browser fixtures must never discover or diagnose a developer's installed CLI.
 export function useSyntheticProviderHost(): void {
   if (!process.env.PILSNER_E2E_BINARY) return;
-  test.use({
-    e2eDaemonConfig: {
-      providers: {
-        mock: rustMockProvider,
-        claude: {
-          label: "Claude",
-          command: "/bin/false",
-          probe: false,
-          models: [{ id: "fixture-claude", label: "Fixture Claude", isDefault: true }],
-        },
-        codex: { disabled: true },
-        copilot: { disabled: true },
-        opencode: { disabled: true },
-        pi: { disabled: true },
-        omp: { disabled: true },
-      },
-    },
-  });
+  test.use({ e2eDaemonConfig: syntheticProviderHostConfig() });
 }
 
 // The guarded worker owns this config. The graphical Settings API does not

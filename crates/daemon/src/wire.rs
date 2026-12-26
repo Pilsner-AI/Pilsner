@@ -625,7 +625,6 @@ async fn authenticate(
 }
 #[derive(Clone, Copy, Default)]
 struct RequestCapabilities {
-    agent_behaviors: bool,
     providers: ProviderView,
     timeline_items: timeline::ItemCapabilities,
     background_agents: bool,
@@ -1107,24 +1106,21 @@ async fn handle(
             Ok(frame("agent.provider.switch.response", payload))
         }
         "send_agent_message_request" => {
-            let source = m.get("sourceAgentId").is_some();
-            let behavior = match (
-                source,
-                capabilities.agent_behaviors,
-                m.get("activeTurnBehavior"),
-            ) {
-                (true, false, Some(request)) if request == "steer" => json!("queue"),
-                (_, _, Some(request)) => request.clone(),
-                (true, true, None) => json!("steer"),
-                (true, false, None) => json!("queue"),
-                (false, _, None) => json!("interrupt"),
-            };
+            if m.get("sourceAgentId").is_some() || m.get("sourceAgentServerId").is_some() {
+                return Ok(frame(
+                    "send_agent_message_response",
+                    json!({"agentId":m["agentId"],"accepted":false,
+                        "error":"Sender attribution requires an agent launch scope"}),
+                ));
+            }
+            let behavior = m
+                .get("activeTurnBehavior")
+                .cloned()
+                .unwrap_or_else(|| json!("interrupt"));
             let mut args = json!({"id":m["agentId"],"prompt":m["text"],"clientMessageId":m["messageId"],
                 "activeTurnBehavior":behavior,"images":m["images"],"attachments":m["attachments"]});
-            for field in ["sourceAgentId", "sourceAgentServerId", "sessionMode"] {
-                if let Some(value) = m.get(field) {
-                    args[field] = value.clone();
-                }
+            if let Some(value) = m.get("sessionMode") {
+                args["sessionMode"] = value.clone();
             }
             let result = h
                 .dispatch(
@@ -1144,11 +1140,6 @@ async fn handle(
                 }
             };
             let mut reply = json!({"agentId":m["agentId"],"accepted":true,"messageId":m.get("messageId").unwrap_or(&result["messageId"]),"error":null});
-            if source && result["deliveryStatus"] == "queued" {
-                reply["guidance"] = json!(
-                    "Queued for the recipient. Check the queue before retrying or promoting the message."
-                );
-            }
             for field in ["deliveryStatus", "activeTurnBehavior"] {
                 if let Some(value) = result.get(field) {
                     reply[field] = value.clone();
@@ -1289,7 +1280,6 @@ pub(super) async fn session(
     let presence = h.presence.connect();
     let request_caps = RequestCapabilities {
         providers: catalog_caps,
-        agent_behaviors: capabilities["agent_active_turn_behaviors"] == true,
         timeline_items: timeline::ItemCapabilities::from_client(&capabilities),
         background_agents: capabilities["background_agents"] == true,
         rewind: capabilities["timeline_rewind_operations"] == true,

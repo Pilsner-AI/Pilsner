@@ -1,5 +1,34 @@
 import readline from "node:readline";
 import { randomUUID } from "node:crypto";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
+const fixtureSendPrefix = "Fixture send: ";
+
+async function fixtureReply(params) {
+  const input = params.input?.find((item) => item.type === "text")?.text;
+  const cli = process.env.FIXTURE_PILSNER_CLI;
+  if (!cli || !input?.startsWith(fixtureSendPrefix)) return "Ready to work on this project.";
+  const { target, message } = JSON.parse(input.slice(fixtureSendPrefix.length));
+  if (
+    !process.env.PILSNER_AGENT_ID ||
+    !process.env.PILSNER_WORKSPACE_ID ||
+    !process.env.PILSNER_HOME ||
+    !process.env.PILSNER_AGENT_SERVER_ID ||
+    typeof target !== "string" ||
+    !/^[A-Za-z0-9_-]{1,120}$/.test(target) ||
+    typeof message !== "string" ||
+    message.length > 10_000
+  ) {
+    throw new Error("Missing a local fixture agent scope or valid recipient.");
+  }
+  // The daemon supplies the sender in the provider's launch scope.
+  await execFileAsync(cli, ["agent", "send", target, "--prompt", message, "--no-wait"], {
+    timeout: 10_000,
+  });
+  return "Fixture message sent.";
+}
 
 const fast = { id: "priority", name: "Fast", description: "Faster processing, increased usage" };
 const ultra = {
@@ -44,27 +73,35 @@ function respond(method, params) {
       return { thread: { id: params.threadId, turns: [] } };
     case "turn/start": {
       const turnId = randomUUID();
-      setTimeout(() => {
+      setTimeout(async () => {
         send({
           method: "turn/started",
           params: { threadId: params.threadId, turn: { id: turnId } },
         });
-        send({
-          method: "item/completed",
-          params: {
-            threadId: params.threadId,
-            turnId,
-            item: {
-              id: randomUUID(),
-              type: "agentMessage",
-              text: "Ready to work on this project.",
+        try {
+          const text = await fixtureReply(params);
+          send({
+            method: "item/completed",
+            params: {
+              threadId: params.threadId,
+              turnId,
+              item: {
+                id: randomUUID(),
+                type: "agentMessage",
+                text,
+              },
             },
-          },
-        });
-        send({
-          method: "turn/completed",
-          params: { threadId: params.threadId, turn: { id: turnId, status: "completed" } },
-        });
+          });
+          send({
+            method: "turn/completed",
+            params: { threadId: params.threadId, turn: { id: turnId, status: "completed" } },
+          });
+        } catch {
+          send({
+            method: "turn/completed",
+            params: { threadId: params.threadId, turn: { id: turnId, status: "failed" } },
+          });
+        }
       }, 50);
       return { turn: { id: turnId } };
     }

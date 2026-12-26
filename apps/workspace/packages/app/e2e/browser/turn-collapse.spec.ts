@@ -14,25 +14,46 @@ import { expectComposerVisible } from "../support/helpers/composer";
 import { approveClientPluginsInUi } from "../support/helpers/plugin-execution-approval";
 import { withDirectoryPlugin } from "../support/helpers/plugin-timeline";
 import { createWsTextFrameDecoder } from "../support/helpers/ws-frames";
-import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
+import {
+  openAgentRoute,
+  seedMockAgentWorkspace,
+  type MockAgentWorkspace,
+} from "../support/helpers/mock-agent";
 import { getE2EDaemonPort, getE2EMcpRequestInit } from "../support/helpers/daemon-port";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { syntheticProviderHostConfig } from "../support/helpers/synthetic-provider-host";
 
-test.use({
-  e2eInjectPaseoTools: true,
-  e2eDaemonConfig: {
-    version: 1,
-    agents: {
-      providers: {
-        codex: {
-          enabled: true,
-          command: [process.execPath, path.resolve("e2e/fixtures/catalog-codex.mjs")],
+const codexProtocolFixture = path.resolve("e2e/fixtures/catalog-codex.mjs");
+if (process.env.PILSNER_E2E_BINARY) {
+  test.use({
+    e2eDaemonConfig: syntheticProviderHostConfig({
+      codex: {
+        adapter: "codex",
+        command: process.execPath,
+        args: [codexProtocolFixture],
+        env: { FIXTURE_PILSNER_CLI: process.env.PILSNER_E2E_BINARY },
+        probe: false,
+        models: [{ id: "gpt-6.1-sol", label: "Fixture Codex", isDefault: true }],
+      },
+    }),
+  });
+} else {
+  test.use({
+    e2eInjectPaseoTools: true,
+    e2eDaemonConfig: {
+      version: 1,
+      agents: {
+        providers: {
+          codex: {
+            enabled: true,
+            command: [process.execPath, codexProtocolFixture],
+          },
         },
       },
     },
-  },
-});
+  });
+}
 
 type ChatDisplay = "full" | "collapseToolCalls" | "collapseTurns";
 
@@ -157,6 +178,7 @@ async function expandAndCollapseLongPrompt(page: Page) {
 
 test.describe("Turn collapse", () => {
   test("folds work before a plugin-rendered reply and reopens it", async ({ page }, info) => {
+    test.skip(Boolean(process.env.PILSNER_E2E_BINARY), "Rust does not load directory timeline plugins.");
     test.setTimeout(120_000);
     await useChatDisplay(page, "collapseTurns");
     const agent = await seedMockAgentWorkspace({
@@ -254,7 +276,23 @@ export default function contribute(client) {
   });
 });
 
-test("received messages show their sender and open that agent", async ({ page }) => {
+async function sendFixtureAgentMessage(
+  recipient: MockAgentWorkspace,
+  senderId: string,
+  message: string,
+): Promise<void> {
+  if (!process.env.PILSNER_E2E_BINARY) {
+    await recipient.client.sendAgentMessage(recipient.agentId, message, { sourceAgentId: senderId });
+    return;
+  }
+  await recipient.client.sendAgentMessage(
+    senderId,
+    `Fixture send: ${JSON.stringify({ target: recipient.agentId, message })}`,
+  );
+  expect((await recipient.client.waitForFinish(senderId, 20_000)).status).toBe("idle");
+}
+
+test("received messages show their sender and open that agent", async ({ page }, testInfo) => {
   await page.addInitScript(() =>
     localStorage.setItem("@pilsner:app-settings", JSON.stringify({ theme: "dark" })),
   );
@@ -269,12 +307,12 @@ test("received messages show their sender and open that agent", async ({ page })
       workspaceId: recipient.workspaceId,
       title: "Reviewer",
       model: "gpt-6.1-sol",
-      modeId: "full-access",
+      modeId: process.env.PILSNER_E2E_BINARY ? undefined : "full-access",
     });
-    await recipient.client.sendAgentMessage(
-      recipient.agentId,
+    await sendFixtureAgentMessage(
+      recipient,
+      sender.id,
       "I reviewed the turn-grouping changes. Heartbeats now keep their own timing footer, and the previous response stays visible.",
-      { sourceAgentId: sender.id },
     );
     await openAgentRoute(page, recipient);
     await expectComposerVisible(page);
@@ -289,7 +327,7 @@ test("received messages show their sender and open that agent", async ({ page })
     await expect(attribution.locator("svg")).toHaveCSS("fill", labelColor);
     await expectSenderAlignedWithBubble(attribution);
     await attribution.scrollIntoViewIfNeeded();
-    await page.screenshot({ path: "/tmp/sender-attribution.png" });
+    await page.screenshot({ path: testInfo.outputPath("sender-attribution.png") });
     await attribution.click();
     await expect.poll(() => getActiveTabTestId(page)).toContain(sender.id);
   } finally {
@@ -400,12 +438,12 @@ test("long sender attribution stays on one line in compact chat", async ({ page 
       workspaceId: recipient.workspaceId,
       title,
       model: "gpt-6.1-sol",
-      modeId: "full-access",
+      modeId: process.env.PILSNER_E2E_BINARY ? undefined : "full-access",
     });
-    await recipient.client.sendAgentMessage(
-      recipient.agentId,
+    await sendFixtureAgentMessage(
+      recipient,
+      sender.id,
       "The sender label stays on one line, even when the agent has a long name.",
-      { sourceAgentId: sender.id },
     );
     await openAgentRoute(page, recipient);
     await expectComposerVisible(page);
@@ -442,21 +480,22 @@ async function seedReceivedReviewWithToolTurn() {
     repoPrefix: "preview-clip-",
     title: "Implementation",
   });
+  const rust = Boolean(process.env.PILSNER_E2E_BINARY);
   const sender = await recipient.client.createAgent({
-    provider: "mock",
+    provider: rust ? "codex" : "mock",
     cwd: recipient.cwd,
     workspaceId: recipient.workspaceId,
     title: "Reviewer",
-    modeId: "load-test",
-    model: "e2e-fast-stream",
+    modeId: rust ? undefined : "load-test",
+    model: rust ? "gpt-6.1-sol" : "e2e-fast-stream",
   });
   // Long enough to clip behind the preview fade; the instruction makes the recipient run tools.
-  await recipient.client.sendAgentMessage(
-    recipient.agentId,
+  await sendFixtureAgentMessage(
+    recipient,
+    sender.id,
     "Review complete: the regression is red on the baseline and green with the fix.\n" +
       "Keep the previous response visible while the reader scrolls.\n".repeat(30) +
       "Now emit 7 tool agent stream updates",
-    { sourceAgentId: sender.id },
   );
   return recipient;
 }
