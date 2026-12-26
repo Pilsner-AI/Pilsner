@@ -309,6 +309,35 @@ pub async fn launch(
 /// Run the deterministic in-process provider used by isolated browser and protocol fixtures.
 /// It deliberately has no subprocess, network or credential dependencies.
 fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
+    let slow_model = request.model.as_deref() == Some("one-minute-stream");
+    let settings = |name: &str, default: u64, min: u64, max: u64| {
+        request.env.get(name).map_or(Ok(default), |raw| {
+            raw.parse::<u64>()
+                .ok()
+                .filter(|value| (min..=max).contains(value))
+                .ok_or_else(|| {
+                    ProviderError::Protocol(format!("invalid mock stream setting {name}"))
+                })
+        })
+    };
+    let count = settings(
+        "PILSNER_MOCK_STREAM_CHUNKS",
+        if slow_model { 60 } else { 1 },
+        1,
+        120,
+    )?;
+    let interval = settings(
+        "PILSNER_MOCK_STREAM_INTERVAL_MS",
+        if slow_model { 1000 } else { 0 },
+        0,
+        10_000,
+    )?;
+    if count * interval > 120_000 {
+        return Err(ProviderError::Protocol(
+            "mock stream duration exceeds 120 seconds".into(),
+        ));
+    }
+    let interval = Duration::from_millis(interval);
     let (event_tx, events) = mpsc::channel(128);
     let (control_tx, mut control_rx) = mpsc::channel::<Control>(16);
     let session_id = request
@@ -328,36 +357,66 @@ fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
         {
             return;
         }
+        let mut chunks = VecDeque::new();
         if !prompt.is_empty() {
-            if event_tx
-                .send(ProviderEvent::TextDelta { text: response })
-                .await
-                .is_err()
-            {
-                return;
-            }
-            if event_tx.send(ProviderEvent::Completed).await.is_err() {
-                return;
+            let length = response.chars().count();
+            let count = count as usize;
+            let mut chars = response.chars();
+            for index in 0..count {
+                let amount =
+                    (length * (index + 1)).div_ceil(count) - (length * index).div_ceil(count);
+                chunks.push_back(chars.by_ref().take(amount).collect::<String>());
             }
         }
-        while let Some(control) = control_rx.recv().await {
-            let result = match control.op {
-                Operation::Cancel => {
-                    let _ = event_tx.send(ProviderEvent::Cancelled).await;
-                    Ok(())
+        let mut due = Instant::now();
+        let mut complete_at_next_tick = false;
+        loop {
+            tokio::select! {
+                biased;
+                _ = event_tx.closed() => return,
+                control = control_rx.recv() => {
+                    let Some(control) = control else { return };
+                    match control.op {
+                        Operation::Cancel => {
+                            let sent = event_tx.send(ProviderEvent::Cancelled).await;
+                            let _ = control.reply.send(sent.map_err(|_| ProviderError::Closed));
+                            return;
+                        }
+                        Operation::Steer(next) => {
+                            let streaming = !chunks.is_empty() || complete_at_next_tick;
+                            let text = if streaming {
+                                format!("\nFixture received: {next}\n")
+                            } else {
+                                format!("Fixture received: {next}")
+                            };
+                            let sent = event_tx.send(ProviderEvent::TextDelta { text }).await;
+                            let _ = control.reply.send(sent.map_err(|_| ProviderError::Closed));
+                            if !streaming && event_tx.send(ProviderEvent::Completed).await.is_err() {
+                                return;
+                            }
+                        }
+                        Operation::Permission(_, _) => {
+                            let _ = control.reply.send(Ok(()));
+                        }
+                    }
                 }
-                Operation::Steer(next) => {
-                    let _ = event_tx
-                        .send(ProviderEvent::TextDelta {
-                            text: format!("Fixture received: {next}"),
-                        })
-                        .await;
-                    let _ = event_tx.send(ProviderEvent::Completed).await;
-                    Ok(())
+                permit = async { sleep_until(due).await; event_tx.reserve().await },
+                    if !chunks.is_empty() || complete_at_next_tick =>
+                {
+                    let Ok(permit) = permit else { return };
+                    if let Some(text) = chunks.pop_front() {
+                        // Preserve the scheduled duration even if a short reply uses fewer text chunks.
+                        if !text.is_empty() {
+                            permit.send(ProviderEvent::TextDelta { text });
+                        }
+                        due = Instant::now() + interval;
+                        complete_at_next_tick = chunks.is_empty();
+                    } else {
+                        permit.send(ProviderEvent::Completed);
+                        complete_at_next_tick = false;
+                    }
                 }
-                Operation::Permission(_, _) => Ok(()),
-            };
-            let _ = control.reply.send(result);
+            }
         }
     });
     Ok(ProviderRun {
