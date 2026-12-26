@@ -40,7 +40,9 @@ async function waitForKeyboard(shown) {
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline) {
     const state = adb("shell", "dumpsys", "input_method");
-    stable = /^ {2}mInputShown=true$/m.test(state) === shown ? stable + 1 : 0;
+    const reported = state.match(/^[ \t]*mInputShown=(true|false)$/m);
+    assert.ok(reported, "Android must report the keyboard visibility");
+    stable = (reported[1] === "true") === shown ? stable + 1 : 0;
     if (stable === 3) return;
     await setTimeout(200);
   }

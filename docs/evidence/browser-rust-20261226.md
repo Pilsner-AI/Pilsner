@@ -90,3 +90,17 @@ The provider updater test captured 24 frames accepted by the pinned outbound
 decoder. It exercised progress, reconnect, failed-update clearing and
 owner-only dispatch of a local fixture command. No live vendor installation
 was attempted.
+
+## Sidebar, launchers and provider selection
+
+- `browser-155-side-final/report.json`: 24/24, including all eleven cases in
+  sidebar-collapsed-peek, sidebar-reorder and sidebar-ungrouped.
+- `providers-155/verified.log`: 16 passed and one skipped. Full files:
+  provider-catalog-icons, custom-model-removal, model-search-across-providers
+  and provider-page-in-flight. The mixed provider-removal file remains open.
+- `browser-155-launcher-sidebar/final-run.log`: 15 passed and two skipped.
+  The full launcher-tab file passed. The skipped sidebar-nav-settings
+  cases require arbitrary plugins.
+- `browser-155-views/report.json`: 82/85 passed together. Two review cases
+  and one file autosave case missed deadlines. All three passed unchanged
+  with tracing in browser-155-deadlines. The broad run was not clean.

@@ -7,9 +7,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { setTimeout } from "node:timers/promises";
+import { androidEmulator } from "../android-emulator.mjs";
 
 const serial = process.env.ANDROID_SERIAL;
 assert.ok(serial, "Set ANDROID_SERIAL to the device owned by this test");
+const emulator = androidEmulator(serial);
 const session = process.env.PILSNER_DEVICE_SESSION ?? "sidebar-section-header";
 
 // Each header, and a node that is on screen only while its section is open. Plugins shows only
@@ -36,6 +38,7 @@ const SNAPSHOT_ARGS = [
 function snapshot() {
   for (let attempt = 1; ; attempt++) {
     try {
+      if (emulator) return emulator.snapshot().nodes;
       const output = execFileSync("agent-device", SNAPSHOT_ARGS, {
         encoding: "utf8",
         timeout: 60_000,

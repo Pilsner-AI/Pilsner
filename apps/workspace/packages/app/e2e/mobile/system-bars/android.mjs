@@ -1,12 +1,15 @@
+// Modified for Pilsner: also support the SDK-only emulator driver.
 // Open Settings > Appearance in a native Android app loaded from this checkout.
 // AGENT_DEVICE_STATE_DIR=<state-dir> node packages/app/e2e/mobile/system-bars/android.mjs <session> <adb-serial> <app-id>
 // Requires English UI and a dedicated emulator. Leaves System theme and light OS appearance.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
+import { androidEmulator } from "../android-emulator.mjs";
 
 const [, , session, serial, appId] = process.argv;
 assert(session && serial && appId, "Pass the agent-device session, adb serial, and app ID");
+const emulator = androidEmulator(serial, appId);
 
 function ad(...args) {
   return execFileSync("agent-device", [...args, "--session", session], {
@@ -40,20 +43,26 @@ async function expectDarkIcons(expected, context) {
 
 // Settings > Appearance shows every theme as a tile in one radio group.
 function selectTheme(theme) {
+  if (emulator) return emulator.press(theme);
   ad("press", `label="${theme}"`, "--settle");
 }
 
-ad("settings", "appearance", "light");
+function setAppearance(mode) {
+  if (emulator) return emulator.appearance(mode);
+  ad("settings", "appearance", mode);
+}
+
+setAppearance("light");
 selectTheme("Light");
 await expectDarkIcons(true, "Light app theme uses dark status icons");
 selectTheme("Dark");
 await expectDarkIcons(false, "Dark app theme uses light status icons");
 selectTheme("System");
 await expectDarkIcons(true, "System theme starts with dark icons on light OS appearance");
-ad("settings", "appearance", "dark");
+setAppearance("dark");
 await expectDarkIcons(
   false,
   "System theme follows an OS change to dark without reopening settings",
 );
-ad("settings", "appearance", "light");
+setAppearance("light");
 await expectDarkIcons(true, "System theme follows an OS change back to light");

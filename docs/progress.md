@@ -1,5 +1,16 @@
 # Integration evidence
 
+## 2026-12-26 UTC: Android interaction and browser coverage
+
+Five Android scenarios passed on the offline emulator, including the tablet
+navigation bar and opening a filtered file with the phone keyboard active.
+Eight more complete browser files passed. See the Android and browser
+evidence records below. The ledger now has 995 verified entries. A separate
+broad browser run missed three deadlines; its targeted rerun passed.
+The corrected checkout hunk assertions passed the two policy checks,
+history journey and ten pinned Git codec checks. The earlier e38d4113
+export stopped on that assertion during workspace tests.
+
 ## 2026-12-26 UTC: Android, terminal replay and workspace recovery
 
 - [Android emulator evidence](evidence/android-20261226.md) covers a release-mode

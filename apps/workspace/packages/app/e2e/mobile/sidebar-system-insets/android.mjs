@@ -1,8 +1,10 @@
+// Modified for Pilsner: also support the SDK-only emulator driver.
 // Open a connected host with the wide sidebar visible, keyboard closed, and
 // three-button navigation enabled on an Android tablet. Run against a fresh build:
 // node packages/app/e2e/mobile/sidebar-system-insets/android.mjs <session> <adb-serial>
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { androidEmulator } from "../android-emulator.mjs";
 
 const [, , session, serial] = process.argv;
 assert(session && serial, "Pass the agent-device session and adb serial");
@@ -14,12 +16,12 @@ const navBar = windowState.match(/type=navigationBars frame=\[0,(\d+)\]\[\d+,\d+
 assert(navBar, "A visible bottom navigation bar is required");
 assert(!/type=ime .*visible=true/.test(windowState), "Close the keyboard first");
 const navigationTop = Number(navBar[1]);
-const { data } = JSON.parse(
+const data = androidEmulator(serial)?.snapshot() ?? JSON.parse(
   execFileSync("agent-device", ["snapshot", "--raw", "--json", "--session", session], {
     encoding: "utf8",
     timeout: 60_000,
   }),
-);
+).data;
 const focusedApp = windowState.match(/mCurrentFocus=.*? u\d+ ([^/\s]+)\//)?.[1];
 assert.equal(
   focusedApp,

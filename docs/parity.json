@@ -6759,9 +6759,12 @@
     "capability": "terminal-keyboard/android.mjs",
     "source": "paseo/packages/app/e2e/mobile/terminal-keyboard/android.mjs",
     "target": "mobile",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Android and iOS scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/mobile/terminal-keyboard/android.mjs",
+      "docs/evidence/android-20261226.md"
+    ]
   },
   {
     "id": "MOBILE-0DBB44C1839B",
@@ -6831,27 +6834,36 @@
     "capability": "system-bars/android.mjs",
     "source": "paseo/packages/app/e2e/mobile/system-bars/android.mjs",
     "target": "mobile",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Android and iOS scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/mobile/system-bars/android.mjs",
+      "docs/evidence/android-20261226.md"
+    ]
   },
   {
     "id": "MOBILE-47468AC76838",
     "capability": "sidebar-section-header/android.mjs",
     "source": "paseo/packages/app/e2e/mobile/sidebar-section-header/android.mjs",
     "target": "mobile",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Android and iOS scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/mobile/sidebar-section-header/android.mjs",
+      "docs/evidence/android-20261226.md"
+    ]
   },
   {
     "id": "MOBILE-486823BF828E",
     "capability": "sidebar-system-insets/android.mjs",
     "source": "paseo/packages/app/e2e/mobile/sidebar-system-insets/android.mjs",
     "target": "mobile",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Android and iOS scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/mobile/sidebar-system-insets/android.mjs",
+      "docs/evidence/android-20261226.md"
+    ]
   },
   {
     "id": "MOBILE-567D2B8875A2",
@@ -6930,9 +6942,12 @@
     "capability": "files-filter-keyboard/android.mjs",
     "source": "paseo/packages/app/e2e/mobile/files-filter-keyboard/android.mjs",
     "target": "mobile",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Android and iOS scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/mobile/files-filter-keyboard/android.mjs",
+      "docs/evidence/android-20261226.md"
+    ]
   },
   {
     "id": "MOBILE-C2DF162B464D",
@@ -9475,9 +9490,12 @@
     "capability": "custom-model-removal.spec.ts",
     "source": "paseo/packages/app/e2e/browser/custom-model-removal.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/custom-model-removal.spec.ts",
+      "docs/evidence/browser-rust-20261226.md"
+    ]
   },
   {
     "id": "WEB-07888BAF4F1A",
@@ -9586,9 +9604,12 @@
     "capability": "provider-page-in-flight.spec.ts",
     "source": "paseo/packages/app/e2e/browser/provider-page-in-flight.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/provider-page-in-flight.spec.ts",
+      "docs/evidence/browser-rust-20261226.md"
+    ]
   },
   {
     "id": "WEB-0EB79F892B65",
@@ -9784,9 +9805,12 @@
     "capability": "launcher-tab.spec.ts",
     "source": "paseo/packages/app/e2e/browser/launcher-tab.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/launcher-tab.spec.ts",
+      "docs/evidence/browser-rust-20261226.md"
+    ]
   },
   {
     "id": "WEB-1BA968D2D8D8",
@@ -9895,9 +9919,12 @@
     "capability": "sidebar-ungrouped.spec.ts",
     "source": "paseo/packages/app/e2e/browser/sidebar-ungrouped.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/sidebar-ungrouped.spec.ts",
+      "docs/evidence/browser-rust-20261226.md"
+    ]
   },
   {
     "id": "WEB-2453CD78E6C5",
@@ -10288,9 +10315,12 @@
     "capability": "sidebar-reorder.spec.ts",
     "source": "paseo/packages/app/e2e/browser/sidebar-reorder.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/sidebar-reorder.spec.ts",
+      "docs/evidence/browser-rust-20261226.md"
+    ]
   },
   {
     "id": "WEB-4A0D3A0DBC36",
@@ -10351,9 +10381,12 @@
     "capability": "provider-catalog-icons.spec.ts",
     "source": "paseo/packages/app/e2e/browser/provider-catalog-icons.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/provider-catalog-icons.spec.ts",
+      "docs/evidence/browser-rust-20261226.md"
+    ]
   },
   {
     "id": "WEB-4E8B141D8DB0",
@@ -10510,9 +10543,12 @@
     "capability": "sidebar-collapsed-peek.spec.ts",
     "source": "paseo/packages/app/e2e/browser/sidebar-collapsed-peek.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/sidebar-collapsed-peek.spec.ts",
+      "docs/evidence/browser-rust-20261226.md"
+    ]
   },
   {
     "id": "WEB-586F974A1A94",
@@ -12212,9 +12248,12 @@
     "capability": "model-search-across-providers.spec.ts",
     "source": "paseo/packages/app/e2e/browser/model-search-across-providers.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/model-search-across-providers.spec.ts",
+      "docs/evidence/browser-rust-20261226.md"
+    ]
   },
   {
     "id": "WEB-FB5F94EBDEDA",

@@ -4,12 +4,14 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
+import { androidEmulator } from "../android-emulator.mjs";
 
 // Open an idle terminal with an empty prompt and hide its keyboard before running.
 // The app must already run the checkout/build being verified against a real daemon.
 const appId = process.env.PILSNER_TERMINAL_KEYBOARD_APP_ID ?? "app.pilsner.mobile.debug";
 const serial = process.env.ANDROID_SERIAL ?? "emulator-5554";
-const artifacts = resolve(".dev/agent-device-artifacts/terminal-keyboard-android");
+const emulator = androidEmulator(serial, appId);
+const artifacts = resolve(process.env.PILSNER_MOBILE_ARTIFACTS ?? ".dev/agent-device-artifacts/terminal-keyboard-android");
 const session = "terminal-keyboard-android";
 const env = {
   ...process.env,
@@ -28,9 +30,11 @@ function adb(...args) {
 }
 function keyboardState() {
   const state = adb("shell", "dumpsys", "input_method");
-  const view = state.match(/^  mServedView=(.+)$/m)?.[1] ?? "";
+  const view = state.match(/^[ \t]*mServedView=(.+)$/m)?.[1] ?? "";
+  const shown = state.match(/^[ \t]*mInputShown=(true|false)$/m);
+  assert.ok(shown, "Android must report the keyboard visibility");
   return {
-    shown: /^  mInputShown=true$/m.test(state),
+    shown: shown[1] === "true",
     // The native object identity survives layout/flag changes but not a remount.
     input: view.match(/PaseoTerminalInputView\{(\w+)/)?.[1] ?? null,
   };
@@ -59,6 +63,7 @@ function imeEvents() {
     .filter((line) => line.includes(`${appId}:`));
 }
 function tap(rect, shift) {
+  if (emulator) return emulator.tap(rect.x + rect.width / 2, rect.y + rect.height / 2 - shift);
   ad(
     "press",
     String(Math.round(rect.x + rect.width / 2)),
@@ -68,11 +73,12 @@ function tap(rect, shift) {
 
 let toggle;
 try {
-  ad("open", appId, "--platform", "android", "--serial", serial, "--no-test-ime");
+  if (emulator) emulator.focused();
+  else ad("open", appId, "--platform", "android", "--serial", serial, "--no-test-ime");
   assert.equal(keyboardState().shown, false, "Start with the terminal keyboard hidden");
   // Accessibility snapshots can hang with a real IME open. Measure the controls
   // while hidden, then project them by Android's actual docked-keyboard inset.
-  const snapshot = JSON.parse(ad("snapshot", "-i", "--json"));
+  const snapshot = emulator ? { data: emulator.snapshot() } : JSON.parse(ad("snapshot", "-i", "--json"));
   const rectFor = (id) => {
     const node = snapshot.data.nodes.find((candidate) => candidate.identifier === id);
     assert.ok(node?.rect, `Open a terminal first: missing ${id}`);
@@ -88,7 +94,8 @@ try {
   assert.notEqual(baseline.input, null, "Expected the native terminal input to own the IME");
   const shift = keyboardShift();
   const before = new Set(imeEvents());
-  ad("screenshot", resolve(artifacts, "before.png"));
+  if (emulator) emulator.screenshot(resolve(artifacts, "before.png"));
+  else ad("screenshot", resolve(artifacts, "before.png"));
 
   for (const { key, rect } of controls) {
     tap(rect, shift);
@@ -106,13 +113,16 @@ try {
       `${key} cycled the software keyboard`,
     );
   }
-  ad("screenshot", resolve(artifacts, "after.png"));
+  if (emulator) emulator.screenshot(resolve(artifacts, "after.png"));
+  else ad("screenshot", resolve(artifacts, "after.png"));
   console.log("PASS: Ctrl, Esc and Enter preserve the native input without IME hide/show requests");
 } finally {
   if (toggle && keyboardState().shown) {
     tap(toggle, keyboardShift());
     await waitForKeyboard(false);
   }
-  ad("close");
-  run("agent-device", ["daemon", "stop", "--clean"]);
+  if (!emulator) {
+    ad("close");
+    run("agent-device", ["daemon", "stop", "--clean"]);
+  }
 }
