@@ -1,6 +1,5 @@
 import { test as base, expect, type Page } from "@playwright/test";
-import { readFile } from "node:fs/promises";
-import path from "node:path";
+import { installRustHostBridge } from "./helpers/rust-host";
 import { hideDeveloperToasts } from "./developer-ui.mjs";
 import { startMetroServer } from "./global-setup";
 import { startOutdatedDaemon, type OutdatedDaemon } from "./helpers/daemon-update";
@@ -168,32 +167,7 @@ const test = daemonTest.extend<{
         });
         const createAgentPreferences = buildCreateAgentPreferences();
 
-        if (process.env.PILSNER_E2E_BINARY) {
-          const home = process.env.E2E_PASEO_HOME;
-          if (!home) throw new Error("E2E_PASEO_HOME is required for Rust browser auth");
-          const token = (await readFile(path.join(home, "runtime/local-credential"), "utf8")).trim();
-          // The browser registry canonicalizes loopback to localhost. Keep the
-          // injected bridge on that same spelling so its ticket check matches
-          // the connection target before any desktop pinning is applied.
-          const listen = `localhost:${daemonPort}`;
-          await page.addInitScript(
-            ({ listen: target, token: credential }) => {
-              const bridgeListenKey = "@pilsner:e2e-local-listen";
-              let currentTarget = localStorage.getItem(bridgeListenKey) ?? target;
-              (globalThis as { pilsnerLocalHost?: unknown }).pilsnerLocalHost = {
-                current: () => currentTarget,
-                setCurrent: (next: string) => {
-                  currentTarget = next;
-                  localStorage.setItem(bridgeListenKey, next);
-                },
-                onMove: () => undefined,
-                ticket: async (requested: string) =>
-                  requested === currentTarget ? credential : undefined,
-              };
-            },
-            { listen, token },
-          );
-        }
+        await installRustHostBridge(page, Number(daemonPort));
 
         await page.addInitScript(
           ({ daemon, preferences, seedNonce: nonce, extraHostsKey, onboardingCompleted }) => {

@@ -80,6 +80,49 @@ def exercise(binary, root):
     assert not paseo_home.exists()
     assert not blocked.exists()
 
+    # The two products can coexist in one shell. A legacy endpoint, profile or
+    # password must never silently select a destination or authenticate a request.
+    isolated = root / ".pilsner"
+    fixed_credential = "a" * 64
+    with socket.create_server(("127.0.0.1", 0)) as sink:
+        target = f"127.0.0.1:{sink.getsockname()[1]}"
+        ambient = {
+            "PASEO_HOME": str(paseo_home), "PASEO_HOST": target,
+            "PASEO_PASSWORD": PRIVATE, "PASEO_LISTEN": target,
+            "PILSNER_E2E_BINARY": str(binary),
+            "PILSNER_E2E_LOCAL_CREDENTIAL": fixed_credential,
+        }
+        try:
+            ready = onboard(selected=None, extra=ambient)
+            assert ready["home"] == str(isolated) and ready["listen"] != target
+            assert not paseo_home.exists()
+            assert json.loads(call("--json", "list", selected=None, extra=ambient)) == []
+            token_path = isolated / "runtime/local-credential"
+            first_token = token_path.read_text()
+            assert first_token and first_token != fixed_credential
+            stop(isolated)
+            onboard(selected=None, extra=ambient)
+            assert token_path.read_text() not in ("", first_token, fixed_credential)
+            child_env = {**env, **ambient}
+            del child_env["PILSNER_PASSWORD"]
+            result = subprocess.run(
+                [binary, "--host", target, "list"], env=child_env, cwd=root,
+                text=True, capture_output=True, timeout=5, stdin=subprocess.DEVNULL,
+            )
+            assert result.returncode == 1 and "requires PILSNER_PASSWORD" in result.stderr
+            assert PRIVATE not in result.stdout + result.stderr
+            sink.setblocking(False)
+            try:
+                connection, _ = sink.accept()
+            except BlockingIOError:
+                pass
+            else:
+                connection.close()
+                raise AssertionError("unexpected connection to inherited Paseo destination")
+        finally:
+            stop(isolated)
+    print("PASS: ambient Paseo settings ignored and local credentials rotate on every launch")
+
     blocked.mkdir(mode=0o755)
     blocked.chmod(0o755)
     onboard(selected=blocked, fail="DAEMON_HOME_UNSAFE")
@@ -148,7 +191,7 @@ def exercise(binary, root):
             parallel = onboard(selected=None, extra={"PILSNER_HOME": str(other)})
             assert parallel["pid"] != first["pid"] and parallel["listen"] != listen
             assert json.loads(call("--json", "daemon", "status", selected=other))["serverId"] != status["serverId"]
-            assert not (root / ".pilsner").exists()
+            assert not (isolated / "runtime/endpoint.json").exists()
             assert onboard() == {**first, "action": "already_running"}
         finally:
             stop(other)

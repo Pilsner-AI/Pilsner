@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { rustHostTicket } from "./rust-host";
 import { getE2EDaemonPort } from "./daemon-port";
 import { createNodeWebSocketFactory, type NodeWebSocketFactory } from "./node-ws-factory";
 
@@ -57,16 +58,7 @@ export async function connectDaemonClient<ClientInstance extends { connect(): Pr
     capabilities: options.capabilities,
     ...(process.env.PILSNER_E2E_BINARY
       ? {
-          localCredential: () => {
-            const home = process.env.E2E_PASEO_HOME;
-            if (!home) return undefined;
-            const relative = "runtime/local-credential";
-            try {
-              return readFileSync(path.join(home, relative), "utf8").trim();
-            } catch {
-              return readFileSync(path.join(home, "local-credential"), "utf8").trim();
-            }
-          },
+          localCredential: () => rustHostTicket(options.port ?? Number(getE2EDaemonPort())),
         }
       : {}),
   });

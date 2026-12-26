@@ -13,12 +13,23 @@ import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { WebSocket } from "ws";
+import { registerRustHost, unregisterRustHost } from "./rust-host";
 import { withDisabledE2ESpeechEnv } from "./speech-env";
 import { killProcessTree, spawnTsx } from "./spawn-node";
 
 const execFileAsync = promisify(execFile);
-const RUST_E2E_CREDENTIAL =
-  "9f3a1c7e4b2d8a6c0e5f1b7d3a9c4e8f6b2d0a7c5e1f9b3d7a4c8e2f6b0d1a5c";
+const mockProvider = {
+  adapter: "mock",
+  label: "Mock Load Test",
+  description: "Deterministic provider for isolated browser fixtures",
+  models: [
+    { id: "e2e-fast-stream", label: "E2E fast stream", isDefault: true },
+    { id: "one-minute-stream", label: "One minute stream" },
+  ],
+  modes: [{ id: "load-test", label: "Load Test", description: "Deterministic synthetic stream" }],
+  defaultModel: "e2e-fast-stream",
+  defaultModeId: "load-test",
+};
 
 export interface IsolatedHostDaemon {
   serverId: string;
@@ -221,14 +232,22 @@ export async function startIsolatedHostDaemon(
       throw error;
     }
   }
-  const config = options.mutableRelay
-    ? withMutableRelay(options.config ?? {}, options.mutableRelay)
-    : options.config;
-  if (config) {
-    await writeFile(
-      path.join(paseoHome, "config.json"),
-      `${JSON.stringify({ version: 1, ...config })}\n`,
-    );
+  const configPath = path.join(paseoHome, "config.json");
+  if (process.env.PILSNER_E2E_BINARY) {
+    const saved = existsSync(configPath) ? JSON.parse(await readFile(configPath, "utf8")) : {};
+    const config = { ...saved, ...options.config };
+    if (!config.providers) config.providers = { mock: mockProvider };
+    if (options.mutableRelay) {
+      const relay = options.mutableRelay;
+      config.relayUrl = `ws://${relay.endpoint ?? "127.0.0.1:9"}`;
+      config.relayEnabled = relay.enabled;
+    }
+    await writeFile(configPath, JSON.stringify(config), { mode: 0o600 });
+  } else {
+    const config = options.mutableRelay
+      ? withMutableRelay(options.config ?? {}, options.mutableRelay)
+      : options.config;
+    if (config) await writeFile(configPath, JSON.stringify({ version: 1, ...config }) + "\n");
   }
   const serverDir = publishedPackageRoot
     ? path.join(publishedPackageRoot, "node_modules", "@getpaseo", "server")
@@ -240,6 +259,7 @@ export async function startIsolatedHostDaemon(
     // reaping. Keep its ESM graph out of Playwright's transforming loader.
     const rustBinary = process.env.PILSNER_E2E_BINARY;
     if (rustBinary) {
+      unregisterRustHost(port);
       await execFileAsync(
         rustBinary,
         ["daemon", "stop", "--home", paseoHome],
@@ -277,9 +297,6 @@ export async function startIsolatedHostDaemon(
         PASEO_RELAY_ENABLED: options.mutableRelay ? undefined : "0",
         PASEO_NODE_ENV: "development",
         NODE_ENV: "development",
-        PILSNER_E2E_LOCAL_CREDENTIAL: process.env.PILSNER_E2E_BINARY
-          ? RUST_E2E_CREDENTIAL
-          : undefined,
       }),
       stdio: ["ignore", "ignore", "pipe"],
       detached: false,
@@ -312,6 +329,7 @@ export async function startIsolatedHostDaemon(
         { serverId, paseoHome },
         Boolean(publishedPackageRoot),
       );
+      if (process.env.PILSNER_E2E_BINARY) registerRustHost(port, paseoHome);
       return spawned;
     } catch (error) {
       throw new Error(

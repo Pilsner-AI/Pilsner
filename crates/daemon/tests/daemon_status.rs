@@ -20,6 +20,29 @@ use std::{
 };
 use tokio::time::timeout;
 
+#[test]
+fn default_configuration_is_independent_of_other_hosts_and_test_launchers() -> Result<()> {
+    // Isolate process-wide environment changes from concurrent daemon tests.
+    const CHILD: &str = "PILSNER_DEFAULT_CONFIG_TEST_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let config = pilsner_daemon::Config::default();
+        assert_eq!(config.listen, pilsner_daemon::DEFAULT_LISTEN);
+        assert!(config.providers.is_empty());
+        return Ok(());
+    }
+    let status = std::process::Command::new(std::env::current_exe()?)
+        .args([
+            "--exact",
+            "default_configuration_is_independent_of_other_hosts_and_test_launchers",
+        ])
+        .env(CHILD, "1")
+        .env("PASEO_LISTEN", "127.0.0.1:1")
+        .env("PILSNER_E2E_BINARY", "fixture")
+        .status()?;
+    assert!(status.success());
+    Ok(())
+}
+
 #[derive(Default)]
 struct Policy {
     refresh: AtomicBool,

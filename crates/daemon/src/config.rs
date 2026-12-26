@@ -228,44 +228,8 @@ pub struct Config {
 }
 impl Default for Config {
     fn default() -> Self {
-        let providers = if std::env::var_os("PILSNER_E2E_BINARY").is_some() {
-            let mut providers = BTreeMap::new();
-            providers.insert(
-                "mock".into(),
-                ProviderConfig {
-                    adapter: Some("mock".into()),
-                    label: Some("Mock Load Test".into()),
-                    description: Some(
-                        "Deterministic provider for isolated browser fixtures".into(),
-                    ),
-                    models: vec![ModelConfig {
-                        id: "e2e-fast-stream".into(),
-                        label: Some("E2E fast stream".into()),
-                        description: None,
-                        aliases: Vec::new(),
-                        is_default: true,
-                    }],
-                    modes: vec![ModeConfig {
-                        id: "load-test".into(),
-                        label: "Load Test".into(),
-                        description: Some("Deterministic synthetic stream".into()),
-                        icon: None,
-                        args: Vec::new(),
-                    }],
-                    default_model: Some("e2e-fast-stream".into()),
-                    default_mode_id: Some("load-test".into()),
-                    ..ProviderConfig::default()
-                },
-            );
-            providers
-        } else {
-            BTreeMap::new()
-        };
-        let listen = std::env::var("PILSNER_LISTEN")
-            .or_else(|_| std::env::var("PASEO_LISTEN"))
-            .unwrap_or_else(|_| super::DEFAULT_LISTEN.into());
         Self {
-            listen,
+            listen: super::DEFAULT_LISTEN.into(),
             allow_remote: false,
             relay_url: None,
             trusted_workspaces: Vec::new(),
@@ -275,7 +239,7 @@ impl Default for Config {
             dictation_partials: false,
             idle_runtime_cleanup: true,
             voice_input: false,
-            providers,
+            providers: BTreeMap::new(),
             agent_profiles: Vec::new(),
             password_file: None,
             password_verifier: None,
@@ -439,17 +403,7 @@ fn publish_runtime_file(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(result?)
 }
 pub(crate) fn local_token(runtime: &Path) -> Result<String> {
-    // Rust-backed E2E runs start several disposable homes while one browser
-    // page stays open. A test-only shared token lets that page authenticate
-    // each loopback host; production launches always retain rotating tokens.
-    let token = if std::env::var_os("PILSNER_E2E_BINARY").is_some() {
-        std::env::var("PILSNER_E2E_LOCAL_CREDENTIAL")
-            .ok()
-            .filter(|value| value.len() >= 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
-            .unwrap_or_else(|| format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple()))
-    } else {
-        format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
-    };
+    let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     publish_runtime_file(&runtime.join("local-credential"), token.as_bytes())?;
     Ok(token)
 }

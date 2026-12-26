@@ -473,7 +473,6 @@ async fn connect(home: &Path, host: Option<&str>) -> Result<Client> {
             format!("ws://{host}/ws")
         };
         let pass = std::env::var("PILSNER_PASSWORD")
-            .or_else(|_| std::env::var("PASEO_PASSWORD"))
             .context("remote connection requires PILSNER_PASSWORD")?;
         return Client::connect(&url, Auth::Password(pass)).await;
     }
@@ -539,16 +538,6 @@ async fn execute(mut cli: Cli) -> Result<()> {
     if let Some(Command::Hooks { agent, event }) = &cli.command {
         hooks::execute(agent, event).await;
         return Ok(());
-    }
-    // Accept the two legacy environment names during migration; persisted
-    // Pilsner configuration remains authoritative once a home is selected.
-    let legacy_home = std::env::var_os("PASEO_HOME").map(PathBuf::from);
-    let legacy_host = std::env::var("PASEO_HOST").ok();
-    if cli.home.is_none() {
-        cli.home = legacy_home;
-    }
-    if cli.host.is_none() {
-        cli.host = legacy_host;
     }
     let home = std::path::absolute(
         cli.home
