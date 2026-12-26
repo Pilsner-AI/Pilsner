@@ -8,6 +8,8 @@ let reviewVersion = 0;
 let selectedEvent = null;
 let runDetailVersion = 0;
 let selectedRunEntry = null;
+let replyControls = null;
+let pendingReplyAction = null;
 let activityEntryCounter = 0;
 let activityHistoryVersion = 0;
 const activityEntries = new Map();
@@ -101,7 +103,7 @@ const replyStates = new Map([
   ["waiting", ["Waiting for run", "Hub queues the reply when the run finishes."]],
   ["ready", ["Ready to send", "The reply is queued for delivery."]],
   ["sending", ["Sending", "Hub is attempting delivery."]],
-  ["sent", ["Sent", "The receiving service confirmed delivery."]],
+  ["sent", ["Sent", "Delivery is recorded as sent."]],
   ["failed", ["Failed", "Delivery failed. Hub will not retry it."]],
   ["uncertain", ["Delivery unconfirmed", "The service may have received the reply. Hub will not retry it."]],
 ]);
@@ -203,6 +205,7 @@ function hideRunDetail(restoreFocus = false) {
   selectedRunEntry = null;
   runDetailVersion++;
   field("run-detail").hidden = true;
+  showReplyControls(null);
   field("run-detail-fields").replaceChildren();
   text("run-detail-status", "");
   if (restoreFocus && entry) (runControl(entry.id) ?? field("refresh-activity")).focus();
@@ -334,6 +337,56 @@ function showWorkflowSteps(sequence) {
   return progress;
 }
 
+function showReplyControls(run) {
+  replyControls = run?.reply_reconciliation && Number.isSafeInteger(run.reply_attempts) ? {
+    attempts: run.reply_attempts,
+    retry: run.reply_reconciliation.can_retry,
+  } : null;
+  pendingReplyAction = null;
+  field("reply-reconcile").hidden = !replyControls;
+  field("reply-retry").hidden = !replyControls?.retry;
+  field("reply-confirm").hidden = true;
+  for (const id of ["reply-delivered", "reply-retry", "reply-confirm-submit", "reply-confirm-cancel"]) {
+    field(id).disabled = false;
+  }
+}
+
+function confirmReplyAction(action) {
+  if (!replyControls || (action === "retry" && !replyControls.retry)) return;
+  pendingReplyAction = action;
+  text("reply-confirm-description", action === "delivered"
+    ? "Confirm that you found this reply in the original thread. Hub will record it as sent."
+    : "Confirm that you checked the thread and did not find the reply. A new attempt could post a duplicate.");
+  field("reply-confirm").hidden = false;
+  field("reply-confirm-submit").focus();
+}
+
+async function reconcileReply() {
+  const entry = selectedRunEntry, controls = replyControls, action = pendingReplyAction;
+  if (!entry || !controls || !action || field("reply-confirm-submit").disabled) return;
+  const version = runDetailVersion, access = accessVersion;
+  for (const id of ["reply-delivered", "reply-retry", "reply-confirm-submit", "reply-confirm-cancel"]) {
+    field(id).disabled = true;
+  }
+  let message;
+  try {
+    await request(runPath(entry.id) + "/reply-reconciliation", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action, expected_attempts: controls.attempts }),
+    });
+    message = action === "retry" ? "Another delivery attempt was queued." : "Reply recorded as delivered.";
+  } catch (error) {
+    message = error instanceof TypeError
+      ? "The reply action could not be confirmed. Check its current status."
+      : error.message;
+  }
+  if (version !== runDetailVersion || access !== accessVersion) return;
+  await loadRunDetail(entry);
+  if (selectedRunEntry === entry && access === accessVersion && !field("run-detail-fields").hidden) {
+    text("run-detail-status", message);
+  }
+}
+
 function showRunDetail(run) {
   const stamp = (value) => new Date(value).toLocaleString();
   const pairs = [
@@ -357,12 +410,14 @@ function showRunDetail(run) {
     return [term, data];
   }));
   fields.hidden = false;
+  showReplyControls(run);
 }
 
 async function loadRunDetail(entry) {
   selectedRunEntry = entry;
   const version = ++runDetailVersion;
   field("run-detail").hidden = false;
+  showReplyControls(null);
   field("run-detail-fields").hidden = true;
   field("run-detail-fields").replaceChildren();
   field("retry-run-detail").hidden = true;
@@ -837,6 +892,15 @@ handle("close-event","click",async () => {
   const control = [...field("unmatched").querySelectorAll("button")].find((button) => button.dataset.receipt === receipt);
   (control ?? field("refresh-activity")).focus();
 },"event-status");
+handle("reply-delivered", "click", () => confirmReplyAction("delivered"), "run-detail-status");
+handle("reply-retry", "click", () => confirmReplyAction("retry"), "run-detail-status");
+handle("reply-confirm-submit", "click", reconcileReply, "run-detail-status");
+handle("reply-confirm-cancel", "click", () => {
+  const focus = pendingReplyAction === "retry" ? "reply-retry" : "reply-delivered";
+  pendingReplyAction = null;
+  field("reply-confirm").hidden = true;
+  field(focus).focus();
+}, "run-detail-status");
 handle("replay-event","click",async () => {
   const detail = selectedEvent;
   if (!detail?.can_replay || field("replay-event").disabled) return;

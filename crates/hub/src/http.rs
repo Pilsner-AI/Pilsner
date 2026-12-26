@@ -156,6 +156,10 @@ pub fn router_with_catalog(
             get(activity_run),
         )
         .route(
+            "/v1/organizations/{org}/activity/runs/{run}/reply-reconciliation",
+            post(reconcile_reply).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
             "/v1/organizations/{org}/activity/unmatched/{receipt}",
             get(unmatched_event),
         )
@@ -658,6 +662,33 @@ async fn activity_run(
     h: HeaderMap,
 ) -> Result<impl IntoResponse, Fault> {
     background(move || Ok(Json(s.store.activity_run(&org, bearer(&h)?, &run)?))).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReconcileReply {
+    action: store::ReplyReconciliation,
+    expected_attempts: i64,
+}
+
+async fn reconcile_reply(
+    State(s): State<AppState>,
+    Path((org, run)): Path<(String, String)>,
+    headers: HeaderMap,
+    Json(input): Json<ReconcileReply>,
+) -> Result<StatusCode, Fault> {
+    background(move || {
+        s.store.reconcile_reply(
+            &org,
+            bearer(&headers)?,
+            &run,
+            input.expected_attempts,
+            input.action,
+            store::now_ms(),
+        )?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
 }
 
 async fn unmatched_event(

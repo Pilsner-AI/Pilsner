@@ -168,6 +168,21 @@ run:
 <button type="button" class="quiet" id="run-detail-next">Next run</button>
 </div>
 <dl id="run-detail-fields" hidden></dl>
+<section id="reply-reconcile" hidden aria-labelledby="reply-reconcile-title">
+<h4 id="reply-reconcile-title">Reconcile completion reply</h4>
+<p>Check the original thread for this run reference before recording delivery or sending again.</p>
+<div class="bar">
+<button type="button" class="quiet" id="reply-delivered">Mark delivered</button>
+<button type="button" class="quiet" id="reply-retry">Queue another attempt</button>
+</div>
+<div id="reply-confirm" hidden>
+<p id="reply-confirm-description"></p>
+<div class="bar">
+<button type="button" id="reply-confirm-submit" aria-describedby="reply-confirm-description">Confirm</button>
+<button type="button" class="quiet" id="reply-confirm-cancel">Cancel</button>
+</div>
+</div>
+</section>
 <p id="run-detail-status" class="status" aria-live="polite"></p>
 <button type="button" class="quiet" id="retry-run-detail" hidden>Retry</button>
 </section>

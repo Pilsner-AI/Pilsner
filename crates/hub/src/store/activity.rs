@@ -400,7 +400,14 @@ pub(crate) struct RunDetail {
     reply_state: Option<String>,
     reply_attempts: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    reply_reconciliation: Option<ReplyControls>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     sequence: Option<RunSequence>,
+}
+
+#[derive(Serialize)]
+struct ReplyControls {
+    can_retry: bool,
 }
 
 #[derive(Serialize)]
@@ -458,6 +465,7 @@ impl Store {
                     worker: row.get(10)?,
                     reply_state: row.get(11)?,
                     reply_attempts: row.get(12)?,
+                    reply_reconciliation: None,
                     duration_ms: row.get(13)?,
                     project_slug: row.get(14)?,
                     timeout_kind: row.get(15)?,
@@ -467,6 +475,17 @@ impl Store {
             },
         )?.into_iter();
         let (mut run, first, active) = rows.next().ok_or(Fault::NotFound)?;
+        if run.reply_state.as_deref() == Some("uncertain") {
+            match self.require_scopes(&conn, org, auth, &["dispatch"]) {
+                Ok(()) => {
+                    run.reply_reconciliation = run.reply_attempts.map(|attempts| ReplyControls {
+                        can_retry: attempts < crate::replies::ATTEMPTS,
+                    })
+                }
+                Err(Fault::Forbidden) => (),
+                Err(error) => return Err(error),
+            }
+        }
         if let Some(first) = first {
             let mut sequence = RunSequence {
                 active_position: active,

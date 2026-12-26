@@ -11,7 +11,7 @@ use std::{collections::BTreeSet, path::Path, time::Duration};
 use uuid::Uuid;
 
 pub(crate) const CLAIM_MS: i64 = 60_000;
-const ATTEMPTS: i64 = 6;
+pub(crate) const ATTEMPTS: i64 = 6;
 const MAX_RESPONSE: usize = 32_768;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]

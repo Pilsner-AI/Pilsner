@@ -259,6 +259,13 @@ pub(crate) struct ReportContext<'a> {
     pub observation: Option<idle::Observation>,
 }
 
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ReplyReconciliation {
+    Delivered,
+    Retry,
+}
+
 #[derive(Debug, Serialize)]
 pub struct Activity {
     pub runs: Vec<Value>,
@@ -1414,10 +1421,20 @@ impl Store {
             return Ok(None);
         };
         let generation = id();
-        tx.execute(
-            "UPDATE reply_outbox SET state='sending',due_ms=?2,generation=?3,attempts=attempts+1 WHERE run_id=?1",
-            params![run_id,now.saturating_add(crate::replies::CLAIM_MS),generation],
-        )?;
+        if tx.execute(
+            "UPDATE reply_outbox SET state='sending',due_ms=?2,generation=?3,attempts=attempts+1
+             WHERE run_id=?1 AND state='ready' AND attempts=?4 AND due_ms<=?5",
+            params![
+                run_id,
+                now.saturating_add(crate::replies::CLAIM_MS),
+                generation,
+                attempts,
+                now
+            ],
+        )? == 0
+        {
+            return Ok(None);
+        }
         tx.commit()?;
         Ok(Some(Delivery {
             run_id,
@@ -1426,6 +1443,52 @@ impl Store {
             status,
             attempts: attempts + 1,
         }))
+    }
+
+    pub(crate) fn reconcile_reply(
+        &self,
+        org: &str,
+        auth: &str,
+        run: &str,
+        expected_attempts: i64,
+        action: ReplyReconciliation,
+        now: i64,
+    ) -> Result<()> {
+        let mut db = self.lock()?;
+        let tx = db.transaction()?;
+        self.require_scopes(&tx, org, auth, &["activity", "dispatch"])?;
+        let run = Uuid::parse_str(run)
+            .map_err(|_| Fault::NotFound)?
+            .to_string();
+        if !tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM reply_outbox WHERE run_id=?1 AND org=?2)",
+            params![run, org],
+            |row| row.get::<bool>(0),
+        )? {
+            return Err(Fault::NotFound);
+        }
+        if action == ReplyReconciliation::Retry && expected_attempts >= crate::replies::ATTEMPTS {
+            return Err(Fault::Conflict(
+                "The reply has reached its delivery attempt limit.".into(),
+            ));
+        }
+        let (next, reason) = match action {
+            ReplyReconciliation::Delivered => ("sent", "reply_reconciled_delivered"),
+            ReplyReconciliation::Retry => ("ready", "reply_reconciled_retry"),
+        };
+        if tx.execute(
+            "UPDATE reply_outbox SET state=?3,due_ms=?4,generation=NULL
+             WHERE run_id=?1 AND org=?2 AND state='uncertain' AND attempts=?5",
+            params![run, org, next, now, expected_attempts],
+        )? != 1
+        {
+            return Err(Fault::Conflict(
+                "The reply changed. Reload the run and check its current status.".into(),
+            ));
+        }
+        audit(&tx, org, reason, &run, now)?;
+        tx.commit()?;
+        Ok(())
     }
 
     pub(crate) fn finish_reply(&self, job: &Delivery, state: &str, due: i64) -> Result<()> {

@@ -908,8 +908,11 @@ minutes. A timeout, server error, malformed acknowledgement, or interrupted
 delivery becomes `uncertain` rather than sending again. Look up the run
 reference in the original thread when reconciling an uncertain entry. Hub sends
 a stable Idempotency-Key, but does not assume that vendors honor it. There is
-no automated reconciliation or operator replay endpoint. Disabled connections
-leave ready entries in the outbox.
+no automated reconciliation. In the run details, an operator with activity
+and dispatch permissions can record a reply as delivered or queue another
+attempt after checking the original thread. The action is recorded in the
+audit log. Deliberate retries count toward the existing delivery attempt
+limit. Disabled connections leave ready entries in the outbox.
 
 The SQLite fixtures exercise authenticated routing and send only to local
 mock receivers. They do not qualify live vendor compatibility or credentials.
