@@ -508,6 +508,7 @@ async fn authenticate(
         if runtime_owner {
             info["pilsnerPairingRelayFingerprint"] = json!(
                 host.pairing_issuer
+                    .borrow()
                     .as_ref()
                     .map(|issuer| issuer.relay_fingerprint())
             );
@@ -544,6 +545,9 @@ async fn authenticate(
         ] {
             info["features"][feature] = json!(true);
         }
+    }
+    if daemon_settings::relay_editable(host, &actor, local_owner) {
+        info["features"]["relayConfig"] = json!(true);
     }
     #[cfg(target_os = "linux")]
     if crate::skills::enabled(host, &actor, local_owner) {

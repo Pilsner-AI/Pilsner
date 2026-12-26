@@ -91,13 +91,21 @@ pub(super) async fn reply(
     {
         return response(id, "", false, Some(UNAVAILABLE));
     }
-    let Some(issuer) = &h.pairing_issuer else {
+    let Some(issuer) = h.pairing_issuer.borrow().clone() else {
         return response(id, "", false, None);
     };
-    let issuer = issuer.clone();
-    let issued = tokio::task::spawn_blocking(move || issuer.issue()).await;
+    let issuing = issuer.clone();
+    let issued = tokio::task::spawn_blocking(move || issuing.issue()).await;
     if !authorized(h, actor, local_owner) {
         return response(id, "", false, Some(UNAVAILABLE));
+    }
+    if !h
+        .pairing_issuer
+        .borrow()
+        .as_ref()
+        .is_some_and(|current| std::sync::Arc::ptr_eq(current, &issuer))
+    {
+        return response(id, "", false, None);
     }
     match issued {
         Ok(Ok(invitation)) => response(id, &invitation, true, None),

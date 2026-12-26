@@ -26,6 +26,7 @@ pub(crate) async fn queue(
     let key = format!("paired-queue-v1-{device}:{message_id}");
     let issuer = h
         .pairing_issuer
+        .borrow()
         .clone()
         .ok_or_else(|| anyhow!("paired prompt unavailable"))?;
     // Use only the authenticated device identity and the exact target ID. The

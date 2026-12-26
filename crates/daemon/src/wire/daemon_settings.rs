@@ -12,6 +12,11 @@ const DENIED: Problem = Problem("forbidden", "Local owner settings access is req
 const INVALID: Problem = Problem("invalid_request", "Unsupported or invalid host settings.");
 const BUSY: Problem = Problem("busy", "Host settings are busy. Try again.");
 #[cfg(unix)]
+const RELAY_NOT_CONFIGURED: Problem = Problem(
+    "relay_not_configured",
+    "Set a Pilsner relayUrl locally and restart the daemon before enabling relay connections.",
+);
+#[cfg(unix)]
 const TOOLS_UNAVAILABLE: Problem = Problem(
     "tools_unavailable",
     "Install pilsner and pilsner-mcp together to enable bundled agent tools.",
@@ -65,6 +70,10 @@ pub(super) fn editable(h: &Host, actor: &Principal, local: bool) -> bool {
         && actor.check(h.policy.as_ref(), SET, &Value::Null).is_ok()
 }
 
+pub(super) fn relay_editable(h: &Host, actor: &Principal, local: bool) -> bool {
+    editable(h, actor, local) && pairing::authorized(h, actor, local)
+}
+
 async fn view(h: &Host, actor: &Principal, local: bool) -> Edit<Value> {
     let settings = h.config.read().await;
     if !reader(h, actor) {
@@ -85,6 +94,12 @@ async fn view(h: &Host, actor: &Principal, local: bool) -> Edit<Value> {
             "unsupportedGroups": ["browser"],
             "supportedAdapters": ["codex", "acp"],
         });
+        if pairing::authorized(h, actor, local) {
+            result["relay"] = json!({
+                "enabled":h.pairing_issuer.borrow().is_some(),
+                "configured":settings.relay_url.is_some(),
+            });
+        }
     }
     Ok(result)
 }
@@ -171,6 +186,7 @@ impl Edits {
                                 | "idleRuntimeCleanup"
                                 | "tools"
                                 | "mcp"
+                                | "relay"
                         )
                     })
             })
@@ -254,6 +270,20 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
     if !editable(h, actor, local) {
         return Err(DENIED);
     }
+    let relay = patch
+        .get("relay")
+        .map(|patch| {
+            if !relay_editable(h, actor, local) {
+                return Err(DENIED);
+            }
+            patch
+                .as_object()
+                .filter(|fields| fields.len() == 1)
+                .and_then(|fields| fields.get("enabled"))
+                .and_then(Value::as_bool)
+                .ok_or(INVALID)
+        })
+        .transpose()?;
     let home = config_home::Home::open(&h.home)
         .map_err(|_| FAILED)?
         .ok_or(FAILED)?;
@@ -281,6 +311,9 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
         }
         document["tools"] = json!(tools);
     }
+    if let Some(enabled) = relay {
+        document["relayEnabled"] = json!(enabled);
+    }
     let next: config::Config = serde_json::from_value(document.clone()).map_err(|_| INVALID)?;
     profiles::validate(&next.agent_profiles).map_err(|_| INVALID)?;
     let provider_change = next.providers != disk.providers;
@@ -293,17 +326,34 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
         || disk.agent_profiles != live.agent_profiles
         || disk.idle_runtime_cleanup != live.idle_runtime_cleanup
         || disk.tools != live.tools
+        || (relay.is_some()
+            && (disk.relay_url != live.relay_url || disk.relay_enabled != live.relay_enabled))
         || home.read().map_err(|_| FAILED)? != saved
     {
         return Err(CONFLICT);
     }
-    if !editable(h, actor, local) {
+    if !editable(h, actor, local) || (relay.is_some() && !relay_editable(h, actor, local)) {
         return Err(DENIED);
+    }
+    let mut relay_update = None;
+    if let Some(enabled) = relay {
+        if enabled {
+            let url = live.relay_url.as_deref().ok_or(RELAY_NOT_CONFIGURED)?;
+            if h.pairing_issuer.borrow().is_none() {
+                let issuer =
+                    pairing::Issuer::open(&h.home, &h.server_id, url).map_err(|_| FAILED)?;
+                relay_update = Some(Some(Arc::new(issuer)));
+            }
+        } else if h.pairing_issuer.borrow().is_some() {
+            relay_update = Some(None);
+        }
     }
     if !provider_change
         && next.agent_profiles == disk.agent_profiles
         && next.idle_runtime_cleanup == disk.idle_runtime_cleanup
         && next.tools == disk.tools
+        && next.relay_enabled == disk.relay_enabled
+        && relay_update.is_none()
     {
         return Ok(());
     }
@@ -325,6 +375,12 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
     live.config.agent_profiles = next.agent_profiles;
     live.config.idle_runtime_cleanup = next.idle_runtime_cleanup;
     live.config.tools = next.tools;
+    if relay.is_some() {
+        live.config.relay_enabled = next.relay_enabled;
+    }
+    if let Some(issuer) = relay_update {
+        h.pairing_issuer.send_replace(issuer);
+    }
     h.publish_idle_runtime_cleanup(live.idle_runtime_cleanup);
     let _ = h
         .events

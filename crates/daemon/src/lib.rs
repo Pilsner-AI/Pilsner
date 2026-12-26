@@ -202,7 +202,7 @@ struct Host {
     skill_jobs: skills::Jobs,
     creation_starts: wire::creation::Starts,
     project_clones: tokio::sync::Semaphore,
-    pairing_issuer: Option<wire::pairing::Issuer>,
+    pairing_issuer: watch::Sender<Option<Arc<wire::pairing::Issuer>>>,
     setup_runs: workspace_setup::Runs,
     watches: change_request_watches::Watches,
     background: wire::background_work::Inventory,
@@ -433,7 +433,7 @@ async fn serve_inner(
         skill_jobs: Default::default(),
         creation_starts: Default::default(),
         project_clones: tokio::sync::Semaphore::new(project_clone::LIMIT as usize),
-        pairing_issuer,
+        pairing_issuer: watch::channel(pairing_issuer.map(Arc::new)).0,
         setup_runs: Default::default(),
         health: Default::default(),
         files: Default::default(),
@@ -442,63 +442,78 @@ async fn serve_inner(
     if let Ok(Some(client)) = host.existing_worker().await {
         let _ = host.observe_terminals(&client).await;
     }
-    let relay = if let Some(issuer) = &host.pairing_issuer {
-        let relay = issuer.relay_host();
+    let relay = {
+        let mut issuers = host.pairing_issuer.subscribe();
         let mut stop = host.stop.subscribe();
         let linked = host.clone();
-        Some(tokio::spawn(async move {
-            relay
-                .serve(
-                    async move {
-                        let _ = stop.changed().await;
-                    },
-                    move |ctx, op| {
-                        let linked = linked.clone();
-                        async move {
-                            let principal = access::Principal {
-                                origin: access::Origin::Device,
-                                session: Some(ctx.device_id.clone().into()),
-                            };
-                            if let pilsner_host_links::Operation::DirectoryRead { request } = &op {
-                                return wire::paired_read::read(&linked, &principal, request).await;
+        tokio::spawn(async move {
+            loop {
+                let issuer = tokio::select! {
+                    biased;
+                    _ = stop.wait_for(|stopped| *stopped) => return Ok::<(), anyhow::Error>(()),
+                    current = issuers.wait_for(Option::is_some) => current?.clone(),
+                };
+                let relay = issuer.expect("waited for an enabled relay").relay_host();
+                let linked = linked.clone();
+                relay
+                    .serve(
+                        async {
+                            tokio::select! {
+                                _ = stop.wait_for(|stopped| *stopped) => {},
+                                _ = issuers.changed() => {},
                             }
-                            if let pilsner_host_links::Operation::ToolRead { method, args } = &op {
-                                return linked.paired_tool_read(&principal, method, args).await;
+                        },
+                        move |ctx, op| {
+                            let linked = linked.clone();
+                            async move {
+                                let principal = access::Principal {
+                                    origin: access::Origin::Device,
+                                    session: Some(ctx.device_id.clone().into()),
+                                };
+                                if let pilsner_host_links::Operation::DirectoryRead { request } =
+                                    &op
+                                {
+                                    return wire::paired_read::read(&linked, &principal, request)
+                                        .await;
+                                }
+                                if let pilsner_host_links::Operation::ToolRead { method, args } =
+                                    &op
+                                {
+                                    return linked.paired_tool_read(&principal, method, args).await;
+                                }
+                                if let pilsner_host_links::Operation::QueuePrompt {
+                                    id,
+                                    prompt,
+                                    message_id,
+                                } = &op
+                                {
+                                    return wire::paired_queue::queue(
+                                        &linked, &principal, ctx.scope, id, prompt, message_id,
+                                    )
+                                    .await;
+                                }
+                                let (action, args) = op.rpc();
+                                principal.check(linked.policy.as_ref(), action, &args)?;
+                                let mut result = linked
+                                    .dispatch(
+                                        &principal,
+                                        action,
+                                        args,
+                                        format!("{}:{}", ctx.device_id, ctx.key),
+                                    )
+                                    .await?;
+                                if matches!(op, pilsner_host_links::Operation::Status)
+                                    && ctx.scope == pilsner_host_links::Scope::Interact
+                                {
+                                    result["pairedQueuePrompt"] = json!(true);
+                                }
+                                Ok(result)
                             }
-                            if let pilsner_host_links::Operation::QueuePrompt {
-                                id,
-                                prompt,
-                                message_id,
-                            } = &op
-                            {
-                                return wire::paired_queue::queue(
-                                    &linked, &principal, ctx.scope, id, prompt, message_id,
-                                )
-                                .await;
-                            }
-                            let (action, args) = op.rpc();
-                            principal.check(linked.policy.as_ref(), action, &args)?;
-                            let mut result = linked
-                                .dispatch(
-                                    &principal,
-                                    action,
-                                    args,
-                                    format!("{}:{}", ctx.device_id, ctx.key),
-                                )
-                                .await?;
-                            if matches!(op, pilsner_host_links::Operation::Status)
-                                && ctx.scope == pilsner_host_links::Scope::Interact
-                            {
-                                result["pairedQueuePrompt"] = json!(true);
-                            }
-                            Ok(result)
-                        }
-                    },
-                )
-                .await
-        }))
-    } else {
-        None
+                        },
+                    )
+                    .await?;
+            }
+        })
     };
     let mut router = Router::new()
         .route("/ws", get(upgrade))
@@ -572,9 +587,7 @@ async fn serve_inner(
     service_monitor.await?;
     forge_monitor.await?;
     background_monitor.await?;
-    if let Some(task) = relay {
-        task.await??;
-    }
+    relay.await??;
     let _ = tokio::time::timeout(Duration::from_secs(10), host.stop_workers()).await;
     let settings = host.config.write().await;
     for workspace in &settings.trusted_workspaces {
