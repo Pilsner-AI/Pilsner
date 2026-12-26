@@ -549,7 +549,10 @@ for (const display of ["collapseToolCalls", "collapseTurns"] as const) {
         await openToolDetails(group);
       }
       const scope = display === "collapseTurns" ? page : group;
-      const badge = scope.getByTestId("tool-call-badge").filter({ hasText: "Read" }).first();
+      const badge = scope
+        .getByTestId("tool-call-badge")
+        .filter({ has: page.getByRole("button", { name: "Read", exact: true }) })
+        .first();
       await expect(badge).toBeVisible();
       const expandedFrames = await toggleAndMeasureTool(badge);
       for (const frame of expandedFrames)
