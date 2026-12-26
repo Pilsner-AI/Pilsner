@@ -36,6 +36,7 @@ mod mcp_create;
 mod mcp_hosts;
 mod mcp_permissions;
 mod operational_log;
+mod orchestration_tools;
 pub use operational_log::{install_operational_tracing, operational_failure};
 mod password;
 pub use password::create_password_verifier;

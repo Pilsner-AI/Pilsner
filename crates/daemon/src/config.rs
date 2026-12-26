@@ -222,6 +222,7 @@ pub struct Config {
     pub idle_runtime_cleanup: bool,
     pub voice_input: bool,
     pub speech_enabled: bool,
+    pub(crate) tools: super::orchestration_tools::Tools,
     pub providers: BTreeMap<String, ProviderConfig>,
     #[serde(default, skip_serializing)]
     pub(crate) agent_profiles: Vec<super::profiles::AgentProfile>,
@@ -245,6 +246,7 @@ impl Default for Config {
             idle_runtime_cleanup: true,
             voice_input: false,
             speech_enabled: true,
+            tools: Default::default(),
             providers: BTreeMap::new(),
             agent_profiles: Vec::new(),
             password_file: None,

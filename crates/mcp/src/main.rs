@@ -45,6 +45,12 @@ struct Options {
     /// Enable speak in a workspace- and agent-scoped tool session.
     #[arg(long, env = "PILSNER_VOICE_TOOLS")]
     voice_tools: bool,
+    #[arg(long)]
+    disable_orchestration: bool,
+    #[arg(long)]
+    disable_schedules: bool,
+    #[arg(long)]
+    disable_change_requests: bool,
 }
 
 struct Server {
@@ -54,6 +60,25 @@ struct Server {
     agent_id: Option<String>,
     cli: LocalCli,
     speech: Option<LocalCli>,
+    disabled: Disabled,
+}
+
+struct Disabled {
+    orchestration: bool,
+    schedules: bool,
+    change_requests: bool,
+}
+
+impl Disabled {
+    fn allows(&self, name: &str) -> bool {
+        if schedules::handles(name) {
+            !self.schedules
+        } else if change_request_watches::handles(name) {
+            !self.change_requests
+        } else {
+            !self.orchestration
+        }
+    }
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -62,6 +87,7 @@ async fn main() -> Result<()> {
     let home = options.home.map_or_else(default_home, Ok)?;
     let mut server = Server {
         speech: (options.voice_tools
+            && !options.disable_orchestration
             && options.workspace_id.is_some()
             && options.agent_id.is_some())
         .then(|| LocalCli::new(options.cli.clone(), &home, Duration::from_secs(330)))
@@ -71,6 +97,11 @@ async fn main() -> Result<()> {
         workspace_id: options.workspace_id,
         agent_id: options.agent_id,
         cli: LocalCli::for_host(options.cli, home)?,
+        disabled: Disabled {
+            orchestration: options.disable_orchestration,
+            schedules: options.disable_schedules,
+            change_requests: options.disable_change_requests,
+        },
     };
     let mut input = BufReader::new(io::stdin().lock());
     let mut output = BufWriter::new(io::stdout().lock());
@@ -179,6 +210,11 @@ impl Server {
             "tools/list" => {
                 let mut listing =
                     tools::definitions(self.agent_id.is_some() && self.workspace_id.is_some());
+                listing["tools"].as_array_mut()?.retain(|tool| {
+                    tool["name"]
+                        .as_str()
+                        .is_some_and(|name| self.disabled.allows(name))
+                });
                 if self.speech.is_some() {
                     listing["tools"].as_array_mut()?.push(voice::definition());
                 }
@@ -188,6 +224,9 @@ impl Server {
                 let Some(name) = params["name"].as_str() else {
                     return Some(error(id.clone(), -32602, "tool name is required"));
                 };
+                if !self.disabled.allows(name) {
+                    return Some(error(id.clone(), -32602, "tool group is disabled"));
+                }
                 let args = params
                     .get("arguments")
                     .cloned()

@@ -12,6 +12,11 @@ const DENIED: Problem = Problem("forbidden", "Local owner settings access is req
 const INVALID: Problem = Problem("invalid_request", "Unsupported or invalid host settings.");
 const BUSY: Problem = Problem("busy", "Host settings are busy. Try again.");
 #[cfg(unix)]
+const TOOLS_UNAVAILABLE: Problem = Problem(
+    "tools_unavailable",
+    "Install pilsner and pilsner-mcp together to enable bundled agent tools.",
+);
+#[cfg(unix)]
 const CONFLICT: Problem = Problem(
     "config_conflict",
     "The saved configuration changed. Reload before editing.",
@@ -73,6 +78,13 @@ async fn view(h: &Host, actor: &Principal, local: bool) -> Edit<Value> {
     if owner(h, actor, local) {
         result["providers"] = providers::project(&settings.config);
         result["agentProfiles"] = json!(settings.agent_profiles);
+        result["mcp"]["injectIntoAgents"] = json!(settings.tools.enabled);
+        result["tools"] = json!({
+            "enabled": settings.tools.enabled,
+            "groups": settings.tools.groups,
+            "unsupportedGroups": ["browser"],
+            "supportedAdapters": ["codex", "acp"],
+        });
     }
     Ok(result)
 }
@@ -153,7 +165,7 @@ impl Edits {
                     && patch.keys().all(|key| {
                         matches!(
                             key.as_str(),
-                            "agentProfiles" | "providers" | "idleRuntimeCleanup"
+                            "agentProfiles" | "providers" | "idleRuntimeCleanup" | "tools" | "mcp"
                         )
                     })
             })
@@ -254,6 +266,13 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
     if let Some(entries) = patch.get("providers") {
         providers::apply(&mut document, entries).map_err(|_| INVALID)?;
     }
+    if patch.get("tools").is_some() || patch.get("mcp").is_some() {
+        let tools = disk.tools.merge(patch).map_err(|_| INVALID)?;
+        if tools.enabled {
+            orchestration_tools::Tools::programs().map_err(|_| TOOLS_UNAVAILABLE)?;
+        }
+        document["tools"] = json!(tools);
+    }
     let next: config::Config = serde_json::from_value(document.clone()).map_err(|_| INVALID)?;
     profiles::validate(&next.agent_profiles).map_err(|_| INVALID)?;
     let provider_change = next.providers != disk.providers;
@@ -265,6 +284,7 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
     if disk.providers != live.providers
         || disk.agent_profiles != live.agent_profiles
         || disk.idle_runtime_cleanup != live.idle_runtime_cleanup
+        || disk.tools != live.tools
         || home.read().map_err(|_| FAILED)? != saved
     {
         return Err(CONFLICT);
@@ -275,6 +295,7 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
     if !provider_change
         && next.agent_profiles == disk.agent_profiles
         && next.idle_runtime_cleanup == disk.idle_runtime_cleanup
+        && next.tools == disk.tools
     {
         return Ok(());
     }
@@ -295,6 +316,7 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
     }
     live.config.agent_profiles = next.agent_profiles;
     live.config.idle_runtime_cleanup = next.idle_runtime_cleanup;
+    live.config.tools = next.tools;
     h.publish_idle_runtime_cleanup(live.idle_runtime_cleanup);
     let _ = h
         .events

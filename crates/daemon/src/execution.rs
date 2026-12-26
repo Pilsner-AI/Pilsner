@@ -173,6 +173,9 @@ impl Host {
             "PILSNER_HOME".into(),
             self.home.to_str().context("invalid host home")?.to_owned(),
         );
+        if self.listen.ip().is_loopback() && !self.remote_listener {
+            config.tools.inject(&mut request)?;
+        }
         if !a.provider_options.is_empty() {
             ensure!(
                 request.provider == pilsner_providers::Provider::Codex,

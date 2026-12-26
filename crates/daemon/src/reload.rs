@@ -101,6 +101,7 @@ impl Host {
                 "trustedWorkspaces",
                 next.trusted_workspaces != current.trusted_workspaces,
             ),
+            ("tools", next.tools != current.tools),
             ("voice", next.voice != current.voice),
             ("voiceInput", next.voice_input != current.voice_input),
         ]
@@ -116,10 +117,12 @@ impl Host {
             || next.password_verifier != current.password_verifier;
         *current = next;
         self.publish_idle_runtime_cleanup(current.idle_runtime_cleanup);
-        if applied
-            .iter()
-            .any(|key| matches!(*key, "idleRuntimeCleanup" | "agentProfiles" | "providers"))
-        {
+        if applied.iter().any(|key| {
+            matches!(
+                *key,
+                "idleRuntimeCleanup" | "agentProfiles" | "providers" | "tools"
+            )
+        }) {
             let _ = self.events.send(json!({"daemonSettingsChanged":true,
                 "catalogChanged":applied.contains(&"providers")}));
         }
