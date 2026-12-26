@@ -236,7 +236,10 @@ pub fn execute(root: &Path, action: &str, args: Value) -> Result<Value> {
             let (source, source_leaf) = parent(&dir, &from, false)?;
             let (target, destination_leaf) = parent(&dir, &to, false)?;
             match target.symlink_metadata(&destination_leaf) {
-                Ok(_) => bail!("workspace rename target already exists"),
+                Ok(_) => {
+                    return Err(io::Error::from(io::ErrorKind::AlreadyExists))
+                        .context("workspace rename target already exists");
+                }
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error.into()),
             }

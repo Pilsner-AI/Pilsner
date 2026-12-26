@@ -32,7 +32,8 @@ class Wire:
     capture_inbound = VOICE_INBOUND
     capture_outbound = VOICE_OUTBOUND
 
-    def __init__(self, listen, token, client_id, capture=None, *, owned=False, all_providers=False):
+    def __init__(self, listen, token, client_id, capture=None, *, owned=False, all_providers=False,
+                 origin=None):
         host, port = listen.split(":")
         assert host == "127.0.0.1"
         self.sock = socket.create_connection((host, int(port)), timeout=5)
@@ -40,10 +41,12 @@ class Wire:
         self.capture = capture
         try:
             key = base64.b64encode(os.urandom(16)).decode("ascii")
+            origin_header = "" if origin is None else f"Origin: {origin}\r\n"
             self.sock.sendall((
                 f"GET /ws HTTP/1.1\r\nHost: {listen}\r\n"
                 "Upgrade: websocket\r\nConnection: Upgrade\r\n"
-                f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+                f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
+                f"{origin_header}\r\n"
             ).encode("ascii"))
             deadline = time.monotonic() + 5
             while b"\r\n\r\n" not in self.buffer:

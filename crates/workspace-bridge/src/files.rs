@@ -507,6 +507,17 @@ fn name(value: &str) -> Result<PathBuf> {
     Ok(name)
 }
 
+fn entry_collision(error: anyhow::Error, name: &Path) -> anyhow::Error {
+    if error
+        .downcast_ref::<io::Error>()
+        .is_some_and(|io| io.kind() == io::ErrorKind::AlreadyExists)
+    {
+        anyhow::anyhow!("{name:?} already exists")
+    } else {
+        error
+    }
+}
+
 async fn entry(
     roots: &[PathBuf],
     blocked: &[PathBuf],
@@ -541,21 +552,25 @@ async fn entry(
     };
     match kind {
         "fs.entry.create.request" => {
-            let created = relative(string(m, "parentPath")?)?.join(name(string(m, "name")?)?);
+            let basename = name(string(m, "name")?)?;
+            let created = relative(string(m, "parentPath")?)?.join(&basename);
             permit(&root, &created, blocked)?;
             let (method, args) = match string(m, "kind")? {
                 "file" => ("file.write", json!({"path":created,"text":""})),
                 "directory" => ("file.mkdir", json!({"path":created})),
                 _ => anyhow::bail!("Invalid entry type"),
             };
-            pilsner_workspaces::execute(&root, method, args).await?;
+            pilsner_workspaces::execute(&root, method, args)
+                .await
+                .map_err(|error| entry_collision(error, &basename))?;
             Ok(Some(client_path(&created)))
         }
         "fs.entry.rename.request" => {
+            let basename = name(string(m, "name")?)?;
             let renamed = target
                 .parent()
                 .context("Cannot rename the workspace root")?
-                .join(name(string(m, "name")?)?);
+                .join(&basename);
             permit(&root, &renamed, blocked)?;
             ensure!(
                 !blocked
@@ -564,7 +579,8 @@ async fn entry(
                 "Destination contains a protected directory"
             );
             pilsner_workspaces::execute(&root, "file.rename", json!({"from":target,"to":renamed}))
-                .await?;
+                .await
+                .map_err(|error| entry_collision(error, &basename))?;
             Ok(Some(client_path(&renamed)))
         }
         "fs.entry.duplicate.request" => {

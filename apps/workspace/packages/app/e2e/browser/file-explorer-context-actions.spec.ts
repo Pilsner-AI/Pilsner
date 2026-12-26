@@ -136,10 +136,13 @@ test("creates, renames, copies, and deletes entries through the file explorer", 
   await nameInput.press("Tab");
   await expect(nameInput).toBeHidden();
 
+  const readmePath = path.join(workspace.workspaceDirectory, "README.md");
+  const originalReadme = await readFile(readmePath);
   await page.getByTestId("files-new-file").click();
   await nameInput.fill("README.md");
   await nameInput.press("Enter");
   await expect(page.getByText('"README.md" already exists', { exact: true })).toBeVisible();
+  expect(await readFile(readmePath)).toEqual(originalReadme);
 
   const emptyArea = page.getByTestId("files-empty-area");
   await expect(emptyArea).toBeVisible();
@@ -279,6 +282,7 @@ test("creates, renames, copies, and deletes entries through the file explorer", 
   await nameInput.fill("README.md");
   await nameInput.press("Enter");
   await expect(page.getByText('"README.md" already exists', { exact: true })).toBeVisible();
+  expect(await readFile(readmePath)).toEqual(originalReadme);
   await expect(entry("created.txt")).toBeVisible();
 
   await entry("created.txt").click({ button: "right" });

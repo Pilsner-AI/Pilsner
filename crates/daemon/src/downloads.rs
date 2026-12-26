@@ -171,14 +171,7 @@ pub(super) async fn serve(
     {
         match redeem(&host, &token, headers.get(header::ORIGIN)).await {
             Ok(response) => response,
-            Err(status) => {
-                let message = match status {
-                    StatusCode::NOT_FOUND => "File not found",
-                    StatusCode::TOO_MANY_REQUESTS => "Download service is busy",
-                    _ => "Invalid or expired token",
-                };
-                (status, Json(json!({"error":message}))).into_response()
-            }
+            Err(status) => download_error(status),
         }
     } else {
         (
@@ -202,6 +195,26 @@ pub(super) async fn serve(
     );
     headers.insert(header::VARY, HeaderValue::from_static("Origin"));
     response
+}
+
+fn download_error(status: StatusCode) -> Response {
+    let message = match status {
+        StatusCode::NOT_FOUND => "File not found",
+        StatusCode::TOO_MANY_REQUESTS => "Download service is busy",
+        _ => "Invalid or expired token",
+    };
+    (status, Json(json!({"error":message}))).into_response()
+}
+
+fn allow_download_origin(response: &mut Response, origin: Option<&HeaderValue>) {
+    if let Some(origin) = origin {
+        let headers = response.headers_mut();
+        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin.clone());
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_CREDENTIALS,
+            HeaderValue::from_static("true"),
+        );
+    }
 }
 
 async fn redeem(
@@ -235,9 +248,14 @@ async fn redeem(
     let file = ticket
         .file
         .reopen(std::slice::from_ref(&scope.root), &scope.blocked)
-        .await
-        .map_err(|_| StatusCode::NOT_FOUND)?;
+        .await;
     authorize()?;
+    let Ok(file) = file else {
+        // Only an authorized ticket holder at the issuing origin can read this failure.
+        let mut response = download_error(StatusCode::NOT_FOUND);
+        allow_download_origin(&mut response, origin);
+        return Ok(response);
+    };
 
     let size = ticket.file.size;
     let state = (file, size, permit, ticket.lease, host.stop.subscribe());
@@ -257,7 +275,7 @@ async fn redeem(
         let left = left - buffer.len() as u64;
         Ok(Some((buffer, (file, left, permit, lease, stop))))
     });
-    let mut builder = Response::builder()
+    let mut response = Response::builder()
         .header(header::CONTENT_TYPE, ticket.file.mime_type)
         .header(header::CONTENT_LENGTH, size)
         .header(
@@ -267,15 +285,11 @@ async fn redeem(
         .header(
             header::CONTENT_SECURITY_POLICY,
             "default-src 'none'; sandbox",
-        );
-    if let Some(origin) = origin {
-        builder = builder
-            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin)
-            .header(header::ACCESS_CONTROL_ALLOW_CREDENTIALS, "true");
-    }
-    builder
+        )
         .body(Body::from_stream(bytes))
-        .map_err(|_| StatusCode::NOT_FOUND)
+        .map_err(|_| StatusCode::NOT_FOUND)?;
+    allow_download_origin(&mut response, origin);
+    Ok(response)
 }
 
 fn disposition(name: &str) -> String {

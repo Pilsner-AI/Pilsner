@@ -22,13 +22,14 @@ FILE = "caf\u00e9 report.bin"
 BYTES = bytes(range(256)) * ((8 * 1024 * 1024) // 256) + b"last byte sequence"
 
 
-def fetch(listen, token=None):
+def fetch(listen, token=None, *, origin=None):
     host, port = listen.split(":")
     assert host == "127.0.0.1"
     connection = HTTPConnection(host, int(port), timeout=15)
     try:
         suffix = "" if token is None else "?" + urlencode({"token": token})
-        connection.request("GET", ENDPOINT + suffix)
+        headers = {} if origin is None else {"Origin": origin}
+        connection.request("GET", ENDPOINT + suffix, headers=headers)
         response = connection.getresponse()
         return response.status, dict((key.lower(), value) for key, value in response.getheaders()), response.read()
     except (HTTPException, OSError):
@@ -100,12 +101,14 @@ def exercise(binary, root):
         assert reply["error"] is None and reply["fileName"] == Path(path).name
         return token, reply
 
-    def expect_error(listen, code, token=None):
-        status, headers, data = fetch(listen, token)
+    def expect_error(listen, code, token=None, *, origin=None, allowed_origin=None):
+        status, headers, data = fetch(listen, token, origin=origin)
         output = data + repr(headers).encode("utf-8")
         check_private(output)
         assert token is None or token.encode("ascii") not in output, "Error echoed its download bearer"
         assert status == code, f"Expected download HTTP {code}; received {status}"
+        assert headers.get("access-control-allow-origin") == allowed_origin
+        assert headers.get("access-control-allow-credentials") == ("true" if allowed_origin else None)
 
     def expect_file(result, metadata, data):
         status, headers, body = result
@@ -178,6 +181,17 @@ def exercise(binary, root):
             issue(wire, "runtime/local-credential", cwd=home, denied=True)
             restart_token, _ = issue(wire, "empty.txt")
 
+        browser_origin = "http://localhost:39001"
+        with Wire(listen, credential, "download-browser", origin=browser_origin) as wire:
+            token, _ = issue(wire, "empty.txt")
+            expect_error(listen, 403, token, origin="http://localhost:39002")
+            expect_error(listen, 403, token, origin=browser_origin)
+            token, _ = issue(wire, "empty.txt")
+            (workspace / "empty.txt").unlink()
+            expect_error(listen, 404, token, origin=browser_origin, allowed_origin=browser_origin)
+            expect_error(listen, 403, token, origin=browser_origin)
+            (workspace / "empty.txt").touch()
+
         endpoint = daemon.restart()
         listen = endpoint["listen"]
         credential = (home / "runtime/local-credential").read_text().strip()
@@ -199,7 +213,7 @@ def exercise(binary, root):
             expect_error(listen, 403, archived_token)
             issue(wire, "empty.txt", denied=True)
     check_private(daemon.log.read_bytes())
-    print("PASS: loopback downloads, single-use tickets, snapshot integrity, and revocation")
+    print("PASS: loopback downloads, single-use tickets, snapshot integrity, origin-bound errors, and revocation")
 
 
 if __name__ == "__main__":
