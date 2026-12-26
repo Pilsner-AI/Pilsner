@@ -25,5 +25,9 @@ recovery, navigation, and terminal menu smokes passed.
 
 Logs are in `/srv/meshify/.meshify-work/build/pilsner/evidence/host-wire-156/`:
 `desktop-editor-targets-authorized.log`, `desktop-editor-unit.log`,
-and `desktop-editor-final-*.log`. These runs used Linux/X11 in an
-offline workstation sandbox rather than an installed Chromium sandbox.
+and `desktop-editor-final-*.log`. The same editor smoke passed against
+the unpacked output from `electron-builder --linux --dir --publish never`
+(`desktop-editor-builder.log` and `desktop-editor-builder-smoke.log`).
+The builder fixture omitted the optional native projection engine. These
+runs used Linux/X11 in an offline workstation sandbox rather than an
+installed Chromium sandbox.
