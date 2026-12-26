@@ -28,6 +28,14 @@ if [[ -n "${GITHUB_SHA:-}" && "$revision" != "$GITHUB_SHA" ]]; then
     echo 'Checkout does not match the requested CI revision' >&2
     exit 1
 fi
-git archive --format=tar "$revision" -- "${inputs[@]}" |
+# git archive can prefetch excluded blobs in a partial clone. The runner has
+# already discarded its fetch credential. Stage only tracked, clean job files.
+export GIT_NO_LAZY_FETCH=1
+git diff --quiet "$revision" -- "${inputs[@]}" || {
+    echo 'CI inputs differ from the requested revision' >&2
+    exit 1
+}
+git ls-files -z --error-unmatch -- "${inputs[@]}" |
+    tar -cf - --null --verbatim-files-from --no-recursion -T - |
     docker run --rm -i --network none --mount "type=volume,source=$volume,target=/source,volume-nocopy" \
         "$image" tar -xf - -C /source
