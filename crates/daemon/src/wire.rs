@@ -540,6 +540,7 @@ async fn authenticate(
             "pilsnerDaemonSettings",
             "agentProfiles",
             "idleRuntimeCleanupSetting",
+            "providerRemoval",
         ] {
             info["features"][feature] = json!(true);
         }

@@ -33,6 +33,8 @@ pub(crate) struct AdditionalModel {
 #[derive(Default, Debug, Clone, Deserialize, Serialize, PartialEq)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderConfig {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) catalog_entry: Option<String>,
     pub command: Option<PathBuf>,
     pub args: Vec<String>,
     pub env: BTreeMap<String, String>,

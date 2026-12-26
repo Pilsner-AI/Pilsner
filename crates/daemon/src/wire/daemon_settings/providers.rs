@@ -1,7 +1,9 @@
 //! Provider settings the desktop can view and edit without changing execution configuration.
 use crate::config::{Config, ProviderConfig};
 use anyhow::{Context, Result, ensure};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use std::{collections::BTreeMap, sync::LazyLock};
 
 struct BuiltinProviderSettings {
     id: &'static str,
@@ -51,6 +53,40 @@ const BUILTIN_PROVIDER_SETTINGS: &[BuiltinProviderSettings] = &[
     },
 ];
 
+#[derive(Deserialize)]
+struct Recipe {
+    title: String,
+    description: String,
+    command: Vec<String>,
+}
+
+static ACP_CATALOG: LazyLock<BTreeMap<String, Recipe>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("acp-catalog.json")).expect("valid generated ACP catalog")
+});
+
+fn catalog_add(id: &str, patch: &Value) -> Result<Value> {
+    let recipe = ACP_CATALOG
+        .get(id)
+        .context("unsupported catalog provider")?;
+    let expected = json!({
+        "extends":"acp","label":recipe.title,"description":recipe.description,
+        "command":recipe.command,"env":{},
+    });
+    ensure!(
+        patch == &expected,
+        "unsupported catalog provider definition"
+    );
+    // Catalog settings register a command for later explicit use; they never probe it.
+    Ok(json!({
+        "catalogEntry":id,"adapter":"acp","label":recipe.title,"description":recipe.description,
+        "command":recipe.command[0],"args":recipe.command[1..],"probe":false,
+    }))
+}
+
+fn catalog_owned(id: &str, provider: &ProviderConfig) -> bool {
+    ACP_CATALOG.contains_key(id) && provider.catalog_entry.as_deref() == Some(id)
+}
+
 pub(super) fn project(config: &Config) -> Value {
     let mut providers = Map::new();
     for builtin in BUILTIN_PROVIDER_SETTINGS {
@@ -61,6 +97,9 @@ pub(super) fn project(config: &Config) -> Value {
     }
     for (id, provider) in &config.providers {
         let mut entry = json!({ "enabled": !provider.disabled });
+        if catalog_owned(id, provider) {
+            entry["extends"] = json!("acp");
+        }
         if let Some(shown) = &provider.shown_models {
             entry["shownModels"] = json!(shown);
         }
@@ -93,10 +132,11 @@ pub(super) fn apply(doc: &mut Value, patch: &Value) -> Result<()> {
         let builtin = BUILTIN_PROVIDER_SETTINGS
             .iter()
             .find(|builtin| builtin.id == id);
-        ensure!(
-            providers.contains_key(id) || builtin.is_some(),
-            "unknown provider"
-        );
+        if !providers.contains_key(id) && builtin.is_none() {
+            providers.insert(id.clone(), catalog_add(id, patch)?);
+            changed = true;
+            continue;
+        }
         let fields = patch
             .as_object()
             .context("provider changes must be an object")?;
@@ -162,6 +202,36 @@ pub(super) fn apply(doc: &mut Value, patch: &Value) -> Result<()> {
     }
     if changed {
         root.insert("providers".into(), Value::Object(providers));
+    }
+    Ok(())
+}
+
+pub(super) fn remove(doc: &mut Value, entries: &Value, edits: Option<&Value>) -> Result<()> {
+    let ids = entries
+        .as_array()
+        .filter(|ids| !ids.is_empty() && ids.len() <= 32)
+        .context("removeProviders must be a bounded provider list")?;
+    let providers = doc
+        .get_mut("providers")
+        .and_then(Value::as_object_mut)
+        .context("no configured providers")?;
+    let mut checked = std::collections::BTreeSet::new();
+    for id in ids {
+        let id = id.as_str().context("invalid provider ID")?;
+        ensure!(checked.insert(id), "duplicate provider removal");
+        ensure!(
+            edits.is_none_or(|patch| patch.get(id).is_none()),
+            "conflicting provider edits"
+        );
+        let provider: ProviderConfig =
+            serde_json::from_value(providers.get(id).context("unknown provider")?.clone())?;
+        ensure!(
+            catalog_owned(id, &provider),
+            "only catalog-added providers can be removed"
+        );
+    }
+    for id in checked {
+        providers.remove(id);
     }
     Ok(())
 }

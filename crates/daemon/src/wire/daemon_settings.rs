@@ -165,7 +165,12 @@ impl Edits {
                     && patch.keys().all(|key| {
                         matches!(
                             key.as_str(),
-                            "agentProfiles" | "providers" | "idleRuntimeCleanup" | "tools" | "mcp"
+                            "agentProfiles"
+                                | "providers"
+                                | "removeProviders"
+                                | "idleRuntimeCleanup"
+                                | "tools"
+                                | "mcp"
                         )
                     })
             })
@@ -265,6 +270,9 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
     }
     if let Some(entries) = patch.get("providers") {
         providers::apply(&mut document, entries).map_err(|_| INVALID)?;
+    }
+    if let Some(entries) = patch.get("removeProviders") {
+        providers::remove(&mut document, entries, patch.get("providers")).map_err(|_| INVALID)?;
     }
     if patch.get("tools").is_some() || patch.get("mcp").is_some() {
         let tools = disk.tools.merge(patch).map_err(|_| INVALID)?;
