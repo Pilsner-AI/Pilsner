@@ -1969,8 +1969,21 @@ pub(super) async fn session(
                                 continue;
                             }
                             Some(kind) if paired_hosts::routes::handles(kind) => {
-                                if let Some(reply)=routes.handle(&h,&principal,local_owner,m,text.len())
+                                if let Some(reply)=routes.handle(&h,&principal,local_owner,m,text.len()).await
                                     && send(&mut ws,reply).await.is_err(){break;}
+                                continue;
+                            }
+                            Some("browser.host.register.request") => {
+                                let kind="browser.host.register.request";
+                                let (id,code,error)=if !pairing::valid_id(&m["requestId"]) || text.len()>16*1024 {
+                                    (&Value::Null,"invalid_request","Invalid browser host registration.")
+                                } else if !local_owner || principal.origin!=Origin::Local
+                                    || principal.check(h.policy.as_ref(),kind,&Value::Null).is_err() {
+                                    (&m["requestId"],"forbidden","Browser host registration is forbidden.")
+                                } else {
+                                    (&m["requestId"],"unsupported_capability","Browser hosting is unavailable.")
+                                };
+                                if send(&mut ws,catalog_error(kind,id,code,error)).await.is_err(){break;}
                                 continue;
                             }
                             Some(kind) if paired_hosts::handles(kind) => {

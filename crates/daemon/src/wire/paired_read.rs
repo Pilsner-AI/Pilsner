@@ -19,6 +19,14 @@ pub(crate) async fn read(
                 .is_some_and(|id| !id.is_empty()),
         "paired directory read unavailable"
     );
+    read_directory(h, principal, request).await
+}
+
+pub(super) async fn read_directory(
+    h: &Arc<Host>,
+    principal: &access::Principal,
+    request: &Value,
+) -> Result<Value> {
     Operation::directory_read(request.clone())?;
     let kind = request["type"]
         .as_str()

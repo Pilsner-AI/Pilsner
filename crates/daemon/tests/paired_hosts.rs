@@ -280,18 +280,115 @@ async fn paired_hosts_owner_policy_and_socket_observation_revocation() -> Result
         *policy.mutations.lock().unwrap(),
         [json!({"serverId":SERVER}), json!({"serverId":SERVER})]
     );
-    for body in [
-        json!({"type":"hosts.add.request","input":{"connection":PRIVATE[1]}}),
-        json!({"type":"hosts.link.open.request","channelId":"fixture"}),
-    ] {
-        let kind = body["type"].as_str().unwrap().to_owned();
-        refused(
-            &request(&mut owner, body).await?,
-            &kind,
-            Some("unsupported_capability"),
-        );
-    }
+    refused(
+        &request(
+            &mut owner,
+            json!({"type":"hosts.add.request","input":{"connection":PRIVATE[1]}}),
+        )
+        .await?,
+        "hosts.add.request",
+        Some("unsupported_capability"),
+    );
     assert_eq!(fs::read(&file)?, before);
+
+    let link = json!({"type":"hosts.link.open.request","channelId":"fixture","flowControl":true});
+    refused(
+        &request(&mut visitor, link.clone()).await?,
+        "hosts.link.open.request",
+        Some("forbidden"),
+    );
+    let opened = request(&mut owner, link).await?;
+    assert_eq!(opened["type"], "hosts.link.open.response");
+    assert!(opened["payload"].get("flowControl").is_none());
+    let route = opened["payload"]["routeId"]
+        .as_str()
+        .context("missing link route")?;
+    let mut browser_errors = Vec::new();
+    for (client, code) in [
+        (&mut owner, "unsupported_capability"),
+        (&mut visitor, "forbidden"),
+    ] {
+        let registration = request(client, json!({
+            "type":"browser.host.register.request","hostKind":"desktop","supportedCommands":["list_tabs"]
+        })).await?;
+        refused(&registration, "browser.host.register.request", Some(code));
+        assert!(registration["payload"].get("subscriptionId").is_none());
+        browser_errors.push(registration);
+    }
+    let send_route = |payload: Value| {
+        json!({
+            "type":"hosts.route.frame.request","routeId":route,"data":payload.to_string(),"binary":false
+        })
+    };
+    let hello =
+        json!({"type":"hello","clientId":"link-client","protocolVersion":1,"clientType":"cli"});
+    sibling.send_session(send_route(hello.clone())).await?;
+    sibling
+        .send_session(json!({"type":"hosts.link.ack.request","routeId":route,"sequence":1}))
+        .await?;
+    assert!(
+        timeout(Duration::from_millis(100), sibling.recv())
+            .await
+            .is_err()
+    );
+    owner.send_session(send_route(hello)).await?;
+    let ready = route_event(&mut owner, route).await?;
+    assert_eq!(ready["type"], "hosts.route.frame");
+    let reply: Value = serde_json::from_str(ready["payload"]["data"].as_str().unwrap())?;
+    assert_eq!(
+        reply["message"]["payload"]["serverId"],
+        owner.info["serverId"]
+    );
+    owner
+        .send_session(send_route(json!({"type":"session","message":{
+            "type":"fetch_workspaces_request","requestId":"cross-link-read"
+        }})))
+        .await?;
+    let read = route_event(&mut owner, route).await?;
+    let reply: Value = serde_json::from_str(read["payload"]["data"].as_str().unwrap())?;
+    assert_eq!(reply["message"]["type"], "fetch_workspaces_response");
+    owner
+        .send_session(send_route(json!({"type":"session","message":{
+            "type":"hosts.link.open.request","requestId":"nested","channelId":"nested"
+        }})))
+        .await?;
+    let denied = route_event(&mut owner, route).await?;
+    let inner: Value = serde_json::from_str(denied["payload"]["data"].as_str().unwrap())?;
+    refused(
+        &inner["message"],
+        "hosts.link.open.request",
+        Some("unsupported_capability"),
+    );
+    policy.revoke.store(true, Ordering::SeqCst);
+    owner
+        .send_session(send_route(json!({"type":"ping"})))
+        .await?;
+    let revoked = route_event(&mut owner, route).await?;
+    assert_eq!(revoked["type"], "hosts.route.closed");
+    assert_eq!(revoked["payload"]["code"], "permission_denied");
+    policy.revoke.store(false, Ordering::SeqCst);
+    request(
+        &mut owner,
+        json!({"type":"subscription.release.request","subscriptionId":route}),
+    )
+    .await?;
+    owner
+        .send_session(send_route(json!({"type":"ping"})))
+        .await?;
+    assert!(
+        timeout(Duration::from_millis(100), route_event(&mut owner, route))
+            .await
+            .is_err()
+    );
+    if let Some(path) = std::env::var_os("PILSNER_HOST_LINK_CAPTURE") {
+        fs::write(
+            path,
+            serde_json::to_vec(&json!({
+                "opened":opened,"ready":ready,"read":read,"nested":denied,"revoked":revoked,
+                "browserErrors":browser_errors
+            }))?,
+        )?;
+    }
 
     let sub = |frame: &Value| {
         frame["payload"]["subscriptionId"]
@@ -382,4 +479,17 @@ async fn paired_hosts_owner_policy_and_socket_observation_revocation() -> Result
     assert!(Registry::summaries(&registry)?.is_empty());
     assert!(remote.devices()?.is_empty());
     daemon.stop(&mut owner).await
+}
+
+async fn route_event(client: &mut Client, route: &str) -> Result<Value> {
+    timeout(Duration::from_secs(8), async {
+        loop {
+            let frame = client.recv().await?;
+            redacted(&frame);
+            if frame["message"]["payload"]["subscriptionId"] == route {
+                return Ok(frame["message"].clone());
+            }
+        }
+    })
+    .await?
 }

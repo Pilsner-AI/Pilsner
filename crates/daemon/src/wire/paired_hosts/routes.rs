@@ -22,7 +22,10 @@ const MAX_INPUT: usize = 32 * 1024;
 static SLOTS: Semaphore = Semaphore::const_new(32);
 
 pub(in crate::wire) fn handles(kind: &str) -> bool {
-    matches!(kind, OPEN | FRAME | CLOSE)
+    matches!(
+        kind,
+        OPEN | FRAME | CLOSE | super::link::OPEN | super::link::ACK
+    )
 }
 
 pub(in crate::wire) fn permitted(h: &Host, actor: &Principal, local: bool) -> bool {
@@ -53,6 +56,7 @@ type Output = (String, Event);
 
 pub(in crate::wire) struct Routes {
     entries: BTreeMap<String, Channel>,
+    links: super::link::Links,
     output: mpsc::Sender<Output>,
     events: mpsc::Receiver<Output>,
 }
@@ -62,6 +66,7 @@ impl Default for Routes {
         let (output, events) = mpsc::channel(8);
         Self {
             entries: BTreeMap::new(),
+            links: Default::default(),
             output,
             events,
         }
@@ -69,7 +74,7 @@ impl Default for Routes {
 }
 
 impl Routes {
-    pub(in crate::wire) fn handle(
+    pub(in crate::wire) async fn handle(
         &mut self,
         h: &Arc<Host>,
         actor: &Principal,
@@ -78,6 +83,7 @@ impl Routes {
         len: usize,
     ) -> Option<Value> {
         match m["type"].as_str()? {
+            super::link::OPEN | super::link::ACK => self.links.control(h, actor, local, m, len),
             OPEN => {
                 let id = &m["requestId"];
                 if !pairing::valid_id(id) {
@@ -92,11 +98,15 @@ impl Routes {
                     self.release(id);
                 } else if let Some(scope) = m["scopeId"].as_str() {
                     self.entries.retain(|_, channel| channel.scope != scope);
+                    self.links.release_scope(scope);
                 }
                 None
             }
             FRAME => {
                 let id = m["routeId"].as_str()?;
+                if self.links.contains(id) {
+                    return self.links.feed(h, actor, local, id, m, len).await;
+                }
                 let channel = self.entries.get(id)?;
                 let error = if !allowed(h, actor, local, OPEN, &channel.server) {
                     DENIED
@@ -186,6 +196,7 @@ impl Routes {
 
     pub(in crate::wire) fn release(&mut self, id: &str) {
         self.entries.remove(id);
+        self.links.release(id);
     }
 
     fn end(&mut self, id: &str, problem: Problem) -> Option<Value> {
@@ -203,6 +214,9 @@ impl Routes {
 
     pub(in crate::wire) fn binary(&mut self, bytes: &[u8]) -> Option<Value> {
         let frame = route_frame::decode(bytes)?;
+        if self.links.contains(frame.route_id) {
+            return Some(self.links.close(frame.route_id, UNSUPPORTED));
+        }
         // Never reinterpret an unsupported routed payload as a local terminal input.
         self.end(frame.route_id, UNSUPPORTED)
     }
@@ -472,7 +486,7 @@ impl Peer {
     }
 }
 
-fn server_info(server: &str, frame: &Value, queue: bool) -> Outcome<Value> {
+pub(super) fn server_info(server: &str, frame: &Value, queue: bool) -> Outcome<Value> {
     if frame["type"] != "hello"
         || !pairing::valid_id(&frame["clientId"])
         || frame["protocolVersion"]

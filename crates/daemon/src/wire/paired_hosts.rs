@@ -9,6 +9,7 @@ use std::{sync::Arc, time::Duration};
 use tokio::{task::JoinSet, time::Instant};
 
 pub(super) mod join;
+mod link;
 pub(super) mod probe;
 pub(super) mod routes;
 
@@ -20,7 +21,7 @@ const MAX_OBSERVERS: usize = 4;
 const PERIOD: Duration = Duration::from_secs(1);
 
 pub(super) fn handles(kind: &str) -> bool {
-    matches!(kind, LIST | UPDATE | REMOVE | "hosts.link.open.request")
+    matches!(kind, LIST | UPDATE | REMOVE)
 }
 
 pub(super) fn authorized(h: &Host, actor: &Principal, local: bool) -> bool {
