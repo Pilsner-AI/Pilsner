@@ -24,6 +24,13 @@ case "$job" in
     *) echo "Unknown CI workspace: $job" >&2; exit 64 ;;
 esac
 revision=$(git rev-parse --verify 'HEAD^{commit}')
+if [[ "${PILSNER_DIRECT_CHECKOUT:-}" == 1 ]]; then
+    export GIT_NO_LAZY_FETCH=1
+    tar -cf - "${inputs[@]}" |
+        docker run --rm -i --network none --mount "type=volume,source=$volume,target=/source,volume-nocopy" \
+            "$image" tar -xf - -C /source
+    exit 0
+fi
 if [[ -n "${GITHUB_SHA:-}" && "$revision" != "$GITHUB_SHA" ]]; then
     echo 'Checkout does not match the requested CI revision' >&2
     exit 1

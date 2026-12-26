@@ -77,8 +77,32 @@ jobs:
               sleep "$((attempt * 4))"
             done
           }
+          direct_archive_checkout() {
+            mkdir -p scripts/ci
+            for name in download_archive.py direct_archive.py; do
+              printf 'Authorization: Bearer %s\n' "$CHECKOUT_TOKEN" |
+                curl -q --silent --show-error --fail --proto '=https' --header @- \
+                  "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/contents/scripts/ci/$name?ref=$GITHUB_SHA" |
+                python3 -c 'import base64,json,sys; sys.stdout.buffer.write(base64.b64decode(json.load(sys.stdin)["content"]))' \
+                  > "scripts/ci/$name" || return 1
+            done
+            local url
+            url=$(printf 'Authorization: Bearer %s\n' "$CHECKOUT_TOKEN" |
+              curl -q --silent --show-error --fail --proto '=https' --header @- \
+                --connect-timeout 12 --max-time 40 --retry 1 --output /dev/null --write-out '%{redirect_url}' \
+                "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA") || return 1
+            [[ "$url" =~ ^https://codeload\.github\.com/[a-zA-Z0-9.%_/?=~:+\&-]+$ ]] || return 1
+            printf '%s\n' "$url" | python3 -IB scripts/ci/download_archive.py .git/source.tar.gz || return 1
+            python3 -B scripts/ci/direct_archive.py .git/source.tar.gz "$root" || return 1
+            rm -f .git/source.tar.gz scripts/ci/download_archive.py scripts/ci/direct_archive.py
+          }
           if ! retry timeout --signal=TERM --kill-after=10s 90s git fetch "${fetch[@]}" origin "$GITHUB_SHA"; then
-            if [[ "$GITHUB_JOB" == route ]]; then
+            if [[ "${GITHUB_API_URL:-}" == https://api.github.com ]] && direct_archive_checkout; then
+              echo "PILSNER_DIRECT_CHECKOUT=1" >> "$GITHUB_ENV"
+              echo "directory=$root" >> "$GITHUB_OUTPUT"
+              echo "direct=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            elif [[ "$GITHUB_JOB" == route ]]; then
               # Route can conservatively select every job without a Git diff.
               # Other jobs still require their verified source checkout.
               echo "directory=$root" >> "$GITHUB_OUTPUT"
