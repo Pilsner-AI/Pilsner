@@ -306,6 +306,7 @@ interface RenderScriptsOptions {
 const testToast = { show: () => () => {}, error: () => {}, copied: copiedToastMock };
 const scriptClient = {
   startWorkspaceScript: startWorkspaceScriptMock,
+  stopWorkspaceScript: vi.fn().mockResolvedValue({ error: null }),
   killTerminal: killTerminalMock,
   listTunnelProviders: listTunnelProvidersMock,
   openWorkspaceScriptTunnel: openWorkspaceScriptTunnelMock,

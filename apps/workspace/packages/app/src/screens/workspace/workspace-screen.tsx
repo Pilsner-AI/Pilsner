@@ -1155,13 +1155,16 @@ function WorkspaceScreenContent({
   }, [normalizedServerId, normalizedWorkspaceId, workspaceDescriptor]);
   // The focused workspace keeps its script status live even when no sidebar or viewed agent
   // timeline demands the directory. Retained, hidden workspaces release it.
+  const hasWorkspaceDescriptor = workspaceDescriptor !== undefined && workspaceDescriptor !== null;
   useEffect(() => {
-    if (!isRouteFocused || !normalizedServerId || !normalizedWorkspaceId) return;
+    // Script status updates merge into an existing directory entry.
+    if (!hasWorkspaceDescriptor || !isRouteFocused || !normalizedServerId || !normalizedWorkspaceId)
+      return;
     return getHostRuntimeStore().acquireScriptStatusDemand(
       normalizedServerId,
       normalizedWorkspaceId,
     );
-  }, [isRouteFocused, normalizedServerId, normalizedWorkspaceId]);
+  }, [hasWorkspaceDescriptor, isRouteFocused, normalizedServerId, normalizedWorkspaceId]);
   const workspaceScripts = getWorkspaceScripts(workspaceDescriptor);
   const { handleRetryHost, handleManageHost, handleDismissMissingWorkspace } =
     useWorkspaceRouteActions(normalizedServerId);

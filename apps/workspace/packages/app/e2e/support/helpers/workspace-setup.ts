@@ -1,4 +1,4 @@
-import { readdir, readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { realpathSync } from "node:fs";
 import { expect, type Page } from "@playwright/test";
@@ -6,6 +6,8 @@ import type { DaemonClient as InternalDaemonClient } from "@getpaseo/client/inte
 import { parseHostWorkspaceRouteFromPathname } from "../../../src/utils/host-routes";
 import { gotoAppShell } from "./app";
 import { connectDaemonClient } from "./daemon-client-loader";
+import { getE2EDaemonPort } from "./daemon-port";
+import { rustHostTicket } from "./rust-host";
 import { getServerId } from "./server-id";
 import { withProjectOwnership } from "./project-ownership";
 import { switchWorkspaceViaSidebar } from "./workspace-ui";
@@ -22,9 +24,14 @@ type WorkspaceSetupDaemonClient = Pick<
   | "fetchAgent"
   | "fetchAgents"
   | "fetchWorkspaces"
+  | "fetchWorkspaceSetupStatus"
   | "listTerminals"
+  | "listWorkspaceScripts"
   | "observeEvents"
   | "removeProject"
+  | "reloadDaemonConfig"
+  | "runWorkspaceSetup"
+  | "stopWorkspaceScript"
   | "subscribeRawMessages"
 >;
 
@@ -222,7 +229,7 @@ export async function expectNoSetupMessage(page: Page): Promise<void> {
 export async function createWorkspaceThroughDaemon(
   client: WorkspaceSetupDaemonClient,
   input: { cwd: string; worktreeSlug: string },
-): Promise<{ id: string; name: string }> {
+): Promise<{ id: string; name: string; workspaceDirectory: string }> {
   const result = await client.createPaseoWorktree(input);
   if (!result.workspace || result.error) {
     throw new Error(result.error ?? `Failed to create workspace for ${input.cwd}`);
@@ -230,6 +237,7 @@ export async function createWorkspaceThroughDaemon(
   return {
     id: result.workspace.id,
     name: result.workspace.name,
+    workspaceDirectory: result.workspace.workspaceDirectory,
   };
 }
 
@@ -420,20 +428,20 @@ export function setupCommandOutput(detail: { commands: Array<{ log: string }> })
   return detail.commands.map((command) => command.log).join("\n");
 }
 
-/** Hold this isolated daemon's terminal worker so script exit cannot race a layout change. */
-export async function pauseWorkspaceTerminalWorker(terminalId: string): Promise<() => void> {
+export async function trustRustFixtureWorkspaces(
+  client: { reloadDaemonConfig(): Promise<{ appliedPaths: string[] }> },
+  ...workspaceIds: string[]
+): Promise<void> {
+  if (!process.env.PILSNER_E2E_BINARY) return;
   const home = process.env.E2E_PASEO_HOME;
-  if (!home) throw new Error("Missing isolated E2E home");
-  const directory = path.join(home, "terminal-worker");
-  for (const name of await readdir(directory)) {
-    if (!name.endsWith(".json")) continue;
-    const record = JSON.parse(await readFile(path.join(directory, name), "utf8")) as {
-      pid: number;
-      terminals: Array<{ id: string }>;
-    };
-    if (!record.terminals.some((terminal) => terminal.id === terminalId)) continue;
-    process.kill(record.pid, "SIGSTOP");
-    return () => process.kill(record.pid, "SIGCONT");
+  if (!home || !rustHostTicket(Number(getE2EDaemonPort()))) {
+    throw new Error("Missing registered Rust E2E home");
   }
-  throw new Error(`No isolated terminal worker owns ${terminalId}`);
+  const configPath = path.join(home, "config.json");
+  const config = JSON.parse(await readFile(configPath, "utf8")) as {
+    trustedWorkspaces?: string[];
+  };
+  config.trustedWorkspaces = [...new Set([...(config.trustedWorkspaces ?? []), ...workspaceIds])];
+  await writeFile(configPath, JSON.stringify(config), { mode: 0o600 });
+  expect((await client.reloadDaemonConfig()).appliedPaths).toContain("trustedWorkspaces");
 }

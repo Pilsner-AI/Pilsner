@@ -1,6 +1,7 @@
 import type { Page, TestInfo } from "@playwright/test";
 import { test, expect } from "../support/fixtures";
-import { pauseWorkspaceTerminalWorker } from "../support/helpers/workspace-setup";
+import { trustRustFixtureWorkspaces } from "../support/helpers/workspace-setup";
+import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 import { seedWorkspace } from "../support/helpers/seed-client";
 import { openAgentRoute } from "../support/helpers/mock-agent";
 import { getServerId } from "../support/helpers/server-id";
@@ -125,6 +126,7 @@ async function openWorkspaceWithScripts(page: Page) {
     },
   });
   try {
+    await trustRustFixtureWorkspaces(workspace.client, workspace.workspaceId);
     const agent = await workspace.client.createAgent({
       provider: "mock",
       cwd: workspace.repoPath,
@@ -134,7 +136,19 @@ async function openWorkspaceWithScripts(page: Page) {
       model: "e2e-fast-stream",
     });
     await openAgentRoute(page, { workspaceId: workspace.workspaceId, agentId: agent.id });
-    return workspace;
+    return {
+      ...workspace,
+      async cleanup() {
+        try {
+          const { terminals } = await workspace.client.listTerminals(undefined, undefined, {
+            workspaceId: workspace.workspaceId,
+          });
+          for (const terminal of terminals) await workspace.client.killTerminal(terminal.id);
+        } finally {
+          await workspace.cleanup();
+        }
+      },
+    };
   } catch (error) {
     await workspace.cleanup();
     throw error;
@@ -192,16 +206,20 @@ test("compact header menu runs, shows, and stops workspace scripts", async ({ pa
   }
 });
 
-async function restartScriptAcrossHeaderRemoval(page: Page, terminalId: string) {
+async function restartScriptAcrossHeaderRemoval(
+  page: Page,
+  gate: Awaited<ReturnType<typeof installDaemonWebSocketGate>>,
+) {
   await openRunningScriptPage(page, "lint");
-  const resumeWorker = await pauseWorkspaceTerminalWorker(terminalId);
+  gate.holdNextClientRequest("workspace.script.stop.request");
+  await menuRow(page, "Restart").click();
+  await gate.waitForHeldClientRequest();
   try {
-    await menuRow(page, "Restart").click();
     await page.setViewportSize({ width: 1280, height: 844 });
     await expect(page.getByRole("button", { name: /Switch tabs/ })).toHaveCount(0);
     await expect(page.getByTestId("workspace-scripts-button")).toBeVisible();
   } finally {
-    resumeWorker();
+    gate.releaseHeldClientRequest();
   }
 }
 
@@ -223,6 +241,7 @@ async function expectScriptTerminalReplaced(
 }
 
 test("pending script restart survives removal of the compact header", async ({ page }) => {
+  const gate = await installDaemonWebSocketGate(page);
   await page.setViewportSize({ width: 390, height: 844 });
   const workspace = await openWorkspaceWithScripts(page);
   try {
@@ -231,7 +250,7 @@ test("pending script restart survives removal of the compact header", async ({ p
       workspaceId: workspace.workspaceId,
     });
     expect(before.terminals).toHaveLength(1);
-    await restartScriptAcrossHeaderRemoval(page, before.terminals[0]!.id);
+    await restartScriptAcrossHeaderRemoval(page, gate);
     await expectScriptTerminalReplaced(workspace, before.terminals[0]!.id);
   } finally {
     await workspace.cleanup();

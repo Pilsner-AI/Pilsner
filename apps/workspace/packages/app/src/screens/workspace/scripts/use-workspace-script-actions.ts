@@ -47,6 +47,7 @@ export interface UseWorkspaceScriptActionsInput {
   client: Pick<
     DaemonClient,
     | "startWorkspaceScript"
+    | "stopWorkspaceScript"
     | "killTerminal"
     | "listTunnelProviders"
     | "openWorkspaceScriptTunnel"
@@ -78,6 +79,9 @@ export function useWorkspaceScriptActions({
   const { t } = useTranslation();
   const toast = useToast();
   const activeConnection = useHostRuntimeSnapshot(serverId)?.activeConnection ?? null;
+  const supportsScriptManagement = useSessionStore(
+    (state) => state.sessions[serverId]?.serverInfo?.features?.workspaceScriptManagement === true,
+  );
   // COMPAT(workspaceScriptTunnels): added in v0.19.0, remove gate after 2027-06-01.
   const supportsTunnels = useSessionStore(
     (state) => state.sessions[serverId]?.serverInfo?.features?.workspaceScriptTunnels === true,
@@ -176,6 +180,11 @@ export function useWorkspaceScriptActions({
     mutationFn: async (scriptName: string) => {
       if (!client) {
         throw new Error(t("common.errors.daemonClientUnavailable"));
+      }
+      if (supportsScriptManagement) {
+        const result = await client.stopWorkspaceScript(workspaceId, scriptName);
+        if (result.error) throw new Error(result.error);
+        return;
       }
       const terminalId = scripts.find((s) => s.scriptName === scriptName)?.terminalId;
       if (!terminalId) {
