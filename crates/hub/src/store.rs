@@ -957,6 +957,11 @@ impl Store {
                 "GitHub author associations require signed native intake".into(),
             ));
         }
+        if event.linear_scope.is_some() {
+            return Err(Fault::Invalid(
+                "Linear scope facts require signed native intake".into(),
+            ));
+        }
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
         require_org(&tx, org)?;
@@ -1005,33 +1010,44 @@ impl Store {
         let mut database = self.lock()?;
         let tx = database.transaction()?;
         require_org(&tx, org)?;
-        let connection = event.connection.as_deref().ok_or(Fault::Internal)?;
-        let fingerprint = Sha256::digest(verified_signature);
-        let replay: Option<String> = tx.query_row(
-            "SELECT receipt FROM signed_deliveries WHERE org=?1 AND connection=?2 AND fingerprint=?3",
-            params![org,connection,fingerprint.as_slice()], |row| row.get(0)
-        ).optional()?;
-        if let Some(receipt) = replay {
-            return known_receipt(&tx, receipt);
-        }
-        let result = admit_with_reply(
+        let receipt = admit_signed(
             &tx,
             org,
-            (None, None),
             delivery,
+            verified_signature,
             &event,
             target.as_ref(),
-            now_ms(),
-        )?;
-        if !result.duplicate && !result.run_ids.is_empty() {
-            attachments::register(&tx, &result.receipt_id, connection, files)?;
-        }
-        tx.execute(
-            "INSERT INTO signed_deliveries VALUES(?1,?2,?3,?4)",
-            params![org, connection, fingerprint.as_slice(), result.receipt_id],
+            files,
         )?;
         tx.commit()?;
-        Ok(result)
+        Ok(receipt)
+    }
+
+    pub(crate) fn ingest_signed_linear(
+        &self,
+        org: &str,
+        delivery: &str,
+        verified_signature: &[u8],
+        events: Vec<Event>,
+        target: Option<ReplyTarget>,
+    ) -> Result<()> {
+        let mut database = self.lock()?;
+        let tx = database.transaction()?;
+        require_org(&tx, org)?;
+        for event in events {
+            let fingerprint = [verified_signature, event.source.as_bytes()].concat();
+            admit_signed(
+                &tx,
+                org,
+                delivery,
+                &fingerprint,
+                &event,
+                target.as_ref(),
+                Vec::new(),
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn webhook(
@@ -1429,6 +1445,7 @@ impl Store {
                     connection: None,
                     actor: None,
                     github_association: None,
+                    linear_scope: None,
                     resource: None,
                     channel: None,
                     label: None,
@@ -1627,6 +1644,35 @@ fn known_receipt(conn: &Connection, receipt_id: String) -> Result<Receipt> {
         duplicate: true,
         disposition,
     })
+}
+
+fn admit_signed(
+    tx: &Transaction<'_>,
+    org: &str,
+    delivery: &str,
+    verified_signature: &[u8],
+    event: &Event,
+    target: Option<&ReplyTarget>,
+    files: Vec<crate::attachments::Attachment>,
+) -> Result<Receipt> {
+    let connection = event.connection.as_deref().ok_or(Fault::Internal)?;
+    let fingerprint = Sha256::digest(verified_signature);
+    let replay: Option<String> = tx.query_row(
+            "SELECT receipt FROM signed_deliveries WHERE org=?1 AND connection=?2 AND fingerprint=?3",
+            params![org,connection,fingerprint.as_slice()], |row| row.get(0)
+        ).optional()?;
+    if let Some(receipt) = replay {
+        return known_receipt(tx, receipt);
+    }
+    let result = admit_with_reply(tx, org, (None, None), delivery, event, target, now_ms())?;
+    if !result.duplicate && !result.run_ids.is_empty() {
+        attachments::register(tx, &result.receipt_id, connection, files)?;
+    }
+    tx.execute(
+        "INSERT INTO signed_deliveries VALUES(?1,?2,?3,?4)",
+        params![org, connection, fingerprint.as_slice(), result.receipt_id],
+    )?;
+    Ok(result)
 }
 
 fn admit(

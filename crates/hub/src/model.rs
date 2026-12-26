@@ -3,6 +3,7 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) mod condition;
+pub(crate) mod linear;
 mod manual;
 mod step_prompt;
 pub(crate) use step_prompt::{StepPrompt, requires_sequence, validate_step_prompt};
@@ -92,6 +93,10 @@ pub struct Filters {
     pub workspace: Option<String>,
     pub guild: Option<String>,
     pub project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub states: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assignees: Option<Vec<String>>,
     pub contains: Option<String>,
     pub exclude_contains: Option<String>,
     pub pattern: Option<String>,
@@ -204,6 +209,8 @@ pub struct Event {
     pub actor: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) github_association: Option<GitHubAssociation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) linear_scope: Option<linear::Scope>,
     pub resource: Option<String>,
     pub channel: Option<String>,
     pub label: Option<String>,
@@ -223,6 +230,7 @@ impl Event {
             connection: None,
             actor,
             github_association: None,
+            linear_scope: None,
             resource: None,
             channel: None,
             label: None,
@@ -271,6 +279,20 @@ impl Trigger {
             if !SOURCES.contains(&source.as_str()) {
                 return Err(format!("unknown event: {source}"));
             }
+            for ids in [&rule.filters.states, &rule.filters.assignees]
+                .into_iter()
+                .flatten()
+            {
+                if !source.starts_with("linear.")
+                    || ids.is_empty()
+                    || ids.len() > 64
+                    || !ids.iter().all(|id| linear::scope_id(id))
+                {
+                    return Err(
+                        "states and assignees require a nonempty bounded list of Linear IDs".into(),
+                    );
+                }
+            }
             if let Some(associations) = &rule.filters.author_associations {
                 if !source.starts_with("github.") || source == "github.push" {
                     return Err("author_associations requires a GitHub issue, pull request, or comment event".into());
@@ -318,6 +340,11 @@ impl Trigger {
         self.enabled
             && self.on.get(&event.source).is_some_and(|rule| {
                 let f = &rule.filters;
+                let linear = event.linear_scope.as_ref();
+                let scope_matches = match linear {
+                    Some(scope) => scope.permits(&event.source, f),
+                    None => f.states.is_none() && f.assignees.is_none(),
+                };
                 let user_matches = if let Some(users) = &f.from_users
                     && (!users.is_empty() || f.author_associations.is_some())
                 {
@@ -334,13 +361,15 @@ impl Trigger {
                                 | "linear.issue_entered_scope"
                         )
                 };
-                let resource_matches = [&f.repo, &f.workspace, &f.guild, &f.project]
-                    .into_iter()
-                    .all(|value| {
-                        value
-                            .as_ref()
-                            .is_none_or(|x| event.resource.as_ref() == Some(x))
-                    });
+                let project = if linear.is_some() { &None } else { &f.project };
+                let resource_matches =
+                    [&f.repo, &f.workspace, &f.guild, project]
+                        .into_iter()
+                        .all(|value| {
+                            value
+                                .as_ref()
+                                .is_none_or(|x| event.resource.as_ref() == Some(x))
+                        });
                 rule.connection
                     .as_ref()
                     .is_none_or(|v| event.connection.as_ref() == Some(v))
@@ -351,6 +380,7 @@ impl Trigger {
                             .is_some_and(|value| accepted.contains(&value))
                     })
                     && resource_matches
+                    && scope_matches
                     && (f.channels.is_empty()
                         || event
                             .channel
@@ -362,18 +392,18 @@ impl Trigger {
                             .as_ref()
                             .is_some_and(|x| x.eq_ignore_ascii_case(value))
                     })
-                    && f.labels.iter().all(|x| {
-                        event
-                            .labels
-                            .iter()
-                            .any(|label| label.eq_ignore_ascii_case(x))
-                    })
-                    && !f.exclude_labels.iter().any(|x| {
-                        event
-                            .labels
-                            .iter()
-                            .any(|label| label.eq_ignore_ascii_case(x))
-                    })
+                    && (linear.is_some()
+                        || (f.labels.iter().all(|x| {
+                            event
+                                .labels
+                                .iter()
+                                .any(|label| label.eq_ignore_ascii_case(x))
+                        }) && !f.exclude_labels.iter().any(|x| {
+                            event
+                                .labels
+                                .iter()
+                                .any(|label| label.eq_ignore_ascii_case(x))
+                        })))
                     && f.contains.as_ref().is_none_or(|x| event.body.contains(x))
                     && f.exclude_contains
                         .as_ref()

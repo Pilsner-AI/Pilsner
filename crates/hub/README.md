@@ -610,6 +610,13 @@ authenticated normalized `POST /v1/organizations/{org}/events` endpoint also
 accepts `{delivery_key,event}`. Native ingress does not set up OAuth, register
 provider apps, subscribe to Discord Gateway mentions, or send run results.
 
+Linear `issue_entered_scope` runs when a new issue matches the trigger or an
+update changes it from outside to inside that trigger's scope. For Linear
+events, use provider IDs in `project`, `states`, `assignees`, `labels`, and
+`exclude_labels`. `issue_assigned` requires a change to a nonempty assignee.
+Hub retains the signed scope facts so an unmatched event can be replayed
+against updated filters, without granting permission to reply to Linear.
+
 Signed Discord `/pilsner` attachment options and Slack mention files can
 produce private download links in the worker's job claim. Set
 `PILSNER_HUB_SLACK_ATTACHMENT_TOKEN` to a bot token that can read files for

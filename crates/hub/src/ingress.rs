@@ -237,6 +237,7 @@ fn event(
         connection: Some(connection),
         actor: actor.map(str::to_owned),
         github_association: None,
+        linear_scope: None,
         resource: resource.map(str::to_owned),
         channel: channel.map(str::to_owned),
         label: None,
@@ -350,58 +351,86 @@ async fn linear(
         let create = raw["action"] == "create";
         let update = raw["action"] == "update";
         let is_issue = raw["type"] == "Issue";
-        let previous = &raw["updatedFrom"];
-        let mut sources = Vec::new();
-        if create && raw["type"] == "Comment" {
-            sources.push("linear.comment_created");
-        }
-        if is_issue
-            && raw["data"]["assigneeId"].is_string()
-            && (create || (update && previous.get("assigneeId").is_some()))
-        {
-            sources.push("linear.issue_assigned");
-        }
-        if is_issue
-            && (create
-                || (update
-                    && ["teamId", "projectId", "stateId"]
-                        .iter()
-                        .any(|key| previous.get(*key).is_some())))
-        {
-            sources.push("linear.issue_entered_scope");
-        }
-        if sources.is_empty() {
+        let item = &raw["data"];
+        let (scope, candidates) = if is_issue && (create || update) {
+            let Some(after) = model::linear::Issue::read(item) else {
+                return Ok(ignored());
+            };
+            let before = if update {
+                let Some(before) = after.earlier(&raw["updatedFrom"]) else {
+                    return Ok(ignored());
+                };
+                Some(before)
+            } else {
+                None
+            };
+            // Only these fields can change whether an issue matches a scope.
+            let patch = &raw["updatedFrom"];
+            let mut candidates = Vec::new();
+            if before
+                .as_ref()
+                .is_some_and(|before| after.reassigned(before))
+            {
+                candidates.push("linear.issue_assigned");
+            }
+            if create
+                || ["projectId", "stateId", "assigneeId", "labelIds"]
+                    .iter()
+                    .any(|key| patch.get(*key).is_some())
+            {
+                candidates.push("linear.issue_entered_scope");
+            }
+            (Some(model::linear::Scope { after, before }), candidates)
+        } else if create && raw["type"] == "Comment" {
+            let scope =
+                model::linear::Issue::read(&item["issue"]).map(|after| model::linear::Scope {
+                    after,
+                    before: None,
+                });
+            (scope, vec!["linear.comment_created"])
+        } else {
+            return Ok(ignored());
+        };
+        let events: Vec<_> = candidates
+            .into_iter()
+            .map(|source| {
+                let mut event = event(
+                    source,
+                    cfg.connection.clone(),
+                    str_at(&raw, "/actor/id")
+                        .or_else(|| str_at(&raw, "/data/user/id"))
+                        .or_else(|| str_at(&raw, "/data/userId")),
+                    scope
+                        .as_ref()
+                        .and_then(|scope| scope.after.project.as_deref())
+                        .or_else(|| str_at(&raw, "/data/projectId"))
+                        .or_else(|| str_at(&raw, "/data/issue/projectId"))
+                        .or_else(|| str_at(&raw, "/data/teamId"))
+                        .or_else(|| str_at(&raw, "/data/issue/teamId")),
+                    None,
+                    str_at(&raw, "/data/body").or_else(|| str_at(&raw, "/data/title")),
+                    json!({"linear":{"id":raw["data"]["id"],"issue_id":raw["data"]["issueId"],
+                "assignee_id":raw["data"]["assigneeId"],"url":raw["url"]}}),
+                );
+                event.linear_scope = scope.clone();
+                event
+            })
+            .collect();
+        if events.is_empty() {
             return Ok(ignored());
         }
-        for source in sources {
-            let event = event(
-                source,
-                cfg.connection.clone(),
-                str_at(&raw, "/actor/id").or_else(|| str_at(&raw, "/data/userId")),
-                str_at(&raw, "/data/projectId")
-                    .or_else(|| str_at(&raw, "/data/issue/projectId"))
-                    .or_else(|| str_at(&raw, "/data/teamId"))
-                    .or_else(|| str_at(&raw, "/data/issue/teamId")),
-                None,
-                str_at(&raw, "/data/body").or_else(|| str_at(&raw, "/data/title")),
-                json!({"linear":{"id":raw["data"]["id"],"issue_id":raw["data"]["issueId"],
-                "assignee_id":raw["data"]["assigneeId"],"url":raw["url"]}}),
-            );
-            let target = if is_issue {
-                str_at(&raw, "/data/id").and_then(|issue| ReplyTarget::linear(issue, None))
-            } else {
-                (|| {
-                    let issue =
-                        str_at(&raw, "/data/issueId").or_else(|| str_at(&raw, "/data/issue/id"))?;
-                    let parent =
-                        str_at(&raw, "/data/parentId").or_else(|| str_at(&raw, "/data/id"))?;
-                    ReplyTarget::linear(issue, Some(parent))
-                })()
-            };
-            let fingerprint = [signature.as_slice(), source.as_bytes()].concat();
-            s.store
-                .ingest_signed_with_reply(&cfg.org, &delivery, &fingerprint, event, target)?;
-        }
+        let target = if is_issue {
+            str_at(&raw, "/data/id").and_then(|issue| ReplyTarget::linear(issue, None))
+        } else {
+            (|| {
+                let issue =
+                    str_at(&raw, "/data/issueId").or_else(|| str_at(&raw, "/data/issue/id"))?;
+                let parent = str_at(&raw, "/data/parentId").or_else(|| str_at(&raw, "/data/id"))?;
+                ReplyTarget::linear(issue, Some(parent))
+            })()
+        };
+        s.store
+            .ingest_signed_linear(&cfg.org, &delivery, &signature, events, target)?;
         Ok(StatusCode::OK.into_response())
     })
     .await
@@ -540,7 +569,7 @@ mod tests {
         )
         .unwrap();
         store.create_org("demo", "Demo").unwrap();
-        let trigger = "name: check\non:\n  slack.mention: { filters: { from_users: [alice], workspace: synthetic-team } }\n  linear.issue_assigned: { filters: { from_users: [alice], project: synthetic-project } }\n  linear.issue_entered_scope: { filters: { project: synthetic-project } }\n  discord.mention: { filters: { from_users: [alice], guild: synthetic-guild } }\nrun:\n  target: { workspace: synthetic }\n  agent: { provider: fixture }\n  prompt: test\n  reply: true\n";
+        let trigger = "name: check\non:\n  slack.mention: { filters: { from_users: [alice], workspace: synthetic-team } }\n  linear.issue_assigned: { filters: { from_users: [alice], project: synthetic-project } }\n  linear.issue_entered_scope: { filters: { project: synthetic-project, states: [synthetic-new-state] } }\n  discord.mention: { filters: { from_users: [alice], guild: synthetic-guild } }\nrun:\n  target: { workspace: synthetic }\n  agent: { provider: fixture }\n  prompt: test\n  reply: true\n";
         store
             .save_trigger("demo", "check", trigger, Some(0))
             .unwrap();
@@ -631,7 +660,7 @@ mod tests {
         }
 
         let raw = json!({"type":"Issue","action":"update","webhookTimestamp":now_ms(),
-            "data":{"id":"e41ace55-723f-4caa-a02b-3f3519b4e0c8","assigneeId":"synthetic-user","projectId":"synthetic-project","title":"fixture"},
+            "data":{"id":"e41ace55-723f-4caa-a02b-3f3519b4e0c8","assigneeId":"synthetic-user","projectId":"synthetic-project","stateId":"synthetic-new-state","title":"fixture"},
             "updatedFrom":{"assigneeId":null,"stateId":"synthetic-state"},"actor":{"id":"alice"}}).to_string();
         let linear_sig = mac(&[raw.as_bytes()]);
         assert_eq!(
@@ -701,5 +730,202 @@ mod tests {
         assert!(recent_ms(now_ms() - 310_000).is_err());
         assert!(recent_ms(now_ms() + 310_000).is_err());
         assert!(recent_seconds("9223372036854775807").is_err());
+    }
+
+    #[tokio::test]
+    async fn linear_scope_edges_and_assignment_retries_use_durable_signed_receipts() {
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("linear.sqlite");
+        let open = || Store::open(&path, "synthetic-linear-scope-bootstrap").unwrap();
+        let store = open();
+        store.create_org("demo", "Demo").unwrap();
+        let key = store
+            .issue_key("demo", vec!["activity".into(), "dispatch".into()])
+            .unwrap()
+            .token;
+        let make_app = |store: Store| {
+            router_with_integrations(
+                AppState {
+                    store,
+                    integration: None,
+                },
+                NativeIngress {
+                    linear: Some(Endpoint {
+                        org: "demo".into(),
+                        connection: "linear".into(),
+                        key: KEY.to_vec(),
+                    }),
+                    ..NativeIngress::default()
+                },
+            )
+        };
+        let trigger = |name: &str, source: &str, filter: &str| {
+            format!(
+                "name: {name}\non:\n  {source}: {{ connection: linear, filters: {filter} }}\nrun:\n  target: {{workspace: synthetic}}\n  agent: {{provider: fixture}}\n  prompt: fixture\n"
+            )
+        };
+        let scope = "{project: team-project, states: [triage, started], assignees: [robot], labels: [reviewed], exclude_labels: [blocked]}";
+        store
+            .save_trigger(
+                "demo",
+                "scope",
+                &trigger("scope", "linear.issue_entered_scope", scope),
+                Some(0),
+            )
+            .unwrap();
+        store
+            .save_trigger(
+                "demo",
+                "assigned",
+                &trigger(
+                    "assigned",
+                    "linear.issue_assigned",
+                    "{from_users: [alice], assignees: [robot]}",
+                ),
+                Some(0),
+            )
+            .unwrap();
+        let issue = |action: &str, patch: Value| {
+            json!({
+                "type":"Issue","action":action,"webhookTimestamp":now_ms(),
+                "data":{"id":"e41ace55-723f-4caa-a02b-3f3519b4e0c8","title":"fixture",
+                    "project":{"id":"team-project"},"stateId":"started","assigneeId":"robot","labelIds":["reviewed"]},
+                "updatedFrom":patch,"actor":{"id":"alice"},
+            })
+        };
+        async fn deliver(app: &Router, delivery: &str, raw: &Value) -> StatusCode {
+            let raw = raw.to_string();
+            let signature = mac(&[raw.as_bytes()]);
+            send(
+                app,
+                "/integrations/linear/events",
+                raw,
+                &[
+                    ("linear-signature", &signature),
+                    ("linear-delivery", delivery),
+                ],
+            )
+            .await
+        }
+        let count = |store: &Store, name: &str| {
+            store
+                .activity("demo", 50, 0, None)
+                .unwrap()
+                .runs
+                .iter()
+                .filter(|run| run["trigger"] == name)
+                .count()
+        };
+        let app = make_app(store.clone());
+        assert_eq!(
+            deliver(&app, "create", &issue("create", json!({}))).await,
+            StatusCode::OK
+        );
+        assert_eq!(count(&store, "scope"), 1);
+        assert_eq!(count(&store, "assigned"), 0);
+        assert_eq!(
+            deliver(
+                &app,
+                "already-in",
+                &issue("update", json!({"stateId":"triage"}))
+            )
+            .await,
+            StatusCode::OK
+        );
+        assert_eq!(count(&store, "scope"), 1);
+        assert_eq!(
+            deliver(
+                &app,
+                "label-entry",
+                &issue("update", json!({"labelIds":["reviewed","blocked"]}))
+            )
+            .await,
+            StatusCode::OK
+        );
+        assert_eq!(count(&store, "scope"), 2);
+        assert_eq!(
+            deliver(
+                &app,
+                "no-op-assignee",
+                &issue("update", json!({"assigneeId":"robot"}))
+            )
+            .await,
+            StatusCode::OK
+        );
+        assert_eq!(count(&store, "assigned"), 0);
+        assert_eq!(count(&store, "scope"), 2);
+        let reassignment = issue("update", json!({"assigneeId":"human"}));
+        assert_eq!(
+            deliver(&app, "real-assignee", &reassignment).await,
+            StatusCode::OK
+        );
+        assert_eq!(count(&store, "scope"), 3);
+        assert_eq!(count(&store, "assigned"), 1);
+        drop(app);
+        let reopened = open();
+        let app = make_app(reopened.clone());
+        assert_eq!(
+            deliver(&app, "real-assignee", &reassignment).await,
+            StatusCode::OK
+        );
+        let mut resigned = reassignment.clone();
+        resigned["webhookTimestamp"] =
+            json!(reassignment["webhookTimestamp"].as_i64().unwrap() + 1);
+        assert_eq!(
+            deliver(&app, "real-assignee", &resigned).await,
+            StatusCode::OK
+        );
+        assert_eq!(count(&reopened, "scope"), 3);
+        assert_eq!(count(&reopened, "assigned"), 1);
+
+        // A retained, unmatched delivery keeps its original before/after facts.
+        let mut pending = issue("update", json!({"stateId":"backlog"}));
+        pending["data"]["stateId"] = json!("waiting");
+        assert_eq!(deliver(&app, "wait-entry", &pending).await, StatusCode::OK);
+        let activity = reopened.activity("demo", 50, 0, None).unwrap();
+        let receipt = activity
+            .unmatched
+            .iter()
+            .find(|row| {
+                row["source"] == "linear.issue_entered_scope"
+                    && row["reason"] == "trigger_filters_rejected"
+            })
+            .unwrap();
+        let different = activity
+            .unmatched
+            .iter()
+            .filter(|row| row["source"] == "linear.issue_entered_scope")
+            .filter_map(|row| row["receipt_id"].as_str())
+            .collect::<Vec<_>>();
+        assert!(different.contains(&receipt["receipt_id"].as_str().unwrap()));
+        let url = |id: &str| format!("/v1/organizations/demo/activity/unmatched/{id}/replay");
+        let auth = format!("Bearer {key}");
+        let headers = [("authorization", auth.as_str())];
+        // None of these unmatched receipts can start a run under the current rules.
+        for id in &different {
+            assert_eq!(
+                send(&app, &url(id), String::new(), &headers).await,
+                StatusCode::CONFLICT
+            );
+        }
+        reopened.save_trigger("demo", "scope", &trigger("scope", "linear.issue_entered_scope",
+            "{project: team-project, states: [waiting], assignees: [robot], labels: [reviewed]}"), Some(1)).unwrap();
+        let mut recovered = None;
+        for id in different {
+            let status = send(&app, &url(id), String::new(), &headers).await;
+            if status.is_success() {
+                assert!(recovered.replace(id).is_none());
+            } else {
+                assert_eq!(status, StatusCode::CONFLICT);
+            }
+        }
+        let replay = url(recovered.expect("the waiting-state entry is replayable"));
+        assert!(
+            send(&app, &replay, String::new(), &headers)
+                .await
+                .is_success()
+        );
+        assert_eq!(count(&reopened, "scope"), 4);
+        assert_eq!(count(&reopened, "assigned"), 1);
     }
 }
