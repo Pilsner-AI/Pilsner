@@ -53,6 +53,53 @@ async fn stop(home: &Path, daemon: DaemonFixture) -> Result<()> {
 }
 
 #[tokio::test]
+async fn web_bootstrap_uses_only_the_same_origin_and_trusted_forwarded_scheme() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let web = temp.path().join("web");
+    let home = temp.path().join("host");
+    init_home(&home)?;
+    fs::create_dir_all(&web)?;
+    fs::write(
+        web.join("index.html"),
+        "<html><HEAD><title>App</title></HEAD><body></body></html>",
+    )?;
+    let daemon = DaemonFixture::start(
+        &home,
+        serve(home.clone(), Some("127.0.0.1:0".into()), Some(web)),
+    )
+    .await?;
+    let address = &daemon.endpoint.listen;
+    for (path, headers, secure) in [
+        ("/", "", false),
+        ("/index.html", "X-Forwarded-Proto: https\r\n", true),
+        (
+            "/workspaces/fixture",
+            "X-Forwarded-Proto: https\r\nX-Forwarded-Host: other.invalid\r\n",
+            true,
+        ),
+        ("/", "X-Forwarded-Proto: https, http\r\n", false),
+        (
+            "/",
+            "X-Forwarded-Proto: https\r\nX-Forwarded-Proto: http\r\n",
+            false,
+        ),
+    ] {
+        let (status, headers, body) = request(address, "GET", path, headers).await?;
+        assert_eq!(status, "HTTP/1.1 200 OK");
+        assert!(headers.contains("cache-control: private, no-store"));
+        assert!(body.contains(&format!("const useTls={secure}||location.protocol")));
+        assert_eq!(
+            body.matches("__PASEO_INITIAL_DAEMON_CONNECTION__").count(),
+            1
+        );
+        assert!(!body.contains("other.invalid"));
+    }
+    let (_, _, body) = request(address, "HEAD", "/", "").await?;
+    assert!(body.is_empty());
+    stop(&home, daemon).await
+}
+
+#[tokio::test]
 async fn serves_configured_web_assets_and_preserves_daemon_routes() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let web = temp.path().join("web");

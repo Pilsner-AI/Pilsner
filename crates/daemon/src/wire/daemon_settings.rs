@@ -91,7 +91,18 @@ async fn view(h: &Host, actor: &Principal, local: bool) -> Edit<Value> {
         result["agentProfiles"] = json!(settings.agent_profiles);
         result["metadataGeneration"] = json!(settings.metadata_generation);
         result["usage"] = json!(settings.usage);
-        let (speech, overrides) = settings.features.view(&settings.config);
+        let (speech, mut overrides) = settings.features.view(&settings.config);
+        if h.deployment.trusted_proxies.is_some() {
+            overrides["trustedProxies"] = json!("PILSNER_TRUSTED_PROXIES");
+        }
+        if let Some(proxies) = h
+            .deployment
+            .trusted_proxies
+            .as_ref()
+            .or(settings.trusted_proxies.as_ref())
+        {
+            result["trustedProxies"] = json!(proxies);
+        }
         result["features"] = speech;
         if overrides
             .as_object()

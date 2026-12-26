@@ -58,10 +58,10 @@ def exercise(binary, root):
         assert result.returncode == 0 and not result.stderr, result
         return json.loads(result.stdout)
 
-    def http(listen, authority, path="/"):
+    def http(listen, authority, path="/", headers=""):
         host, port = listen.rsplit(":", 1)
         with socket.create_connection((host, int(port)), timeout=5) as sock:
-            sock.sendall(f"GET {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n".encode())
+            sock.sendall(f"GET {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n{headers}\r\n".encode())
             response = HTTPResponse(sock)
             response.begin()
             return response.status, response.read().decode()
@@ -114,6 +114,35 @@ def exercise(binary, root):
         cli("stop")
         cli("start", extra={"PILSNER_LISTEN": "0.0.0.0:0"}, error="DAEMON_LOCAL_LISTENER_REQUIRED")
         print("PASS: alias, CLI priority, web enable/disable, and remote-bind refusal")
+
+        (default_dist / "index.html").write_text("<html><head></head><body>Hint</body></html>")
+        saved["trustedProxies"] = ["192.0.2.0/24"]
+        write()
+        forwarded = "X-Forwarded-Proto: https\r\nX-Forwarded-Host: other.test\r\n"
+
+        def hint(secure):
+            status, body = http(addr, "new.test", "/project/fixture", forwarded)
+            assert status == 200 and "other.test" not in body
+            assert f"const useTls={str(secure).lower()}||location.protocol" in body
+            assert http(addr, "other.test", "/", forwarded)[0] == 403
+
+        args = ("start", "--listen", "127.0.0.1:0")
+        addr = cli(*args, extra={"PASEO_TRUSTED_PROXIES":"true"})["listen"]
+        hint(False)
+        saved["trustedProxies"] = ["loopback"]
+        write()
+        assert cli("reload")["appliedPaths"] == ["trustedProxies"]
+        hint(True)
+        cli("stop")
+        addr = cli(*args, extra={"PILSNER_TRUSTED_PROXIES":"off"})["listen"]
+        hint(False)
+        saved["trustedProxies"] = ["127.0.0.1/32"]
+        write()
+        assert cli("reload")["overrideControlledPaths"] == ["trustedProxies"]
+        hint(False)
+        cli("stop")
+        cli(*args, extra={"PILSNER_TRUSTED_PROXIES":"bad-cidr"}, error="DAEMON_START_FAILED")
+        print("PASS: forwarded TLS is restricted by the immediate proxy, reload and environment precedence")
 
         with socket.create_server(("127.0.0.1", 0)) as relay:
             saved["relayEnabled"] = True

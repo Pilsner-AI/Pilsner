@@ -31,6 +31,7 @@ pub(super) struct Deployment {
     pub address: SocketAddr,
     pub listen_overridden: bool,
     pub hostnames: Option<Hostnames>,
+    pub trusted_proxies: Option<crate::web_index::Proxies>,
     pub web: Option<PathBuf>,
     pub web_enabled_overridden: bool,
     pub web_dir_overridden: bool,
@@ -98,6 +99,10 @@ impl Deployment {
             address,
             listen_overridden: listen.is_some() || env_listen.is_some(),
             hostnames,
+            trusted_proxies: env("PILSNER_TRUSTED_PROXIES")?
+                .as_deref()
+                .map(crate::web_index::Proxies::parse)
+                .transpose()?,
             web: web_path,
             web_enabled_overridden: web.is_some() || enabled.is_some(),
             web_dir_overridden: web.is_some() || dist_override.is_some(),

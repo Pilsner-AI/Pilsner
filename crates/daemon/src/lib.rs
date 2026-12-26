@@ -32,6 +32,7 @@ mod hostnames;
 pub mod mobile_push;
 mod network_tunnel;
 mod speech_settings;
+mod web_index;
 pub use hostnames::parse_hostnames;
 mod index;
 mod inline_images;
@@ -98,7 +99,7 @@ use pilsner_storage::Store;
 use serde_json::{Value, json};
 use std::{collections::HashMap, fs, path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::{Mutex, broadcast, mpsc, oneshot, watch};
-use tower_http::services::{ServeDir, ServeFile};
+use tower_http::services::ServeDir;
 
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:7878";
 type Work = Box<dyn FnOnce(&mut Store) + Send>;
@@ -638,8 +639,11 @@ async fn serve_inner(
     };
     let mut router = router.with_state(host.clone());
     if let Some(dir) = &host.deployment.web {
+        let index = web_index::service(dir, host.clone())?;
         router = router
-            .fallback_service(ServeDir::new(dir).fallback(ServeFile::new(dir.join("index.html"))));
+            .route("/", index.clone())
+            .route("/index.html", index.clone())
+            .fallback_service(ServeDir::new(dir).fallback(index));
     }
     router = router.layer(axum::middleware::from_fn_with_state(
         host.clone(),
@@ -665,24 +669,27 @@ async fn serve_inner(
             tracing::debug!(%err, "failed to disable Nagle on an incoming connection");
         }
     });
-    let result = axum::serve(listener, router)
-        .with_graceful_shutdown(async move {
-            #[cfg(unix)]
-            let terminate = async {
-                if let Ok(mut s) =
-                    tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-                {
-                    s.recv().await;
-                } else {
-                    std::future::pending::<()>().await;
-                }
-            };
-            #[cfg(not(unix))]
-            let terminate = std::future::pending::<()>();
-            tokio::select! {_=stopping.changed()=>{},_=tokio::signal::ctrl_c()=>{},_=terminate=>{}}
-            shutdown.request_stop();
-        })
-        .await;
+    let result = axum::serve(
+        listener,
+        router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(async move {
+        #[cfg(unix)]
+        let terminate = async {
+            if let Ok(mut s) =
+                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            {
+                s.recv().await;
+            } else {
+                std::future::pending::<()>().await;
+            }
+        };
+        #[cfg(not(unix))]
+        let terminate = std::future::pending::<()>();
+        tokio::select! {_=stopping.changed()=>{},_=tokio::signal::ctrl_c()=>{},_=terminate=>{}}
+        shutdown.request_stop();
+    })
+    .await;
     operational_log::shutdown();
     host.request_stop();
     host.provider_updates.shutdown().await;

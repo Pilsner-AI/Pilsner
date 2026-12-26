@@ -54,6 +54,10 @@ impl Host {
             restart.push("log");
             next.config.log.clone_from(&current.config.log);
         }
+        let proxies_changed = next.trusted_proxies != current.trusted_proxies;
+        if proxies_changed && self.deployment.trusted_proxies.is_some() {
+            overrides.push("trustedProxies");
+        }
         if next.web_ui.enabled != current.web_ui.enabled {
             if self.deployment.web_enabled_overridden {
                 overrides.push("webUi.enabled");
@@ -119,6 +123,10 @@ impl Host {
             ("forge", next.config.forge != current.config.forge),
             ("hostnames", next.hostnames != current.hostnames),
             (
+                "trustedProxies",
+                proxies_changed && self.deployment.trusted_proxies.is_none(),
+            ),
+            (
                 "mobilePushDelivery",
                 next.mobile_push_delivery != current.mobile_push_delivery,
             ),
@@ -174,6 +182,7 @@ impl Host {
                     | "usage"
                     | "metadataGeneration"
                     | "features"
+                    | "trustedProxies"
             )
         }) {
             let _ = self.events.send(json!({"daemonSettingsChanged":true,

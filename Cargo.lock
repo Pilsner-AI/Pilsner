@@ -2526,6 +2526,7 @@ dependencies = [
  "fs2",
  "futures-util",
  "image",
+ "ipnet",
  "pilsner-automation",
  "pilsner-catalog",
  "pilsner-client",

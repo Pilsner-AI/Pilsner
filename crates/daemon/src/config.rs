@@ -328,6 +328,8 @@ pub struct Config {
     pub relay_enabled: bool,
     pub relay_url: Option<String>,
     pub(crate) hostnames: Option<super::hostnames::Hostnames>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) trusted_proxies: Option<super::web_index::Proxies>,
     #[serde(skip_serializing_if = "super::deployment::WebUi::is_default")]
     pub(super) web_ui: super::deployment::WebUi,
     pub trusted_workspaces: Vec<String>,
@@ -368,6 +370,7 @@ impl Default for Config {
             relay_enabled: true,
             relay_url: None,
             hostnames: None,
+            trusted_proxies: None,
             web_ui: Default::default(),
             trusted_workspaces: Vec::new(),
             forge: Default::default(),
@@ -461,6 +464,9 @@ impl Config {
         let _: std::net::SocketAddr = config.listen.parse()?;
         config.log.validate()?;
         config.web_ui.validate()?;
+        if let Some(proxies) = &config.trusted_proxies {
+            proxies.validate()?;
+        }
         ensure!(
             !config.mobile_push_delivery || cfg!(unix),
             "mobilePushDelivery requires a Unix host"

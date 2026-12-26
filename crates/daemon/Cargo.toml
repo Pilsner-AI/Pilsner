@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 base64 = "0.23.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+ipnet = "2"
 pilsner-automation = {path="../automation"}
 chrono = "0.4"
 pilsner-tunnels = {path="../tunnels"}
