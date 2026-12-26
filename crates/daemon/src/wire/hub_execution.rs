@@ -538,8 +538,10 @@ async fn session(
                 if let Some(catchup) = &mut catchup {
                     // Wake a durable read instead of forwarding a second copy.
                     catchup.pending = true;
-                } else if let Some(frame) = scope.stream_frame(id, &event, None) {
-                    if send(&mut ws, frame).await.is_err() { break }
+                } else if let Some(frame) = scope.stream_frame(id, &event, None)
+                    && send(&mut ws, frame).await.is_err()
+                {
+                    break;
                 }
                 if previous_agent != snapshot {
                     previous_agent = snapshot;
