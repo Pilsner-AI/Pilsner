@@ -25,6 +25,21 @@ test("configures an env-pinned OpenAI site and keeps the saved key on later save
   page,
 }) => {
   try {
+    const replies: string[] = [];
+    page.on("websocket", (socket) => {
+      socket.on("framereceived", ({ payload }) => {
+        if (typeof payload !== "string") return;
+        try {
+          const message = JSON.parse(payload).message;
+          if (message?.type === "set_daemon_config_response") replies.push("saved");
+          if (message?.payload?.requestType === "set_daemon_config_request") {
+            replies.push(String(message.payload.code ?? "unknown-error"));
+          }
+        } catch {
+          // Other frames are not settings replies.
+        }
+      });
+    });
     await openVoiceSettings(page);
     await expectSpeechSiteSummary(page, "Listening", "OpenAI · whisper-1");
 
@@ -42,6 +57,8 @@ test("configures an env-pinned OpenAI site and keeps the saved key on later save
       await apiKeyInput(sheet).fill(SAVED_API_KEY);
       await baseUrlInput(sheet).fill(BASE_URL);
       await saveSpeechSite(sheet);
+      await expect.poll(() => replies, {message: "daemon accepted the speech settings edit"})
+        .toEqual(["saved"]);
       await expectSheetClosed(page);
       await expect
         .poll(() => readSpeechSite("voiceMode.stt"))

@@ -619,6 +619,7 @@ async fn authenticate(
             "pilsnerDaemonSettings",
             "agentProfiles",
             "metadataGenerationInstructions",
+            "daemonToolsConfig",
             "usageSetting",
             "idleRuntimeCleanupSetting",
             "speechSettings",

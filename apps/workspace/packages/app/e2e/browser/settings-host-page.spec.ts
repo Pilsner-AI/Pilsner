@@ -13,6 +13,7 @@ import { getE2EDaemonPort } from "../support/helpers/daemon-port";
 import { TEST_HOST_LABEL } from "../support/helpers/daemon-registry";
 import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
 import { getServerId } from "../support/helpers/server-id";
+import { reloadPreservingHostRegistry } from "../support/helpers/hosts";
 import {
   expectSettingsHeader,
   expectProviderNotOnHost,
@@ -222,7 +223,7 @@ test.describe("Settings host page", () => {
       });
 
       await test.step("a fresh app reads the saved setting from the same running host", async () => {
-        await openHostAgentsInFreshApp(daemon.serverId);
+        await reloadPreservingHostRegistry(page);
         await expectIdleAgentRelease(page, false);
         await expectLiveSavedSetting(false);
         await setIdleAgentRelease(page, true);

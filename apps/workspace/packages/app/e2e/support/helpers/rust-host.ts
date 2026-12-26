@@ -59,17 +59,21 @@ export async function installRustHostBridge(
     ({ origin, listen, serverId }) => {
       if (window.top !== window || location.origin !== origin) return;
       const key = "@pilsner:e2e-local-listen";
+      const idKey = "@pilsner:e2e-local-server-id";
       let current = localStorage.getItem(key) ?? listen;
+      let currentServerId = localStorage.getItem(idKey) ?? serverId;
       const bridge = globalThis as typeof globalThis & {
         pilsnerLocalHost?: unknown;
         pilsnerFixtureTicket: (target: string) => Promise<string | undefined>;
       };
       bridge.pilsnerLocalHost = {
         current: () => current,
-        serverId: () => serverId,
-        setCurrent: (next: string) => {
+        serverId: () => currentServerId,
+        setCurrent: (next: string, nextServerId: string) => {
           current = next;
+          currentServerId = nextServerId;
           localStorage.setItem(key, next);
+          localStorage.setItem(idKey, nextServerId);
         },
         onMove: () => undefined,
         ticket: async (target: string) =>
