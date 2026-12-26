@@ -2503,7 +2503,15 @@ dependencies = [
 name = "pilsner-client-mobile"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "pilsner-client-engine",
+ "pilsner-host-links",
+ "pilsner-relay",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

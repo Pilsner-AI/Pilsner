@@ -15,7 +15,8 @@ static const char *const query =
 static const char *const release = "{\"kind\":\"release\",\"id\":3}";
 static const char *const timeline =
     "[{\"seqStart\":4,\"seqEnd\":4,\"provider\":\"codex\","
-    "\"item\":{\"type\":\"assistant_message\",\"text\":\"split \"},\"sourceSeqRanges\":[1]},"
+    "\"item\":{\"type\":\"assistant_message\",\"text\":\"split \"},"
+    "\"sourceSeqRanges\":[{\"startSeq\":4,\"endSeq\":4}]},"
     "{\"seqStart\":5,\"seqEnd\":5,\"provider\":\"codex\","
     "\"item\":{\"type\":\"assistant_message\",\"text\":\"chunks\"}}]";
 
@@ -54,6 +55,8 @@ int main(void) {
   assert(pilsner_mobile_take_result(a, (uint8_t *)response, sizeof response - 1) == size);
   assert(strstr(response, "split chunks") != NULL);
   assert(strstr(response, "\"seqEnd\":5") != NULL);
+  assert(strstr(response, "\"startSeq\":4") != NULL);
+  assert(strstr(response, "\"endSeq\":5") != NULL);
   assert(send(a, PILSNER_MOBILE_TIMELINE, "[]") == 2);
   assert(send(a, PILSNER_MOBILE_TIMELINE, "{") == 0);
   assert(pilsner_mobile_take_result(a, (uint8_t *)response, sizeof response) == 0);

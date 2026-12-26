@@ -18,7 +18,7 @@ if command -v javac >/dev/null; then
     -I crates/client-mobile/include -I "$jdk/include" -I "$jdk/include/linux" \
     "$jni" "$archive" -ldl -lm -lpthread -o "$output/libpilsner_mobile_jni.so"
   javac -d "$output" crates/client-mobile/tests/NativeProjection.java
-  java -Djava.library.path="$output" -cp "$output" app.pilsner.projection.NativeProjection
+  java -Djava.library.path="$output" -cp "$output" app.pilsner.projection.NativeProjection "$output"
 else
   echo "SKIP: JNI acceptance requires a JDK"
 fi

@@ -26,7 +26,9 @@ case "${1:-}" in
       # The shared engine also builds a cdylib. Link it with this ABI's NDK,
       # never the host compiler that Cargo would otherwise select.
       linker_var=$(printf '%s' "$target" | tr '[:lower:]-' '[:upper:]_')
+      cc_target=${target//-/_}
       env "CARGO_TARGET_${linker_var}_LINKER=$tools/$compiler" \
+        "CC_${cc_target}=$tools/$compiler" "AR_${cc_target}=$tools/llvm-ar" \
         cargo build --locked --release -p pilsner-client-mobile --target "$target"
       "$tools/$compiler" -shared -O2 -fPIC -fvisibility=hidden \
         -Wl,--exclude-libs,ALL -Wl,-z,defs -Wl,-z,max-page-size=16384 \

@@ -1,4 +1,6 @@
 //! Versioned C ABI for the shared projection engine.
+mod link;
+
 use pilsner_client_engine::{ClientEngine, MAX_INPUT_BYTES};
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};

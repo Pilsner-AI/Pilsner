@@ -58,6 +58,40 @@ private final class ProjectionEngine {
     #endif
   }
 
+  #if PILSNER_NATIVE_ENGINE
+  func link(_ input: Data) -> Data? {
+    guard (1...Int(PILSNER_LINK_MAX_INPUT)).contains(input.count) else { return nil }
+    let manager = FileManager.default
+    guard let support = try? manager.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                         appropriateFor: nil, create: true) else { return nil }
+    var folder = support.appendingPathComponent("PilsnerDevice", isDirectory: true)
+    do {
+      try manager.createDirectory(at: folder, withIntermediateDirectories: true,
+                                  attributes: [.protectionKey: FileProtectionType.complete])
+      var options = URLResourceValues()
+      options.isExcludedFromBackup = true
+      try folder.setResourceValues(options)
+    } catch {
+      return nil
+    }
+    let path = Data(folder.appendingPathComponent("links").path.utf8)
+    let capacity = Int(PILSNER_LINK_MAX_OUTPUT)
+    var output = Data(count: capacity)
+    let count = path.withUnsafeBytes { directory in
+      input.withUnsafeBytes { request in
+        output.withUnsafeMutableBytes { result in
+          pilsner_mobile_link(directory.bindMemory(to: UInt8.self).baseAddress, path.count,
+                              request.bindMemory(to: UInt8.self).baseAddress, input.count,
+                              result.bindMemory(to: UInt8.self).baseAddress, capacity)
+        }
+      }
+    }
+    guard (1...capacity).contains(count) else { return nil }
+    output.count = count
+    return output
+  }
+  #endif
+
   deinit { close() }
 }
 
@@ -70,6 +104,9 @@ public final class PilsnerProjectionModule: Module {
     Function("abiVersion") { self.engine.version() }
     Function("workspace") { (input: Data) -> Data? in self.engine.project(2, input) }
     AsyncFunction("timeline") { (input: Data) -> Data? in self.engine.project(1, input) }
+    #if PILSNER_NATIVE_ENGINE
+    AsyncFunction("link") { (input: Data) -> Data? in self.engine.link(input) }
+    #endif
 
     OnDestroy { self.engine.close() }
   }
