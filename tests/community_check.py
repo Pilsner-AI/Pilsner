@@ -72,7 +72,7 @@ JOURNEYS = (
     "project_suggestions_journey", "project_suggestions_claude_journey",
     "agent_inspect_cli_journey",
     "agent_open_cli_journey",
-    "worktree_cli_journey",
+    "worktree_cli_journey", "worktree_force_archive_journey",
     "workspace_cli_journey", "agent_lifecycle_cli_journey",
     "agent_reload_cli_journey", "agent_reload_history_journey",
     "agent_import_cli_journey", "agent_import_journey",

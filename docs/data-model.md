@@ -39,6 +39,13 @@ The host and migration crates share the following numbered schema transitions:
 | 26 | Parent-bound native Codex children, independent epochs and retained rows, turn replay keys, tool summaries and current provider session lookup. Minimum reader 26. |
 | 27 | Graphical creation receipts, indexed resource references and deletion triggers. Minimum reader 27. |
 | 28 | Private provider-bound agent tool policies. Existing agents have no saved rules. Minimum reader 28. |
+| 29 | Per-agent MCP server settings live outside public directory records and are deleted with their agent. Minimum reader 29. |
+| 30 | Mobile push registrations store owner and token digests, encrypted tokens, notification preferences and a 48-hour lease. Minimum reader 30. |
+
+The mobile push encryption key is separate from SQLite. Preserve
+`identity/mobile-push-key.json` privately when moving an existing host.
+An unrelated key cannot decrypt the restored records. See
+[mobile push delivery](mobile-push-adapter.md) for the local handoff contract.
 
 `agent_tool_policy` holds the effective rule set separately from public
 agent records and queue entries. Creation commits it in the same transaction
