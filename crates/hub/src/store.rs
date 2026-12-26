@@ -39,7 +39,7 @@ type ExistingLease = (
     bool,
 );
 pub const LEASE_MS: i64 = 30_000;
-const VERSION: i64 = 22;
+pub(crate) const VERSION: i64 = 22;
 const WEBHOOK_LIMIT: i64 = 60;
 const SCOPES: &[&str] = &[
     "configure",

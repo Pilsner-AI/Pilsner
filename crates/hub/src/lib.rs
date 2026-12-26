@@ -1,4 +1,5 @@
 mod attachments;
+pub mod backup;
 pub mod catalog;
 mod database;
 pub mod http;

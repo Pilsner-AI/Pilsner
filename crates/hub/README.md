@@ -31,6 +31,36 @@ authentication. Hub initializes the schema on first start; use PostgreSQL's
 backup tools for this database. SQLite and PostgreSQL are separate storage
 options; switching does not copy data.
 
+To back up a running SQLite Hub, use the online snapshot command and a
+private destination directory. Copying only the live database file can
+miss committed WAL data.
+
+```sh
+pilsner-hub --database /srv/hub/hub.sqlite --backup-to /srv/private/hub-backup.sqlite
+pilsner-hub --database /srv/private/hub-restored.sqlite --restore-from /srv/private/hub-backup.sqlite
+```
+
+These commands exit without starting Hub or changing the source schema.
+Each creates a new standalone file, checks its integrity and foreign keys,
+and refuses existing destinations or SQLite sidecars. Start an isolated Hub
+against the restored path to apply the current schema migration.
+
+For PostgreSQL use a custom-format dump and restore it into a fresh database.
+For example, use private PostgreSQL service entries for the source and
+disposable restore target so credentials stay out of the command line:
+
+```sh
+(umask 077; pg_dump --dbname=service=hub_source --format=custom --file=/srv/private/hub.dump)
+pg_restore --dbname=service=hub_restore --exit-on-error --single-transaction \
+  --no-owner --no-privileges /srv/private/hub.dump
+```
+
+Keep the bootstrap secret and operator configuration separately. For a
+restore drill, leave external integrations and workers disconnected. A
+snapshot can contain queued jobs or unsent replies that advanced after
+the backup. Reconcile those before reconnecting workers and provider
+credentials, and keep only one deployment active for each integration.
+
 All control API calls use `Authorization: Bearer …`. The bootstrap credential
 creates organizations via `POST /v1/organizations` (`{id,title}`) and issues
 scoped credentials via `POST /v1/organizations/{org}/keys` (`{scopes: [...]}`).

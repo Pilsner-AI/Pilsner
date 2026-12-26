@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run the external Hub tests in distinct databases on a disposable Unix socket."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -54,26 +55,58 @@ def docker(*args, required=True, timeout=60):
     return subprocess.run(["docker", *args], text=True, capture_output=True, timeout=timeout, check=required)
 
 
-def test_binaries():
+def test_binaries(backup_only):
     # Compile once, before starting the server. Don't hold a database open
     # while waiting for Cargo's package cache between independent cases.
-    output = subprocess.check_output(
-        ["cargo", "test", "--locked", "-p", "pilsner-hub", "--no-run",
-         "--message-format=json-render-diagnostics"], text=True,
-    )
+    command = ["cargo", "test", "--locked", "-p", "pilsner-hub", "--no-run",
+               "--message-format=json-render-diagnostics"]
+    if backup_only:
+        command.extend(["--test", "backup"])
+    output = subprocess.check_output(command, text=True)
     binaries = {}
     for line in output.splitlines():
         item = json.loads(line)
         if (item.get("reason") == "compiler-artifact" and item.get("executable")
                 and item["profile"]["test"] and item["target"]["kind"] in (["lib"], ["test"])):
             binaries[item["target"]["name"]] = item["executable"]
-    missing = {name for name, _ in CASES.values()} - binaries.keys()
+    expected = {"backup"} if backup_only else {"backup", *(name for name, _ in CASES.values())}
+    missing = expected - binaries.keys()
     if missing:
         raise RuntimeError(f"Missing Hub test executables: {sorted(missing)}")
     return binaries
 
 
-def run(base, binaries):
+def run_backup(base, sock, ident, binary):
+    source, destination = "backup_source", "backup_restored"
+    for db in [source, destination]:
+        docker("exec", ident, "createdb", "-h", "/var/run/postgresql", "-U", "postgres", db)
+
+    def fixture(db, test):
+        env = dict(os.environ,
+                   PILSNER_TEST_POSTGRES_URL=f"host={sock} user=postgres dbname={db} sslmode=disable",
+                   PILSNER_HUB_BACKUP_FIXTURE_STATE=str(base / "backup.fixture"))
+        result = subprocess.run([binary, "--ignored", "--exact", test],
+                                env=env, text=True, stdout=subprocess.PIPE, check=False, timeout=120)
+        if result.returncode or "test result: ok. 1 passed;" not in result.stdout:
+            print(result.stdout[-2500:], flush=True)
+            raise RuntimeError(f"PostgreSQL recovery test failed: {test}")
+        print(f"PASS: {test}", flush=True)
+
+    fixture(source, "postgres_backup_seed_v21")
+    archive = "/tmp/hub-fixture.dump"
+    docker("exec", ident, "sh", "-c",
+           "umask 077; exec pg_dump -h /var/run/postgresql -U postgres -Fc -f /tmp/hub-fixture.dump backup_source",
+           timeout=120)
+    docker("exec", ident, "psql", "-X", "-v", "ON_ERROR_STOP=1",
+           "-h", "/var/run/postgresql", "-U", "postgres", "-d", source, "-c",
+           "INSERT INTO organizations VALUES ('post-snapshot','Only in source',0)")
+    docker("exec", ident, "pg_restore", "--exit-on-error", "--single-transaction",
+           "--no-owner", "--no-privileges", "-h", "/var/run/postgresql", "-U", "postgres",
+           "-d", destination, archive, timeout=120)
+    fixture(destination, "postgres_backup_restores_leases_receipts_and_migrates")
+
+
+def run(base, binaries, backup_only):
     sock = base / "socket"
     sock.mkdir()
     # The owner-only parent protects the socket. Never let the container
@@ -113,7 +146,7 @@ def run(base, binaries):
             raise RuntimeError(f"PostgreSQL startup timed out: {logs.stderr}")
         print("PostgreSQL ready on the isolated fixture socket", flush=True)
         failed = []
-        for db, (target, case) in CASES.items():
+        for db, (target, case) in ({} if backup_only else CASES).items():
             docker("exec", ident, "createdb", "-h", "/var/run/postgresql", "-U", "postgres", db)
             env = dict(os.environ, PILSNER_TEST_POSTGRES_URL=f"host={sock} user=postgres dbname={db} sslmode=disable")
             result = subprocess.run([binaries[target], "--ignored", "--exact", case],
@@ -129,6 +162,7 @@ def run(base, binaries):
                 failed.append(case)
                 continue
             print(f"PASS: {case}", flush=True)
+        run_backup(base, sock, ident, binaries["backup"])
         if failed:
             raise RuntimeError(f"Failed isolated tests: {', '.join(failed)}")
     finally:
@@ -144,7 +178,10 @@ def run(base, binaries):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--backup-only", action="store_true", help="Run the PostgreSQL restore drill only.")
+    args = parser.parse_args()
     check()
-    binaries = test_binaries()
+    binaries = test_binaries(args.backup_only)
     with tempfile.TemporaryDirectory(prefix="pg-", dir=os.environ["PILSNER_CONTAINER_TMP"]) as temp:
-        run(Path(temp), binaries)
+        run(Path(temp), binaries, args.backup_only)

@@ -1,5 +1,6 @@
 use clap::Parser;
 use pilsner_hub::{
+    backup::{backup_sqlite, restore_sqlite},
     catalog::IntegrationCatalog,
     http::{self, AppState, GitHubIngress},
     ingress::NativeIngress,
@@ -19,6 +20,12 @@ struct Settings {
     public_origin: Option<String>,
     #[arg(long, env = "PILSNER_HUB_DATABASE")]
     database: Option<PathBuf>,
+    /// Write a consistent SQLite snapshot to a new file and exit.
+    #[arg(long, requires = "database", conflicts_with = "restore_from")]
+    backup_to: Option<PathBuf>,
+    /// Restore a standalone SQLite snapshot to a new --database file and exit.
+    #[arg(long, requires = "database")]
+    restore_from: Option<PathBuf>,
     #[arg(long, env = "PILSNER_HUB_GITHUB_ORG")]
     github_org: Option<String>,
     #[arg(long, env = "PILSNER_HUB_GITHUB_CONNECTION", default_value = "github")]
@@ -34,6 +41,21 @@ struct Settings {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let settings = Settings::parse();
+    if settings.backup_to.is_some() || settings.restore_from.is_some() {
+        anyhow::ensure!(
+            std::env::var_os("PILSNER_HUB_POSTGRES_URL").is_none(),
+            "SQLite recovery cannot be combined with PILSNER_HUB_POSTGRES_URL"
+        );
+        let database = settings.database.as_deref().expect("database is required");
+        if let Some(destination) = settings.backup_to {
+            backup_sqlite(database, &destination)?;
+            println!("Hub SQLite snapshot created.");
+        } else if let Some(snapshot) = settings.restore_from {
+            restore_sqlite(&snapshot, database)?;
+            println!("Hub SQLite snapshot restored.");
+        }
+        return Ok(());
+    }
     let token = std::env::var("PILSNER_HUB_BOOTSTRAP_TOKEN")
         .map_err(|_| anyhow::anyhow!("set PILSNER_HUB_BOOTSTRAP_TOKEN to start Hub"))?;
     let postgres = std::env::var_os("PILSNER_HUB_POSTGRES_URL");

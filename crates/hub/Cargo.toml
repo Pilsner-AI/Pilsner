@@ -19,6 +19,7 @@ sha2.workspace = true
 base16ct.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tempfile.workspace = true
 uuid.workspace = true
 serde_yaml = "0.9"
 subtle = "2.6"
@@ -33,5 +34,4 @@ native-tls = "0.2"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
 
 [dev-dependencies]
-tempfile.workspace = true
 tower = { version = "0.5", features = ["util"] }
