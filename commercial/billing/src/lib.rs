@@ -573,9 +573,10 @@ impl Db {
             None => recurring,
             Some(prior) if recurring => paid_order(receipt) > paid_order(prior),
             Some(prior) => {
-                receipt.expires_at == prior.expires_at
-                    && receipt.paid_at >= prior.paid_at
-                    && receipt.quantity > prior.quantity
+                receipt.paid_at >= prior.paid_at
+                    && ((receipt.expires_at > prior.expires_at)
+                        || (receipt.expires_at == prior.expires_at
+                            && receipt.quantity > prior.quantity))
             }
         };
         if advance {
@@ -829,5 +830,56 @@ mod tests {
         assert_eq!(replacement.customer.as_deref(), Some("cus_term"));
         assert_ne!(replacement.reference, attempt.reference);
         assert_eq!(db.receipt(org).unwrap(), Some(renewal));
+    }
+
+    #[test]
+    fn paid_plan_change_advances_expiration_without_changing_quantity() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("billing.sqlite")).unwrap();
+        let org = "org";
+        db.create_account(org).unwrap();
+        let attempt = db.checkout_attempt(org, Interval::Monthly, 2, 10).unwrap();
+        let stripe = Subscription {
+            customer: "cus_plan".into(),
+            subscription: "sub_plan".into(),
+            item: "si_plan".into(),
+        };
+        let monthly = Receipt {
+            invoice_id: "in_monthly".into(),
+            organization: org.into(),
+            license_id: "license_org".into(),
+            paid_at: 10,
+            expires_at: 100,
+            quantity: 2,
+        };
+        db.record(
+            &monthly,
+            &stripe,
+            InvoiceEvidence {
+                attempt: &attempt.reference,
+                period_start: 10,
+                recurring: true,
+                replacement_session: None,
+            },
+        )
+        .unwrap();
+        let annual = Receipt {
+            invoice_id: "in_annual_change".into(),
+            paid_at: 110,
+            expires_at: 500,
+            ..monthly.clone()
+        };
+        db.record(
+            &annual,
+            &stripe,
+            InvoiceEvidence {
+                attempt: &attempt.reference,
+                period_start: 100,
+                recurring: false,
+                replacement_session: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(db.receipt(org).unwrap(), Some(annual));
     }
 }
