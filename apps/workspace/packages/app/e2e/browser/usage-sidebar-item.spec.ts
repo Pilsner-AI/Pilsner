@@ -64,6 +64,7 @@ import { seedSidebarFooterPreferences } from "../support/helpers/sidebar-nav-set
 import { waitForSettledPosition } from "../support/helpers/sheet-layout";
 import { createTempGitRepo } from "../support/helpers/workspace";
 import { buildNewWorkspaceRoute } from "@/utils/host-routes";
+import { legacyUsageIcon } from "../../../client/src/legacy-usage-icons";
 
 const WIDE = { width: 1440, height: 900 };
 const COMPACT = { width: 390, height: 844 };
@@ -148,7 +149,9 @@ test.describe("Usage item", () => {
     expect(usage.listRequests()).toEqual(requestsBeforeBackgrounding);
     await expectPinnedUsage(page, ["42% 5h"]);
     await setPageVisibility(page, "visible");
-    await page.clock.fastForward(5 * 60_000);
+    // The poll is overdue on resume. Let that request settle before testing
+    // the next full interval.
+    await page.clock.fastForward(1_000);
     await expectPinnedUsage(page, ["47% 5h"]);
     expect(usage.listRequests()).toEqual([
       ...requestsBeforeBackgrounding,
@@ -707,8 +710,8 @@ test("released hosts supply source logos through the client conversion", async (
   await expectPinnedUsage(page, ["31% 5h", "54% wk", "7% 5h", "12% wk"]);
   // Source logos are decorative SVGs with no accessible role. Their path data distinguishes
   // the source artwork from the fallback gauge.
-  const claudePath = /<path[^>]* d="([^"]+)"/.exec(claudeAndCodexReports()[0]!.icon!)![1]!;
-  const codexPath = /<path[^>]* d="([^"]+)"/.exec(claudeAndCodexReports()[1]!.icon!)![1]!;
+  const claudePath = /<path[^>]* d="([^"]+)"/.exec(legacyUsageIcon("claude")!)![1]!;
+  const codexPath = /<path[^>]* d="([^"]+)"/.exec(legacyUsageIcon("codex")!)![1]!;
   const summary = usageItem(page).getByTestId("sidebar-usage-source");
   await expect(summary.nth(0).locator("svg path").first()).toHaveAttribute("d", claudePath);
   await expect(summary.nth(1).locator("svg path").first()).toHaveAttribute("d", codexPath);
@@ -927,6 +930,7 @@ test("pushed status.usage_report_changed updates sidebar summary and open Usage 
   const [claude] = claudeAndCodexReports();
   const initialFetchedAt = new Date(Date.now() - 60_000).toISOString();
   const usage = await installUsageReportsFixture(page, {
+    usageReportUpdates: true,
     lists: [
       () => [
         {
@@ -980,6 +984,7 @@ test("a pushed report for one source does not postpone the five-minute poll of o
   let codexUsedPct = 7;
   let listFetchedAt = "2026-11-28T10:00:00.000Z";
   const usage = await installUsageReportsFixture(page, {
+    usageReportUpdates: true,
     lists: [
       () => [
         {

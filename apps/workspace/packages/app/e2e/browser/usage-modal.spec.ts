@@ -243,8 +243,7 @@ test.describe("usage modal", () => {
       ],
     });
     await gotoAppShell(page);
-    // Three Weekly labels overflow the summary, so it falls back to compact shorthands.
-    await expectPinnedUsage(page, ["31% wk", "20% wk", "12% wk"]);
+    await expectPinnedUsage(page, ["31% Weekly", "20% Weekly", "12% Weekly"]);
     await openUsageFromItem(page);
     await expectUsageCardOrder(page, ["alpha:a", "beta:home", "beta:work"]);
 
@@ -493,8 +492,10 @@ test.describe("usage modal", () => {
   }) => {
     test.setTimeout(420_000);
     const primaryServerId = getServerId();
+    const password = process.env.PILSNER_E2E_BINARY ? randomUUID() : undefined;
     const secondary = await startIsolatedHostDaemon(
       `srv_usage_${randomUUID().replaceAll("-", "").slice(0, 12)}`,
+      { password },
     );
     try {
       await installUsageReportsFixture(page, { lists: [[weeklyReport("alpha", 31)]] });
@@ -509,6 +510,7 @@ test.describe("usage modal", () => {
         serverId: secondary.serverId,
         label: "Secondary box",
         port: secondary.port,
+        password,
       });
 
       // Nothing picked and no workspace open: the first host.
@@ -528,11 +530,12 @@ test.describe("usage modal", () => {
       await qaScreenshot(page, "usage-modal-picked-host");
       await expectPinnedUsage(page, ["12% Weekly"]);
 
-      // The e2e seed resets the host list on every load, so reopening re-adds the second host.
+      // Keep the authenticated fixture in the registry when the page reloads.
       await addConnectedHostAndReload(page, {
         serverId: secondary.serverId,
         label: "Secondary box",
         port: secondary.port,
+        password,
       });
       await expectPinnedUsage(page, ["12% Weekly"]);
       await openUsageFromItem(page);
@@ -547,8 +550,10 @@ test.describe("usage modal", () => {
   test("on a phone, picking a host in Settings keeps Usage open on that host", async ({ page }) => {
     test.setTimeout(420_000);
     const longName = "build-box-eu-west-gpu-runner-02.internal";
+    const password = process.env.PILSNER_E2E_BINARY ? randomUUID() : undefined;
     const secondary = await startIsolatedHostDaemon(
       `srv_usage_${randomUUID().replaceAll("-", "").slice(0, 12)}`,
+      { password },
     );
     try {
       await installUsageReportsFixture(page, { lists: [[weeklyReport("alpha", 31)]] });
@@ -562,6 +567,7 @@ test.describe("usage modal", () => {
         serverId: secondary.serverId,
         label: longName,
         port: secondary.port,
+        password,
       });
       await openCompactSidebar(page);
       await openUsageFromItem(page);
