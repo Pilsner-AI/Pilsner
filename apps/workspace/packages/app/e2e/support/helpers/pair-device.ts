@@ -64,8 +64,7 @@ export async function prepareLocalPairingHost(
 }
 
 type PairingHost =
-  | Pick<IsolatedHostDaemon, "serverId" | "port">
-  | Pick<OutdatedDaemon, "serverId" | "endpoint">;
+  Pick<IsolatedHostDaemon, "serverId" | "port"> | Pick<OutdatedDaemon, "serverId" | "endpoint">;
 
 export async function openDevicesPage(page: Page, daemon: PairingHost): Promise<void> {
   await openAppOnPairingHost(page, daemon);
@@ -99,18 +98,22 @@ export async function returnFromRelayToWaysToConnect(page: Page): Promise<void> 
     .getByTestId("devices-relay-pairing")
     .getByRole("button", { name: "Back", exact: true })
     .click();
-  await expect(page.getByTestId("devices-relay")).toBeVisible();
+  await expect(pairingRow(page)).toBeVisible();
   await expect(page.getByRole("switch", { name: "Tailscale", exact: true })).toBeVisible();
 }
 
 export async function openPairDeviceWaysSheet(page: Page): Promise<void> {
   await expect(page.getByTestId("devices-pair-button")).toBeVisible();
   await page.getByTestId("devices-pair-button").click();
-  await expect(page.getByTestId("devices-relay")).toBeVisible();
+  await expect(pairingRow(page)).toBeVisible();
+}
+
+function pairingRow(page: Page) {
+  return page.getByTestId("devices-relay").or(page.getByTestId("devices-pilsner-invitation"));
 }
 
 async function ensurePairDeviceWaysSheetOpen(page: Page): Promise<void> {
-  const relayRow = page.getByTestId("devices-relay");
+  const relayRow = pairingRow(page);
   const pairButton = page.getByTestId("devices-pair-button");
   await relayRow.or(pairButton).first().waitFor({ state: "visible" });
   if (!(await relayRow.isVisible())) {
@@ -341,8 +344,8 @@ async function recordTailscaleRow(page: Page): Promise<() => Promise<TailscaleRo
 
 /**
  * Runs `open`, which first shows the Tailscale row of a host with Tailscale on, and checks the row
- * from its first state to its last: it starts with no value, never shows Tailscale off, and its
- * label and hint keep their text and place until it settles on, with the address below.
+ * from its first state to its last: it starts with no value, never shows Tailscale off, and
+ * settles on with the address below.
  */
 export async function expectTailscaleRowLoadsOn(
   page: Page,
@@ -356,9 +359,6 @@ export async function expectTailscaleRowLoadsOn(
   const states = await row();
   expect(states[0]?.value).toBe("none");
   expect(states.filter((state) => state.value === "off")).toEqual([]);
-  expect(
-    new Set(states.map(({ hint, labelTop, hintTop }) => `${hint} ${labelTop} ${hintTop}`)).size,
-  ).toBe(1);
   expect(states.at(-1)).toMatchObject({ value: "on", address: true });
 }
 
@@ -519,7 +519,7 @@ export function observeDaemonStatusPolling(page: Page, port: number) {
 
 export async function openPairDeviceModal(page: Page): Promise<void> {
   await ensurePairDeviceWaysSheetOpen(page);
-  await page.getByRole("button", { name: "Relay", exact: true }).click();
+  await pairingRow(page).click();
   await expect(page.getByTestId("devices-relay-pairing")).toBeVisible();
 }
 

@@ -9,6 +9,7 @@ mod branches;
 pub(super) mod browser_hosts;
 mod checkout;
 mod checkout_status;
+pub(super) mod client_presence;
 mod close_items;
 pub(crate) mod creation;
 mod daemon_settings;
@@ -268,6 +269,7 @@ struct Admission {
     desktop_host: bool,
     local_owner: bool,
     password_lease: Option<password::Lease>,
+    client_entry: Option<Value>,
 }
 
 async fn authenticate(
@@ -610,6 +612,9 @@ async fn authenticate(
     if hub_status::advertise_grant(host, &actor, local_owner) {
         info["features"]["pilsnerHubGrantWorkspacesAfterStatus"] = json!(true);
     }
+    if client_presence::authorized(host, &actor, local_owner) {
+        info["features"]["connectedClients"] = json!(true);
+    }
     password_management::update_info(host, &actor, &mut info).await;
     send(ws, session_frame("status", info.clone())).await?;
     ws.negotiate(&hello["capabilities"]);
@@ -629,6 +634,7 @@ async fn authenticate(
         desktop_host: grant.is_some(),
         local_owner,
         password_lease,
+        client_entry: client_presence::entry(&hello, local_owner, origin),
     })
 }
 #[derive(Clone, Copy, Default)]
@@ -1244,6 +1250,7 @@ pub(super) async fn session(
         desktop_host,
         local_owner,
         mut password_lease,
+        client_entry,
     }) = authenticate(&mut ws, &h, upgrade).await
     else {
         return;
@@ -1272,6 +1279,9 @@ pub(super) async fn session(
             .authorize(origin, identity.as_deref(), method, input)
     };
     let mut updates = h.events.subscribe();
+    let mut client_changes = h.presence.1.subscribe();
+    let client_entry = client_entry.and_then(|entry| h.presence.1.connect(entry));
+    let mut client_observation = client_presence::Observation::default();
     let mut speaker = voice::Listener::default();
     let mut dictation = dictation::Session::default();
     let mut tunnel_exposures = tunnel_exposures::Socket::default();
@@ -1328,6 +1338,12 @@ pub(super) async fn session(
         }
         tokio::select! {
             _=stop.changed()=>break,
+            changed=client_changes.changed(),if client_observation.observing()=>{
+                if changed.is_err(){break;}
+                let allowed=client_presence::authorized(&h,&principal,local_owner);
+                if let Some(frame)=client_observation.changed(&h.presence.1,client_entry.as_ref(),allowed)
+                    && send(&mut ws,frame).await.is_err(){break;}
+            },
             Some(frame)=transfers.next(),if !transfers.idle()=>{
                 if output(&mut ws,frame).await.is_err(){break;}
             },
@@ -2132,6 +2148,13 @@ pub(super) async fn session(
                                 }
                                 continue;
                             }
+                            Some(client_presence::LIST) => {
+                                let allowed=text.len() <= 4096 && client_presence::authorized(&h,&principal,local_owner);
+                                client_changes.borrow_and_update();
+                                let frame=client_observation.reply(&h.presence.1,client_entry.as_ref(),m,allowed);
+                                if send(&mut ws,frame).await.is_err(){break;}
+                                continue;
+                            }
                             Some(creation::SUBSCRIBE) => {
                                 if text.len() > 8192 || !creation::valid_request(m) {
                                     if send(&mut ws,protocol_error(&Value::Null,"Invalid creation subscription")).await.is_err(){break;}
@@ -2354,6 +2377,7 @@ pub(super) async fn session(
                                 routes.release(id);
                                 browser_host.release(id);
                                 subs.release(id);
+                                client_observation.release(id);
                                 presence.enable(subs.wants_alerts(),subs.wants_terminal_alerts());
                             }
                             if kind=="subscription.release.request"{queues.release(id);}

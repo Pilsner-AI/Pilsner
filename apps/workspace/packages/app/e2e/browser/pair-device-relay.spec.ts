@@ -1,16 +1,14 @@
 import { createHostClient } from "@getpaseo/client/node";
 import { expect } from "@playwright/test";
-import { gotoAppShell, openSettings } from "../support/helpers/app";
-import {
-  addDirectHostFromSettings,
-  openSettingsHostSection,
-  selectSettingsHost,
-} from "../support/helpers/settings";
+import { spawn } from "node:child_process";
+import path from "node:path";
+import { once } from "node:events";
+import { killProcessTree } from "../support/helpers/spawn-node";
+import { rustHostTicket } from "../support/helpers/rust-host";
 import { test } from "../support/fixtures";
 import { startTailscaleTestDaemon } from "../support/helpers/tailscale-daemon";
 import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
 import {
-  expectPairingOffer,
   cancelTailscaleTurnOff,
   confirmTailscaleTurnOff,
   connectThroughTailscale,
@@ -25,9 +23,7 @@ import {
   refreshTailscaleAvailability,
   slowConnectionToHost,
   expectTailscaleUpdateRequired,
-  expectCompletePairingQr,
   expectConnectedClientRow,
-  expectRelayConsent,
   expandConnectedClientRow,
   openDevicesPage,
   openPairDeviceModal,
@@ -35,75 +31,125 @@ import {
   returnFromRelayToWaysToConnect,
 } from "../support/helpers/pair-device";
 
-test("lists connected clients with scopes and navigates Pair a device → Relay → Back", async ({
-  page,
-}) => {
+async function startLocalRelay() {
+  const cli = process.env.PILSNER_E2E_BINARY;
+  if (!cli) throw new Error("This qualification needs the Rust daemon and relay binaries");
+  const child = spawn(path.join(path.dirname(cli), "pilsner-relay"), ["--listen", "127.0.0.1:0"], {
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  const abort = new AbortController();
+  const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(5000)]);
+  try {
+    const [chunk] = await Promise.race([
+      once(child.stderr!, "data", { signal }),
+      once(child, "exit", { signal }).then(() => {
+        throw new Error("Local relay failed to start");
+      }),
+    ]);
+    const endpoint = /listening on (127\.0\.0\.1:\d+)/u.exec(String(chunk))?.[1];
+    if (!endpoint) throw new Error("Local relay did not publish its loopback endpoint");
+    return { endpoint, close: () => killProcessTree(child) };
+  } catch (error) {
+    await killProcessTree(child);
+    throw error;
+  } finally {
+    abort.abort();
+  }
+}
+
+async function expectNativeInvitation(page: import("@playwright/test").Page) {
+  const invite = page.getByTestId("pilsner-pairing-invitation");
+  await expect(invite.getByTestId("pilsner-pairing-invitation-copy")).toHaveCount(0);
+  await invite.getByTestId("pilsner-pairing-invitation-generate").click();
+  await expect(invite.getByTestId("pilsner-pairing-invitation-copy")).toBeVisible();
+  await expect(invite.getByRole("img", { name: "Pairing QR code" })).toHaveCount(0);
+  await invite.getByTestId("pilsner-pairing-invitation-qr-toggle").click();
+  const qr = invite.getByRole("img", { name: "Pairing QR code" });
+  await expect(qr).toBeVisible();
+  const tile = await invite.getByTestId("pilsner-pairing-invitation-qr").boundingBox();
+  const code = await qr.boundingBox();
+  expect(tile && code && code.width <= tile.width && code.height <= tile.height).toBe(true);
+}
+
+test("lists authenticated devices and navigates the self-hosted invitation", async ({ page }) => {
+  const relay = await startLocalRelay();
+  const password = "synthetic-pair-device-password";
   const daemon = await startIsolatedHostDaemon("pair-device-connected-clients", {
-    mutableRelay: { enabled: true },
+    password,
+    mutableRelay: { enabled: true, endpoint: relay.endpoint },
   });
   const viewer = createHostClient(`127.0.0.1:${daemon.port}`, {
     clientId: "cid_e2e_phone_viewer",
     clientType: "mobile",
     appVersion: "0.18.1",
     clientInfo: { name: "Test Phone", platform: "ios" },
+    password,
+    reconnect: { enabled: false },
+  });
+  const forged = createHostClient(`127.0.0.1:${daemon.port}`, {
+    clientId: "cid_e2e_forged",
+    clientType: "mobile",
+    localCredential: () => rustHostTicket(daemon.port),
     sessionPermissions: ["daemon.read", "workspace.read"],
     reconnect: { enabled: false },
   });
   try {
     await openDevicesPage(page, daemon);
-    await expectConnectedClientRow(page, /^Chrome on /, "Full access");
-    await expandConnectedClientRow(page, /^Chrome on /);
+    await expectConnectedClientRow(page, /^(Chrome on |This device)/, "Full access");
+    await expandConnectedClientRow(page, /^(Chrome on |This device)/);
     const card = page.getByTestId("devices-connected-clients-card");
-    await expect(card.getByText("IP address", { exact: true })).toBeVisible();
-    await expect(card.getByText("127.0.0.1", { exact: true })).toBeVisible();
+    await expect(card.getByText("IP address", { exact: true })).toHaveCount(0);
     await expect(card.getByText("access.manage", { exact: true })).toHaveCount(0);
 
     await viewer.connect();
-    await expectConnectedClientRow(page, "Test Phone", "Read-only");
-    await expandConnectedClientRow(page, "Test Phone");
-    await expect(card.getByText("daemon.read", { exact: true })).toBeVisible();
-    await expect(card.getByText("workspace.read", { exact: true })).toBeVisible();
+    await expect(card.getByRole("button", { name: "Test Phone", exact: true })).toBeVisible();
+    await expect(viewer.listConnectedClients()).rejects.toThrow();
+    await expect(forged.connect()).rejects.toThrow();
+    await viewer.close();
+    await expect(card.getByRole("button", { name: "Test Phone", exact: true })).toHaveCount(0);
 
     await openPairDeviceModal(page);
-    await expectPairingOffer(page);
+    await expectNativeInvitation(page);
     await returnFromRelayToWaysToConnect(page);
 
     await test.step("keeps the pairing QR code inside its compact tile", async () => {
       await page.keyboard.press("Escape");
       await page.setViewportSize({ width: 320, height: 568 });
       await openPairDeviceModal(page);
-      await expectPairingOffer(page);
-      await expectCompletePairingQr(page);
+      await expectNativeInvitation(page);
     });
   } finally {
     await viewer.close();
+    await forged.close();
     await daemon.close();
+    await relay.close();
   }
 });
 
 test("opens relay consent in browser web", async ({ page }) => {
+  const relay = await startLocalRelay();
   const daemon = await startIsolatedHostDaemon("pair-device-browser-relay-off", {
-    mutableRelay: { enabled: false },
+    mutableRelay: { enabled: false, endpoint: relay.endpoint },
   });
   try {
     await preparePairingHost(page, daemon);
     await openPairDeviceModal(page);
-    await expectRelayConsent(page);
+    const invite = page.getByTestId("pilsner-pairing-invitation");
+    await expect(invite.getByText("Enable relay?", { exact: true })).toBeVisible();
+    await expect(invite.getByText(/end-to-end encrypted/)).toBeVisible();
+    await expect(invite.getByTestId("pilsner-pairing-invitation-copy")).toHaveCount(0);
+    await invite.getByRole("button", { name: "Enable relay", exact: true }).click();
+    await expectNativeInvitation(page);
   } finally {
     await daemon.close();
+    await relay.close();
   }
 });
 
-test("asks for a host update when Tailscale controls are unavailable", async ({ page }) => {
-  const daemon = await startIsolatedHostDaemon("pair-device-browser-old-host", {
-    publishedVersion: "0.13.0-beta.2",
-  });
+test("asks for a host update when the daemon omits Tailscale support", async ({ page }) => {
+  const daemon = await startIsolatedHostDaemon("pair-device-browser-no-tailscale");
   try {
-    await gotoAppShell(page);
-    await openSettings(page);
-    await addDirectHostFromSettings(page, { host: "127.0.0.1", port: daemon.port });
-    await selectSettingsHost(page, daemon.serverId);
-    await openSettingsHostSection(page, daemon.serverId, "devices");
+    await preparePairingHost(page, daemon);
     await expectTailscaleUpdateRequired(page);
   } finally {
     await daemon.close();

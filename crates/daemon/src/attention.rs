@@ -4,7 +4,10 @@ use pilsner_storage::{Agent, Event};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Default)]
-pub(super) struct Presence(Arc<std::sync::Mutex<BTreeMap<String, Activity>>>);
+pub(super) struct Presence(
+    Arc<std::sync::Mutex<BTreeMap<String, Activity>>>,
+    pub(super) crate::wire::client_presence::Registry,
+);
 
 #[derive(Default)]
 struct Activity {

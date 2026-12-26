@@ -5,7 +5,18 @@ import type { BrowserContext, Page } from "@playwright/test";
 // Only hosts started by this worker can participate. Read the current ticket at
 // connection time: a restarted daemon invalidates its predecessor's credential.
 const homes = new Map<number, string>();
+const adapterEndpoints = new Set<string>();
 const installed = new WeakSet<BrowserContext>();
+
+export const rustTestAdapterMarker = "test-adapter-only";
+
+export function registerRustTestAdapter(port: number): () => void {
+  const endpoints = [`127.0.0.1:${port}`, `127.0.0.2:${port}`];
+  for (const endpoint of endpoints) adapterEndpoints.add(endpoint);
+  return () => {
+    for (const endpoint of endpoints) adapterEndpoints.delete(endpoint);
+  };
+}
 
 export function registerRustHost(port: number, home: string): void {
   homes.set(port, home);
@@ -28,7 +39,11 @@ export function rustHostTicket(port: number): string | undefined {
   }
 }
 
-export async function installRustHostBridge(page: Page, port: number, baseURL?: string): Promise<void> {
+export async function installRustHostBridge(
+  page: Page,
+  port: number,
+  baseURL?: string,
+): Promise<void> {
   if (!process.env.PILSNER_E2E_BINARY) return;
   const context = page.context();
   if (installed.has(context)) return;
@@ -36,6 +51,7 @@ export async function installRustHostBridge(page: Page, port: number, baseURL?: 
   if (!/^http:\/\/localhost:\d+$/u.test(origin)) throw new Error("Unexpected test origin");
   await context.exposeBinding("pilsnerFixtureTicket", ({ frame }, target: string) => {
     if (frame.parentFrame() || new URL(frame.url()).origin !== origin) return undefined;
+    if (adapterEndpoints.has(target)) return rustTestAdapterMarker;
     const match = /^127\.0\.0\.1:(\d+)$/u.exec(target);
     return match ? rustHostTicket(Number(match[1])) : undefined;
   });
