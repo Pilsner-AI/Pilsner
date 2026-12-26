@@ -36,6 +36,11 @@ if (process.isMainFrame && process.argv.includes("--pilsner-navigation")) {
     isSupported: () => ipcRenderer.invoke("paseo:notification:isSupported"),
     sendNotification: input => ipcRenderer.invoke("paseo:notification:send", input),
   };
+  desktop.opener = {
+    openUrl: url => ipcRenderer.invoke("paseo:opener:openUrl", url),
+    listAllowedProtocols: () => ipcRenderer.invoke("paseo:opener:listAllowedProtocols"),
+    resetAllowedProtocols: () => ipcRenderer.invoke("paseo:opener:resetAllowedProtocols"),
+  };
   desktop.menu = {
     setCapturingShortcut: value => ipcRenderer.invoke("pilsner:menu:capture", value),
     showContextMenu: input => ipcRenderer.invoke("pilsner:menu:context", input),

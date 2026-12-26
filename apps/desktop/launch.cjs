@@ -1,5 +1,5 @@
 /* Pilsner's local renderer launcher. The inherited Electron integration remains in apps/workspace. */
-const { app, BrowserWindow, ipcMain, protocol, screen, session } = require("electron");
+const { app, BrowserWindow, ipcMain, protocol, screen, session, shell } = require("electron");
 const { installProjection } = require("./projection.cjs");
 const { installBrowser } = require("./browser.cjs");
 const { installMenu } = require("./menu.cjs");
@@ -119,6 +119,45 @@ function isTrustedFrame({ sender, senderFrame }) {
 
 function mayUseLocalHost(event) {
   return bridge && isTrustedFrame(event);
+}
+
+function installOpener() {
+  const policy = launchFeatures.createExternalProtocolPolicy({
+    userDataPath: profile,
+    prompt: launchFeatures.showExternalProtocolPrompt,
+    onStorageError: () => console.warn("Could not read or write external protocol consent."),
+  });
+  let pending = 0;
+  ipcMain.handle("paseo:opener:openUrl", async (event, value) => {
+    if (!isTrustedFrame(event) || typeof value !== "string" || value.length > 2048 ||
+        /[\x00-\x20\x7f]/.test(value) || pending >= 8) return false;
+    const parentWindow = BrowserWindow.fromWebContents(event.sender);
+    if (!parentWindow || parentWindow.isDestroyed()) return false;
+    let url;
+    try { url = new URL(value); } catch { return false; }
+    if (url.protocol === "pilsner:" || url.protocol === "paseo:") {
+      return receiveLink(parseInternalLink(value), parentWindow);
+    }
+    if (url.protocol === scheme + ":" || url.username || url.password) return false;
+    const opener = launchFeatures.createExternalUrlOpener({
+      trustedOrigin: null,
+      openInternal: async () => {}, // The packaged router above handles both internal schemes.
+      async openExternal(target) {
+        if (!isTrustedFrame(event)) throw new Error("Desktop opener request expired.");
+        await shell.openExternal(target);
+      },
+      policy,
+    });
+    pending++;
+    try { return await opener.open(value, { parentWindow }); }
+    finally { pending--; }
+  });
+  ipcMain.handle("paseo:opener:listAllowedProtocols", event =>
+    isTrustedFrame(event) ? policy.listAllowedProtocols() : []);
+  ipcMain.handle("paseo:opener:resetAllowedProtocols", async event => {
+    if (!isTrustedFrame(event)) throw new Error("Desktop opener request refused.");
+    await policy.resetAllowedProtocols();
+  });
 }
 
 async function connectLocal() {
@@ -245,6 +284,7 @@ void app
     }
     renderer = await selectRenderer();
     if (launchFeatures) {
+      installOpener();
       launchFeatures.registerNotificationHandlers({
         trust: isTrustedFrame,
         icon: app.isPackaged ? join(process.resourcesPath, "icon.png") : undefined,
