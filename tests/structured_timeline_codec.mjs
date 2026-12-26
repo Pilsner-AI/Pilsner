@@ -19,6 +19,13 @@ await withPinnedClients(deps, release, main, async (label, { WSOutboundMessageSc
     const live = events.map(event => event.event.item).filter(Boolean);
     const canonical = decode(view.canonical, "fetch_agent_timeline_response");
     const projected = decode(view.projected, "fetch_agent_timeline_response");
+    if (label === "main") {
+      const metrics = events.find(({ event }) => event.type === "turn_completed")?.event.metrics;
+      assert.equal(metrics?.[0].label, "Model");
+      for (const page of [canonical, projected]) {
+        assert.deepEqual(page.entries.flatMap(entry => entry.turnMetrics ?? []), metrics);
+      }
+    }
     const structured = items => items.filter(item => item.type === "tool_call" || item.type === "todo");
     const tools = structured(live);
     assert.deepEqual(structured(canonical.entries.map(entry => entry.item)), tools);

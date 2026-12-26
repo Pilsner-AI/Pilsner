@@ -567,6 +567,10 @@ impl Host {
             verify.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let mut revoked = false;
             let mut turn_usage = None;
+            let mut footer = wire::TurnFooter::default();
+            let provider = scope["provider"]
+                .as_str()
+                .context("missing launch provider")?;
             loop {
                 let ev = tokio::select! {
                     v=buffered.recv(&mut events)=>match v {
@@ -626,6 +630,7 @@ impl Host {
                         .call(move |db| db.record_deltas(&agent, items))
                         .await?;
                     for row in rows {
+                        footer.observe(&row, provider);
                         let _ = self.events.send(serde_json::to_value(row)?);
                     }
                     continue;
@@ -703,6 +708,9 @@ impl Host {
                 {
                     data["usage"] = sample;
                 }
+                if kind == "completed" {
+                    footer.complete(&mut data, &scope["model"]);
+                }
                 let delivery = terminal.then(|| self.completion_delivery());
                 let alerts = terminal.then(|| self.attention_updates());
                 let initial = terminal.then(|| {
@@ -741,6 +749,7 @@ impl Host {
                         Ok((row, schedule?.flatten()))
                     })
                     .await?;
+                footer.observe(&row, provider);
                 let _ = self.events.send(serde_json::to_value(row)?);
                 if terminal {
                     // An archive issue must not replace the committed provider outcome.

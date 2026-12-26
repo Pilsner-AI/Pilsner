@@ -217,6 +217,14 @@ timeline row. Missing counters stay absent. A turn without a new sample keeps
 the previous agent snapshot, but never reports that sample as new turn usage.
 Rewinding restores the latest retained sample or clears it if none remains.
 
+Successful live turns carry the effective model and any observed input,
+cached input and output token counts. The completion transaction also
+stamps the final assistant row, falling back to the trailing tool if
+there was no assistant reply. Two in-memory sequence numbers suffice;
+the write checks the agent, turn and retirement state. A page ending
+before the completion event can still display the correct footer after
+a later model switch. Failed and canceled turns do not acquire metrics.
+
 A rewind reserves the source session, timeline head and active turn counts
 before invoking Codex. A confirmed fork changes the session, appends a marker
 and retires the suffix in one transaction. The marker has a new sequence in

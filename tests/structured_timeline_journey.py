@@ -164,6 +164,7 @@ def exercise(binary, root):
                         assert body["agentId"] == agent
                         assert body["event"]["type"] != "turn_failed", (name, body["event"])
                         if body["event"]["type"] == "turn_completed":
+                            assert body["event"]["metrics"] == [{"label": "Model", "value": model}]
                             break
                     else:
                         raise AssertionError("missing completed turn")
@@ -176,6 +177,14 @@ def exercise(binary, root):
                 peer.history("canonical", agent)
                 peer.history("projected", agent, "projected", wholeTurns=True)
                 peer.history("private-log", agent, logActivity=True)
+                for projection in ("canonical", "projected"):
+                    rows = peer.shots[projection]["message"]["payload"]["entries"]
+                    stamped = [row for row in rows if row.get("turnMetrics")]
+                    replies = [row for row in rows if row["item"]["type"] == "assistant_message"]
+                    assert stamped == [replies[-1] if replies else rows[-1]], (name, projection)
+                    assert stamped[0]["turnMetrics"] == [{"label": "Model", "value": model}]
+                assert all("turnMetrics" not in row for row in
+                           peer.shots["private-log"]["message"]["payload"]["entries"])
                 all_frames = [frame for _, frame in peer.capture + legacy.capture]
                 assert all(frame["message"]["type"] != "assistant_chunk" for frame in all_frames)
                 assert all(secret not in json.dumps(all_frames) for secret in (
@@ -197,9 +206,10 @@ if __name__ == "__main__":
     elif sys.argv[1:] == ["--acp"]:
         acp_provider()
     else:
-        assert len(sys.argv) == 3, "Usage: structured_timeline_journey.py PILSNER CAPTURE_JSON"
+        assert len(sys.argv) in (2, 3), "Usage: structured_timeline_journey.py PILSNER [CAPTURE_JSON]"
         with tempfile.TemporaryDirectory(prefix="wire-structured-") as temp:
             capture = exercise(Path(sys.argv[1]).resolve(strict=True), Path(temp))
-        with Path(sys.argv[2]).open("x") as output:
-            json.dump(capture, output)
+        if len(sys.argv) == 3:
+            with Path(sys.argv[2]).open("x", encoding="utf-8") as output:
+                json.dump(capture, output)
         print("PASS: captured structured provider timeline and scoped live status from Rust")

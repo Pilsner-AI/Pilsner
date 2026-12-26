@@ -1,5 +1,7 @@
 mod log_activity;
 mod structured;
+mod turn_footer;
+pub(crate) use turn_footer::TurnFooter;
 
 use super::*;
 use pilsner_storage::Event;
@@ -325,6 +327,9 @@ fn history_entries(
             if let Some(turn) = event.data["turnId"].as_str() {
                 row["turnId"] = json!(turn);
             }
+            if !log_activity && let Some(metrics) = event.data.get("turnMetrics") {
+                row["turnMetrics"] = metrics.clone();
+            }
             if !more.is_empty() {
                 // One native event can contain several results. Keep the source
                 // cursor indivisible and preserve the primary item for older CLIs.
@@ -371,6 +376,9 @@ pub(super) fn as_frame(
             let mut event = json!({"type":"turn_completed","provider":provider});
             if let Some(usage) = e.data.get("usage") {
                 event["usage"] = usage.clone();
+            }
+            if let Some(metrics) = e.data.get("metrics") {
+                event["metrics"] = metrics.clone();
             }
             event
         }

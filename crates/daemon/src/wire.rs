@@ -57,6 +57,7 @@ pub(crate) mod socket;
 mod stash;
 mod subscriptions;
 mod timeline;
+pub(crate) use timeline::TurnFooter;
 mod tunnel_exposures;
 use axum::extract::ws::Message;
 use pilsner_catalog::compact::{self, Capabilities, Delivery, Scope};

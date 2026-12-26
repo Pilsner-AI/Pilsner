@@ -1299,6 +1299,20 @@ impl Store {
                 )?;
             }
             "completed" | "cancelled" | "failed" | "interrupted" => {
+                if kind == "completed"
+                    && let Some(seq) = data["metricAnchorSeq"].as_i64()
+                    && let Some(turn) = data["turnId"].as_str()
+                    && let Some(metrics) = data["metrics"].as_array()
+                {
+                    // The footer belongs to one exact turn, even after a rewind
+                    // or model switch. Commit it together with the outcome.
+                    tx.execute(
+                        "UPDATE timeline SET data=json_set(data,'$.turnMetrics',json(?4))
+                         WHERE agent_id=?1 AND seq=?2 AND json_extract(data,'$.turnId')=?3
+                         AND retired_by IS NULL",
+                        params![agent, seq, turn, serde_json::to_string(metrics)?],
+                    )?;
+                }
                 tx.execute(
                     "UPDATE run_output_turn SET end_seq=?2 WHERE agent_id=?1 AND end_seq IS NULL",
                     params![agent, ev.seq],
