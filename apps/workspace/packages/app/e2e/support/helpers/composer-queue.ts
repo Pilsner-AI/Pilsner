@@ -7,7 +7,9 @@ import {
   fillComposerDraft,
   sendDraftToQueue,
 } from "./composer";
+import { getE2EDaemonPort } from "./daemon-port";
 import { openAgentRoute, seedMockAgentWorkspace, type MockAgentWorkspace } from "./mock-agent";
+import { installRustHostBridge } from "./rust-host";
 
 export interface AgentWithOpenTurn extends MockAgentWorkspace {
   /** Ends the open turn from outside the app, so it also works with every page closed. */
@@ -135,6 +137,7 @@ export async function openSecondClient(
   const context = await browser.newContext({ storageState: await page.context().storageState() });
   const second = await context.newPage();
   await second.addInitScript(() => localStorage.removeItem("@paseo:client-id-v1"));
+  await installRustHostBridge(second, Number(getE2EDaemonPort()), new URL(page.url()).origin);
   await hideDeveloperToasts(second);
   await openAgentRoute(second, agent);
   return { page: second, close: () => context.close() };

@@ -11,3 +11,5 @@ Chromium used a static app export and an actual Rust daemon in a dedicated SSD s
 Two notification settings cases did not reach permission handling: one requires a plugin example absent in this checkout, and the other encounters an unsupported host settings mutation. The real-provider browser suites were not run; a passing Mock plan ceremony is not qualification of Codex's native plan-turn implementation or the cross-provider permission-steering scenarios.
 
 Logs and traces are in the SSD evidence directory `browser-159-permission`, including `final.log` and `workspaces.log`.
+
+The broader composer queue run passed eight of ten cases. Its second client lacked the Rust test bridge; installing the same origin-bound bridge for that context made the case pass on retest (`two-client.log`). The remaining atomic queue-to-transcript transition case still reports a frame where the running indicator precedes the promoted timeline row (`approval.log`).
