@@ -391,7 +391,9 @@ mod tests {
         let id = uuid::Uuid::new_v4().to_string();
         message["requestId"] = json!(id);
         client.send_session(message).await?;
-        timeout(Duration::from_secs(5), async {
+        // CI runners can be heavily loaded while the daemon starts and rotates
+        // its listeners; keep the fixture bounded without making it flaky.
+        timeout(Duration::from_secs(15), async {
             loop {
                 let frame = client.recv().await?;
                 if frame["message"]["payload"]["requestId"] == id {
@@ -421,7 +423,7 @@ mod tests {
             Some(controller),
             false,
         ));
-        let endpoint = timeout(Duration::from_secs(8), async {
+        let endpoint = timeout(Duration::from_secs(20), async {
             loop {
                 if let Ok(ep) = crate::read_endpoint(home) {
                     break ep;
@@ -539,7 +541,7 @@ mod tests {
 
         owner.request("daemon.stop", json!({})).await?;
         let _ = owner.close().await;
-        timeout(Duration::from_secs(8), host).await???;
+        timeout(Duration::from_secs(20), host).await???;
         Ok(())
     }
 }

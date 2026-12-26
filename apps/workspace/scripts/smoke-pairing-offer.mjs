@@ -73,6 +73,7 @@ async function exercise(address, width = 1380) {
   const cli = (...args) => JSON.parse(execFileSync(binary, ["--home", home, "--json", ...args], options));
   writeFileSync(join(home, "config.json"), JSON.stringify({
     listen: "127.0.0.1:0",
+    relayEnabled: Boolean(address),
     ...(address ? { relayUrl: "ws://" + address } : {}),
     providers: Object.fromEntries(["codex", "claude", "copilot", "omp", "opencode", "pi"]
       .map(name => [name, { disabled: true, probe: false }])),
