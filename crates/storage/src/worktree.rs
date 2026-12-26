@@ -100,6 +100,15 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?)
     }
 
+    pub fn active_checkout_ids(&self, project: &str, cwd: &str) -> Result<Vec<String>> {
+        let mut query = self.0.prepare(
+            "SELECT id FROM workspaces WHERE project_id=?1 AND cwd=?2 AND archived=0 ORDER BY id",
+        )?;
+        Ok(query
+            .query_map(params![project, cwd], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     /// A checkout may have several workspace descriptors sharing its branch.
     pub fn update_checkout_branch(&mut self, cwd: &str, branch: &str) -> Result<Vec<String>> {
         let tx = self.0.transaction()?;

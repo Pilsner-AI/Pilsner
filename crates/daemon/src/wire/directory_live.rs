@@ -113,7 +113,7 @@ impl Directory {
                 )
             })
             .await?
-            .map(directory::workspace_item)
+            .map(|row| directory::workspace_item(h, row))
         };
         if item.is_none() && !self.visible.contains_key(id) {
             return Ok(Vec::new());

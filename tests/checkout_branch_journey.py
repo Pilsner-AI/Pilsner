@@ -147,6 +147,30 @@ def exercise(binary, root, baseline):
             expect_checkout(request(wire, REFRESH, cwd=str(repo)), True)
             refreshed = status(wire, repo)
             assert (refreshed["currentBranch"], refreshed["isDirty"]) == ("topic/renamed", True)
+            # A second socket must see a refresh even if it opens after the
+            # checkout notification. Directory subscribers also need the reset.
+            with connect(daemon, endpoint) as viewer:
+                listing = str(uuid4())
+                viewer.send("fetch_workspaces_request", requestId=listing, subscribe={})
+                page = viewer.receive("fetch_workspaces_response", listing, timeout=15)
+                observed = next(row for row in page["entries"] if row["id"] == anchor["id"])
+                assert observed["branch"] == "topic/renamed", observed
+                assert observed["gitRuntime"]["currentBranch"] == "topic/renamed", observed
+                assert observed["gitRuntime"]["isDirty"] is True
+                assert "remoteUrl" not in observed["gitRuntime"]
+                assert observed["diffStat"] == {"additions": 1, "deletions": 1}, observed
+                git("branch", "--move", "topic/outside-cli")
+                (repo / "note.txt").write_text("main\n", encoding="utf-8")
+                expect_checkout(request(wire, REFRESH, cwd=str(repo)), True)
+                changed = viewer.receive("workspace_update", timeout=15)
+                assert changed["workspace"]["id"] == anchor["id"], changed
+                assert changed["workspace"]["branch"] == "topic/outside-cli", changed
+                assert changed["workspace"]["gitRuntime"]["currentBranch"] == "topic/outside-cli"
+                assert changed["workspace"]["gitRuntime"]["isDirty"] is False
+                assert changed["workspace"]["diffStat"] is None, changed
+                git("branch", "--move", "topic/renamed")
+                (repo / "note.txt").write_text("leave dirty\n", encoding="utf-8")
+                expect_checkout(request(wire, REFRESH, cwd=str(repo)), True)
             expect_checkout(request(wire, REFRESH, cwd=str(plain)), True)
             assert status(wire, plain)["isGit"] is False
             expect_checkout(request(wire, REFRESH, cwd=str(outside)), False)

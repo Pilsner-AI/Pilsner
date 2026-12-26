@@ -102,6 +102,7 @@ impl Scope {
 }
 
 pub(crate) struct Indexes {
+    pub(super) checkout_observations: super::checkout_status::Observations,
     generation: String,
     background: String,
     background_workspaces: String,
@@ -115,6 +116,7 @@ impl Default for Indexes {
     fn default() -> Self {
         let generation = pilsner_domain::id("directories");
         Self {
+            checkout_observations: Default::default(),
             background: format!("{generation}:background"),
             background_workspaces: format!("{generation}:background-workspaces"),
             legacy_agents_generation: [
@@ -183,7 +185,7 @@ async fn project_rows(h: &Host, scope: Scope) -> Result<Projection> {
                 projection.add(
                     row.workspace.id.clone(),
                     Some(row.project.id.clone()),
-                    directory::workspace_item(row),
+                    directory::workspace_item(h, row),
                 )?;
             }
         }

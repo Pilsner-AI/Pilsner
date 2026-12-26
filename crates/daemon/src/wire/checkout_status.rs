@@ -3,9 +3,108 @@ use super::{Host, managed, protocol_error, session_frame};
 use crate::{access::Principal, password};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
+use std::{collections::HashMap, sync::RwLock, time::Instant};
 use std::{path::PathBuf, sync::Arc};
 
 pub(super) const REQUEST: &str = "checkout_status_request";
+
+// Directory reads must never start a Git process per workspace. Reuse only
+// observations from a checked, active registration in this daemon lifetime.
+#[derive(Default)]
+pub(super) struct Observations(RwLock<HashMap<String, Observation>>);
+
+struct Observation {
+    started: Instant,
+    project: String,
+    runtime: Value,
+    diff: Value,
+}
+
+impl Observations {
+    pub(super) fn decorate(&self, workspace: &pilsner_storage::Workspace, item: &mut Value) {
+        let cache = self.0.read().unwrap_or_else(|err| err.into_inner());
+        if let Some(saved) = cache.get(&workspace.cwd)
+            && saved.project == workspace.project_id
+        {
+            let branch = &saved.runtime["currentBranch"];
+            item["branch"] = branch.clone();
+            item["gitRuntime"] = saved.runtime.clone();
+            if workspace.kind == "local_checkout" && item["title"].is_null() && branch.is_string() {
+                item["name"] = branch.clone();
+            }
+            item["diffStat"] = saved.diff.clone();
+        }
+    }
+
+    fn record(&self, cwd: &str, observed: Observation) -> bool {
+        let mut cache = self.0.write().unwrap_or_else(|err| err.into_inner());
+        if let Some(last) = cache.get_mut(cwd) {
+            if last.started > observed.started {
+                return false;
+            }
+            let changed = last.project != observed.project
+                || last.diff != observed.diff
+                || last.runtime != observed.runtime;
+            *last = observed;
+            return changed;
+        }
+        if cache.len() >= 4096
+            && let Some(key) = cache
+                .iter()
+                .min_by_key(|(_, v)| v.started)
+                .map(|(k, _)| k.clone())
+        {
+            cache.remove(&key);
+        }
+        cache.insert(cwd.to_owned(), observed);
+        true
+    }
+}
+
+async fn observe(
+    host: &Host,
+    entry: &Registration,
+    started: Instant,
+    status: &mut Value,
+) -> Result<()> {
+    let diff = status
+        .as_object_mut()
+        .and_then(|map| map.remove("diffStat"))
+        .unwrap_or_default();
+    if entry.workspace.is_none() {
+        return Ok(());
+    }
+    let cwd = entry.root.to_str().context("Invalid checkout")?;
+    let observed = Observation {
+        started,
+        project: entry.project.clone(),
+        runtime: if status["isGit"] == true {
+            json!({
+                "currentBranch": status["currentBranch"],
+                "isDirty": status["isDirty"],
+                "isPaseoOwnedWorktree": status["isPaseoOwnedWorktree"],
+                "aheadBehind": status["aheadBehind"],
+                "aheadOfOrigin": status["aheadOfOrigin"],
+                "behindOfOrigin": status["behindOfOrigin"],
+            })
+        } else {
+            Value::Null
+        },
+        diff,
+    };
+    if host.directories.checkout_observations.record(cwd, observed) {
+        let cwd = cwd.to_owned();
+        let project = entry.project.clone();
+        let ids = host
+            .db
+            .call(move |db| db.active_checkout_ids(&project, &cwd))
+            .await?;
+        for id in ids {
+            let _ = host.events.send(json!({"workspaceChanged":id}));
+        }
+    }
+    Ok(())
+}
 
 #[derive(PartialEq, Eq)]
 struct Registration {
@@ -147,19 +246,28 @@ pub(super) async fn edit_event(host: &Host, actor: &Principal, m: &Value) -> Res
     let entry = Registration::resolve(host, cwd).await?;
     let input = entry.input(&m["requestId"]);
     actor.check(host.policy.as_ref(), REQUEST, &input)?;
-    let status = entry.snapshot(host, &m["requestId"]).await?;
+    let started = Instant::now();
+    let mut status = entry.snapshot(host, &m["requestId"]).await?;
     ensure!(
         Registration::resolve(host, cwd).await? == entry,
         "Checkout changed"
     );
     actor.check(host.policy.as_ref(), REQUEST, &input)?;
+    observe(host, &entry, started, &mut status).await?;
     Ok(json!({"checkoutChanged":status,"checkoutWorkspace":entry.workspace}))
 }
 
 pub(super) async fn checkout(host: &Host, m: &Value) -> Result<Value> {
     let cwd = m["cwd"].as_str().context("Missing checkout")?;
     let entry = Registration::resolve(host, cwd).await?;
-    entry.snapshot(host, &m["requestId"]).await
+    let started = Instant::now();
+    let mut status = entry.snapshot(host, &m["requestId"]).await?;
+    ensure!(
+        Registration::resolve(host, cwd).await? == entry,
+        "Checkout changed"
+    );
+    observe(host, &entry, started, &mut status).await?;
+    Ok(status)
 }
 
 pub(super) async fn reply(
@@ -183,12 +291,15 @@ pub(super) async fn reply(
             actor.check(host.policy.as_ref(), REQUEST, &input)
         };
         check()?;
+        let started = Instant::now();
         let mut status = entry.snapshot(&host, id).await?;
         ensure!(
             Registration::resolve(&host, cwd).await? == entry,
             "Checkout changed"
         );
         filter_actions(&host, &actor, &input, &mut status).await;
+        check()?;
+        observe(&host, &entry, started, &mut status).await?;
         check()?;
         Ok(session_frame("checkout_status_response", status))
     }

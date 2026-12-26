@@ -30,8 +30,11 @@ pub(super) fn legacy_status(frame: &mut Value) {
     }
 }
 
-pub(super) fn workspace_item(row: WorkspaceRow) -> Value {
+pub(super) fn workspace_item(h: &Host, row: WorkspaceRow) -> Value {
     let mut item = managed::descriptor(&row.workspace, &row.project, row.fields.as_ref());
+    h.directories
+        .checkout_observations
+        .decorate(&row.workspace, &mut item);
     item["activityAt"] = json!(row.activity_at);
     item["status"] = json!(row.status);
     item["heartbeatCount"] = json!(row.heartbeat_count);
@@ -105,7 +108,7 @@ pub(super) async fn fetch_for(
                     )
                 })
                 .await?;
-            Ok(json!({"workspace":row.map(workspace_item),"error":null}))
+            Ok(json!({"workspace":row.map(|row| workspace_item(h, row)),"error":null}))
         }
         Some("fetch_workspaces_request") => {
             refresh_workspace_heartbeats(h).await;
@@ -125,7 +128,7 @@ pub(super) async fn fetch_for(
             let items = result
                 .entries
                 .into_iter()
-                .map(workspace_item)
+                .map(|row| workspace_item(h, row))
                 .collect::<Vec<_>>();
             let empty = result
                 .empty_projects

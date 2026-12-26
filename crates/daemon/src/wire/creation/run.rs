@@ -320,7 +320,23 @@ pub(in crate::wire) async fn provision(
     let (parent, fields) =
         h.db.call(move |db| Ok((db.project(&pid)?, db.workspace_fields(&id)?)))
             .await?;
-    Ok(
-        json!({"workspace":managed::descriptor(&w,&parent,Some(&fields)),"setupTerminalId":null,"error":null}),
-    )
+    let mut entry = managed::descriptor(&w, &parent, Some(&fields));
+    if w.kind == "local_checkout" {
+        let checkout = json!({
+            "cwd": w.cwd, "workspaceId": w.id, "projectId": w.project_id,
+            "requestId": m["requestId"],
+        });
+        if actor
+            .check(h.policy.as_ref(), "checkout_status_request", &checkout)
+            .is_ok()
+            && let Ok(_permit) = h.history_reads.try_acquire()
+        {
+            // The workspace is already committed. Slow or unavailable Git
+            // metadata must not turn creation into a failure.
+            let _ = tokio::time::timeout(Duration::from_secs(2), directory::checkout(h, &checkout))
+                .await;
+            h.directories.checkout_observations.decorate(&w, &mut entry);
+        }
+    }
+    Ok(json!({"workspace":entry,"setupTerminalId":null,"error":null}))
 }
