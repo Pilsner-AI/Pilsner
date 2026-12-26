@@ -393,15 +393,16 @@ mod tests {
         client.send_session(message).await?;
         // CI runners can be heavily loaded while the daemon starts and rotates
         // its listeners; keep the fixture bounded without making it flaky.
-        timeout(Duration::from_secs(15), async {
+        Ok(timeout(Duration::from_secs(15), async {
             loop {
                 let frame = client.recv().await?;
                 if frame["message"]["payload"]["requestId"] == id {
-                    return Ok(frame["message"].clone());
+                    return Ok::<Value, anyhow::Error>(frame["message"].clone());
                 }
             }
         })
-        .await?
+        .await
+        .context("tailscale RPC response")??)
     }
 
     async fn launch(
@@ -414,7 +415,7 @@ mod tests {
         let mut controller = Controller::new(home);
         controller.executable = executable.to_owned();
         controller.test_loopback = true;
-        let task = tokio::spawn(crate::serve_inner(
+        let mut task = tokio::spawn(crate::serve_inner(
             home.to_owned(),
             Some("127.0.0.1:0".into()),
             None,
@@ -426,12 +427,19 @@ mod tests {
         let endpoint = timeout(Duration::from_secs(20), async {
             loop {
                 if let Ok(ep) = crate::read_endpoint(home) {
-                    break ep;
+                    break Ok(ep);
                 }
-                tokio::time::sleep(Duration::from_millis(20)).await;
+                tokio::select! {
+                    result = &mut task => {
+                        let _ = result??;
+                        anyhow::bail!("daemon exited before publishing endpoint");
+                    }
+                    _ = tokio::time::sleep(Duration::from_millis(20)) => {}
+                }
             }
         })
-        .await?;
+        .await
+        .context("tailscale daemon startup")??;
         Ok((endpoint, task))
     }
 
@@ -541,7 +549,12 @@ mod tests {
 
         owner.request("daemon.stop", json!({})).await?;
         let _ = owner.close().await;
-        timeout(Duration::from_secs(20), host).await???;
+        // The fixture exercises listener replacement and a full graceful
+        // shutdown; a loaded self-hosted runner may need several scheduler
+        // quanta to drain every monitor after the stop receipt.
+        timeout(Duration::from_secs(60), host)
+            .await
+            .context("tailscale daemon graceful shutdown")???;
         Ok(())
     }
 }
