@@ -258,7 +258,8 @@ impl Catalog {
     /// Installation and enablement are independent: a disabled provider may still be installed.
     pub fn installed(&self, provider: &str, context: &DiscoveryContext) -> Result<bool> {
         let entry = self.profiles.get(provider).context("unknown provider ID")?;
-        Ok(resolved_for_probe(&entry.profile, context).is_some())
+        Ok(entry.profile.adapter == Adapter::Mock
+            || resolved_for_probe(&entry.profile, context).is_some())
     }
 
     pub fn is_codex(&self, provider: &str) -> bool {
@@ -422,7 +423,7 @@ impl Catalog {
                         || !p.enabled
                         || !p.probe
                         || !scope_allows(p, context)
-                        || p.adapter == Adapter::Claude
+                        || matches!(p.adapter, Adapter::Claude | Adapter::Mock)
                     {
                         return None;
                     }
@@ -572,10 +573,12 @@ impl Catalog {
         context: &DiscoveryContext,
     ) -> Entry {
         let profile = &configured.profile;
-        let resolved = resolved_for_probe(profile, context).is_some();
+        // The mock adapter runs in the host and has no executable to resolve or probe.
+        let resolved =
+            profile.adapter == Adapter::Mock || resolved_for_probe(profile, context).is_some();
         let success = cached.and_then(|c| c.success.as_ref());
         let mut catalog = success.map(|(v, _)| v.clone()).unwrap_or_default();
-        let probe = profile.probe && profile.adapter != Adapter::Claude;
+        let probe = profile.probe && !matches!(profile.adapter, Adapter::Claude | Adapter::Mock);
         let status = match (resolved && profile.enabled, success, cached, probe) {
             (false, _, _, _) => Status::Unavailable,
             (true, Some(_), _, _) | (true, _, _, false) => Status::Ready,

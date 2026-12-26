@@ -18,7 +18,7 @@ import { withDisabledE2ESpeechEnv } from "./speech-env";
 import { killProcessTree, spawnTsx } from "./spawn-node";
 
 const execFileAsync = promisify(execFile);
-const mockProvider = {
+export const rustMockProvider = {
   adapter: "mock",
   label: "Mock Load Test",
   description: "Deterministic provider for isolated browser fixtures",
@@ -26,7 +26,14 @@ const mockProvider = {
     { id: "e2e-fast-stream", label: "E2E fast stream", isDefault: true },
     { id: "one-minute-stream", label: "One minute stream" },
   ],
-  modes: [{ id: "load-test", label: "Load Test", description: "Deterministic synthetic stream" }],
+  modes: [
+    { id: "load-test", label: "Load Test", description: "Deterministic synthetic stream" },
+    {
+      id: "approval-test",
+      label: "Approval Test",
+      description: "Alternate permission mode for preferences",
+    },
+  ],
   defaultModel: "e2e-fast-stream",
   defaultModeId: "load-test",
 };
@@ -237,7 +244,7 @@ export async function startIsolatedHostDaemon(
   if (process.env.PILSNER_E2E_BINARY) {
     const saved = existsSync(configPath) ? JSON.parse(await readFile(configPath, "utf8")) : {};
     const config = { ...saved, ...options.config };
-    if (!config.providers) config.providers = { mock: mockProvider };
+    if (!config.providers) config.providers = { mock: rustMockProvider };
     if (options.password) {
       config.passwordFile = path.join(paseoHome, "fixture-password");
       await writeFile(config.passwordFile, options.password, { mode: 0o600, flag: "wx" });

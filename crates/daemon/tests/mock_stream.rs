@@ -258,19 +258,19 @@ async fn mock_catalog_exposes_thinking_and_five_minute_workspace_tracks_live_sta
     fs::write(
         home.join("config.json"),
         serde_json::to_vec(&json!({
-            "listen":"127.0.0.1:0","providers":{"mock":{"adapter":"mock","probe":false}}
+            "listen":"127.0.0.1:0","providers":{"mock":{"adapter":"mock","command":"/nonexistent/mock-fixture","probe":true}}
         }))?,
     )?;
     let (daemon, mut client) = connect(&home).await?;
     let listings = client.request("provider.list", json!({})).await?;
-    let models = listings["providers"]
+    let mock = listings["providers"]
         .as_array()
         .unwrap()
         .iter()
         .find(|entry| entry["provider"] == "mock")
-        .unwrap()["models"]
-        .as_array()
         .unwrap();
+    assert_eq!(mock["status"], "ready");
+    let models = mock["models"].as_array().unwrap();
     let named = |name: &str| models.iter().find(|model| model["id"] == name).unwrap();
     for model in [named("ten-second-stream"), named("five-minute-stream")] {
         assert_eq!(model["defaultThinkingOptionId"], "low");

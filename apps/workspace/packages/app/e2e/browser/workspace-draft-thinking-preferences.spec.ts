@@ -9,6 +9,7 @@ import {
 import { openCommandCenter } from "../support/helpers/command-center";
 import { runWorkspaceActionFromCommandCenter } from "../support/helpers/command-center-workspace-actions";
 import { selectModel } from "../support/helpers/app";
+import { rustMockProvider } from "../support/helpers/isolated-host-daemon";
 
 const DISABLE_DEFAULT_SEED_ONCE_KEY = "@pilsner:e2e-disable-default-seed-once";
 const SEED_NONCE_KEY = "@pilsner:e2e-seed-nonce";
@@ -27,6 +28,28 @@ async function chooseDraftControl(
 ): Promise<void> {
   await openCommandCenter(page);
   await chooseCommandCenterAgentControl({ page, sublist, query, choice });
+}
+
+async function cleanupWorkspace(workspace: Awaited<ReturnType<typeof seedWorkspace>>): Promise<void> {
+  try {
+    if (process.env.PILSNER_E2E_BINARY) {
+      // Rust preserves workspace history and only removes registrations with no workspaces.
+      const activeAgents = async () =>
+        (await workspace.client.fetchAgents({ scope: "active" })).entries
+          .map(({ agent }) => agent)
+          .filter(
+            (agent) =>
+              agent.workspaceId === workspace.workspaceId &&
+              (agent.status === "running" || agent.status === "initializing"),
+          );
+      for (const agent of await activeAgents()) await workspace.client.cancelAgent(agent.id);
+      await expect.poll(activeAgents).toEqual([]);
+      const result = await workspace.client.archiveWorkspace(workspace.workspaceId);
+      if (result.error) throw new Error(result.error);
+    }
+  } finally {
+    await workspace.cleanup();
+  }
 }
 
 async function expectThinkingSelected(page: Page, label: string): Promise<void> {
@@ -89,6 +112,24 @@ async function seedLegacyModelPreference(page: Page): Promise<void> {
   });
 }
 
+if (process.env.PILSNER_E2E_BINARY) {
+  test.use({
+    e2eDaemonConfig: {
+      providers: {
+        mock: rustMockProvider,
+        // Switching provider is a draft action. Provide its model without executing Codex.
+        codex: {
+          adapter: "codex",
+          command: "/bin/false",
+          probe: false,
+          defaultModel: "gpt-5.4-mini",
+          models: [{ id: "gpt-5.4-mini", label: "gpt-5.4-mini" }],
+        },
+      },
+    },
+  });
+}
+
 test.describe("Workspace draft thinking preferences", () => {
   test.describe.configure({ timeout: 180_000 });
 
@@ -145,7 +186,7 @@ test.describe("Workspace draft thinking preferences", () => {
 
       await expectThinkingSelected(page, "Medium");
     } finally {
-      await workspace.cleanup();
+      await cleanupWorkspace(workspace);
     }
   });
 
@@ -170,6 +211,7 @@ test.describe("Workspace draft thinking preferences", () => {
       await openNewAgentTab(page);
       await expectModeSelected(page, "Approval test");
       await selectModel(page, "gpt-5.4-mini");
+      await expect(page.getByRole("button", { name: "Select model (gpt-5.4-mini)" })).toBeVisible();
 
       await openNewAgentTab(page);
       await reloadWithPersistedPreferences(page);
@@ -177,7 +219,7 @@ test.describe("Workspace draft thinking preferences", () => {
 
       await expectModeSelected(page, "Approval test");
     } finally {
-      await workspace.cleanup();
+      await cleanupWorkspace(workspace);
     }
   });
 
@@ -197,7 +239,7 @@ test.describe("Workspace draft thinking preferences", () => {
       ).toBeVisible({ timeout: 30_000 });
       await expectThinkingSelected(page, "Medium");
     } finally {
-      await workspace.cleanup();
+      await cleanupWorkspace(workspace);
     }
   });
 });
