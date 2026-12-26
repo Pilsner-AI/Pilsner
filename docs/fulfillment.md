@@ -14,6 +14,51 @@ handoff authenticates input from the billing authority; it is not a proof of
 payment from Stripe. Anyone with the handoff key can submit requests to the
 issuer. The license still requires the independent issuer signature.
 
+## Run a bounded worker
+
+On Linux, schedule the three local roles independently using
+`scripts/fulfillment_worker.py` and trusted, absolute binary paths.
+Provision mode-0700 directories for outgoing and incoming artifacts on each
+system. Keep all keys and databases outside those directories.
+
+```sh
+# Billing system after invoice reconciliation
+python3 scripts/fulfillment_worker.py stage --billing BILLING_BINARY --db BILLING_DB \
+  --handoff-key-file HANDOFF_KEY --outbox BILLING_REQUESTS --limit 25
+
+# Issuer system after requests arrive
+python3 scripts/fulfillment_worker.py issue --issuer ISSUER_BINARY --ledger ISSUER_DB \
+  --key-id ID --key-file ISSUER_SIGNING_KEY --handoff-key-file HANDOFF_KEY \
+  --inbox ISSUER_REQUESTS --outbox ISSUER_REPLIES --limit 25
+
+# Billing system after replies arrive
+python3 scripts/fulfillment_worker.py collect --billing BILLING_BINARY --db BILLING_DB \
+  --handoff-key-file HANDOFF_KEY --trust-file LICENSE_PUBLIC_KEYS_JSON \
+  --inbox BILLING_REPLIES --limit 25
+```
+
+Transfer only completed `in_*.json` files through the private authenticated
+channel you control. Preserve mode 0600 and publish complete files atomically
+without overwriting an existing name. Once the destination has durably accepted
+a copy, remove the source copy or archive it outside the spool. Neither billing
+command accepts a signing key, and the issuer command never opens billing's
+database or Stripe configuration.
+
+Each run emits one JSON summary. Check the exit code and failed item IDs.
+Successful inputs are consumed only after the issuer reply is durable or
+billing has imported it. Failures remain in the inbox for retry. If a lost
+reply leaves an invoice pending, staging again reproduces the same request,
+and issuance returns the same license; collecting a duplicate is safe.
+After repairing failed files, retry from the start. To continue past a
+problem item, use `--after` with the summary's `last` value (organization
+for staging, invoice for the other roles). Do not advance a saved cursor
+permanently past failures; return to the start regularly to catch new work.
+Use empty spools after a handoff key rotation, so old authenticated bytes are
+not mistaken for new copies. The worker does not contact Stripe or transfer
+files between hosts.
+
+## Manual handoff
+
 1. In billing, run `pilsner-billing --db BILLING_DB pending-fulfillment` to
    list currently paid invoices awaiting a current license. The list is in
    organization order and accepts `--after ORG` and `--limit 100`.

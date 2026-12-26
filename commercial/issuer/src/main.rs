@@ -291,6 +291,10 @@ fn main() -> Result<()> {
             handoff_key_file,
         } => {
             let handoff = fulfillment::read_key(&handoff_key_file)?;
+            ensure!(
+                &*handoff != key.as_bytes(),
+                "fulfillment and license-signing keys must differ"
+            );
             let request: fulfillment::Request = serde_json::from_slice(&fulfillment::read_file(
                 &request,
                 fulfillment::MAX_REQUEST,

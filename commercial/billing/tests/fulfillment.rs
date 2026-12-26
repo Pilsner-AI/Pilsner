@@ -223,3 +223,182 @@ fn paid_outbox_recovers_lost_reply_and_redelivers_verified_license() {
             .is_err()
     );
 }
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires the locally built issuer binary in PILSNER_TEST_ISSUER_BINARY"]
+fn worker_retries_private_spools_without_duplicate_issuance() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let file = |name| fixture.path().join(name);
+    let requests = file("requests");
+    let replies = file("replies");
+    for spool in [&requests, &replies] {
+        fs::create_dir(spool).unwrap();
+        fs::set_permissions(spool, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let billing_db = file("billing.sqlite");
+    let issuer_db = file("issuer.sqlite");
+    let key_file = file("signing.key");
+    let handoff_file = file("handoff.key");
+    let trust = file("trust.json");
+    let issuer_binary = std::env::var_os("PILSNER_TEST_ISSUER_BINARY").unwrap();
+    let signing = SigningKey::from_bytes(&[22; 32]);
+    let hex = |bytes: &[u8]| {
+        bytes
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    private_file(&key_file, hex(signing.as_bytes()));
+    private_file(&handoff_file, hex(&[24; 32]));
+    private_file(
+        &trust,
+        json!({"fixture":hex(&signing.verifying_key().to_bytes())}).to_string(),
+    );
+
+    let db = Db::open(&billing_db).unwrap();
+    let now = utc_seconds();
+    for org in ["fleet", "zeta"] {
+        db.create_account(org).unwrap();
+        let attempt = db
+            .checkout_attempt(org, pilsner_billing::Interval::Monthly, 2, now - 30)
+            .unwrap();
+        let receipt = Receipt {
+            invoice_id: format!("in_{org}"),
+            organization: org.into(),
+            license_id: format!("license_{org}"),
+            paid_at: now - 30,
+            expires_at: now + 3600,
+            quantity: 2,
+        };
+        db.record(
+            &receipt,
+            &Subscription {
+                customer: format!("cus_{org}"),
+                subscription: format!("sub_{org}"),
+                item: format!("si_{org}"),
+            },
+            pilsner_billing::InvoiceEvidence {
+                attempt: &attempt.reference,
+                period_start: now - 30,
+                recurring: true,
+                replacement_session: None,
+            },
+        )
+        .unwrap();
+    }
+
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/fulfillment_worker.py");
+    let base = |mode| {
+        let mut command = Command::new("python3");
+        command
+            .arg(&script)
+            .arg(mode)
+            .arg("--handoff-key-file")
+            .arg(&handoff_file)
+            .args(["--limit", "1"]);
+        command
+    };
+    let billing = |mode| {
+        let mut command = base(mode);
+        command
+            .arg("--billing")
+            .arg(env!("CARGO_BIN_EXE_pilsner-billing"))
+            .arg("--db")
+            .arg(&billing_db);
+        command
+    };
+    let stage = || {
+        billing("stage")
+            .arg("--outbox")
+            .arg(&requests)
+            .output()
+            .unwrap()
+    };
+    let issue = || {
+        base("issue")
+            .arg("--issuer")
+            .arg(&issuer_binary)
+            .arg("--ledger")
+            .arg(&issuer_db)
+            .args(["--key-id", "fixture"])
+            .arg("--key-file")
+            .arg(&key_file)
+            .arg("--inbox")
+            .arg(&requests)
+            .arg("--outbox")
+            .arg(&replies)
+            .output()
+            .unwrap()
+    };
+    let collect = || {
+        billing("collect")
+            .arg("--inbox")
+            .arg(&replies)
+            .arg("--trust-file")
+            .arg(&trust)
+            .output()
+            .unwrap()
+    };
+    let result = |output| serde_json::from_slice::<Value>(&content(output)).unwrap();
+    let request = requests.join("in_fleet.json");
+    let reply = replies.join("in_fleet.json");
+
+    assert_eq!(result(stage())["processed"], 1);
+    assert!(!requests.join("in_zeta.json").exists());
+    let original_request = fs::read(&request).unwrap();
+    assert_eq!(
+        fs::metadata(&request).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(result(stage())["processed"], 1);
+    assert_eq!(fs::read(&request).unwrap(), original_request);
+
+    let mut altered: Value = serde_json::from_slice(&original_request).unwrap();
+    altered["receipt"]["quantity"] = json!(30);
+    private_file(&request, altered.to_string());
+    let failure = issue();
+    assert!(!failure.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&failure.stdout).unwrap()["failed"][0]["item"],
+        "in_fleet"
+    );
+    assert!(request.exists() && !reply.exists());
+    private_file(&request, &original_request);
+
+    assert_eq!(result(issue())["processed"], 1);
+    assert!(!request.exists());
+    let original_reply = fs::read(&reply).unwrap();
+    fs::remove_file(&reply).unwrap(); // Simulate loss after the issuer committed.
+    assert!(db.license("fleet").unwrap().is_none());
+    assert_eq!(result(stage())["processed"], 1);
+    assert_eq!(fs::read(&request).unwrap(), original_request);
+    assert_eq!(result(issue())["processed"], 1);
+    assert_eq!(fs::read(&reply).unwrap(), original_reply);
+
+    let mut corrupted: Value = serde_json::from_slice(&original_reply).unwrap();
+    corrupted["signed_license"] = json!("altered");
+    private_file(&reply, corrupted.to_string());
+    assert!(!collect().status.success());
+    assert!(db.license("fleet").unwrap().is_none() && reply.exists());
+    private_file(&reply, &original_reply);
+    assert_eq!(result(collect())["published"], 1);
+    assert!(!reply.exists());
+    let published = db.license("fleet").unwrap().unwrap();
+    private_file(&reply, &original_reply);
+    assert_eq!(result(collect())["duplicates"], 1);
+    assert_eq!(db.license("fleet").unwrap().unwrap(), published);
+
+    // The other organization progresses after the first entitlement leaves the queue.
+    assert_eq!(result(stage())["last"], "zeta");
+    assert_eq!(result(issue())["last"], "in_zeta");
+    assert_eq!(result(collect())["last"], "in_zeta");
+    assert!(db.pending_fulfillment("", 100).unwrap().is_empty());
+    let ledger = rusqlite::Connection::open(&issuer_db).unwrap();
+    let count: i64 = ledger
+        .query_row("SELECT COUNT(*) FROM billing_receipts", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 2);
+}
