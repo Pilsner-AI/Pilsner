@@ -159,6 +159,51 @@ impl Scope {
         })
     }
 
+    fn creation_key(&self) -> String {
+        format!("hub-execution-wire-{}-{}", self.worker.id, self.run)
+    }
+
+    async fn recover(&self, host: &Host, principal: &access::Principal) -> Result<Option<Value>> {
+        let key = self.creation_key();
+        let Some(agent) = host.db.call(move |db| db.hub_execution_agent(&key)).await? else {
+            return Ok(None);
+        };
+        let snapshot = self.snapshot(host, principal, &agent.id).await?;
+        Ok(Some(snapshot))
+    }
+
+    async fn snapshot(
+        &self,
+        host: &Host,
+        principal: &access::Principal,
+        id: &str,
+    ) -> Result<Value> {
+        principal.check(
+            host.policy.as_ref(),
+            "agent.get",
+            &json!({
+                "id":id, "agentId":id, "workspaceId":self.binding.workspace,
+            }),
+        )?;
+        let snapshot = timeline::snapshot_for(host, id.to_owned()).await?;
+        ensure!(
+            snapshot["workspaceId"] == self.binding.workspace
+                && snapshot["provider"] == self.binding.agent.provider
+                && snapshot["cwd"] == self.cwd,
+            DENIED
+        );
+        Ok(snapshot)
+    }
+
+    fn update_frame(&self, snapshot: &Value) -> Value {
+        session_frame(
+            "hub.execution.agent.update",
+            json!({
+                "executionId":self.binding.run_id,"agentId":snapshot["id"],"agent":snapshot,
+            }),
+        )
+    }
+
     fn matches_settings(&self, m: &Value) -> bool {
         let config = self.settings();
         ["provider", "model", "modeId", "thinkingOptionId"]
@@ -247,6 +292,19 @@ async fn session(socket: axum::extract::ws::WebSocket, host: Arc<Host>, mut scop
             _ = shutdown.changed() => break,
             _ = verify.tick() => {
                 if scope.confirm(&host).await.is_err() { break }
+                if agent_id.is_none() {
+                    match scope.recover(&host, &principal).await {
+                        Ok(Some(snapshot)) => {
+                            agent_id = snapshot["id"].as_str().map(str::to_owned);
+                            if scope.check(&host).await.is_err()
+                                || send(&mut ws, scope.update_frame(&snapshot)).await.is_err()
+                            { break }
+                            previous_agent = snapshot;
+                        }
+                        Ok(None) => {}
+                        Err(_) => break,
+                    }
+                }
             }
             request = ws.recv() => {
                 let Some(Ok(Message::Text(text))) = request else { break };
@@ -270,18 +328,25 @@ async fn session(socket: axum::extract::ws::WebSocket, host: Arc<Host>, mut scop
                             "error":{"code":"create_failed","message":"Agent launch refused"}});
                         if scope.matches_run(m) && scope.matches_settings(m) && m["cwd"] == scope.cwd
                             && m["prompt"] == scope.binding.prompt && !scope.binding.prompt.trim().is_empty()
-                            && validated(&host, &principal, &scope).await.is_ok()
-                            && scope.confirm(&host).await.is_ok()
                         {
                             let mut args = scope.settings();
                             args["prompt"] = json!(scope.binding.prompt);
-                            let key = format!("hub-execution-wire-{}-{}", scope.worker.id, scope.run);
-                            if let Ok(created) = host.dispatch(&principal, "agent.run", json!({"args":args}), key).await
-                                && let Some(id) = created["agent"]["id"].as_str()
-                                && let Ok(snapshot) = timeline::snapshot_for(&host, id.to_owned()).await
-                            {
-                                agent_id = Some(id.to_owned());
-                                result["agentId"] = json!(id);
+                            let snapshot = match scope.recover(&host, &principal).await {
+                                Ok(None) if validated(&host, &principal, &scope).await.is_ok()
+                                    && scope.confirm(&host).await.is_ok() =>
+                                {
+                                    // Registration precedes provider I/O. If launch reports an
+                                    // error after commit, the receipt still identifies this agent.
+                                    let _ = Box::pin(host.run_agent(
+                                        &principal, json!({"args":args}), scope.creation_key(), true,
+                                    )).await;
+                                    scope.recover(&host, &principal).await
+                                }
+                                result => result,
+                            };
+                            if let Ok(Some(snapshot)) = snapshot {
+                                agent_id = snapshot["id"].as_str().map(str::to_owned);
+                                result["agentId"] = snapshot["id"].clone();
                                 result["agent"] = snapshot;
                                 result["success"] = json!(true);
                                 result["error"] = Value::Null;
@@ -296,10 +361,22 @@ async fn session(socket: axum::extract::ws::WebSocket, host: Arc<Host>, mut scop
                             _ => break,
                         };
                         let mut success = false;
-                        if let Some(id) = agent_id.as_ref().filter(|_| scope.matches_run(m)) {
-                            let target = json!({"id":id, "workspaceId":scope.binding.workspace});
-                            if principal.check(host.policy.as_ref(), action, &target).is_ok() {
-                                success = host.dispatch(&principal, action, target, format!("hub-control-{}", Uuid::new_v4())).await.is_ok();
+                        if scope.matches_run(m) {
+                            let snapshot = if let Some(id) = agent_id.as_ref() {
+                                scope.snapshot(&host, &principal, id).await.map(Some)
+                            } else {
+                                scope.recover(&host, &principal).await
+                            };
+                            if let Ok(Some(snapshot)) = snapshot
+                                && let Some(id) = snapshot["id"].as_str()
+                            {
+                                agent_id = Some(id.to_owned());
+                                let target = json!({"id":id, "workspaceId":scope.binding.workspace});
+                                if principal.check(host.policy.as_ref(), action, &target).is_ok()
+                                    && scope.confirm(&host).await.is_ok()
+                                {
+                                    success = host.dispatch(&principal, action, target, format!("hub-control-{}", Uuid::new_v4())).await.is_ok();
+                                }
                             }
                         }
                         session_frame("hub.execution.control.response", json!({
@@ -315,23 +392,17 @@ async fn session(socket: axum::extract::ws::WebSocket, host: Arc<Host>, mut scop
                 let Ok(event) = update else { break };
                 let id = agent_id.as_deref().unwrap_or_default();
                 if event["agentId"] != id && event["agent_id"] != id && event["archiveChanged"] != "agents" { continue }
-                if scope.check(&host).await.is_err()
-                    || principal.check(host.policy.as_ref(), "agent.get", &json!({"id":id,"workspaceId":scope.binding.workspace})).is_err()
-                { break }
+                let Ok(snapshot) = scope.snapshot(&host, &principal, id).await else { break };
+                if scope.check(&host).await.is_err() { break }
                 if let Ok(Some(frame)) = timeline::as_frame(&event, &scope.binding.agent.provider, "", timeline::ItemCapabilities::default()) {
                     let frame = session_frame("hub.execution.agent.stream", json!({
                         "executionId":scope.binding.run_id,"agentId":id,"event":frame["message"]["payload"]["event"],
                     }));
                     if send(&mut ws, frame).await.is_err() { break }
                 }
-                if let Ok(snapshot) = timeline::snapshot_for(&host, id.to_owned()).await
-                    && previous_agent != snapshot
-                {
+                if previous_agent != snapshot {
                     previous_agent = snapshot;
-                    let frame = session_frame("hub.execution.agent.update", json!({
-                        "executionId":scope.binding.run_id,"agentId":id,"agent":previous_agent,
-                    }));
-                    if send(&mut ws, frame).await.is_err() { break }
+                    if send(&mut ws, scope.update_frame(&previous_agent)).await.is_err() { break }
                 }
             }
         }

@@ -307,7 +307,7 @@ impl Host {
         }
         if action == "agent.run" {
             // Managed checkout creation can re-enter dispatch for its initial agent.
-            return Box::pin(self.run_agent(principal, args, key)).await;
+            return Box::pin(self.run_agent(principal, args, key, false)).await;
         }
         if mcp_create::handles(action) {
             return self.mcp_create(principal, args, key).await;
@@ -757,6 +757,7 @@ impl Host {
                     notify,
                     environment,
                     registration,
+                    hub_execution,
                 } = attribution.unwrap_or_default();
                 let provider = string(&args, "provider")?;
                 let tool_policy = args
@@ -886,7 +887,13 @@ impl Host {
                         } else {
                             None
                         };
-                        let (agent, created) = db.create_agent_with_id(
+                        let create = if hub_execution {
+                            pilsner_storage::Store::create_hub_execution_agent
+                        } else {
+                            pilsner_storage::Store::create_agent_with_id
+                        };
+                        let (agent, created) = create(
+                            db,
                             identity,
                             Agent {
                                 id: String::new(),

@@ -168,6 +168,20 @@ impl Store {
             .exists([key])?)
     }
 
+    /// Only the dedicated Hub launch path writes this receipt kind.
+    pub fn hub_execution_agent(&self, key: &str) -> Result<Option<Agent>> {
+        let id: Option<String> = self
+            .0
+            .query_row(
+                "SELECT resource_id FROM operations
+             WHERE kind='hub_execution_agent' AND key=?1 AND phase='created'",
+                [key],
+                |row| row.get(0),
+            )
+            .optional()?;
+        id.map(|id| self.agent(&id)).transpose()
+    }
+
     /// Check an opt-in ID before the daemon performs implicit directory setup.
     /// The creation transaction still checks the receipt digest and ID itself.
     pub fn selected_agent_workspace(
@@ -493,6 +507,41 @@ impl Store {
         parts: &PromptParts,
         launch: LaunchSettings<'_>,
     ) -> Result<(Agent, bool)> {
+        self.create_agent_with_receipt("agent", identity, agent, initial, client_id, parts, launch)
+    }
+
+    pub fn create_hub_execution_agent(
+        &mut self,
+        identity: CreationIdentity<'_>,
+        agent: Agent,
+        initial: Option<&str>,
+        client_id: Option<&str>,
+        parts: &PromptParts,
+        launch: LaunchSettings<'_>,
+    ) -> Result<(Agent, bool)> {
+        ensure!(identity.requested.is_none() && initial.is_some());
+        self.create_agent_with_receipt(
+            "hub_execution_agent",
+            identity,
+            agent,
+            initial,
+            client_id,
+            parts,
+            launch,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn create_agent_with_receipt(
+        &mut self,
+        kind: &str,
+        identity: CreationIdentity<'_>,
+        agent: Agent,
+        initial: Option<&str>,
+        client_id: Option<&str>,
+        parts: &PromptParts,
+        launch: LaunchSettings<'_>,
+    ) -> Result<(Agent, bool)> {
         let key = identity.key;
         let LaunchSettings {
             tool_policy,
@@ -544,7 +593,20 @@ impl Store {
         }
         parts.bind(&mut body)?;
         let tx = self.0.transaction()?;
-        let (id, new) = creation_receipt(&tx, "agent", identity, &body, "agt")?;
+        if kind == "hub_execution_agent"
+            && !tx
+                .prepare_cached("SELECT 1 FROM operations WHERE kind=?1 AND key=?2")?
+                .exists(params![kind, key])?
+        {
+            // Older adapters used the shared kind. A matching key cannot prove
+            // its origin, and creating another agent could duplicate the job.
+            ensure!(
+                !tx.prepare_cached("SELECT 1 FROM operations WHERE kind='agent' AND key=?1")?
+                    .exists([key])?,
+                "execution already has an unscoped creation receipt"
+            );
+        }
+        let (id, new) = creation_receipt(&tx, kind, identity, &body, "agt")?;
         if new {
             ensure!(
                 tx.prepare("SELECT 1 FROM workspaces WHERE id=?1 AND archived=0")?
@@ -605,13 +667,15 @@ impl Store {
                 tx.execute("UPDATE agents SET status='initializing' WHERE id=?1", [&id])?;
             }
             tx.execute(
-                "UPDATE operations SET phase='created' WHERE kind='agent' AND key=?1",
-                [key],
+                "UPDATE operations SET phase='created' WHERE kind=?1 AND key=?2",
+                params![kind, key],
             )?;
-            tx.execute(
-                "UPDATE operations SET phase='created' WHERE kind='run_workspace' AND key=?1",
-                [key],
-            )?;
+            if kind == "agent" {
+                tx.execute(
+                    "UPDATE operations SET phase='created' WHERE kind='run_workspace' AND key=?1",
+                    [key],
+                )?;
+            }
         }
         tx.commit()?;
         Ok((self.agent(&id)?, new))

@@ -45,6 +45,49 @@ fn prepare(db: &mut Store) -> anyhow::Result<Agent> {
 }
 
 #[test]
+fn hub_execution_receipts_are_private_and_durable() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("host.db");
+    let mut db = Store::open(&path)?;
+    let mut draft = prepare(&mut db)?;
+    draft.id.clear();
+    let launch = |db: &mut Store, key| {
+        db.create_hub_execution_agent(
+            CreationIdentity {
+                key,
+                requested: None,
+            },
+            draft.clone(),
+            Some("hub prompt"),
+            None,
+            &PromptParts::default(),
+            LaunchSettings::default(),
+        )
+    };
+
+    let key = "hub-execution-wire-legacy";
+    db.create_agent(key, draft.clone(), Some("hub prompt"))?;
+    assert!(db.hub_execution_agent(key)?.is_none());
+    assert!(launch(&mut db, key).is_err());
+
+    let key = "hub-execution-wire-current";
+    let (agent, created) = launch(&mut db, key)?;
+    assert!(created);
+    assert!(!db.has_agent_receipt(key)?);
+    let (unrelated, _) = db.create_agent(key, draft.clone(), Some("hub prompt"))?;
+    assert_ne!(agent.id, unrelated.id);
+    drop(db);
+
+    let mut db = Store::open(&path)?;
+    assert_eq!(db.hub_execution_agent(key)?.unwrap().id, agent.id);
+    let (same, created) = launch(&mut db, key)?;
+    assert!(!created);
+    assert_eq!(same.id, agent.id);
+    assert_eq!(db.pending(&agent.id)?.len(), 1);
+    Ok(())
+}
+
+#[test]
 fn private_instructions_are_atomic_bound_to_the_provider_and_not_projected() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("host.db");

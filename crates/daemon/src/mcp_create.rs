@@ -24,6 +24,7 @@ pub(super) struct Attribution {
     pub(super) parent_id: Option<String>,
     pub(super) notify: Option<agent_completion::Request>,
     pub(super) environment: Option<BTreeMap<String, String>>,
+    pub(super) hub_execution: bool,
 }
 
 impl Attribution {
@@ -33,6 +34,7 @@ impl Attribution {
             parent_id: Some(parent.id),
             environment: None,
             registration: None,
+            hub_execution: false,
         }
     }
 }
@@ -266,6 +268,7 @@ impl Host {
         actor: &Principal,
         request: Value,
         key: String,
+        hub_execution: bool,
     ) -> Result<Value> {
         let Request {
             workspace,
@@ -487,6 +490,7 @@ impl Host {
             notify: None,
             environment,
             registration: None,
+            hub_execution,
         });
         let agent =
             Box::pin(self.dispatch_with_attribution(actor, "agent.create", args, key, attribution))
