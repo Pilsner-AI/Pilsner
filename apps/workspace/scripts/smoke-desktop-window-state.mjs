@@ -137,8 +137,11 @@ try {
     .filter({ hasText: "Orchard", visible: true }).first().click();
   const address = first.getByRole("textbox", { name: "Browser URL" }).filter({ visible: true }).first();
   for (const name of ["one", "two"]) {
+    const guests = first.locator("webview[data-registered-partition]");
+    const nextGuest = await guests.count();
     await first.getByTestId("workspace-new-tab-button").filter({ visible: true }).first().click();
     await first.getByRole("menuitem", { name: /Browser/i }).first().click();
+    await guests.nth(nextGuest).waitFor({ state: "attached" });
     await address.fill(url(name));
     await address.press("Enter");
     await waitFor(() => (visits.get("/" + name) ?? 0) > 0, "the guest loads its page");

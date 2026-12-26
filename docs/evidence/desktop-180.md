@@ -18,6 +18,8 @@ measure the OS's runtime sandbox enforcement.
 Focused Desktop Vitest coverage passed 380 tests, with one skip
 (37 suites). The active launcher Node tests passed 16 more tests across
 navigation, renderer routes, the stdio ticket bridge and window state.
+The renderer's browser, desktop daemon and diagnostics suites passed all
+108 tests after aligning three inherited brand assertions with Pilsner.
 The unfiltered legacy Desktop tree was not green: Vitest also picked up
 Playwright specs and inherited tests that depend on the retired Node
 CLI/server tree or legacy packaging metadata.
@@ -32,9 +34,20 @@ qualified Electron renderer passed browser inventory, ARIA observation and the
 scoped tunnel. That package also verified real second-process project opens,
 one-time route delivery to the correct window, and per-window native controls.
 
+The fresh Electron overlay export passed the asset size check and the unpacked
+package build succeeded. The resulting package passed real ARIA observation and
+bounded waits, default-off automation, scoped browser tunneling, separate guest
+profiles, multiple windows, renderer recovery, and native dialogs. The adjacent
+CLI opened the requested agent or workspace, and a daemon restart preserved the
+unsent draft. Native window geometry, browser menu accelerators and Force Reload
+passed after the fixture waited for each guest to register before navigating it.
+
 Raw logs are under `/srv/meshify/.meshify-work/build/pilsner/evidence`.
+`desktop-180-electron-export.log` and `desktop-180-electron-package.log` record
+the fresh export and build; its test logs use the `desktop-180-electron-` prefix.
 `desktop-180-unit-qualified.log` and `desktop-180-launcher-unit.log` record
-the focused suites. The Node-API and Wasm projection comparison is
+the focused suites, and `desktop-180-renderer-unit-final.log` records the
+renderer tests. The Node-API and Wasm projection comparison is
 `desktop-180-projections.log`. The native fixtures use the
 `desktop-180-fresh-` prefix. The Electron compatibility fixture logs are
 `desktop-180-compat-browser-inventory-observe.log`,
