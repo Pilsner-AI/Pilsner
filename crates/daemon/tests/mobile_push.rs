@@ -8,8 +8,12 @@ use futures_util::{SinkExt, StreamExt};
 use pilsner_client::{Auth, Client};
 use pilsner_daemon::{init_home, serve};
 use serde_json::{Value, json};
-use std::{fs, time::Duration};
-use tokio::{net::TcpStream, time::timeout};
+use std::{fs, os::unix::fs::PermissionsExt, time::Duration};
+use tokio::{
+    io::AsyncReadExt,
+    net::{TcpStream, UnixListener},
+    time::{sleep, timeout},
+};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
 
 const A: &str = "ExpoPushToken[synthetic-device-a]";
@@ -106,6 +110,118 @@ impl Wire {
         self.expect("pong", Some("barrier")).await?;
         Ok(())
     }
+}
+
+#[tokio::test]
+async fn local_adapter_receives_only_opted_in_generic_alerts() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let home = temp.path().join("host");
+    let checkout = temp.path().join("checkout");
+    fs::create_dir(&checkout)?;
+    init_home(&home)?;
+    let producer = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/provider_children_fixture.py")
+        .canonicalize()?;
+    let mut config = json!({
+        "listen":"127.0.0.1:0","relayEnabled":false,"providers":{
+            "codex":{"command":"python3","args":["-B", producer],"probe":false},
+            "claude":{"disabled":true},"copilot":{"disabled":true},"omp":{"disabled":true},
+            "opencode":{"disabled":true},"pi":{"disabled":true},
+        },
+    });
+    let file = home.join("config.json");
+    fs::write(&file, serde_json::to_vec(&config)?)?;
+    let host = DaemonFixture::start(&home, serve(home.clone(), None, None)).await?;
+    let url = format!("ws://{}/ws", host.endpoint.listen);
+    let credential = fs::read_to_string(home.join("runtime/local-credential"))?;
+    let mut a = Wire::open(&url, &credential, "adapter-a", "mobile").await?;
+    a.register(A).await?; // Legacy registrations include agent finished events.
+    a.barrier().await?;
+    let mut b = Wire::open(&url, &credential, "adapter-b", "mobile").await?;
+    b.session(json!({"type":"register_push_token","token":B,"preferences":{}}))
+        .await?; // Explicit defaults exclude agent finished events.
+    b.barrier().await?;
+    let mut revoked = Wire::open(&url, &credential, "adapter-revoked", "mobile").await?;
+    revoked
+        .session(json!({"type":"register_push_token","token":NEW,
+            "preferences":{"events":{"agentFinished":true}}}))
+        .await?;
+    revoked.unregister(NEW).await?;
+
+    let socket = home.join("identity/mobile-push.sock");
+    let adapter = UnixListener::bind(&socket)?;
+    fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))?;
+    let mut control = Wire::open(&url, &credential, "adapter-control", "cli").await?;
+    let mut client = Client::connect(&url, Auth::Local(credential)).await?;
+    let workspace = client
+        .request("workspace.create", json!({"cwd":checkout}))
+        .await?;
+    let finish = async |client: &mut Client, title: &str| -> Result<()> {
+        let agent = client
+            .request(
+                "agent.create",
+                json!({"title":title,"workspaceId":workspace["id"],"provider":"codex"}),
+            )
+            .await?;
+        client
+            .request(
+                "agent.send",
+                json!({"id":agent["id"],"prompt":"Discover children"}),
+            )
+            .await?;
+        let id = agent["id"].as_str().context("missing fixture agent")?;
+        timeout(Duration::from_secs(10), async {
+            loop {
+                let db = home.join("data/pilsner.db");
+                if pilsner_storage::Store::read_snapshot(&db, |store| store.agent(id))?
+                    .attention_reason
+                    .as_deref()
+                    == Some("finished")
+                {
+                    return Ok(());
+                }
+                sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .context("synthetic provider did not finish")?
+    };
+    finish(&mut client, "disabled private name").await?;
+    assert!(
+        timeout(Duration::from_millis(250), adapter.accept())
+            .await
+            .is_err()
+    );
+
+    config["mobilePushDelivery"] = json!(true);
+    fs::write(&file, serde_json::to_vec(&config)?)?;
+    control
+        .session(json!({"type":"daemon.config.reload.request","requestId":"enable"}))
+        .await?;
+    let reply = control
+        .expect("daemon.config.reload.response", Some("enable"))
+        .await?;
+    assert_eq!(
+        reply["payload"]["appliedPaths"],
+        json!(["mobilePushDelivery"])
+    );
+    finish(&mut client, "enabled private name").await?;
+    let (stream, _) = timeout(Duration::from_secs(5), adapter.accept())
+        .await
+        .context("local adapter received no handoff")??;
+    let mut payload = Vec::new();
+    timeout(
+        Duration::from_secs(2),
+        stream.take(320 * 1024).read_to_end(&mut payload),
+    )
+    .await??;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&payload)?,
+        json!({"version":1,"tokens":[A],"title":"Pilsner","body":"Open Pilsner to view activity."})
+    );
+    drop((a, b, revoked, control));
+    host.stop(&mut client).await?;
+    Ok(())
 }
 
 #[tokio::test]

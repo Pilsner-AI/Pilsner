@@ -224,6 +224,7 @@ pub struct Config {
     pub idle_runtime_cleanup: bool,
     pub voice_input: bool,
     pub speech_enabled: bool,
+    pub mobile_push_delivery: bool,
     pub(crate) tools: super::orchestration_tools::Tools,
     pub providers: BTreeMap<String, ProviderConfig>,
     #[serde(default, skip_serializing)]
@@ -248,6 +249,7 @@ impl Default for Config {
             idle_runtime_cleanup: true,
             voice_input: false,
             speech_enabled: true,
+            mobile_push_delivery: false,
             tools: Default::default(),
             providers: BTreeMap::new(),
             agent_profiles: Vec::new(),
@@ -292,6 +294,10 @@ impl Config {
     fn parse(bytes: &[u8]) -> Result<Self> {
         let config: Self = serde_json::from_slice(bytes).context("invalid Pilsner config.json")?;
         let _: std::net::SocketAddr = config.listen.parse()?;
+        ensure!(
+            !config.mobile_push_delivery || cfg!(unix),
+            "mobilePushDelivery requires a Unix host"
+        );
         if let Some(hostnames) = &config.hostnames {
             hostnames.validate()?;
         }

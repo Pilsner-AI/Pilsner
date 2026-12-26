@@ -1,4 +1,7 @@
 //! Private local reader for custom mobile notification senders.
+#[cfg(unix)]
+pub(crate) mod delivery;
+
 use anyhow::{Context, Result};
 use ring::{
     aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey},

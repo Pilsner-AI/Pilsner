@@ -80,6 +80,10 @@ impl Host {
             ("forge", next.config.forge != current.config.forge),
             ("hostnames", next.hostnames != current.hostnames),
             (
+                "mobilePushDelivery",
+                next.mobile_push_delivery != current.mobile_push_delivery,
+            ),
+            (
                 "idleRuntimeCleanup",
                 next.idle_runtime_cleanup != current.idle_runtime_cleanup,
             ),

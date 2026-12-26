@@ -442,6 +442,8 @@ async fn serve_inner(
         files: Default::default(),
         index: Default::default(),
     });
+    #[cfg(unix)]
+    let push_monitor = mobile_push::delivery::start(host.clone());
     if let Ok(Some(client)) = host.existing_worker().await {
         let _ = host.observe_terminals(&client).await;
     }
@@ -572,6 +574,8 @@ async fn serve_inner(
         .await;
     operational_log::shutdown();
     host.request_stop();
+    #[cfg(unix)]
+    push_monitor.await?;
     // Let active clones reap Git and record interruption before closing the database.
     let _ = tokio::time::timeout(
         Duration::from_secs(10),

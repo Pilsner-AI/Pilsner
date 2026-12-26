@@ -21,6 +21,20 @@ pub(super) struct Socket {
 }
 
 impl Presence {
+    #[cfg(unix)]
+    pub(super) fn has_recent_subscriber(&self, terminal: bool) -> bool {
+        let now = chrono::Utc::now().timestamp_millis();
+        self.0.lock().unwrap().values().any(|state| {
+            (if terminal {
+                state.terminals
+            } else {
+                state.enabled
+            }) && state
+                .last
+                .is_some_and(|at| now.saturating_sub(at) <= 180_000)
+        })
+    }
+
     pub fn connect(&self) -> Socket {
         let id = pilsner_domain::id("socket");
         self.0
