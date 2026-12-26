@@ -5208,7 +5208,7 @@ export const AgentStreamMessageSchema = z.object({
     agentId: z.string(),
     event: AgentStreamEventPayloadSchema,
     timestamp: z.string(),
-    // Present for timeline events. Maps 1:1 to canonical in-memory timeline rows.
+    // Present for sequenced timeline and durable lifecycle events.
     seq: z.number().int().nonnegative().optional(),
     epoch: z.string().optional(),
   }),

@@ -200,7 +200,7 @@ test.describe("Agent message rewind", () => {
     const agent = await seedMockAgentWorkspace({
       repoPrefix: "message-rewind-reload-archive-",
       title: "Message rewind reload archive",
-      model: "e2e-fast-stream",
+      model: "ten-second-stream",
     });
 
     try {

@@ -368,11 +368,9 @@ pub(super) fn as_frame(
             json!({"type":"timeline","provider":provider,"item":it})
         }
     };
-    let mut payload = json!({"agentId":e.agent_id,"timestamp":e.at,"event":event});
-    if event["type"] == "timeline" {
-        payload["seq"] = json!(e.seq);
-        payload["epoch"] = json!(epoch);
-    }
+    // Lifecycle events occupy durable sequence positions even when they render no row.
+    let payload =
+        json!({"agentId":e.agent_id,"timestamp":e.at,"event":event,"seq":e.seq,"epoch":epoch});
     Ok(Some(session_frame("agent_stream", payload)))
 }
 

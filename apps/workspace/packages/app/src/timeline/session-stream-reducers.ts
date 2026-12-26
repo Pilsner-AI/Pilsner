@@ -1717,6 +1717,16 @@ export interface CreateAgentStreamReducerQueueInput {
   cancelFlush: (id: number) => void;
 }
 
+function isSequencedStreamEvent(event: AgentStreamEventPayload): boolean {
+  return (
+    event.type === "timeline" ||
+    event.type === "thread_started" ||
+    event.type === "turn_completed" ||
+    event.type === "turn_canceled" ||
+    event.type === "turn_failed"
+  );
+}
+
 function processTimelineSequencingGate(input: {
   event: AgentStreamEventPayload;
   seq: number | undefined;
@@ -1733,7 +1743,7 @@ function processTimelineSequencingGate(input: {
     resetLiveTimeline: false,
     sideEffects: [],
   };
-  if (event.type !== "timeline" || typeof seq !== "number" || typeof epoch !== "string") {
+  if (!isSequencedStreamEvent(event) || typeof seq !== "number" || typeof epoch !== "string") {
     return base;
   }
   const decision =
@@ -1969,8 +1979,10 @@ function liveTimelinePosition({
 }: AgentStreamReducerEvent): TimelineBatchPosition | null {
   if (typeof epoch !== "string" || typeof seq !== "number") return null;
   if (event.type === "rewind") return { kind: "rewind", epoch, seq };
-  if (event.type !== "timeline") return null;
-  return { kind: event.item.type === "provider_switch" ? "barrier" : "timeline", epoch, seq };
+  if (!isSequencedStreamEvent(event)) return null;
+  const kind =
+    event.type === "timeline" && event.item.type !== "provider_switch" ? "timeline" : "barrier";
+  return { kind, epoch, seq };
 }
 
 export function processAgentStreamEvents(

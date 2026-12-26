@@ -4880,6 +4880,22 @@ describe("conversation rewind", () => {
     expect(replayed.cursor.endSeq).toBe(7);
   });
 
+  it("advances through a durable completion before an adjacent rewind", () => {
+    const loaded = loadAB();
+    const completed = makeStreamReducerEvent({ type: "turn_completed", provider: "mock" }, 5);
+
+    const settled = live(loaded, [completed]);
+    expect(conversation(settled)).toEqual(conversation(loaded));
+    expect(settled.cursor.endSeq).toBe(5);
+
+    const rewound = live(loaded, [completed, rewindEvent({ seq: 6, retireFromSeq: 3 })]);
+
+    expect(conversation(rewound)).toEqual(["A", "reply A"]);
+    expect(rewound.tail[0]).toBe(loaded.tail[0]);
+    expect(rewound.cursor).toMatchObject({ epoch: "epoch-1", startSeq: 1, endSeq: 6 });
+    expect(rewound.sideEffects).toEqual([]);
+  });
+
   it("does not let an old page resurrect B after the rewind applied", () => {
     const rewound = live(loadAB(), [rewindEvent(rewindB), ...promptC]);
 
