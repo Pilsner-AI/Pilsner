@@ -138,13 +138,18 @@ mod tests {
         {
             let old = Connection::open(&database)?;
             old.execute_batch(
-                "DROP TABLE mobile_push_registrations;
+                "ALTER TABLE queue DROP COLUMN turn_trigger;
+                 DROP TABLE mobile_push_registrations;
                  UPDATE host SET min_reader=29; PRAGMA user_version=29;",
             )?;
         }
         let mut store = Store::open_with_backups(&database, &backups)?;
         let previous = std::fs::read_dir(&backups)?.next().unwrap()?.path();
         let old = Connection::open(previous)?;
+        assert!(
+            !old.prepare("SELECT 1 FROM pragma_table_info('queue') WHERE name='turn_trigger'")?
+                .exists([])?
+        );
         assert_eq!(
             old.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?,
             29
