@@ -105,8 +105,7 @@ impl<'a> Iterator for BasicFormattedToPlainIndexed<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         while !self.capture.is_empty() {
             let index = self.index;
-            let Some((before, after)) = self.capture.split_once('\x1b')
-            else {
+            let Some((before, after)) = self.capture.split_once('\x1b') else {
                 self.index += self.capture.len();
                 return Some((index, core::mem::take(&mut self.capture)));
             };

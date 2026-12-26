@@ -449,11 +449,9 @@ impl Screen {
             crate::term::HideCursor::new(self.hide_cursor())
                 .write_buf(contents);
         }
-        let prev_attrs = self.grid().write_contents_diff(
-            contents,
-            prev.grid(),
-            prev.attrs,
-        );
+        let prev_attrs =
+            self.grid()
+                .write_contents_diff(contents, prev.grid(), prev.attrs);
         self.attrs.write_escape_code_diff(contents, &prev_attrs);
     }
 
@@ -513,14 +511,10 @@ impl Screen {
     }
 
     fn write_input_mode_formatted(&self, contents: &mut String) {
-        crate::term::ApplicationKeypad::new(
-            self.mode(MODE_APPLICATION_KEYPAD),
-        )
-        .write_buf(contents);
-        crate::term::ApplicationCursor::new(
-            self.mode(MODE_APPLICATION_CURSOR),
-        )
-        .write_buf(contents);
+        crate::term::ApplicationKeypad::new(self.mode(MODE_APPLICATION_KEYPAD))
+            .write_buf(contents);
+        crate::term::ApplicationCursor::new(self.mode(MODE_APPLICATION_CURSOR))
+            .write_buf(contents);
         crate::term::BracketedPaste::new(self.mode(MODE_BRACKETED_PASTE))
             .write_buf(contents);
         crate::term::MouseProtocolMode::new(
@@ -533,11 +527,8 @@ impl Screen {
             MouseProtocolEncoding::Default,
         )
         .write_buf(contents);
-        crate::term::CursorStyle::new(
-            self.cursor_style,
-            CursorStyle::Default,
-        )
-        .write_buf(contents);
+        crate::term::CursorStyle::new(self.cursor_style, CursorStyle::Default)
+            .write_buf(contents);
     }
 
     /// Returns terminal escape sequences sufficient to change the previous
@@ -567,8 +558,7 @@ impl Screen {
             )
             .write_buf(contents);
         }
-        if self.mode(MODE_BRACKETED_PASTE) != prev.mode(MODE_BRACKETED_PASTE)
-        {
+        if self.mode(MODE_BRACKETED_PASTE) != prev.mode(MODE_BRACKETED_PASTE) {
             crate::term::BracketedPaste::new(self.mode(MODE_BRACKETED_PASTE))
                 .write_buf(contents);
         }
@@ -613,10 +603,8 @@ impl Screen {
 
     fn write_attributes_formatted(&self, contents: &mut String) {
         crate::term::ClearAttrs.write_buf(contents);
-        self.attrs.write_escape_code_diff(
-            contents,
-            &crate::attrs::Attrs::default(),
-        );
+        self.attrs
+            .write_escape_code_diff(contents, &crate::attrs::Attrs::default());
     }
 
     /// Returns the current cursor position of the terminal.
@@ -991,8 +979,7 @@ impl<CB: crate::Callbacks> WrappedScreen<CB> {
     ) -> impl FnMut(&crate::row::Row) + 'cb {
         let is_alternate = screen.mode(MODE_ALTERNATE_SCREEN);
         move |row| {
-            callbacks
-                .on_scroll(crate::capture::RowContents(row), is_alternate);
+            callbacks.on_scroll(crate::capture::RowContents(row), is_alternate);
         }
     }
 
@@ -1031,7 +1018,11 @@ impl<CB: crate::Callbacks> WrappedScreen<CB> {
             screen.cluster = crate::grapheme::Cluster::default();
             return;
         }
-        let width = if next.joins() && pos.col > 0 { 0 } else { columns };
+        let width = if next.joins() && pos.col > 0 {
+            0
+        } else {
+            columns
+        };
         screen.cluster = next;
 
         // base_pos will always be set to a valid cell, so
@@ -1094,10 +1085,15 @@ impl<CB: crate::Callbacks> WrappedScreen<CB> {
             if !cell_was_wide && cell_is_wide {
                 // Save the whole grapheme before a bottom-edge wrap
                 // scrolls the original row away.
-                let widened = screen.grid().drawing_cell(base_pos).unwrap().clone();
+                let widened =
+                    screen.grid().drawing_cell(base_pos).unwrap().clone();
                 let wraps = pos.col == screen.grid().size().cols();
                 if wraps {
-                    screen.grid_mut().drawing_cell_mut(base_pos).unwrap().clear(attrs);
+                    screen
+                        .grid_mut()
+                        .drawing_cell_mut(base_pos)
+                        .unwrap()
+                        .clear(attrs);
                 }
                 let on_row = Self::on_row(screen, &mut self.callbacks);
                 screen.grid_mut().col_wrap(1, wraps, on_row);

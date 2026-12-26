@@ -143,10 +143,7 @@ impl<CB: crate::Callbacks> vte::Perform for crate::screen::WrappedScreen<CB> {
             },
             Some(b' ') => match c {
                 'q' => {
-                    self.decscusr(
-                        canonicalize_params_1(params, 0),
-                        unhandled,
-                    );
+                    self.decscusr(canonicalize_params_1(params, 0), unhandled);
                 }
                 _ => {
                     self.callbacks.unhandled_csi(
@@ -158,25 +155,21 @@ impl<CB: crate::Callbacks> vte::Perform for crate::screen::WrappedScreen<CB> {
                     );
                 }
             },
-            Some(b'?') => {
-                match c {
-                    'J' => self
-                        .decsed(canonicalize_params_1(params, 0), unhandled),
-                    'K' => self
-                        .decsel(canonicalize_params_1(params, 0), unhandled),
-                    'h' => self.decset(params, unhandled),
-                    'l' => self.decrst(params, unhandled),
-                    _ => {
-                        self.callbacks.unhandled_csi(
-                            &mut self.screen,
-                            Some(b'?'),
-                            intermediates.get(1).copied(),
-                            &params.iter().collect::<Vec<_>>(),
-                            c,
-                        );
-                    }
+            Some(b'?') => match c {
+                'J' => self.decsed(canonicalize_params_1(params, 0), unhandled),
+                'K' => self.decsel(canonicalize_params_1(params, 0), unhandled),
+                'h' => self.decset(params, unhandled),
+                'l' => self.decrst(params, unhandled),
+                _ => {
+                    self.callbacks.unhandled_csi(
+                        &mut self.screen,
+                        Some(b'?'),
+                        intermediates.get(1).copied(),
+                        &params.iter().collect::<Vec<_>>(),
+                        c,
+                    );
                 }
-            }
+            },
             Some(i) => {
                 self.callbacks.unhandled_csi(
                     &mut self.screen,
@@ -203,17 +196,13 @@ impl<CB: crate::Callbacks> vte::Perform for crate::screen::WrappedScreen<CB> {
                 self.callbacks.set_window_title(&mut self.screen, s);
             }
             [b"52", ty, data] => {
-                match (
-                    ty.iter().all(|c| CLIPBOARD_SELECTOR.contains(c)),
-                    *data,
-                ) {
+                match (ty.iter().all(|c| CLIPBOARD_SELECTOR.contains(c)), *data)
+                {
                     (true, b"?") => {
                         self.callbacks
                             .paste_from_clipboard(&mut self.screen, ty);
                     }
-                    (true, data)
-                        if data.iter().all(|c| BASE64.contains(c)) =>
-                    {
+                    (true, data) if data.iter().all(|c| BASE64.contains(c)) => {
                         self.callbacks.copy_to_clipboard(
                             &mut self.screen,
                             ty,
@@ -221,8 +210,7 @@ impl<CB: crate::Callbacks> vte::Perform for crate::screen::WrappedScreen<CB> {
                         );
                     }
                     _ => {
-                        self.callbacks
-                            .unhandled_osc(&mut self.screen, params);
+                        self.callbacks.unhandled_osc(&mut self.screen, params);
                     }
                 }
             }

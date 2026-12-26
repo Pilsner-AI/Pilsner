@@ -15,7 +15,6 @@ mod change_request_watches;
 mod checkout_scope;
 mod checkpoint_diagnostics;
 mod config;
-mod speech_settings;
 #[cfg(unix)]
 #[doc(hidden)]
 pub mod config_home;
@@ -30,6 +29,7 @@ mod execution;
 mod health;
 mod hostnames;
 pub mod mobile_push;
+mod speech_settings;
 pub use hostnames::parse_hostnames;
 mod index;
 mod inline_images;

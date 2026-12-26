@@ -421,8 +421,7 @@ impl BufWrite for MoveFromTo {
     ) -> alloc::fmt::Result {
         if self.to.row == self.from.row + 1 && self.to.col == 0 {
             crate::term::Crlf.write_fmt(writer)
-        } else if self.from.row == self.to.row && self.from.col < self.to.col
-        {
+        } else if self.from.row == self.to.row && self.from.col < self.to.col {
             crate::term::MoveRight::new(self.to.col - self.from.col)
                 .write_fmt(writer)
         } else if self.to != self.from {
@@ -536,9 +535,7 @@ impl BufWrite for MouseProtocolMode {
         match self.mode {
             crate::MouseProtocolMode::None => match self.prev {
                 crate::MouseProtocolMode::None => Ok(()),
-                crate::MouseProtocolMode::Press => {
-                    writer.write_str("\x1b[?9l")
-                }
+                crate::MouseProtocolMode::Press => writer.write_str("\x1b[?9l"),
                 crate::MouseProtocolMode::PressRelease => {
                     writer.write_str("\x1b[?1000l")
                 }
@@ -634,12 +631,8 @@ impl BufWrite for CursorStyle {
             crate::CursorStyle::Default => writer.write_str("\x1b[0 q"),
             crate::CursorStyle::BlinkBlock => writer.write_str("\x1b[1 q"),
             crate::CursorStyle::SteadyBlock => writer.write_str("\x1b[2 q"),
-            crate::CursorStyle::BlinkUnderline => {
-                writer.write_str("\x1b[3 q")
-            }
-            crate::CursorStyle::SteadyUnderline => {
-                writer.write_str("\x1b[4 q")
-            }
+            crate::CursorStyle::BlinkUnderline => writer.write_str("\x1b[3 q"),
+            crate::CursorStyle::SteadyUnderline => writer.write_str("\x1b[4 q"),
             crate::CursorStyle::BlinkVerticalBar => {
                 writer.write_str("\x1b[5 q")
             }

@@ -501,15 +501,11 @@ impl Grid {
                             }
                         } else {
                             crate::term::MoveTo::new(pos).write_buf(contents);
-                            cell.attrs().write_escape_code_diff(
-                                contents,
-                                &prev_attrs,
-                            );
+                            cell.attrs()
+                                .write_escape_code_diff(contents, &prev_attrs);
                             contents.push_str(cell.contents());
-                            prev_attrs.write_escape_code_diff(
-                                contents,
-                                cell.attrs(),
-                            );
+                            prev_attrs
+                                .write_escape_code_diff(contents, cell.attrs());
                         }
                         contents.push_str(
                             &"\n".repeat(usize::from(self.pos.row - i)),
@@ -639,8 +635,7 @@ impl Grid {
         let size = self.size;
         let pos = self.pos;
         let row = self.current_row_mut();
-        for col in pos.col..((pos.col.saturating_add(count)).min(size.cols()))
-        {
+        for col in pos.col..((pos.col.saturating_add(count)).min(size.cols())) {
             row.erase(col, attrs);
         }
     }

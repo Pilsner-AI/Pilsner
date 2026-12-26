@@ -1,5 +1,5 @@
-use alloc::boxed::Box;
 use crate::grapheme::Cluster;
+use alloc::boxed::Box;
 
 const IS_WIDE: u8 = 0b1000_0000;
 const IS_WIDE_CONTINUATION: u8 = 0b0100_0000;
