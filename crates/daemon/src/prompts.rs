@@ -587,8 +587,8 @@ impl Host {
         let Some(record) = record else {
             return Ok(receipt);
         };
-        self.queue_changed(&id);
         if matches!(action, "queue.remove" | "queue.edit") {
+            self.queue_changed(&id);
             return Ok(receipt);
         }
         if detailed {
@@ -612,6 +612,7 @@ impl Host {
             if !applied {
                 receipt["deliveryStatus"] = json!("queued");
                 receipt["activeTurnBehavior"] = json!("queue");
+                self.queue_changed(&id);
             } else if detailed && behavior == SendBehavior::Steer {
                 receipt["disposition"] = json!("steered");
             }
@@ -655,7 +656,6 @@ impl Host {
         let Some(prompt) = prompt else {
             return Ok(false);
         };
-        self.queue_changed(id);
         let outcome = match w.runtime.steer_active(prompt).await {
             Ok(true) => SteerResult::Delivered,
             Ok(false) => SteerResult::Rejected,
@@ -678,10 +678,10 @@ impl Host {
         if outcome != SteerResult::Rejected {
             self.grants.take(id, msg);
         }
-        self.queue_changed(id);
         if let Some(event) = row {
             let _ = self.events.send(json!(event));
         }
+        self.queue_changed(id);
         ensure!(
             outcome != SteerResult::Unknown,
             "steering outcome unknown; message held for review"

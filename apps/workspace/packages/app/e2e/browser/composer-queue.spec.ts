@@ -362,10 +362,11 @@ test.describe("Composer queue", () => {
           const data = frame.message?.payload;
           if (type === "agent_stream") {
             const event = data?.event;
-            wireOrder.push(`stream:${event?.item?.type ?? event?.type}:${data?.seq}`);
+            wireOrder.push(`stream:${event?.item?.type ?? event?.type}:${data?.seq}:${event?.item?.data?.clientMessageId ?? event?.data?.clientMessageId ?? ""}`);
+          } else if (type === "agent.queue.update") {
+            wireOrder.push(`queue:${data?.seq}:removed=${(data?.event?.removals ?? []).map((row: { id?: string }) => row.id).join(",")}`);
           } else if (
             type === "agent_update" ||
-            type === "agent.queue.update" ||
             type === "agent.queue.promote.response"
           ) {
             wireOrder.push(`${type}:${data?.agent?.status ?? data?.seq ?? ""}`);
@@ -421,8 +422,17 @@ test.describe("Composer queue", () => {
         await expect(page.getByTestId("turn-working-indicator")).toBeVisible();
         await queueMessage(page, autoQueued);
 
+        wireOrder.length = 0;
         const recorder = await startQueuedHandoffRecorder(page, autoQueued);
         const frames = await recorder.finish();
+        await testInfo.attach("auto-dequeue-wire-order", {
+          body: JSON.stringify(wireOrder),
+          contentType: "application/json",
+        });
+        if (process.env.PILSNER_E2E_BINARY) {
+          const promptFrame = wireOrder.findIndex((entry) => entry.startsWith("stream:user_message:"));
+          expect(promptFrame, "auto-dequeued prompt did not reach the timeline subscription").toBeGreaterThanOrEqual(0);
+        }
         expectAtomicQueuedHandoff(frames, {
           expectMonotonicUp: true,
           expectContinuousWorking: true,

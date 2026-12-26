@@ -487,7 +487,6 @@ impl Host {
                     }
                 }
             };
-            self.queue_changed(id);
             let message_id = claim.event.data["clientMessageId"]
                 .as_str()
                 .context("missing message identity")?
@@ -496,6 +495,8 @@ impl Host {
                 let _ = self.events.send(json!(marker));
             }
             let _ = self.events.send(serde_json::to_value(claim.event)?);
+            // A client must see the committed prompt before its queue row is removed.
+            self.queue_changed(id);
             let scope = worker.scope();
             let _ = self
                 .events
