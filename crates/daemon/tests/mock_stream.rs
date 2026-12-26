@@ -116,6 +116,72 @@ async fn mock_handled_commands_keep_the_active_turn_and_replay_without_duplicati
 }
 
 #[tokio::test]
+async fn mock_rewind_retires_a_provider_turn_but_not_an_earlier_handled_command() -> Result<()> {
+    let fixture = tempfile::tempdir()?;
+    let home = fixture.path().join("host");
+    init_home(&home)?;
+    fs::write(
+        home.join("config.json"),
+        serde_json::to_vec(&json!({
+            "listen":"127.0.0.1:0","providers":{"mock":{"adapter":"mock","probe":false}}
+        }))?,
+    )?;
+    let (daemon, mut client) = connect(&home).await?;
+    let agent = client
+        .request(
+            "agent.create",
+            json!({
+                "provider":"mock","cwd":fixture.path(),"prompt":"first"
+            }),
+        )
+        .await?;
+    let id = agent["id"].as_str().unwrap();
+    logs(&mut client, id, |rows| count(rows, "completed") == 1).await?;
+    client
+        .request(
+            "agent.send",
+            json!({"id":id,"prompt":"/mock handled-command"}),
+        )
+        .await?;
+    client
+        .request("agent.send", json!({"id":id,"prompt":"second"}))
+        .await?;
+    let rows = logs(&mut client, id, |rows| count(rows, "completed") == 2).await?;
+    let find_prompt = |kind: &str, prompt: &str| {
+        rows.iter()
+            .find(|row| row["kind"] == kind && row["data"]["text"] == prompt)
+            .unwrap()["seq"]
+            .as_i64()
+            .unwrap()
+    };
+    let command = find_prompt("handled_user_message", "/mock handled-command");
+    let second = find_prompt("user_message", "second");
+    let rewind = |seq| json!({"id":id,"messageId":format!("prompt:{seq}"),"mode":"conversation"});
+    assert!(
+        client
+            .request_keyed("agent.rewind", rewind(command), "command")
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        client
+            .request_keyed("agent.rewind", rewind(second), "provider")
+            .await?["ok"],
+        true
+    );
+    assert_eq!(
+        client
+            .request_keyed("agent.rewind", rewind(second), "provider")
+            .await?["replayed"],
+        true
+    );
+    let revised = logs(&mut client, id, |rows| count(rows, "rewind") == 1).await?;
+    assert_eq!(count(&revised, "handled_user_message"), 1);
+    assert_eq!(count(&revised, "user_message"), 1);
+    daemon.stop(&mut client).await
+}
+
+#[tokio::test]
 async fn mock_browser_options_stream_for_real_and_restore_response_sequence() -> Result<()> {
     let fixture = tempfile::tempdir()?;
     let home = fixture.path().join("host");

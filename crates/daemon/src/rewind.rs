@@ -32,8 +32,8 @@ impl Host {
         }
         let launch = self.launch_spec(&agent).await?;
         ensure!(
-            launch.provider == Provider::Codex,
-            "conversation rewind requires Codex"
+            matches!(launch.provider, Provider::Codex | Provider::Mock),
+            "conversation rewind requires Codex or Mock"
         );
         let scope = json!({"id":agent.id,"workspaceId":agent.workspace_id,"provider":agent.provider,
                            "model":launch.model,"modeId":agent.mode_id});
@@ -61,6 +61,31 @@ impl Host {
             .strip_prefix("prompt:")
             .context("invalid prompt reference")?
             .parse::<i64>()?;
+        if launch.provider == Provider::Mock {
+            ensure!(
+                agent.session_id.is_some()
+                    && !matches!(agent.status.as_str(), "initializing" | "running"),
+                "Cannot rewind before the provider acknowledges the submitted prompt"
+            );
+            let aid = id.clone();
+            let provider = agent.provider.clone();
+            let key = key.to_owned();
+            let marker = self
+                .db
+                .call(move |db| db.rewind_mock(&aid, &key, target, &provider))
+                .await?;
+            if let Some(event) = marker {
+                if let Some(worker) = &worker {
+                    worker.retired.store(true, Ordering::Release);
+                    worker.wake.notify_one();
+                    let _ = worker.runtime.shutdown().await;
+                    self.workers.lock().await.remove(&id);
+                }
+                let _ = self.events.send(json!(event));
+                return Ok(json!({"ok":true}));
+            }
+            return Ok(json!({"ok":true,"replayed":true}));
+        }
         let aid = id.clone();
         let key = key.to_owned();
         let Some(op) = self

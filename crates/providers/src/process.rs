@@ -381,8 +381,11 @@ fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
                     chunks.push_back(String::new());
                 }
             } else {
-                let response =
+                let mut response =
                     fallback.unwrap_or_else(|| format!("Fixture received: {}", request.prompt));
+                if timed_model.as_deref() == Some("e2e-fast-stream") {
+                    response.push_str(crate::mock_fixture::STREAM_END);
+                }
                 let length = response.chars().count();
                 let count = count as usize;
                 let mut chars = response.chars();

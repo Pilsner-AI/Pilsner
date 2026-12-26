@@ -12,6 +12,7 @@ const MAX_RESPONSES: usize = 100;
 const MAX_CHUNKS: usize = 16_384;
 const DEFAULT_INTERVAL: u64 = 20;
 const MAX_STREAM_MS: u64 = 120_000;
+pub(crate) const STREAM_END: &str = "\n\n_(end of synthetic stream)_\n";
 
 #[derive(Clone, Default)]
 pub struct MockFixture {
@@ -116,17 +117,13 @@ impl MockFixture {
             ));
         }
         let seconds = model_duration(model)?;
-        Some((
-            (0..seconds)
-                .map(|index| {
-                    format!(
-                        "Synthetic stream step {}. {STREAM_PARAGRAPH}\n\n",
-                        index + 1
-                    )
-                })
-                .collect(),
-            Duration::from_secs(1),
-        ))
+        let mut chunks: Vec<_> = (1..=seconds)
+            .map(|index| format!("Synthetic stream step {index}. {STREAM_PARAGRAPH}\n\n"))
+            .collect();
+        if let Some(last) = chunks.last_mut() {
+            last.push_str(STREAM_END);
+        }
+        Some((chunks, Duration::from_secs(1)))
     }
 
     pub(crate) fn todo_stress(&self, prompt: &str) -> Option<usize> {

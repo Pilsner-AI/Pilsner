@@ -63,13 +63,59 @@ impl Store {
         key: &str,
         target: i64,
     ) -> Result<Option<Rewind>> {
+        let tx = self
+            .0
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let operation = Self::reserve_rewind_in(&tx, agent, key, target, "codex")?;
+        tx.commit()?;
+        Ok(operation)
+    }
+
+    /// The synthetic provider has no external state to confirm. Commit the
+    /// receipt and retirement atomically, so a restart cannot leave a pending fork.
+    pub fn rewind_mock(
+        &mut self,
+        agent: &str,
+        key: &str,
+        target: i64,
+        provider: &str,
+    ) -> Result<Option<Event>> {
+        let tx = self
+            .0
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let marker = if let Some(op) = Self::reserve_rewind_in(&tx, agent, key, target, provider)? {
+            let session: String = tx.query_row(
+                "SELECT 'mock-rewind-' || lower(hex(randomblob(16)))",
+                [],
+                |r| r.get(0),
+            )?;
+            Self::finish_rewind_in(
+                &tx,
+                &op,
+                RewindOutcome::Confirmed {
+                    session: &session,
+                    before: op.before,
+                    after: op.before - op.remove,
+                },
+            )?
+        } else {
+            None
+        };
+        tx.commit()?;
+        Ok(marker)
+    }
+
+    fn reserve_rewind_in(
+        tx: &Transaction<'_>,
+        agent: &str,
+        key: &str,
+        target: i64,
+        provider: &str,
+    ) -> Result<Option<Rewind>> {
         ensure!(
             !key.is_empty() && key.len() <= 256 && target > 0,
             "invalid rewind request"
         );
-        let tx = self
-            .0
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         if let Some((saved, status)) = tx
             .query_row(
                 "SELECT target,status FROM rewinds WHERE agent_id=?1 AND request_key=?2",
@@ -89,11 +135,11 @@ impl Store {
             return Ok(None);
         }
         let source:String=tx.query_row("SELECT a.session_id FROM agents a JOIN workspaces w ON w.id=a.workspace_id
-            WHERE a.id=?1 AND a.status='idle' AND a.provider='codex' AND a.archived=0 AND w.archived=0
+            WHERE a.id=?1 AND a.status='idle' AND a.provider=?2 AND a.archived=0 AND w.archived=0
             AND a.session_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM queue WHERE agent_id=a.id AND dispatch!='imported')
             AND NOT EXISTS(SELECT 1 FROM rewinds WHERE agent_id=a.id AND status IN ('pending','unknown'))",
-            [agent],|r|r.get(0)).context("rewind needs an idle Codex agent, a native session and an empty queue without an unresolved rewind")?;
-        let segment = crate::provider_switch::active_segment(&tx, agent)?;
+            params![agent,provider],|r|r.get(0)).context("rewind needs an idle agent, a session and an empty queue without an unresolved rewind")?;
+        let segment = crate::provider_switch::active_segment(tx, agent)?;
         ensure!(
             target > segment,
             "prompt belongs to an earlier provider segment"
@@ -111,7 +157,6 @@ impl Store {
         );
         tx.execute("INSERT INTO rewinds(agent_id,request_key,target,head,original_session,turns_before,turns_removed,status)
             VALUES(?1,?2,?3,?4,?5,?6,?7,'pending')",params![agent,key,target,head,source,before,remove])?;
-        tx.commit()?;
         Ok(Some(Rewind {
             agent: agent.into(),
             key: key.into(),
@@ -133,6 +178,16 @@ impl Store {
         let tx = self
             .0
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let marker = Self::finish_rewind_in(&tx, op, outcome)?;
+        tx.commit()?;
+        Ok(marker)
+    }
+
+    fn finish_rewind_in(
+        tx: &Transaction<'_>,
+        op: &Rewind,
+        outcome: RewindOutcome<'_>,
+    ) -> Result<Option<Event>> {
         let source_state = if matches!(outcome, RewindOutcome::KeepSource) {
             "unknown"
         } else {
@@ -171,17 +226,13 @@ impl Store {
                         && before.checked_sub(op.remove) == Some(after),
                     "unexpected provider rewind evidence"
                 );
-                let segment = crate::provider_switch::active_segment(&tx, &op.agent)?;
+                let segment = crate::provider_switch::active_segment(tx, &op.agent)?;
                 ensure!(
                     op.target > segment,
                     "rewind crosses a provider segment boundary"
                 );
-                let event = turns::append(
-                    &tx,
-                    &op.agent,
-                    "rewind",
-                    &json!({"retireFromSeq":op.target}),
-                )?;
+                let event =
+                    turns::append(tx, &op.agent, "rewind", &json!({"retireFromSeq":op.target}))?;
                 ensure!(event.seq == head + 1, "rewind lost its timeline boundary");
                 tx.execute("UPDATE timeline SET retired_by=?1 WHERE agent_id=?2 AND seq>=?3 AND seq<?1 AND retired_by IS NULL AND kind!='rewind'",params![event.seq,op.agent,op.target])?;
                 tx.execute(
@@ -202,7 +253,6 @@ impl Store {
         };
         tx.execute("UPDATE rewinds SET status=?1,replacement_session=?2,marker=?3 WHERE agent_id=?4 AND request_key=?5",
             params![status,replacement,marker.as_ref().map(|e|e.seq),op.agent,op.key])?;
-        tx.commit()?;
         Ok(marker)
     }
 }

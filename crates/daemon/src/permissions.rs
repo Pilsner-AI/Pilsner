@@ -285,10 +285,15 @@ impl Host {
             let catalog = self.config.read().await.catalog.clone();
             let modes = catalog.cached_modes(provider, &context);
             let controls = catalog.cached_controls(provider, &context, snapshot["model"].as_str());
+            let mock_rewind = !snapshot["archivedAt"].is_string()
+                && catalog.enabled_adapter(provider) == Some(pilsner_catalog::Adapter::Mock);
             let mut projected = provider_options::fields(&controls, &snapshot["options"]);
             snapshot["controls"] = projected["controls"].take();
             snapshot["features"] = projected["features"].take();
             snapshot["capabilities"]["supportsDynamicModes"] = json!(!modes.is_empty());
+            if mock_rewind {
+                snapshot["capabilities"]["supportsRewindConversation"] = json!(true);
+            }
             snapshot["availableModes"] = json!(modes);
         }
         if !pending.is_empty() {
