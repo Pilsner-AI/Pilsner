@@ -25,9 +25,10 @@ let registerMenu;
 const registered = new WeakSet();
 const bundledRenderer = !process.env.PILSNER_DESKTOP_RENDERER &&
   (app.isPackaged || !!process.env.PILSNER_DESKTOP_CLI);
-const projectRouting = bundledRenderer ? require("./dist/open-project.cjs") : null;
-const pendingProjects = projectRouting ? new projectRouting.PendingOpenProjectStore() : null;
-const projectPathFromArgv = argv => projectRouting?.parseOpenProjectPathFromArgv({
+const launchFeatures = bundledRenderer ? require("./dist/launch-features.cjs") : null;
+launchFeatures?.protectConsoleStreams();
+const pendingProjects = launchFeatures ? new launchFeatures.PendingOpenProjectStore() : null;
+const projectPathFromArgv = argv => launchFeatures?.parseOpenProjectPathFromArgv({
   argv, isDefaultApp: Boolean(process.defaultApp),
 }) ?? null;
 if (bundledRenderer) {

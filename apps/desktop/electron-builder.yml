@@ -19,7 +19,7 @@ files:
   - dist/editor-targets.cjs
   - dist/browser-features.cjs
   - dist/browser-guest.cjs
-  - dist/open-project.cjs
+  - dist/launch-features.cjs
   - menu.cjs
   - navigation.cjs
   - preload.cjs

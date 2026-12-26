@@ -10,8 +10,6 @@ async function writeToConsole(input: { closed?: Output; invalidStdout?: boolean 
   const child = spawn(
     process.execPath,
     [
-      "--import",
-      "tsx",
       "-e",
       `
         const { protectConsoleStreams } = require(${JSON.stringify(modulePath)});
