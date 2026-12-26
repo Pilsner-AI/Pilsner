@@ -49,7 +49,7 @@ fn refusal(result: Output, explanation: &str) {
 #[test]
 fn offline_cli_verifies_discovery_rollback_and_archive_before_staging() {
     let fixture = tempfile::tempdir().unwrap();
-    let file = |name| fixture.path().join(name);
+    let file = |name: &str| fixture.path().join(name);
     let state = file("update-state");
     fs::create_dir(&state).unwrap();
     fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
@@ -339,7 +339,7 @@ fn https_cli_rejects_transport_failures_and_rechecks_before_finalization() {
     };
 
     let fixture = tempfile::tempdir().unwrap();
-    let file = |name| fixture.path().join(name);
+    let file = |name: &str| fixture.path().join(name);
     let state = file("state");
     fs::create_dir(&state).unwrap();
     fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
@@ -534,7 +534,7 @@ fn install_and_rollback_only_use_verified_immutable_generations() {
         gzip.finish().unwrap()
     };
     let fixture = tempfile::tempdir().unwrap();
-    let file = |name| fixture.path().join(name);
+    let file = |name: &str| fixture.path().join(name);
     let state = file("state");
     let root = file("installation");
     let unrelated = file("unrelated");
@@ -670,6 +670,290 @@ fn install_and_rollback_only_use_verified_immutable_generations() {
     assert_eq!(fs::read(state.join("accepted.json")).unwrap(), checkpoint);
     assert!(!runtime.exists() && !file("pilsner").exists());
     // Restore directory write bits only to allow TempDir cleanup on an unprivileged test host.
+    for info in [first, second] {
+        fs::set_permissions(
+            Path::new(info["active"].as_str().unwrap()),
+            fs::Permissions::from_mode(0o700),
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+#[ignore = "requires the seven reviewed release binaries and the coordinator packager"]
+fn release_archive_rehearsal_runs_verified_binaries_after_install_and_rollback() {
+    use std::{
+        io::{Read, Write},
+        os::unix::net::UnixStream,
+        process::Stdio,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    const PACK: &str = r#"
+import pathlib, runpy, sys
+script, binary_dir, project, output, epoch = sys.argv[1:]
+script = pathlib.Path(script).resolve()
+sys.path.insert(0, str(script.parent))
+packager = runpy.run_path(str(script))
+assert len(packager['REQUIRED']) == 7 and len(packager['LEGAL']) == 4
+inputs = [pathlib.Path(binary_dir) / name for name in packager['REQUIRED']]
+inputs += [pathlib.Path(project) / name for name in packager['LEGAL']]
+packager['package_files'](pathlib.Path(output), inputs, int(epoch))
+"#;
+    const ARTIFACTS: [&str; 11] = [
+        "pilsner",
+        "pilsner-terminal-worker",
+        "pilsner-mcp",
+        "pilsner-automation",
+        "pilsner-hub",
+        "pilsner-hub-connector",
+        "pilsner-relay",
+        "README.md",
+        "LICENSE",
+        "LICENSE-APACHE",
+        "NOTICE",
+    ];
+
+    let release = std::env::var_os("PILSNER_TEST_UPDATE_RELEASE_DIR").expect("release directory");
+    let packager = std::env::var_os("PILSNER_TEST_UPDATE_PACKAGER").expect("coordinator packager");
+    let project = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap();
+    let fixture = tempfile::tempdir().unwrap();
+    let file = |name: &str| fixture.path().join(name);
+    let root = file("installation");
+    let state = file("update-state");
+    let never_runtime = file("runtime-home");
+    for path in [&root, &state] {
+        fs::create_dir(path).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let trust = file("update.pub");
+    let signing = SigningKey::from_bytes(&[83; 32]);
+    fs::write(&trust, encode_hex(&signing.verifying_key().to_bytes())).unwrap();
+
+    let updater = |op| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_pilsner"));
+        cmd.env_remove("PILSNER_HOST")
+            .env_remove("PASEO_HOST")
+            .arg("--home")
+            .arg(&never_runtime)
+            .args(["--json", "update", op])
+            .arg("--trust-key")
+            .arg(&trust);
+        cmd
+    };
+    let status = || {
+        success(
+            updater("status")
+                .arg("--install-root")
+                .arg(&root)
+                .output()
+                .unwrap(),
+        )
+    };
+    let perform_install = |index| {
+        let version = format!("0.90.{index}");
+        let name = format!("pilsner-linux-x86_64-{version}-fixture.tar.gz");
+        let package = file(&name);
+        let output = Command::new("python3")
+            .args(["-B", "-c", PACK])
+            .arg(&packager)
+            .arg(&release)
+            .arg(&project)
+            .arg(&package)
+            .arg(format!("{}", 1_800_000_000 + index))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let mut input = fs::File::open(&package).unwrap();
+        let mut sha = Sha256::new();
+        let mut buffer = [0; 64 * 1024];
+        loop {
+            let count = input.read(&mut buffer).unwrap();
+            if count == 0 {
+                break;
+            }
+            sha.update(&buffer[..count]);
+        }
+        let metadata = file(&format!("release-{index}.json"));
+        fs::write(&metadata,signed(&signing,&json!({
+            "schema":1,"product":"pilsner","channel":"stable","target":"linux-x86_64",
+            "version":version,"sequence":index,"issued_at":now-1,"expires_at":now+300,
+            "archive":{"file":name,"url":"https://updates.invalid/fixture.tar.gz",
+                "size":input.metadata().unwrap().len(),"sha256":encode_hex(sha.finalize().as_slice())}
+        }))).unwrap();
+        let from = |op| {
+            let mut cmd = updater(op);
+            cmd.arg("--metadata")
+                .arg(&metadata)
+                .arg("--state-dir")
+                .arg(&state);
+            cmd
+        };
+        success(
+            from("stage")
+                .arg("--package")
+                .arg(&package)
+                .output()
+                .unwrap(),
+        );
+        let installed = success(
+            from("install")
+                .arg("--install-root")
+                .arg(&root)
+                .output()
+                .unwrap(),
+        );
+        assert_eq!(installed["active_version"], version);
+        assert_eq!(installed, status());
+        installed
+    };
+
+    struct Worker(std::process::Child);
+    impl Drop for Worker {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    fn frame(stream: &mut UnixStream, value: Value) -> Value {
+        let payload = serde_json::to_vec(&value).unwrap();
+        stream
+            .write_all(&(payload.len() as u32).to_be_bytes())
+            .unwrap();
+        stream.write_all(&payload).unwrap();
+        let mut length = [0; 4];
+        stream.read_exact(&mut length).unwrap();
+        let length = u32::from_be_bytes(length);
+        assert!(length < 64 * 1024);
+        let mut bytes = vec![0; length as usize];
+        stream.read_exact(&mut bytes).unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+    let smoke = |selection: &Value, label: &str| {
+        let home = file(label);
+        fs::create_dir(&home).unwrap();
+        fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
+        let active = Path::new(selection["active"].as_str().unwrap());
+        for member in ARTIFACTS {
+            assert!(active.join(member).is_file());
+        }
+        let cli = Path::new(selection["active_cli"].as_str().unwrap());
+        assert_eq!(cli, active.join("pilsner"));
+        let info = Command::new(cli)
+            .env_clear()
+            .env("HOME", &home)
+            .current_dir(&home)
+            .arg("--version")
+            .output()
+            .unwrap();
+        assert!(info.status.success() && info.stdout.starts_with(b"pilsner "));
+        let record = home.join("worker.json");
+        let worker_path = Path::new(selection["active_terminal_worker"].as_str().unwrap());
+        assert_eq!(worker_path, active.join("pilsner-terminal-worker"));
+        let mut child = Worker(
+            Command::new(worker_path)
+                .env_clear()
+                .env("HOME", &home)
+                .current_dir(&home)
+                .arg("--record")
+                .arg(&record)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let start = Instant::now();
+        let descriptor: Value = loop {
+            if let Ok(data) = fs::read(&record)
+                && let Ok(record) = serde_json::from_slice(&data)
+            {
+                break record;
+            }
+            assert!(
+                child.0.try_wait().unwrap().is_none(),
+                "installed worker exited"
+            );
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "installed worker did not register"
+            );
+            thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(descriptor["pid"], child.0.id());
+        let socket = Path::new(descriptor["endpoint"].as_str().unwrap());
+        assert_eq!(socket.parent().unwrap(), home);
+        let mut stream = UnixStream::connect(socket).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        stream
+            .set_write_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        assert_eq!(
+            frame(
+                &mut stream,
+                json!({"version":descriptor["version"],"token":descriptor["token"]})
+            )["type"],
+            "authenticated"
+        );
+        let listed = frame(&mut stream, json!({"type":"list"}));
+        assert_eq!(listed, json!({"type":"listed","terminals":[]}));
+        drop(stream);
+        assert!(
+            Command::new("kill")
+                .args(["-TERM", &child.0.id().to_string()])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let stopped = Instant::now();
+        loop {
+            if let Some(result) = child.0.try_wait().unwrap() {
+                assert!(result.success());
+                break;
+            }
+            assert!(
+                stopped.elapsed() < Duration::from_secs(5),
+                "worker shutdown timed out"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!socket.exists());
+        eprintln!(
+            "verified selection {}: installed CLI and authenticated terminal worker passed",
+            selection["active_version"]
+        );
+    };
+
+    let first = perform_install(1);
+    smoke(&first, "one");
+    let second = perform_install(2);
+    assert_eq!(second["previous"], first["active"]);
+    smoke(&second, "two");
+    let rolled = success(
+        updater("rollback")
+            .arg("--install-root")
+            .arg(&root)
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(rolled, status());
+    assert_eq!(rolled["active"], first["active"]);
+    assert_eq!(rolled["previous"], second["active"]);
+    smoke(&rolled, "rollback");
+    assert!(!never_runtime.exists());
     for info in [first, second] {
         fs::set_permissions(
             Path::new(info["active"].as_str().unwrap()),

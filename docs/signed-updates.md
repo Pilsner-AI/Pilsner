@@ -94,3 +94,33 @@ the pointers. It permits metadata that expired after a successful installation,
 but does not change the network update checkpoint. Keep the rehearsal root
 private: local owner changes are outside this trust boundary. This procedure
 does not migrate an existing installation or application data.
+
+## Select the active executable
+
+Use a known updater binary to query the rehearsal root after each installation
+or rollback. `status` re-verifies the active generation before emitting its
+absolute `active_cli` and `active_terminal_worker` paths. It fails if the
+active files no longer match the signed archive. For example:
+
+```sh
+selection=$(pilsner --json update status --trust-key update-key.pub \
+  --install-root rehearsal) || exit 1
+active_cli=$(printf '%s\n' "$selection" | python3 -c 'import json,sys; print(json.load(sys.stdin)["active_cli"])') || exit 1
+"$active_cli" --version
+```
+
+Use the returned path directly and keep the archive's executables together.
+This does not change shell PATH, and an earlier result still names that
+specific generation after a later switch. Run status again to select the
+current one.
+
+The opt-in offline qualification runs the coordinator's USTAR archive writer
+with seven release-profile executables. Set `PILSNER_TEST_UPDATE_RELEASE_DIR`
+to their directory and `PILSNER_TEST_UPDATE_PACKAGER` to the coordinator's
+`scripts/release_candidate.py`; then run
+`cargo test --locked -p pilsner-cli --test signed_update -- --include-ignored`.
+It signs two fixture envelopes, installs both, rolls back, and runs the
+selected CLI and an authenticated terminal worker socket in a fresh test home
+after each switch. The two fixtures reuse the same executable build; this
+tests the selection and switching mechanism without claiming that different
+released versions have been tested together.

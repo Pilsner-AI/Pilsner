@@ -43,14 +43,9 @@ enum Operation {
         install_root: PathBuf,
     },
     /// Return a private rehearsal root to its verified previous version.
-    Rollback {
-        #[arg(long)]
-        install_root: PathBuf,
-        #[arg(long)]
-        trust_key: PathBuf,
-        #[arg(long, default_value = "stable")]
-        channel: String,
-    },
+    Rollback(Installation),
+    /// Verify the active rehearsal generation and return its executable paths.
+    Status(Installation),
     /// Authenticate metadata and stage a verified local archive without extracting it.
     Stage {
         #[command(flatten)]
@@ -58,6 +53,16 @@ enum Operation {
         #[arg(long)]
         package: PathBuf,
     },
+}
+
+#[derive(Args)]
+struct Installation {
+    #[arg(long)]
+    install_root: PathBuf,
+    #[arg(long)]
+    trust_key: PathBuf,
+    #[arg(long, default_value = "stable")]
+    channel: String,
 }
 
 #[derive(Args)]
@@ -551,16 +556,22 @@ pub(super) async fn execute(options: &Options) -> Result<serde_json::Value> {
         | Operation::Download(source)
         | Operation::Stage { source, .. }
         | Operation::Install { source, .. } => source,
-        Operation::Rollback {
-            install_root,
-            trust_key,
-            channel,
-        } => {
+        Operation::Rollback(installation) | Operation::Status(installation) => {
             #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-            return install::rollback(install_root, trust_key, channel);
+            {
+                let Installation {
+                    install_root,
+                    trust_key,
+                    channel,
+                } = installation;
+                if matches!(&options.operation, Operation::Rollback(_)) {
+                    return install::rollback(install_root, trust_key, channel);
+                }
+                return install::status(install_root, trust_key, channel);
+            }
             #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
             {
-                let _ = (install_root, trust_key, channel);
+                let _ = installation;
                 unreachable!()
             }
         }
@@ -601,7 +612,10 @@ pub(super) async fn execute(options: &Options) -> Result<serde_json::Value> {
             Operation::Download(_) => {
                 download(source, &metadata.archive, temp.as_file_mut()).await?
             }
-            Operation::Check(_) | Operation::Install { .. } | Operation::Rollback { .. } => {
+            Operation::Check(_)
+            | Operation::Install { .. }
+            | Operation::Rollback(_)
+            | Operation::Status(_) => {
                 unreachable!()
             }
         }

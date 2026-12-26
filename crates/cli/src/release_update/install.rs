@@ -401,9 +401,22 @@ pub(super) fn rollback(root: &Path, trust: &Path, channel: &str) -> Result<serde
     result(root, &pointers)
 }
 
+pub(super) fn status(root: &Path, trust: &Path, channel: &str) -> Result<serde_json::Value> {
+    ensure!(channel_name(channel), "Invalid update channel");
+    let key = read_trust_key(trust)?;
+    let _lock = hold_root(root, channel, false)?;
+    let current = pointers(root)?.context("No version is active")?;
+    verify_generation(root, &current.active, &key, channel)?;
+    result(root, &current)
+}
+
 fn result(root: &Path, pointers: &Pointers) -> Result<serde_json::Value> {
+    let root = root.canonicalize()?;
+    let active = pointers.active.path(&root)?;
     Ok(serde_json::json!({
-        "active": pointers.active.path(root)?, "active_version": pointers.active.version,
-        "previous": pointers.previous.as_ref().map(|p| p.path(root)).transpose()?
+        "active": active, "active_version": pointers.active.version,
+        "active_cli": active.join("pilsner"),
+        "active_terminal_worker": active.join("pilsner-terminal-worker"),
+        "previous": pointers.previous.as_ref().map(|p| p.path(&root)).transpose()?
     }))
 }
