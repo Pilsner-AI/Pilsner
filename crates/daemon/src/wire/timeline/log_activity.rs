@@ -109,6 +109,37 @@ pub(super) fn bundled_tool(data: &Value, provider: &str, show_detail: bool) -> O
             row["detail"] = detail;
             Some(row)
         }
+        "mock_overview_tool" if provider == "mock" && id.starts_with("mock-overview:") => {
+            let (name, detail) = match payload["shape"].as_str()? {
+                "read" => {
+                    let mut detail = json!({"type":"read","filePath":"src/conversation-list.tsx"});
+                    if status == "completed" {
+                        detail["content"] = json!(
+                            "export function ConversationList() {\n  return renderConversation();\n}"
+                        );
+                    }
+                    ("read", detail)
+                }
+                "search" => (
+                    "grep",
+                    json!({"type":"search","query":"scrollToEnd","toolName":"grep"}),
+                ),
+                "edit" => (
+                    "edit",
+                    json!({"type":"edit","filePath":"src/scroll-anchor.ts","oldString":"80","newString":"160"}),
+                ),
+                "shell" => (
+                    "bash",
+                    json!({"type":"shell","command":"printf 'fixture complete'"}),
+                ),
+                _ => return None,
+            };
+            let mut row = tool(provider, id, name, status)?;
+            if show_detail {
+                row["detail"] = detail;
+            }
+            Some(row)
+        }
         "hoplite_workspace_phase" if id.starts_with("hoplite-run-phase:") => {
             let mut row = tool(provider, id, "Workspace", status)?;
             row["name"] = json!("Hoplite workspace");
@@ -133,7 +164,7 @@ pub(super) fn bundled_tool(data: &Value, provider: &str, show_detail: bool) -> O
     }
 }
 
-fn tool(provider: &str, id: &str, name: &str, state: &str) -> Option<Value> {
+pub(super) fn tool(provider: &str, id: &str, name: &str, state: &str) -> Option<Value> {
     let status = match state {
         "running" | "inProgress" | "in_progress" | "pending" => "running",
         "completed" => "completed",

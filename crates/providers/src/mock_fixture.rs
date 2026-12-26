@@ -247,6 +247,36 @@ const STREAM_PARAGRAPH: &str = concat!(
     "reader is looking elsewhere in the same turn.",
 );
 
+pub(crate) const OVERVIEW_STREAM: &str = "tool-overview-stream";
+
+pub(crate) fn overview_stream() -> Vec<crate::ProviderEvent> {
+    use crate::ProviderEvent;
+    use serde_json::json;
+    let mut events = vec![
+        ProviderEvent::TextDelta {
+            text: (1..=7)
+                .map(|n| format!("### Observation {n}\n\n{STREAM_PARAGRAPH}\n\n"))
+                .collect(),
+        },
+        ProviderEvent::ReasoningDelta {
+            text: "I'll read the scroll container and look for the call sites that move it.".into(),
+        },
+    ];
+    let key = uuid::Uuid::new_v4();
+    for (index, shape) in ["read", "search", "edit", "shell"].into_iter().enumerate() {
+        for status in ["running", "completed"] {
+            events.push(ProviderEvent::Native {
+                kind: "mock_overview_tool".into(),
+                payload: json!({"callId":format!("mock-overview:{key}:{index}"),"shape":shape,"status":status}),
+            });
+        }
+    }
+    events.push(ProviderEvent::TextDelta {
+        text: format!("The synthetic tool run is complete.\n\n{STREAM_PARAGRAPH}\n\n{STREAM_END}"),
+    });
+    events
+}
+
 fn model_duration(model: Option<&str>) -> Option<u32> {
     match model {
         Some("ten-second-stream" | "max-only-thinking-stream") => Some(10),
@@ -375,6 +405,13 @@ pub const MOCK_MODELS: &[MockModel] = &[
         id: "ten-second-stream",
         label: "Ten second stream",
         thinking: LEVELS,
+        aliases: &[],
+        seconds: 10,
+    },
+    MockModel {
+        id: OVERVIEW_STREAM,
+        label: "Tool overview stream",
+        thinking: &[],
         aliases: &[],
         seconds: 10,
     },

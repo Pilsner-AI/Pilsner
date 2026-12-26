@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Capture structured Codex and Mock timeline frames from a loopback Rust host."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from uuid import uuid4
+
+from mcp_fixture import FixtureHost
+from timeline_notifications_journey import Peer
+
+THREAD = "structured-fixture-thread"
+TURN = "structured-fixture-turn"
+SECRET = "synthetic-private-raw-result"
+
+
+def provider():
+    def emit(**fields):
+        print(json.dumps({"jsonrpc": "2.0", **fields}), flush=True)
+
+    def notify(method, **values):
+        emit(method=method, params={"threadId": THREAD, "turnId": TURN, **values})
+
+    def tool(identity, kind, **data):
+        notify("item/started", item={"id": identity, "type": kind, **data, "status": "inProgress"})
+        notify("item/completed", item={"id": identity, "type": kind, **data,
+                                      "status": data.get("status", "completed")})
+
+    for line in sys.stdin:
+        request = json.loads(line)
+        method = request["method"]
+        if method == "initialize":
+            emit(id=request["id"], result={"userAgent": "codex/0.159.0"})
+        elif method == "initialized":
+            continue
+        elif method in ("thread/start", "thread/resume"):
+            emit(id=request["id"], result={"thread": {"id": THREAD}})
+        elif method == "turn/start":
+            emit(id=request["id"], result={"turn": {"id": TURN}})
+            notify("turn/started", turn={"id": TURN})
+            notify("turn/plan/updated", plan=[
+                {"step": "Read fixture", "status": "completed"},
+                {"step": "Compare versions", "status": "inProgress"},
+                {"step": "Inspect capture", "status": "pending"},
+            ])
+            tool("shell-private-id", "commandExecution", command="printf test", exitCode=7,
+                 status="failed", aggregatedOutput=SECRET, error={"raw": SECRET})
+            tool("edit-private-id", "fileChange", changes=[{"path": "notes.txt", "kind": {"type": "update"},
+                                                             "diff": SECRET}])
+            tool("write-private-id", "fileChange", changes=[{"path": "new.txt", "kind": {"type": "add"}}])
+            tool("search-private-id", "webSearch", query="documentation", status="canceled")
+            tool("mcp-private-id", "mcpToolCall", tool="ref", arguments={"value": SECRET}, result=SECRET)
+            notify("item/completed", item={"id": "plan-private-id", "type": "plan", "text": "## Fixture plan"})
+            tool("spawn-private-id", "collabAgentToolCall", tool="spawnAgent",
+                 receiverThreadIds=["private-child-id"], prompt=SECRET)
+            emit(method="item/completed", params={"threadId": THREAD, "turnId": "stale-turn",
+                 "item": {"id": "stale", "type": "plan", "text": SECRET}})
+            emit(method="item/completed", params={"threadId": "private-child-id", "turnId": "other",
+                 "item": {"id": "foreign", "type": "plan", "text": SECRET}})
+            notify("item/agentMessage/delta", itemId="reply", delta="Structured turn complete")
+            notify("turn/completed", turn={"id": TURN, "status": "completed"})
+        else:
+            raise AssertionError(method)
+
+
+def acp_provider():
+    session = "acp-fixture-session"
+
+    def emit(**values):
+        print(json.dumps({"jsonrpc": "2.0", **values}), flush=True)
+
+    def update(update_kind, **fields):
+        emit(method="session/update", params={"sessionId": session,
+             "update": {"sessionUpdate": update_kind, **fields}})
+
+    for line in sys.stdin:
+        request = json.loads(line)
+        method = request["method"]
+        if method == "initialize":
+            emit(id=request["id"], result={"protocolVersion": 1, "agentCapabilities": {}})
+        elif method == "session/new":
+            emit(id=request["id"], result={"sessionId": session, "models": {
+                "currentModelId": "fixture-acp",
+                "availableModels": [{"modelId": "fixture-acp", "name": "Fixture"}],
+            }})
+        elif method == "session/prompt":
+            update("plan", entries=[{"content": "Inspect source", "priority": "high",
+                                     "status": "in_progress"}])
+            update("tool_call", toolCallId="acp-read", kind="read", title="Read project",
+                   locations=[{"path": "source.txt"}], status="in_progress")
+            update("tool_call_update", toolCallId="acp-read", status="completed",
+                   rawOutput={"private": SECRET})
+            update("tool_call", toolCallId="acp-fetch", kind="fetch", title="Fetch reference",
+                   rawInput={"url": "https://example.invalid/reference"}, status="pending")
+            update("tool_call_update", toolCallId="acp-fetch", status="failed")
+            update("agent_message_chunk", content={"type": "text", "text": "ACP turn complete"})
+            emit(id=request["id"], result={"stopReason": "end_turn"})
+        else:
+            raise AssertionError(method)
+
+
+class CapturePeer(Peer):
+    capture_outbound = {"agent_stream", "agent_update", "fetch_agent_timeline_response", "assistant_chunk"}
+
+    def _send_json(self, frame):
+        if frame["type"] == "hello" and not self.caps["timeline_notifications"]:
+            self.caps["owned_subscriptions"] = False
+        super()._send_json(frame)
+
+
+def exercise(binary, root):
+    home, cwd = root / "home", root / "project"
+    home.mkdir(mode=0o700)
+    cwd.mkdir()
+    providers = {name: {"disabled": True, "probe": False}
+                 for name in ("claude", "copilot", "opencode", "pi", "omp")}
+    providers.update({
+        "codex": {"command": sys.executable, "probe": False,
+                  "args": ["-B", str(Path(__file__).resolve()), "--provider"],
+                  "models": [{"id": "structured-fixture", "label": "Fixture", "isDefault": True}]},
+        "mock": {"disabled": False},
+        "structured-acp": {"adapter": "acp", "command": sys.executable, "probe": False,
+                           "args": ["-B", str(Path(__file__).resolve()), "--acp"],
+                           "models": [{"id": "fixture-acp", "label": "Fixture", "isDefault": True}]},
+
+    })
+    (home / "config.json").write_text(json.dumps({"listen": "127.0.0.1:0", "providers": providers}))
+    env = {"HOME": str(root), "TMPDIR": str(root), "PATH": os.defpath, "LANG": "C.UTF-8",
+           "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "TOKIO_WORKER_THREADS": "2"}
+
+    def cli(*parts):
+        result = subprocess.run([binary, "--home", home, "--json", *parts], env=env, cwd=cwd,
+                                text=True, capture_output=True, timeout=40)
+        assert result.returncode == 0, (parts, result.stderr)
+        return json.loads(result.stdout)
+
+    def subscribe(peer, agent):
+        return peer.request("agent.timeline.set_subscription.request",
+                            "agent.timeline.set_subscription.response", agentIds=[agent])
+
+    capture = {}
+    with FixtureHost(binary, home, env) as daemon:
+        listen = daemon.start()["listen"]
+        token = (home / "runtime/local-credential").read_text().strip()
+        ws = cli("workspace", "create", cwd)["id"]
+        for name, model in (("codex", "structured-fixture"), ("mock", "tool-overview-stream"),
+                            ("structured-acp", "fixture-acp")):
+            agent = cli("rpc", "agent.create", json.dumps({
+                "workspaceId": ws, "provider": name, "model": model,
+            }))["id"]
+            with CapturePeer(listen, token, uuid4().hex, True) as peer, \
+                    CapturePeer(listen, token, uuid4().hex, False) as legacy, \
+                    CapturePeer(listen, token, uuid4().hex, True) as observer:
+                subscribe(peer, agent)
+                subscribe(legacy, agent)
+                peer.capture.clear()
+                legacy.capture.clear()
+                cli("send", agent, "--no-wait", "Run structured timeline fixture")
+                for viewer in (peer, legacy):
+                    for _ in range(60):
+                        body = viewer.receive("agent_stream", timeout=20)
+                        assert body["agentId"] == agent
+                        assert body["event"]["type"] != "turn_failed", (name, body["event"])
+                        if body["event"]["type"] == "turn_completed":
+                            break
+                    else:
+                        raise AssertionError("missing completed turn")
+                cli("wait", agent, "--timeout", "20s")
+                legacy.request("ping", "pong")
+                observer_id = uuid4().hex
+                observer.send("ping", requestId=observer_id)
+                observer.receive("pong", observer_id, timeout=10,
+                                 reject_unexpected=("agent_stream", "agent_update", "assistant_chunk"))
+                peer.history("canonical", agent)
+                peer.history("projected", agent, "projected", wholeTurns=True)
+                peer.history("private-log", agent, logActivity=True)
+                all_frames = [frame for _, frame in peer.capture + legacy.capture]
+                assert all(frame["message"]["type"] != "assistant_chunk" for frame in all_frames)
+                assert all(secret not in json.dumps(all_frames) for secret in (
+                    SECRET, token, "shell-private-id", "private-child-id",
+                ))
+                capture[name] = {
+                    "agent": agent,
+                    "live": [frame for _, frame in peer.capture if frame["message"]["type"] == "agent_stream"],
+                    "status": [frame for _, frame in legacy.capture if frame["message"]["type"] == "agent_update"],
+                    "canonical": peer.shots["canonical"],
+                    "projected": peer.shots["projected"],
+                }
+    return capture
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--provider", "app-server"]:
+        provider()
+    elif sys.argv[1:] == ["--acp"]:
+        acp_provider()
+    else:
+        assert len(sys.argv) == 3, "Usage: structured_timeline_journey.py PILSNER CAPTURE_JSON"
+        with tempfile.TemporaryDirectory(prefix="wire-structured-") as temp:
+            capture = exercise(Path(sys.argv[1]).resolve(strict=True), Path(temp))
+        with Path(sys.argv[2]).open("x") as output:
+            json.dump(capture, output)
+        print("PASS: captured structured provider timeline and scoped live status from Rust")

@@ -63,7 +63,15 @@ impl Store {
 const SHAPE: &str = "
  SELECT seq,CASE
           WHEN kind='native' AND json_extract(data,'$.kind') IN
-            ('mock_tool_call','mock_submission_tool','hoplite_workspace_phase','muse_tool_call')
+            ('mock_tool_call','mock_submission_tool','mock_overview_tool','hoplite_workspace_phase',
+             'muse_tool_call','codex_sub_agent')
+            THEN 'tool_call'
+          WHEN kind='native' AND json_extract(data,'$.kind') IN ('item/started','item/completed')
+             AND json_extract(data,'$.payload.params.item.type') IN
+               ('commandExecution','fileChange','webSearch','mcpToolCall','dynamicToolCall','plan')
+            THEN 'tool_call'
+          WHEN kind='native' AND json_extract(data,'$.kind')='session/update'
+             AND json_extract(data,'$.payload.params.update.sessionUpdate') IN ('tool_call','tool_call_update')
             THEN 'tool_call'
           ELSE kind END,
    CASE WHEN kind='user_message' THEN json_type(data,'$.steered') IS 'true'

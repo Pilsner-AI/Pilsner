@@ -52,6 +52,7 @@ pub struct Session {
     opencode_cost_complete: bool,
     acp_selection: Option<Selection>,
     acp_prompt_sent: bool,
+    acp_tools: crate::acp_tools::AcpTools,
     hoplite_workspace: HopliteWorkspace,
     antigravity_text: AntigravityText,
     pi_thinking_phase: u8,
@@ -152,6 +153,7 @@ impl Session {
             opencode_cost_complete: true,
             acp_selection: None,
             acp_prompt_sent: false,
+            acp_tools: Default::default(),
             hoplite_workspace: HopliteWorkspace::default(),
             antigravity_text: AntigravityText::default(),
             pi_thinking_phase: 0,
@@ -375,6 +377,9 @@ impl Session {
             Provider::Mock => None,
         };
         if let Some(kind) = native {
+            if self.request.provider == Provider::Acp && kind == "session/update" {
+                self.acp_tools.observe(&mut frame["params"]["update"]);
+            }
             if self.has_images() {
                 crate::images::omit_echoed_images(&mut frame);
             }
@@ -518,6 +523,49 @@ impl Session {
                         &mut next.events,
                     )
                 }) {
+                    if matches!(method, "item/started" | "item/completed")
+                        && let (Some(root), Some(call)) =
+                            (self.session_id.as_deref(), p["item"]["id"].as_str())
+                        && p["threadId"] == root
+                        && self
+                            .turn_id
+                            .as_deref()
+                            .is_some_and(|turn| p["turnId"] == turn)
+                        && p["item"]
+                            .get("senderThreadId")
+                            .is_none_or(|sender| sender == root)
+                        && self.codex_children.owns_call(root, call)
+                        && matches!(
+                            p["item"]["type"].as_str(),
+                            Some(
+                                "collabAgentToolCall"
+                                    | "collab_agent_tool_call"
+                                    | "subAgentActivity"
+                                    | "sub_agent_activity"
+                            )
+                        )
+                    {
+                        let status = if p["item"]["kind"] == "interrupted" {
+                            "canceled"
+                        } else if method == "item/started" || p["item"]["kind"] == "started" {
+                            "running"
+                        } else {
+                            p["item"]["status"].as_str().unwrap_or("completed")
+                        };
+                        next.events.push(ProviderEvent::Native {
+                            kind: "codex_sub_agent".into(),
+                            payload: json!({"callId":call,"status":status}),
+                        });
+                    }
+                    return Ok(None);
+                }
+                if matches!(
+                    method,
+                    "item/started" | "item/completed" | "turn/plan/updated"
+                ) && p
+                    .get("turnId")
+                    .is_some_and(|turn| turn.as_str() != self.turn_id.as_deref())
+                {
                     return Ok(None);
                 }
                 if matches!(method, "item/started" | "item/completed")
@@ -609,6 +657,17 @@ impl Session {
                     return Ok(None);
                 }
                 let update = &p["update"];
+                if matches!(
+                    update["sessionUpdate"].as_str(),
+                    Some("tool_call" | "tool_call_update" | "plan")
+                ) && (!self.acp_prompt_sent
+                    || !self
+                        .session_id
+                        .as_deref()
+                        .is_some_and(|id| p["sessionId"] == id))
+                {
+                    return Ok(None);
+                }
                 if let Some(text) = str_at(update, &["/content/text"]) {
                     match str_at(update, &["/sessionUpdate"]) {
                         Some("agent_message_chunk") => {

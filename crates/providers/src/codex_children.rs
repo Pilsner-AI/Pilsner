@@ -42,6 +42,12 @@ enum Message {
 }
 
 impl Children {
+    pub(crate) fn owns_call(&self, parent: &str, call: &str) -> bool {
+        self.known
+            .values()
+            .any(|child| child.parent == parent && child.call == call)
+    }
+
     /// Return whether the notification must not enter the parent event stream.
     pub(crate) fn route(
         &mut self,

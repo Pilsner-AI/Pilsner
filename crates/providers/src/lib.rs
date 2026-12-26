@@ -1,6 +1,7 @@
 //! Process-backed adapters for installed coding agent tools.
 mod acp_dialects;
 mod acp_selection;
+mod acp_tools;
 mod background_jobs;
 pub use acp_selection::{acp_model_selector, acp_thinking_selector};
 mod codex_children;

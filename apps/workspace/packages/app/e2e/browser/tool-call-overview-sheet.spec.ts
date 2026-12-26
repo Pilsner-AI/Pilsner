@@ -179,7 +179,7 @@ async function createOverviewAgent(
   return seedMockAgentWorkspace({
     repoPrefix: "tool-call-overview-sheet-",
     title,
-    model: "ten-second-stream",
+    model: process.env.PILSNER_E2E_BINARY ? "tool-overview-stream" : "ten-second-stream",
   });
 }
 

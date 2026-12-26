@@ -367,6 +367,12 @@ fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
         let mut chunks = VecDeque::new();
         let mut reasoning = VecDeque::new();
         let mut interval = interval;
+        let mut overview: VecDeque<_> =
+            if timed_model.as_deref() == Some(crate::mock_fixture::OVERVIEW_STREAM) {
+                crate::mock_fixture::overview_stream().into()
+            } else {
+                VecDeque::new()
+            };
         let mut tasks = fixture
             .todo_stress(&request.prompt)
             .map_or(0..0, |count| 0..count);
@@ -378,7 +384,9 @@ fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
         let tool_group = (tool_count != 0).then(uuid::Uuid::new_v4);
         if !request.prompt.is_empty() || !request.images.is_empty() {
             reasoning = fixture.reasoning().into();
-            if !tools.is_empty() {
+            if !overview.is_empty() {
+                interval = Duration::from_millis(300);
+            } else if !tools.is_empty() {
                 interval = Duration::ZERO;
                 chunks.push_back(format!("Completed {tool_count} commands"));
             } else if !separate_replies.is_empty() || !tasks.is_empty() {
@@ -422,7 +430,7 @@ fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
                             return;
                         }
                         Operation::Steer(next) => {
-                            let streaming = !reasoning.is_empty() || submission_tool.is_some() || !separate_replies.is_empty() || !tools.is_empty() || !tasks.is_empty() || !chunks.is_empty() || complete_at_next_tick;
+                            let streaming = !overview.is_empty() || !reasoning.is_empty() || submission_tool.is_some() || !separate_replies.is_empty() || !tools.is_empty() || !tasks.is_empty() || !chunks.is_empty() || complete_at_next_tick;
                             let text = if streaming {
                                 format!("\nFixture received: {next}\n")
                             } else {
@@ -440,10 +448,14 @@ fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
                     }
                 }
                 permit = async { sleep_until(due).await; event_tx.reserve().await },
-                    if !reasoning.is_empty() || submission_tool.is_some() || !separate_replies.is_empty() || !tools.is_empty() || !tasks.is_empty() || !chunks.is_empty() || complete_at_next_tick =>
+                    if !overview.is_empty() || !reasoning.is_empty() || submission_tool.is_some() || !separate_replies.is_empty() || !tools.is_empty() || !tasks.is_empty() || !chunks.is_empty() || complete_at_next_tick =>
                 {
                     let Ok(permit) = permit else { return };
-                    if let Some(text) = reasoning.pop_front() {
+                    if let Some(event) = overview.pop_front() {
+                        permit.send(event);
+                        due = Instant::now() + interval;
+                        complete_at_next_tick = overview.is_empty();
+                    } else if let Some(text) = reasoning.pop_front() {
                         permit.send(ProviderEvent::ReasoningDelta { text });
                         if !reasoning.is_empty() {
                             due = Instant::now() + fixture.stream_interval();
