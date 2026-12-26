@@ -521,6 +521,8 @@ fn active_turns(
     let mut bytes = 0;
     let mut complete = Vec::new();
     let mut current: Option<SavedCodexTurn> = None;
+    let mut host_turn: Option<String> = None;
+    let mut started = false;
     let mut seen = BTreeSet::new();
     let mut summary_ids = BTreeSet::new();
     let mut reasoning = LocalReasoning::default();
@@ -535,6 +537,12 @@ fn active_turns(
             return Ok(None);
         }
         let data: Value = serde_json::from_str(payload)?;
+        if kind != "user_message"
+            && let Some(id) = data.get("turnId")
+            && (id.as_str().is_none() || id.as_str() != host_turn.as_deref())
+        {
+            return Ok(None);
+        }
         match kind {
             "user_message" => {
                 let Some(prompt) = plain_prompt(&data) else {
@@ -543,6 +551,12 @@ fn active_turns(
                 if current.is_some() || complete.len() == MAX_TURNS {
                     return Ok(None);
                 }
+                host_turn = match data.get("turnId") {
+                    None => None,
+                    Some(Value::String(id)) if valid_id(id) => Some(id.clone()),
+                    Some(_) => return Ok(None),
+                };
+                started = false;
                 current = Some(SavedCodexTurn {
                     id: String::new(),
                     prompt: prompt.to_owned(),
@@ -553,6 +567,17 @@ fn active_turns(
                     before_reply: true,
                     ..Default::default()
                 };
+            }
+            // This marker identifies the local dispatch. Only the native
+            // turn/started frame below proves the provider's turn ID.
+            "turn_started" => {
+                if started
+                    || data.get("turnId").is_none()
+                    || !current.as_ref().is_some_and(|turn| turn.id.is_empty())
+                {
+                    return Ok(None);
+                }
+                started = true;
             }
             "native" => {
                 if !native(&data, cursor, current.as_mut(), &mut reasoning) {
@@ -601,6 +626,7 @@ fn active_turns(
                     return Ok(None);
                 }
                 complete.push(turn);
+                host_turn = None;
             }
             "session_started" if data["session_id"] == cursor.session => {}
             "usage_updated" | "rewind" => {}
@@ -849,6 +875,56 @@ mod tests {
         db.record(AGENT, "reasoning_delta", json!({"text":"ancillary"}))?;
         db.record(AGENT, "text_delta", json!({"text":"answer"}))?;
         db.record(AGENT, "completed", json!({}))?;
+        Ok(())
+    }
+
+    #[test]
+    fn history_matches_native_ids_and_checks_local_turn_markers() -> Result<()> {
+        for marker in ["local", "other", "duplicate", "missing-native"] {
+            let (_dir, mut db) = fixture()?;
+            db.record(
+                AGENT,
+                "user_message",
+                json!({"turnId":"local","text":"Same prompt"}),
+            )?;
+            db.record(
+                AGENT,
+                "turn_started",
+                json!({"turnId":if marker == "other" {"other"} else {"local"}}),
+            )?;
+            if marker == "duplicate" {
+                db.record(AGENT, "turn_started", json!({"turnId":"local"}))?;
+            }
+            if marker != "missing-native" {
+                db.record(
+                    AGENT,
+                    "native",
+                    json!({"turnId":"local","kind":"turn/started","payload":{
+                        "params":{"threadId":SESSION,"turn":{"id":"provider-id"}}
+                    }}),
+                )?;
+            }
+            db.record(
+                AGENT,
+                "text_delta",
+                json!({"turnId":"local","text":"Same answer"}),
+            )?;
+            db.record(AGENT, "completed", json!({"turnId":"local"}))?;
+            let cursor = db.codex_history_cursor(AGENT)?;
+            if marker == "local" {
+                let cursor = cursor.unwrap();
+                assert!(
+                    db.reconcile_codex_history(&cursor, &[turn("local")])?
+                        .is_none()
+                );
+                assert!(
+                    db.reconcile_codex_history(&cursor, &[turn("provider-id")])?
+                        .is_some()
+                );
+            } else {
+                assert!(cursor.is_none(), "{marker}");
+            }
+        }
         Ok(())
     }
 
