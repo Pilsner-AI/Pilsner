@@ -399,6 +399,7 @@ async fn authenticate(
         "workspacePinning",
         "workspaceMarkUnread",
         "timelineFreshnessCheck",
+        "agentTimelinePromptIndex",
         "agentForkContext",
         "agentForkContextCursor",
         "providerSwitching",

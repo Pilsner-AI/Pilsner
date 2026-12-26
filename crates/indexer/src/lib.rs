@@ -322,7 +322,7 @@ impl Indexer {
     }
 
     pub fn quick_open(&self, id: &str, query: &str, limit: usize) -> Result<Vec<PathHit>> {
-        self.quick_open_filtered(id, query, limit, |_| true, false)
+        self.quick_open_filtered(id, query, limit, |_, _| true, false)
     }
 
     fn quick_open_filtered(
@@ -330,7 +330,7 @@ impl Indexer {
         id: &str,
         query: &str,
         limit: usize,
-        accept: impl Fn(EntryKind) -> bool,
+        accept: impl Fn(&str, EntryKind) -> bool,
         suffix: bool,
     ) -> Result<Vec<PathHit>> {
         validate_query(query)?;
@@ -345,7 +345,7 @@ impl Indexer {
         let query = query.trim().to_lowercase();
         let query_letters = letter_mask(&query);
         for (path, entry) in &files.paths {
-            if accept(entry.kind)
+            if accept(path, entry.kind)
                 && entry.letters & query_letters == query_letters
                 && let Some(score) = path_score(&entry.folded, &query, suffix)
             {

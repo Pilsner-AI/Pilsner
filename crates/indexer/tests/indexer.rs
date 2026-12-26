@@ -68,9 +68,35 @@ fn content_search_is_ranked_scoped_and_incremental() {
         "directory_suggestions_response",
     );
     assert_eq!(ungranted["entries"], json!([]));
-    let matches = wire(&index, &granted, request, "directory_suggestions_response");
+    let suggestions = |query: &str, cwd: Value| {
+        let mut msg = request.clone();
+        msg["query"] = json!(query);
+        msg["cwd"] = cwd;
+        wire(&index, &granted, msg, "directory_suggestions_response")["entries"].clone()
+    };
+    for query in [
+        "strong",
+        "./src/strong.txt",
+        root.join("src/strong.txt").to_str().unwrap(),
+    ] {
+        assert_eq!(suggestions(query, json!(root))[0]["path"], "src/strong.txt");
+    }
+    assert!(
+        suggestions("../strong", json!(root))
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        suggestions("", json!(root))
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| !entry["path"].as_str().unwrap().contains('/'))
+    );
+    assert_eq!(suggestions("", Value::Null), json!([]));
     assert_eq!(
-        matches["entries"][0]["path"],
+        suggestions("strong", Value::Null)[0]["path"],
         json!(root.join("src/strong.txt"))
     );
     let forbidden = wire(
@@ -370,7 +396,7 @@ fn identical_roots_share_live_files_and_keep_lexical_grants_and_conversations() 
         }),
         "directory_suggestions_response",
     );
-    assert_eq!(result["entries"][0]["path"], json!(alias.join("notes.txt")));
+    assert_eq!(result["entries"][0]["path"], "notes.txt");
     assert!(index.remove_workspace("first"));
     fs::write(checkout.join("notes.txt"), "aftertoken").unwrap();
     let until = std::time::Instant::now() + Duration::from_secs(4);

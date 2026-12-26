@@ -92,6 +92,7 @@ try{
   assert.equal(serverInfo.features.daemonConfigReload,true);
   assert.equal(serverInfo.features.workspaceSetupRun,true);
   assert.equal(serverInfo.features.workspaceSetupObservation,true);
+  assert.equal(serverInfo.features.agentTimelinePromptIndex,true);
   const reload=await rpc("daemon.config.reload.request");
   for (const key of ["appliedPaths","restartRequiredPaths","overrideControlledPaths"]) {
     assert.deepEqual(reload[key],[]);
@@ -152,13 +153,15 @@ try{
   assert.equal((await rpc("fetch_workspaces_request")).entries[0].id,workspace.id);
   const directories=await rpc("directory_suggestions_request",{cwd,query:"Orchard",limit:1});
   assert.equal(directories.error,null);
-  assert.deepEqual(directories.directories,[suggestionDir]);
-  assert.deepEqual(directories.entries,[{path:suggestionDir,kind:"directory"}]);
+  assert.deepEqual(directories.directories,["Orchard notes"]);
+  assert.deepEqual(directories.entries,[{path:"Orchard notes",kind:"directory"}]);
   const files=await rpc("directory_suggestions_request",{
     cwd,query:"fruit.txt",includeFiles:true,includeDirectories:false,matchMode:"suffix",
   });
   assert.deepEqual(files.directories,[]);
-  assert.deepEqual(files.entries,[{path:suggestionFile,kind:"file"}]);
+  assert.deepEqual(files.entries,[{path:"Orchard notes/fruit.txt",kind:"file"}]);
+  const discovery=await rpc("directory_suggestions_request",{query:suggestionFile,includeFiles:true,matchMode:"suffix"});
+  assert.deepEqual(discovery.entries,[{path:suggestionFile,kind:"file"}]);
   const unrelated=await rpc("directory_suggestions_request",{cwd:home,query:"Orchard"});
   assert.deepEqual(unrelated.entries,[]);
   assert.deepEqual(unrelated.directories,[]);
@@ -285,6 +288,8 @@ try{
   const matches=await rpc("agent.timeline.search.request",{agentId:agent.id,query:"HeLLo"});
   assert.deepEqual(matches.locations.map(x=>[x.role,x.count]),[["user",1],["assistant",1]]);
   const index=await rpc("agent.timeline.list_prompts.request",{agentId:agent.id});
+  assert.equal(index.epoch,page.epoch);
+  assert.equal(index.prompts[0].seq,page.entries[0].seqStart);
   assert.equal(index.prompts[0].preview,"hello");
   const catchup=await rpc("fetch_agent_timeline_request",{agentId:agent.id,direction:"after",cursor:page.endCursor});
   assert.equal(catchup.entries.length,0);

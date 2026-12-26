@@ -13,7 +13,7 @@ impl Indexer {
         let (response, payload) = match kind {
             "directory_suggestions_request" => {
                 let select = message["cwd"].as_str().filter(|path| !path.is_empty());
-                let query_path = Path::new(query);
+                let query_path = Path::new(query.trim());
                 let absolute = query_path.is_absolute();
                 let spaces = self.core.workspaces.read().unwrap();
                 let mut candidates = Vec::new();
@@ -26,14 +26,28 @@ impl Indexer {
                     {
                         continue;
                     }
-                    let search = if absolute {
+                    let relative = if absolute {
                         let Ok(relative) = query_path.strip_prefix(&workspace.lexical_root) else {
                             continue;
                         };
-                        relative.to_string_lossy().into_owned()
+                        relative
                     } else {
-                        query.to_owned()
+                        query_path
                     };
+                    if relative
+                        .components()
+                        .any(|c| c == std::path::Component::ParentDir)
+                    {
+                        continue;
+                    }
+                    let search = relative
+                        .strip_prefix(".")
+                        .unwrap_or(relative)
+                        .to_string_lossy()
+                        .into_owned();
+                    if select.is_none() && query.trim().is_empty() {
+                        continue;
+                    }
                     candidates.push((id, workspace.lexical_root.clone(), search));
                 }
                 drop(spaces);
@@ -45,17 +59,25 @@ impl Indexer {
                         id,
                         &search,
                         limit,
-                        |kind| match kind {
-                            EntryKind::File => files,
-                            EntryKind::Directory => dirs,
+                        |path, kind| {
+                            (!search.is_empty() || !path.contains('/'))
+                                && match kind {
+                                    EntryKind::File => files,
+                                    EntryKind::Directory => dirs,
+                                }
                         },
                         message["matchMode"] == "suffix",
                     ) {
-                        hits.extend(
-                            found
-                                .into_iter()
-                                .map(|hit| (root.join(hit.path), hit.kind, hit.score)),
-                        );
+                        // Workspace pickers open paths relative to cwd. Global discovery
+                        // needs the full path to distinguish different workspace roots.
+                        hits.extend(found.into_iter().map(|hit| {
+                            let path = if select.is_some() {
+                                hit.path.into()
+                            } else {
+                                root.join(hit.path)
+                            };
+                            (path, hit.kind, hit.score)
+                        }));
                     }
                 }
                 hits.sort_by(|a, b| b.2.total_cmp(&a.2).then_with(|| a.0.cmp(&b.0)));

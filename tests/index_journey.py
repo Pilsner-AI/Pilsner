@@ -130,7 +130,7 @@ with tempfile.TemporaryDirectory(prefix="pilsner-index-") as directory:
         )
         assert replies[0]["type"] == "session"
         assert replies[0]["message"]["type"] == "directory_suggestions_response"
-        assert replies[0]["message"]["payload"]["directories"] == [str(checkout / "Orchard notes")]
+        assert replies[0]["message"]["payload"]["directories"] == ["Orchard notes"]
         assert replies[1]["message"]["type"] == "pilsner.index.search.response"
         assert replies[1]["message"]["payload"]["result"][0]["path"].endswith("orchard.txt")
 
