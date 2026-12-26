@@ -46,6 +46,27 @@ pub(super) fn from_draft(args: &Value) -> Result<Options> {
     Ok(options)
 }
 
+pub(super) fn mock_from_draft(args: &Value) -> Result<Options> {
+    let mut options = Options::new();
+    for field in ["featureValues", "providerOptions"] {
+        if let Some(value) = args.get(field).filter(|value| !value.is_null()) {
+            for (key, feature) in value.as_object().context("expected mock fixture options")? {
+                ensure!(
+                    pilsner_providers::MockFixture::supports_key(key),
+                    "unsupported mock fixture option"
+                );
+                if feature.is_null() {
+                    options.remove(key);
+                } else {
+                    options.insert(key.clone(), feature.clone());
+                }
+            }
+        }
+    }
+    pilsner_providers::MockFixture::parse(&options)?;
+    Ok(options)
+}
+
 pub(super) fn validate(options: &Options, available: &CodexControls) -> Result<()> {
     if options.contains_key("plan_mode") {
         ensure!(
@@ -114,6 +135,12 @@ impl Host {
         options: &Options,
     ) -> Result<()> {
         if options.is_empty() {
+            return Ok(());
+        }
+        if self.config.read().await.catalog.enabled_adapter(provider)
+            == Some(pilsner_catalog::Adapter::Mock)
+        {
+            pilsner_providers::MockFixture::parse(options)?;
             return Ok(());
         }
         let ctx = if location["workspaceId"].is_string() {

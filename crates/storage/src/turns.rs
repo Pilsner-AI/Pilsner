@@ -1186,6 +1186,16 @@ impl Store {
         }
         Ok(ev)
     }
+    /// Mock response sequences consume only a bounded prefix of actual prompts.
+    pub fn mock_prior_prompts(&self, agent: &str) -> Result<usize> {
+        Ok(self.0.query_row(
+            "SELECT count(*) FROM (SELECT 1 FROM timeline
+             WHERE agent_id=?1 AND kind='user_message' AND retired_by IS NULL LIMIT 100)",
+            [agent],
+            |row| row.get::<_, u32>(0),
+        )? as usize)
+    }
+
     pub fn timeline(&self, agent: &str, after: i64, limit: usize) -> Result<Vec<Event>> {
         self.timeline_rows(agent, after, limit, true)
     }

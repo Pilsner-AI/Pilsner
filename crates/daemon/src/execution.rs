@@ -176,7 +176,15 @@ impl Host {
         if self.listen.ip().is_loopback() && !self.remote_listener {
             config.tools.inject(&mut request)?;
         }
-        if !a.provider_options.is_empty() {
+        if !a.provider_options.is_empty() && request.provider == pilsner_providers::Provider::Mock {
+            let mut fixture = pilsner_providers::MockFixture::parse(&a.provider_options)?;
+            if fixture.has_response_sequence() {
+                let id = a.id.clone();
+                fixture
+                    .set_prior_prompts(self.db.call(move |db| db.mock_prior_prompts(&id)).await?);
+            }
+            request.mock_fixture = Some(fixture);
+        } else if !a.provider_options.is_empty() {
             ensure!(
                 request.provider == pilsner_providers::Provider::Codex,
                 "saved options require Codex"

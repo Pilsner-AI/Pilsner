@@ -11,6 +11,8 @@ mod codex_schema;
 mod images;
 mod mcp_servers;
 pub use mcp_servers::validate_mcp_servers;
+mod mock_fixture;
+pub use mock_fixture::MockFixture;
 mod muse;
 mod muse_permission;
 mod muse_questions;
@@ -156,6 +158,7 @@ pub struct LaunchRequest {
     pub thinking_option_id: Option<String>,
     /// Profile arguments for OpenCode inventory, without run-only mode flags.
     pub opencode_model_probe_args: Option<Vec<String>>,
+    pub mock_fixture: Option<MockFixture>,
     pub codex_plan_mode: Option<bool>,
     pub codex_service_tier: Option<String>,
     /// A catalog profile may explicitly authorize a static model absent from discovery.
@@ -189,6 +192,7 @@ impl LaunchRequest {
             acp_boolean_options: BTreeMap::new(),
             thinking_option_id: None,
             opencode_model_probe_args: None,
+            mock_fixture: None,
             codex_plan_mode: None,
             codex_service_tier: None,
             acp_allow_unadvertised_model: false,

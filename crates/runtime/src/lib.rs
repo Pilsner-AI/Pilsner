@@ -344,6 +344,9 @@ impl Actor {
 
     async fn start(&mut self, item: QueuedPrompt) -> Result<(), ProviderError> {
         let mut request = self.template.clone();
+        if let Some(fixture) = self.template.mock_fixture.as_mut() {
+            fixture.advance();
+        }
         request.prompt = item.prompt;
         request.images = item.images;
         request.output_schema = item.output_schema;

@@ -787,7 +787,14 @@ impl Host {
                 let model = opt("model");
                 let mode_id = opt("modeId");
                 let thinking_option_id = crate::agent_config::choice(&args["thinkingOptionId"])?;
-                let provider_options = provider_options::from_draft(&args)?;
+                let provider_options =
+                    if self.config.read().await.catalog.enabled_adapter(&provider)
+                        == Some(pilsner_catalog::Adapter::Mock)
+                    {
+                        provider_options::mock_from_draft(&args)?
+                    } else {
+                        provider_options::from_draft(&args)?
+                    };
                 if !provider_options.is_empty() {
                     let receipt_key = key.clone();
                     // Replaying an accepted creation must not depend on a second

@@ -1,0 +1,158 @@
+#[path = "support/daemon_fixture.rs"]
+mod daemon_fixture;
+
+use anyhow::{Result, ensure};
+use daemon_fixture::DaemonFixture;
+use pilsner_client::{Auth, Client};
+use pilsner_daemon::{init_home, serve};
+use serde_json::{Value, json};
+use std::{fs, path::Path, time::Duration};
+
+async fn connect(home: &Path) -> Result<(DaemonFixture, Client)> {
+    let daemon = DaemonFixture::start(home, serve(home.to_owned(), None, None)).await?;
+    let mut client = Client::connect(
+        &format!("ws://{}/ws", daemon.endpoint.listen),
+        Auth::Local(fs::read_to_string(home.join("runtime/local-credential"))?),
+    )
+    .await?;
+    client.request("daemon.diagnostics", json!({})).await?;
+    Ok((daemon, client))
+}
+
+async fn logs(
+    client: &mut Client,
+    id: &str,
+    ready: impl Fn(&[Value]) -> bool,
+) -> Result<Vec<Value>> {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let result = client.request("agent.logs", json!({"id":id})).await?;
+            let rows = result.as_array().unwrap();
+            if ready(rows) {
+                return Ok(rows.clone());
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await?
+}
+
+fn count(rows: &[Value], kind: &str) -> usize {
+    rows.iter().filter(|row| row["kind"] == kind).count()
+}
+
+fn reply(rows: &[Value]) -> String {
+    rows.iter()
+        .filter(|row| row["kind"] == "text_delta")
+        .filter_map(|row| row["data"]["text"].as_str())
+        .collect()
+}
+
+#[tokio::test]
+async fn mock_browser_options_stream_for_real_and_restore_response_sequence() -> Result<()> {
+    let fixture = tempfile::tempdir()?;
+    let home = fixture.path().join("host");
+    init_home(&home)?;
+    fs::write(
+        home.join("config.json"),
+        serde_json::to_vec(&json!({
+            "listen":"127.0.0.1:0","providers":{"mock":{"adapter":"mock","probe":false}}
+        }))?,
+    )?;
+    let (daemon, mut client) = connect(&home).await?;
+    let create = |provider, options: Value| {
+        json!({
+            "provider":provider,"cwd":fixture.path(),"featureValues":options
+        })
+    };
+    let stream = json!({
+        "mockStreamingAssistantResponse":"Paragraph one.\n\nParagraph two.\n\nParagraph three.",
+        "mockStreamingAssistantIntervalMs":100
+    });
+    assert!(
+        client
+            .request("agent.create", create("codex", stream.clone()))
+            .await
+            .is_err()
+    );
+    assert!(
+        client
+            .request(
+                "agent.create",
+                create("mock", json!({"mockStreamingAssistantIntervalMs":0}))
+            )
+            .await
+            .is_err()
+    );
+
+    // Use the same scoped session envelope as the browser seed client.
+    let request_id = "browser-create-fixture";
+    client.send_session(json!({
+        "type":"agent.create.request","requestId":request_id,"idempotencyKey":"mock-stream-create",
+        "subscribe":false,"config":create("mock", stream.clone())
+    })).await?;
+    let created = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let message = client.recv().await?;
+            let payload = &message["message"]["payload"];
+            if payload["requestId"] == request_id {
+                return Ok::<_, anyhow::Error>(payload.clone());
+            }
+        }
+    })
+    .await??;
+    ensure!(
+        created["error"].is_null(),
+        "fixture create failed: {created}"
+    );
+    let id = created["agent"]["id"].as_str().unwrap();
+    client
+        .request(
+            "agent.send",
+            json!({"id":id,"prompt":"Synthetic question."}),
+        )
+        .await?;
+    let first = logs(&mut client, id, |rows| count(rows, "text_delta") > 0).await?;
+    assert_eq!(count(&first, "completed"), 0);
+    let terminal = logs(&mut client, id, |rows| count(rows, "completed") == 1).await?;
+    assert!(count(&terminal, "text_delta") > 1);
+    assert_eq!(reply(&terminal), stream["mockStreamingAssistantResponse"]);
+    assert_eq!(count(&terminal, "user_message"), 1);
+
+    let stress = client
+        .request("agent.create", create("mock", json!({})))
+        .await?;
+    let stress_id = stress["id"].as_str().unwrap();
+    let prompt = "timeline-pagination-turn-39: emit 1 coalesced agent stream updates";
+    client
+        .request("agent.send", json!({"id":stress_id,"prompt":prompt}))
+        .await?;
+    let history = logs(&mut client, stress_id, |rows| count(rows, "completed") == 1).await?;
+    assert_eq!(reply(&history), "stress-update-0");
+    assert_eq!(count(&history, "user_message"), 1);
+    assert!(!reply(&history).contains(prompt));
+
+    let agent = client.request("agent.create",create("mock",json!({
+        "mockAssistantResponse":"default answer","mockAssistantResponses":["first answer","second answer"]
+    }))).await?;
+    let id = agent["id"].as_str().unwrap();
+    client
+        .request("agent.send", json!({"id":id,"prompt":"First prompt"}))
+        .await?;
+    let first = logs(&mut client, id, |rows| count(rows, "completed") == 1).await?;
+    assert_eq!(reply(&first), "first answer");
+    daemon.stop(&mut client).await?;
+
+    let (daemon, mut client) = connect(&home).await?;
+    client
+        .request("agent.send", json!({"id":id,"prompt":"Second prompt"}))
+        .await?;
+    let second = logs(&mut client, id, |rows| count(rows, "completed") == 2).await?;
+    assert_eq!(reply(&second), "first answersecond answer");
+    client
+        .request("agent.send", json!({"id":id,"prompt":"Third prompt"}))
+        .await?;
+    let third = logs(&mut client, id, |rows| count(rows, "completed") == 3).await?;
+    assert_eq!(reply(&third), "first answersecond answerdefault answer");
+    daemon.stop(&mut client).await
+}

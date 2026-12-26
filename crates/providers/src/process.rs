@@ -343,12 +343,8 @@ fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
     let session_id = request
         .session_id
         .unwrap_or_else(|| "mock-session".to_owned());
-    let prompt = request.prompt;
-    let response = request
-        .env
-        .get("PILSNER_MOCK_ASSISTANT_RESPONSE")
-        .cloned()
-        .unwrap_or_else(|| format!("Fixture received: {prompt}"));
+    let fixture = request.mock_fixture.unwrap_or_default();
+    let fallback = request.env.get("PILSNER_MOCK_ASSISTANT_RESPONSE").cloned();
     tokio::spawn(async move {
         if event_tx
             .send(ProviderEvent::SessionStarted { session_id })
@@ -358,14 +354,30 @@ fn launch_mock(request: LaunchRequest) -> Result<ProviderRun, ProviderError> {
             return;
         }
         let mut chunks = VecDeque::new();
-        if !prompt.is_empty() {
-            let length = response.chars().count();
-            let count = count as usize;
-            let mut chars = response.chars();
-            for index in 0..count {
-                let amount =
-                    (length * (index + 1)).div_ceil(count) - (length * index).div_ceil(count);
-                chunks.push_back(chars.by_ref().take(amount).collect::<String>());
+        let mut interval = interval;
+        if !request.prompt.is_empty() {
+            let response =
+                fallback.unwrap_or_else(|| format!("Fixture received: {}", request.prompt));
+            if fixture.has_custom_output(&request.prompt) {
+                let (events, delay) = fixture.events(&request.prompt, response);
+                interval = delay;
+                for event in events {
+                    if let ProviderEvent::TextDelta { text } = event {
+                        chunks.push_back(text);
+                    }
+                }
+                if chunks.is_empty() {
+                    chunks.push_back(String::new());
+                }
+            } else {
+                let length = response.chars().count();
+                let count = count as usize;
+                let mut chars = response.chars();
+                for index in 0..count {
+                    let amount =
+                        (length * (index + 1)).div_ceil(count) - (length * index).div_ceil(count);
+                    chunks.push_back(chars.by_ref().take(amount).collect::<String>());
+                }
             }
         }
         let mut due = Instant::now();
