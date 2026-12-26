@@ -6,6 +6,10 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
+use tokio::time::{Instant, timeout_at};
+
+#[path = "checkout_diff_stat.rs"]
+mod checkout_diff_stat;
 
 /// Obtain branch and cached remote facts for a registered checkout. No fetch
 /// runs, and the remote URL itself never enters the response.
@@ -30,16 +34,34 @@ pub async fn checkout_snapshot(
         root.to_str().context("Invalid checkout path")?,
     )
     .await?;
-    tokio::time::timeout(Duration::from_secs(20), collect(&root, blocked, stored))
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let mut snapshot = timeout_at(deadline, collect(&root, blocked, stored))
         .await
-        .context("Git checkout facts took too long")?
+        .context("Git checkout facts took too long")??;
+    let stat = if let Some((head, base)) = snapshot.diff_comparison {
+        let deadline = deadline.min(Instant::now() + Duration::from_secs(5));
+        timeout_at(
+            deadline,
+            checkout_diff_stat::read(&root, blocked, &head, &base, deadline),
+        )
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .flatten()
+    } else {
+        None
+    };
+    snapshot.facts["diffStat"] = json!(stat);
+    Ok((snapshot.facts, snapshot.origin))
 }
 
-async fn collect(
-    root: &Path,
-    blocked: &[PathBuf],
-    stored: Option<&str>,
-) -> Result<(Value, Option<String>)> {
+struct Snapshot {
+    facts: Value,
+    origin: Option<String>,
+    diff_comparison: Option<(String, String)>,
+}
+
+async fn collect(root: &Path, blocked: &[PathBuf], stored: Option<&str>) -> Result<Snapshot> {
     let protected = |dir: &Path| {
         blocked
             .iter()
@@ -179,8 +201,12 @@ async fn collect(
     let has_remote = has_usable_origin(&configs);
     let (push_remote, pull_remote) = transfer_remotes(&configs, branch, has_remote, &upstream);
     let origin = has_remote.then(|| config_values(&configs, "remote.origin.url")[0].to_owned());
-    Ok((
-        json!({
+    let diff_comparison = branch.zip(head).and_then(|(branch, head)| {
+        let base = diff_comparison(&refs, branch, display, comparison.as_ref())?;
+        Some((head.to_owned(), base.to_owned()))
+    });
+    Ok(Snapshot {
+        facts: json!({
             "currentBranch": branch,
             "isDirty": !changes.is_empty(),
             "worktreeRelativeCwd": "",
@@ -200,7 +226,24 @@ async fn collect(
             "pullRemote": pull_remote,
         }),
         origin,
-    ))
+        diff_comparison,
+    })
+}
+
+fn diff_comparison<'a>(
+    refs: &'a Refs,
+    branch: &str,
+    base: Option<&str>,
+    comparison: Option<&'a (String, String)>,
+) -> Option<&'a str> {
+    if base.is_some_and(|base| base != branch) {
+        return comparison.map(|(_, oid)| oid.as_str());
+    }
+    // A local base branch compares against its cached remote tip, when available.
+    comparison
+        .filter(|(label, _)| refs.remote_branch(label) == Some(branch))
+        .map(|(_, oid)| oid.as_str())
+        .or_else(|| refs.find(&format!("{REMOTES}origin/{branch}")))
 }
 
 #[derive(Clone, Copy)]

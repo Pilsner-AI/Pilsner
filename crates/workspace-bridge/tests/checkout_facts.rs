@@ -1,4 +1,4 @@
-use pilsner_workspace_bridge::history::checkout_facts;
+use pilsner_workspace_bridge::history::{checkout_facts, checkout_snapshot};
 use serde_json::json;
 use std::{fs, path::Path, process::Command};
 use tempfile::TempDir;
@@ -287,4 +287,142 @@ async fn rejects_redirected_or_blocked_metadata_and_does_not_advertise_bad_origi
             .is_err()
     );
     assert!(checkout_facts(root, &[], Some("main~1")).await.is_err());
+}
+
+#[tokio::test]
+async fn counts_checkout_changes_from_the_merge_base() {
+    let fixture = repo();
+    let root = fixture.path();
+    commit(root, ".gitignore", "ignored\n");
+    commit(root, "staged", "old\nstay\n");
+    commit(root, "unstaged", "drop\nstay\n");
+    commit(root, "before", "renamed without changing content\n");
+    commit(root, "blocked-tracked", "private\n");
+    let base = commit(root, ".pilsner-copy-private", "private\n");
+    commit(root, "base-only", "upstream\nonly\n");
+    git(root, &["switch", "-c", "topic", &base]);
+    commit(root, "topic-only", "mine\n");
+
+    fs::write(root.join("staged"), "new\nstay\nmore\n").unwrap();
+    git(root, &["add", "staged"]);
+    git(root, &["mv", "before", "after"]);
+    fs::write(root.join("unstaged"), "stay\n").unwrap();
+    fs::write(root.join("new"), "one\r\ntwo").unwrap();
+    fs::write(root.join("ignored"), "do not count\n").unwrap();
+    fs::write(root.join("blocked-tracked"), "do not count\n").unwrap();
+    fs::write(root.join(".pilsner-copy-private"), "do not count\n").unwrap();
+    fs::create_dir(root.join("blocked-dir")).unwrap();
+    fs::write(root.join("blocked-dir/hidden"), "do not count\n").unwrap();
+    fs::create_dir(root.join(".pilsner-remove-private")).unwrap();
+    fs::write(
+        root.join(".pilsner-remove-private/hidden"),
+        "do not count\n",
+    )
+    .unwrap();
+    fs::write(root.join("binary"), b"\0\n\n").unwrap();
+    fs::write(root.join("empty"), b"").unwrap();
+    let oversized = fs::File::create(root.join("oversized")).unwrap();
+    oversized.set_len(1024 * 1024 + 1).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("new", root.join("link")).unwrap();
+
+    let facts = checkout_facts(
+        root,
+        &[root.join("blocked-tracked"), "blocked-dir".into()],
+        Some("refs/heads/main"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(facts["diffStat"], json!({"additions":5,"deletions":2}));
+    assert_eq!(facts["aheadBehind"], json!({"ahead":1,"behind":1}));
+    assert_eq!(facts["isDirty"], true);
+}
+
+#[tokio::test]
+async fn base_branch_uses_the_selected_remote_or_cached_origin() {
+    let fixture = repo();
+    let root = fixture.path();
+    origin(root);
+    git(
+        root,
+        &[
+            "remote",
+            "add",
+            "fork/source",
+            "https://example.invalid/fork",
+        ],
+    );
+    commit(root, "shared-with-fork", "one\n");
+    git(
+        root,
+        &["update-ref", "refs/remotes/fork/source/main", "HEAD"],
+    );
+    commit(root, "local", "one\ntwo\n");
+
+    let facts = checkout_facts(root, &[], Some("refs/remotes/fork/source/main"))
+        .await
+        .unwrap();
+    assert_eq!(facts["diffStat"], json!({"additions":2,"deletions":0}));
+    let facts = checkout_facts(root, &[], Some("refs/heads/main"))
+        .await
+        .unwrap();
+    assert_eq!(facts["diffStat"], json!({"additions":3,"deletions":0}));
+}
+
+#[tokio::test]
+async fn diff_stat_is_null_without_a_comparison_or_line_changes() {
+    let fixture = repo();
+    let root = fixture.path();
+    fs::write(root.join("new"), "one\n").unwrap();
+    let no_origin = checkout_facts(root, &[], None).await.unwrap();
+    assert_eq!(no_origin["diffStat"], json!(null));
+    assert_eq!(no_origin["isDirty"], true);
+    origin(root);
+    let untracked = checkout_facts(root, &[], None).await.unwrap();
+    assert_eq!(untracked["diffStat"], json!({"additions":1,"deletions":0}));
+    let missing = checkout_facts(root, &[], Some("refs/heads/missing"))
+        .await
+        .unwrap();
+    assert_eq!(missing["diffStat"], json!(null));
+
+    git(root, &["switch", "--detach"]);
+    let detached = checkout_facts(root, &[], None).await.unwrap();
+    assert!(detached["currentBranch"].is_null());
+    assert_eq!(detached["diffStat"], json!(null));
+    git(root, &["switch", "main"]);
+    fs::remove_file(root.join("new")).unwrap();
+    let clean = checkout_facts(root, &[], None).await.unwrap();
+    assert_eq!(clean["diffStat"], json!(null));
+
+    git(root, &["switch", "--orphan", "unrelated"]);
+    commit(root, "unrelated", "one\n");
+    let unrelated = checkout_facts(root, &[], Some("refs/heads/main"))
+        .await
+        .unwrap();
+    assert_eq!(unrelated["currentBranch"], "unrelated");
+    assert_eq!(unrelated["comparisonBaseRef"], "refs/heads/main");
+    assert_eq!(unrelated["diffStat"], json!(null));
+}
+
+#[tokio::test]
+async fn keeps_the_snapshot_when_counting_exceeds_the_read_budget() {
+    let fixture = repo();
+    let root = fixture.path();
+    origin(root);
+    commit(root, "local", "one\n");
+    for n in 0..17 {
+        let file = fs::File::create(root.join(format!("untracked-{n:02}"))).unwrap();
+        file.set_len(1024 * 1024).unwrap();
+    }
+
+    let (facts, origin) = checkout_snapshot(root, &[], None).await.unwrap();
+    assert_eq!(facts["diffStat"], json!(null));
+    assert_eq!(facts["currentBranch"], "main");
+    assert_eq!(facts["isDirty"], true);
+    assert_eq!(facts["hasRemote"], true);
+    assert!(!facts.to_string().contains("example.git"));
+    assert_eq!(
+        origin.as_deref(),
+        Some("https://github.com/example/example.git")
+    );
 }

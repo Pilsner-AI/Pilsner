@@ -626,7 +626,7 @@ fn permits_old(root: &Path, path: &Path, blocked: &[PathBuf]) -> bool {
     permit(root, path, blocked).is_ok()
 }
 
-fn exclusions(root: &Path, blocked: &[PathBuf]) -> Vec<String> {
+pub(crate) fn exclusions(root: &Path, blocked: &[PathBuf]) -> Vec<String> {
     blocked
         .iter()
         .filter_map(|candidate| candidate.strip_prefix(root).ok())
