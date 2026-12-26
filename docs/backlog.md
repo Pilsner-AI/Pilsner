@@ -12,8 +12,8 @@ self-hosted runner verified cache population and submitted the dependency
 graph at 0b9e4b15. Refresh the full integrated jobs after the next changes.
 No long soak is scheduled.
 
-The latest Linux candidate (`b962dbec`) has 1,205 verified, 359 inventoried
-and 105 excluded parity rows. Its reproducible archive is recorded in
+The integrated ledger has 1,327 verified, 237 inventoried and 105 excluded
+parity rows. The earlier Linux candidate archive is recorded in
 `docs/release-readiness.md`; production publication remains blocked until the
 remaining parity, native-platform, external-integration and commercial
 qualification evidence is current.
@@ -53,14 +53,9 @@ pinned Paseo hosts. Pilsner's fresh and warm medians were 128 ms and 13 ms,
 with 29.6 MiB median RSS. The raw result is
 `/srv/meshify/.meshify-work/build/pilsner/evidence/host-startup-941aeb56.json`.
 
-The self-hosted CI runs `51378069936` and `51391723293` failed in
-`skills::selection::tests::partial_save_keeps_prior_selection_until_an_explicit_retry`,
-while `51384880600` and `51388098884` passed. The focused test and complete
-121-test daemon library suite pass locally under the guarded Meshify launcher,
-including five consecutive default-thread runs (605/605). The test now reports
-the authorization result, first publication state and second-root state
-separately; use the next runner result to identify the failing invariant before
-changing the publication algorithm.
+The intermittent skill publication failure reproduced as a configuration
+lock conflict after the prior selection import. Commit `006f0378` adds explicit
+unlock and tests an inherited file description. Verify in the next clean export.
 
 The same runner run also exposed a separate Docker Desktop permission issue:
 the terminal replay fixture created its runtime directory with mode 0755 and

@@ -1,5 +1,12 @@
 # Integration evidence
 
+## 2026-12-26 UTC: integration 181
+
+- GitHub job 160851215783 at `1eb339a1` passed 7,261 checksums before and after the build, 29 independent manifests, the Rust workspace suite and all 156 offline Community journeys. Core, management, managed host, issuer and billing passed. Browser CI caught a preview cleanup typing error. The corrected attachment test passed both Chromium cases and the integrated app typecheck.
+- A local export caught a transient lock conflict during partial skill publication. The config guard now unlocks explicitly on drop. A regression holds a duplicate descriptor over two edits; both the regression and partial publication passed in the 136-test daemon suite. Strict Clippy passed for the CLI, daemon, workspace and bridge.
+- [Explorer](evidence/web-181.md) passed 8/8 in Chromium. The new explicit folder confirmation moves the tree to the host's private trash with a receipt on Linux. A cancellation sends no mutation. The guarded Rust workspace and bridge tests passed 104 cases; client and protocol passed 330. [Recovery](recovery.md) describes restoration.
+- [Settings](evidence/settings-181.md), [keyboard and browser input](evidence/keys-180.md) and the [release rehearsal](evidence/deploy-180.md) record their respective verified surfaces and remaining gaps. The aggregate ledger has 1,327 verified entries, 237 open and 105 excluded. The rehearsal did not publish.
+
 ## 2026-12-26 UTC: integrated desktop, browser and host qualification 180
 
 - The fresh Electron overlay passed 16 Linux package smokes. Desktop focus suites passed 504 tests with one skip. See [desktop evidence](evidence/desktop-180.md) for platform and sandbox limits.

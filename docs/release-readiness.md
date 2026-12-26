@@ -35,6 +35,9 @@ Candidate package `pilsner-linux-x86_64-0.1.0-b962dbec.tar.gz` was built from
 the Meshify release profile. SHA-256:
 `e7a0e99a5f5c8530e7a72947fbe366397a74f20ef5353ec84b2185a550661720`.
 
-The current ledger has 1,205 verified, 359 inventoried and 105 excluded rows.
+The current ledger has 1,327 verified, 237 inventoried and 105 excluded rows.
+At `1eb339a1`, GitHub exercised all 156 offline Community journeys and found
+no discrepancies in the 7,261 exported files. See [progress](progress.md)
+for the later changes and integrated verification.
 The production verifier still blocks native platform, external integration and
 commercial qualification records for the current commit.
