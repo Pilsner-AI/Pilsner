@@ -349,7 +349,24 @@ async fn mock_rejects_before_prompt_admission_then_runs_the_long_stream_until_st
             .contains("Requested mock prompt rejection")
     );
     let empty = client.request("agent.logs", json!({"id":id})).await?;
-    assert_eq!(count(empty.as_array().unwrap(), "user_message"), 0);
+    let rejected_rows = empty.as_array().unwrap();
+    assert_eq!(count(rejected_rows, "user_message"), 0);
+    assert_eq!(count(rejected_rows, "turn_started"), 0);
+    let transcript: Vec<_> = rejected_rows
+        .iter()
+        .filter(|row| {
+            matches!(
+                row["kind"].as_str(),
+                Some("handled_user_message" | "handled_assistant_message")
+            )
+        })
+        .collect();
+    assert_eq!(transcript.len(), 2);
+    assert_eq!(transcript[0]["data"], json!({"text":prompt}));
+    assert_eq!(
+        transcript[1]["data"]["text"],
+        "[System Error] Requested mock prompt rejection"
+    );
     assert_eq!(
         client.request("agent.get", json!({"id":id})).await?["status"],
         "idle"
