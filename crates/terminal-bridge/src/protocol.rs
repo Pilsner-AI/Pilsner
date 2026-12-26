@@ -112,7 +112,14 @@ pub(crate) fn replay_frames(
     replay_size(&replay)?;
     let limit = match restore.mode {
         Mode::Live => return Ok(Vec::new()),
-        Mode::VisibleSnapshot => Some(restore.scrollback_lines.unwrap_or(200).min(500)),
+        Mode::VisibleSnapshot => {
+            Some(
+                restore
+                    .scrollback_lines
+                    .unwrap_or(200)
+                    .min(if chunked { 10_000 } else { 500 }),
+            )
+        }
         Mode::FullSnapshot => restore.scrollback_lines,
     };
     let (history, ansi) = match limit {

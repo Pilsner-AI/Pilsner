@@ -7,9 +7,25 @@ pub(crate) struct InputModes {
     kitty_stack: std::collections::VecDeque<u16>,
     win32: bool,
     replies: Vec<u8>,
+    palette: crate::palette::Palette,
+    watch_scheme: bool,
 }
 
 impl InputModes {
+    pub(crate) fn set_palette(&mut self, palette: crate::palette::Palette) {
+        let changed = self.palette.scheme() != palette.scheme();
+        self.palette = palette;
+        if changed && self.watch_scheme {
+            self.scheme_reply();
+        }
+    }
+
+    fn scheme_reply(&mut self) {
+        if self.replies.len() < 4096 {
+            self.replies
+                .extend(format!("\x1b[?997;{}n", self.palette.scheme()).bytes());
+        }
+    }
     // vt100 already restores cursor keys and bracketed paste. These extensions
     // live in the parser callbacks, so snapshot them at the same revision.
     pub(crate) fn replay(&self) -> Vec<u8> {
@@ -29,6 +45,18 @@ impl InputModes {
 }
 
 impl vt100::Callbacks for InputModes {
+    fn unhandled_osc(&mut self, _: &mut vt100::Screen, params: &[&[u8]]) {
+        let i = match params {
+            [b"10", b"?"] => 0,
+            [b"11", b"?"] => 1,
+            [b"12", b"?"] => 2,
+            _ => return,
+        };
+        if self.replies.len() < 4096 {
+            self.replies.extend(self.palette.osc(i).bytes());
+        }
+    }
+
     fn unhandled_csi(
         &mut self,
         _: &mut vt100::Screen,
@@ -37,17 +65,35 @@ impl vt100::Callbacks for InputModes {
         params: &[&[u16]],
         final_byte: char,
     ) {
+        if prefix == Some(b'?')
+            && suffix == Some(b'$')
+            && final_byte == 'p'
+            && params == [&[2031][..]]
+        {
+            if self.replies.len() < 4096 {
+                self.replies.extend(
+                    format!("\x1b[?2031;{}$y", if self.watch_scheme { 1 } else { 2 }).bytes(),
+                );
+            }
+            return;
+        }
         if suffix.is_some() {
             return;
         }
         let param = |index: usize| params.get(index).and_then(|p| p.first().copied());
         match (prefix, final_byte) {
+            (Some(b'?'), 'n') if params == [&[996][..]] => self.scheme_reply(),
             (Some(b'?'), 'u') if self.replies.len() < 4096 => {
                 self.replies
                     .extend(format!("\x1b[?{}u", self.kitty_flags).bytes());
             }
-            (Some(b'?'), 'h' | 'l') if params.iter().any(|p| *p == [9001]) => {
-                self.win32 = final_byte == 'h';
+            (Some(b'?'), 'h' | 'l') => {
+                if params.iter().any(|p| *p == [9001]) {
+                    self.win32 = final_byte == 'h';
+                }
+                if params.iter().any(|p| *p == [2031]) {
+                    self.watch_scheme = final_byte == 'h';
+                }
             }
             (Some(b'>'), 'u') => {
                 if self.kitty_stack.len() == 64 {
@@ -190,6 +236,40 @@ pub(crate) fn encode(
 #[cfg(test)]
 mod tests {
     use super::{InputModes, encode};
+
+    #[test]
+    fn color_queries_and_notifications_follow_the_live_palette() {
+        let mut terminal = vt100::Parser::new_with_callbacks(
+            vt100::Parser::DEFAULT_ROWS,
+            vt100::Parser::DEFAULT_COLS,
+            0,
+            InputModes::default(),
+        );
+        terminal.process(b"\x1b]10;?\x07\x1b]11;?\x1b\\\x1b]12;?\x07\x1b[?996n\x1b[?2031$p");
+        assert_eq!(
+            terminal.callbacks_mut().take_replies(),
+            b"\x1b]10;rgb:e6e6/e6e6/e6e6\x1b\\\x1b]11;rgb:0b0b/0b0b/0b0b\x1b\\\x1b]12;rgb:e6e6/e6e6/e6e6\x1b\\\x1b[?997;1n\x1b[?2031;2$y"
+        );
+        let mut colors = crate::TerminalColors {
+            foreground: "#023".into(),
+            background: "#fffffffc".into(),
+            cursor: None,
+        };
+        let light = crate::palette::Palette::new(&colors).unwrap();
+        assert_eq!(light.osc(1), "\x1b]11;rgb:fcfc/fcfc/fcfc\x1b\\");
+        terminal.process(b"\x1b[?2031h\x1b[?2031$p");
+        terminal.callbacks_mut().set_palette(light);
+        terminal.callbacks_mut().set_palette(light);
+        assert_eq!(
+            terminal.callbacks_mut().take_replies(),
+            b"\x1b[?2031;1$y\x1b[?997;2n"
+        );
+        terminal.process(b"\x1b[?2031l");
+        terminal.callbacks_mut().set_palette(Default::default());
+        assert!(terminal.callbacks_mut().take_replies().is_empty());
+        colors.cursor = Some("#!bad".into());
+        assert!(crate::palette::Palette::new(&colors).is_none());
+    }
 
     #[test]
     fn modified_enter_uses_the_modes_seen_by_the_screen_parser() {

@@ -15,6 +15,7 @@ use tokio::{
 
 fn options(cwd: &Path, command: &str) -> CreateTerminal {
     CreateTerminal {
+        default_colors: None,
         cwd: cwd.to_owned(),
         program: PathBuf::from("/bin/sh"),
         args: vec!["-c".into(), command.into()],

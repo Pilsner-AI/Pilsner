@@ -158,9 +158,19 @@ async fn graphical_wire_controls_real_pty_and_preserves_process_across_connectio
     assert!(matches!(&received[2],Frame::Binary(data) if data.starts_with(&[7,slot])));
 
     let mut resize = vec![3, slot];
-    resize.extend(br#"{"rows":21,"cols":91,"intent":"claim"}"#);
+    resize.extend(br#"{"rows":20,"cols":90,"intent":"claim"}"#);
     assert_eq!(TerminalBridge::binary_access(&resize), Some(Access::Write));
     bridge.handle_binary(&resize).await.unwrap();
+    let mut passive = vec![3, slot];
+    passive.extend(br#"{"rows":21,"cols":91,"intent":"update"}"#);
+    bridge.handle_binary(&passive).await.unwrap();
+    let mut other = TerminalBridge::new(worker.client.clone(), cat.clone(), true);
+    let update_from_nonowner = json!({"type":"terminal_input","terminalId":id,
+        "message":{"type":"resize","rows":10,"cols":40,"intent":"update"}});
+    other
+        .handle_json(&update_from_nonowner, None)
+        .await
+        .unwrap();
     let mut input = vec![2, slot];
     input.extend(b"abc\n");
     bridge.handle_binary(&input).await.unwrap();

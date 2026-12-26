@@ -95,6 +95,7 @@ async fn terminal(
     let row = worker
         .create_bound(
             CreateTerminal {
+                default_colors: None,
                 cwd: cwd.into(),
                 program: "/bin/sh".into(),
                 args: vec!["-i".into()],

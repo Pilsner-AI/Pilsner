@@ -121,6 +121,8 @@ struct Hello {
     terminal_drain_capability: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     input_mode_replay_capability: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    palette_capability: bool,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -167,6 +169,10 @@ enum Request {
         rows: u16,
         cols: u16,
     },
+    Palette {
+        id: String,
+        colors: crate::TerminalColors,
+    },
     Replay {
         id: String,
     },
@@ -210,6 +216,8 @@ struct Capabilities {
     terminal_drain: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     input_mode_replay: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    palette: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -310,6 +318,7 @@ pub struct TerminalClient {
     terminal_activity: bool,
     terminal_drain: bool,
     input_mode_replay: bool,
+    palette: bool,
 }
 
 /// A frozen roster on one authenticated socket. Dropping it aborts the reservation.
@@ -407,6 +416,7 @@ impl TerminalClient {
             terminal_activity: false,
             terminal_drain: false,
             input_mode_replay: false,
+            palette: false,
         };
         let (_, capabilities) = client.authenticate(true, true).await?;
         client.terminal_tools = capabilities.terminal_tools;
@@ -415,6 +425,7 @@ impl TerminalClient {
         client.script_inventory = capabilities.script_inventory;
         client.terminal_drain = capabilities.terminal_drain;
         client.input_mode_replay = capabilities.input_mode_replay;
+        client.palette = capabilities.palette;
         Ok(client)
     }
 
@@ -452,6 +463,7 @@ impl TerminalClient {
                 terminal_activity_capability: script_capability,
                 terminal_drain_capability,
                 input_mode_replay_capability: script_capability,
+                palette_capability: script_capability,
             },
         )
         .await?;
@@ -768,6 +780,25 @@ impl TerminalClient {
         .await
     }
 
+    pub fn supports_palette(&self) -> bool {
+        self.palette
+    }
+
+    pub async fn set_palette(
+        &self,
+        id: &str,
+        colors: crate::TerminalColors,
+    ) -> Result<(), TerminalError> {
+        if !self.supports_palette() {
+            return Err(protocol("worker does not support terminal palettes"));
+        }
+        self.mutation(Request::Palette {
+            id: id.into(),
+            colors,
+        })
+        .await
+    }
+
     pub async fn close(&self, id: &str) -> Result<(), TerminalError> {
         self.mutation(Request::Close {
             id: id.into(),
@@ -868,6 +899,7 @@ async fn handle(
                 terminal_activity: hello.terminal_activity_capability,
                 terminal_drain: hello.terminal_drain_capability,
                 input_mode_replay: hello.input_mode_replay_capability,
+                palette: hello.palette_capability,
             },
         },
     )
@@ -986,6 +1018,10 @@ async fn handle(
         Request::Input { id, bytes } => terminals.input(&id, bytes).await.map(|()| Response::Ok),
         Request::Resize { id, rows, cols } => terminals
             .resize(&id, rows, cols)
+            .await
+            .map(|()| Response::Ok),
+        Request::Palette { id, colors } => terminals
+            .set_palette(&id, colors)
             .await
             .map(|()| Response::Ok),
         Request::Replay { id } => terminals
@@ -1298,6 +1334,7 @@ mod tests {
         ));
         assert!(!client.supports_terminal_activity());
         assert!(!client.supports_input_mode_replay());
+        assert!(!client.supports_palette());
         assert!(!client.supports_drain());
         assert!(client.prepare_drain().await.is_err());
         assert!(matches!(

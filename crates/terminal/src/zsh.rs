@@ -107,6 +107,7 @@ mod tests {
             }
             let terminal = manager
                 .create(CreateTerminal {
+                    default_colors: None,
                     cwd: home.clone(),
                     program: zsh.into(),
                     args: vec![],

@@ -130,6 +130,7 @@ async fn terminal_operations_authorize_resolved_workspace_and_id() -> Result<()>
         let terminal = worker
             .create_bound(
                 CreateTerminal {
+                    default_colors: None,
                     cwd: workspace.clone(),
                     program: "/bin/sh".into(),
                     args: vec!["-i".into()],

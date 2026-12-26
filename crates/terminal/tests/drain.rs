@@ -26,6 +26,7 @@ fn private_dir() -> tempfile::TempDir {
 
 fn options(cwd: &Path) -> CreateTerminal {
     CreateTerminal {
+        default_colors: None,
         cwd: cwd.into(),
         program: PathBuf::from("/bin/sh"),
         args: vec!["-c".into(), "trap '' HUP; exec sleep 60".into()],

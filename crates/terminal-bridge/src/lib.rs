@@ -59,6 +59,7 @@ struct TerminalMeta {
     title: Option<String>,
     workspace: Option<String>,
     size_owner: Option<Uuid>,
+    palette_owner: Option<Uuid>,
 }
 
 struct Attached {
@@ -235,9 +236,8 @@ impl TerminalBridge {
                         self.resize(id, serde_json::from_value(input.clone())?)
                             .await?
                     }
-                    // The PTY understands byte input. Palette/mouse events
-                    // require terminal emulator mode state outside this bridge.
-                    "palette" | "mouse" => (),
+                    "palette" => self.palette(id, input).await?,
+                    "mouse" => (),
                     _ => anyhow::bail!("unsupported terminal input type"),
                 }
                 Ok(Vec::new())
@@ -417,6 +417,13 @@ impl TerminalBridge {
             .unwrap_or("Terminal")
             .to_owned();
         let options = CreateTerminal {
+            default_colors: if self.client.supports_palette() {
+                msg.get("defaultColors")
+                    .map(|value| serde_json::from_value(value.clone()))
+                    .transpose()?
+            } else {
+                None
+            },
             cwd,
             program,
             args,
@@ -424,6 +431,7 @@ impl TerminalBridge {
             rows: size.rows,
             cols: size.cols,
         };
+        let claims_palette = options.default_colors.is_some();
         let terminal = if let Some(workspace) = ws.filter(|_| self.client.supports_terminal_tools())
         {
             let worker_name = name.clone().filter(|name| {
@@ -439,6 +447,9 @@ impl TerminalBridge {
         let entry = catalog.entry(terminal.id.clone()).or_default();
         entry.name = name;
         entry.workspace = ws.map(str::to_owned);
+        if claims_palette {
+            entry.palette_owner = Some(self.source);
+        }
         Ok(info(&terminal, Some(entry), None))
     }
 
@@ -556,15 +567,16 @@ impl TerminalBridge {
 
     async fn resize(&self, id: &str, size: Size) -> Result<()> {
         let size = size.checked()?;
+        let claim = size.intent != Some(Intent::Update);
         {
             let catalog = self.catalog.0.lock().unwrap_or_else(|e| e.into_inner());
             let owner = catalog.get(id).and_then(|meta| meta.size_owner);
-            if size.intent != Some(Intent::Claim) && owner.is_some() && owner != Some(self.source) {
+            if !claim && owner != Some(self.source) {
                 return Ok(());
             }
         }
         self.client.resize(id, size.rows, size.cols).await?;
-        if size.intent == Some(Intent::Claim) {
+        if claim {
             self.catalog
                 .0
                 .lock()
@@ -572,6 +584,35 @@ impl TerminalBridge {
                 .entry(id.to_owned())
                 .or_default()
                 .size_owner = Some(self.source);
+        }
+        Ok(())
+    }
+
+    async fn palette(&self, id: &str, input: &Value) -> Result<()> {
+        if !self.client.supports_palette() {
+            return Ok(());
+        }
+        let intent: Option<Intent> = input
+            .get("intent")
+            .map(|value| serde_json::from_value(value.clone()))
+            .transpose()?;
+        let colors = serde_json::from_value(input["defaultColors"].clone())?;
+        let claim = intent != Some(Intent::Update);
+        if !claim {
+            let catalog = self.catalog.0.lock().unwrap_or_else(|e| e.into_inner());
+            if catalog.get(id).and_then(|meta| meta.palette_owner) != Some(self.source) {
+                return Ok(());
+            }
+        }
+        self.client.set_palette(id, colors).await?;
+        if claim {
+            self.catalog
+                .0
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .entry(id.to_owned())
+                .or_default()
+                .palette_owner = Some(self.source);
         }
         Ok(())
     }
@@ -697,6 +738,9 @@ impl Drop for TerminalBridge {
         for meta in catalog.values_mut() {
             if meta.size_owner == Some(self.source) {
                 meta.size_owner = None;
+            }
+            if meta.palette_owner == Some(self.source) {
+                meta.palette_owner = None;
             }
         }
     }

@@ -68,6 +68,8 @@ pub struct CreateTerminal {
     pub env: BTreeMap<String, String>,
     pub rows: u16,
     pub cols: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_colors: Option<crate::TerminalColors>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -386,12 +388,42 @@ struct Terminal {
     state: Mutex<Screen>,
     master: Mutex<Box<dyn MasterPty + Send>>,
     writer: Mutex<Box<dyn Write + Send>>,
+    responses: std::sync::OnceLock<mpsc::SyncSender<Vec<u8>>>,
     stop: mpsc::SyncSender<(bool, StopReply)>,
     exit: watch::Sender<Exit>,
     script: bool,
     output: broadcast::Sender<TerminalOutput>,
     activity_updates: broadcast::Sender<TerminalActivityUpdate>,
     activity_token: Option<String>,
+}
+
+impl Terminal {
+    fn queue_replies(self: &Arc<Self>, replies: Vec<u8>) {
+        if replies.is_empty() {
+            return;
+        }
+        // A PTY that writes queries without reading replies must not strand
+        // the output pump or a worker request behind a full input pipe.
+        let tx = self.responses.get_or_init(|| {
+            let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(8);
+            let owner = Arc::downgrade(self);
+            std::thread::spawn(move || {
+                for bytes in rx {
+                    let Some(owner) = owner.upgrade() else { break };
+                    let mut writer = owner.writer.lock().unwrap_or_else(|e| e.into_inner());
+                    if writer
+                        .write_all(&bytes)
+                        .and_then(|_| writer.flush())
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            });
+            tx
+        });
+        let _ = tx.try_send(replies);
+    }
 }
 
 type StopReply = oneshot::Sender<std::io::Result<()>>;
@@ -767,10 +799,22 @@ impl TerminalManager {
         let mut reader = pair.master.try_clone_reader().map_err(pty)?;
         let writer = pair.master.take_writer().map_err(pty)?;
         let mut cmd = CommandBuilder::new(&options.program);
+        let palette = options
+            .default_colors
+            .as_ref()
+            .map(crate::palette::Palette::new)
+            .map(|value| {
+                value.ok_or_else(|| TerminalError::Protocol("invalid terminal palette".into()))
+            })
+            .transpose()?
+            .unwrap_or_default();
         cmd.cwd(&options.cwd);
         cmd.args(&options.args);
         for (key, value) in &options.env {
             cmd.env(key, value);
+        }
+        if !options.env.contains_key("COLORFGBG") && std::env::var_os("COLORFGBG").is_none() {
+            cmd.env("COLORFGBG", palette.colorfgbg());
         }
         #[cfg(unix)]
         if !script
@@ -826,20 +870,18 @@ impl TerminalManager {
         };
         let (output, _) = broadcast::channel(256);
         let (stop, requests) = mpsc::sync_channel(1);
+        let mut callbacks = crate::keys::InputModes::default();
+        callbacks.set_palette(palette);
         let terminal = Arc::new(Terminal {
             state: Mutex::new(Screen {
                 info: info.clone(),
-                parser: vt100::Parser::new_with_callbacks(
-                    rows,
-                    cols,
-                    HISTORY_ROWS,
-                    crate::keys::InputModes::default(),
-                ),
+                parser: vt100::Parser::new_with_callbacks(rows, cols, HISTORY_ROWS, callbacks),
                 revision: 0,
                 closed: false,
             }),
             master: Mutex::new(pair.master),
             writer: Mutex::new(writer),
+            responses: std::sync::OnceLock::new(),
             stop,
             exit: watch::channel(Exit::Live).0,
             script,
@@ -850,7 +892,6 @@ impl TerminalManager {
         let reader_owner = Arc::downgrade(&terminal);
         std::thread::spawn(move || {
             let mut buffer = [0; 16 * 1024];
-            let mut responses = None;
             loop {
                 match reader.read(&mut buffer) {
                     Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
@@ -867,31 +908,7 @@ impl TerminalManager {
                             revision: state.revision,
                             bytes: buffer[..count].to_vec(),
                         });
-                        drop(state);
-                        if !replies.is_empty() {
-                            // A PTY that queries modes without reading replies must
-                            // never strand the output pump behind a full input pipe.
-                            let tx = responses.get_or_insert_with(|| {
-                                let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(8);
-                                let weak = reader_owner.clone();
-                                std::thread::spawn(move || {
-                                    for bytes in rx {
-                                        let Some(owner) = weak.upgrade() else { break };
-                                        let mut writer =
-                                            owner.writer.lock().unwrap_or_else(|e| e.into_inner());
-                                        if writer
-                                            .write_all(&bytes)
-                                            .and_then(|_| writer.flush())
-                                            .is_err()
-                                        {
-                                            break;
-                                        }
-                                    }
-                                });
-                                tx
-                            });
-                            let _ = tx.try_send(replies);
-                        }
+                        owner.queue_replies(replies);
                     }
                 }
             }
@@ -1017,6 +1034,25 @@ impl TerminalManager {
             state.info.rows = rows;
             state.info.cols = cols;
             state.parser.set_size(parser_rows, parser_cols);
+            Ok(())
+        })
+        .await
+        .map_err(blocking_result)?
+    }
+
+    pub async fn set_palette(
+        &self,
+        id: &str,
+        colors: crate::TerminalColors,
+    ) -> Result<(), TerminalError> {
+        let palette = crate::palette::Palette::new(&colors)
+            .ok_or_else(|| TerminalError::Protocol("invalid terminal palette".into()))?;
+        let terminal = self.get(id)?;
+        tokio::task::spawn_blocking(move || {
+            let mut state = terminal.state.lock().unwrap_or_else(|e| e.into_inner());
+            let callbacks = state.parser.callbacks_mut();
+            callbacks.set_palette(palette);
+            terminal.queue_replies(callbacks.take_replies());
             Ok(())
         })
         .await
@@ -1349,6 +1385,7 @@ mod drain_tests {
 
     fn shell(root: &std::path::Path) -> CreateTerminal {
         CreateTerminal {
+            default_colors: None,
             cwd: root.into(),
             program: "/bin/sh".into(),
             args: Vec::new(),
@@ -1484,6 +1521,7 @@ mod resize_tests {
         let mut updates = manager.subscribe_activity();
         let dir = tempfile::tempdir().unwrap();
         let options = || CreateTerminal {
+            default_colors: None,
             cwd: dir.path().into(),
             program: "/bin/sh".into(),
             args: vec!["-c".into(), "IFS= read -r line".into()],

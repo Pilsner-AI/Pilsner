@@ -29,6 +29,7 @@ async fn a_worker_keeps_the_pty_across_disconnection_and_replays_the_same_cut() 
     .unwrap();
     let first = TerminalClient::connect(descriptor.clone()).await.unwrap();
     let terminal = first.create(CreateTerminal {
+        default_colors: None,
         cwd: home.path().into(),
         program: PathBuf::from("/bin/sh"),
         args: vec!["-c".into(), "stty -echo; printf 'READY\\n'; while IFS= read -r input; do printf 'PTY-OUTPUT:%s\\n' \"$input\"; done".into()],
@@ -202,6 +203,7 @@ async fn worker_with_no_live_ptys_retires_when_its_home_is_removed() {
         .unwrap();
     let terminal = client
         .create(CreateTerminal {
+            default_colors: None,
             cwd: home.path().into(),
             program: PathBuf::from("/bin/sh"),
             args: vec!["-c".into(), "exit 7".into()],
@@ -239,6 +241,7 @@ async fn replaced_worker_preserves_live_pty_then_retires_without_unlinking_new_o
     let client = TerminalClient::connect(descriptor).await.unwrap();
     let terminal = client
         .create(CreateTerminal {
+            default_colors: None,
             cwd: home.path().into(),
             program: PathBuf::from("/bin/sh"),
             args: vec!["-c".into(), "IFS= read -r line".into()],

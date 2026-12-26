@@ -195,6 +195,7 @@ impl Host {
                         &name,
                         port,
                         CreateTerminal {
+                            default_colors: None,
                             cwd,
                             program: shell.into(),
                             args: vec![flag.into(), entry.command.clone()],

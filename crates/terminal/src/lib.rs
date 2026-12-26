@@ -4,6 +4,7 @@ mod activity;
 mod activity_http;
 mod keys;
 mod manager;
+mod palette;
 mod wire;
 #[cfg(unix)]
 mod zsh;
@@ -16,4 +17,5 @@ pub use manager::{
     CreateTerminal, ScriptInfo, TerminalCapture, TerminalCaptureOptions, TerminalError,
     TerminalInfo, TerminalManager, TerminalOutput, TerminalReplay,
 };
+pub use palette::TerminalColors;
 pub use wire::{PreparedDrain, TerminalClient, WorkerDescriptor, serve_worker};

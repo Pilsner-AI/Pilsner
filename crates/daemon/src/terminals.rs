@@ -223,6 +223,7 @@ impl Host {
             let info = client
                 .create_bound(
                     CreateTerminal {
+                        default_colors: None,
                         cwd,
                         program: shell.into(),
                         args: vec![],

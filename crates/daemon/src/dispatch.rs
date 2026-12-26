@@ -1143,6 +1143,7 @@ impl Host {
                     .terminal()
                     .await?
                     .create(CreateTerminal {
+                        default_colors: None,
                         cwd,
                         program: program.into(),
                         args: argv,
