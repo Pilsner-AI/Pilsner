@@ -375,6 +375,7 @@ async fn authenticate(
         "workspaceBaseBranch":true,
         "commitsList":true,
         "commitBaseClassification":true,
+        "workspaceSortTimes":true,
         "workspaceFileEditing":true,
         "fileByteWrites":true,
         "fsEntryOps":true,
