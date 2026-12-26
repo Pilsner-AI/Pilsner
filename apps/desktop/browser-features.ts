@@ -1,6 +1,9 @@
 export { parseBrowserPartition } from "../workspace/packages/desktop/src/features/browser-partition.js";
 export { createBrowserProxyManager } from "../workspace/packages/desktop/src/features/browser-proxy/internal/proxy-manager.js";
 export { createBrowserCaptureService } from "../workspace/packages/desktop/src/features/browser-capture.js";
+export { executeAutomationCommand } from "../workspace/packages/desktop/src/features/browser-automation/service.js";
+export { BrowserSnapshotEngine } from "../workspace/packages/desktop/src/features/browser-automation/snapshot-engine.js";
+export { BrowserAutomationExecuteRequestSchema } from "../workspace/packages/protocol/src/browser-automation/rpc-schemas";
 export { registerDialogHandlers } from "../workspace/packages/desktop/src/features/dialogs.js";
 export {
   clearPaseoBrowserProfile,

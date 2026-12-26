@@ -62,7 +62,8 @@ if (process.isMainFrame && initial) {
   });
   Object.assign(desktop, {
     browserHostLabel: "Pilsner Desktop",
-    browserAutomationCommands: ["list_tabs"],
+    browserAutomationCommands: process.argv.includes("--pilsner-browser-automation")
+      ? ["list_tabs", "snapshot", "wait"] : ["list_tabs"],
     browser: {
       profilePartition: "persist:paseo-browser",
       listProfiles: () => ipcRenderer.invoke("pilsner:browser:profiles"),

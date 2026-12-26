@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-const [desktop, binary] = process.argv.slice(2);
+const [desktop, binary, mode] = process.argv.slice(2);
 assert.ok(desktop && binary, "Pass the packaged desktop and its Rust CLI");
 const require = createRequire(import.meta.url);
 const { _electron } = require("playwright");
@@ -19,11 +19,12 @@ const env = { ...process.env, PILSNER_HOME: home, PILSNER_DESKTOP_LOCAL: "1",
   XDG_CONFIG_HOME: join(profile, "config"), XDG_CACHE_HOME: join(profile, "cache"),
   XDG_DATA_HOME: join(profile, "data") };
 delete env.PILSNER_DESKTOP_RENDERER;
+env.PILSNER_DESKTOP_BROWSER_AUTOMATION = mode === "--observe" ? "1" : "0";
 const cli = (...args) => JSON.parse(execFileSync(binary, ["--home", home, "--json", ...args],
   { env, timeout: 20000, encoding: "utf8" }));
 const guest = createServer((_request, response) => {
   response.setHeader("Content-Type", "text/html");
-  response.end("<!doctype html><title>Disposable browser inventory fixture</title><p>Local page</p>");
+  response.end("<!doctype html><title>Disposable browser inventory fixture</title><h1>Local page</h1><button>Fixture control</button><input type=password value=fixture-password>");
 });
 let app;
 let socket;
@@ -41,8 +42,8 @@ try {
   const localUrl = `http://127.0.0.1:${guest.address().port}/fixture`;
   app = await _electron.launch({ executablePath: desktop, env, timeout: 45000 });
   const page = await app.firstWindow();
-  page.setDefaultTimeout(15000);
-  const { listen } = JSON.parse(readFileSync(join(home, "runtime/endpoint.json"), "utf8"));
+  page.setDefaultTimeout(30000);
+  const { listen, serverId } = JSON.parse(readFileSync(join(home, "runtime/endpoint.json"), "utf8"));
   const [target, other] = paths.map(path => cli("workspace", "create", path));
   const targetRow = page.locator('[data-testid^="sidebar-workspace-row-"]').filter({ hasText: "Orchard", visible: true }).first();
   try {
@@ -65,20 +66,20 @@ try {
   socket.send(JSON.stringify({ type: "hello", clientType: "cli", clientId: "browser-inventory-smoke",
     protocolVersion: 1, auth: { kind: "localCredential", token: credential } }));
   let seq = 0;
-  async function inventory(workspaceId) {
+  async function query(message) {
     const requestId = String(++seq);
-    socket.send(JSON.stringify({ type: "session", message: {
-      type: "browser.tabs.list.request", workspaceId, requestId,
-    } }));
+    socket.send(JSON.stringify({ type: "session", message: { ...message, requestId } }));
     for (let i = 0; i < 100; i++) {
       const reply = frames.find(frame => frame.message?.payload?.requestId === requestId);
-      if (reply) {
-        assert.equal(reply.message.type, "browser.tabs.list.response");
-        return reply.message.payload.tabs;
-      }
+      if (reply) return reply.message;
       await delay(50);
     }
     throw new Error("No inventory response");
+  }
+  async function inventory(workspaceId) {
+    const reply = await query({ type: "browser.tabs.list.request", workspaceId });
+    assert.equal(reply.type, "browser.tabs.list.response");
+    return reply.payload.tabs;
   }
   let tabs;
   for (let attempt = 0; attempt < 40; attempt++) {
@@ -98,6 +99,43 @@ try {
   assert.equal(tabs[0].workspaceId, target.id);
   assert.deepEqual(await inventory(other.id), []);
   console.log("PASS: packaged Electron reported the local page only in its owning Rust workspace");
+  const browserId = tabs[0].browserId;
+  const observe = (command, args = {}, workspaceId = target.id) => query({
+    type: "browser.automation.request", workspaceId, command: { command, args: { browserId, ...args } },
+  });
+  if (mode !== "--observe") {
+    assert.equal((await observe("snapshot")).payload.code, "browser_no_host");
+    console.log("PASS: the Desktop does not advertise or serve snapshots by default");
+  } else {
+    const snapshot = await observe("snapshot");
+    assert.equal(snapshot.type, "browser.automation.response");
+    const result = snapshot.payload.result;
+    assert.equal(result.format, "aria-yaml");
+    assert.equal(result.workspaceId, target.id);
+    assert.equal(result.url, localUrl);
+    assert.match(result.snapshot, /heading "Local page"/);
+    assert.match(result.snapshot, /button "Fixture control".*@e\d+/);
+    assert.doesNotMatch(result.snapshot, /fixture-password/);
+    const waiting = await observe("wait", { text: "Fixture control", timeoutMs: 200 });
+    assert.equal(waiting.payload.result?.matched, "text");
+    assert.equal((await observe("wait", { url: "/fixture", timeoutMs: 200 })).payload.result?.matched, "url");
+    assert.equal((await observe("wait", { text: "Absent", timeoutMs: 100 })).payload.code, "browser_timeout");
+    console.log("PASS: Rust relays a real ARIA snapshot plus bounded text and URL waits");
+    assert.equal((await observe("snapshot", {}, other.id)).payload.code, "browser_tab_not_found");
+    assert.equal((await observe("evaluate", { expression: "document.title" })).payload.code, "invalid_request");
+    assert.equal((await observe("wait", { text: "Local page", url: "/fixture" })).payload.code, "invalid_request");
+    const crossHost = await page.evaluate(({ workspaceId, browserId, serverId }) =>
+      window.paseoDesktop.browser.executeAutomationCommand({
+        type: "browser.automation.execute.request", requestId: "foreign", workspaceId,
+        command: { command: "snapshot", args: { browserId } },
+      }, { serverId: serverId + "-foreign", uploadRoot: null }),
+    { workspaceId: target.id, browserId, serverId });
+    assert.equal(crossHost.error.code, "browser_denied");
+    await page.locator('[data-testid^="sidebar-workspace-row-"]').filter({ hasText: "Garden", visible: true }).first().click();
+    await address.waitFor({ state: "hidden" });
+    assert.equal((await observe("snapshot")).payload.code, "browser_tab_not_found");
+    console.log("PASS: other workspaces, other hosts, hidden tabs and arbitrary script requests are refused");
+  }
 } finally {
   socket?.close();
   if (app) await app.close();

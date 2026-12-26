@@ -187,6 +187,8 @@ function open({ route = null, projectPath = null } = {}) {
         ...(registerProjection ? ["--pilsner-native-projection"] : []),
         ...(bridge ? ["--pilsner-listen=" + bridge.listen] : []),
         ...(bridge ? ["--pilsner-server-id=" + bridge.serverId] : []),
+        ...(bridge && process.env.PILSNER_DESKTOP_BROWSER_AUTOMATION === "1"
+          ? ["--pilsner-browser-automation"] : []),
       ],
     },
   });

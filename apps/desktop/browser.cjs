@@ -23,10 +23,11 @@ function urlAllowed(value) {
 
 async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
   const {
-    BrowserKeyboard, PaseoBrowserWebviewRegistry, PendingBrowserWindowOpenRequests,
+    BrowserAutomationExecuteRequestSchema, BrowserKeyboard, BrowserSnapshotEngine,
+    PaseoBrowserWebviewRegistry, PendingBrowserWindowOpenRequests,
     buildBrowserPopupWebPreferences, clearPaseoBrowserProfile, createBrowserProfileCatalog,
     createBrowserCaptureService, decideBrowserWindowOpenRequest, installBrowserWebviewSessionPermissions,
-    getPaseoBrowserProfileSessions, listBrowserPartitionDirectories, parseBrowserPartition,
+    executeAutomationCommand, getPaseoBrowserProfileSessions, listBrowserPartitionDirectories, parseBrowserPartition,
     pruneOrphanedBrowserProfilePartitions,
   } = require("./dist/browser-features.cjs");
   const windows = new WeakMap();
@@ -34,6 +35,7 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
   const guestPartitions = new Map();
   const guestOwners = new Map();
   const localServerId = () => endpoint()?.serverId;
+  const automationEnabled = process.env.PILSNER_DESKTOP_BROWSER_AUTOMATION === "1";
   const registry = new PaseoBrowserWebviewRegistry();
   const keyboard = new BrowserKeyboard(registry);
   const pendingOpens = new PendingBrowserWindowOpenRequests();
@@ -142,6 +144,7 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
   function add(contents) {
     const state = {
       guests: new Set(), popups: new Set(), tabs: new Map(), active: new Map(), menuBrowser: null,
+      snapshots: automationEnabled ? new BrowserSnapshotEngine() : null, selectionVersion: 0,
     };
     windows.set(contents, state);
     const contentsId = contents.id;
@@ -187,7 +190,10 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
         guestOwners.delete(guestId);
         registry.unregisterWebContents(guestId);
         pendingOpens.delete(guestId);
-        for (const [id, tab] of state.tabs) if (tab.guestId === guestId) state.tabs.delete(id);
+        for (const [id, tab] of state.tabs) if (tab.guestId === guestId) {
+          state.tabs.delete(id);
+          state.snapshots?.clearBrowser(id);
+        }
       });
     });
   }
@@ -272,6 +278,7 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
     if (tab) {
       registry.unregisterWebContents(tab.guestId);
       state.tabs.delete(id);
+      state.snapshots?.clearBrowser(id);
     }
   });
   ipc.handle("pilsner:browser:focus", (event, id) => {
@@ -327,20 +334,84 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
     if (!state || input?.serverId !== localServerId() || !valid(input.workspaceId, identifier)) return;
     if (input.browserId === null) {
       state.active.delete(input.workspaceId);
+      if (state.menuBrowser) state.selectionVersion++;
       state.menuBrowser = null;
     } else if (valid(input.browserId, browserId) &&
         (!state.tabs.has(input.browserId) || state.tabs.get(input.browserId).workspaceId === input.workspaceId)) {
       state.active.set(input.workspaceId, input.browserId);
+      if (state.menuBrowser?.workspaceId !== input.workspaceId || state.menuBrowser?.id !== input.browserId) {
+        state.selectionVersion++;
+      }
       state.menuBrowser = { id: input.browserId, workspaceId: input.workspaceId };
     }
   });
-  ipc.handle("pilsner:browser:inventory", (event, request, context) => {
+  ipc.handle("pilsner:browser:inventory", async (event, request, context) => {
     const state = stateFor(event);
     const requestId = request?.requestId;
     const workspaceId = request?.workspaceId;
-    if (!state || context?.serverId !== localServerId() || !valid(requestId, identifier) ||
-      !valid(workspaceId, identifier) || request.command?.command !== "list_tabs") {
-      return { requestId, ok: false, error: { code: "browser_denied", message: "Browser inventory is unavailable." } };
+    const failure = (code, message) => ({ requestId, ok: false, error: { code, message } });
+    const serverId = localServerId();
+    if (!state || !serverId || context?.serverId !== serverId || !valid(requestId, identifier) ||
+      !valid(workspaceId, identifier)) {
+      return failure("browser_denied", "Browser automation is unavailable.");
+    }
+    const command = request.command?.command;
+    if (command !== "list_tabs") {
+      if (!automationEnabled || (command !== "snapshot" && command !== "wait")) {
+        return failure("browser_unsupported", "This browser command is unavailable.");
+      }
+      const parsed = BrowserAutomationExecuteRequestSchema.safeParse(request);
+      if (!parsed.success) return failure("browser_denied", "Invalid browser request.");
+      const args = parsed.data.command.args;
+      const id = args.browserId;
+      if (!valid(id, browserId) || (command === "wait" &&
+          ((args.text?.length ?? args.url?.length ?? 0) > 512 || (args.timeoutMs ?? 0) > 5000))) {
+        return failure("browser_denied", "Invalid browser arguments.");
+      }
+      const selectionVersion = state.selectionVersion;
+      const workspacePath = `/h/${serverId}/workspace/${workspaceId}`;
+      const selected = () => {
+        if (stateFor(event) !== state || localServerId() !== serverId ||
+            state.selectionVersion !== selectionVersion ||
+            state.menuBrowser?.workspaceId !== workspaceId || state.menuBrowser.id !== id ||
+            state.active.get(workspaceId) !== id) return null;
+        const pathname = new URL(event.senderFrame.url).pathname.replace(/\/$/, "");
+        if (pathname !== workspacePath) return null;
+        const tab = state.tabs.get(id);
+        const guest = captureGuest(state, id);
+        return guest && guestOwners.get(tab.guestId) === event.sender &&
+          parseBrowserPartition(guestPartitions.get(tab.guestId))?.route === "local" &&
+          urlAllowed(guest.getURL()) ? guest : null;
+      };
+      const guest = selected();
+      if (!guest) return failure("browser_tab_not_found", "Select the browser tab in its workspace first.");
+      const scope = { serverId, workspaceId };
+      const selectedRegistry = {
+        getBrowserScope: target => target === id ? scope : null,
+        getTabContents: target => target === id ? {
+          getURL: () => {
+            if (selected() !== guest) throw new Error("The browser selection changed.");
+            return guest.getURL();
+          },
+          getTitle: () => guest.getTitle(),
+          isDestroyed: () => guest.isDestroyed(),
+          executeJavaScript: code => {
+            if (selected() !== guest) throw new Error("The browser selection changed.");
+            const bounded = command === "wait" ? "document.body?.innerText.slice(0, 1048576) ?? ''" : code;
+            return guest.executeJavaScriptInIsolatedWorld(1041, [{ code: bounded }]);
+          },
+        } : null,
+      };
+      try {
+        const response = await executeAutomationCommand(parsed.data, selectedRegistry,
+          { serverId, uploadRoot: null }, { snapshotEngine: state.snapshots });
+        if (selected() === guest) return response;
+      } catch {
+        state.snapshots.clearBrowser(id);
+        if (selected() === guest) return failure("browser_unknown_error", "The browser tab did not answer.");
+      }
+      state.snapshots.clearBrowser(id);
+      return failure("browser_tab_not_found", "The browser selection changed.");
     }
     const tabs = [];
     for (const [id, tab] of state.tabs) {

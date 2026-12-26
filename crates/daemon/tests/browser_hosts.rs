@@ -90,6 +90,14 @@ async fn browser_inventory_uses_ticket_socket_and_workspace() -> Result<()> {
     );
     let mut host = desktop(&url, &mut owner).await?;
     let mut sibling = desktop(&url, &mut owner).await?;
+    let browser = uuid::Uuid::new_v4();
+    let snapshot = |id| {
+        json!({"type":"browser.automation.request","requestId":id,"workspaceId":workspace,
+        "command":{"command":"snapshot","args":{"browserId":browser}}})
+    };
+    send(&mut sibling, snapshot("forbidden")).await?;
+    let denied = recv(&mut sibling, "rpc_error").await?;
+    assert_eq!(denied["message"]["payload"]["code"], "forbidden");
     send(&mut host, register.clone()).await?;
     let accepted = recv(&mut host, "browser.host.register.response").await?;
     let subscription = &accepted["message"]["payload"]["subscriptionId"];
@@ -125,6 +133,11 @@ async fn browser_inventory_uses_ticket_socket_and_workspace() -> Result<()> {
         inventory["message"]["payload"]["tabs"][0]["title"],
         "Fixture tab"
     );
+    owner.send_session(snapshot("disabled")).await?;
+    assert_eq!(
+        owner_reply(&mut owner, "disabled").await?["message"]["payload"]["code"],
+        "browser_no_host"
+    );
     owner.send_session(list("release-race")).await?;
     recv(&mut host, "browser.automation.execute.request").await?;
     send(&mut host,json!({"type":"subscription.release.request","requestId":"release","subscriptionId":subscription})).await?;
@@ -133,6 +146,33 @@ async fn browser_inventory_uses_ticket_socket_and_workspace() -> Result<()> {
         owner_reply(&mut owner, "release-race").await?["message"]["payload"]["code"],
         "browser_no_host"
     );
+    let mut opt_in = register.clone();
+    opt_in["supportedCommands"] = json!(["list_tabs", "snapshot"]);
+    send(&mut host, opt_in).await?;
+    recv(&mut host, "browser.host.register.response").await?;
+    for (id, reported_workspace) in [("other-workspace", "wrong"), ("snapshot", workspace)] {
+        owner.send_session(snapshot(id)).await?;
+        let request = recv(&mut host, "browser.automation.execute.request").await?;
+        assert_eq!(request["message"]["command"], snapshot(id)["command"]);
+        send(
+            &mut host,
+            json!({"type":"browser.automation.execute.response","payload":{
+            "requestId":request["message"]["requestId"],"ok":true,"result":{
+                "command":"snapshot","browserId":browser,"workspaceId":reported_workspace,
+                "format":"aria-yaml","snapshot":"- heading: Local page","truncated":false,
+                "stats":{"nodeCount":1,"refCount":0,"textLength":21}}}}),
+        )
+        .await?;
+        let reply = owner_reply(&mut owner, id).await?;
+        if reported_workspace == workspace {
+            assert_eq!(
+                reply["message"]["payload"]["result"]["snapshot"],
+                "- heading: Local page"
+            );
+        } else {
+            assert_eq!(reply["message"]["payload"]["code"], "browser_no_host");
+        }
+    }
     if let Some(path) = std::env::var_os("PILSNER_BROWSER_BROKER_CAPTURE") {
         fs::write(
             path,

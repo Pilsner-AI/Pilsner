@@ -2076,11 +2076,12 @@ pub(super) async fn session(
                                 browser_host.respond(&h,&principal,desktop_host,m,text.len());
                                 continue;
                             }
-                            Some(browser_hosts::LIST) => {
+                            Some(kind @ (browser_hosts::LIST | browser_hosts::AUTOMATION)) => {
                                 if browser_requests.len()>=4 || text.len()>4096 {
                                     if send(&mut ws,browser_hosts::busy(m)).await.is_err(){break;}
                                 } else {
-                                    browser_requests.spawn(browser_hosts::list(h.clone(),principal.clone(),local_owner,m.clone()));
+                                    let caller = local_owner && (kind == browser_hosts::LIST || !desktop_host);
+                                    browser_requests.spawn(browser_hosts::request(h.clone(),principal.clone(),caller,m.clone()));
                                 }
                                 continue;
                             }

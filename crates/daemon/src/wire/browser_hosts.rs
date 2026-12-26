@@ -1,4 +1,4 @@
-//! Desktop ticket registrations and workspace-scoped tab inventory.
+//! Desktop ticket registrations and workspace-scoped browser requests.
 use super::*;
 use access::Principal;
 use std::{collections::BTreeMap, sync::Mutex};
@@ -8,11 +8,29 @@ use tokio::time::timeout;
 pub(super) const REGISTER: &str = "browser.host.register.request";
 pub(super) const RESPONSE: &str = "browser.automation.execute.response";
 pub(super) const LIST: &str = "browser.tabs.list.request";
+pub(super) const AUTOMATION: &str = "browser.automation.request";
 const LIMIT: usize = 8;
 const TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Default)]
-pub(crate) struct Broker(Mutex<BTreeMap<String, mpsc::Sender<Job>>>);
+pub(crate) struct Broker(Mutex<BTreeMap<String, BrowserHost>>);
+
+struct BrowserHost {
+    tx: mpsc::Sender<Job>,
+    snapshot: bool,
+    wait: bool,
+}
+
+impl BrowserHost {
+    fn supports(&self, name: &str) -> bool {
+        match name {
+            "list_tabs" => true,
+            "snapshot" => self.snapshot,
+            "wait" => self.wait,
+            _ => false,
+        }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Socket(Option<Registration>);
@@ -40,6 +58,7 @@ pub(super) struct Delivery {
     workspace: String,
     binding: Value,
     subscription: String,
+    command: Value,
 }
 
 fn permitted(h: &Host, actor: &Principal, local: bool, method: &str, scope: &Value) -> bool {
@@ -60,6 +79,9 @@ fn error(kind: &str, id: &Value, code: &str) -> Value {
         "resource_limit" => "Browser host request limit reached.",
         "invalid_request" => "Invalid browser host request.",
         "unsupported_capability" => "This browser host must support tab inventory.",
+        "browser_tab_not_found" => "Select the browser tab in its workspace first.",
+        "browser_timeout" => "The desktop browser did not respond before the deadline.",
+        "browser_unknown_error" => "The selected browser tab could not complete the request.",
         _ => "The desktop browser host is unavailable.",
     };
     catalog_error(kind, id, code, text)
@@ -67,10 +89,11 @@ fn error(kind: &str, id: &Value, code: &str) -> Value {
 
 pub(super) fn busy(m: &Value) -> Value {
     let id = &m["requestId"];
+    let kind = request_kind(m);
     if pairing::valid_id(id) {
-        error(LIST, id, "resource_limit")
+        error(kind, id, "resource_limit")
     } else {
-        error(LIST, &Value::Null, "invalid_request")
+        error(kind, &Value::Null, "invalid_request")
     }
 }
 
@@ -106,12 +129,12 @@ impl Socket {
         {
             return error(REGISTER, request, "invalid_request");
         }
-        if !m["supportedCommands"]
+        let Some(commands) = m["supportedCommands"]
             .as_array()
-            .is_some_and(|items| items.len() <= 32 && items.iter().any(|item| item == "list_tabs"))
-        {
+            .filter(|items| items.len() <= 32 && items.iter().any(|item| item == "list_tabs"))
+        else {
             return error(REGISTER, request, "unsupported_capability");
-        }
+        };
         if let Some(current) = &self.0 {
             return session_frame(
                 "browser.host.register.response",
@@ -124,7 +147,14 @@ impl Socket {
         if hosts.len() >= LIMIT {
             return error(REGISTER, request, "resource_limit");
         }
-        hosts.insert(id.clone(), tx);
+        hosts.insert(
+            id.clone(),
+            BrowserHost {
+                tx,
+                snapshot: commands.iter().any(|item| item == "snapshot"),
+                wait: commands.iter().any(|item| item == "wait"),
+            },
+        );
         self.0 = Some(Registration {
             h: h.clone(),
             id: id.clone(),
@@ -203,36 +233,93 @@ impl Delivery {
         Some(json!({"type":"session","message":{
             "type":"browser.automation.execute.request","subscriptionId":self.subscription,
             "requestId":self.request,"workspaceId":self.workspace,
-            "command":{"command":"list_tabs","args":{}}
+            "command":self.command
         }}))
     }
 }
 
-pub(super) async fn list(h: Arc<Host>, actor: Principal, local: bool, m: Value) -> Value {
-    let id = &m["requestId"];
-    if !pairing::valid_id(id) {
-        return error(LIST, &Value::Null, "invalid_request");
+fn request_kind(m: &Value) -> &'static str {
+    if m["type"] == AUTOMATION {
+        AUTOMATION
+    } else {
+        LIST
     }
-    if !permitted(&h, &actor, local, LIST, &Value::Null) {
-        return error(LIST, id, "forbidden");
+}
+
+fn browser_id(value: &Value) -> bool {
+    value.as_str().is_some_and(|id| {
+        id.len() == 36
+            && uuid::Uuid::parse_str(id).is_ok_and(|id| {
+                id.get_version_num() == 4 && id.get_variant() == uuid::Variant::RFC4122
+            })
+    })
+}
+
+fn automation_command(command: &Value) -> Option<Value> {
+    let name = command["command"].as_str()?;
+    let args = command["args"].as_object()?;
+    if command.as_object()?.len() != 2 || !args.get("browserId").is_some_and(browser_id) {
+        return None;
+    }
+    match name {
+        "snapshot" if args.len() == 1 => Some(command.clone()),
+        "wait" => {
+            let count = ["text", "url"]
+                .into_iter()
+                .filter(|key| {
+                    args.get(*key)
+                        .and_then(|value| bounded(value, 512))
+                        .is_some()
+                })
+                .count();
+            let timeout = args.get("timeoutMs");
+            if count != 1
+                || args.len() != 2 + usize::from(timeout.is_some())
+                || timeout.is_some_and(|v| !v.as_u64().is_some_and(|n| (1..=5000).contains(&n)))
+            {
+                return None;
+            }
+            Some(command.clone())
+        }
+        _ => None,
+    }
+}
+
+pub(super) async fn request(h: Arc<Host>, actor: Principal, local: bool, m: Value) -> Value {
+    let id = &m["requestId"];
+    let kind = request_kind(&m);
+    if !pairing::valid_id(id) {
+        return error(kind, &Value::Null, "invalid_request");
+    }
+    if !permitted(&h, &actor, local, kind, &Value::Null) {
+        return error(kind, id, "forbidden");
     }
     let Some(workspace) = bounded(&m["workspaceId"], 128) else {
-        return error(LIST, id, "invalid_request");
+        return error(kind, id, "invalid_request");
     };
+    let command = if kind == AUTOMATION {
+        let Some(command) = automation_command(&m["command"]) else {
+            return error(kind, id, "invalid_request");
+        };
+        command
+    } else {
+        json!({"command":"list_tabs","args":{}})
+    };
+    let name = command["command"].as_str().expect("validated command name");
     let workspace_id = workspace.to_owned();
     let Ok(state) = h.db.call(move |db| db.workspace(&workspace_id)).await else {
-        return error(LIST, id, "forbidden");
+        return error(kind, id, "forbidden");
     };
     let binding =
         json!({"id":state.id,"workspaceId":state.id,"projectId":state.project_id,"cwd":state.cwd});
     let allowed = || {
-        permitted(&h, &actor, local, LIST, &binding)
+        permitted(&h, &actor, local, kind, &binding)
             && actor
                 .check(h.policy.as_ref(), "workspace.get", &binding)
                 .is_ok()
     };
     if state.archived || !allowed() {
-        return error(LIST, id, "forbidden");
+        return error(kind, id, "forbidden");
     }
     let hosts = h
         .browser_hosts
@@ -240,10 +327,11 @@ pub(super) async fn list(h: Arc<Host>, actor: Principal, local: bool, m: Value) 
         .lock()
         .unwrap()
         .iter()
-        .map(|(id, tx)| (id.clone(), tx.clone()))
+        .filter(|(_, host)| host.supports(name))
+        .map(|(id, host)| (id.clone(), host.tx.clone()))
         .collect::<Vec<_>>();
     if hosts.is_empty() {
-        return error(LIST, id, "browser_no_host");
+        return error(kind, id, "browser_no_host");
     }
     let mut replies = Vec::new();
     for (subscription, tx) in hosts {
@@ -255,6 +343,7 @@ pub(super) async fn list(h: Arc<Host>, actor: Principal, local: bool, m: Value) 
                 workspace: workspace.into(),
                 binding: binding.clone(),
                 subscription,
+                command: command.clone(),
             },
             reply,
         };
@@ -262,36 +351,42 @@ pub(super) async fn list(h: Arc<Host>, actor: Principal, local: bool, m: Value) 
             replies.push(rx);
         }
     }
-    let collect = async {
-        let mut tabs = Vec::new();
-        let mut answered = false;
-        for rx in replies {
-            let Ok(result) = rx.await else { continue };
-            if result["ok"] != true || result["result"]["command"] != "list_tabs" {
-                continue;
+    let result = if kind == AUTOMATION {
+        timeout(TIMEOUT, collect_automation(replies, &command, workspace)).await
+    } else {
+        timeout(TIMEOUT, async {
+            let mut tabs = Vec::new();
+            let mut answered = false;
+            for rx in replies {
+                let Ok(result) = rx.await else { continue };
+                if result["ok"] != true || result["result"]["command"] != "list_tabs" {
+                    continue;
+                }
+                if let Some(rows) = result["result"]["tabs"]
+                    .as_array()
+                    .filter(|rows| rows.len() <= 128)
+                {
+                    answered = true;
+                    tabs.extend(rows.iter().filter_map(|tab| {
+                        if tab["workspaceId"] != workspace {
+                            return None;
+                        }
+                        Some(json!({
+                            "browserId": bounded(&tab["browserId"], 128)?,
+                            "workspaceId": workspace,
+                            "title": bounded(&tab["title"], 512).unwrap_or_default(),
+                            "url": bounded(&tab["url"], 4096).unwrap_or_default(),
+                            "isActive":tab["isActive"] == true, "isLoading":tab["isLoading"] == true
+                        }))
+                    }));
+                }
             }
-            if let Some(rows) = result["result"]["tabs"]
-                .as_array()
-                .filter(|rows| rows.len() <= 128)
-            {
-                answered = true;
-                tabs.extend(rows.iter().filter_map(|tab| {
-                    if tab["workspaceId"] != workspace {
-                        return None;
-                    }
-                    Some(json!({
-                        "browserId": bounded(&tab["browserId"], 128)?,
-                        "workspaceId": workspace,
-                        "title": bounded(&tab["title"], 512).unwrap_or_default(),
-                        "url": bounded(&tab["url"], 4096).unwrap_or_default(),
-                        "isActive":tab["isActive"] == true, "isLoading":tab["isLoading"] == true
-                    }))
-                }));
-            }
-        }
-        answered.then_some(tabs)
+            answered
+                .then(|| Value::Array(tabs))
+                .ok_or("browser_no_host")
+        })
+        .await
     };
-    let result = timeout(TIMEOUT, collect).await;
     let workspace_id = workspace.to_owned();
     let still_active = matches!(
         h.db.call(move |db| Ok(!db.workspace(&workspace_id)?.archived))
@@ -299,14 +394,98 @@ pub(super) async fn list(h: Arc<Host>, actor: Principal, local: bool, m: Value) 
         Ok(true)
     );
     if !still_active || !allowed() {
-        return error(LIST, id, "forbidden");
+        return error(kind, id, "forbidden");
     }
     match result {
-        Ok(Some(tabs)) => session_frame(
+        Ok(Ok(tabs)) if kind == LIST => session_frame(
             "browser.tabs.list.response",
             json!({"requestId":id,"workspaceId":workspace,"tabs":tabs}),
         ),
-        Ok(None) => error(LIST, id, "browser_no_host"),
-        Err(_) => error(LIST, id, "browser_timeout"),
+        Ok(Ok(result)) => session_frame(
+            "browser.automation.response",
+            json!({"requestId":id,"workspaceId":workspace,"result":result}),
+        ),
+        Ok(Err(code)) => error(kind, id, code),
+        Err(_) => error(kind, id, "browser_timeout"),
     }
+}
+
+async fn collect_automation(
+    replies: Vec<oneshot::Receiver<Value>>,
+    command: &Value,
+    workspace: &str,
+) -> Result<Value, &'static str> {
+    let name = command["command"].as_str().expect("validated command name");
+    let browser = &command["args"]["browserId"];
+    let mut matched = None;
+    let mut failure = "browser_no_host";
+    for rx in replies {
+        let Ok(payload) = rx.await else { continue };
+        if payload["ok"] != true {
+            match payload["error"]["code"].as_str() {
+                Some("browser_timeout") => failure = "browser_timeout",
+                Some("browser_tab_not_found" | "browser_tab_closed")
+                    if failure == "browser_no_host" =>
+                {
+                    failure = "browser_tab_not_found";
+                }
+                Some("browser_unknown_error") if failure != "browser_timeout" => {
+                    failure = "browser_unknown_error";
+                }
+                _ => {}
+            }
+            continue;
+        }
+        let result = &payload["result"];
+        if result["command"] != name || result["browserId"] != *browser {
+            continue;
+        }
+        let clean = if name == "wait" {
+            let condition = if command["args"].get("text").is_some() {
+                "text"
+            } else {
+                "url"
+            };
+            if result["matched"] != condition {
+                continue;
+            }
+            json!({"command":name,"browserId":browser,"matched":condition})
+        } else {
+            let Some(snapshot) = result["snapshot"]
+                .as_str()
+                .filter(|text| text.len() <= 160_000)
+            else {
+                continue;
+            };
+            if result["workspaceId"] != workspace || result["format"] != "aria-yaml" {
+                continue;
+            }
+            let mut stats = serde_json::Map::new();
+            for field in [
+                "nodeCount",
+                "refCount",
+                "textLength",
+                "iframeCount",
+                "maxDepth",
+            ] {
+                if let Some(value) = result["stats"][field].as_u64().filter(|n| *n <= 160_000) {
+                    stats.insert(field.into(), json!(value));
+                }
+            }
+            if !["nodeCount", "refCount", "textLength"]
+                .iter()
+                .all(|field| stats.contains_key(*field))
+            {
+                continue;
+            }
+            json!({"command":name,"browserId":browser,"workspaceId":workspace,"format":"aria-yaml",
+                "title": bounded(&result["title"], 512).unwrap_or_default(),
+                "url": bounded(&result["url"], 4096).unwrap_or_default(),
+                "snapshot":snapshot,"truncated":result["truncated"] == true,"stats":stats})
+        };
+        if matched.replace(clean).is_some() {
+            return Err("browser_tab_not_found");
+        }
+    }
+    matched.ok_or(failure)
 }
