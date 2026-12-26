@@ -82,6 +82,7 @@ export async function addConnectedHostAndReload(
     serverId: string;
     label: string;
     port: number;
+    password?: string;
     primaryLabel?: string;
     destination?: string;
   },
@@ -94,17 +95,18 @@ export async function addConnectedHostAndReload(
 
 export async function addConnectedHostsAndReload(
   page: Page,
-  inputs: Array<{ serverId: string; label: string; port: number }>,
+  inputs: Array<{ serverId: string; label: string; port: number; password?: string }>,
   options?: { primaryLabel?: string; destination?: string },
 ): Promise<void> {
-  const connectedHosts = inputs.map((input) =>
-    buildSeededHost({
+  const connectedHosts = inputs.map((input) => ({
+    ...buildSeededHost({
       serverId: input.serverId,
       label: input.label,
       endpoint: `127.0.0.1:${input.port}`,
       nowIso: new Date().toISOString(),
     }),
-  );
+    ...(input.password ? { password: input.password } : {}),
+  }));
 
   await page.evaluate(
     ({ hosts, keys, primaryLabel }) => {

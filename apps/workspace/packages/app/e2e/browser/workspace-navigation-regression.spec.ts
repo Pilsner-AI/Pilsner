@@ -3,6 +3,7 @@ import {
   buildHostWorkspaceOpenRoute,
   buildHostWorkspaceRoute,
 } from "@/utils/host-routes";
+import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "../support/fixtures";
 import { gotoAppShell, openSettings } from "../support/helpers/app";
 import {
@@ -23,6 +24,7 @@ import {
   assertNewWorkspaceSidebarAndHeader,
   connectNewWorkspaceDaemonClient,
   openNewWorkspaceComposer,
+  selectWorkspaceIsolation,
   submitNewWorkspaceEmpty,
 } from "../support/helpers/new-workspace";
 import {
@@ -287,7 +289,10 @@ test.describe("Workspace navigation regression", () => {
 
     const daemonGate = await installDaemonWebSocketGate(page);
 
-    const workspace = await seedWorkspace({ repoPrefix: "workspace-reconnect-" });
+    const workspace = await seedWorkspace({
+      repoPrefix: "workspace-reconnect-",
+      title: "Reconnect workspace",
+    });
 
     try {
       const agent = await createMockIdleAgent(workspace.client, {
@@ -343,7 +348,9 @@ test.describe("Workspace navigation regression", () => {
   });
 
   test("does not show reconnecting for an inactive host workspace", async ({ page }) => {
-    const secondaryHost = await startIsolatedHostDaemon("inactive-reconnecting-host");
+    const password = process.env.PILSNER_E2E_BINARY ? randomUUID() : undefined;
+    const secondaryHost = await startIsolatedHostDaemon("inactive-reconnecting-host", { password });
+    const secondaryGate = await installDaemonWebSocketGate(page, { port: secondaryHost.port });
     const primaryWorkspace = await seedWorkspace({ repoPrefix: "active-reconnecting-host-" });
     const secondaryWorkspace = await seedWorkspace({
       repoPrefix: "inactive-reconnecting-host-",
@@ -369,6 +376,7 @@ test.describe("Workspace navigation regression", () => {
         serverId: secondaryHost.serverId,
         label: "Inactive host",
         port: secondaryHost.port,
+        password,
       });
       await waitForWorkspaceInSidebar(page, {
         serverId: secondaryHost.serverId,
@@ -387,14 +395,24 @@ test.describe("Workspace navigation regression", () => {
       });
       await waitForWorkspaceTabsVisible(page);
 
-      await secondaryHost.close();
-      await page.waitForTimeout(1_500);
-
+      await secondaryGate.drop();
+      await secondaryGate.waitForBlockedConnection();
       await expectReconnectingToastGone(page, { timeout: 100 });
+      await secondaryHost.restart();
+      await expectReconnectingToastGone(page, { timeout: 100 });
+      secondaryGate.holdNextServerMessage("status");
+      secondaryGate.restore();
+      await secondaryGate.waitForHeldServerMessage("status");
+      secondaryGate.releaseHeldServerMessage("status");
+      await waitForWorkspaceInSidebar(page, {
+        serverId: secondaryHost.serverId,
+        workspaceId: secondaryWorkspace.workspaceId,
+      });
     } finally {
-      await secondaryHost.close();
+      secondaryGate.restore();
       await secondaryWorkspace.cleanup();
       await primaryWorkspace.cleanup();
+      await secondaryHost.close();
     }
   });
 
@@ -450,8 +468,14 @@ test.describe("Workspace navigation regression", () => {
   }) => {
     const serverId = getServerId();
 
-    const firstWorkspace = await seedWorkspace({ repoPrefix: "workspace-nav-reg-a-" });
-    const secondWorkspace = await seedWorkspace({ repoPrefix: "workspace-nav-reg-b-" });
+    const firstWorkspace = await seedWorkspace({
+      repoPrefix: "workspace-nav-reg-a-",
+      title: "Notification workspace A",
+    });
+    const secondWorkspace = await seedWorkspace({
+      repoPrefix: "workspace-nav-reg-b-",
+      title: "Notification workspace B",
+    });
 
     try {
       const firstAgent = await createMockIdleAgent(firstWorkspace.client, {
@@ -698,6 +722,7 @@ test.describe("Workspace navigation regression", () => {
       await test.step("/new -> create workspace stays on new workspace above 1000ms wait without remounting root layout", async () => {
         await setBrowserHistoryGoDelay(page, 1_200);
         await openNewWorkspaceComposer(page, secondWorkspace);
+        await selectWorkspaceIsolation(page, "worktree");
         await submitNewWorkspaceEmpty(page);
         const created = await assertNewWorkspaceSidebarAndHeader(page, {
           serverId,
