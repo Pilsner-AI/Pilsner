@@ -1,5 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { getDesktopDaemonStatus, shouldUseDesktopDaemon } from "@/desktop/daemon/desktop-daemon";
+import { localBridge } from "@/desktop/daemon/local-credential";
+import { isElectronRuntime } from "@/desktop/host";
+
+function desktopServerId(): string | null {
+  // The packaged shell pins a server ID without starting the legacy daemon.
+  return isElectronRuntime() ? localBridge()?.serverId?.()?.trim() || null : null;
+}
 
 const DESKTOP_DAEMON_SERVER_ID_QUERY_KEY = ["desktop-daemon-server-id"] as const;
 
@@ -37,7 +44,7 @@ export function useLocalDaemonServerId(): string | null {
   const query = useLocalDaemonServerIdQuery();
 
   if (!isDesktopApp) {
-    return null;
+    return desktopServerId();
   }
 
   return query.data?.serverId ?? null;
@@ -53,7 +60,7 @@ export function useLocalDaemonServerIdState(): LocalDaemonServerIdState {
   const query = useLocalDaemonServerIdQuery();
 
   if (!isDesktopApp) {
-    return { status: "resolved", serverId: null };
+    return { status: "resolved", serverId: desktopServerId() };
   }
   if (query.isError) {
     return { status: "error" };

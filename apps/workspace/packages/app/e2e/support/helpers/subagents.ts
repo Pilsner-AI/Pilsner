@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { connectDaemonClient } from "./daemon-client-loader";
 import { startIsolatedHostDaemon } from "./isolated-host-daemon";
 import { seedWorkspace } from "./seed-client";
@@ -71,6 +73,35 @@ export async function seedSubagent(
   workspace: Pick<SeededWorkspace, "client" | "repoPath" | "workspaceId">,
   input: { parentId: string; title: string },
 ): Promise<{ id: string; title: string }> {
+  const binary = process.env.PILSNER_E2E_BINARY;
+  if (binary) {
+    const home = process.env.E2E_PASEO_HOME;
+    if (!home) throw new Error("Missing isolated host home");
+    // Rust authorizes the relationship at creation and refuses forged labels.
+    const { stdout } = await promisify(execFile)(
+      binary,
+      [
+        "--home", home, "--json", "rpc", "mcp.agent.create",
+        JSON.stringify({
+          workspace: workspace.workspaceId,
+          agent: input.parentId,
+          args: {
+            provider: "mock/ten-second-stream",
+            title: input.title,
+            initialPrompt: "Finish the synthetic child",
+            settings: { modeId: "load-test" },
+            notifyOnFinish: false,
+          },
+        }),
+      ],
+      { cwd: workspace.repoPath, timeout: 15_000 },
+    );
+    const result = JSON.parse(stdout);
+    expect(result).toMatchObject({ agentId: expect.any(String), parentAgentId: input.parentId });
+    const settled = await workspace.client.waitForFinish(result.agentId, 30_000);
+    expect(settled.status).toBe("idle");
+    return { id: result.agentId, title: input.title };
+  }
   const child = await workspace.client.createAgent({
     provider: "mock",
     cwd: workspace.repoPath,

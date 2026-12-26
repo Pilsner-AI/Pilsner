@@ -4,6 +4,7 @@ import { getDesktopHost } from "@/desktop/host";
 
 type LocalHostBridge = {
   current(): string;
+  serverId?(): string | undefined;
   onMove(fn: (change: { previous: string; listen: string; serverId: string }) => void): void;
   ticket(target: string): Promise<unknown>;
 };

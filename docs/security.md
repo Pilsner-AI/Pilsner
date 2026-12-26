@@ -63,6 +63,15 @@ runtime credential stays outside the renderer. The host keeps ticket hashes
 in memory and checks local authority again at redemption. A successful
 connection has the owner's host privileges, so treat the packaged renderer
 as trusted code. Custom renderer URLs never receive the ticket bridge.
+
+Packaged local actions use the server identity pinned by the main process.
+A loopback URL or a matching friendly host name alone does not establish
+that a workspace can use local editors. The browser proxy is opt-in and
+binds a partition to its owning window, a one-use ticket and a numeric
+loopback destination allowlist. Losing the tunnel must not allow a direct
+connection. On mobile, disabling a saved host is local and reversible;
+revoking its grant on the owner invalidates the session and removes stale
+workspace content from the active view.
 On Unix, the helper marks inherited desktop descriptors close-on-exec
 before starting a daemon, so the host cannot retain desktop control sockets.
 

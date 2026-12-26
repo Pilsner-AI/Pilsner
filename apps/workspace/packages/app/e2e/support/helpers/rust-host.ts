@@ -56,7 +56,7 @@ export async function installRustHostBridge(
     return match ? rustHostTicket(Number(match[1])) : undefined;
   });
   await context.addInitScript(
-    ({ origin, listen }) => {
+    ({ origin, listen, serverId }) => {
       if (window.top !== window || location.origin !== origin) return;
       const key = "@pilsner:e2e-local-listen";
       let current = localStorage.getItem(key) ?? listen;
@@ -66,6 +66,7 @@ export async function installRustHostBridge(
       };
       bridge.pilsnerLocalHost = {
         current: () => current,
+        serverId: () => serverId,
         setCurrent: (next: string) => {
           current = next;
           localStorage.setItem(key, next);
@@ -75,7 +76,7 @@ export async function installRustHostBridge(
           target === current ? bridge.pilsnerFixtureTicket(target) : undefined,
       };
     },
-    { origin, listen: `127.0.0.1:${port}` },
+    { origin, listen: `127.0.0.1:${port}`, serverId: process.env.E2E_SERVER_ID },
   );
   installed.add(context);
 }
