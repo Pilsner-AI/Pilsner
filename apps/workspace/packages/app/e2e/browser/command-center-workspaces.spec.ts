@@ -278,7 +278,7 @@ test.describe("Command center workspaces", () => {
 });
 
 test.describe("Compact sidebar inspection", () => {
-  test.use({ viewport: { width: 390, height: 844 } });
+  test.use({ e2eFreshHost: true, viewport: { width: 390, height: 844 } });
 
   async function openSidebar(page: import("@playwright/test").Page) {
     await page.getByRole("button", { name: "Open menu", exact: true }).click();

@@ -120,7 +120,8 @@ function recordUpdatingToastTiming(): void {
     ) {
       timing.askedAt ??= performance.now();
     }
-    return send.call(this, data);
+    // Forward the original browser overload, including shared buffers.
+    return Reflect.apply(send, this, [data]);
   };
   new MutationObserver(() => noteToast(timing)).observe(document, {
     childList: true,

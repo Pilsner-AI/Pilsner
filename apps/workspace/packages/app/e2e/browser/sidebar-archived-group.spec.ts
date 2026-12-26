@@ -63,6 +63,7 @@ function rowCount(frame: CommandCenterFrame): number {
 }
 
 test.describe("Archived Command Center tab and sidebar footer entry", () => {
+  test.use({ e2eFreshHost: true });
   test.describe.configure({ timeout: 180_000 });
 
   const repos: SeededRepo[] = [];
@@ -158,15 +159,14 @@ test.describe("Archived Command Center tab and sidebar footer entry", () => {
     const repo = await seedCleanRepo("Still working");
     const crowded = await repo.addWorkspace("Crowded archive");
     // A head row carries 50 of a workspace's chats; one more cuts the head.
-    await Promise.all(
-      Array.from({ length: 51 }, (_, index) =>
-        createMockIdleAgent(repo.client, {
-          cwd: repo.repoPath,
-          workspaceId: crowded,
-          title: `Chat ${index}`,
-        }),
-      ),
-    );
+    // Build the same oversized head without exceeding per-socket admission.
+    for (let index = 0; index < 51; index++) {
+      await createMockIdleAgent(repo.client, {
+        cwd: repo.repoPath,
+        workspaceId: crowded,
+        title: `Chat ${index}`,
+      });
+    }
     await archiveInOrder(repo.client, [crowded]);
     await failArchiveSearch(page, "wombat");
     await gotoAppShell(page);

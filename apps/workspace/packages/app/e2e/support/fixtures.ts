@@ -36,14 +36,13 @@ const metroTest = base.extend({
 });
 
 const daemonTest = metroTest.extend<
-  { projectOwnership: void },
+  { projectOwnership: void; e2eFreshHost: boolean; e2eWorkerClient: SeedDaemonClient },
   {
     e2eDaemonConfig: Record<string, unknown> | undefined;
     e2eDaemonEnvironment: Record<string, string>;
     e2eForkProviders: string[];
     e2eInjectPaseoTools: boolean;
     e2eWorker: void;
-    e2eWorkerClient: SeedDaemonClient;
   }
 >({
   e2eForkProviders: [[], { scope: "worker", option: true }],
@@ -70,18 +69,50 @@ const daemonTest = metroTest.extend<
     },
     { scope: "worker", auto: true },
   ],
-  e2eWorkerClient: [
-    async ({ e2eWorker }, provide) => {
-      void e2eWorker;
+  // Rust intentionally retains archived workspaces. Tests that require a
+  // pristine directory get a disposable host instead of deleting history.
+  e2eFreshHost: [false, { option: true }],
+  e2eWorkerClient: async (
+    { e2eWorker, e2eFreshHost, e2eDaemonConfig, e2eDaemonEnvironment, e2eForkProviders, e2eInjectPaseoTools },
+    provide,
+    info,
+  ) => {
+    void e2eWorker;
+    const keys = [
+      "E2E_DAEMON_PORT", "E2E_SERVER_ID", "E2E_PASEO_HOME", "E2E_EDITOR_RECORD_PATH",
+      "E2E_RELAY_PORT", "E2E_RELAY_DAEMON_PUBLIC_KEY",
+    ];
+    const saved = keys.map((key) => [key, process.env[key]] as const);
+    let isolated;
+    try {
+      if (e2eFreshHost) {
+        delete process.env.E2E_PASEO_HOME;
+        isolated = await startE2EWorker(info.workerIndex, {
+          daemonConfig: e2eDaemonConfig,
+          environment: e2eDaemonEnvironment,
+          forkProviders: e2eForkProviders,
+          injectPaseoTools: e2eInjectPaseoTools,
+        });
+      }
       const client = await connectSeedClient();
       try {
         await provide(client);
       } finally {
         await client.close().catch(() => undefined);
       }
-    },
-    { scope: "worker" },
-  ],
+    } finally {
+      try {
+        await isolated?.close();
+      } finally {
+        if (e2eFreshHost) {
+          for (const [key, value] of saved) {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+          }
+        }
+      }
+    }
+  },
   projectOwnership: [
     async ({ e2eWorkerClient }, provide, testInfo) => {
       const before = new Set(

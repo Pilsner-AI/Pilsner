@@ -13,6 +13,7 @@ import {
 } from "../support/helpers/sidebar";
 
 test.describe("Sidebar project filter", () => {
+  test.use({ e2eFreshHost: true });
   test.describe.configure({ timeout: 180_000 });
 
   test("pins the sidebar to one project across both grouping modes", async ({ page }) => {
