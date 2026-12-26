@@ -88,6 +88,74 @@ pub async fn verify(worker: &Registration) -> Result<Inspection> {
     Ok(status)
 }
 
+#[derive(Deserialize, PartialEq)]
+pub struct ExecutionBinding {
+    pub run_id: String,
+    pub workspace: String,
+    pub agent: ExecutionSettings,
+    pub prompt: String,
+    pub expires_ms: i64,
+}
+
+#[derive(Deserialize, PartialEq)]
+pub struct ExecutionSettings {
+    pub provider: String,
+    pub model: Option<String>,
+    pub mode: Option<String>,
+    #[serde(rename = "thinkingOptionId")]
+    pub thinking: Option<String>,
+    pub options: serde_json::Map<String, serde_json::Value>,
+}
+
+/// Ask the approved Hub to verify the specific lease; neither credential is a
+/// general-purpose inbound login for the host.
+pub async fn execution_binding(
+    worker: &Registration,
+    run: Uuid,
+    lease_token: &str,
+) -> Result<ExecutionBinding> {
+    worker.validate()?;
+    ensure!(
+        worker.pending_workspaces.is_none() && lease_token.len() == 64,
+        "Execution binding unavailable"
+    );
+    let mut reply = transport()
+        .map_err(|_| anyhow::anyhow!("Execution binding unavailable"))?
+        .post(format!(
+            "{}/v1/workers/{}/runs/{run}/binding",
+            worker.origin, worker.id
+        ))
+        .bearer_auth(&worker.token)
+        .json(&serde_json::json!({"lease_token": lease_token}))
+        .send()
+        .await
+        .map_err(|_| anyhow::anyhow!("Execution binding unavailable"))?;
+    ensure!(
+        reply.status() == StatusCode::OK,
+        "Execution binding unavailable"
+    );
+    let mut bytes = Vec::new();
+    while let Some(chunk) = reply
+        .chunk()
+        .await
+        .map_err(|_| anyhow::anyhow!("Execution binding unavailable"))?
+    {
+        ensure!(
+            bytes.len() + chunk.len() <= 256 * 1024,
+            "Execution binding unavailable"
+        );
+        bytes.extend_from_slice(&chunk);
+    }
+    let scope: ExecutionBinding = serde_json::from_slice(&bytes)
+        .ok()
+        .context("Execution binding unavailable")?;
+    ensure!(
+        scope.run_id == run.to_string() && worker.workspaces.contains(&scope.workspace),
+        "Execution binding unavailable"
+    );
+    Ok(scope)
+}
+
 /// Only an explicit 204 acknowledges self-revocation. Do not retry ambiguous outcomes.
 pub async fn revoke(worker: &Registration) -> Result<()> {
     const UNKNOWN: &str = "Hub did not confirm revocation; local registration retained";

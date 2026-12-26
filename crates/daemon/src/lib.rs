@@ -524,14 +524,20 @@ async fn serve_inner(
             }
         })
     };
-    let mut router = Router::new()
+    let router = Router::new()
         .route("/ws", get(upgrade))
         .route("/api/files/download", get(downloads::serve))
         .route(
             "/healthz",
             get(|| async { axum::Json(json!({"status":"ok"})) }),
-        )
-        .with_state(host.clone());
+        );
+    #[cfg(unix)]
+    let router = if bound.ip().is_loopback() {
+        router.route("/ws/hub-execution", get(wire::hub_execution::upgrade))
+    } else {
+        router
+    };
+    let mut router = router.with_state(host.clone());
     if let Some(dir) = web {
         router = router
             .fallback_service(ServeDir::new(&dir).fallback(ServeFile::new(dir.join("index.html"))));

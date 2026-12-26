@@ -21,6 +21,8 @@ mod finish;
 mod forge;
 mod forge_write;
 mod hello;
+#[cfg(unix)]
+pub(super) mod hub_execution;
 mod hub_status;
 mod labels;
 mod legacy_worktrees;

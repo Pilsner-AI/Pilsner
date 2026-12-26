@@ -222,6 +222,15 @@ pub struct Job {
     pub agent_id: Option<String>,
 }
 
+#[derive(Serialize)]
+pub(crate) struct ExecutionBinding {
+    pub run_id: String,
+    pub workspace: String,
+    pub agent: Agent,
+    pub prompt: String,
+    pub expires_ms: i64,
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct ExecutionMcp {
     pub path: String,
@@ -1135,6 +1144,42 @@ impl Store {
                 ..Default::default()
             },
         )
+    }
+
+    pub(crate) fn execution_binding(
+        &self,
+        worker: &str,
+        auth: &str,
+        run: &str,
+        lease: &str,
+        now: i64,
+    ) -> Result<ExecutionBinding> {
+        let conn = self.lock()?;
+        let (org, workspace_grant) = worker_grant(&conn, worker, auth)?;
+        let (workspace, settings, prompt, expires_ms, verifier): (String, String, String, i64, Vec<u8>) =
+            conn.query_row(
+                "SELECT workspace,agent,prompt,CASE WHEN lease_until_ms<deadline_ms THEN lease_until_ms ELSE deadline_ms END,lease_verifier
+                 FROM runs WHERE id=?1 AND worker=?2 AND org=?3
+                   AND state IN ('leased','running') AND lease_until_ms>?4 AND deadline_ms>?4
+                   AND workspace IN (SELECT value FROM json_each(?5))
+                   AND trigger_name NOT LIKE 'project:%' AND continue_session=FALSE
+                   AND resume_agent_id IS NULL
+                   AND NOT EXISTS (SELECT 1 FROM run_idle WHERE run_id=?1)
+                   AND NOT EXISTS (SELECT 1 FROM project_run_sequences WHERE run_id=?1)
+                   AND NOT EXISTS (SELECT 1 FROM execution_attachments a WHERE a.receipt=runs.receipt)",
+                params![run, worker, org, now, workspace_grant],
+                |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)),
+            ).optional()?.ok_or(Fault::NotFound)?;
+        if lease.len() != 64 || !verify(&verifier, lease) {
+            return Err(Fault::Unauthorized);
+        }
+        Ok(ExecutionBinding {
+            run_id: run.to_owned(),
+            workspace,
+            agent: serde_json::from_str(&settings)?,
+            prompt,
+            expires_ms,
+        })
     }
 
     pub(crate) fn claim_job(

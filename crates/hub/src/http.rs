@@ -185,6 +185,10 @@ pub fn router_with_catalog(
             post(launch_contract).layer(DefaultBodyLimit::max(64 * 1024)),
         )
         .route("/v1/workers/{id}/runs/{run}", post(worker_report))
+        .route(
+            "/v1/workers/{id}/runs/{run}/binding",
+            post(worker_execution_binding),
+        )
         .route("/agent-executions/{id}/mcp", post(execution_mcp::handle))
         .route(
             "/agent-sessions/{id}/mcp",
@@ -847,6 +851,30 @@ async fn worker_report(
             },
         )?;
         Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BindingRequest {
+    lease_token: String,
+}
+
+async fn worker_execution_binding(
+    State(s): State<AppState>,
+    Path((id, run)): Path<(String, String)>,
+    h: HeaderMap,
+    Json(request): Json<BindingRequest>,
+) -> Result<impl IntoResponse, Fault> {
+    background(move || {
+        Ok(Json(s.store.execution_binding(
+            &id,
+            bearer(&h)?,
+            &run,
+            &request.lease_token,
+            store::now_ms(),
+        )?))
     })
     .await
 }
