@@ -1389,7 +1389,7 @@ pub(super) async fn session(
             }
             arrival=speaker.incoming()=>{
                 let frame = match arrival {
-                    voice::Arrival::Playback(audio) => match speaker.deliver(&principal,audio).await {
+                    voice::Arrival::Playback(audio) => match speaker.deliver(&principal,*audio).await {
                         Ok(data)=>session_frame("audio_output",data),
                         Err(_)=>continue,
                     },

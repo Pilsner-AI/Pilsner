@@ -17,7 +17,7 @@ pub(super) struct Input {
 }
 
 pub(crate) enum Arrival {
-    Playback(Audio),
+    Playback(Box<Audio>),
     Transcript(Result<String>),
 }
 
@@ -120,7 +120,7 @@ impl Listener {
     pub(crate) async fn incoming(&mut self) -> Arrival {
         if let Some(binding) = self.0.as_mut() {
             tokio::select! {
-                Some(audio)=binding.rx.recv()=>return Arrival::Playback(audio),
+                Some(audio)=binding.rx.recv()=>return Arrival::Playback(Box::new(audio)),
                 result=async {
                     match &mut binding.input {
                         Some(input)=>input.next().await,
