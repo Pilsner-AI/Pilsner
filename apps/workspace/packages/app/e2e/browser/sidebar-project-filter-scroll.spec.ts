@@ -30,13 +30,12 @@ async function seedManyProjects(): Promise<SeededProjects> {
       path.join(parentDirectory, `Project ${String(index).padStart(2, "0")}`),
     );
     await Promise.all(directoryPaths.map((directoryPath) => mkdir(directoryPath)));
-    const addedProjectIds = await Promise.all(
-      directoryPaths.map(async (directoryPath) => {
-        const added = await client.addProject(directoryPath);
-        if (!added.project) throw new Error(`The daemon did not add ${directoryPath}`);
-        return added.project.projectId;
-      }),
-    );
+    const addedProjectIds: string[] = [];
+    for (const directoryPath of directoryPaths) {
+      const added = await client.addProject(directoryPath);
+      if (!added.project) throw new Error(`The daemon did not add ${directoryPath}`);
+      addedProjectIds.push(added.project.projectId);
+    }
     return {
       cleanup: async () => {
         await Promise.all(

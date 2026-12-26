@@ -374,7 +374,7 @@ test("updates populated code and diff appearance without losing the editor insta
         JSON.stringify({ codeFontSize: 13, theme: "light" }),
       );
       localStorage.setItem(
-        "@paseo:changes-preferences",
+        "@pilsner:changes-preferences",
         JSON.stringify({ inlineDiff: true, layout: "unified" }),
       );
     });

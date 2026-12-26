@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { Page, TestInfo } from "@playwright/test";
 import { test, expect } from "../support/fixtures";
@@ -339,19 +340,22 @@ async function cacheSecondaryHostWorkspace(page: Page, serverId: string, workspa
 test.describe("Sidebar workspace list", () => {
   test("keeps time sorting when a host's cached workspaces load offline", async ({ page }) => {
     test.setTimeout(120_000);
-    const laptop = await startIsolatedHostDaemon("sidebar-sort-laptop");
+    const laptopPassword = process.env.PILSNER_E2E_BINARY ? randomUUID() : undefined;
+    const otherPassword = process.env.PILSNER_E2E_BINARY ? randomUUID() : undefined;
+    const laptop = await startIsolatedHostDaemon("sidebar-sort-laptop", { password: laptopPassword });
     try {
-      const other = await startIsolatedHostDaemon("sidebar-sort-other");
+      const other = await startIsolatedHostDaemon("sidebar-sort-other", { password: otherPassword });
       try {
         const workspace = await seedWorkspace({
           repoPrefix: "sidebar-sort-laptop-",
           port: laptop.port,
         });
+        let laptopStopped = false;
         try {
           await gotoAppShell(page);
           const hosts = [
-            { ...laptop, label: "Laptop" },
-            { ...other, label: "Other host" },
+            { ...laptop, label: "Laptop", password: laptopPassword },
+            { ...other, label: "Other host", password: otherPassword },
           ];
           await test.step("cache the laptop workspace while its host is online", async () => {
             await addConnectedHostsAndReload(page, hosts);
@@ -360,12 +364,17 @@ test.describe("Sidebar workspace list", () => {
           });
           await test.step("reopen the sidebar with the laptop offline", async () => {
             await laptop.close();
+            laptopStopped = true;
             await addConnectedHostsAndReload(page, hosts);
             await cacheSecondaryHostWorkspace(page, laptop.serverId, workspace.workspaceId);
             await expectTimeSortingAvailable(page);
           });
         } finally {
-          await workspace.cleanup();
+          await workspace.cleanup().catch((error: unknown) => {
+            if (!laptopStopped || (error as { code?: string })?.code !== "DAEMON_CONNECTION_LOST") {
+              throw error;
+            }
+          });
         }
       } finally {
         await other.close();
