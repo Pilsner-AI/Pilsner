@@ -1,6 +1,6 @@
 import { execSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Dialog, Page } from "@playwright/test";
 import { expect, test } from "../support/fixtures";
@@ -321,11 +321,15 @@ test.describe("Workspace archive risk warning for worktree backing", () => {
     return entries.some((entry) => entry.id === workspaceId);
   }
 
-  test("a risky workspace archive is gated by confirmation and removes its worktree after acceptance", async ({
+  test("accepting a risky archive retains the worktree, dirty files, and its unpushed commit", async ({
     page,
   }) => {
     const worktree = await createWorktree("archive-risk");
     await seedRiskyWorktree(client, worktree.workspaceDirectory);
+    const checkout = { cwd: worktree.workspaceDirectory, encoding: "utf8" as const };
+    const head = execSync("git rev-parse HEAD", checkout);
+    const dirtyPath = path.join(worktree.workspaceDirectory, "DIRTY.md");
+    const dirtyBefore = await readFile(dirtyPath, "utf8");
     await openSidebarRow(page, worktree.workspaceId);
 
     const firstWarning = await answerArchiveWarning(page, "dismiss", () =>
@@ -346,11 +350,9 @@ test.describe("Workspace archive risk warning for worktree backing", () => {
     expect(secondWarning.message()).toContain("1 unpushed commit");
 
     await expectWorkspaceAbsentFromSidebar(page, worktree.workspaceId);
-    await expect
-      .poll(() => existsSync(worktree.workspaceDirectory), { timeout: 30_000 })
-      .toBe(false);
-
-    createdWorktreeDirectories.delete(worktree.workspaceDirectory);
+    await expect.poll(() => hostListsWorkspace(worktree.workspaceId)).toBe(false);
+    expect(execSync("git rev-parse HEAD", checkout)).toBe(head);
+    expect(await readFile(dirtyPath, "utf8")).toBe(dirtyBefore);
   });
 
   test("the row's archive button warns from the host's git state while the row has none, and Cancel keeps the worktree", async ({

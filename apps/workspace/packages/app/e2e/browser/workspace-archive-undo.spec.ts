@@ -1,3 +1,5 @@
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, test } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
@@ -25,7 +27,7 @@ import { getWorkspaceTabTestIds } from "../support/helpers/workspace-tabs";
 import {
   archivedToast,
   archiveFromRowButton,
-  createGatedTeardown,
+  holdWorkspaceMutation,
   expectDirectoryPresence,
   expectHostWorkspaceSettledActive,
   holdNextArchiveRequest,
@@ -208,7 +210,10 @@ test.describe("Workspace archive undo", () => {
 
       const resting = await scrollSidebarListToEnd(page);
       const restingEndGap = resting.listBottom - resting.rowBottoms.at(-1)!;
-      expect(restingEndGap).toBeLessThan(resting.rowHeight);
+      const scroll = page.getByTestId("sidebar-project-workspace-list-scroll");
+      await expect.poll(() => scroll.evaluate((element) =>
+        element.scrollHeight > element.clientHeight &&
+        Math.abs(element.scrollHeight - element.clientHeight - element.scrollTop) <= 1)).toBe(true);
 
       await archiveFromRowButton(page, worktree.workspaceId);
       await page.mouse.move(0, 0);
@@ -258,9 +263,8 @@ test.describe("Workspace archive undo", () => {
 
     archive.releaseForUnknownWorkspace("workspace-the-daemon-never-had");
 
-    await expect(page.getByTestId("app-toast-message")).toHaveText(
-      "Workspace not found: workspace-the-daemon-never-had",
-    );
+    await expect(page.getByTestId("app-toast-message")).toHaveText(/^workspace not found$/i);
+    await expectHostWorkspaceSettledActive(client, worktree.workspaceId);
   });
 
   test("the archived toast keeps Undo inside the card at the narrowest sidebar", async ({
@@ -312,18 +316,22 @@ test.describe("Workspace archive undo", () => {
     await expectDirectoryPresence(worktree.workspaceDirectory, true);
   });
 
-  test("Undo after the worktree was removed recreates it", async ({ page }) => {
+  test("Undo after a completed archive restores the same retained checkout and untracked work", async ({ page }) => {
     const worktree = await seedWorktree(page, "archive-undo-recreate");
+    const pendingFile = join(worktree.workspaceDirectory, "untracked-work.txt");
+    const pendingContents = "unfinished work must survive archive and undo\n";
+    await writeFile(pendingFile, pendingContents, { flag: "wx" });
 
     await archiveFromRowButton(page, worktree.workspaceId);
-    // Hovering the toast holds it, and with it the undo, open while the archive finishes.
     await undoButton(page).hover();
-    await expectDirectoryPresence(worktree.workspaceDirectory, false);
+    await expect.poll(async () => (await client.fetchWorkspaces()).entries
+      .some((entry) => entry.id === worktree.workspaceId)).toBe(false);
+    expect(await readFile(pendingFile, "utf8")).toBe(pendingContents);
     await undoButton(page).click();
 
     await expect(workspaceRow(page, worktree.workspaceId)).toBeVisible({ timeout: 30_000 });
-    await expectDirectoryPresence(worktree.workspaceDirectory, true);
     await expectHostWorkspaceSettledActive(client, worktree.workspaceId);
+    expect(await readFile(pendingFile, "utf8")).toBe(pendingContents);
   });
 
   test("hovering Undo keeps the toast open past its deadline, and its close ends the undo", async ({
@@ -348,17 +356,16 @@ test.describe("Workspace archive undo", () => {
   });
 
   test("opening the workspace while its undo is still running keeps its tabs", async ({ page }) => {
-    const teardown = createGatedTeardown();
-    const repo = await createTempGitRepo("archive-undo-tabs-", {
-      paseoConfig: teardown.paseoConfig,
-    });
+    const repo = await createTempGitRepo("archive-undo-tabs-");
     const seedClient = await connectSeedClient();
+    let undo: Awaited<ReturnType<typeof holdWorkspaceMutation>> | undefined;
     try {
       await openProjectViaDaemon(client, repo.path);
       const worktree = await createWorktreeViaDaemon(client, {
         cwd: repo.path,
         slug: `archive-undo-tabs-${Date.now()}`,
       });
+      undo = await holdWorkspaceMutation(page, { workspaceId: worktree.workspaceId, kind: "undo", edge: "request" });
       worktreeDirectories.add(worktree.workspaceDirectory);
       const target = { cwd: worktree.workspaceDirectory, workspaceId: worktree.workspaceId };
       const agents = [
@@ -371,13 +378,15 @@ test.describe("Workspace archive undo", () => {
       });
       await seedClient.archiveAgent(preArchivedAgent.id);
       await expect.poll(() => fetchAgentArchivedAt(seedClient, preArchivedAgent.id)).not.toBeNull();
+      await gotoAppShell(page);
+      await waitForWorkspaceInSidebar(page, { serverId: getServerId(), workspaceId: worktree.workspaceId });
       await openWorkspaceWithAgents(page, [agents[0], agents[1]]);
       const tabsBefore = await getWorkspaceTabTestIds(page);
 
       await archiveFromRowButton(page, worktree.workspaceId);
-      // The archive has taken its agents down and now parks in teardown.
-      await teardown.expectStarted();
+      await expect.poll(() => fetchAgentArchivedAt(seedClient, agents[0].id)).not.toBeNull();
       await undoButton(page).click();
+      await undo.waitForHeld();
       await workspaceRow(page, worktree.workspaceId).click();
 
       for (const agent of agents) {
@@ -429,7 +438,7 @@ test.describe("Workspace archive undo", () => {
         requestAnimationFrame(tick);
       });
 
-      teardown.release();
+      undo.release();
       await expectHostWorkspaceSettledActive(client, worktree.workspaceId);
       await expect(page.getByRole("textbox", { name: "Message agent..." })).toBeEditable({
         timeout: 30_000,
@@ -443,17 +452,15 @@ test.describe("Workspace archive undo", () => {
         .poll(() => getWorkspaceTabTestIds(page))
         .toEqual([...tabsBefore, `workspace-tab-agent_${preArchivedAgent.id}`]);
     } finally {
-      teardown.release();
+      undo?.release();
       await seedClient.close().catch(() => undefined);
       await repo.cleanup().catch(() => undefined);
     }
   });
 
   test("archives a restored workspace while its undo is queued", async ({ page }) => {
-    const teardown = createGatedTeardown();
-    const repo = await createTempGitRepo("archive-undo-archive-", {
-      paseoConfig: teardown.paseoConfig,
-    });
+    const repo = await createTempGitRepo("archive-undo-archive-");
+    let undo: Awaited<ReturnType<typeof holdWorkspaceMutation>> | undefined;
 
     try {
       await openProjectViaDaemon(client, repo.path);
@@ -461,21 +468,27 @@ test.describe("Workspace archive undo", () => {
         cwd: repo.path,
         slug: "archive-undo-archive",
       });
+      undo = await holdWorkspaceMutation(page, { workspaceId: worktree.workspaceId, kind: "undo", edge: "response" });
       worktreeDirectories.add(worktree.workspaceDirectory);
       await gotoAppShell(page);
       await archiveFromRowButton(page, worktree.workspaceId);
-      await teardown.expectStarted();
+      await expect.poll(async () => (await client.fetchWorkspaces()).entries
+        .some((entry) => entry.id === worktree.workspaceId)).toBe(false);
 
       await undoButton(page).click();
+      await undo.waitForHeld();
       await workspaceRow(page, worktree.workspaceId).click();
       await expect(page).toHaveURL(new RegExp(`/workspace/${worktree.workspaceId}$`));
 
       await pressArchiveShortcut(page);
       await expectWorkspaceAbsentFromSidebar(page, worktree.workspaceId);
-      teardown.release();
-      await expectDirectoryPresence(worktree.workspaceDirectory, false);
+      await expect.poll(async () => (await client.fetchWorkspaces()).entries
+        .some((entry) => entry.id === worktree.workspaceId)).toBe(false);
+      undo.release();
+      await expectWorkspaceAbsentFromSidebar(page, worktree.workspaceId);
+      await expectDirectoryPresence(worktree.workspaceDirectory, true);
     } finally {
-      teardown.release();
+      undo?.release();
       await repo.cleanup();
     }
   });

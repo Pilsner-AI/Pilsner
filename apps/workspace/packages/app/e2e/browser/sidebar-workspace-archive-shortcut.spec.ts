@@ -4,7 +4,7 @@ import { gotoAppShell } from "../support/helpers/app";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
 import { selectSidebarStatusGrouping } from "../support/helpers/sidebar";
 import {
-  createGatedTeardown,
+  holdWorkspaceMutation,
   pressArchiveShortcut,
   workspaceRow,
 } from "../support/helpers/workspace-archive-undo";
@@ -116,40 +116,38 @@ test.describe("Archive workspace shortcut", () => {
     }
   });
 
-  test("archives a different workspace while the first worktree is still tearing down", async ({
+  test("archives a different workspace while the first archive response is pending", async ({
     page,
   }) => {
-    const teardown = createGatedTeardown();
-    const project = await seedWorkspace({
-      repoPrefix: "archive-shortcut-teardown-",
-      repo: { paseoConfig: teardown.paseoConfig },
-    });
+    const project = await seedWorkspace({ repoPrefix: "archive-shortcut-retained-" });
     const next = await seedWorkspace({ repoPrefix: "archive-shortcut-next-" });
+    let held: Awaited<ReturnType<typeof holdWorkspaceMutation>> | undefined;
 
     try {
       const { workspace: worktree, error } = await project.client.createWorkspace({
         source: {
           kind: "worktree",
           cwd: project.repoPath,
-          worktreeSlug: "archive-shortcut-teardown",
+          worktreeSlug: "archive-shortcut-retained",
         },
       });
       if (!worktree) throw new Error(error ?? "Could not seed the worktree");
+      held = await holdWorkspaceMutation(page, { workspaceId: worktree.id, kind: "archive", edge: "response" });
       await gotoAppShell(page);
-
-      await test.step("start the first archive and wait for its teardown", async () => {
-        await openWorkspace(page, worktree.id);
-        await pressArchiveShortcut(page);
-        await teardown.expectStarted();
-      });
+      const firstUrl = await openWorkspace(page, worktree.id);
+      await pressArchiveShortcut(page);
+      await held.waitForHeld();
+      await expectArchived(page, { ...project, workspaceId: worktree.id }, firstUrl);
 
       await test.step("archive the second workspace before the first archive finishes", async () => {
         const workspaceUrl = await openWorkspace(page, next.workspaceId);
         await pressArchiveShortcut(page);
         await expectArchived(page, next, workspaceUrl);
       });
+      held.release();
+      expect(existsSync(worktree.workspaceDirectory)).toBe(true);
     } finally {
-      teardown.release();
+      held?.release();
       await project.cleanup();
       await next.cleanup();
     }

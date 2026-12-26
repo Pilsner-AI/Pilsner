@@ -1,4 +1,6 @@
 import { existsSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { expect, test } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import {
@@ -39,7 +41,7 @@ test.describe("Workspace archive with worktree backing", () => {
     await tempRepo?.cleanup().catch(() => undefined);
   });
 
-  test("a managed worktree remains until its last workspace is archived", async ({ page }) => {
+  test("archiving the last workspace retains the shared checkout and its files", async ({ page }) => {
     const serverId = getServerId();
     await openProjectViaDaemon(client, tempRepo.path);
     const first = await createWorktreeViaDaemon(client, {
@@ -59,8 +61,9 @@ test.describe("Workspace archive with worktree backing", () => {
       throw new Error(siblingPayload.error ?? "Failed to create a workspace on the worktree");
     }
     const sibling = siblingPayload.workspace;
-    expect(sibling.workspaceKind).toBe("worktree");
+    expect(sibling.workspaceKind).toBe("local_checkout");
     expect(sibling.workspaceDirectory).toBe(first.workspaceDirectory);
+    const untouched = join(first.workspaceDirectory, "retained.txt");
 
     await gotoAppShell(page);
     await waitForSidebarHydration(page);
@@ -76,6 +79,9 @@ test.describe("Workspace archive with worktree backing", () => {
     await archiveWorkspaceFromSidebar(page, sibling.id);
 
     await expectWorkspaceAbsentFromSidebar(page, sibling.id);
-    await expect.poll(() => existsSync(first.workspaceDirectory), { timeout: 30_000 }).toBe(false);
+    await expect.poll(async () => (await client.fetchWorkspaces()).entries
+      .filter((entry) => entry.id === first.workspaceId || entry.id === sibling.id)).toEqual([]);
+    await writeFile(untouched, "still a writable checkout\n", { flag: "wx" });
+    expect(await readFile(untouched, "utf8")).toBe("still a writable checkout\n");
   });
 });
