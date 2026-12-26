@@ -11,7 +11,14 @@ use serde_json::{Value, json};
 use std::{fs, time::Duration};
 
 async fn response(client: &mut Client, id: &str, kind: &str) -> Result<Value> {
-    tokio::time::timeout(Duration::from_secs(10), async {
+    // The client starts its 60 s receipt deadline after FileEnd. Uploads
+    // acknowledge only after both data and directory entries are durable.
+    let deadline = if kind == "file.upload.response" {
+        60
+    } else {
+        10
+    };
+    tokio::time::timeout(Duration::from_secs(deadline), async {
         loop {
             let message = client.recv().await?["message"].clone();
             if message["payload"]["requestId"] == id {
@@ -21,7 +28,7 @@ async fn response(client: &mut Client, id: &str, kind: &str) -> Result<Value> {
         }
     })
     .await
-    .with_context(|| format!("waiting for {kind} ({id})"))?
+    .with_context(|| format!("waiting for {kind} ({id}) after {deadline}s"))?
 }
 
 async fn upload(

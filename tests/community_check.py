@@ -106,6 +106,8 @@ def verify_files(manifest):
 
 
 def main():
+    # Never expose disposable credentials to other users of the build host.
+    os.umask(0o077)
     if any((ROOT / name).exists() for name in (".git", "enterprise", "enterprise-host", "commercial")):
         raise SystemExit("Expected an independent Community export")
     target = os.environ.get("CARGO_TARGET_DIR", "")

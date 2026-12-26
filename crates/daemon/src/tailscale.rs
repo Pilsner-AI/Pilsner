@@ -446,7 +446,8 @@ mod tests {
     #[tokio::test]
     async fn synthetic_tailnet_preserves_password_authority_and_primary_listener() -> Result<()> {
         let temp = tempfile::tempdir()?;
-        let home = temp.path();
+        let home = &temp.path().join("host");
+        crate::init_home(home)?;
         let fixture = home.join("tailscale-fixture");
         fs::write(
             &fixture,
