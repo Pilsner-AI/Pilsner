@@ -109,6 +109,10 @@ test.describe("Host agent skills", () => {
       "notes/mine.md": "user notes",
     });
     await openAgentSkillsSettings(page, skills);
+    const managed = Boolean(process.env.PILSNER_E2E_BINARY);
+    if (managed) {
+      await expect(page.getByTestId("host-agent-skills-preserved")).toContainText("paseo-loop");
+    }
     await openSkillSelection(page);
     await expect(page.getByRole("switch", { name: "paseo-loop", exact: true })).toHaveCount(0);
 
@@ -123,7 +127,15 @@ test.describe("Host agent skills", () => {
     const acceptedWarning = answerNextRemovalWarning(page, "accept");
     await saveSkillSelection(page);
     expect((await acceptedWarning).message()).toContain("paseo-loop");
-    await expectInstalledSkills(skills, skills.available);
+    if (managed) {
+      await expect(
+        readFile(`${skills.targets.claude}/paseo-loop/notes/mine.md`, "utf8"),
+      ).resolves.toEqual("user notes");
+      await expect(
+        readFile(`${skills.targets.claude}/paseo-loop/SKILL.md`, "utf8"),
+      ).resolves.toEqual("# Retired paseo-loop\n");
+    }
+    await expectInstalledSkills(skills, skills.available, managed ? { claude: ["paseo-loop"] } : {});
     await expectSavedSelection(skills, { mode: "all" });
   });
 
@@ -145,6 +157,13 @@ test.describe("Host agent skills", () => {
     await saveSkillSelection(page);
     expect((await warning).message()).toContain(drift);
     await expectSkillFile(skills, "claude", drift, "notes/mine.md");
+    if (process.env.PILSNER_E2E_BINARY) {
+      const acknowledged = answerNextRemovalWarning(page, "accept");
+      await saveSkillSelection(page);
+      expect((await acknowledged).message()).toContain("will stay in place");
+      await expect(readFile(`${skills.targets.claude}/${drift}/notes/mine.md`, "utf8")).resolves.toBe("user notes");
+      await expect(readFile(`${skills.targets.claude}/${drift}/SKILL.md`, "utf8")).resolves.toBe(`# ${drift}\n`);
+    }
     await expectSavedSelection(skills, { mode: "custom", skills: retained });
   });
 
@@ -174,8 +193,17 @@ test.describe("Host agent skills", () => {
       { confirmationRequired: null, selection: secondSelection },
     ]);
 
-    await expectInstalledSkills(skills, secondSelection.skills);
-    await expectSavedSelection(skills, secondSelection);
+    if (process.env.PILSNER_E2E_BINARY) {
+      // Concurrent requests can enter the Rust serializer in either order.
+      // Every provider root must converge to the same complete saved selection.
+      const { selection } = await skills.getStatus();
+      expect([firstSelection, secondSelection]).toContainEqual(selection);
+      if (selection.mode !== "custom") throw new Error("Expected a complete custom selection");
+      await expectInstalledSkills(skills, selection.skills);
+    } else {
+      await expectInstalledSkills(skills, secondSelection.skills);
+      await expectSavedSelection(skills, secondSelection);
+    }
   });
 
   test("ignores agent config environment overrides", async ({ skills }) => {

@@ -68,6 +68,7 @@ fn parse(method: &str, request: &Value) -> Result<Command> {
                 matches!(field.as_str(), "type" | "requestId")
                     || (matches!(method, IMPORT | SAVE) && field == "selection")
                     || (method == SAVE && field == "confirmedRemovals")
+                    || (method == SAVE && field == "acknowledgedPreserved")
             })),
         "unexpected skill settings"
     );
@@ -85,9 +86,21 @@ fn parse(method: &str, request: &Value) -> Result<Command> {
                 .transpose()?
                 .unwrap_or_default();
             ensure!(confirmed.is_subset(&available()), "unknown removal");
+            let acknowledged = request
+                .get("acknowledgedPreserved")
+                .cloned()
+                .map(serde_json::from_value::<Names>)
+                .transpose()?
+                .unwrap_or_default();
+            ensure!(
+                acknowledged
+                    .iter()
+                    .all(|name| name == catalog::RETIRED || available().contains(name)),
+                "unknown preserved skill"
+            );
             let next = selection()?;
             next.desired()?;
-            Command::Save(next, confirmed)
+            Command::Save(next, confirmed, acknowledged)
         }
         _ => anyhow::bail!("unsupported skill operation"),
     })

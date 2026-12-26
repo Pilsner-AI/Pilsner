@@ -222,6 +222,17 @@ pub(super) fn inspect(path: &Path, owner: &str, bundle: &[(&str, &str)]) -> Resu
     let mut result = Inventory::default();
     for parts in ROOTS {
         let root = root(&home, parts, false)?;
+        if let Root::Found(dir) = &root {
+            let retired = super::super::catalog::RETIRED;
+            // Only record presence; never open a retired directory or its contents.
+            match fs::statat(dir, retired, AtFlags::SYMLINK_NOFOLLOW) {
+                Ok(_) => {
+                    result.preserved.insert(retired.into());
+                }
+                Err(Errno::NOENT) => (),
+                Err(error) => return Err(error.into()),
+            }
+        }
         for (&slug, &contents) in &bundle {
             match match &root {
                 Root::Missing => Entry::Missing,
@@ -234,6 +245,9 @@ pub(super) fn inspect(path: &Path, owner: &str, bundle: &[(&str, &str)]) -> Resu
                 Entry::Blocked => {
                     result.changed.insert(slug.into());
                     result.blocked.insert(slug.into());
+                    if matches!(root, Root::Found(_)) {
+                        result.preserved.insert(slug.into());
+                    }
                 }
                 Entry::Owned(state) => {
                     result.installed.insert(slug.into());

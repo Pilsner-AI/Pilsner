@@ -22,6 +22,7 @@ interface SkillSelectionSheetProps {
   onSave: (
     selection: SkillSelection,
     confirmedRemovals?: readonly string[],
+    acknowledgedPreserved?: readonly string[],
   ) => Promise<SkillsSaveResult>;
   onClose: () => void;
 }
@@ -86,19 +87,23 @@ export function SkillSelectionSheet({
         // is the only way the question and the deletion cannot drift apart.
         const attempt = await onSave(draft);
         if (attempt.confirmationRequired) {
+          const { removals, preserved = [] } = attempt.confirmationRequired;
+          const removing = removals.length > 0;
+          const removalMessage = removing ? t(
+            managed ? "settings.host.skills.managedRemoveMessage" : "settings.host.skills.removeMessage",
+            { skills: removals.join(", ") },
+          ) : "";
+          const preservationMessage = preserved.length
+            ? t("settings.host.skills.preservedMessage", { skills: preserved.join(", ") })
+            : "";
           const confirmed = await confirmDialog({
-            title: t("settings.host.skills.removeTitle"),
-            message: t(
-              managed
-                ? "settings.host.skills.managedRemoveMessage"
-                : "settings.host.skills.removeMessage",
-              { skills: attempt.confirmationRequired.removals.join(", ") },
-            ),
-            confirmLabel: t("settings.host.skills.actions.remove"),
-            destructive: true,
+            title: t(removing ? "settings.host.skills.removeTitle" : "settings.host.skills.preservedTitle"),
+            message: [removalMessage, preservationMessage].filter(Boolean).join("\n\n"),
+            confirmLabel: t(removing ? "settings.host.skills.actions.remove" : "settings.host.skills.actions.keep"),
+            destructive: removing,
           });
           if (!confirmed) return;
-          const retry = await onSave(draft, attempt.confirmationRequired.removals);
+          const retry = await onSave(draft, removals, preserved);
           // Something else changed the directories again while the dialog was
           // up. Ask about the new list rather than deleting it unannounced.
           if (retry.confirmationRequired) {

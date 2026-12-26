@@ -53,7 +53,7 @@ pub(super) enum Command {
     Status,
     Reconcile,
     Uninstall,
-    Save(Selection, Names),
+    Save(Selection, Names, Names),
     Import(Selection),
 }
 
@@ -79,7 +79,7 @@ impl Plan {
                 } else {
                     continue;
                 }
-            } else if files.installed.contains(&name) {
+            } else if files.installed.contains(&name) && !files.preserved.contains(&name) {
                 removals.insert(name.clone());
                 "delete"
             } else {
@@ -107,7 +107,7 @@ fn status(settings: &Settings, files: &Inventory) -> Result<Value> {
     };
     Ok(
         json!({"state":state,"ops":plan.operations,"selection":selection,
-        "available":available(),"installed":files.installed}),
+        "available":available(),"installed":files.installed,"preserved":files.preserved}),
     )
 }
 
@@ -136,11 +136,14 @@ pub(super) fn execute(
     let (change, plan) = match command {
         Command::Status => return status(&settings, &before),
         Command::Import(_) => unreachable!(),
-        Command::Save(next, confirmed) => {
-            let plan = Plan::new(&before, &next.desired()?);
-            if !plan.removals.is_subset(&confirmed) {
+        Command::Save(next, confirmed, acknowledged) => {
+            let desired = next.desired()?;
+            let plan = Plan::new(&before, &desired);
+            let preserved: Names = before.preserved.difference(&desired).cloned().collect();
+            if !plan.removals.is_subset(&confirmed) || !preserved.is_subset(&acknowledged) {
                 let mut preview = status(&settings, &before)?;
-                preview["confirmationRequired"] = json!({"removals":plan.removals});
+                preview["confirmationRequired"] =
+                    json!({"removals":plan.removals,"preserved":preserved});
                 return Ok(preview);
             }
             (Change::Save(next), plan)
@@ -187,7 +190,10 @@ pub(super) fn execute(
             false
         }
         Change::Uninstall => {
-            ensure!(after.installed.is_empty(), "skill removal incomplete");
+            ensure!(
+                after.installed.is_subset(&after.preserved),
+                "skill removal incomplete"
+            );
             false
         }
     };
@@ -226,7 +232,7 @@ mod tests {
         let target = custom("pilsner-advisor");
         let first = user.path().join(".agents/skills/pilsner-advisor/SKILL.md");
         let second = user.path().join(".claude/skills/pilsner-advisor/SKILL.md");
-        let save = || Command::Save(target.clone(), Names::new());
+        let save = || Command::Save(target.clone(), Names::new(), Names::new());
         let stopped = execute(home, user.path(), "srv_test", save(), || {
             ensure!(
                 !first.exists(),
@@ -257,6 +263,46 @@ mod tests {
         assert_eq!(complete["state"], "up-to-date");
         assert_eq!(fs::read(first)?, fs::read(second)?);
         assert_eq!(run(save())?, complete);
+        Ok(())
+    }
+
+    #[test]
+    fn abandoned_skills_are_acknowledged_but_never_removed() -> Result<()> {
+        let host = private_home()?;
+        let user = tempfile::tempdir()?;
+        crate::init_home(host.path())?;
+        let run = |command| execute(host.path(), user.path(), "srv_test", command, || Ok(()));
+        run(Command::Reconcile)?;
+        for name in ["pilsner-help", "paseo-loop"] {
+            let folder = user.path().join(".claude/skills").join(name);
+            fs::create_dir_all(&folder)?;
+            fs::write(folder.join("SKILL.md"), "external instructions")?;
+            fs::write(folder.join("notes"), "personal notes")?;
+        }
+        let next = Selection::Custom {
+            skills: Names::from(["pilsner".into()]),
+        };
+        let first = run(Command::Save(next.clone(), Names::new(), Names::new()))?;
+        let warning = &first["confirmationRequired"];
+        assert_eq!(warning["preserved"], json!(["paseo-loop", "pilsner-help"]));
+        let removals: Names = serde_json::from_value(warning["removals"].clone())?;
+        assert!(!removals.contains("pilsner-help"));
+        let done = run(Command::Save(
+            next.clone(),
+            removals,
+            Names::from(["paseo-loop".into(), "pilsner-help".into()]),
+        ))?;
+        assert_eq!(done["selection"], json!(next));
+        assert_eq!(done["confirmationRequired"], Value::Null);
+        run(Command::Uninstall)?;
+        for name in ["pilsner-help", "paseo-loop"] {
+            let folder = user.path().join(".claude/skills").join(name);
+            assert_eq!(
+                fs::read_to_string(folder.join("SKILL.md"))?,
+                "external instructions"
+            );
+            assert_eq!(fs::read_to_string(folder.join("notes"))?, "personal notes");
+        }
         Ok(())
     }
 

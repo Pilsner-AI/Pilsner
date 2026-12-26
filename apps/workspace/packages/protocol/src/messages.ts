@@ -1998,11 +1998,15 @@ export const AgentSkillsStatusSchema = z.object({
   ops: z.array(AgentSkillOperationSchema),
   available: z.array(z.string()),
   installed: z.array(z.string()),
+  preserved: z.array(z.string()).optional(),
   selection: AgentSkillSelectionSchema,
 });
 export type AgentSkillsStatus = z.infer<typeof AgentSkillsStatusSchema>;
 
-export const AgentSkillsConfirmationSchema = z.object({ removals: z.array(z.string()) });
+export const AgentSkillsConfirmationSchema = z.object({
+  removals: z.array(z.string()),
+  preserved: z.array(z.string()).optional(),
+});
 export type AgentSkillsConfirmation = z.infer<typeof AgentSkillsConfirmationSchema>;
 
 export const AgentSkillsSaveResultSchema = AgentSkillsStatusSchema.extend({
@@ -2028,6 +2032,7 @@ export const AgentSkillsSaveSelectionRequestSchema = z.object({
   requestId: z.string(),
   selection: AgentSkillSelectionSchema,
   confirmedRemovals: z.array(z.string()).optional(),
+  acknowledgedPreserved: z.array(z.string()).optional(),
 });
 export const AgentSkillsImportLegacySelectionRequestSchema = z.object({
   type: z.literal("agent.skills.import_legacy_selection.request"),

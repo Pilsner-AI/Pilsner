@@ -3735,11 +3735,14 @@ export const en = {
         chooseList: "Bundled skills",
         chooseEmpty: "This host bundles no skills.",
         removeTitle: "Remove deselected skills?",
+        preservedTitle: "Keep existing skill files?",
+        preservedMessage: "These files are edited or not managed by Pilsner and will stay in place: {{skills}}.",
         removeMessage:
           "{{skills}} will be deleted from ~/.agents, ~/.claude, ~/.codex, and ~/.gemini/config on this host. Anything you added inside those skill folders is deleted too.",
         saveFailed: "Could not save your skill selection.",
         actions: {
           update: "Update",
+          keep: "Keep files",
           working: "Working...",
           remove: "Remove",
           uninstall: "Uninstall",

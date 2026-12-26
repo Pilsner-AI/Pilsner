@@ -7912,6 +7912,7 @@ export class DaemonClientCore {
   async saveAgentSkillsSelection(
     selection: AgentSkillSelection,
     confirmedRemovals?: readonly string[],
+    acknowledgedPreserved?: readonly string[],
   ): Promise<AgentSkillsSaveResult> {
     const requestId = this.createRequestId();
     return this.sendCorrelatedSessionRequest({
@@ -7920,6 +7921,7 @@ export class DaemonClientCore {
         requestId,
         selection,
         ...(confirmedRemovals ? { confirmedRemovals: [...confirmedRemovals] } : {}),
+        ...(acknowledgedPreserved?.length ? { acknowledgedPreserved: [...acknowledgedPreserved] } : {}),
       },
       responseType: "agent.skills.save_selection.response",
     });

@@ -18,6 +18,7 @@ pub(super) const BUNDLE: &[(&str, &str)] = bundle!(
 );
 
 pub(super) type Names = BTreeSet<String>;
+pub(super) const RETIRED: &str = "paseo-loop";
 
 pub(super) fn available() -> Names {
     BUNDLE.iter().map(|(name, _)| (*name).into()).collect()

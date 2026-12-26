@@ -70,11 +70,11 @@ export function useAgentSkills(serverId: string) {
   const save = useMutation<
     AgentSkillsSaveResult,
     Error,
-    { selection: AgentSkillSelection; confirmedRemovals: readonly string[] }
+    { selection: AgentSkillSelection; confirmedRemovals: readonly string[]; acknowledgedPreserved?: readonly string[] }
   >({
-    mutationFn: async ({ selection, confirmedRemovals }) => {
+    mutationFn: async ({ selection, confirmedRemovals, acknowledgedPreserved }) => {
       if (!client) throw new Error(t("settings.host.skills.unavailable"));
-      return client.saveAgentSkillsSelection(selection, confirmedRemovals);
+      return client.saveAgentSkillsSelection(selection, confirmedRemovals, acknowledgedPreserved);
     },
     onSuccess: setStatus,
     onError: (error) => report(t("settings.host.skills.saveSelectionFailed"), error),
@@ -115,8 +115,8 @@ export function useAgentSkills(serverId: string) {
     );
   }, [managed, t, uninstallAsync]);
   const saveSelection = useCallback(
-    (selection: AgentSkillSelection, confirmedRemovals: readonly string[] = []) =>
-      saveAsync({ selection, confirmedRemovals }),
+    (selection: AgentSkillSelection, confirmedRemovals: readonly string[] = [], acknowledgedPreserved?: readonly string[]) =>
+      saveAsync({ selection, confirmedRemovals, acknowledgedPreserved }),
     [saveAsync],
   );
   return {

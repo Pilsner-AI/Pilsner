@@ -217,9 +217,11 @@ export function answerNextRemovalWarning(
 export async function expectInstalledSkills(
   sandbox: AgentSkillsSandbox,
   expected: string[],
+  preserved: Partial<Record<keyof AgentSkillsSandbox["targets"], readonly string[]>> = {},
 ): Promise<void> {
-  for (const directory of Object.values(sandbox.targets)) {
-    await expect.poll(() => readInstalledSkills(directory)).toEqual([...expected].sort());
+  for (const target of Object.keys(sandbox.targets) as Array<keyof AgentSkillsSandbox["targets"]>) {
+    await expect.poll(() => readInstalledSkills(sandbox.targets[target]))
+      .toEqual([...expected, ...(preserved[target] ?? [])].sort());
   }
   await expect.poll(() => readInstalledSkills(sandbox.codexSkillsDir)).toEqual([]);
 }

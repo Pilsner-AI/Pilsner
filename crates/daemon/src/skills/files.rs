@@ -8,6 +8,7 @@ pub(super) struct Inventory {
     pub missing: BTreeSet<String>,
     pub changed: BTreeSet<String>,
     pub blocked: BTreeSet<String>,
+    pub preserved: BTreeSet<String>,
 }
 
 #[cfg(target_os = "linux")]

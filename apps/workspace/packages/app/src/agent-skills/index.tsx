@@ -185,6 +185,11 @@ export function AgentSkillsRow({
           />
         </View>
       </SettingsRow>
+      {managed && status?.preserved?.length ? (
+        <Text style={styles.mutedText} testID="host-agent-skills-preserved">
+          {t("settings.host.skills.preservedMessage", { skills: status.preserved.join(", ") })}
+        </Text>
+      ) : null}
       {status ? (
         <SkillSelectionSheet
           visible={isChoosing}
