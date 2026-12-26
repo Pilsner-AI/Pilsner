@@ -18,13 +18,15 @@ class Routing(unittest.TestCase):
         self.assertEqual(result["private"], ["billing"])
 
     def test_issuer_changes_exercise_offline_fulfillment(self):
-        result = select(["commercial/issuer/src/main.rs"])
-        self.assertEqual(result["private"], ["issuer", "billing"])
-        self.assertFalse(result["billing_web"])
+        for path in ("commercial/issuer/src/main.rs", "scripts/fulfillment_worker.py"):
+            with self.subTest(path=path):
+                result = select([path])
+                self.assertEqual(result["private"], ["issuer", "billing"])
+                self.assertFalse(result["billing_web"])
 
     def test_node_journeys_run_in_the_node_enabled_job(self):
         scripts = Path(__file__).resolve().parent
-        for name in ("index", "project_suggestions", "project_clone", "sdk_hosts",
+        for name in ("index", "project_suggestions", "project_suggestions_claude", "project_clone", "sdk_hosts",
                      "sdk_paired_send", "paired_route_wire"):
             path = f"tests/{name}_journey.py"
             with self.subTest(path=path):

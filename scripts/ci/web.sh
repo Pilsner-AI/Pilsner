@@ -33,6 +33,7 @@ case "$mode" in
     export CARGO_NET_OFFLINE=true
     if [[ "$CHECK_WEB" == true ]]; then
         node apps/workspace/scripts/check-matcher-compat.mjs
+        node crates/daemon/src/wire/daemon_settings/generate-acp-catalog.mjs --check
         node apps/workspace/packages/app/scripts/generate-katex-styles.mjs --check
         node apps/workspace/packages/app/src/components/markdown/fence/mermaid/build-runtime.mjs --check
         # The test worker and package self-imports resolve the compiled protocol exports.
@@ -88,6 +89,7 @@ case "$mode" in
         TMPDIR=/tmp python3 -B tests/sdk_acp_policy_journey.py "$CARGO_TARGET_DIR/debug/pilsner" apps/workspace/packages/client/dist/index.js
         TMPDIR=/tmp python3 -B tests/project_clone_journey.py "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp python3 -B tests/project_suggestions_journey.py "$CARGO_TARGET_DIR/debug/pilsner"
+        TMPDIR=/tmp python3 -B tests/project_suggestions_claude_journey.py "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp python3 -B tests/schedule_wire_journey.py "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp node apps/workspace/scripts/smoke-host.mjs "$CARGO_TARGET_DIR/debug/pilsner"
         TMPDIR=/tmp node apps/workspace/scripts/smoke-paired-hosts.mjs "$CARGO_TARGET_DIR/debug/pilsner"

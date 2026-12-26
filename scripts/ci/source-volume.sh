@@ -14,7 +14,7 @@ case "$job" in
     managed-host) inputs+=("${root[@]}" enterprise enterprise-host) ;;
     enterprise) inputs+=(enterprise) ;;
     issuer) inputs+=(enterprise commercial/issuer) ;;
-    billing) inputs+=(enterprise commercial/billing commercial/issuer commercial/site) ;;
+    billing) inputs+=(enterprise commercial/billing commercial/issuer commercial/site scripts/fulfillment_worker.py) ;;
     web)
         inputs=(scripts/ci/web.sh apps/workspace)
         if [[ "${CHECK_WEB:-false}" == true ]]; then inputs+=("${root[@]}" apps/desktop tests); fi

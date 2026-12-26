@@ -34,6 +34,7 @@ def select(paths):
             if path.startswith("tests/sdk_") or path in {
                 "tests/paired_route_wire_journey.py",
                 "tests/index_journey.py", "tests/project_suggestions_journey.py",
+                "tests/project_suggestions_claude_journey.py",
                 "tests/project_clone_journey.py",
                 "tests/cli_deadlines.py", "tests/rewind_provider.py",
                 "tests/mcp_voice_journey.py", "tests/dictation_journey.py",
@@ -54,7 +55,7 @@ def select(paths):
                 enable("enterprise_web")
             if path.endswith((".toml", ".lock")) or path.endswith("/main.rs"):
                 enable("packages")
-        elif path.startswith("commercial/issuer/"):
+        elif path.startswith("commercial/issuer/") or path == "scripts/fulfillment_worker.py":
             private.update(("issuer", "billing"))
         elif path.startswith(("commercial/billing/", "commercial/site/")):
             enable("billing_web")

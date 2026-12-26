@@ -40,6 +40,8 @@ case "$mode" in
         cp -a "/source/commercial/$workspace" commercial/
         if [[ "$workspace" == billing ]]; then
             cp -a /source/commercial/{site,issuer} commercial/
+            mkdir -p scripts
+            cp /source/scripts/fulfillment_worker.py scripts/
             cargo +1.100.1 fetch --manifest-path commercial/issuer/Cargo.toml --locked
         fi
         ;;
@@ -57,7 +59,7 @@ case "$mode" in
             --target-dir "$issuer_target" --bin pilsner-issuer
         PILSNER_TEST_ISSUER_BINARY="$issuer_target/debug/pilsner-issuer" \
             cargo +1.100.1 test --manifest-path "$manifest" --locked --test fulfillment -- \
-            --ignored --exact paid_outbox_recovers_lost_reply_and_redelivers_verified_license
+            --ignored
     fi
     if [[ "$workspace" == core ]]; then
         cargo +1.100.1 build --locked -p pilsner-cli -p pilsner-terminal-worker -p pilsner-relay \
@@ -84,6 +86,11 @@ case "$mode" in
         python3 -B tests/daemon_lifecycle_cli_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/onboard_cli_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/onboard_voice_hostnames_cli_journey.py "$PWD/target/debug/pilsner"
+        python3 -B tests/onboard_tools_journey.py "$PWD/target/debug/pilsner"
+        python3 -B tests/onboard_acp_provider_journey.py "$PWD/target/debug/pilsner"
+        python3 -B tests/onboard_relay_settings_journey.py "$PWD/target/debug/pilsner"
+        python3 -B tests/onboard_no_mcp_cli_journey.py "$PWD/target/debug/pilsner"
+        python3 -B tests/daemon_force_stop_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/workspace_setup_cli_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/prompt_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/wait_cli_journey.py "$PWD/target/debug/pilsner"
