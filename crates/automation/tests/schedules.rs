@@ -372,7 +372,17 @@ async fn records_attempt_before_dispatch_and_does_not_replay_on_restart() {
     assert_eq!(rows.len(), 3);
     assert!(rows[0].starts_with(&format!("{}\tagent.send\t", receipt.key)));
     assert!(rows[1].starts_with(&format!("{}\tagent.send\t", once.key)));
-    assert!(rows[0].ends_with(r#"{"id":"agt_fixture","prompt":"-literal; printf danger"}"#));
+    let mut request: Value = serde_json::from_str(rows[0].splitn(3, '\t').nth(2).unwrap()).unwrap();
+    let token = request
+        .as_object_mut()
+        .unwrap()
+        .remove("scheduleDispatchToken")
+        .unwrap();
+    assert!(token.as_str().is_some_and(|value| value.len() == 32));
+    assert_eq!(
+        request,
+        json!({"id":"agt_fixture","prompt":"-literal; printf danger"})
+    );
 }
 
 #[test]
