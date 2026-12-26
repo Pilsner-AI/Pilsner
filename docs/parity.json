@@ -7135,7 +7135,7 @@
     "capability": "timeline-status/placement.mjs",
     "source": "paseo/packages/app/e2e/mobile/timeline-status/placement.mjs",
     "target": "mobile",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Android and iOS scenario",
     "evidence": [
       "apps/workspace/packages/app/e2e/mobile/timeline-status/placement.mjs",
@@ -7231,7 +7231,7 @@
     "capability": "terminal-rendering/check.mjs",
     "source": "paseo/packages/app/e2e/mobile/terminal-rendering/check.mjs",
     "target": "mobile",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Android and iOS scenario",
     "evidence": [
       "apps/workspace/packages/app/e2e/mobile/terminal-rendering/check.mjs",
@@ -7261,7 +7261,7 @@
     "capability": "terminal-rendering/identity.mjs",
     "source": "paseo/packages/app/e2e/mobile/terminal-rendering/identity.mjs",
     "target": "mobile",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Android and iOS scenario",
     "evidence": [
       "apps/workspace/packages/app/e2e/mobile/terminal-rendering/identity.mjs",
@@ -7291,7 +7291,7 @@
     "capability": "terminal-rendering/fixture.mjs",
     "source": "paseo/packages/app/e2e/mobile/terminal-rendering/fixture.mjs",
     "target": "mobile",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Android and iOS scenario",
     "evidence": [
       "apps/workspace/packages/app/e2e/mobile/terminal-rendering/fixture.mjs",
@@ -7303,7 +7303,7 @@
     "capability": "terminal-rendering/overhang.mjs",
     "source": "paseo/packages/app/e2e/mobile/terminal-rendering/overhang.mjs",
     "target": "mobile",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Android and iOS scenario",
     "evidence": [
       "apps/workspace/packages/app/e2e/mobile/terminal-rendering/overhang.mjs",
@@ -7327,7 +7327,7 @@
     "capability": "terminal-rendering/render.mjs",
     "source": "paseo/packages/app/e2e/mobile/terminal-rendering/render.mjs",
     "target": "mobile",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Android and iOS scenario",
     "evidence": [
       "apps/workspace/packages/app/e2e/mobile/terminal-rendering/render.mjs",
@@ -7375,7 +7375,7 @@
     "capability": "terminal-rendering/reattach.mjs",
     "source": "paseo/packages/app/e2e/mobile/terminal-rendering/reattach.mjs",
     "target": "mobile",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Android and iOS scenario",
     "evidence": [
       "apps/workspace/packages/app/e2e/mobile/terminal-rendering/reattach.mjs",
