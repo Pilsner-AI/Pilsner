@@ -285,6 +285,7 @@ mod tests {
             pid,
             server_id: server.into(),
             listen: listen.into(),
+            log_path: None,
         };
         let original = ep(42, "one", "127.0.0.1:7878");
         assert!(matches!(replacement(&original, &original), Ok(false)));

@@ -25,7 +25,6 @@ use tokio::time::{Instant, sleep, timeout_at};
 
 const POLL: Duration = Duration::from_millis(50);
 const PROBE: Duration = Duration::from_millis(1200);
-const LOG: &str = "logs/daemon.log";
 
 #[derive(Args, Clone, Default)]
 pub(super) struct Launch {
@@ -100,9 +99,8 @@ pub(super) async fn worker(
     check_home(&home).map_err(|_| anyhow!(
         "The selected Pilsner home and its runtime directories must be private and must not use symlinks."
     ))?;
-    pilsner_daemon::install_operational_tracing()?;
     if !background || !cfg!(unix) {
-        return pilsner_daemon::serve(home, launch.listen, launch.web)
+        return pilsner_daemon::serve_standalone(home, launch.listen, launch.web)
             .await
             .map_err(pilsner_daemon::operational_failure);
     }
@@ -571,10 +569,14 @@ async fn local(home: &Path, key: Option<&str>, op: Operation) -> Outcome<Report>
 }
 
 fn start_report(home: &Path, ready: Ready, action: &str) -> Report {
-    let Endpoint { pid, listen, .. } = ready.endpoint;
-    let log = home.join(LOG);
+    let Endpoint {
+        pid,
+        listen,
+        log_path,
+        ..
+    } = ready.endpoint;
     Report {
-        view: json!({"action":action,"home":home,"pid":pid,"listen":listen,"logPath":log}),
+        view: json!({"action":action,"home":home,"pid":pid,"listen":listen,"logPath":log_path}),
         legacy: ready.snapshot,
         id: pid.to_string(),
         text: format!(
@@ -584,9 +586,14 @@ fn start_report(home: &Path, ready: Ready, action: &str) -> Report {
             } else {
                 "Already running"
             },
-            log.to_string_lossy().escape_debug()
+            log_display(log_path.as_deref())
         ),
     }
+}
+
+fn log_display(path: Option<&Path>) -> String {
+    path.map(|path| path.to_string_lossy().escape_debug().to_string())
+        .unwrap_or_else(|| "File logging is off".into())
 }
 
 async fn start_local(
@@ -618,7 +625,6 @@ async fn start_local_with_replacement(
     if Instant::now() >= end {
         return Err(START_FAILED);
     }
-    let log = open_log(home)?;
     let executable = match update {
         Some(update) => update.executable.clone(),
         None => std::env::current_exe().map_err(|_| START_FAILED)?,
@@ -655,8 +661,8 @@ async fn start_local_with_replacement(
     }
     let mut child = command
         .stdin(Stdio::null())
-        .stdout(log.try_clone().map_err(|_| START_FAILED)?)
-        .stderr(log)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .spawn()
         .map_err(|_| START_FAILED)?;
     let pid = child.id();
@@ -960,7 +966,6 @@ fn check_home(home: &Path) -> Result<bool> {
         }
     }
     for file in [
-        LOG,
         "config.json",
         "runtime/host.lock",
         "runtime/lifecycle.lock",
@@ -1031,34 +1036,6 @@ fn lock(home: &Path) -> Outcome<File> {
         )),
         Err(TryLockError::Error(_)) => Err(UNSAFE),
     }
-}
-
-fn open_log(home: &Path) -> Outcome<File> {
-    let path = home.join(LOG);
-    check_file(&path).map_err(|_| UNSAFE)?;
-    let mut options = OpenOptions::new();
-    options.create(true).append(true);
-    private_file(&mut options);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let file = options.open(path).map_err(|_| START_FAILED)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let info = file.metadata().map_err(|_| UNSAFE)?;
-        if !info.is_file() || info.nlink() != 1 {
-            return Err(UNSAFE);
-        }
-        // Older versions could leave a public log inside the private home.
-        if info.mode() & 0o777 != 0o600 {
-            file.set_permissions(std::fs::Permissions::from_mode(0o600))
-                .map_err(|_| UNSAFE)?;
-        }
-    }
-    Ok(file)
 }
 
 fn private_file(options: &mut OpenOptions) {

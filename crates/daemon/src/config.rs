@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use pilsner_catalog::{Adapter, Catalog, CatalogConfig, ModeConfig, ModelConfig, Profile};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -321,6 +322,8 @@ impl ProviderConfig {
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct Config {
     pub listen: String,
+    #[serde(skip_serializing_if = "super::log_settings::LogSettings::is_default")]
+    pub(super) log: super::log_settings::LogSettings,
     pub allow_remote: bool,
     pub relay_enabled: bool,
     pub relay_url: Option<String>,
@@ -356,6 +359,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             listen: super::DEFAULT_LISTEN.into(),
+            log: Default::default(),
             allow_remote: false,
             relay_enabled: true,
             relay_url: None,
@@ -394,7 +398,24 @@ impl Config {
 
     /// Preflight all operator configuration before stopping a working daemon.
     pub fn for_launch(home: &Path, web: Option<&Path>) -> Result<Self> {
-        Ok(Settings::for_launch(home, web)?.config)
+        let config = Settings::for_launch(home, web)?.config;
+        let log = config.log.resolve(home)?;
+        #[cfg(unix)]
+        super::operational_log::preflight(home, &log)?;
+        Ok(config)
+    }
+
+    /// Local reporting before there is a running worker's endpoint.
+    pub fn configured_log_path(home: &Path, saved_log: Option<Value>) -> Result<Option<PathBuf>> {
+        let log: super::log_settings::LogSettings = saved_log
+            .map(serde_json::from_value)
+            .transpose()?
+            .unwrap_or_default();
+        let log = log.resolve(home)?;
+        Ok(
+            (cfg!(unix) && log.file_level != super::log_settings::Level::Silent)
+                .then(|| home.join(log.file_path)),
+        )
     }
 
     pub fn read(home: &Path) -> Result<Self> {
@@ -417,6 +438,7 @@ impl Config {
     fn parse(bytes: &[u8]) -> Result<Self> {
         let config: Self = serde_json::from_slice(bytes).context("invalid Pilsner config.json")?;
         let _: std::net::SocketAddr = config.listen.parse()?;
+        config.log.validate()?;
         ensure!(
             !config.mobile_push_delivery || cfg!(unix),
             "mobilePushDelivery requires a Unix host"
@@ -487,6 +509,8 @@ pub struct Endpoint {
     pub listen: String,
     pub pid: u32,
     pub server_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_path: Option<PathBuf>,
 }
 pub fn read_endpoint(home: &Path) -> Result<Endpoint> {
     Ok(serde_json::from_slice(

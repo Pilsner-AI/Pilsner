@@ -80,6 +80,8 @@ struct Endpoint {
     listen: SocketAddr,
     pid: u32,
     server_id: String,
+    #[serde(default)]
+    log_path: Option<std::path::PathBuf>,
 }
 
 fn file(path: &Path, max: u64) -> Result<Option<Vec<u8>>> {
@@ -137,9 +139,8 @@ fn is_owned(home: &Path) -> Result<bool> {
     }
 }
 
-fn configured_listen(home: &Path) -> Option<SocketAddr> {
-    let config = read_json::<Value>(&home.join("config.json"), CONFIG_BYTES).ok()?;
-    match config.as_ref().and_then(|value| value.get("listen")) {
+fn configured_listen(config: Option<&Value>) -> Option<SocketAddr> {
+    match config.and_then(|value| value.get("listen")) {
         Some(value) => value.as_str()?.parse().ok(),
         None => pilsner_daemon::DEFAULT_LISTEN.parse().ok(),
     }
@@ -152,10 +153,15 @@ async fn local(home: &Path) -> Result<Value> {
             "Could not read the selected home's daemon lock.",
         )
     })?;
+    let config = read_json::<Value>(&home.join("config.json"), CONFIG_BYTES);
+    let stored = config.as_ref().ok().and_then(Option::as_ref);
+    let log = stored.and_then(|value| value.get("log")).cloned();
+    let configured_log_path = pilsner_daemon::Config::configured_log_path(home, log)
+        .unwrap_or_else(|_| Some(home.join(pilsner_daemon::DEFAULT_LOG_PATH)));
     let mut view = json!({
         "home":home,"pid":null,"startedAt":null,"listen":null,"hostname":null,
-        "configuredListen":configured_listen(home),"desktopManaged":false,
-        "logPath":home.join("logs/daemon.log"),
+        "configuredListen":config.is_ok().then(|| configured_listen(stored)).flatten(),"desktopManaged":false,
+        "logPath":configured_log_path,
         "localDaemon":if owned {"not_ready"} else {"stopped"},"connectedDaemon":"not_probed",
     });
     if !owned {
@@ -174,6 +180,7 @@ async fn local(home: &Path) -> Result<Value> {
             return Ok(view);
         }
     };
+    view["logPath"] = json!(record.log_path);
     view["pid"] = json!(record.pid);
     view["listen"] = json!(record.listen);
     view["serverId"] = json!(record.server_id);

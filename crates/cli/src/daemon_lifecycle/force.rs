@@ -182,6 +182,7 @@ mod linux {
                 listen: "127.0.0.1:42".into(),
                 pid: child.id(),
                 server_id: "fixture".into(),
+                log_path: None,
             };
             let foreign_home = tempfile::tempdir().unwrap();
             assert!(Target::capture(foreign_home.path(), &ep).is_err());

@@ -120,6 +120,36 @@ impl Home {
         publish(&self.0, destination, bytes)
     }
 
+    /// Open an owner-private subtree without walking through symlinks.
+    pub(super) fn log_directory(&self, path: &Path, create: bool) -> Result<Option<OwnedFd>> {
+        ensure_private(&self.0)?;
+        let owner = fs::fstat(&self.0)?.st_uid;
+        let mut dir = self.0.try_clone()?;
+        for part in path.components() {
+            let Component::Normal(part) = part else {
+                bail!("invalid log directory");
+            };
+            dir = match fs::openat(&dir, part, DIRECTORY, Mode::empty()) {
+                Ok(next) => next,
+                Err(Errno::NOENT) if !create => return Ok(None),
+                Err(Errno::NOENT) => {
+                    match fs::mkdirat(&dir, part, Mode::RUSR | Mode::WUSR | Mode::XUSR) {
+                        Ok(()) | Err(Errno::EXIST) => (),
+                        Err(error) => return Err(error.into()),
+                    }
+                    fs::openat(&dir, part, DIRECTORY, Mode::empty())?
+                }
+                Err(error) => return Err(error.into()),
+            };
+            ensure_private(&dir)?;
+            ensure!(
+                fs::fstat(&dir)?.st_uid == owner,
+                "invalid log directory owner"
+            );
+        }
+        Ok(Some(dir))
+    }
+
     pub fn runtime(&self) -> Result<Option<Runtime>> {
         let dir = match fs::openat(&self.0, "runtime", DIRECTORY, Mode::empty()) {
             Ok(dir) => dir,

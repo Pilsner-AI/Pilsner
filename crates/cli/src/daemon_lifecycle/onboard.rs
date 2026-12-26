@@ -145,8 +145,12 @@ pub(crate) async fn execute(
             .into()
         }
     })?;
-    let pilsner_daemon::Endpoint { pid, listen, .. } = ready.endpoint;
-    let log = home.join(super::LOG);
+    let pilsner_daemon::Endpoint {
+        pid,
+        listen,
+        log_path,
+        ..
+    } = ready.endpoint;
     if format.quiet {
         println!("{pid}");
     } else if matches!(format.output, Output::Table) {
@@ -158,7 +162,7 @@ pub(crate) async fn execute(
         println!(
             "{action} at {listen} (PID {pid}).\nHome: {}\nLogs: {}\nUse the same --home with `pilsner daemon status` to check the connection, or `pilsner project create` from a project directory.",
             path.escape_debug(),
-            log.to_string_lossy().escape_debug(),
+            super::log_display(log_path.as_deref()),
         );
         if relay {
             println!(
@@ -168,7 +172,7 @@ pub(crate) async fn execute(
     } else {
         let mut report = json!({
             "action":if started {"started"} else {"already_running"},
-            "home":path,"listen":listen,"pid":pid,"logPath":log,
+            "home":path,"listen":listen,"pid":pid,"logPath":log_path,
             "connection":{"type":"local_home","statusCommand":["pilsner","--home",path,"daemon","status"]},
             "projectCommand":["pilsner","--home",path,"project","create"],
         });

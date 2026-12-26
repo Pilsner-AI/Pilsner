@@ -33,12 +33,14 @@ mod speech_settings;
 pub use hostnames::parse_hostnames;
 mod index;
 mod inline_images;
+mod log_settings;
 mod mcp_actions;
 mod mcp_create;
 mod mcp_hosts;
 mod mcp_permissions;
 mod operational_log;
 mod orchestration_tools;
+pub use log_settings::DEFAULT_LOG_PATH;
 pub use operational_log::{install_operational_tracing, operational_failure};
 mod password;
 pub use password::create_password_verifier;
@@ -232,6 +234,7 @@ impl Host {
             listen: self.listen.to_string(),
             pid: std::process::id(),
             server_id: self.server_id.clone(),
+            log_path: None,
         };
         tokio::task::spawn_blocking(move || supervisor(&endpoint))
             .await
@@ -313,9 +316,28 @@ pub async fn serve_with_policy(
     web: Option<PathBuf>,
     policy: Arc<dyn access::AccessPolicy>,
 ) -> Result<()> {
-    serve_inner(home, listen, web, policy, None, None)
+    serve_inner(home, listen, web, policy, None, None, false)
         .await
         .map(|_| ())
+}
+
+/// Run the standalone binary with its configured operational log sinks.
+pub async fn serve_standalone(
+    home: PathBuf,
+    listen: Option<String>,
+    web: Option<PathBuf>,
+) -> Result<()> {
+    serve_inner(
+        home,
+        listen,
+        web,
+        Arc::new(access::Community),
+        None,
+        None,
+        true,
+    )
+    .await
+    .map(|_| ())
 }
 
 /// Held from preflight through shutdown and replacement readiness.
@@ -362,6 +384,7 @@ pub async fn serve_supervised(
             updater,
         }),
         None,
+        true,
     )
     .await
 }
@@ -373,6 +396,7 @@ async fn serve_inner(
     policy: Arc<dyn access::AccessPolicy>,
     supervisor: Option<RestartSupervisor>,
     tailnet: Option<tailscale::Controller>,
+    standalone: bool,
 ) -> Result<Option<(Endpoint, RestartPlan)>> {
     init_home(&home)?;
     let runtime = home.join("runtime");
@@ -384,6 +408,11 @@ async fn serve_inner(
     lock.try_lock_exclusive()
         .context("another daemon is using this home")?;
     let config = config::Settings::for_launch(&home, web.as_deref())?;
+    let log_path = if standalone {
+        operational_log::install(&home, config.log.resolve(&home)?)?
+    } else {
+        None
+    };
     let overridden_listen = listen.as_ref().map(|_| config.listen.clone());
     let addr: std::net::SocketAddr = listen.unwrap_or_else(|| config.listen.clone()).parse()?;
     ensure!(
@@ -604,6 +633,7 @@ async fn serve_inner(
         listen: bound.to_string(),
         pid: std::process::id(),
         server_id,
+        log_path,
     };
     config::publish(&runtime, &ep)?;
     let completion_monitor = tokio::spawn(host.clone().wake_completion_callers(completion_calls));

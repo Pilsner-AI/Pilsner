@@ -46,6 +46,10 @@ impl Host {
         if next.relay_enabled != current.relay_enabled {
             restart.push("relayEnabled");
         }
+        if next.log != current.log {
+            restart.push("log");
+            next.config.log.clone_from(&current.config.log);
+        }
         // Never remove the password from an already-bound remote listener.
         if self.remote_listener && !next.password_configured() {
             ensure!(

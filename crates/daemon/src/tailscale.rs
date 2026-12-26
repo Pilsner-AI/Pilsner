@@ -419,6 +419,7 @@ mod tests {
             Arc::new(access::Community),
             None,
             Some(controller),
+            false,
         ));
         let endpoint = timeout(Duration::from_secs(8), async {
             loop {
