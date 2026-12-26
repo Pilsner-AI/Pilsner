@@ -104,7 +104,13 @@ impl CheckoutSession {
 impl Client {
     pub fn new(test_key: String) -> Result<Self> {
         ensure!(
-            test_key.starts_with("rk_test_"),
+            // Stripe CLI issues a separately prefixed restricted test key
+            // for temporary, claimable sandboxes. Live and secret keys stay out.
+            ["rk_test_", "rkcs_test_"].iter().any(|prefix| {
+                test_key.strip_prefix(prefix).is_some_and(|suffix| {
+                    !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_alphanumeric())
+                })
+            }),
             "a Stripe test restricted key is required"
         );
         Self::for_endpoint(test_key, "https://api.stripe.com/".parse()?, true)
@@ -604,4 +610,28 @@ fn decode_hex(text: &str) -> Option<[u8; 32]> {
         *byte = u8::from_str_radix(&text[(index * 2)..(index * 2 + 2)], 16).ok()?;
     }
     Some(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Client;
+
+    #[test]
+    fn accepts_only_restricted_sandbox_credentials() {
+        for key in ["rk_test_Abc123", "rkcs_test_Abc123"] {
+            assert!(Client::new(key.into()).is_ok());
+        }
+        for key in [
+            "rk_test_",
+            "rkcs_test_",
+            "rk_test_Abc\n",
+            "rkcs_test_Abc xyz",
+            "sk_test_Abc123",
+            "sk_live_Abc123",
+            "rk_live_Abc123",
+            "rkcs_live_Abc123",
+        ] {
+            assert!(Client::new(key.into()).is_err());
+        }
+    }
 }
