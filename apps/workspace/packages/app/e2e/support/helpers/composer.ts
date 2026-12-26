@@ -2,11 +2,7 @@ import { expect, type Page } from "@playwright/test";
 import { buildHostWorkspaceRoute } from "@/utils/host-routes";
 import { createTempGitRepo } from "./workspace";
 import { connectSeedClient, type SeedDaemonClient } from "./seed-client";
-import { gotoAppShell } from "./app";
-import { connectWorkspaceSetupClient } from "./workspace-setup";
-import { selectWorkspaceInSidebar } from "./sidebar";
 import { getServerId } from "./server-id";
-import { waitForTabBar } from "./launcher";
 import { waitForSettledPosition } from "./sheet-layout";
 import { installDaemonWebSocketGate } from "./daemon-websocket-gate";
 
@@ -296,6 +292,19 @@ export interface MockAgentSetup {
   cleanup: () => Promise<void>;
 }
 
+export async function stopOwnedMockAgent(client: SeedDaemonClient, agentId: string): Promise<void> {
+  const current = await client.fetchAgent({ agentId });
+  if (current?.agent.status !== "running") return;
+  await client.cancelAgent(agentId);
+  const stopped = await client.waitForFinish(agentId, 10_000);
+  if (
+    stopped.status === "timeout" ||
+    (await client.fetchAgent({ agentId }))?.agent.status === "running"
+  ) {
+    throw new Error("Mock agent did not stop before workspace cleanup");
+  }
+}
+
 /** Create a temp repo, start a mock agent, navigate to it, and wait for it to be running. */
 export async function startRunningMockAgent(
   page: Page,
@@ -309,68 +318,55 @@ export async function startRunningMockAgent(
   const serverId = getServerId();
 
   const repo = await createTempGitRepo(opts.prefix);
-  const client = await connectSeedClient();
-  const createdWorkspace = await client.createWorkspace({
-    source: { kind: "directory", path: repo.path },
-  });
-  if (!createdWorkspace.workspace) {
-    throw new Error(createdWorkspace.error ?? "Failed to create workspace");
-  }
-  const workspace = createdWorkspace.workspace;
-  const agent = await client.createAgent({
-    provider: "mock",
-    cwd: repo.path,
-    workspaceId: workspace.id,
-    model: opts.model,
-    featureValues: opts.featureValues,
-  });
-  const agentUrl = `${buildHostWorkspaceRoute(
-    serverId,
-    workspace.id,
-  )}?open=${encodeURIComponent(`agent:${agent.id}`)}`;
-  await page.goto(agentUrl);
-  await expectComposerVisible(page);
-  await client.sendAgentMessage(agent.id, opts.prompt);
-  await expect(agentStopButton(page).first()).toBeVisible({ timeout: 30_000 });
-  return {
-    client,
-    repo,
-    workspaceId: workspace.id,
-    agentId: agent.id,
-    cleanup: async () => {
-      await client.removeProject(workspace.projectId).catch(() => undefined);
-      await client.close().catch(() => undefined);
-      await repo.cleanup().catch(() => undefined);
-    },
+  let client: SeedDaemonClient | undefined;
+  let agentId: string | undefined;
+  const cleanup = async () => {
+    try {
+      if (client && agentId) await stopOwnedMockAgent(client, agentId);
+    } finally {
+      try {
+        // The owned client archives populated Rust workspaces before disconnecting.
+        await client?.close();
+      } finally {
+        await repo.cleanup();
+      }
+    }
   };
-}
 
-export interface GithubWorkspaceHandle {
-  cleanup: () => Promise<void>;
-}
-
-/** Open a workspace backed by an existing repo path (e.g. a cloned GitHub repo). */
-export async function openGithubWorkspace(
-  page: Page,
-  repoPath: string,
-): Promise<GithubWorkspaceHandle> {
-  const client = await connectWorkspaceSetupClient();
-  const createdWorkspace = await client.createWorkspace({
-    source: { kind: "directory", path: repoPath },
-  });
-  if (!createdWorkspace.workspace) {
-    throw new Error(createdWorkspace.error ?? `Failed to create workspace ${repoPath}`);
+  try {
+    client = await connectSeedClient();
+    const createdWorkspace = await client.createWorkspace({
+      source: { kind: "directory", path: repo.path },
+    });
+    if (!createdWorkspace.workspace) {
+      throw new Error(createdWorkspace.error ?? "Failed to create workspace");
+    }
+    const workspace = createdWorkspace.workspace;
+    const agent = await client.createAgent({
+      provider: "mock",
+      cwd: repo.path,
+      workspaceId: workspace.id,
+      model: opts.model,
+      featureValues: opts.featureValues,
+    });
+    agentId = agent.id;
+    const agentUrl = `${buildHostWorkspaceRoute(
+      serverId,
+      workspace.id,
+    )}?open=${encodeURIComponent(`agent:${agent.id}`)}`;
+    await page.goto(agentUrl);
+    await expectComposerVisible(page);
+    await client.sendAgentMessage(agent.id, opts.prompt);
+    await expect(agentStopButton(page).first()).toBeVisible({ timeout: 30_000 });
+    return { client, repo, workspaceId: workspace.id, agentId, cleanup };
+  } catch (error) {
+    try {
+      await cleanup();
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], "Mock agent setup and cleanup failed");
+    }
+    throw error;
   }
-  const workspace = createdWorkspace.workspace;
-  await gotoAppShell(page);
-  await selectWorkspaceInSidebar(page, workspace.id);
-  await waitForTabBar(page);
-  return {
-    cleanup: async () => {
-      await client.removeProject(workspace.projectId).catch(() => undefined);
-      await client.close().catch(() => undefined);
-    },
-  };
 }
 
 const COMPOSER_TEST_IMAGE_BASE64 =

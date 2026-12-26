@@ -501,7 +501,7 @@ impl Host {
                 .events
                 .send(json!({"workspaceChanged":scope["workspaceId"]}));
             let mut context = claim.parts.attachments;
-            context.retain(|part| part["type"] != "uploaded_file");
+            context.retain(|part| part["type"] != "uploaded_file" || part["role"] != "image");
             let prompt = attachments::render(&claim.text, &context)?;
             let prompt = match claim.handoff {
                 Some(summary)

@@ -2,7 +2,7 @@
 mod diff;
 pub mod download;
 mod files;
-pub use files::image_preview;
+pub use files::upload_preview;
 mod git;
 pub mod history;
 

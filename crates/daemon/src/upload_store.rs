@@ -1,10 +1,27 @@
-//! Private storage for already-validated prompt images.
+//! Private storage for authenticated prompt uploads.
 use anyhow::Result;
 use serde_json::Value;
 use std::{collections::BTreeSet, path::Path, time::SystemTime};
 
 #[cfg(unix)]
 use unix as platform;
+
+pub(crate) const MAX_DOCUMENT: u64 = 512 * 1024;
+
+pub(crate) fn is_image(mime: &str) -> bool {
+    matches!(
+        mime,
+        "image/png" | "image/jpeg" | "image/gif" | "image/webp"
+    )
+}
+
+pub(crate) fn is_document(mime: &str) -> bool {
+    matches!(mime, "application/json" | "text/markdown" | "text/plain")
+}
+
+pub(crate) fn supported(mime: &str) -> bool {
+    is_image(mime) || is_document(mime)
+}
 
 pub(crate) fn publish(
     home: &Path,
@@ -55,15 +72,15 @@ mod platform {
     }
 
     pub(super) fn publish(_: &Path, _: &str, _: &str, _: &str, _: &[u8]) -> Result<Value> {
-        anyhow::bail!("private image uploads are unavailable on this platform")
+        anyhow::bail!("private uploads are unavailable on this platform")
     }
 
     pub(super) fn resolve(_: &Path, _: &str, _: &Value) -> Result<Vec<u8>> {
-        anyhow::bail!("private image uploads are unavailable on this platform")
+        anyhow::bail!("private uploads are unavailable on this platform")
     }
 
     pub(super) fn preview(_: &Path, _: &str, _: &str, _: u64) -> Result<Preview> {
-        anyhow::bail!("private image uploads are unavailable on this platform")
+        anyhow::bail!("private uploads are unavailable on this platform")
     }
 }
 
@@ -337,16 +354,10 @@ mod unix {
     ) -> Result<Value> {
         validate_owner(owner)?;
         validate_file_name(file_name)?;
-        ensure!(
-            matches!(
-                mime,
-                "image/png" | "image/jpeg" | "image/gif" | "image/webp"
-            ),
-            "unsupported upload MIME type"
-        );
+        ensure!(supported(mime), "unsupported upload MIME type");
         let size = bytes.len() as u64;
         ensure!(
-            size > 0 && size <= MAX_FILE,
+            size > 0 && size <= MAX_FILE && (!is_document(mime) || size <= MAX_DOCUMENT),
             "upload exceeds its byte limit"
         );
         let home_fd = open_home(home)?;
@@ -403,15 +414,15 @@ mod unix {
         validate_owner(owner)?;
         let supplied = descriptor
             .as_object()
-            .context("invalid uploaded image descriptor")?;
+            .context("invalid uploaded file descriptor")?;
         let role_known = match supplied.get("role") {
             Some(role) if role.as_str() == Some("image") => true,
-            Some(_) => anyhow::bail!("invalid uploaded image descriptor"),
+            Some(_) => anyhow::bail!("invalid uploaded file descriptor"),
             None => false,
         };
         ensure!(
             supplied.len() == 6 + usize::from(role_known),
-            "invalid uploaded image descriptor"
+            "invalid uploaded file descriptor"
         );
         let id = descriptor["id"].as_str().context("invalid upload ID")?;
         ensure!(valid_id(id), "invalid upload ID");
@@ -423,10 +434,11 @@ mod unix {
         ensure!(
             expected.len() == 6
                 && expected.get("id").and_then(Value::as_str) == Some(id)
+                && (!role_known || descriptor["mimeType"].as_str().is_some_and(is_image))
                 && expected
                     .iter()
                     .all(|(key, value)| supplied.get(key) == Some(value)),
-            "uploaded image metadata does not match"
+            "uploaded file metadata does not match"
         );
         Ok(read_payload(home, id, &dir, receipt, MAX_FILE)?.bytes)
     }
@@ -445,7 +457,7 @@ mod unix {
         let (dir, receipt) = read_receipt(home, owner, id)?;
         ensure!(
             receipt.descriptor["path"].as_str() == Some(path),
-            "uploaded image is unavailable"
+            "uploaded file is unavailable"
         );
         read_payload(home, id, &dir, receipt, max_bytes.min(MAX_FILE))
     }
@@ -457,7 +469,7 @@ mod unix {
         let (metadata, _) = read_private_file(&dir, META, MAX_METADATA)?;
         let receipt: Receipt = serde_json::from_slice(&metadata)
             .map_err(|_| anyhow::anyhow!("invalid upload metadata"))?;
-        ensure!(receipt.owner == owner, "uploaded image is unavailable");
+        ensure!(receipt.owner == owner, "uploaded file is unavailable");
         Ok((dir, receipt))
     }
 
@@ -495,7 +507,7 @@ mod unix {
         let path = home.join("uploads").join(id).join(name);
         let mime = receipt.descriptor["mimeType"]
             .as_str()
-            .filter(|m| matches!(*m, "image/png" | "image/jpeg" | "image/gif" | "image/webp"))
+            .filter(|m| supported(m))
             .context("invalid upload metadata")?;
         ensure!(
             receipt.descriptor["type"] == "uploaded_file"
@@ -506,7 +518,7 @@ mod unix {
         );
         let size = receipt.descriptor["size"]
             .as_u64()
-            .filter(|s| *s > 0 && *s <= MAX_FILE)
+            .filter(|s| *s > 0 && *s <= MAX_FILE && (!is_document(mime) || *s <= MAX_DOCUMENT))
             .context("invalid upload metadata")?;
         Ok(Payload { name, mime, size })
     }
@@ -519,7 +531,7 @@ mod unix {
         let (bytes, modified) = read_private_file(dir, payload.name, payload.size)?;
         ensure!(
             bytes.len() as u64 == payload.size && digest(&bytes) == sha256,
-            "uploaded image integrity check failed"
+            "uploaded file integrity check failed"
         );
         Ok((bytes, modified))
     }

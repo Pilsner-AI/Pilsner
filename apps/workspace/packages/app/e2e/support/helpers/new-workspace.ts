@@ -579,6 +579,7 @@ export interface AgentCreatedDelayControl {
   waitForCreateRequest(): Promise<void>;
   waitForDelayedCreatedStatus(): Promise<void>;
   expectSingleWorkspaceIntent(): void;
+  getCreatedWorkspace(): { id: string; agentId?: string } | undefined;
 }
 
 export async function delayBrowserAgentCreatedStatus(
@@ -590,6 +591,7 @@ export async function delayBrowserAgentCreatedStatus(
   const creationRequests: SessionInboundMessage[] = [];
   const delayedForwards: Array<() => void> = [];
   let releaseRequested = false;
+  let createdWorkspace: { id: string; agentId?: string } | undefined;
   let resolveCreateRequest: (() => void) | null = null;
   let resolveDelayedCreatedStatus: (() => void) | null = null;
   const createRequestSeen = new Promise<void>((resolve) => {
@@ -629,6 +631,12 @@ export async function delayBrowserAgentCreatedStatus(
         typeof sessionMessage.payload.requestId === "string" &&
         createRequestIds.has(sessionMessage.payload.requestId)
       ) {
+        if (sessionMessage.type === "workspace.create.response" && sessionMessage.payload.workspace) {
+          createdWorkspace = {
+            id: sessionMessage.payload.workspace.id,
+            agentId: sessionMessage.payload.agent?.id,
+          };
+        }
         resolveDelayedCreatedStatus?.();
         if (releaseRequested) {
           ws.send(message);
@@ -657,6 +665,7 @@ export async function delayBrowserAgentCreatedStatus(
         agent: { initialPrompt: expect.any(String) },
       });
     },
+    getCreatedWorkspace: () => createdWorkspace,
     waitForCreateRequest: () => createRequestSeen,
     waitForDelayedCreatedStatus: () => delayedCreatedStatusSeen,
   };

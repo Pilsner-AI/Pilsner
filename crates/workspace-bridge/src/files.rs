@@ -287,7 +287,7 @@ async fn explorer(
 
 /// Encode bytes which the host has already authorized and verified. This
 /// path grants no workspace root or directory capability to the recipient.
-pub fn image_preview(
+pub fn upload_preview(
     m: &Value,
     binary: bool,
     bytes: Vec<u8>,
@@ -298,11 +298,12 @@ pub fn image_preview(
     let path = string(m, "path")?;
     let mut payload = json!({"requestId":m["requestId"],"cwd":m["cwd"],"path":path,"mode":"file",
         "directory":null,"file":null,"error":null});
+    let text = !mime.starts_with("image/");
     let data = Data {
         bytes,
-        text: false,
+        text,
         mime,
-        kind: "image",
+        kind: if text { "text" } else { "image" },
         revision,
         modified,
     };

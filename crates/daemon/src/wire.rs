@@ -2306,7 +2306,7 @@ pub(super) async fn session(
                             let frames=uploads::preview(&h,&principal,m,capabilities["binary_chunking_v1"]==true).await
                                 .unwrap_or_else(|_|vec![pilsner_workspace_bridge::Frame::Json(session_frame("file_explorer_response",
                                     json!({"requestId":m["requestId"],"cwd":m["cwd"],"path":m["path"],"mode":m["mode"],
-                                        "directory":null,"file":null,"error":"Uploaded image unavailable"})))]);
+                                        "directory":null,"file":null,"error":"Uploaded file unavailable"})))]);
                             if file_frames(&mut ws,frames).await.is_err(){break;}
                             continue;
                         }

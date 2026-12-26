@@ -17,14 +17,20 @@ pub(crate) fn normalize(raw: &Value) -> Result<Vec<Value>> {
         return Ok(Vec::new());
     }
     let items = raw.as_array().context("attachments must be an array")?;
-    Ok(prepare(items)?.normalized)
+    Ok(prepare(items, false)?.normalized)
 }
 
+// Call only after validating each uploaded receipt against the private store.
+pub(crate) fn normalize_verified_uploads(items: &[Value]) -> Result<Vec<Value>> {
+    Ok(prepare(items, true)?.normalized)
+}
+
+// Upload receipts here have already passed admission or come from the host queue.
 pub(crate) fn render(text: &str, attachments: &[Value]) -> Result<String> {
     if attachments.is_empty() {
         return Ok(text.to_owned());
     }
-    let prepared = prepare(attachments)?;
+    let prepared = prepare(attachments, true)?;
     let text = text.trim();
     let mut prompt = String::new();
     for part in prepared
@@ -50,7 +56,7 @@ struct Prepared {
     other: Vec<String>,
 }
 
-fn prepare(items: &[Value]) -> Result<Prepared> {
+fn prepare(items: &[Value], verified_uploads: bool) -> Result<Prepared> {
     ensure!(
         items.len() <= MAX_ITEMS,
         "too many attachments (maximum 32)"
@@ -59,7 +65,7 @@ fn prepare(items: &[Value]) -> Result<Prepared> {
     let mut prepared = Prepared::default();
     let mut rendered_bytes = 0;
     for (index, item) in items.iter().enumerate() {
-        let item = normalize_item(item)
+        let item = normalize_item(item, verified_uploads)
             .map_err(|err| anyhow::anyhow!("attachment {} is invalid: {err:#}", index + 1))?;
         let block = render_item(&item);
         if !block.is_empty() {
@@ -101,9 +107,27 @@ fn check_json_size(items: &[Value]) -> Result<()> {
     Ok(())
 }
 
-fn normalize_item(raw: &Value) -> Result<Value> {
+fn normalize_item(raw: &Value, verified_uploads: bool) -> Result<Value> {
     let raw = object(raw)?;
     let kind = string(raw, "type", MAX_METADATA)?;
+    if kind == "uploaded_file" && verified_uploads {
+        let mime = string(raw, "mimeType", MAX_METADATA)?;
+        let image = raw.get("role").is_some_and(|role| role == "image");
+        ensure!(
+            (image && crate::upload_store::is_image(mime))
+                || (!raw.contains_key("role") && crate::upload_store::is_document(mime)),
+            "invalid uploaded attachment role or MIME type"
+        );
+        ensure!(
+            raw.len() == 6 + usize::from(image),
+            "invalid upload receipt"
+        );
+        for key in ["id", "fileName", "path"] {
+            string(raw, key, MAX_METADATA)?;
+        }
+        positive(raw, "size")?;
+        return Ok(Value::Object(raw.clone()));
+    }
     let mime = match kind {
         "text" => "text/plain",
         "forge_issue" => "application/paseo-forge-issue",
@@ -301,6 +325,14 @@ fn render_item(item: &Value) -> String {
     match item["type"].as_str() {
         Some("text") => text(item, "text").into(),
         Some("review") => render_review(item),
+        Some("uploaded_file") if item["role"] == "image" => String::new(),
+        Some("uploaded_file") => format!(
+            "Uploaded file: {}\nPath: {}\nMIME: {}\nSize: {} bytes",
+            text(item, "fileName"),
+            text(item, "path"),
+            text(item, "mimeType"),
+            item["size"]
+        ),
         _ => render_forge(item),
     }
 }

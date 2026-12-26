@@ -54,28 +54,31 @@ pub(super) async fn prepare(host: &Host, actor: &Principal, args: &Value) -> Res
         _ => anyhow::bail!("prompt must be a string"),
     };
     let raw = &args["attachments"];
-    let (mut attachments, uploaded) = if let Some(items) = raw.as_array()
+    let (verified_upload_items, uploaded_images) = if let Some(items) = raw.as_array()
         && items.iter().any(|v| v["type"] == "uploaded_file")
     {
         ensure!(items.len() <= 32, "too many attachments");
-        let (files, context): (Vec<_>, Vec<_>) = items
+        let (images, documents): (Vec<_>, Vec<_>) = items
             .iter()
+            .filter(|v| v["type"] == "uploaded_file")
             .cloned()
-            .partition(|v| v["type"] == "uploaded_file");
+            .partition(|v| v["role"] == "image");
         ensure!(
-            files.len() <= inline_images::MAX_IMAGES,
+            images.len() <= inline_images::MAX_IMAGES,
             "too many uploaded images"
         );
-        (attachments::normalize(&Value::Array(context))?, files)
+        uploads::verify_documents(host, actor, documents).await?;
+        (Some(items), images)
     } else {
-        (attachments::normalize(raw)?, vec![])
+        (None, vec![])
     };
-    let images = uploads::resolve(host, actor, &args["images"], uploaded.clone())
+    let images = uploads::resolve(host, actor, &args["images"], uploaded_images)
         .await
         .map_err(ImageInputError)?;
-    // Retain only receipts validated by the private store. The bytes in
-    // queue_images remain sufficient to dispatch after a cold restore.
-    attachments.extend(uploaded);
+    let attachments = match verified_upload_items {
+        Some(items) => attachments::normalize_verified_uploads(items)?,
+        None => attachments::normalize(raw)?,
+    };
     if images.is_empty()
         && text.is_none_or(|s| s.trim().is_empty())
         && (text.is_some() || !attachments.is_empty())

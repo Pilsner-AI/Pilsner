@@ -4,6 +4,8 @@ import { expectComposerVisible } from "../support/helpers/composer";
 import { expectAgentIdle } from "../support/helpers/agent-stream";
 import {
   openAttachmentMenu,
+  attachFileFromMenu,
+  controlFileUploadCompletion,
   expectAttachmentSheetRowsOnTitleRail,
   openGithubPickerFromMenu,
   attachImageFromMenu,
@@ -25,9 +27,9 @@ import {
   sendDraftToQueue,
   expectQueuedMessageButton,
   startRunningMockAgent,
+  stopOwnedMockAgent,
   selectGithubOption,
   expectGithubAttachmentPill,
-  openGithubWorkspace,
 } from "../support/helpers/composer";
 import {
   delayBrowserAgentCreatedStatus,
@@ -39,10 +41,10 @@ import {
   switchWorkspaceViaSidebar,
 } from "../support/helpers/workspace-ui";
 import { seedWorkspace } from "../support/helpers/seed-client";
-import { hasGithubAuth, createTempGithubRepo } from "../support/helpers/github-fixtures";
+import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
+import { createWsFrameAssembler, sendWsFrames } from "../support/helpers/ws-frames";
 import { getServerId } from "../support/helpers/server-id";
 import { openFileExplorer } from "../support/helpers/file-explorer";
-import { attachFileFromMenu, controlFileUploadCompletion } from "../support/helpers/composer";
 
 const MINIMAL_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
@@ -118,31 +120,66 @@ test.describe("Composer attachments", () => {
     ).toBeVisible({ timeout: 10_000 });
   });
 
-  test("attaches an issue and a pull request from the repository picker", async ({ page }) => {
-    test.setTimeout(120_000);
-    if (!hasGithubAuth()) {
-      test.skip(true, "GitHub auth not available in this environment");
-    }
-    const ghRepo = await createTempGithubRepo({
-      category: "attachments",
-      issues: [{ title: "fix: attachment issue" }],
-      prs: [{ title: "feat: attachment pull request", state: "open" }],
+  test("attaches an issue and a pull request from the repository picker", async ({
+    page,
+    withWorkspace,
+  }) => {
+    const issue = {
+      kind: "issue",
+      number: 3,
+      title: "fix: attachment issue",
+      url: "https://github.invalid/fixture/repo/issues/3",
+    };
+    const pullRequest = {
+      kind: "change_request",
+      number: 7,
+      title: "feat: attachment pull request",
+      url: "https://github.invalid/fixture/repo/pull/7",
+      baseRefName: "main",
+      headRefName: "fixture",
+    };
+    // Stub only forge search; all workspace and composer traffic uses the local daemon.
+    await page.routeWebSocket(daemonWsRoutePattern(), (browser) => {
+      const daemon = browser.connectToServer();
+      const assemble = createWsFrameAssembler();
+      daemon.onMessage((frame) => browser.send(frame));
+      browser.onMessage((frame) => {
+        const assembled = assemble(frame);
+        if (!assembled) return;
+        const request = assembled.text ? JSON.parse(assembled.text).message : undefined;
+        const legacy = request?.type === "github_search_request";
+        if (!legacy && request?.type !== "forge.search.request") {
+          sendWsFrames(daemon, assembled.frames);
+          return;
+        }
+        const items = [issue, legacy ? { ...pullRequest, kind: "pr" } : pullRequest].map((item) => ({
+          ...item,
+          forge: "github",
+          projectPath: "fixture/repo",
+          state: "open",
+          body: null,
+          labels: [],
+        }));
+        browser.send(
+          JSON.stringify({
+            type: "session",
+            message: {
+              type: legacy ? "github_search_response" : "forge.search.response",
+              payload: { requestId: request.requestId, authState: "authenticated", error: null, items },
+            },
+          }),
+        );
+      });
     });
-    const handle = await openGithubWorkspace(page, ghRepo.prs[0].localPath);
-    try {
-      await clickNewChat(page);
-      await expectComposerVisible(page);
-      // Choose from the repository list. Newly created repositories are not
-      // necessarily available in GitHub's separate text-search index yet.
-      await selectGithubOption(page, "", `issue:${ghRepo.issues[0].number}`);
-      await expectGithubAttachmentPill(page, ghRepo.issues[0]);
-      await selectGithubOption(page, "", `change_request:${ghRepo.prs[0].number}`);
-      await expectGithubAttachmentPill(page, ghRepo.prs[0]);
-      await expectGithubAttachmentPill(page, ghRepo.issues[0]);
-    } finally {
-      await handle.cleanup();
-      await ghRepo.cleanup();
-    }
+    const workspace = await withWorkspace({ prefix: "attach-forge-picker-" });
+    await workspace.navigateTo();
+    await clickNewChat(page);
+    await expectComposerVisible(page);
+    await selectGithubOption(page, "", `issue:${issue.number}`);
+    await expectGithubAttachmentPill(page, issue);
+    await selectGithubOption(page, "", `change_request:${pullRequest.number}`);
+    await expectGithubAttachmentPill(page, pullRequest);
+    await expectGithubAttachmentPill(page, issue);
   });
 
   test.fixme("workspace-review pill suppresses on X-click and reappears after send", async () => {
@@ -272,7 +309,7 @@ test.describe("Composer attachments", () => {
     test.setTimeout(120_000);
     const agent = await startRunningMockAgent(page, {
       prefix: "attach-interrupt-",
-      model: "ten-second-stream",
+      model: "one-minute-stream",
       prompt: "Stay running for interrupt test.",
     });
     try {
@@ -288,6 +325,27 @@ test.describe("Composer attachments", () => {
 
   test("Escape cancels file creation without interrupting the running agent", async ({ page }) => {
     test.setTimeout(120_000);
+    // Exercise the UI's local draft cancellation even on hosts that do not
+    // advertise file entry operations. Escape should never send a create request.
+    await page.routeWebSocket(daemonWsRoutePattern(), (browser) => {
+      const daemon = browser.connectToServer();
+      const assemble = createWsFrameAssembler();
+      daemon.onMessage((frame) => {
+        const assembled = assemble(frame);
+        if (!assembled) return;
+        const envelope = assembled.text ? JSON.parse(assembled.text) : undefined;
+        if (
+          envelope?.message?.type === "status" &&
+          envelope.message.payload?.status === "server_info"
+        ) {
+          const payload = envelope.message.payload;
+          payload.features = { ...payload.features, fsEntryOps: true };
+          browser.send(JSON.stringify(envelope));
+        } else {
+          sendWsFrames(browser, assembled.frames);
+        }
+      });
+    });
     const agent = await startRunningMockAgent(page, {
       prefix: "file-create-escape-",
       model: "one-minute-stream",
@@ -346,7 +404,18 @@ test.describe("Composer attachments", () => {
       await expectComposerEditable(page);
     } finally {
       agentCreatedDelay.release();
-      await workspace.cleanup();
+      try {
+        const created = agentCreatedDelay.getCreatedWorkspace();
+        if (created && created.id !== workspace.workspaceId) {
+          if (created.agentId) await stopOwnedMockAgent(workspace.client, created.agentId);
+          const archived = await workspace.client.archiveWorkspace(created.id);
+          if (archived.error || !archived.archivedAt) {
+            throw new Error(archived.error ?? "Could not archive the workspace created by the composer");
+          }
+        }
+      } finally {
+        await workspace.cleanup();
+      }
     }
   });
 });
