@@ -1,4 +1,5 @@
 //! Manage the selected daemon using its runtime lock and authenticated identity.
+mod force;
 pub(super) mod onboard;
 mod terminal_options;
 
@@ -51,6 +52,12 @@ pub(super) struct Stop {
     /// Graceful shutdown deadline in seconds (default: 15).
     #[arg(long, value_parser = deadline)]
     timeout: Option<Duration>,
+    /// On Linux, force an acknowledged local daemon to exit after the graceful deadline.
+    #[arg(long, conflicts_with = "keep_terminals")]
+    force: bool,
+    /// Deadline after forcing the confirmed daemon process to exit (default: 3).
+    #[arg(long, requires = "force", value_parser = deadline)]
+    kill_timeout: Option<Duration>,
 }
 
 #[derive(Args)]
@@ -140,6 +147,7 @@ pub(super) async fn worker(
     Ok(())
 }
 
+#[derive(Debug)]
 struct Failure(&'static str, &'static str);
 type Outcome<T> = std::result::Result<T, Failure>;
 
@@ -255,6 +263,15 @@ pub(super) async fn execute(
             "DAEMON_LIFECYCLE_SCOPE",
             "Manage the daemon outside an agent or workspace launch.",
         ))
+    } else if matches!(&op, Operation::Stop(stop) if stop.force)
+        && (host.is_some() || key.is_some())
+    {
+        Err(Failure(
+            "DAEMON_LIFECYCLE_LOCAL_ONLY",
+            "--force requires a local owner; omit --host and --key.",
+        ))
+    } else if matches!(&op, Operation::Stop(stop) if stop.force) && !cfg!(target_os = "linux") {
+        Err(force::UNSUPPORTED)
     } else if let Some(mode) = match &op {
         Operation::Stop(stop) if stop.keep_terminals => Some(terminal_options::Mode::Stop),
         Operation::Restart(restart) if restart.kill_terminals => {
@@ -446,31 +463,63 @@ async fn local(home: &Path, key: Option<&str>, op: Operation) -> Outcome<Report>
         }
         Operation::Stop(stop) => {
             let end = Instant::now() + stop.timeout.unwrap_or(Duration::from_secs(15));
-            let pid = if exists && owned(home)? {
+            let (pid, forced) = if exists && owned(home)? {
                 let _lock = lock(home)?;
-                match wait_ready(home, end, Listener::Local).await? {
-                    Some(ready) => Some(stop_local(home, ready, key, end).await?.0.pid),
-                    None => None,
+                let listener = if stop.force {
+                    Listener::Loopback
+                } else {
+                    Listener::Local
+                };
+                match wait_ready(home, end, listener).await? {
+                    Some(ready) if stop.force => {
+                        let pid = ready.endpoint.pid;
+                        let forced = stop_with_force(
+                            home,
+                            ready,
+                            end,
+                            stop.kill_timeout.unwrap_or(Duration::from_secs(3)),
+                        )
+                        .await?;
+                        (Some(pid), forced)
+                    }
+                    Some(ready) => (Some(stop_local(home, ready, key, end).await?.0.pid), false),
+                    None => (None, false),
                 }
             } else {
-                None
+                (None, false)
             };
             let action = if pid.is_some() {
                 "stopped"
             } else {
                 "not_running"
             };
+            let mut view = json!({
+                    "action":action,"home":home,"pid":pid,"forced":forced,"usedLifecycleRpc":pid.is_some()
+            });
+            let mut legacy = json!({"stopping":pid.is_some()});
+            if stop.force {
+                legacy["forced"] = json!(forced);
+            }
+            if forced {
+                view["terminalCleanupConfirmed"] = json!(false);
+                legacy["terminalCleanupConfirmed"] = json!(false);
+            }
             Ok(Report {
-                view: json!({
-                    "action":action,"home":home,"pid":pid,"forced":false,"usedLifecycleRpc":pid.is_some()
-                }),
-                legacy: json!({"stopping":pid.is_some()}),
+                view,
+                legacy,
                 id: action.into(),
-                text: format!(
-                    "{}: {}",
-                    action.replace('_', " "),
-                    home.to_string_lossy().escape_debug()
-                ),
+                text: if forced {
+                    format!(
+                        "Forced stop: {}. Detached terminal cleanup was not confirmed.",
+                        home.to_string_lossy().escape_debug()
+                    )
+                } else {
+                    format!(
+                        "{}: {}",
+                        action.replace('_', " "),
+                        home.to_string_lossy().escape_debug()
+                    )
+                },
             })
         }
         Operation::Restart(Restart { start, .. }) => {
@@ -651,6 +700,53 @@ async fn stop_local(
             return Err(STOP_FAILED);
         }
         pause(end).await;
+    }
+}
+
+async fn stop_with_force(
+    home: &Path,
+    mut ready: Ready,
+    end: Instant,
+    kill_timeout: Duration,
+) -> Outcome<bool> {
+    if !owned(home)? || !matches_endpoint(home, &ready.endpoint) {
+        return Err(REPLACED);
+    }
+    let target = (ready.client.info["features"]["pilsnerShutdownKeepTerminals"] == true)
+        .then(|| force::Target::capture(home, &ready.endpoint));
+    let acknowledged = shutdown(&mut ready.client, None, end).await.is_ok();
+    drop(ready.client);
+    loop {
+        if !owned(home)? {
+            return Ok(false);
+        }
+        if let Ok(Some(other)) = endpoint(home)
+            && !same_endpoint(&other, &ready.endpoint)
+        {
+            return Err(REPLACED);
+        }
+        if Instant::now() >= end {
+            break;
+        }
+        pause(end).await;
+    }
+    if !acknowledged {
+        return Err(STOP_FAILED);
+    }
+    let target = target.ok_or(force::UNVERIFIED)??;
+    if !matches_endpoint(home, &ready.endpoint) {
+        return Err(force::UNVERIFIED);
+    }
+    target.kill(home, &ready.endpoint)?;
+    let deadline = Instant::now() + kill_timeout;
+    loop {
+        if target.exited()? && !owned(home)? {
+            return Ok(true);
+        }
+        if Instant::now() >= deadline {
+            return Err(STOP_FAILED);
+        }
+        pause(deadline).await;
     }
 }
 
