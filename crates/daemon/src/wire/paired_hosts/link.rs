@@ -1,26 +1,53 @@
 //! Bounded, read-only compatibility channels under a local owner's socket.
-use super::*;
+use super::{routes, *};
 use pilsner_host_links::Operation;
-use tokio::time::timeout;
+use tokio::{
+    sync::{Semaphore, mpsc, watch},
+    task::JoinHandle,
+    time::timeout,
+};
 
 pub(super) const OPEN: &str = "hosts.link.open.request";
 pub(super) const ACK: &str = "hosts.link.ack.request";
 const BAD_FRAME: Problem = Problem("invalid_request", "Invalid host link frame.");
 const REVOKED: Problem = Problem("permission_denied", "Host link access was revoked.");
-const LIMITED: Problem = Problem("resource_limit", "Too many host links on this connection.");
+const LIMITED: Problem = Problem(
+    "resource_limit",
+    "Host link buffer or channel limit reached.",
+);
+const CLOSED: Problem = Problem("host_offline", "The host link closed.");
 const MAX_FRAME: usize = 32 * 1024;
 const MAX_RESPONSE: usize = 1024 * 1024;
+const ACK_TIMEOUT: Duration = Duration::from_secs(5);
+static SLOTS: Semaphore = Semaphore::const_new(32);
 
 #[derive(Default)]
 pub(super) struct Links(BTreeMap<String, Channel>);
 
 struct Channel {
     scope: String,
-    hello_deadline: Option<Instant>,
+    input: mpsc::Sender<String>,
+    credit: Option<Credit>,
+    worker: JoinHandle<()>,
+}
+
+struct Credit {
+    sent: u64,
+    acknowledged: watch::Sender<u64>,
+}
+
+impl Drop for Channel {
+    fn drop(&mut self) {
+        self.worker.abort();
+    }
+}
+
+pub(super) enum Event {
+    Data(String, Option<u64>),
+    End(Problem),
 }
 
 fn permitted(h: &Host, actor: &Principal, local: bool) -> bool {
-    // The inner hello is never a source of authority.
     authorized(h, actor, local) && actor.check(h.policy.as_ref(), OPEN, &Value::Null).is_ok()
 }
 
@@ -41,22 +68,37 @@ impl Links {
         self.release(id);
         session_frame(
             "hosts.route.closed",
-            json!({
-                "subscriptionId":id,"code":problem.0,"message":problem.1
-            }),
+            json!({"subscriptionId":id,"code":problem.0,"message":problem.1}),
         )
     }
 
     pub(super) fn control(
         &mut self,
-        h: &Host,
+        h: &Arc<Host>,
         actor: &Principal,
         local: bool,
         m: &Value,
         len: usize,
+        output: &mpsc::Sender<routes::Output>,
     ) -> Option<Value> {
         if m["type"] == ACK {
-            // The open reply does not negotiate flow control; ACK has no effect.
+            let id = m["routeId"].as_str()?;
+            let entry = self.0.get_mut(id)?;
+            if !permitted(h, actor, local) {
+                return Some(self.close(id, REVOKED));
+            }
+            if let Some(credit) = &entry.credit
+                && m.as_object()?.len() == 3
+                && m["sequence"].as_u64() == Some(credit.sent)
+            {
+                credit.acknowledged.send_if_modified(|acknowledged| {
+                    if *acknowledged >= credit.sent {
+                        return false;
+                    }
+                    *acknowledged = credit.sent;
+                    true
+                });
+            }
             return None;
         }
         let request = &m["requestId"];
@@ -76,35 +118,55 @@ impl Links {
         {
             INVALID.frame(OPEN, request)
         } else {
-            self.0.retain(|_, channel| {
-                channel
-                    .hello_deadline
-                    .is_none_or(|deadline| deadline > Instant::now())
-            });
+            let scope = m["channelId"].as_str().expect("validated channel ID");
+            if self.0.values().any(|entry| entry.scope == scope) {
+                return Some(INVALID.frame(OPEN, request));
+            }
             if self.0.len() >= MAX_JOBS {
                 return Some(LIMITED.frame(OPEN, request));
             }
+            let Ok(permit) = SLOTS.try_acquire() else {
+                return Some(LIMITED.frame(OPEN, request));
+            };
             let id = pilsner_domain::id("sub");
+            let (input, frames) = mpsc::channel(4);
+            let (ack, acknowledged) = watch::channel(0);
+            let flow = m["flowControl"] == true;
+            let peer = Peer {
+                id: id.clone(),
+                host: h.clone(),
+                actor: actor.clone(),
+                output: output.clone(),
+            };
+            let worker = tokio::spawn(async move {
+                let _permit = permit;
+                if let Err(problem) = peer.serve(frames, flow.then_some(acknowledged)).await {
+                    let _ = peer.emit(Event::End(problem)).await;
+                }
+            });
             self.0.insert(
                 id.clone(),
                 Channel {
-                    scope: m["channelId"]
-                        .as_str()
-                        .expect("validated channel ID")
-                        .into(),
-                    hello_deadline: Some(Instant::now() + Duration::from_secs(15)),
+                    scope: scope.into(),
+                    input,
+                    worker,
+                    credit: flow.then_some(Credit {
+                        sent: 0,
+                        acknowledged: ack,
+                    }),
                 },
             );
-            session_frame(
-                "hosts.link.open.response",
-                json!({"requestId":request,"routeId":id}),
-            )
+            let mut reply = json!({"requestId":request,"routeId":id});
+            if flow {
+                reply["flowControl"] = json!(true);
+            }
+            session_frame("hosts.link.open.response", reply)
         })
     }
 
-    pub(super) async fn feed(
+    pub(super) fn feed(
         &mut self,
-        h: &Arc<Host>,
+        h: &Host,
         actor: &Principal,
         local: bool,
         id: &str,
@@ -114,65 +176,155 @@ impl Links {
         if !permitted(h, actor, local) {
             return Some(self.close(id, REVOKED));
         }
-        let channel = self.0.get_mut(id)?;
-        let data = m["data"].as_str().filter(|data| data.len() <= MAX_FRAME);
-        let payload =
-            if len <= MAX_FRAME * 6 + 1024 && m["binary"] == false && m.as_object()?.len() == 4 {
-                data.and_then(|data| serde_json::from_str::<Value>(data).ok())
-            } else {
-                None
-            };
-        let Some(payload) = payload else {
-            return Some(self.close(id, BAD_FRAME));
-        };
-        let reply = if let Some(deadline) = channel.hello_deadline.take() {
-            if deadline <= Instant::now() {
-                return Some(self.close(id, BAD_FRAME));
-            }
-            match super::routes::server_info(&h.server_id, &payload, false) {
-                Ok(info) => info,
-                Err(error) => return Some(self.close(id, error)),
-            }
-        } else if payload["type"] == "ping" {
-            json!({"type":"pong"})
-        } else if payload["type"] == "session" {
-            let request = &payload["message"];
-            let method = request["type"]
-                .as_str()
-                .filter(|type_| type_.len() <= 128)?;
-            if method == "client_heartbeat" {
-                return None;
-            }
-            let key = &request["requestId"];
-            if !pairing::valid_id(key) {
-                return Some(self.close(id, BAD_FRAME));
-            }
-            if Operation::directory_read(request.clone()).is_err() {
-                UNSUPPORTED.frame(method, key)
-            } else {
-                match timeout(
-                    Duration::from_secs(3),
-                    super::super::paired_read::read_directory(h, actor, request),
-                )
-                .await
-                {
-                    Ok(Ok(reply)) => reply,
-                    _ => REVOKED.frame(method, key),
-                }
+        let channel = self.0.get(id)?;
+        let input = m["data"].as_str().filter(|data| data.len() <= MAX_FRAME);
+        let problem = if len <= MAX_FRAME * 6 + 1024
+            && m["binary"] == false
+            && m.as_object()?.len() == 4
+            && let Some(input) = input
+        {
+            match channel.input.try_send(input.to_owned()) {
+                Ok(()) => return None,
+                Err(mpsc::error::TrySendError::Full(_)) => LIMITED,
+                Err(mpsc::error::TrySendError::Closed(_)) => CLOSED,
             }
         } else {
-            return Some(self.close(id, BAD_FRAME));
+            BAD_FRAME
         };
+        Some(self.close(id, problem))
+    }
+
+    pub(super) fn deliver(
+        &mut self,
+        h: &Host,
+        actor: &Principal,
+        local: bool,
+        id: &str,
+        event: Event,
+    ) -> Option<Value> {
+        let entry = self.0.get_mut(id)?;
         if !permitted(h, actor, local) {
             return Some(self.close(id, REVOKED));
         }
-        let data = reply.to_string();
-        if data.len() > MAX_RESPONSE {
-            return Some(self.close(id, LIMITED));
+        match event {
+            Event::End(problem) => Some(self.close(id, problem)),
+            Event::Data(data, seq) => {
+                if let Some(credit) = &mut entry.credit
+                    && let Some(seq) = seq
+                {
+                    credit.sent = seq;
+                }
+                Some(session_frame(
+                    "hosts.route.frame",
+                    json!({"subscriptionId":id,"data":data,"binary":false}),
+                ))
+            }
         }
-        Some(session_frame(
-            "hosts.route.frame",
-            json!({"subscriptionId":id,"data":data,"binary":false}),
+    }
+}
+
+struct Peer {
+    id: String,
+    host: Arc<Host>,
+    actor: Principal,
+    output: mpsc::Sender<routes::Output>,
+}
+
+impl Peer {
+    fn check(&self) -> Outcome<()> {
+        permitted(&self.host, &self.actor, true)
+            .then_some(())
+            .ok_or(REVOKED)
+    }
+
+    async fn emit(&self, event: Event) -> Outcome<()> {
+        self.output
+            .send((self.id.clone(), routes::Event::Link(event)))
+            .await
+            .map_err(|_| CLOSED)
+    }
+
+    async fn serve(
+        &self,
+        mut input: mpsc::Receiver<String>,
+        mut credit: Option<watch::Receiver<u64>>,
+    ) -> Outcome<()> {
+        let mut hello = true;
+        let until = Instant::now() + Duration::from_secs(15);
+        let mut recheck = tokio::time::interval(Duration::from_secs(1));
+        recheck.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut sent: u64 = 0;
+        loop {
+            let data = tokio::select! {
+                _ = tokio::time::sleep_until(until), if hello => return Err(BAD_FRAME),
+                _ = recheck.tick() => { self.check()?; continue; }
+                data = input.recv() => data.ok_or(CLOSED)?,
+            };
+            self.check()?;
+            let payload: Value = serde_json::from_str(&data).map_err(|_| BAD_FRAME)?;
+            let reply = if hello {
+                hello = false;
+                routes::server_info(&self.host.server_id, &payload, false)?
+            } else {
+                let Some(reply) = self.request(&payload).await? else {
+                    continue;
+                };
+                reply
+            };
+            self.check()?;
+            let data = reply.to_string();
+            if data.len() > MAX_RESPONSE {
+                return Err(LIMITED);
+            }
+            sent = sent.checked_add(1).ok_or(LIMITED)?;
+            self.emit(Event::Data(data, credit.as_ref().map(|_| sent)))
+                .await?;
+            // Pinned clients acknowledge the implicit per-channel delivery ordinal.
+            if let Some(ack) = &mut credit {
+                let deadline = Instant::now() + ACK_TIMEOUT;
+                while *ack.borrow_and_update() < sent {
+                    tokio::select! {
+                        _ = tokio::time::sleep_until(deadline) => return Err(LIMITED),
+                        _ = recheck.tick() => self.check()?,
+                        changed = ack.changed() => changed.map_err(|_| CLOSED)?,
+                    }
+                }
+            }
+        }
+    }
+
+    async fn request(&self, frame: &Value) -> Outcome<Option<Value>> {
+        if frame["type"] == "ping" {
+            return Ok(Some(json!({"type":"pong"})));
+        }
+        if frame["type"] != "session" {
+            return Err(BAD_FRAME);
+        }
+        let request = &frame["message"];
+        let method = request["type"]
+            .as_str()
+            .filter(|method| method.len() <= 128)
+            .ok_or(BAD_FRAME)?;
+        if method == "client_heartbeat" {
+            return Ok(None);
+        }
+        let id = &request["requestId"];
+        if !pairing::valid_id(id) {
+            return Err(BAD_FRAME);
+        }
+        if Operation::directory_read(request.clone()).is_err() {
+            return Ok(Some(UNSUPPORTED.frame(method, id)));
+        }
+        Ok(Some(
+            match timeout(
+                Duration::from_secs(3),
+                super::super::paired_read::read_directory(&self.host, &self.actor, request),
+            )
+            .await
+            {
+                Ok(Ok(reply)) => reply,
+                _ => REVOKED.frame(method, id),
+            },
         ))
     }
 }

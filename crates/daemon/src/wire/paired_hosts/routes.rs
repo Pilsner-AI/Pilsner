@@ -46,13 +46,14 @@ impl Drop for Channel {
     }
 }
 
-enum Event {
+pub(super) enum Event {
     Ready,
     Data(String),
     End(Problem),
+    Link(super::link::Event),
 }
 
-type Output = (String, Event);
+pub(super) type Output = (String, Event);
 
 pub(in crate::wire) struct Routes {
     entries: BTreeMap<String, Channel>,
@@ -83,7 +84,9 @@ impl Routes {
         len: usize,
     ) -> Option<Value> {
         match m["type"].as_str()? {
-            super::link::OPEN | super::link::ACK => self.links.control(h, actor, local, m, len),
+            super::link::OPEN | super::link::ACK => {
+                self.links.control(h, actor, local, m, len, &self.output)
+            }
             OPEN => {
                 let id = &m["requestId"];
                 if !pairing::valid_id(id) {
@@ -105,7 +108,7 @@ impl Routes {
             FRAME => {
                 let id = m["routeId"].as_str()?;
                 if self.links.contains(id) {
-                    return self.links.feed(h, actor, local, id, m, len).await;
+                    return self.links.feed(h, actor, local, id, m, len);
                 }
                 let channel = self.entries.get(id)?;
                 let error = if !allowed(h, actor, local, OPEN, &channel.server) {
@@ -233,6 +236,15 @@ impl Routes {
                 .recv()
                 .await
                 .expect("socket owns its output sender");
+            let event = match event {
+                Event::Link(event) => {
+                    if let Some(frame) = self.links.deliver(h, actor, local, &id, event) {
+                        return frame;
+                    }
+                    continue;
+                }
+                event => event,
+            };
             let Some(channel) = self.entries.get_mut(&id) else {
                 continue;
             };
@@ -258,6 +270,7 @@ impl Routes {
                     );
                 }
                 Event::End(problem) => return self.end(&id, problem).expect("live route"),
+                Event::Link(_) => unreachable!(),
             }
         }
     }

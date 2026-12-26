@@ -299,7 +299,7 @@ async fn paired_hosts_owner_policy_and_socket_observation_revocation() -> Result
     );
     let opened = request(&mut owner, link).await?;
     assert_eq!(opened["type"], "hosts.link.open.response");
-    assert!(opened["payload"].get("flowControl").is_none());
+    assert_eq!(opened["payload"]["flowControl"], true);
     let route = opened["payload"]["routeId"]
         .as_str()
         .context("missing link route")?;
@@ -336,6 +336,7 @@ async fn paired_hosts_owner_policy_and_socket_observation_revocation() -> Result
         reply["message"]["payload"]["serverId"],
         owner.info["serverId"]
     );
+    ack(&mut owner, route, 1).await?;
     owner
         .send_session(send_route(json!({"type":"session","message":{
             "type":"fetch_workspaces_request","requestId":"cross-link-read"
@@ -344,6 +345,7 @@ async fn paired_hosts_owner_policy_and_socket_observation_revocation() -> Result
     let read = route_event(&mut owner, route).await?;
     let reply: Value = serde_json::from_str(read["payload"]["data"].as_str().unwrap())?;
     assert_eq!(reply["message"]["type"], "fetch_workspaces_response");
+    ack(&mut owner, route, 2).await?;
     owner
         .send_session(send_route(json!({"type":"session","message":{
             "type":"hosts.link.open.request","requestId":"nested","channelId":"nested"
@@ -386,6 +388,7 @@ async fn paired_hosts_owner_policy_and_socket_observation_revocation() -> Result
             }))?,
         )?;
     }
+    exercise_flow(&url, &token, &policy).await?;
 
     let sub = |frame: &Value| {
         frame["payload"]["subscriptionId"]
@@ -476,6 +479,126 @@ async fn paired_hosts_owner_policy_and_socket_observation_revocation() -> Result
     assert!(Registry::summaries(&registry)?.is_empty());
     assert!(remote.devices()?.is_empty());
     daemon.stop(&mut owner).await
+}
+
+async fn ack(client: &mut Client, route: &str, sequence: u64) -> Result<()> {
+    client
+        .send_session(json!({"type":"hosts.link.ack.request","routeId":route,"sequence":sequence}))
+        .await
+}
+
+async fn link(client: &mut Client, scope: &str, flow: bool) -> Result<String> {
+    let opened = request(
+        client,
+        json!({
+            "type":"hosts.link.open.request","channelId":scope,"flowControl":flow,
+        }),
+    )
+    .await?;
+    assert_eq!(opened["type"], "hosts.link.open.response");
+    assert_eq!(
+        opened["payload"]["flowControl"],
+        if flow { Value::Bool(true) } else { Value::Null }
+    );
+    Ok(opened["payload"]["routeId"]
+        .as_str()
+        .context("missing link route")?
+        .to_owned())
+}
+
+async fn feed(client: &mut Client, route: &str, data: Value) -> Result<()> {
+    client.send_session(json!({
+        "type":"hosts.route.frame.request","routeId":route,"data":data.to_string(),"binary":false,
+    })).await
+}
+
+async fn hello(client: &mut Client, route: &str) -> Result<()> {
+    feed(
+        client,
+        route,
+        json!({"type":"hello","clientId":"flow","clientType":"cli","protocolVersion":1}),
+    )
+    .await?;
+    assert_eq!(
+        route_event(client, route).await?["type"],
+        "hosts.route.frame"
+    );
+    Ok(())
+}
+
+async fn exercise_flow(url: &str, token: &str, policy: &Policy) -> Result<()> {
+    let mut client = Client::connect(url, Auth::Local(token.into())).await?;
+    let held = link(&mut client, "held", true).await?;
+    let sibling = link(&mut client, "sibling", false).await?;
+    hello(&mut client, &held).await?;
+    hello(&mut client, &sibling).await?;
+
+    feed(&mut client, &held, json!({"type":"ping"})).await?;
+    ack(&mut client, &held, 2).await?; // Future credit cannot acknowledge delivery 1.
+    feed(&mut client, &sibling, json!({"type":"ping"})).await?;
+    let next = timeout(Duration::from_secs(2), client.recv()).await??;
+    assert_eq!(next["message"]["payload"]["subscriptionId"], sibling);
+    assert!(
+        timeout(Duration::from_millis(120), client.recv())
+            .await
+            .is_err()
+    );
+    ack(&mut client, &held, 1).await?;
+    assert_eq!(
+        route_event(&mut client, &held).await?["payload"]["data"],
+        "{\"type\":\"pong\"}"
+    );
+
+    ack(&mut client, &held, 1).await?; // A duplicate does not replenish credit.
+    for _ in 0..5 {
+        feed(&mut client, &held, json!({"type":"ping"})).await?;
+    }
+    let closed = route_event(&mut client, &held).await?;
+    assert_eq!(closed["type"], "hosts.route.closed");
+    assert_eq!(closed["payload"]["code"], "resource_limit");
+    feed(&mut client, &sibling, json!({"type":"ping"})).await?;
+    assert_eq!(
+        route_event(&mut client, &sibling).await?["type"],
+        "hosts.route.frame"
+    );
+
+    let eventually = link(&mut client, "held", true).await?;
+    assert_ne!(eventually, held);
+    hello(&mut client, &eventually).await?;
+    let timed_out = route_event(&mut client, &eventually).await?;
+    assert_eq!(timed_out["type"], "hosts.route.closed");
+    assert_eq!(timed_out["payload"]["code"], "resource_limit");
+
+    let revoked = link(&mut client, "revoked", true).await?;
+    hello(&mut client, &revoked).await?;
+    policy.revoke.store(true, Ordering::SeqCst);
+    let closed = route_event(&mut client, &revoked).await?;
+    assert_eq!(closed["type"], "hosts.route.closed");
+    assert_eq!(closed["payload"]["code"], "permission_denied");
+    policy.revoke.store(false, Ordering::SeqCst);
+
+    let old = link(&mut client, "reconnect", true).await?;
+    hello(&mut client, &old).await?;
+    client.close().await?;
+    let mut replacement = Client::connect(url, Auth::Local(token.into())).await?;
+    let fresh = link(&mut replacement, "reconnect", true).await?;
+    assert_ne!(old, fresh);
+    hello(&mut replacement, &fresh).await?;
+    feed(&mut replacement, &fresh, json!({"type":"ping"})).await?;
+    ack(&mut replacement, &old, 1).await?;
+    feed(&mut replacement, &old, json!({"type":"ping"})).await?;
+    assert!(
+        timeout(Duration::from_millis(120), replacement.recv())
+            .await
+            .is_err()
+    );
+    ack(&mut replacement, &fresh, 1).await?;
+    assert_eq!(
+        route_event(&mut replacement, &fresh).await?["type"],
+        "hosts.route.frame"
+    );
+    replacement.close().await?;
+    Ok(())
 }
 
 async fn route_event(client: &mut Client, route: &str) -> Result<Value> {

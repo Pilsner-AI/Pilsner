@@ -16,7 +16,7 @@ await withPinnedClients(dependencies, migration, release, async (pin, sdk) => {
   const accepted = outbound(frames.opened);
   assert.equal(accepted.type, "hosts.link.open.response");
   assert.equal(accepted.payload.requestId, open.requestId);
-  assert.equal(accepted.payload.flowControl, undefined);
+  assert.equal(accepted.payload.flowControl, true);
   const routeId = accepted.payload.routeId;
   assert.equal(inbound({ type: "hosts.link.ack.request", routeId, sequence: 1 }).routeId, routeId);
   for (const [key, kind] of [
