@@ -77,7 +77,16 @@ jobs:
               sleep "$((attempt * 4))"
             done
           }
-          retry timeout --signal=TERM --kill-after=10s 90s git fetch "${fetch[@]}" origin "$GITHUB_SHA"
+          if ! retry timeout --signal=TERM --kill-after=10s 90s git fetch "${fetch[@]}" origin "$GITHUB_SHA"; then
+            if [[ "$GITHUB_JOB" == route ]]; then
+              # Route can conservatively select every job without a Git diff.
+              # Other jobs still require their verified source checkout.
+              echo "directory=$root" >> "$GITHUB_OUTPUT"
+              echo "fallback=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            exit 74
+          fi
           blobs() {
             env -u CHECKOUT_TOKEN -u GIT_ASKPASS GIT_NO_LAZY_FETCH=1 \
               python3 -IB .git/source_blobs.py "$1" "$GITHUB_SHA"
@@ -135,6 +144,13 @@ jobs:
         run: |
           test "$RUNNER_OS" = Linux
           test "$RUNNER_ARCH" = X64
+          if [[ "${{ steps.source.outputs.fallback }}" == true ]]; then
+            for name in core web export packages billing_web enterprise_web; do
+              echo "$name=true" >> "$GITHUB_OUTPUT"
+            done
+            echo 'private=["enterprise","managed-host","issuer","billing"]' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           docker version --format '{{.Server.Version}}'
           docker compose version
           python3 -B scripts/ci/route_test.py
