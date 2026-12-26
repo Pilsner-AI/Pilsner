@@ -1,8 +1,12 @@
 import type { Page } from "@playwright/test";
+import path from "node:path";
 import { test, expect } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import { seedMockAgentWorkspace, type MockAgentWorkspace } from "../support/helpers/mock-agent";
 import { getServerId } from "../support/helpers/server-id";
+import { rustMockProvider } from "../support/helpers/isolated-host-daemon";
+import { seedWorkspace } from "../support/helpers/seed-client";
+import { startSidebarWait } from "../support/helpers/sidebar-status-fixture";
 import {
   listOfferedSidebarSorts,
   pinWorkspaceFromSidebar,
@@ -12,6 +16,57 @@ import {
 } from "../support/helpers/sidebar";
 
 const FINISH_MS = 20_000;
+const rustHost = Boolean(process.env.PILSNER_E2E_BINARY);
+
+if (rustHost) {
+  test.use({
+    e2eDaemonConfig: {
+      providers: {
+        mock: rustMockProvider,
+        claude: {
+          command: process.execPath,
+          args: [path.join(__dirname, "../support/helpers/sidebar-status-peer.mjs")],
+          probe: false,
+          models: [{ id: "fixture" }],
+        },
+      },
+    },
+  });
+}
+
+async function seedStatusWorkspace(title: string, initialPrompt: string): Promise<MockAgentWorkspace> {
+  if (!rustHost) return seedMockAgentWorkspace({ repoPrefix: "sidebar-ungrouped-", title, initialPrompt });
+  const workspace = await seedWorkspace({ repoPrefix: "sidebar-ungrouped-" });
+  try {
+    const agent = await workspace.client.createAgent({
+      provider: "claude",
+      model: "fixture",
+      workspaceId: workspace.workspaceId,
+      cwd: workspace.repoPath,
+      title,
+      initialPrompt,
+    });
+    return {
+      ...workspace,
+      cwd: workspace.repoPath,
+      agentId: agent.id,
+      cleanup: async () => {
+        try {
+          const current = await workspace.client.fetchAgent({ agentId: agent.id });
+          if (current?.agent.status === "running" || current?.agent.pendingPermissions.length) {
+            await workspace.client.cancelAgent(agent.id);
+            await workspace.client.waitForFinish(agent.id, FINISH_MS);
+          }
+        } finally {
+          await workspace.cleanup();
+        }
+      },
+    };
+  } catch (error) {
+    await workspace.cleanup();
+    throw error;
+  }
+}
 
 async function seedFinishedWorkspace(title: string): Promise<MockAgentWorkspace> {
   const workspace = await seedMockAgentWorkspace({
@@ -58,8 +113,12 @@ test.describe("Sidebar group: none", () => {
 
   const seeded: MockAgentWorkspace[] = [];
 
+  const settling: (() => Promise<void>)[] = [];
   test.afterEach(async () => {
-    for (const workspace of seeded.splice(0)) await workspace.cleanup();
+    const results = await Promise.allSettled(settling.splice(0).map((stop) => stop()));
+    const cleaned = await Promise.allSettled(seeded.splice(0).map((workspace) => workspace.cleanup()));
+    const errors = [...results, ...cleaned].filter((result) => result.status === "rejected");
+    if (errors.length) throw new AggregateError(errors.map((result) => result.reason), "Sidebar fixture cleanup failed");
   });
 
   test("shows one flat list, sorts it, and gives Project and Status grouping back unchanged", async ({
@@ -165,9 +224,10 @@ test.describe("Sidebar group: none", () => {
     const waiting = await seedMockAgentWorkspace({
       repoPrefix: "sidebar-ungrouped-",
       title: "Waiting",
-      initialPrompt: "Please start a background shell command for 120000ms.",
+      initialPrompt: rustHost ? "Finish this turn." : "Please start a background shell command for 120000ms.",
     });
     seeded.push(waiting);
+    if (rustHost) settling.push(await startSidebarWait(waiting));
     const count = page.getByTestId(
       `sidebar-workspace-waiting-count-${getServerId()}:${waiting.workspaceId}`,
     );
@@ -186,25 +246,23 @@ test.describe("Sidebar group: none", () => {
   test("sorts the flat list by status order, updates live, and persists across reload", async ({
     page,
   }) => {
-    const doneOlder = await seedFinishedWorkspace("Done older");
+    const doneOlder = await seedStatusWorkspace("Done older", "Finish this turn.");
+    seeded.push(doneOlder);
+    await doneOlder.client.waitForFinish(doneOlder.agentId, FINISH_MS);
     await doneOlder.client.clearWorkspaceAttention(doneOlder.workspaceId);
     const doneNewer = await seedFinishedWorkspace("Done newer");
+    seeded.push(doneNewer);
     await doneNewer.client.clearWorkspaceAttention(doneNewer.workspaceId);
     const attention = await seedFinishedWorkspace("Ready to review");
-    const failed = await seedMockAgentWorkspace({
-      repoPrefix: "sidebar-ungrouped-",
-      title: "Failed",
-      initialPrompt: "Emit a synthetic turn failure.",
-    });
+    seeded.push(attention);
+    const failed = await seedStatusWorkspace("Failed", "Emit a synthetic turn failure.");
+    seeded.push(failed);
     await failed.client.waitForFinish(failed.agentId, FINISH_MS);
-    const needsInput = await seedMockAgentWorkspace({
-      repoPrefix: "sidebar-ungrouped-",
-      title: "Needs input",
-      initialPrompt: "Emit synthetic questions.",
-    });
+    const needsInput = await seedStatusWorkspace("Needs input", "Emit synthetic questions.");
+    seeded.push(needsInput);
     await waitForPendingQuestion(needsInput);
     const pinned = await seedFinishedWorkspace("Pinned");
-    seeded.push(doneOlder, doneNewer, attention, failed, needsInput, pinned);
+    seeded.push(pinned);
 
     await gotoAppShell(page);
     await expect(page.getByTestId("sidebar-project-workspace-list-scroll")).toBeVisible({
@@ -215,12 +273,13 @@ test.describe("Sidebar group: none", () => {
     const running = await seedMockAgentWorkspace({
       repoPrefix: "sidebar-ungrouped-",
       title: "Working",
+      model: rustHost ? "five-minute-stream" : undefined,
       initialPrompt: "Hold a running shell tool call for 120000ms.",
     });
     const waiting = await seedMockAgentWorkspace({
       repoPrefix: "sidebar-ungrouped-",
       title: "Waiting",
-      initialPrompt: "Please start a background shell command for 120000ms.",
+      initialPrompt: rustHost ? "Finish this turn." : "Please start a background shell command for 120000ms.",
     });
     seeded.push(running, waiting);
     await running.client.waitForAgentUpsert(
@@ -228,7 +287,8 @@ test.describe("Sidebar group: none", () => {
       (snapshot) => snapshot.status === "running",
       FINISH_MS,
     );
-    await waiting.client.waitForFinish(waiting.agentId, FINISH_MS);
+    if (rustHost) settling.push(await startSidebarWait(waiting));
+    else await waiting.client.waitForFinish(waiting.agentId, FINISH_MS);
 
     await selectSidebarGrouping(page, "none");
     await expect(page.getByTestId("sidebar-status-list-scroll")).toBeVisible({ timeout: 30_000 });

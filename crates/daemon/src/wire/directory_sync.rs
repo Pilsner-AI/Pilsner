@@ -174,7 +174,7 @@ async fn project_rows(h: &Host, scope: Scope) -> Result<Projection> {
         Scope::Projects => anyhow::bail!("Use project icon projection for project lists"),
         Scope::Workspaces(bg) => {
             let attention = directory::attention(h).await;
-            let terminals = h.terminal_activity.priorities().await;
+            let terminals = h.workspace_live_priorities().await;
             directory::refresh_workspace_heartbeats(h).await;
             let heartbeats = h.background.heartbeat_counts();
             let rows = tokio::task::spawn_blocking(move || {

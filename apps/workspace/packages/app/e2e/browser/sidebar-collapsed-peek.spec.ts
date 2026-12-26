@@ -3,6 +3,7 @@ import { expect, test } from "../support/fixtures";
 import { openAgentRoute } from "../support/helpers/mock-agent";
 import { seedWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
+import { startSidebarWait } from "../support/helpers/sidebar-status-fixture";
 import { openWorkspaceSidebarKebab, selectSidebarGrouping } from "../support/helpers/sidebar";
 import {
   expectOpenRowShownOnce,
@@ -46,7 +47,9 @@ test.describe("Collapsed sidebar containers", () => {
       title: "Peek agent",
       modeId: "load-test",
       model: "e2e-fast-stream",
-      initialPrompt: "Please start a background shell command for 170000ms.",
+      initialPrompt: process.env.PILSNER_E2E_BINARY
+        ? "Finish this turn."
+        : "Please start a background shell command for 170000ms.",
     });
     const neighbour = await subject.client.createWorkspace({
       source: { kind: "directory", path: subject.repoPath, projectId: subject.projectId },
@@ -57,7 +60,11 @@ test.describe("Collapsed sidebar containers", () => {
     await pinned.client.setWorkspacePinned(pinned.workspaceId, true);
     const projectKey = subject.projectKey;
 
+    let stopWait: (() => Promise<void>) | undefined;
     try {
+      if (process.env.PILSNER_E2E_BINARY) {
+        stopWait = await startSidebarWait({ ...subject, agentId: agent.id });
+      }
       await openAgentRoute(page, { workspaceId: subject.workspaceId, agentId: agent.id });
       await expect(
         sidebarRow(page, subject.workspaceId).getByTestId("workspace-status-indicator-waiting"),
@@ -144,8 +151,12 @@ test.describe("Collapsed sidebar containers", () => {
         await expect(sidebarRow(page, neighbourId)).toBeVisible();
       });
     } finally {
-      await pinned.cleanup();
-      await subject.cleanup();
+      try {
+        await stopWait?.();
+      } finally {
+        await pinned.cleanup();
+        await subject.cleanup();
+      }
     }
   });
 });

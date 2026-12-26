@@ -88,7 +88,7 @@ impl Host {
             .context("host read capacity reached")?;
         let path = self.home.join("data/pilsner.db");
         let providers = self.config.read().await.catalog.enabled_ids();
-        let terminals = self.terminal_activity.priorities().await;
+        let terminals = self.workspace_live_priorities().await;
         let query = (method.to_owned(), args.clone());
         let mut result = tokio::task::spawn_blocking(move || {
             let _slot = permit;

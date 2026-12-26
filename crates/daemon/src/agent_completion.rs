@@ -11,6 +11,7 @@ pub(super) const GUIDANCE: &str =
 pub(super) struct Request {
     pub(super) caller: String,
     pub(super) workspace: String,
+    foreground: bool,
 }
 
 impl Request {
@@ -18,6 +19,7 @@ impl Request {
         Self {
             caller: caller.id.clone(),
             workspace: caller.workspace_id.clone(),
+            foreground: !caller.background,
         }
     }
 
@@ -41,6 +43,7 @@ struct Notice {
     message: String,
     actor: Principal,
     permit: mpsc::OwnedPermit<Agent>,
+    at_ms: u64,
 }
 
 #[derive(Default)]
@@ -53,15 +56,17 @@ struct State {
 pub(super) struct Registrations {
     state: Arc<std::sync::Mutex<State>>,
     wakes: mpsc::Sender<Agent>,
+    events: broadcast::Sender<Value>,
 }
 
 impl Registrations {
-    pub(super) fn new() -> (Self, mpsc::Receiver<Agent>) {
+    pub(super) fn new(events: broadcast::Sender<Value>) -> (Self, mpsc::Receiver<Agent>) {
         let (wakes, receiver) = mpsc::channel(LIMIT);
         (
             Self {
                 state: Default::default(),
                 wakes,
+                events,
             },
             receiver,
         )
@@ -83,6 +88,7 @@ impl Registrations {
         actor: Principal,
         permit: mpsc::OwnedPermit<Agent>,
     ) {
+        let workspace = request.workspace.clone();
         self.state.lock().unwrap().queued.insert(
             message.to_owned(),
             Notice {
@@ -91,8 +97,27 @@ impl Registrations {
                 message: message.to_owned(),
                 actor,
                 permit,
+                at_ms: chrono::Utc::now().timestamp_millis().max(0) as u64,
             },
         );
+        self.changed(&workspace);
+    }
+
+    fn changed(&self, workspace: &str) {
+        let _ = self.events.send(json!({"workspaceChanged":workspace}));
+    }
+
+    pub(super) fn add_waits(&self, priorities: &mut pilsner_storage::TerminalPriorities) {
+        let state = self.state.lock().unwrap();
+        for notice in state
+            .queued
+            .values()
+            .chain(state.running.values().flatten())
+        {
+            if notice.request.foreground {
+                priorities.add_wait(&notice.request.workspace, notice.at_ms);
+            }
+        }
     }
 
     pub(super) fn activate(&self, target: &str, message: &str) {
@@ -109,26 +134,40 @@ impl Registrations {
     }
 
     pub(super) fn withdraw(&self, message: &str) {
-        self.state.lock().unwrap().queued.remove(message);
+        if let Some(notice) = self.state.lock().unwrap().queued.remove(message) {
+            self.changed(&notice.request.workspace);
+        }
     }
 
     pub(super) fn hold(&self, target: &str) {
-        self.state
-            .lock()
-            .unwrap()
-            .queued
-            .retain(|_, notice| notice.target != target);
+        self.state.lock().unwrap().queued.retain(|_, notice| {
+            let keep = notice.target != target;
+            if !keep {
+                self.changed(&notice.request.workspace);
+            }
+            keep
+        });
     }
 
     // A stop or close also revokes all callbacks requested by that caller.
     // Preserve observations of its running turn for other callers.
     pub(super) fn stop(&self, agent: &str) {
         let mut state = self.state.lock().unwrap();
-        state
-            .queued
-            .retain(|_, n| n.target != agent && n.request.caller != agent);
+        state.queued.retain(|_, n| {
+            let keep = n.target != agent && n.request.caller != agent;
+            if !keep {
+                self.changed(&n.request.workspace);
+            }
+            keep
+        });
         state.running.retain(|_, notices| {
-            notices.retain(|n| n.request.caller != agent);
+            notices.retain(|n| {
+                let keep = n.request.caller != agent;
+                if !keep {
+                    self.changed(&n.request.workspace);
+                }
+                keep
+            });
             !notices.is_empty()
         });
     }
@@ -175,6 +214,7 @@ impl Delivery {
             return;
         }
         for notice in notices.into_iter().flatten() {
+            self.registrations.changed(&notice.request.workspace);
             if let Err(error) = self.enqueue(db, notice, outcome) {
                 tracing::debug!(%error, "local agent completion notice was not queued");
             }
@@ -188,6 +228,7 @@ impl Delivery {
             message,
             actor,
             permit,
+            ..
         } = notice;
         let recipient = db.agent(&target)?;
         ensure!(!recipient.archived, "target agent is archived");

@@ -328,3 +328,43 @@ fn terminal_activity_merges_by_workspace_id_before_status_paging() -> anyhow::Re
     assert_eq!(listed["workspaces"][0]["workspaceId"], "hidden-id");
     Ok(())
 }
+
+#[test]
+fn completion_waits_project_a_count_without_hiding_active_workspace_status() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let store = dataset(&dir.path().join("host.db"));
+    let mut live = TerminalPriorities::default();
+    live.add_wait("word", 1_767_225_600_000);
+    live.add_wait("inside", 1_767_225_600_000);
+    live.add_wait("inside", 1_767_225_601_000);
+
+    let request = json!({});
+    let running = store
+        .workspace_directory_member_with_activity("word", &request, &[], &live)?
+        .unwrap();
+    assert_eq!(
+        (running.status.as_str(), running.waiting_on),
+        ("running", 1)
+    );
+    let waiting = store
+        .workspace_directory_member_with_activity("inside", &request, &[], &live)?
+        .unwrap();
+    assert_eq!(
+        (waiting.status.as_str(), waiting.waiting_on),
+        ("waiting", 2)
+    );
+    assert_eq!(
+        waiting.status_source_at.as_deref(),
+        Some("2026-01-01T00:00:01.000Z")
+    );
+    let settled = store
+        .workspace_directory_member_with_activity(
+            "inside",
+            &request,
+            &[],
+            &TerminalPriorities::default(),
+        )?
+        .unwrap();
+    assert_eq!((settled.status.as_str(), settled.waiting_on), ("done", 0));
+    Ok(())
+}

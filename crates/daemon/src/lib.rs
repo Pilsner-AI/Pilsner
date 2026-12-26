@@ -362,7 +362,8 @@ async fn serve_inner(
     }
     let token = config::local_token(&runtime)?;
     let (stop, mut stopping) = watch::channel(false);
-    let (completion, completion_calls) = agent_completion::Registrations::new();
+    let events = broadcast::channel(1024).0;
+    let (completion, completion_calls) = agent_completion::Registrations::new(events.clone());
     let checkpoint_diagnostics = checkpoint_diagnostics::CheckpointDiagnostics::from_env();
     // Declared after the home lock so early returns also join before releasing it.
     let mut checkpoint = match db_checkpoint::BackgroundCheckpoint::start(
@@ -419,7 +420,7 @@ async fn serve_inner(
         stop,
         supervisor,
         restart: std::sync::Mutex::new(None),
-        events: broadcast::channel(1024).0,
+        events,
         provider_updates: Default::default(),
         presence: Default::default(),
         workers: Mutex::new(HashMap::new()),

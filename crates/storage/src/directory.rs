@@ -30,9 +30,9 @@ pub(crate) fn check_sync_row(row: &Row<'_>, count: usize, bytes: &mut usize) -> 
     Ok(())
 }
 
-/// Live terminal status grouped by the owning workspace ID.
+/// Live terminal status and outstanding completion waits, by workspace ID.
 #[derive(Clone, Default)]
-pub struct TerminalPriorities(BTreeMap<String, (u8, Option<u64>)>);
+pub struct TerminalPriorities(BTreeMap<String, (u8, Option<u64>, u32)>);
 
 impl TerminalPriorities {
     pub fn add(&mut self, workspace_id: &str, status: &str) {
@@ -43,6 +43,7 @@ impl TerminalPriorities {
         let priority = match status {
             "needs_input" => 0,
             "running" => 2,
+            "waiting" => 3,
             "attention" => 4,
             _ => return,
         };
@@ -50,10 +51,18 @@ impl TerminalPriorities {
             .entry(workspace_id.to_owned())
             .and_modify(|current| {
                 if priority < current.0 || (priority == current.0 && at > current.1) {
-                    *current = (priority, at);
+                    (current.0, current.1) = (priority, at);
                 }
             })
-            .or_insert((priority, at));
+            .or_insert((priority, at, 0));
+    }
+    pub fn add_wait(&mut self, workspace_id: &str, at: u64) {
+        self.add_at(workspace_id, "waiting", Some(at));
+        let item = self
+            .0
+            .get_mut(workspace_id)
+            .expect("workspace wait present");
+        item.2 = item.2.saturating_add(1);
     }
 }
 
@@ -74,6 +83,7 @@ pub struct WorkspaceRow {
     pub status_source_at: Option<String>,
     pub status: String,
     pub heartbeat_count: u32,
+    pub waiting_on: u32,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -237,7 +247,8 @@ fn normalize_cwd(input: &str) -> Result<String> {
 const BASE: &str = "
     WITH terminal_priorities AS MATERIALIZED (
             SELECT key, json_extract(value,'$[0]') AS priority,
-                   strftime('%Y-%m-%dT%H:%M:%fZ',json_extract(value,'$[1]')/1000.0,'unixepoch') AS changed_at
+                   strftime('%Y-%m-%dT%H:%M:%fZ',json_extract(value,'$[1]')/1000.0,'unixepoch') AS changed_at,
+                   json_extract(value,'$[2]') AS waiting_on
             FROM json_each(?8)
          ),
          heartbeat_counts AS MATERIALIZED (
@@ -269,7 +280,8 @@ const BASE: &str = "
                 UNION ALL SELECT t.priority,t.changed_at WHERE t.priority IS NOT NULL
             ) ORDER BY priority,changed_at DESC LIMIT 1) AS winner,
            lower(w.name) AS name_sort, lower(w.project_id) AS project_sort,p.custom_name AS project_override,
-           p.custom_icon_revision, coalesce(h.total,0) AS heartbeat_count
+           p.custom_icon_revision, coalesce(h.total,0) AS heartbeat_count,
+           coalesce(t.waiting_on,0) AS waiting_on
     FROM workspaces w JOIN projects p ON p.id=w.project_id
     LEFT JOIN terminal_priorities t ON t.key=w.id
     LEFT JOIN heartbeat_counts h ON h.workspace_id=w.id
@@ -351,6 +363,7 @@ fn row(row: &Row<'_>) -> Result<WorkspaceRow> {
         last_user_message_at: row.get("last_prompt")?,
         status_source_at,
         heartbeat_count: row.get("heartbeat_count")?,
+        waiting_on: row.get("waiting_on")?,
         status: [
             "needs_input",
             "failed",

@@ -60,6 +60,12 @@ impl Monitor {
 }
 
 impl Host {
+    pub(super) async fn workspace_live_priorities(&self) -> TerminalPriorities {
+        let mut priorities = self.terminal_activity.priorities().await;
+        self.completion.add_waits(&mut priorities);
+        priorities
+    }
+
     pub(super) async fn observe_terminals(&self, client: &TerminalClient) -> Result<()> {
         if !client.supports_terminal_activity() || *self.stop.borrow() {
             return Ok(());

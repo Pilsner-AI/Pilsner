@@ -467,7 +467,7 @@ impl Host {
                     .then(|| string(&args, "workspaceId"))
                     .transpose()?;
                 let attention = crate::wire::directory::attention(self).await;
-                let terminals = self.terminal_activity.priorities().await;
+                let terminals = self.workspace_live_priorities().await;
                 let path = self.home.join("data/pilsner.db");
                 let permit = self
                     .archive_queries

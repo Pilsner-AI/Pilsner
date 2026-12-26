@@ -82,6 +82,7 @@ pub(super) fn workspace_item(h: &Host, row: WorkspaceRow) -> Value {
     );
     item["status"] = json!(row.status);
     item["heartbeatCount"] = json!(row.heartbeat_count);
+    item["waitingOn"] = json!(row.waiting_on);
     item
 }
 
@@ -140,7 +141,7 @@ pub(super) async fn fetch_for(
             refresh_workspace_heartbeats(h).await;
             let heartbeats = h.background.heartbeat_counts();
             let waiting = attention(h).await;
-            let terminals = h.terminal_activity.priorities().await;
+            let terminals = h.workspace_live_priorities().await;
             let row =
                 h.db.call(move |db| {
                     db.workspace_directory_member_with_heartbeats(
@@ -158,7 +159,7 @@ pub(super) async fn fetch_for(
             refresh_workspace_heartbeats(h).await;
             let heartbeats = h.background.heartbeat_counts();
             let waiting = attention(h).await;
-            let terminals = h.terminal_activity.priorities().await;
+            let terminals = h.workspace_live_priorities().await;
             let result =
                 h.db.call(move |db| {
                     db.workspace_directory_with_heartbeats(
