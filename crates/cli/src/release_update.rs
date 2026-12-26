@@ -3,7 +3,7 @@ use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use clap::{Args, Subcommand};
 use ed25519_dalek::{Signature, VerifyingKey};
-use reqwest::Url;
+use reqwest::{Client, StatusCode, Url, header};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -17,6 +17,7 @@ use tempfile::NamedTempFile;
 const TARGET: &str = "linux-x86_64";
 const PREFIX: &[u8] = b"pilsner/update-metadata/v1\0";
 const MAX_METADATA: usize = 16 * 1024;
+const MAX_CA_BUNDLE: usize = 64 * 1024;
 const MAX_ARCHIVE: u64 = 1024 * 1024 * 1024;
 const MAX_LIFETIME: u64 = 30 * 24 * 60 * 60;
 
@@ -30,6 +31,8 @@ pub(super) struct Options {
 enum Operation {
     /// Authenticate channel metadata and record its rollback checkpoint.
     Check(Source),
+    /// Download and stage the archive named by authenticated metadata.
+    Download(Source),
     /// Authenticate metadata and stage a verified local archive without extracting it.
     Stage {
         #[command(flatten)]
@@ -58,6 +61,9 @@ struct Source {
     /// Independently provisioned Ed25519 public key as 64 hexadecimal digits.
     #[arg(long)]
     trust_key: PathBuf,
+    /// Trust only the provided PEM CA roots for update HTTPS requests.
+    #[arg(long)]
+    tls_ca_file: Option<PathBuf>,
     /// Existing private directory dedicated to update state and staged archives.
     #[arg(long)]
     state_dir: PathBuf,
@@ -174,13 +180,7 @@ fn decode(
         metadata.sequence > 0 && version(&metadata.version).is_some(),
         "Invalid update version or sequence"
     );
-    ensure!(
-        metadata.issued_at > 0
-            && metadata.issued_at <= now
-            && now < metadata.expires_at
-            && metadata.expires_at - metadata.issued_at <= MAX_LIFETIME,
-        "Update metadata is not current"
-    );
+    check_current(&metadata, now)?;
     let archive = &metadata.archive;
     ensure!(
         archive
@@ -213,6 +213,21 @@ fn decode(
     Ok((metadata, checkpoint))
 }
 
+fn check_current(metadata: &Metadata, now: u64) -> Result<()> {
+    ensure!(
+        metadata.issued_at > 0
+            && metadata.issued_at <= now
+            && now < metadata.expires_at
+            && metadata.expires_at - metadata.issued_at <= MAX_LIFETIME,
+        "Update metadata is not current"
+    );
+    Ok(())
+}
+
+fn now() -> Result<u64> {
+    Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())
+}
+
 fn open_input(path: &Path) -> Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
@@ -236,6 +251,24 @@ fn read_bounded(file: File, maximum: usize) -> Result<Vec<u8>> {
     Ok(data)
 }
 
+fn https_client(source: &Source, timeout: Duration) -> Result<Client> {
+    let mut builder = Client::builder()
+        .https_only(true)
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(8))
+        .read_timeout(Duration::from_secs(15))
+        .timeout(timeout);
+    if let Some(path) = &source.tls_ca_file {
+        let bundle = read_bounded(open_input(path)?, MAX_CA_BUNDLE)?;
+        let certificates = reqwest::Certificate::from_pem_bundle(&bundle)
+            .context("Invalid update TLS CA bundle")?;
+        ensure!(!certificates.is_empty(), "Empty update TLS CA bundle");
+        builder = builder.tls_certs_only(certificates);
+    }
+    Ok(builder.build()?)
+}
+
 async fn envelope(source: &Source) -> Result<Vec<u8>> {
     if let Some(path) = &source.metadata {
         return read_bounded(open_input(path)?, MAX_METADATA);
@@ -245,19 +278,15 @@ async fn envelope(source: &Source) -> Result<Vec<u8>> {
         .as_ref()
         .context("Missing metadata source")?;
     ensure!(trusted_url(url), "Metadata requires a direct HTTPS URL");
-    let client = reqwest::Client::builder()
-        .https_only(true)
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(15))
-        .build()?;
+    let client = https_client(source, Duration::from_secs(15))?;
     let mut response = client
         .get(url.clone())
         .send()
         .await
         .map_err(|_| anyhow::anyhow!("Metadata request failed"))?;
     ensure!(
-        response.status().is_success(),
-        "Metadata response was not successful"
+        response.status() == StatusCode::OK,
+        "Metadata response must be HTTP 200 without a redirect"
     );
     let mut data = Vec::new();
     while let Some(chunk) = response
@@ -349,6 +378,43 @@ fn accept(state: &Path, candidate: &Checkpoint, installed: [u64; 3]) -> Result<(
     sync_directory(state)
 }
 
+struct ArchiveDigest {
+    hash: Sha256,
+    total: u64,
+}
+
+impl ArchiveDigest {
+    fn new() -> Self {
+        Self {
+            hash: Sha256::new(),
+            total: 0,
+        }
+    }
+
+    fn add(&mut self, bytes: &[u8], archive: &Archive) -> Result<()> {
+        self.total += bytes.len() as u64;
+        ensure!(
+            self.total <= archive.size,
+            "Update archive size does not match"
+        );
+        self.hash.update(bytes);
+        Ok(())
+    }
+
+    fn verify(self, archive: &Archive) -> Result<()> {
+        ensure!(
+            self.total == archive.size,
+            "Update archive size does not match"
+        );
+        ensure!(
+            hex::<32>(&archive.sha256)
+                .is_some_and(|expected| self.hash.finalize().as_slice() == expected),
+            "Update archive SHA-256 does not match"
+        );
+        Ok(())
+    }
+}
+
 fn copy_verify(file: File, archive: &Archive, mut output: impl Write) -> Result<()> {
     ensure!(
         file.metadata()?.len() == archive.size,
@@ -356,37 +422,88 @@ fn copy_verify(file: File, archive: &Archive, mut output: impl Write) -> Result<
     );
     let mut input = file.take(archive.size + 1);
     let mut buffer = [0; 64 * 1024];
-    let mut hash = Sha256::new();
-    let mut total = 0;
+    let mut digest = ArchiveDigest::new();
     loop {
         let count = input.read(&mut buffer)?;
         if count == 0 {
             break;
         }
-        total += count as u64;
-        ensure!(total <= archive.size, "Update archive size does not match");
-        hash.update(&buffer[..count]);
-        output.write_all(&buffer[..count])?;
+        let bytes = &buffer[..count];
+        digest.add(bytes, archive)?;
+        output.write_all(bytes)?;
     }
-    ensure!(
-        total == archive.size
-            && hex::<32>(&archive.sha256)
-                .is_some_and(|expected| hash.finalize().as_slice() == expected),
-        "Update archive SHA-256 does not match"
-    );
-    Ok(())
+    digest.verify(archive)
 }
 
-fn stage(state: &Path, archive: &Archive, package: &Path) -> Result<PathBuf> {
-    let destination = state.join(&archive.file);
-    let mut temp = NamedTempFile::new_in(state)?;
-    copy_verify(open_input(package)?, archive, temp.as_file_mut())?;
-    temp.as_file().sync_all()?;
+async fn download(source: &Source, archive: &Archive, output: &mut File) -> Result<()> {
+    let client = https_client(source, Duration::from_secs(120))?;
+    let url = Url::parse(&archive.url)?;
+    let mut response = client
+        .get(url)
+        .header(header::ACCEPT_ENCODING, "identity")
+        .send()
+        .await
+        .map_err(|_| anyhow::anyhow!("Update archive request failed"))?;
+    ensure!(
+        response.status() == StatusCode::OK,
+        "Update archive response must be HTTP 200 without a redirect"
+    );
+    ensure!(
+        response
+            .headers()
+            .get_all(header::CONTENT_ENCODING)
+            .iter()
+            .all(|encoding| encoding.as_bytes().eq_ignore_ascii_case(b"identity"))
+            && !response.headers().contains_key(header::CONTENT_RANGE),
+        "Update archive response must be a complete unencoded body"
+    );
+    ensure!(
+        response
+            .content_length()
+            .is_none_or(|length| length == archive.size),
+        "Update archive size does not match"
+    );
+    let mut digest = ArchiveDigest::new();
+    while let Some(bytes) = response
+        .chunk()
+        .await
+        .map_err(|_| anyhow::anyhow!("Update archive response was interrupted"))?
+    {
+        digest.add(&bytes, archive)?;
+        output.write_all(&bytes)?;
+    }
+    digest.verify(archive)
+}
+
+fn finalize(
+    state: &Path,
+    metadata: &Metadata,
+    checkpoint: &Checkpoint,
+    temp: NamedTempFile,
+) -> Result<PathBuf> {
+    // A different process can accept a newer version while this transfer is running.
+    let _lock = lock_state(state)?;
+    let stored: Checkpoint = serde_json::from_slice(&read_bounded(
+        open_input(&state.join("accepted.json"))?,
+        MAX_METADATA,
+    )?)
+    .context("Invalid update checkpoint")?;
+    ensure!(
+        &stored == checkpoint,
+        "Update checkpoint changed during staging"
+    );
+    check_current(metadata, now()?)?;
+    let destination = state.join(&metadata.archive.file);
     match temp.persist_noclobber(&destination) {
         Ok(_) => sync_directory(state)?,
         Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
-            copy_verify(open_input(&destination)?, archive, std::io::sink())
-                .context("An existing staged archive differs; it was not overwritten")?;
+            copy_verify(
+                open_input(&destination)?,
+                &metadata.archive,
+                std::io::sink(),
+            )
+            .context("An existing staged archive differs; it was not overwritten")?;
+            check_current(metadata, now()?)?;
         }
         Err(error) => return Err(error.into()),
     }
@@ -397,9 +514,10 @@ pub(super) async fn execute(options: &Options) -> Result<serde_json::Value> {
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         bail!("This update command supports Linux x86_64 archives");
     }
-    let (source, package) = match &options.operation {
-        Operation::Check(source) => (source, None),
-        Operation::Stage { source, package } => (source, Some(package)),
+    let source = match &options.operation {
+        Operation::Check(source)
+        | Operation::Download(source)
+        | Operation::Stage { source, .. } => source,
     };
     ensure!(channel_name(&source.channel), "Invalid update channel");
     let key_data = read_bounded(open_input(&source.trust_key)?, 128)?;
@@ -408,17 +526,30 @@ pub(super) async fn execute(options: &Options) -> Result<serde_json::Value> {
     let key = VerifyingKey::from_bytes(&key_bytes).context("Invalid update public key")?;
     ensure!(!key.is_weak(), "Weak update public key");
     let raw = envelope(source).await?;
-    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-    let (metadata, checkpoint) = decode(&raw, &key, &source.channel, now)?;
+    let (metadata, checkpoint) = decode(&raw, &key, &source.channel, now()?)?;
     let installed = version(env!("CARGO_PKG_VERSION")).context("Unsupported installed version")?;
     let latest = version(&metadata.version).context("Invalid update version")?;
-    let _lock = lock_state(&source.state_dir)?;
-    accept(&source.state_dir, &checkpoint, installed)?;
-    let path = if let Some(package) = package {
-        ensure!(latest > installed, "This version is already installed");
-        Some(stage(&source.state_dir, &metadata.archive, package)?)
-    } else {
+    {
+        let _lock = lock_state(&source.state_dir)?;
+        check_current(&metadata, now()?)?;
+        accept(&source.state_dir, &checkpoint, installed)?;
+    }
+    let path = if matches!(&options.operation, Operation::Check(_)) {
         None
+    } else {
+        ensure!(latest > installed, "This version is already installed");
+        let mut temp = NamedTempFile::new_in(&source.state_dir)?;
+        match &options.operation {
+            Operation::Stage { package, .. } => {
+                copy_verify(open_input(package)?, &metadata.archive, temp.as_file_mut())?
+            }
+            Operation::Download(_) => {
+                download(source, &metadata.archive, temp.as_file_mut()).await?
+            }
+            Operation::Check(_) => unreachable!(),
+        }
+        temp.as_file().sync_all()?;
+        Some(finalize(&source.state_dir, &metadata, &checkpoint, temp)?)
     };
     Ok(serde_json::json!({
         "available": latest > installed, "current_version": env!("CARGO_PKG_VERSION"),

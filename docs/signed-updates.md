@@ -15,13 +15,25 @@ pilsner --json update check --metadata channel.json \
 
 pilsner --json update stage --metadata channel.json --package downloaded.tar.gz \
   --trust-key update-key.pub --state-dir update-state
+
+pilsner --json update download --metadata-url https://updates.example/stable.json \
+  --trust-key update-key.pub --state-dir update-state
 ```
 
 Use `--metadata-url https://updates.example/stable.json` instead of
 `--metadata` to discover metadata directly over HTTPS. The endpoint must
-return the envelope without a redirect. Staging takes an already downloaded
-regular file. Keep the state directory and public key under local operator
-control; do not reset the checkpoint to make an older release pass.
+return the envelope without a redirect. `stage` takes an already downloaded
+regular file. `download` fetches the archive URL from authenticated metadata;
+it ignores ambient proxies, sends no credentials, and refuses redirects or
+partial and content-encoded responses. The archive is limited to the signed
+size (at most 1 GiB) and a two-minute transfer. Metadata is limited to 16 KiB.
+
+To use a private HTTPS origin, pass `--tls-ca-file ROOTS.pem` with
+independently trusted PEM CA certificates. This replaces the platform trust
+roots for update requests. HTTPS still checks the server name; the separately
+provisioned update public key still authenticates metadata. Keep the state
+directory and public key under local operator control; do not reset the
+checkpoint to make an older release pass.
 
 The envelope holds `payload` (unpadded base64url of the exact UTF-8 JSON)
 and `signature` (Ed25519 signature, 128 hex digits). Sign the bytes
@@ -38,9 +50,12 @@ An authenticated check advances the checkpoint even if an archive has not
 been staged. The CLI rejects a lower version or sequence, different
 metadata at an accepted sequence, a different channel, and expired or
 future metadata. It also rejects a version older than the running CLI.
-Incorrect or interrupted downloads do not create a staged archive. Staging
-is repeatable for matching bytes and never overwrites a different existing
-file. This protects a retained checkpoint; it cannot detect a still-current
+Incorrect or interrupted downloads do not create a staged archive. Both
+paths hash into a private temporary file and recheck expiry and the exact
+accepted checkpoint before publishing it. A newer checkpoint accepted
+during the transfer prevents the older archive from being published.
+Staging is repeatable for matching bytes and never overwrites a different
+existing file. This protects a retained checkpoint; it cannot detect a still-current
 older signed release on a first check, a restored checkpoint, or a
 compromised clock or signing key. Release signing, installation and rollback
 rehearsal are separate operational work.
