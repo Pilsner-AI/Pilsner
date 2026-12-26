@@ -49,6 +49,9 @@ pub(crate) struct Options {
     /// Disable relay connections while retaining any saved relayUrl. Stop a running relay first.
     #[arg(long)]
     no_relay: bool,
+    /// Disable automatic injection of bundled MCP tools into new agent launches.
+    #[arg(long)]
+    no_mcp: bool,
     /// Enable or disable speech using configured local commands. Ask preserves a saved choice.
     #[arg(long, value_enum)]
     voice: Option<Voice>,
@@ -246,6 +249,7 @@ async fn setup(home: &Path, options: Options, interactive: bool) -> Outcome<(sup
         verify_live_listener(ready)?;
     }
     if relay_choice.is_none()
+        && !options.no_mcp
         && options.voice.is_none()
         && hostnames.is_none()
         && let Some(ready) = ready
@@ -313,6 +317,11 @@ async fn setup(home: &Path, options: Options, interactive: bool) -> Outcome<(sup
         verify_live_relay(ready)?;
     }
     let voice = voice_choice(options.voice, interactive, &config, &document)?;
+    let tools = options.no_mcp.then(|| {
+        let mut tools = document.get("tools").cloned().unwrap_or_else(|| json!({}));
+        tools["enabled"] = json!(false);
+        tools
+    });
     let mut changed = false;
     let mut set = |key: &str, value: serde_json::Value| {
         if document.get(key) != Some(&value) {
@@ -324,7 +333,10 @@ async fn setup(home: &Path, options: Options, interactive: bool) -> Outcome<(sup
     if let Some(enabled) = relay_choice.filter(|_| relay_changed) {
         set("relayEnabled", json!(enabled));
     }
-    let reload = voice.is_some() || hostnames.is_some();
+    let reload = voice.is_some() || hostnames.is_some() || tools.is_some();
+    if let Some(tools) = tools {
+        set("tools", tools);
+    }
     if let Some(hostnames) = hostnames {
         set("hostnames", hostnames);
     }
@@ -373,6 +385,7 @@ async fn setup(_: &Path, options: Options, _: bool) -> Outcome<(super::Ready, bo
         options.relay_choice(),
         options.voice,
         options.hostnames,
+        options.no_mcp,
     );
     Err(Failure(
         "ONBOARD_UNSUPPORTED",
