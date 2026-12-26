@@ -27,7 +27,8 @@ import {
   expectNewWorkspaceProjectSelected,
   openGlobalNewWorkspaceComposer,
   openStartingRefPicker,
-  selectBranchInPicker,
+  searchAndSelectBranchInPicker,
+  selectNewWorkspaceProject,
   selectWorkspaceIsolation,
 } from "../support/helpers/new-workspace";
 import { gotoAppShell } from "../support/helpers/app";
@@ -490,6 +491,7 @@ test.describe("Composer autocomplete", () => {
       await gotoAppShell(page);
       await waitForSidebarHydration(page);
       await openGlobalNewWorkspaceComposer(page);
+      await selectNewWorkspaceProject(page, seeded);
 
       const input = composerLocator(page);
       await expect(input).toBeEditable({ timeout: 30_000 });
@@ -499,7 +501,7 @@ test.describe("Composer autocomplete", () => {
       });
 
       await openStartingRefPicker(page);
-      await selectBranchInPicker(page, "main");
+      await searchAndSelectBranchInPicker(page, "main");
       await expect(input).toBeFocused();
 
       await page.keyboard.type("/h");

@@ -2,6 +2,7 @@ import { execSync } from "node:child_process";
 import path from "node:path";
 import type { Page } from "@playwright/test";
 import { waitForTabBar } from "./launcher";
+import { connectSeedClient } from "./seed-client";
 import { selectWorkspaceInSidebar } from "./sidebar";
 import { createTempGitRepo, resolveTempRoot } from "./workspace";
 import {
@@ -38,6 +39,7 @@ export function createWithWorkspace(page: Page): WithWorkspaceHandle {
   const repos: Array<{ cleanup: () => Promise<void> }> = [];
   const worktrees: WorktreeRecord[] = [];
   const projectIds = new Set<string>();
+  const workspaceIds = new Set<string>();
 
   const withWorkspace: WithWorkspace = async (options) => {
     if (!client) {
@@ -75,6 +77,7 @@ export function createWithWorkspace(page: Page): WithWorkspaceHandle {
       throw new Error(created.error ?? `Failed to create workspace ${workspacePath}`);
     }
     const workspaceId = created.workspace.id;
+    workspaceIds.add(workspaceId);
     projectIds.add(created.workspace.projectId);
 
     return {
@@ -91,6 +94,32 @@ export function createWithWorkspace(page: Page): WithWorkspaceHandle {
   return {
     withWorkspace,
     cleanup: async () => {
+      if (client && process.env.PILSNER_E2E_BINARY && workspaceIds.size > 0) {
+        const owner = await connectSeedClient();
+        try {
+          // Rust keeps projects with live sessions. Close only sessions in this fixture.
+          const { entries } = await owner.fetchAgents({ scope: "active" });
+          for (const { agent } of entries) {
+            if (
+              workspaceIds.has(agent.workspaceId) &&
+              agent.provider === "mock" &&
+              agent.status === "running"
+            ) {
+              await owner.cancelAgent(agent.id);
+              await owner.waitForFinish(agent.id, 10_000);
+            }
+          }
+          for (const workspaceId of workspaceIds) {
+            const { terminals } = await owner.listTerminals(undefined, undefined, { workspaceId });
+            for (const terminal of terminals) {
+              const result = await owner.killTerminal(terminal.id);
+              if (result.error) throw new Error(result.error);
+            }
+          }
+        } finally {
+          await owner.close();
+        }
+      }
       if (client) {
         for (const projectId of projectIds) {
           await client.removeProject(projectId).catch(() => undefined);

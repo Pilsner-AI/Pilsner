@@ -24,13 +24,16 @@ export async function seedArchivedAgents(
   client: ArchivingClient,
   input: { cwd: string; workspaceId: string; titles: readonly string[] },
 ): Promise<ArchiveTabAgent[]> {
-  const agents = await Promise.all(
-    input.titles.map((title) =>
-      createMockIdleAgent(client, { cwd: input.cwd, workspaceId: input.workspaceId, title }),
-    ),
-  );
-  for (const agent of agents) {
+  const agents = [];
+  // Keep a large seed below the daemon's per-socket creation limit.
+  for (const title of input.titles) {
+    const agent = await createMockIdleAgent(client, {
+      cwd: input.cwd,
+      workspaceId: input.workspaceId,
+      title,
+    });
     await archiveAgentFromDaemon(client, agent.id);
+    agents.push(agent);
   }
   return agents;
 }

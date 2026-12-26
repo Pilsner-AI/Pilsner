@@ -47,6 +47,8 @@ async function fetchActiveAgentTitle(
 }
 
 test.describe("Workspace agent title handoff", () => {
+  test.use({ e2eFreshHost: Boolean(process.env.PILSNER_E2E_BINARY) });
+
   test("does not cover the agent pane while the optimistic create becomes authoritative", async ({
     page,
   }) => {

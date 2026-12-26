@@ -387,9 +387,13 @@ impl Host {
         }
         let title = opt("title")
             .or_else(|| {
-                opt("prompt")
-                    .filter(|s| !s.trim().is_empty())
-                    .map(|s| s.chars().take(60).collect())
+                opt("prompt").and_then(|prompt| {
+                    let line = prompt
+                        .lines()
+                        .map(str::trim)
+                        .find(|line| !line.is_empty())?;
+                    Some(line.chars().take(60).collect())
+                })
             })
             .or_else(|| (!parts.is_empty()).then(|| "Attached context".into()))
             .unwrap_or_else(|| "New conversation".into());
