@@ -76,16 +76,30 @@ jobs:
             done
           }
           retry git fetch "${fetch[@]}" origin "$GITHUB_SHA"
-          if ! git config --bool --get core.sparseCheckout | grep -qx true; then
-            # Retry only the interrupted batch on runners with unreliable large transfers.
+          archive_checkout() {
+            # Fetch the verifier from the pinned Git tree, never from the archive.
+            git cat-file blob "$GITHUB_SHA:scripts/ci/archive_blobs.py" > .git/archive_blobs.py || return 1
+            printf 'Authorization: Bearer %s\n' "$CHECKOUT_TOKEN" |
+              curl -q --silent --show-error --fail --location --proto '=https' --header @- \
+                --connect-timeout 15 --max-time 180 --max-filesize 134217728 --retry 1 --retry-all-errors \
+                --output .git/source.tar.gz "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" || return 1
+            env -u CHECKOUT_TOKEN -u GIT_ASKPASS GIT_NO_LAZY_FETCH=1 \
+              python3 -IB .git/archive_blobs.py "$GITHUB_SHA" .git/source.tar.gz
+          }
+          if [[ "$GITHUB_JOB" != route && "${GITHUB_API_URL:-}" == https://api.github.com ]] && archive_checkout; then
+            # All paths and modes still come from the exact commit, including sparse jobs.
+            export GIT_NO_LAZY_FETCH=1
+          elif ! git config --bool --get core.sparseCheckout | grep -qx true; then
+            echo 'Using Git blob batches for checkout'
             git ls-tree -r "$GITHUB_SHA" | awk '$2 == "blob" { print $3 }' |
-              LC_ALL=C sort -u | split -l 512 - .git/checkout-batch-
+              LC_ALL=C sort -u | split -l 128 - .git/checkout-batch-
             fetch_batch() {
               git -c fetch.negotiationAlgorithm=noop fetch --quiet --no-tags --no-write-fetch-head \
                 --no-recurse-submodules --filter=blob:none --stdin origin < "$1"
             }
             for batch in .git/checkout-batch-*; do retry fetch_batch "$batch"; done
           fi
+          rm -f .git/source.tar.gz .git/archive_blobs.py
           retry git switch --quiet --detach "$GITHUB_SHA"
           test "$(git rev-parse --verify HEAD)" = "$GITHUB_SHA"
           echo "directory=$root" >> "$GITHUB_OUTPUT"
