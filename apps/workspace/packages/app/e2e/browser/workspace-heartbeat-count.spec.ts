@@ -6,6 +6,7 @@ import {
   type MockAgentWorkspace,
 } from "../support/helpers/mock-agent";
 import { getServerId } from "../support/helpers/server-id";
+import { startSidebarWait } from "../support/helpers/sidebar-status-fixture";
 import {
   addHeartbeat,
   deleteHeartbeat,
@@ -128,20 +129,26 @@ test.describe("Heartbeats on the workspace row", () => {
     seeded.push(other);
     await openAgentRoute(page, { workspaceId: other.workspaceId, agentId: other.agentId });
 
-    // The command's timer starts when the agent is seeded, so seed it once the app is open.
+    const rustHost = Boolean(process.env.PILSNER_E2E_BINARY);
     const subject = await seedMockAgentWorkspace({
       repoPrefix: "heartbeat-waiting-",
       title: "Waiting subject",
-      initialPrompt: "Please start a background shell command for 90000ms.",
+      initialPrompt: rustHost
+        ? "Finish this turn."
+        : "Please start a background shell command for 90000ms.",
     });
     seeded.push(subject);
-    await addHeartbeat(subject, "Check CI");
-
-    const row = workspaceRow(page, subject.workspaceId);
-    await expect(row.getByTestId("workspace-status-indicator-waiting")).toBeVisible({
-      timeout: 30_000,
-    });
-    await expect(waitingCount(page, subject.workspaceId)).toHaveText("1");
-    await expect(workspaceHeartbeatCount(page, subject.workspaceId)).toHaveText("1");
+    const stopWait = rustHost ? await startSidebarWait(subject) : undefined;
+    try {
+      await addHeartbeat(subject, "Check CI");
+      const row = workspaceRow(page, subject.workspaceId);
+      await expect(row.getByTestId("workspace-status-indicator-waiting")).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(waitingCount(page, subject.workspaceId)).toHaveText("1");
+      await expect(workspaceHeartbeatCount(page, subject.workspaceId)).toHaveText("1");
+    } finally {
+      await stopWait?.();
+    }
   });
 });

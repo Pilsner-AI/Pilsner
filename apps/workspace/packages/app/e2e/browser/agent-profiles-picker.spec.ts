@@ -1,4 +1,5 @@
 import { expect, test } from "../support/fixtures";
+import { syntheticProviderHostConfig } from "../support/helpers/synthetic-provider-host";
 import {
   applyProfileFromPicker,
   closeModelPicker,
@@ -49,21 +50,23 @@ const PROFILE_SUMMARY = "Mock Load Test · One minute stream · Approval test";
 // Isolate this suite to the sole mock provider so it tests single-provider picker
 // behavior deterministically regardless of which CLIs are installed on the host.
 test.use({
-  e2eDaemonConfig: {
-    version: 1,
-    agents: {
-      providers: {
-        claude: { enabled: false },
-        codex: { enabled: false },
-        copilot: { enabled: false },
-        opencode: { enabled: false },
-        pi: { enabled: false },
-        omp: { enabled: false },
-        antigravity: { enabled: false },
-        hoplite: { enabled: false },
+  e2eDaemonConfig: process.env.PILSNER_E2E_BINARY
+    ? syntheticProviderHostConfig({ claude: { disabled: true } })
+    : {
+        version: 1,
+        agents: {
+          providers: {
+            claude: { enabled: false },
+            codex: { enabled: false },
+            copilot: { enabled: false },
+            opencode: { enabled: false },
+            pi: { enabled: false },
+            omp: { enabled: false },
+            antigravity: { enabled: false },
+            hoplite: { enabled: false },
+          },
+        },
       },
-    },
-  },
 });
 
 test.describe("Agent profiles in the model picker", () => {

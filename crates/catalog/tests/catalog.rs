@@ -322,7 +322,10 @@ assert not sys.stdin.readline()
     context.timeout = Duration::from_millis(200);
     let entry = codex(catalog.refresh(&context, "fallback").await);
     assert_eq!(entry.status, Status::Ready);
-    assert!(entry.error.unwrap().contains("timed out"));
+    assert_eq!(
+        entry.error.unwrap(),
+        format!("Timed out refreshing {} after 200ms", entry.label)
+    );
     assert_eq!(entry.fetched_at, fetched);
     assert_eq!(entry.models.len(), 2);
 }

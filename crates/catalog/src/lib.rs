@@ -408,7 +408,8 @@ impl Catalog {
         profiles: Option<&[String]>,
     ) -> ProviderSnapshot {
         let request_id = request_id.into();
-        let deadline = tokio::time::Instant::now() + context.timeout.min(Duration::from_secs(30));
+        let budget = context.timeout.min(Duration::from_secs(30));
+        let deadline = tokio::time::Instant::now() + budget;
         let Ok(_gate) = tokio::time::timeout_at(deadline, self.refresh_gate.lock()).await else {
             return self.snapshot(context, request_id);
         };
@@ -452,7 +453,11 @@ impl Catalog {
                         {
                             Ok(Ok(found)) => Ok(found),
                             Ok(Err(err)) => Err(err.to_string()),
-                            Err(_) => Err("Provider catalog probe timed out".to_owned()),
+                            Err(_) => Err(format!(
+                                "Timed out refreshing {} after {}ms",
+                                profile.label.as_deref().unwrap_or(&id),
+                                budget.as_millis()
+                            )),
                         }
                     };
                     (id, executable, result)

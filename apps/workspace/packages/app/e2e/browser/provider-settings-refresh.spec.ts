@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { Locator } from "@playwright/test";
 import { expect, test, type Page } from "../support/fixtures";
+import { syntheticProviderHostConfig } from "../support/helpers/synthetic-provider-host";
 import { clickNewChat, gotoWorkspace } from "../support/helpers/launcher";
 import { expectComposerVisible } from "../support/helpers/composer";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
@@ -28,6 +29,9 @@ async function openProviderSettingsFromModelSelector(page: Page) {
   await page.getByTestId("agent-controls-model").click();
   await expect(page.getByTestId("mobile-model-page")).toBeVisible({ timeout: 10_000 });
 
+  if (process.env.PILSNER_E2E_BINARY) {
+    await page.getByTestId("model-provider-picker-ready").click();
+  }
   await page.getByRole("button", { name: /Open .* settings/ }).click();
   await expect(page.getByTestId("provider-settings-sheet")).toBeVisible({ timeout: 10_000 });
 }
@@ -170,6 +174,9 @@ test.describe("provider settings overlay stack", () => {
       await expect(selector).toBeVisible();
 
       const settingsButton = page.getByTestId("selector-header-settings-mock");
+      if (process.env.PILSNER_E2E_BINARY) {
+        await page.getByTestId("model-provider-mock").click();
+      }
       await settingsButton.click();
 
       const settings = page.getByTestId("provider-settings-sheet");
@@ -240,24 +247,44 @@ async function expectErrorHasSideGutters(page: Page) {
 }
 
 test.use({
-  e2eDaemonConfig: {
-    version: 1,
-    agents: {
-      catalogRefreshTimeoutMs: 2000,
-      providers: {
+  e2eDaemonConfig: process.env.PILSNER_E2E_BINARY
+    ? syntheticProviderHostConfig({
+        "picker-ready": {
+          adapter: "pi",
+          label: "Pi fixture",
+          command: process.execPath,
+          args: [path.resolve("e2e/fixtures/fake-pi-rpc.mjs")],
+          probe: true,
+        },
         "picker-timeout": {
-          extends: "pi",
+          adapter: "pi",
           label: "Pi timeout",
-          enabled: true,
-          command: [
-            process.execPath,
+          command: process.execPath,
+          args: [
             path.resolve("e2e/fixtures/fake-pi-rpc.mjs"),
             "--stall-model-discovery",
           ],
+          probe: true,
+        },
+      })
+    : {
+        version: 1,
+        agents: {
+          catalogRefreshTimeoutMs: 2000,
+          providers: {
+            "picker-timeout": {
+              extends: "pi",
+              label: "Pi timeout",
+              enabled: true,
+              command: [
+                process.execPath,
+                path.resolve("e2e/fixtures/fake-pi-rpc.mjs"),
+                "--stall-model-discovery",
+              ],
+            },
+          },
         },
       },
-    },
-  },
 });
 
 test.describe("model discovery timeout", () => {
