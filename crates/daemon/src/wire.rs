@@ -380,6 +380,7 @@ async fn authenticate(
         "fileByteWrites":true,
         "fsEntryOps":true,
         "fsEntryDuplicate":true,
+        "canonicalSubmittedPrompts":true,
         "timelineRewindOperations":hello["capabilities"]["timeline_rewind_operations"]==true,
     });
     for name in [
