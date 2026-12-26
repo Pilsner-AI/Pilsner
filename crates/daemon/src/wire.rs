@@ -6,6 +6,7 @@ mod archive;
 mod attention;
 pub(super) mod background_work;
 mod branches;
+pub(super) mod browser_hosts;
 mod checkout;
 mod checkout_status;
 mod close_items;
@@ -264,6 +265,7 @@ struct Admission {
     origin: Origin,
     identity: Option<String>,
     desktop_issuer: bool,
+    desktop_host: bool,
     local_owner: bool,
     password_lease: Option<password::Lease>,
 }
@@ -622,6 +624,7 @@ async fn authenticate(
         origin,
         identity: session,
         desktop_issuer,
+        desktop_host: grant.is_some(),
         local_owner,
         password_lease,
     })
@@ -1236,6 +1239,7 @@ pub(super) async fn session(
         origin,
         identity,
         desktop_issuer,
+        desktop_host,
         local_owner,
         mut password_lease,
     }) = authenticate(&mut ws, &h, upgrade).await
@@ -1256,6 +1260,8 @@ pub(super) async fn session(
     let mut creations = creation::Requests::new();
     let mut waits = finish::Waits::default();
     let mut archives = archive::Archives::default();
+    let mut browser_host = browser_hosts::Socket::default();
+    let mut browser_requests = tokio::task::JoinSet::new();
     let mut refresh = tokio::time::interval(Duration::from_secs(2));
     refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut revalidate = tokio::time::interval(Duration::from_secs(5));
@@ -1411,6 +1417,14 @@ pub(super) async fn session(
             },
             frame=routes.next(&h,&principal,local_owner)=>{
                 if send(&mut ws,frame).await.is_err(){break;}
+            },
+            job=browser_host.next()=>{
+                if let Some(frame)=job.frame(&h,&principal,desktop_host)
+                    && send(&mut ws,frame).await.is_err(){break;}
+            },
+            result=browser_requests.join_next(),if !browser_requests.is_empty()=>{
+                if let Some(Ok(reply))=result
+                    && (authorized("connect",&Value::Null).is_err() || send(&mut ws,reply).await.is_err()){break;}
             },
             result=hub_requests.jobs.join_next(),if !hub_requests.jobs.is_empty()=>{
                 let Some(Ok(reply))=result else{break};
@@ -1973,17 +1987,21 @@ pub(super) async fn session(
                                     && send(&mut ws,reply).await.is_err(){break;}
                                 continue;
                             }
-                            Some("browser.host.register.request") => {
-                                let kind="browser.host.register.request";
-                                let (id,code,error)=if !pairing::valid_id(&m["requestId"]) || text.len()>16*1024 {
-                                    (&Value::Null,"invalid_request","Invalid browser host registration.")
-                                } else if !local_owner || principal.origin!=Origin::Local
-                                    || principal.check(h.policy.as_ref(),kind,&Value::Null).is_err() {
-                                    (&m["requestId"],"forbidden","Browser host registration is forbidden.")
+                            Some(browser_hosts::REGISTER) => {
+                                let reply=browser_host.register(&h,&principal,desktop_host,m,text.len());
+                                if send(&mut ws,reply).await.is_err(){break;}
+                                continue;
+                            }
+                            Some(browser_hosts::RESPONSE) => {
+                                browser_host.respond(&h,&principal,desktop_host,m,text.len());
+                                continue;
+                            }
+                            Some(browser_hosts::LIST) => {
+                                if browser_requests.len()>=4 || text.len()>4096 {
+                                    if send(&mut ws,browser_hosts::busy(m)).await.is_err(){break;}
                                 } else {
-                                    (&m["requestId"],"unsupported_capability","Browser hosting is unavailable.")
-                                };
-                                if send(&mut ws,catalog_error(kind,id,code,error)).await.is_err(){break;}
+                                    browser_requests.spawn(browser_hosts::list(h.clone(),principal.clone(),local_owner,m.clone()));
+                                }
                                 continue;
                             }
                             Some(kind) if paired_hosts::handles(kind) => {
@@ -2332,6 +2350,7 @@ pub(super) async fn session(
                         if let Some(id)=m["subscriptionId"].as_str(){
                             if kind=="subscription.release.request"{
                                 routes.release(id);
+                                browser_host.release(id);
                                 subs.release(id);
                                 presence.enable(subs.wants_alerts(),subs.wants_terminal_alerts());
                             }
