@@ -150,8 +150,17 @@ def exercise(binary, root):
         receipt = automation("run-once", job_id)
         assert receipt["status"] == "accepted", receipt
         assert cli("wait", caller)["status"] == "idle"
-        messages = [row for row in cli("logs", caller) if row["kind"] == "user_message"]
-        assert len(messages) == 1 and common["prompt"] in json.dumps(messages)
+        rows = cli("logs", caller)
+        markers = [row["data"] for row in rows
+                   if row["kind"] == "tool_call" and row["data"]["name"] == "heartbeat"]
+        assert len(markers) == 1, rows
+        assert markers[0]["detail"]["label"] == job["name"], markers
+        assert not any(row["kind"] == "user_message" for row in rows), rows
+        # The synthetic Codex provider echoes the exact prompt it received.
+        reply = "".join(row["data"]["text"] for row in rows
+                        if row["kind"] == "text_delta"
+                        and row["data"]["turnId"] == markers[0]["turnId"])
+        assert reply == common["prompt"], (reply, markers)
 
         updated = call(
             "create_heartbeat", **launch, **{**common, "prompt": "updated heartbeat"},
