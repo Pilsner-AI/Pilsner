@@ -167,8 +167,11 @@ async fn checkout_authority_blocks_history_stash_and_success_receipt_replay() ->
     let diff = exchange(&mut client, &file).await?;
     assert_eq!(diff["file"]["path"], "tracked.txt");
     assert_eq!(
-        diff["file"]["hunks"][0]["lines"][0]["content"],
-        ORIGINAL.trim_end()
+        diff["file"]["hunks"][0]["lines"],
+        json!([
+            {"type":"header","content":"@@ -0,0 +1 @@"},
+            {"type":"add","content":ORIGINAL.trim_end()}
+        ])
     );
     let tracked = cwd.join("tracked.txt");
     fs::write(&tracked, STASHED)?;

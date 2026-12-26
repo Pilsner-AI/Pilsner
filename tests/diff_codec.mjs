@@ -103,7 +103,7 @@ async function checkHistory(client, history, sent, incoming, features) {
   assert.deepEqual([committed?.path, committed?.isNew, committed?.additions, committed?.deletions],
     [path, true, 1, 0]);
   assert.deepEqual(committed.hunks.flatMap(({ lines }) => lines.map(({ type, content }) => [type, content])),
-    [["add", "from second parent"]]);
+    [["header", "@@ -0,0 +1 @@"], ["add", "from second parent"]]);
   for (const method of ["checkout.commits.list", "checkout.commits.file_diff"]) {
     const request = sent.find(({ type }) => type === method + ".request");
     assert.ok(request, "Missing SDK request for " + method);
