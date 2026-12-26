@@ -16,7 +16,9 @@ import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-
 import { userScrollsTimelineToHistoryStart } from "../support/helpers/timeline-pagination";
 import {
   closeWorkspaceAgentTab,
+  createMockIdleAgent,
   fetchAgentArchivedAt,
+  openArchivedAgent,
   primeAdditionalPage,
   resetSeededPageState,
 } from "../support/helpers/archive-tab";
@@ -221,8 +223,14 @@ test.describe("Agent message rewind", () => {
       });
 
       await test.step("the archived chat shows the rewound conversation", async () => {
+        // Keep the workspace open while archiving this conversation.
+        await createMockIdleAgent(agent.client, {
+          cwd: agent.cwd,
+          workspaceId: agent.workspaceId,
+          title: "Keep the workspace open",
+        });
         await archiveAgentByClosingTab(page, agent);
-        await openAgentRoute(page, agent);
+        await openArchivedAgent(page, { agentId: agent.agentId });
         await expect(page.getByText("This agent is archived", { exact: true })).toBeVisible({
           timeout: 30_000,
         });
