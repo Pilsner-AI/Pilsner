@@ -1,5 +1,6 @@
 import { test } from "../support/fixtures";
 import {
+  cleanupStatusProject,
   expandStatusProject,
   expectCollapsedProjectStatus,
   expectProjectStatusHidden,
@@ -29,6 +30,6 @@ test("a collapsed project surfaces its most urgent hidden workspace status", asy
     await expectWorkspaceStatus(page, "Working workspace", "running");
     await expectWorkspaceStatus(page, "Needs input workspace", "needs_input");
   } finally {
-    await project.seed.cleanup().catch(() => undefined);
+    await cleanupStatusProject(project);
   }
 });

@@ -441,6 +441,7 @@ test.describe("Workspace model regressions", () => {
     const seeded = await seedWorkspace({
       repoPrefix: "workspace-same-cwd-permission-",
     });
+    let permissionAgentId: string | undefined;
 
     try {
       const secondWorkspace = await seeded.client.createWorkspace({
@@ -461,6 +462,7 @@ test.describe("Workspace model regressions", () => {
         model: "ten-second-stream",
       });
       await seeded.client.sendAgentMessage(agent.id, "Emit synthetic plan approval.");
+      permissionAgentId = agent.id;
       const parked = await seeded.client.waitForFinish(agent.id, 15_000);
       expect(parked.status).toBe("permission");
 
@@ -542,7 +544,14 @@ test.describe("Workspace model regressions", () => {
         buckets: ["running", "needs_input", "attention"],
       });
     } finally {
-      await seeded.cleanup();
+      try {
+        if (process.env.PILSNER_E2E_BINARY && permissionAgentId) {
+          await seeded.client.cancelAgent(permissionAgentId);
+          await seeded.client.waitForFinish(permissionAgentId, 10_000);
+        }
+      } finally {
+        await seeded.cleanup();
+      }
     }
   });
 

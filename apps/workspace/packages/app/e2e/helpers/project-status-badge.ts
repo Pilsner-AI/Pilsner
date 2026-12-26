@@ -6,6 +6,7 @@ import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 export interface StatusProject {
   seed: SeededWorkspace;
   needsInputWorkspaceId: string;
+  agentIds: string[];
 }
 
 export async function seedStatusProject(): Promise<StatusProject> {
@@ -21,7 +22,20 @@ export async function seedStatusProject(): Promise<StatusProject> {
     await seed.cleanup();
     throw new Error(created.error ?? "Failed to create the needs-input workspace");
   }
-  return { seed, needsInputWorkspaceId: created.workspace.id };
+  return { seed, needsInputWorkspaceId: created.workspace.id, agentIds: [] };
+}
+
+export async function cleanupStatusProject(project: StatusProject): Promise<void> {
+  try {
+    if (process.env.PILSNER_E2E_BINARY) {
+      for (const agentId of project.agentIds) {
+        await project.seed.client.cancelAgent(agentId);
+        await project.seed.client.waitForFinish(agentId, 10_000);
+      }
+    }
+  } finally {
+    await project.seed.cleanup();
+  }
 }
 
 export async function openAndCollapseStatusProject(
@@ -41,19 +55,20 @@ export async function expandStatusProject(page: Page, project: StatusProject): P
 }
 
 export async function startWorkingWorkspace(project: StatusProject): Promise<void> {
-  await project.seed.client.createAgent({
+  const agent = await project.seed.client.createAgent({
     provider: "mock",
     cwd: project.seed.repoPath,
     workspaceId: project.seed.workspaceId,
     title: "Working agent",
     modeId: "load-test",
-    model: "thirty-minute-stream",
+    model: process.env.PILSNER_E2E_BINARY ? "five-minute-stream" : "thirty-minute-stream",
     initialPrompt: "keep streaming for the test",
   });
+  project.agentIds.push(agent.id);
 }
 
 export async function startNeedsInputWorkspace(project: StatusProject): Promise<void> {
-  await project.seed.client.createAgent({
+  const agent = await project.seed.client.createAgent({
     provider: "mock",
     cwd: project.seed.repoPath,
     workspaceId: project.needsInputWorkspaceId,
@@ -62,6 +77,7 @@ export async function startNeedsInputWorkspace(project: StatusProject): Promise<
     model: "thirty-minute-stream",
     initialPrompt: "emit a synthetic plan approval",
   });
+  project.agentIds.push(agent.id);
 }
 
 export async function expectCollapsedProjectStatus(
