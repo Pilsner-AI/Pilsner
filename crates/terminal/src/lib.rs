@@ -5,6 +5,8 @@ mod activity_http;
 mod keys;
 mod manager;
 mod wire;
+#[cfg(unix)]
+mod zsh;
 
 pub use activity::{
     TerminalActivity, TerminalActivityAttentionReason, TerminalActivityState,

@@ -1179,6 +1179,9 @@ pub async fn serve_worker(
         endpoint,
         token: token.clone(),
     };
+    let (manager, _activity_server) = crate::activity_http::serve().await?;
+    #[cfg(unix)]
+    let manager = manager.with_zsh_startup(crate::zsh::Startup::create(parent)?);
     write_record(&record, &owner)?;
     #[cfg(unix)]
     drop(publishing);
@@ -1192,7 +1195,6 @@ pub async fn serve_worker(
         REGISTRATION_INTERVAL,
     );
     registrations.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let (manager, _activity_server) = crate::activity_http::serve().await?;
     let connections = Arc::new(Semaphore::new(128));
     let (drained, mut completion) = mpsc::channel(1);
     tokio::pin!(stop);

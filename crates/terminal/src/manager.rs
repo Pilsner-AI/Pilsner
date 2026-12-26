@@ -375,6 +375,7 @@ pub struct TerminalManager(
     Arc<Mutex<State>>,
     broadcast::Sender<TerminalActivityUpdate>,
     Option<Arc<str>>,
+    #[cfg(unix)] Option<Arc<crate::zsh::Startup>>,
 );
 
 /// An authenticated caller's reversible reservation of this worker's complete roster.
@@ -454,7 +455,13 @@ impl Drop for Closing {
 
 impl Default for TerminalManager {
     fn default() -> Self {
-        Self(Arc::default(), broadcast::channel(256).0, None)
+        Self(
+            Arc::default(),
+            broadcast::channel(256).0,
+            None,
+            #[cfg(unix)]
+            None,
+        )
     }
 }
 
@@ -541,7 +548,16 @@ impl TerminalManager {
     }
 
     pub(crate) fn with_activity_url(url: String) -> Self {
-        Self(Arc::default(), broadcast::channel(256).0, Some(url.into()))
+        Self {
+            2: Some(url.into()),
+            ..Self::default()
+        }
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn with_zsh_startup(mut self, startup: crate::zsh::Startup) -> Self {
+        self.3 = Some(Arc::new(startup));
+        self
     }
 
     pub(crate) fn subscribe_activity(&self) -> broadcast::Receiver<TerminalActivityUpdate> {
@@ -708,6 +724,17 @@ impl TerminalManager {
         cmd.args(&options.args);
         for (key, value) in &options.env {
             cmd.env(key, value);
+        }
+        #[cfg(unix)]
+        if !script
+            && options.args.is_empty()
+            && options
+                .program
+                .file_name()
+                .is_some_and(|name| name == "zsh")
+            && let Some(startup) = &self.3
+        {
+            startup.configure(&mut cmd);
         }
         let id = uuid::Uuid::new_v4().to_string();
         let activity_token = self
