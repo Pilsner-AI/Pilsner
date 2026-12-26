@@ -87,6 +87,9 @@ pub enum HostCommand {
         /// Use "-" to read a fresh invitation for the same host, relay and scope.
         #[arg(long, value_name = "-")]
         connection: Option<String>,
+        /// Move the registration to a different host using its verified invitation.
+        #[arg(long, requires = "connection")]
+        replace_identity: bool,
         /// Name the newly granted device. The old grant can be revoked by the host owner.
         #[arg(long)]
         name: Option<String>,
@@ -206,6 +209,7 @@ pub async fn execute(home: &Path, cmd: HostCommand) -> Result<Value> {
         HostCommand::Update {
             host,
             connection,
+            replace_identity,
             name,
             label,
             meta,
@@ -229,6 +233,18 @@ pub async fn execute(home: &Path, cmd: HostCommand) -> Result<Value> {
                     .as_deref()
                     .context("--connection requires --name for the new device")?;
                 let text = read_invitation()?;
+                if replace_identity {
+                    let review = pilsner_host_links::PairingReview::parse(text.trim())?;
+                    if let Ok(current) = read_endpoint(home) {
+                        ensure!(
+                            review.server_id() != current.server_id,
+                            "cannot pair this host with itself"
+                        );
+                    }
+                    return Ok(json!(
+                        registry()?.replace_destination(&host, review, name).await?
+                    ));
+                }
                 return Ok(json!(
                     registry()?
                         .rotate_connection(&host, text.trim(), name)

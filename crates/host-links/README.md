@@ -120,6 +120,17 @@ Repeat either metadata flag for more keys. An empty label clears it; an empty
 metadata value stores an empty string. These changes leave pairing and grants
 in place. Metadata is local text, not a place to store passwords or tokens.
 
+Use `pilsner host update HOST --connection - --name Laptop` to renew a grant.
+Provide the fresh invitation on standard input. The server ID, relay, host key
+and scope must match. To move a registration to a *different* server ID,
+verify the new host's invitation privately and add `--replace-identity`.
+This requires a new grant of the same scope. The destination must not already
+be registered, and the original registration must be enabled. The new host ID
+replaces the old ID in the local directory; the label and metadata stay local.
+This does not revoke the old grant. Revoke it on the original host separately.
+Use a separate command to change the label or metadata. A changed key on the
+same server ID still requires forgetting and independently pairing that host.
+
 `pilsner host disable HOST` keeps the local registration visible and blocks new
 outbound attempts. `pilsner host enable HOST` reuses its existing grant and
 settings. These commands affect this local registry; they do not revoke grants

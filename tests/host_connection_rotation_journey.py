@@ -49,7 +49,7 @@ def exercise(binary, root):
         configure(other, initial)
         with FixtureHost(binary, host, env) as daemon, FixtureHost(binary, other, env) as stranger:
             endpoint = daemon.start()
-            stranger.start()
+            other_id = stranger.start()["serverId"]
             saved = cli(viewer, "host", "add", "-", "--name", "original", "--label", "Keeper",
                         "--meta", "purpose=rotation", token=issue(host, "observe"))
             server = saved["id"]
@@ -98,6 +98,33 @@ def exercise(binary, root):
             assert daemon.restart()["serverId"] == server
             rotate(issue(host, "observe"), fail="different pinned relay endpoint")
             assert cli(viewer, "host", "inspect", server) == updated
+
+            def replace(token, **kwargs):
+                return cli(viewer, "host", "update", server, "--connection", "-", "--name",
+                           "new-destination", "--replace-identity", token=token, **kwargs)
+
+            cli(viewer, "host", "update", server, "--replace-identity", fail="--connection")
+            replace(issue(host, "observe"), fail="different host ID")
+            replace(issue(other, "interact"), fail="invitation was rejected")
+            assert cli(other, "host", "devices") == []
+            assert cli(viewer, "host", "inspect", server) == updated
+
+            cli(viewer, "host", "add", "-", "--name", "collision", token=issue(other, "observe"))
+            incoming = issue(other, "observe")
+            replace(incoming, fail="already registered")
+            assert len(cli(other, "host", "devices")) == 1
+            cli(viewer, "host", "rm", other_id)
+            cli(viewer, "host", "disable", server)
+            replace(incoming, fail="disabled")
+            cli(viewer, "host", "enable", server)
+            replace(incoming, fail="outside an agent", extra={"PILSNER_AGENT_ID": "agt_fixture"})
+            moved = replace(incoming)
+            assert moved == {**saved, "id": other_id, "device_id": moved["device_id"]}
+            assert moved["device_id"] != updated["device_id"]
+            cli(viewer, "host", "inspect", server, fail="unknown registered host")
+            assert cli(viewer, "host", "inspect", other_id) == moved
+            assert cli(viewer, "host", "status", other_id)["serverId"] == other_id
+            assert len(cli(other, "host", "devices")) == 2
     finally:
         for process in relays:
             if process.poll() is None:
@@ -105,6 +132,7 @@ def exercise(binary, root):
                 process.wait(timeout=10)
             process.stderr.close()
     print("PASS: one-time rotation preserves the host pin, relay, scope, label and metadata")
+    print("PASS: explicit identity replacement preserves scope and rejects collisions before redemption")
 
 
 if __name__ == "__main__":

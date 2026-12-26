@@ -873,6 +873,69 @@ impl Registry {
         Ok(result)
     }
 
+    /// Authorize a distinct destination, without sending the old device grant
+    /// or allowing its access level to change. Ordinary rotation never calls this.
+    pub async fn replace_destination(
+        &self,
+        id: &str,
+        review: PairingReview,
+        device_name: &str,
+    ) -> Result<HostDetails> {
+        valid_id(id)?;
+        check_name(device_name)?;
+        let invite = review.0;
+        ensure!(
+            invite.host_id != id,
+            "replacement requires a different host ID"
+        );
+        let directory = self.private_dir.clone();
+        let _admission =
+            tokio::task::spawn_blocking(move || registration_lock(&directory)).await??;
+        let previous = {
+            let mut db = lock(&self.db)?;
+            let tx = db.transaction()?;
+            let previous = load_enabled_host(&tx, id)?;
+            let before = registration::directory_budget(&tx)?;
+            // Check collision and size before spending a one-use invitation.
+            ensure!(
+                tx.execute(
+                    "UPDATE OR IGNORE hosts SET id=?2 WHERE id=?1",
+                    params![id, invite.host_id]
+                )? == 1,
+                "destination is already registered"
+            );
+            registration::check_directory_change(&tx, before)?;
+            tx.rollback()?;
+            previous
+        };
+        ensure!(invite.expires > now()?, "invitation has expired");
+        let next = LinkClient::redeem(&invite, device_name, Some(previous.info.scope)).await?;
+        let mut db = lock(&self.db)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        ensure_enabled(&tx, id, &previous.info.device_id)?;
+        let before = registration::directory_budget(&tx)?;
+        ensure!(
+            tx.execute(
+                "UPDATE OR IGNORE hosts SET id=?2,relay=?3,key=?4,device_id=?5,secret=?6,
+             observation=NULL,observed_at=NULL WHERE id=?1",
+                params![
+                    id,
+                    next.info.id,
+                    next.info.relay.to_string(),
+                    next.key.as_slice(),
+                    next.info.device_id,
+                    next.secret
+                ],
+            )? == 1,
+            "destination is already registered"
+        );
+        registration::check_directory_change(&tx, before)?;
+        let result =
+            read_details(&tx, REGISTRY_VERSION, &next.info.id)?.context("replacement not saved")?;
+        tx.commit()?;
+        Ok(result)
+    }
+
     pub async fn connect(&self, id: &str) -> Result<LinkClient> {
         valid_id(id)?;
         let saved = {
