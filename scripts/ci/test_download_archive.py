@@ -36,16 +36,19 @@ class Response:
 
 
 class ResumableServer:
-    def __init__(self, payload):
+    def __init__(self, payload, ignore_range=False):
         self.payload = payload
         self.requests = []
+        self.ignore_range = ignore_range
 
     def __call__(self, request, timeout):
         del timeout
         range_header = request.get_header("Range")
         self.requests.append(range_header)
-        if not range_header:
+        if not range_header or self.ignore_range:
             body = self.payload[: len(self.payload) // 2]
+            if self.ignore_range:
+                body = self.payload
             return Response(200, {"Content-Length": str(len(self.payload))}, body)
         start = int(range_header.removeprefix("bytes=").removesuffix("-"))
         return Response(
@@ -99,6 +102,16 @@ class DownloadArchiveTest(unittest.TestCase):
             self.assertEqual(output.read_bytes(), self.payload)
             self.assertIsNotNone(server.requests[0])
             self.assertIn(None, server.requests[1:])
+
+    def test_ignored_range_restarts_from_a_full_response(self):
+        server = ResumableServer(self.payload, ignore_range=True)
+        with tempfile.TemporaryDirectory(dir=self.root) as directory, patch.object(download_archive, "urlopen", server):
+            output = Path(directory) / "source.tar.gz"
+            output.with_name(output.name + ".partial").write_bytes(b"partial")
+            download_archive.download(self.url, output)
+            self.assertEqual(output.read_bytes(), self.payload)
+            self.assertTrue(server.requests[0].startswith("bytes="))
+            self.assertIsNone(server.requests[1])
 
     def test_github_url_validation(self):
         with tempfile.TemporaryDirectory(dir=self.root) as directory:

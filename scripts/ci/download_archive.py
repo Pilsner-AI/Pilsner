@@ -41,6 +41,13 @@ def download(url: str, output: Path) -> None:
             with urlopen(Request(url, headers=headers), timeout=120) as response:
                 status = getattr(response, "status", response.getcode())
                 if offset and status != 206:
+                    if status == 200:
+                        # Some codeload edges ignore Range. A full response is
+                        # safe only after discarding the incomplete partial.
+                        temporary.unlink(missing_ok=True)
+                        offset = 0
+                        total = None
+                        continue
                     raise ValueError("archive server did not honor range")
                 if status == 206:
                     match = re.match(r"bytes (\d+)-(\d+)/(\d+)", response.headers.get("Content-Range", ""))
