@@ -114,7 +114,7 @@ ALLOW = [
     "tests/service_journey.py", "tests/service_fixture.py", "tests/script_cli_journey.py",
     "tests/rewind_journey.py", "tests/rewind_provider.py", "docs/codex-rollback.md",
     "tests/rewind_epoch_journey.py", "tests/rewind_epoch_codec.mjs",
-    "docs/provider-usage.md", "docs/provider-snapshots.md",
+    "docs/provider-usage.md", "docs/provider-snapshots.md", "docs/provider-updates.md",
     "docs/acp-discovery.md", "docs/provider-thinking.md", "docs/provider-commands.md",
     "tests/pairing.py", "tests/host_connection_rotation_journey.py",
     "tests/tunnel_journey.py", "docs/upstream.md", "docs/recovery.md",
