@@ -128,6 +128,7 @@ fn version_27_agent_and_receipt_survive_tool_policy_upgrade() -> Result<()> {
     let raw = Connection::open(&path)?;
     raw.execute_batch(
         "DROP TABLE mobile_push_registrations; DROP TABLE agent_mcp_servers; DROP TABLE agent_tool_policy;
+         ALTER TABLE queue DROP COLUMN turn_trigger;
          UPDATE host SET min_reader=27;
          PRAGMA user_version=27;",
     )?;
