@@ -250,6 +250,15 @@ impl Sso {
         providers: Vec<Provider>,
         clock: impl Fn() -> i64 + Send + Sync + 'static,
     ) -> Result<Self, StoreError> {
+        Self::with_oidc_ca(store, providers, clock, None)
+    }
+
+    pub fn with_oidc_ca(
+        store: Arc<Store>,
+        providers: Vec<Provider>,
+        clock: impl Fn() -> i64 + Send + Sync + 'static,
+        ca_bundle: Option<&[u8]>,
+    ) -> Result<Self, StoreError> {
         let mut by_id = BTreeMap::new();
         for provider in providers {
             provider.validate()?;
@@ -263,12 +272,21 @@ impl Sso {
                 return Err(StoreError::IdentityConflict);
             }
         }
-        let outbound = reqwest::Client::builder()
+        let mut outbound = reqwest::Client::builder()
             .https_only(true)
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(10))
-            .build()
-            .map_err(|_| StoreError::StoreUnavailable)?;
+            .timeout(Duration::from_secs(10));
+        if let Some(bundle) = ca_bundle {
+            let certificates = reqwest::Certificate::from_pem_bundle(bundle)
+                .map_err(|_| StoreError::InvalidIdentity)?;
+            if certificates.is_empty() {
+                return Err(StoreError::InvalidIdentity);
+            }
+            for certificate in certificates {
+                outbound = outbound.add_root_certificate(certificate);
+            }
+        }
+        let outbound = outbound.build().map_err(|_| StoreError::StoreUnavailable)?;
         Ok(Self {
             store,
             providers: Arc::new(by_id),

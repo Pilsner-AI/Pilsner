@@ -218,6 +218,9 @@ enum Command {
         credentials_file: PathBuf,
         #[arg(long)]
         sso_file: Option<PathBuf>,
+        /// Add PEM trust roots for HTTPS requests to OIDC token endpoints.
+        #[arg(long, requires = "sso_file")]
+        sso_ca_file: Option<PathBuf>,
         #[cfg(feature = "managed-hooks")]
         #[arg(long)]
         hook_trust_file: Option<PathBuf>,
@@ -643,6 +646,7 @@ async fn main() -> Result<()> {
             listen,
             credentials_file,
             sso_file,
+            sso_ca_file,
             #[cfg(feature = "managed-hooks")]
             hook_trust_file,
         } => {
@@ -673,7 +677,14 @@ async fn main() -> Result<()> {
             if let Some(sso_file) = sso_file {
                 let providers: Vec<Provider> = serde_json::from_str(&read_private(&sso_file)?)
                     .map_err(|_| anyhow::anyhow!("invalid SSO configuration"))?;
-                app = app.merge(Sso::new(store, providers, utc_seconds)?.router());
+                let sso = if let Some(ca_file) = sso_ca_file {
+                    let bundle = read(&ca_file)?;
+                    Sso::with_oidc_ca(store, providers, utc_seconds, Some(bundle.as_bytes()))
+                        .context("invalid OIDC CA bundle or SSO configuration")?
+                } else {
+                    Sso::new(store, providers, utc_seconds)?
+                };
+                app = app.merge(sso.router());
             }
             let listener = tokio::net::TcpListener::bind(listen).await?;
             axum::serve(listener, app)
