@@ -11,6 +11,32 @@ pub(crate) struct Tools {
     pub(crate) groups: Groups,
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ProviderTools {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) disabled_tools: Vec<String>,
+}
+
+impl ProviderTools {
+    pub(crate) fn validate(&self) -> Result<()> {
+        ensure!(
+            self.disabled_tools.len() <= 128
+                && self.disabled_tools.iter().all(|id| {
+                    !id.is_empty()
+                        && id.len() <= 128
+                        && id
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+                }),
+            "invalid disabled tool IDs"
+        );
+        Ok(())
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Groups {
@@ -99,7 +125,11 @@ impl Tools {
         Ok((mcp, cli))
     }
 
-    pub(crate) fn inject(&self, request: &mut pilsner_providers::LaunchRequest) -> Result<()> {
+    pub(crate) fn inject(
+        &self,
+        request: &mut pilsner_providers::LaunchRequest,
+        provider_tools: Option<&ProviderTools>,
+    ) -> Result<()> {
         use pilsner_providers::Provider;
 
         if !self.enabled || !matches!(request.provider, Provider::Codex | Provider::Acp) {
@@ -124,13 +154,26 @@ impl Tools {
             .context("no space for bundled MCP tools")?;
         let mut args = Vec::new();
         if !self.groups.orchestration {
-            args.push("--disable-orchestration");
+            args.push("--disable-orchestration".to_owned());
         }
         if !self.groups.schedules {
-            args.push("--disable-schedules");
+            args.push("--disable-schedules".to_owned());
         }
         if !self.groups.change_requests {
-            args.push("--disable-change-requests");
+            args.push("--disable-change-requests".to_owned());
+        }
+        if let Some(policy) = provider_tools {
+            if policy.enabled == Some(false) {
+                args.push("--disable-provider-catalog".to_owned());
+            } else {
+                args.extend(
+                    policy
+                        .disabled_tools
+                        .iter()
+                        .filter(|id| id.as_str() != "speak")
+                        .map(|id| format!("--disable-tool={id}")),
+                );
+            }
         }
         let mut scope = serde_json::Map::new();
         for name in [

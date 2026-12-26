@@ -60,7 +60,7 @@ function runTx<T>(
     const store = transaction.objectStore(STORE_NAME);
     const request = run(store);
 
-    request.addEventListener("success", () => {
+    transaction.addEventListener("complete", () => {
       resolve(request.result);
     });
 
@@ -70,6 +70,9 @@ function runTx<T>(
 
     transaction.addEventListener("error", () => {
       reject(transaction.error ?? new Error("IndexedDB transaction failed."));
+    });
+    transaction.addEventListener("abort", () => {
+      reject(transaction.error ?? new Error("IndexedDB transaction aborted."));
     });
   });
 }
@@ -239,7 +242,6 @@ export function createIndexedDbAttachmentStore(): AttachmentStore {
           cursorRequest.addEventListener("success", () => {
             const cursor = cursorRequest.result;
             if (!cursor) {
-              resolve();
               return;
             }
 
@@ -253,6 +255,10 @@ export function createIndexedDbAttachmentStore(): AttachmentStore {
           tx.addEventListener("error", () => {
             reject(tx.error ?? new Error("Failed to garbage collect IndexedDB attachments."));
           });
+          tx.addEventListener("abort", () => {
+            reject(tx.error ?? new Error("IndexedDB attachment garbage collection aborted."));
+          });
+          tx.addEventListener("complete", () => resolve());
         });
       } finally {
         db.close();

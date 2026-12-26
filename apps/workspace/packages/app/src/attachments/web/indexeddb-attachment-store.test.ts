@@ -24,18 +24,26 @@ class FakeObjectStore {
     private readonly onPut: (record: unknown) => void,
     private readonly onGet?: (key: unknown) => unknown,
   ) {}
+  onComplete?: Listener;
+
+  private finish(request: FakeRequest): void {
+    queueMicrotask(() => {
+      request.emit("success");
+      this.onComplete?.();
+    });
+  }
 
   put(record: unknown): FakeRequest {
     this.onPut(record);
     const request = new FakeRequest();
-    queueMicrotask(() => request.emit("success"));
+    this.finish(request);
     return request;
   }
 
   get(key: unknown): FakeRequest {
     const request = new FakeRequest();
     request.result = this.onGet?.(key);
-    queueMicrotask(() => request.emit("success"));
+    this.finish(request);
     return request;
   }
 }
@@ -49,7 +57,9 @@ class FakeTransaction {
     return this.store;
   }
 
-  addEventListener(): void {}
+  addEventListener(event: string, listener: Listener): void {
+    if (event === "complete") this.store.onComplete = listener;
+  }
 }
 
 class FakeDatabase {

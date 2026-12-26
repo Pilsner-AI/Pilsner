@@ -174,7 +174,11 @@ impl Host {
             self.home.to_str().context("invalid host home")?.to_owned(),
         );
         if self.listen.ip().is_loopback() && !self.remote_listener {
-            config.tools.inject(&mut request)?;
+            let tools = config
+                .providers
+                .get(&a.provider)
+                .and_then(|provider| provider.tools.as_ref());
+            config.tools.inject(&mut request, tools)?;
         }
         if !a.provider_options.is_empty() && request.provider == pilsner_providers::Provider::Mock {
             let mut fixture = pilsner_providers::MockFixture::parse(&a.provider_options)?;

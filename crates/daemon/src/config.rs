@@ -153,6 +153,8 @@ pub struct ProviderConfig {
     pub env: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub acp_boolean_options: Option<BTreeMap<String, bool>>,
+    #[serde(rename = "paseoTools", skip_serializing_if = "Option::is_none")]
+    pub(crate) tools: Option<super::orchestration_tools::ProviderTools>,
     pub adapter: Option<String>,
     pub timeout_seconds: Option<u64>,
     pub disabled: bool,
@@ -493,6 +495,11 @@ impl Config {
             "voiceInput requires both voice and dictation commands"
         );
         for (id, provider) in &config.providers {
+            if let Some(tools) = &provider.tools {
+                tools
+                    .validate()
+                    .with_context(|| format!("invalid tools for provider {id}"))?;
+            }
             if let Some(command) = &provider.update_command {
                 command.validate()?;
             }

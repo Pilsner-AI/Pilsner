@@ -20,6 +20,7 @@ use clap::Parser;
 use pilsner_automation::local_cli::{LocalCli, default_home};
 use serde_json::{Value, json};
 use std::{
+    collections::HashSet,
     io::{self, BufRead, BufReader, BufWriter, Write},
     path::PathBuf,
     time::Duration,
@@ -51,6 +52,10 @@ struct Options {
     disable_schedules: bool,
     #[arg(long)]
     disable_change_requests: bool,
+    #[arg(long, hide = true)]
+    disable_provider_catalog: bool,
+    #[arg(long, hide = true)]
+    disable_tool: Vec<String>,
 }
 
 struct Server {
@@ -67,10 +72,15 @@ struct Disabled {
     orchestration: bool,
     schedules: bool,
     change_requests: bool,
+    provider_catalog: bool,
+    tool_names: HashSet<String>,
 }
 
 impl Disabled {
     fn allows(&self, name: &str) -> bool {
+        if name != "speak" && (self.provider_catalog || self.tool_names.contains(name)) {
+            return false;
+        }
         if schedules::handles(name) {
             !self.schedules
         } else if change_request_watches::handles(name) {
@@ -101,6 +111,8 @@ async fn main() -> Result<()> {
             orchestration: options.disable_orchestration,
             schedules: options.disable_schedules,
             change_requests: options.disable_change_requests,
+            provider_catalog: options.disable_provider_catalog,
+            tool_names: options.disable_tool.into_iter().collect(),
         },
     };
     let mut input = BufReader::new(io::stdin().lock());
@@ -225,7 +237,7 @@ impl Server {
                     return Some(error(id.clone(), -32602, "tool name is required"));
                 };
                 if !self.disabled.allows(name) {
-                    return Some(error(id.clone(), -32602, "tool group is disabled"));
+                    return Some(error(id.clone(), -32602, "tool is disabled"));
                 }
                 let args = params
                     .get("arguments")

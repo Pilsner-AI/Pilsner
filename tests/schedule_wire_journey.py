@@ -2,6 +2,7 @@
 """Exercise graphical schedule WebSocket frames with a synthetic Codex checkout."""
 
 import json
+from datetime import datetime
 import os
 from pathlib import Path
 import subprocess
@@ -129,6 +130,11 @@ def exercise(binary, root):
         assert len(ran["runs"]) == 1, ran
         run = ran["runs"][0]
         assert run["status"] == "succeeded", run
+        assert isinstance(run["id"], str) and run["id"], run
+        timing = [datetime.fromisoformat(run[field]) for field in ("scheduledFor", "startedAt", "endedAt")]
+        assert all(value.tzinfo is not None for value in timing), run
+        assert timing[0] <= timing[1] <= timing[2], run
+        assert run.get("error") is None, run
         aid = "agt_" + UUID(run["agentId"]).hex
         wid = run["workspaceId"]
         assert wid and wid != source, run
@@ -161,7 +167,11 @@ def exercise(binary, root):
         assert "thinkingOptionId" not in changed["target"]["config"]
         assert changed["runs"] == [run]
         assert cli("agent", "inspect", aid)["thinkingOptionId"] == "high"
-    print("PASS: graphical schedule patch, rejection, worktree run, and replay")
+        daemon.restart()
+        assert wire("inspect", scheduleId=job)["schedule"]["runs"] == [run]
+        assert wire("logs", scheduleId=job)["runs"] == [run]
+        assert wire("run-once", request_id=request, scheduleId=job)["schedule"]["runs"] == [run]
+    print("PASS: graphical schedule patch, rejection, durable run history and replay across restart")
 
 
 if __name__ == "__main__":
