@@ -13,6 +13,8 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tempfile::NamedTempFile;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod install;
 
 const TARGET: &str = "linux-x86_64";
 const PREFIX: &[u8] = b"pilsner/update-metadata/v1\0";
@@ -33,6 +35,22 @@ enum Operation {
     Check(Source),
     /// Download and stage the archive named by authenticated metadata.
     Download(Source),
+    /// Activate a previously staged authenticated update in a private rehearsal root.
+    Install {
+        #[command(flatten)]
+        source: Source,
+        #[arg(long)]
+        install_root: PathBuf,
+    },
+    /// Return a private rehearsal root to its verified previous version.
+    Rollback {
+        #[arg(long)]
+        install_root: PathBuf,
+        #[arg(long)]
+        trust_key: PathBuf,
+        #[arg(long, default_value = "stable")]
+        channel: String,
+    },
     /// Authenticate metadata and stage a verified local archive without extracting it.
     Stage {
         #[command(flatten)]
@@ -158,7 +176,7 @@ fn decode(
     raw: &[u8],
     key: &VerifyingKey,
     channel: &str,
-    now: u64,
+    current_time: Option<u64>,
 ) -> Result<(Metadata, Checkpoint)> {
     let envelope: Envelope = serde_json::from_slice(raw).context("Invalid update envelope")?;
     let payload = URL_SAFE_NO_PAD
@@ -180,7 +198,7 @@ fn decode(
         metadata.sequence > 0 && version(&metadata.version).is_some(),
         "Invalid update version or sequence"
     );
-    check_current(&metadata, now)?;
+    check_current(&metadata, current_time.unwrap_or(metadata.issued_at))?;
     let archive = &metadata.archive;
     ensure!(
         archive
@@ -415,7 +433,7 @@ impl ArchiveDigest {
     }
 }
 
-fn copy_verify(file: File, archive: &Archive, mut output: impl Write) -> Result<()> {
+fn copy_verify(file: &File, archive: &Archive, mut output: impl Write) -> Result<()> {
     ensure!(
         file.metadata()?.len() == archive.size,
         "Update archive size does not match"
@@ -475,14 +493,7 @@ async fn download(source: &Source, archive: &Archive, output: &mut File) -> Resu
     digest.verify(archive)
 }
 
-fn finalize(
-    state: &Path,
-    metadata: &Metadata,
-    checkpoint: &Checkpoint,
-    temp: NamedTempFile,
-) -> Result<PathBuf> {
-    // A different process can accept a newer version while this transfer is running.
-    let _lock = lock_state(state)?;
+fn require_checkpoint(state: &Path, checkpoint: &Checkpoint) -> Result<()> {
     let stored: Checkpoint = serde_json::from_slice(&read_bounded(
         open_input(&state.join("accepted.json"))?,
         MAX_METADATA,
@@ -492,13 +503,25 @@ fn finalize(
         &stored == checkpoint,
         "Update checkpoint changed during staging"
     );
+    Ok(())
+}
+
+fn finalize(
+    state: &Path,
+    metadata: &Metadata,
+    checkpoint: &Checkpoint,
+    temp: NamedTempFile,
+) -> Result<PathBuf> {
+    // A different process can accept a newer version while this transfer is running.
+    let _lock = lock_state(state)?;
+    require_checkpoint(state, checkpoint)?;
     check_current(metadata, now()?)?;
     let destination = state.join(&metadata.archive.file);
     match temp.persist_noclobber(&destination) {
         Ok(_) => sync_directory(state)?,
         Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
             copy_verify(
-                open_input(&destination)?,
+                &open_input(&destination)?,
                 &metadata.archive,
                 std::io::sink(),
             )
@@ -510,6 +533,15 @@ fn finalize(
     Ok(destination)
 }
 
+fn read_trust_key(path: &Path) -> Result<VerifyingKey> {
+    let data = read_bounded(open_input(path)?, 128)?;
+    let bytes =
+        hex::<32>(std::str::from_utf8(&data)?.trim()).context("Invalid update public key")?;
+    let key = VerifyingKey::from_bytes(&bytes).context("Invalid update public key")?;
+    ensure!(!key.is_weak(), "Weak update public key");
+    Ok(key)
+}
+
 pub(super) async fn execute(options: &Options) -> Result<serde_json::Value> {
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         bail!("This update command supports Linux x86_64 archives");
@@ -517,18 +549,41 @@ pub(super) async fn execute(options: &Options) -> Result<serde_json::Value> {
     let source = match &options.operation {
         Operation::Check(source)
         | Operation::Download(source)
-        | Operation::Stage { source, .. } => source,
+        | Operation::Stage { source, .. }
+        | Operation::Install { source, .. } => source,
+        Operation::Rollback {
+            install_root,
+            trust_key,
+            channel,
+        } => {
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            return install::rollback(install_root, trust_key, channel);
+            #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+            {
+                let _ = (install_root, trust_key, channel);
+                unreachable!()
+            }
+        }
     };
     ensure!(channel_name(&source.channel), "Invalid update channel");
-    let key_data = read_bounded(open_input(&source.trust_key)?, 128)?;
-    let key_bytes =
-        hex::<32>(std::str::from_utf8(&key_data)?.trim()).context("Invalid update public key")?;
-    let key = VerifyingKey::from_bytes(&key_bytes).context("Invalid update public key")?;
-    ensure!(!key.is_weak(), "Weak update public key");
+    let key = read_trust_key(&source.trust_key)?;
     let raw = envelope(source).await?;
-    let (metadata, checkpoint) = decode(&raw, &key, &source.channel, now()?)?;
+    let (metadata, checkpoint) = decode(&raw, &key, &source.channel, Some(now()?))?;
     let installed = version(env!("CARGO_PKG_VERSION")).context("Unsupported installed version")?;
     let latest = version(&metadata.version).context("Invalid update version")?;
+    if let Operation::Install { install_root, .. } = &options.operation {
+        ensure!(
+            latest >= installed,
+            "Update would downgrade the installed version"
+        );
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        return install::execute(source, install_root, &metadata, &checkpoint, &key, &raw);
+        #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+        {
+            let _ = install_root;
+            unreachable!()
+        }
+    }
     {
         let _lock = lock_state(&source.state_dir)?;
         check_current(&metadata, now()?)?;
@@ -541,12 +596,14 @@ pub(super) async fn execute(options: &Options) -> Result<serde_json::Value> {
         let mut temp = NamedTempFile::new_in(&source.state_dir)?;
         match &options.operation {
             Operation::Stage { package, .. } => {
-                copy_verify(open_input(package)?, &metadata.archive, temp.as_file_mut())?
+                copy_verify(&open_input(package)?, &metadata.archive, temp.as_file_mut())?
             }
             Operation::Download(_) => {
                 download(source, &metadata.archive, temp.as_file_mut()).await?
             }
-            Operation::Check(_) => unreachable!(),
+            Operation::Check(_) | Operation::Install { .. } | Operation::Rollback { .. } => {
+                unreachable!()
+            }
         }
         temp.as_file().sync_all()?;
         Some(finalize(&source.state_dir, &metadata, &checkpoint, temp)?)

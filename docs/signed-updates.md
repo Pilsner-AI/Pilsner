@@ -1,9 +1,10 @@
 # Verify and stage Linux updates
 
 The Linux x86_64 CLI can check independently signed update metadata and stage
-an archive for inspection. The commands do not extract or activate the
-package, modify the Pilsner runtime home, or restart a daemon. Existing
-published packages do not gain signatures retroactively.
+an archive for inspection. Staging never extracts or activates a package.
+The separate rehearsal commands below operate only in an explicitly supplied
+private root. They leave the Pilsner runtime home and any running daemon
+unaltered. Existing published packages do not gain signatures retroactively.
 
 Provision the update public key independently of the download origin. The
 key file contains the 32-byte Ed25519 public key as 64 hex digits. Use a
@@ -57,5 +58,39 @@ during the transfer prevents the older archive from being published.
 Staging is repeatable for matching bytes and never overwrites a different
 existing file. This protects a retained checkpoint; it cannot detect a still-current
 older signed release on a first check, a restored checkpoint, or a
-compromised clock or signing key. Release signing, installation and rollback
-rehearsal are separate operational work.
+compromised clock or signing key. Production release signing and distribution
+remain separate operational work.
+
+## Rehearse installation and rollback
+
+Create a new, empty mode-0700 directory distinct from update state and your
+Pilsner runtime. After staging a release, use its signed metadata and the
+same update key:
+
+```sh
+pilsner --json update install --metadata channel.json \
+  --trust-key update-key.pub --state-dir update-state --install-root rehearsal
+
+pilsner --json update rollback --trust-key update-key.pub --install-root rehearsal
+```
+
+Install verifies the staged archive again, extracts it into a fresh generation,
+and atomically changes the active and previous entries in `installation.json`.
+It does not launch a binary or put it on your PATH. Each generation retains its
+verified archive and signed metadata. The extractor accepts only the eleven
+named root-level USTAR files: `pilsner`, `pilsner-terminal-worker`,
+`pilsner-mcp`, `pilsner-automation`, `pilsner-hub`,
+`pilsner-hub-connector`, `pilsner-relay`, `README.md`, `LICENSE`,
+`LICENSE-APACHE`, and `NOTICE`. The input modes must be 0755 for binaries
+and 0644 for docs. Installation removes the write bits. Links, other file
+types, extra paths, duplicates, concatenated gzip members, and oversized
+entries are refused. Expanded content is limited to 2 GiB total and 512 MiB
+per file. Staging and installation can require space for both archives and
+expanded copies.
+
+Rollback explicitly selects only the previously active older generation. It
+rechecks the signed metadata, saved archive and installed bytes before changing
+the pointers. It permits metadata that expired after a successful installation,
+but does not change the network update checkpoint. Keep the rehearsal root
+private: local owner changes are outside this trust boundary. This procedure
+does not migrate an existing installation or application data.

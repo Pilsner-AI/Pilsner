@@ -475,3 +475,206 @@ fn https_cli_rejects_transport_failures_and_rechecks_before_finalization() {
         "a failure left a staging file behind: {names:?}"
     );
 }
+
+#[test]
+fn install_and_rollback_only_use_verified_immutable_generations() {
+    use flate2::{Compression, write::GzEncoder};
+    use std::io::Write;
+    use tar::{Builder, EntryType, Header};
+
+    enum Fault {
+        None,
+        Path,
+        Link,
+        Size,
+        Padding,
+    }
+    let encode = |payload: &[u8], fault: Fault| {
+        let mut tar = Builder::new(Vec::new());
+        let names = [
+            "pilsner",
+            "pilsner-terminal-worker",
+            "pilsner-mcp",
+            "pilsner-automation",
+            "pilsner-hub",
+            "pilsner-hub-connector",
+            "pilsner-relay",
+            "README.md",
+            "LICENSE",
+            "LICENSE-APACHE",
+            "NOTICE",
+        ];
+        for (index, name) in names.into_iter().enumerate() {
+            let mut header = Header::new_ustar();
+            header.set_path(name).unwrap();
+            header.set_mode(if index < 7 { 0o755 } else { 0o644 });
+            header.set_size(payload.len() as u64);
+            if index == 0 {
+                match fault {
+                    Fault::Path => {
+                        header.as_ustar_mut().unwrap().name[..10].copy_from_slice(b"../pilsner");
+                    }
+                    Fault::Link => {
+                        header.set_entry_type(EntryType::Symlink);
+                        header.set_link_name("../fixture").unwrap();
+                    }
+                    Fault::Size => header.set_size(600 * 1024 * 1024),
+                    Fault::None | Fault::Padding => {}
+                }
+            }
+            header.set_cksum();
+            tar.append(&header, payload).unwrap();
+        }
+        let mut body = tar.into_inner().unwrap();
+        if matches!(fault, Fault::Padding) {
+            body.resize(body.len() + 25 * 1024, 0);
+        }
+        let mut gzip = GzEncoder::new(Vec::new(), Compression::fast());
+        gzip.write_all(&body).unwrap();
+        gzip.finish().unwrap()
+    };
+    let fixture = tempfile::tempdir().unwrap();
+    let file = |name| fixture.path().join(name);
+    let state = file("state");
+    let root = file("installation");
+    let unrelated = file("unrelated");
+    for path in [&state, &root, &unrelated] {
+        fs::create_dir(path).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    fs::write(unrelated.join("existing"), b"untouched").unwrap();
+    let runtime = file("runtime");
+    let metadata = file("release.json");
+    let trust = file("update.pub");
+    let wrong_trust = file("wrong.pub");
+    let package = file("download.tar.gz");
+    let key = SigningKey::from_bytes(&[78; 32]);
+    fs::write(&trust, encode_hex(&key.verifying_key().to_bytes())).unwrap();
+    fs::write(
+        &wrong_trust,
+        encode_hex(&SigningKey::from_bytes(&[79; 32]).verifying_key().to_bytes()),
+    )
+    .unwrap();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let publish =
+        |sequence, bytes: &[u8]| {
+            let version = format!("0.3.{sequence}");
+            let name = format!("pilsner-linux-x86_64-{version}-fixture.tar.gz");
+            fs::write(&package, bytes).unwrap();
+            fs::write(&metadata,signed(&key,&json!({
+            "schema":1,"product":"pilsner","channel":"stable","target":"linux-x86_64",
+            "version":version,"sequence":sequence,"issued_at":now-1,"expires_at":now+300,
+            "archive":{"file":name,"url":"https://updates.invalid/fixture.tar.gz",
+                "size":bytes.len(),"sha256":encode_hex(Sha256::digest(bytes).as_slice())}
+        }))).unwrap();
+            state.join(name)
+        };
+    let command = |operation| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_pilsner"));
+        cmd.env_remove("PILSNER_HOST")
+            .env_remove("PASEO_HOST")
+            .arg("--home")
+            .arg(&runtime)
+            .args(["--json", "update", operation]);
+        cmd
+    };
+    let run = |op, install_root: &Path| {
+        let mut cmd = command(op);
+        cmd.arg("--trust-key")
+            .arg(&trust)
+            .arg("--metadata")
+            .arg(&metadata)
+            .arg("--state-dir")
+            .arg(&state);
+        if op == "stage" {
+            cmd.arg("--package").arg(&package);
+        } else {
+            cmd.arg("--install-root").arg(install_root);
+        }
+        cmd.output().unwrap()
+    };
+    let rollback = |key: &Path| {
+        command("rollback")
+            .arg("--install-root")
+            .arg(&root)
+            .arg("--trust-key")
+            .arg(key)
+            .output()
+            .unwrap()
+    };
+    publish(1, &encode(b"first release", Fault::None));
+    success(run("stage", &root));
+    refusal(run("install", &unrelated), "Install root must be empty");
+    assert_eq!(fs::read_dir(&unrelated).unwrap().count(), 1);
+    let first = success(run("install", &root));
+    assert_eq!(first["active_version"], "0.3.1");
+    assert!(first["previous"].is_null());
+    let first_path = Path::new(first["active"].as_str().unwrap());
+    assert_eq!(
+        fs::read(first_path.join("pilsner")).unwrap(),
+        b"first release"
+    );
+    assert_eq!(
+        fs::metadata(first_path.join("pilsner"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o555
+    );
+    assert_eq!(success(run("install", &root)), first);
+
+    let current = root.join("installation.json");
+    let before = fs::read(&current).unwrap();
+    for (sequence, fault, reason) in [
+        (2, Fault::Path, "unexpected path"),
+        (3, Fault::Link, "regular USTAR files"),
+        (4, Fault::Size, "exceeds its size limit"),
+        (5, Fault::Padding, "invalid or excessive trailing data"),
+    ] {
+        publish(sequence, &encode(b"should never activate", fault));
+        success(run("stage", &root));
+        refusal(run("install", &root), reason);
+        assert_eq!(fs::read(&current).unwrap(), before);
+    }
+    let staged = publish(6, &encode(b"second release", Fault::None));
+    success(run("stage", &root));
+    let good = fs::read(&staged).unwrap();
+    fs::write(&staged, vec![0; good.len()]).unwrap();
+    refusal(run("install", &root), "SHA-256 does not match");
+    assert_eq!(fs::read(&current).unwrap(), before);
+    fs::write(&staged, &good).unwrap();
+    let second = success(run("install", &root));
+    assert_eq!(second["active_version"], "0.3.6");
+    assert_eq!(second["previous"], first["active"]);
+
+    refusal(rollback(&wrong_trust), "signature did not verify");
+    let second_pointer = fs::read(&current).unwrap();
+    let binary = first_path.join("pilsner");
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(&binary, b"edited release").unwrap();
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o555)).unwrap();
+    refusal(rollback(&trust), "Installed file changed");
+    assert_eq!(fs::read(&current).unwrap(), second_pointer);
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(&binary, b"first release").unwrap();
+    fs::set_permissions(&binary, fs::Permissions::from_mode(0o555)).unwrap();
+    let checkpoint = fs::read(state.join("accepted.json")).unwrap();
+    let rolled = success(rollback(&trust));
+    assert_eq!(rolled["active_version"], "0.3.1");
+    assert_eq!(rolled["previous"], second["active"]);
+    refusal(rollback(&trust), "Previous version is not older");
+    assert_eq!(fs::read(state.join("accepted.json")).unwrap(), checkpoint);
+    assert!(!runtime.exists() && !file("pilsner").exists());
+    // Restore directory write bits only to allow TempDir cleanup on an unprivileged test host.
+    for info in [first, second] {
+        fs::set_permissions(
+            Path::new(info["active"].as_str().unwrap()),
+            fs::Permissions::from_mode(0o700),
+        )
+        .unwrap();
+    }
+}
