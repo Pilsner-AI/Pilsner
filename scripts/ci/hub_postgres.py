@@ -35,6 +35,7 @@ CASES = {
     "sequence_routes": ("project_install", "postgres_project_output_routes_validate_exact_pairs_and_replay"),
     "sequence_values": ("project_install", "postgres_project_workflow_values_evaluate_and_replay"),
     "execution_mcp": ("project_install", "postgres_execution_mcp_finishes_scoped_sequence_steps"),
+    "session_mcp": ("project_install", "postgres_session_mcp_binds_discovery_completion_and_recovery"),
     "schema_references": ("project_install", "postgres_local_output_schema_refs_preserve_workflow_authority"),
     "sequence_upgrade": ("pilsner_hub", "store::projects::sequence::tests::postgres_sequence_v14_upgrade_preserves_jobs_and_receipts"),
     "sequence_grants": ("project_install", "postgres_manual_sequence_grant_loss_cannot_advance_or_replace_a_successor"),
