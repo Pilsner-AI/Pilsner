@@ -25,6 +25,13 @@ On the 191020ff release host with 20 concurrent synthetic streams,
 the next animation callback. Neither DOM mutation nor the callback
 establishes visible pixels. The 35 ms visible-output target is still open.
 
+The Xvfb marker probe now supports Chromium and the packaged desktop.
+Two 150-key loaded Chromium comparisons retained every numbered reply
+and 20 concurrent streams. A dirty-row flush reduced DOM p95 from
+33.1 to 17.3 ms, but pixel p95 changed from 73.48 to 74.53 ms. In
+reverse order the baseline and prototype measured 72.47 and 57.39 ms.
+The renderer change was rejected. See `terminal-browser-226-pixel-*.json`.
+
 ## Long streamed code blocks
 
 The unit benchmark in `streaming-rust.test.ts` runs the same 26 incremental

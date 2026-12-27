@@ -10985,9 +10985,13 @@
     "capability": "subagent-track-open-frames.spec.ts",
     "source": "paseo/packages/app/e2e/browser/subagent-track-open-frames.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/subagent-track-open-frames.spec.ts",
+      "apps/workspace/packages/app/e2e/browser/local-workspace-delegation.spec.ts",
+      "docs/evidence/browser-local-delegation-223.md"
+    ]
   },
   {
     "id": "WEB-24E21F2C81D5",
@@ -11055,9 +11059,14 @@
     "capability": "workspace-waiting-status.spec.ts",
     "source": "paseo/packages/app/e2e/browser/workspace-waiting-status.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/workspace-waiting-status.spec.ts",
+      "apps/workspace/packages/app/e2e/browser/local-workspace-delegation.spec.ts",
+      "docs/evidence/browser-local-delegation-223.md",
+      "docs/evidence/browser-wait-model-restart-209.md"
+    ]
   },
   {
     "id": "WEB-2E84C7DD2D93",
@@ -11085,9 +11094,12 @@
     "capability": "builtin-plugin-settings.spec.ts",
     "source": "paseo/packages/app/e2e/browser/builtin-plugin-settings.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/builtin-plugin-settings.spec.ts",
+      "docs/evidence/browser-settings-acp-225.md"
+    ]
   },
   {
     "id": "WEB-308C8A32AD40",
@@ -12948,9 +12960,13 @@
     "capability": "subagent-workspace-meta.spec.ts",
     "source": "paseo/packages/app/e2e/browser/subagent-workspace-meta.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/subagent-workspace-meta.spec.ts",
+      "apps/workspace/packages/app/e2e/browser/local-workspace-delegation.spec.ts",
+      "docs/evidence/browser-local-delegation-223.md"
+    ]
   },
   {
     "id": "WEB-B52A45611EFB",
@@ -13567,9 +13583,12 @@
     "capability": "acp-provider-catalog.spec.ts",
     "source": "paseo/packages/app/e2e/browser/acp-provider-catalog.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/acp-provider-catalog.spec.ts",
+      "docs/evidence/browser-settings-acp-225.md"
+    ]
   },
   {
     "id": "WEB-EAECCBE0E13C",

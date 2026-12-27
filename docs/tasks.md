@@ -7,13 +7,16 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
+| M2/M3 native provider state | Active | Wire and browser workers | Run isolated Codex app-server and OpenCode executables against loopback models. Verify history, archive, worktree recovery, import and model changes. |
+| M8 billing cycle | Verified in Stripe test mode | Coordinator | [Signed renewal and offline revision 3](evidence/stripe-sandbox-20261226.md), including end-of-term cancellation. Verify public webhook delivery separately. |
+| M9 native numbering and packaging | Active | Coordinator | Prevent beta/stable collisions across Android ABIs, align desktop, mobile and host versions, rebuild the Linux archive. |
 | Local cross-workspace child delegation | Verified locally | Wire worker and coordinator | [Host and MCP](evidence/delegation-220.md), [browser grants and completion](evidence/browser-local-delegation-223.md) and delegation-combined-225.log cover exact grants, stale proofs, revocation, archive, detach, restart and receipt replay. |
 | Self-hosted relay deployment | Verified locally | Wire worker | Chromium recovered the Observe conversation after replacing the Rust relay. Same turn, new output, no duplicates, and owner revocation checked. See [relay-deployment-221](evidence/relay-deployment-221.md). |
 | M0.08/M0.10 runner and graph | Verified on main | Coordinator | Core run 52017579340 verified the source cache. Run 52020479941 resolved all five Cargo graphs and submitted the snapshot for 0b9e4b15. |
-| M9.10 Community requalification | Active | Coordinator | Verified 7,317 files and 169 journeys at 940cd6c0. Export 280423f0 starts with 7,329 exact files and 29 independent manifests. Recheck after the schema fixture corrections. |
-| M2/M3 child agents | Active | Browser and wire workers | Cross-project UI, same-host completion counts and local tab cases passed. Verify native parent grants, background jobs and model recovery. |
+| M9.10 Community requalification | Active | Coordinator | Export bcdfe7a7 starts with 7,338 exact files and 29 independent manifests. Verify 171 journeys after the migration and runtime scope fixture corrections. |
+| M2/M3 child agents | Active | Browser and wire workers | Cross-project grants, real completion counts and local tab cases passed. Paired-host child creation and project routing are still open. |
 | M3.18 restart recovery | Verified locally | Wire worker and coordinator | See restart-recovery-219.md. Only confirmed graceful Codex interruption is eligible. No crash replay. |
-| M3/M4 native Android | Active | Desktop worker | Explorer geometry and autocomplete passed on the development APK. Verify actual Hermes stall, overlays and owner pairing. |
+| M3/M4 native Android | Active | Desktop worker | Explorer, autocomplete and actual [Hermes stall](evidence/mobile-221.md) passed on the development APK. Verify overlays and owner pairing. |
 | M9.02 terminal response | Active | Coordinator | Match exact bytes in saturation and paced trials and compare with numbered screen and DOM probes. |
 | M2/M3 Codex speed and context | Verified locally | Coordinator | Desktop and compact selection, account changes and all 16 meter cases passed. See provider-browser-215.md. |
 | M3.09/M3.12 editor and tabs | Verified locally | Desktop worker and coordinator | Single CodeMirror and drag contexts. See settings-browser-213.md and workspace-controls-213.md. Integrated directory, Explorer and archive cases passed 21/21. |
@@ -47,7 +50,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M8 paid capacity changes | Verified in sandbox | Coordinator | [Hosted checkout to offline import](evidence/stripe-sandbox-20261226.md). Qualify real webhook delivery, cancellation and renewal next. |
 | M9.09 Linux updates | Verified locally | Distribution worker and coordinator | Two distinct signed local test releases, 0.1.0 to 0.1.1. Supervisor upgrade, rotation, preserved PTY and port, cancel and refusal tests in daemon-update-160.log. Signing is a fixture. |
 | M0/M9 release correction | Verified | Coordinator | Private Linux prerelease, corrected notes, manifest and SHA-256. No long soak. See production-release.md and release-readiness.md. |
-| M0.06 ledger audit | Active | Coordinator | 1,503 verified, 109 excluded and 57 inventoried. All wire rows have scoped evidence or plugin classification. Continue remaining browser, distribution and native cases. |
+| M0.06 ledger audit | Active | Coordinator | 1,508 verified, 109 excluded and 52 inventoried. All wire rows have scoped evidence or plugin classification. Continue remaining browser, distribution and native cases. |
 | M1/M2 host isolation and provider adapters | Verified locally | Coordinator and CLI worker | Ambient settings ignored, rotating local tokens, native MCP configuration and admission validation. See host-153-integrated.log, rust-153-focused.log. |
 | M2/M3 setup and recovery | Active | Coordinator and CLI worker | Relay, voice, hostnames and synthetic project history passed. Check tools, provider install, mobile setup, draft checkpoint and long-stream cleanup in Chromium. |
 | M5 Hub sessions and attachments | Verified locally | Hub worker and coordinator | 33 PostgreSQL cases, SQLite route fixtures and private connector staging. Live third-party delivery remains open. |

@@ -1,5 +1,20 @@
 # Integration evidence
 
+## 2026-12-27 UTC: delegated execution, reconnect and renewal
+
+- [Same-host delegation](evidence/delegation-220.md) passed three journeys,
+  30 host storage cases, three policy cases, recovery and strict Clippy
+  (`delegation-combined-225.log`). The integrated browser run passed 17
+  cases, skipping the legacy JSON migration. [Two browser cases](evidence/browser-local-delegation-223.md)
+  use the actual parent grants across projects. [Settings and ACP](evidence/browser-settings-acp-225.md)
+  passed eight cases, including historical host compatibility.
+- The [Stripe sandbox renewal](evidence/stripe-sandbox-20261226.md) passed
+  through signed delivery and offline revision three. Unresolved payments
+  cannot strand later invoices across reconciliation worker restarts.
+- The [terminal probes](performance.md) now distinguish raw echo, DOM,
+  callbacks and actual Chromium pixels. Both 600-byte browser journeys
+  passed. Repeated pixel comparisons did not qualify a renderer change.
+
 - [Self-hosted relay recovery](evidence/relay-deployment-221.md) restored the
   same Observe conversation after a real Rust relay restart. Chromium showed
   fresh output without user action, and owner revocation cleared the view.

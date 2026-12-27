@@ -22,8 +22,9 @@ remain. A checked-in filename or a matching symbol does not prove behavior.
   webhook and provider delivery still need verification.
 - Commercial: hosted [Stripe sandbox checkout](evidence/stripe-sandbox-20261226.md),
   signed CLI-forwarded invoice delivery, paid proration, offline revisions,
-  account recovery and cancellation at term end passed. Verify a public
-  endpoint and a provider-driven automatic renewal. No live purchases.
+  account recovery, a Stripe-created cycle invoice with accelerated sandbox
+  collection, offline revision three and cancellation at term end passed.
+  Verify a public endpoint and unattended collection. No live purchases.
 - Distribution: refresh the clean Community export, native packages, signed
   updates, rollback, license attribution and comparable performance results.
 
@@ -42,7 +43,7 @@ includes authored triggers and schema 33. It predates the migration
 fixture refactor, picker and startup recovery changes. Use a fresh version
 and production signatures for public distribution.
 
-The current ledger has 1,503 verified, 57 inventoried and 109 excluded rows.
+The current ledger has 1,508 verified, 52 inventoried and 109 excluded rows.
 The independent export at `940cd6c0` passed 169 offline Community journeys
 and verified all 7,317 files before and after the build. A separate schema
 31 to 32 upgrade and rollback preserved the host ID and original operation receipt. See [progress](progress.md)
