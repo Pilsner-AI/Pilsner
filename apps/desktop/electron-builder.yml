@@ -13,6 +13,7 @@ protocols:
 directories:
   output: release
 files:
+  - cli-install.cjs
   - launch.cjs
   - app-log.cjs
   - browser.cjs

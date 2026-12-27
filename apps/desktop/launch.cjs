@@ -6,6 +6,7 @@ const { installBrowser } = require("./browser.cjs");
 const { installMenu } = require("./menu.cjs");
 const { installNavigation, linkFromArgv, parseInternalLink } = require("./navigation.cjs");
 const { startDesktopBridge } = require("./stdio-bridge.cjs");
+const { commands: cliInstallCommands } = require("./cli-install.cjs");
 const { desktopRoute, assets, local, matchesRenderer, scheme } = require("./renderer.cjs");
 const { appId, createWindowState, minimum, profilePath, showWhenReady } = require("./window-state.cjs");
 const { join, resolve } = require("node:path");
@@ -325,6 +326,11 @@ void app
         });
       };
       commands.desktop_app_logs = () => appLog.read();
+      Object.assign(commands, cliInstallCommands({
+        home: app.getPath("home"),
+        source: app.isPackaged ? join(process.resourcesPath, "bin", "pilsner") : process.env.PILSNER_DESKTOP_CLI,
+        env: process.env,
+      }));
       ipcMain.handle("pilsner:desktop:settings", (event, command, args) => {
         if (!isTrustedFrame(event)) throw new Error("Desktop settings request refused.");
         if (typeof command !== "string" || !Object.hasOwn(commands, command)) {
