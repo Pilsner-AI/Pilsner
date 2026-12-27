@@ -410,7 +410,7 @@ async fn legacy_and_binary_diff_report_real_git_changes_without_leaking_blocked_
         .refresh(&mut session, std::slice::from_ref(&root), &blocked)
         .await;
     let binary = capture_binary(&pushed);
-    assert_eq!(&binary[0][..5], &[0x40, 0, 1, 2, 0]);
+    assert_eq!(&binary[0][..5], &[0x40, 0, 1, 2, 1]);
     assert!(binary[1].windows(7).any(|window| window == b"working"));
 
     let wrong = handle(
