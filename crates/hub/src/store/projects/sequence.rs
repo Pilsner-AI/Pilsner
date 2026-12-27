@@ -232,6 +232,7 @@ impl Sequence {
                 (prompt, None)
             };
             let spec = model::RunSpec {
+                require_launch_catalog: false,
                 target: model::Target::Workspace {
                     workspace: binding.workspace.clone(),
                 },

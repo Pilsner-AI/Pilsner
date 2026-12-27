@@ -632,7 +632,10 @@ async fn assert_project_install(open: impl Fn() -> Store, upgrade: impl FnOnce()
     )
     .await;
     assert_eq!(standalone_run.0, StatusCode::OK, "{:?}", standalone_run.1);
-    let job = store
+    let claiming = open();
+    let claiming_app = application(claiming.clone(), &path, &org, WORKSPACE);
+    standalone_catalog(&claiming_app, &correct).await;
+    let job = claiming
         .claim(&correct.id, &correct.token, now_ms())
         .unwrap()
         .unwrap();

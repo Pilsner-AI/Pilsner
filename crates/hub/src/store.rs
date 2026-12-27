@@ -831,7 +831,12 @@ impl Store {
                 )));
             }
             self.bind_trigger_directory(&tx, org, &mut trigger, now_ms())?;
+            trigger.run.require_launch_catalog = online
+                || prior
+                    .as_ref()
+                    .is_some_and(|trigger| trigger.run.require_launch_catalog);
         } else if let Some(prior) = prior {
+            trigger.run.require_launch_catalog = prior.run.require_launch_catalog;
             trigger.run.target = prior.run.target;
         }
         let (version, _) = Self::save_trigger_revision(&tx, org, &trigger, yaml, head)?;
@@ -865,6 +870,7 @@ impl Store {
             )));
         }
         self.bind_trigger_directory(&tx, org, &mut trigger, now_ms())?;
+        trigger.run.require_launch_catalog = true;
         let name = &trigger.name;
         let head = Self::trigger_head(&tx, org, name, yaml)?;
         if let Some(row) = head.as_ref()
@@ -1395,7 +1401,10 @@ impl Store {
                     |row| row.get(0),
                 )?;
                 let trigger: Trigger = serde_json::from_str(&compiled)?;
-                scoped |= matches!(trigger.run.agent, model::RunAgent::Selected(_));
+                // Reused agents stay on the worker that created them and the
+                // connector verifies their exact settings before any restore.
+                scoped |= (trigger.run.require_launch_catalog && agent_id.is_none())
+                    || matches!(trigger.run.agent, model::RunAgent::Selected(_));
                 if let model::Target::Directory {
                     daemon,
                     cwd,

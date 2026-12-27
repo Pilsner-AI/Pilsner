@@ -729,6 +729,7 @@ async fn assert_manual_contract(open: impl Fn() -> Store) {
     let worker = store
         .enroll(&one, "worker", ["fixture".into()].into())
         .unwrap();
+    catalog(&app, &worker).await;
     let now = pilsner_hub::store::now_ms();
     let job = store
         .claim(&worker.id, &worker.token, now)

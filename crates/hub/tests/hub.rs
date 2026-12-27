@@ -865,6 +865,13 @@ async fn webhooks_rotate_and_pin_revision_across_database_reopen() {
     drop(app);
     drop(store);
     let reopened = Store::open(&dir.path().join("hub.sqlite"), ADMIN).unwrap();
+    assert!(
+        reopened
+            .claim(&worker.id, &worker.token, now_ms())
+            .unwrap()
+            .is_none()
+    );
+    launch_choices(&crate::app(reopened.clone()), &worker).await;
     let job = reopened
         .claim(&worker.id, &worker.token, now_ms())
         .unwrap()

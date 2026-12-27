@@ -534,6 +534,7 @@ impl Store {
                 on: BTreeMap::from([("manual.run".into(), model::EventRule::default())]),
                 inputs: flow.source.inputs.clone(),
                 run: model::RunSpec {
+                    require_launch_catalog: false,
                     target: model::Target::Workspace {
                         workspace: flow.representative.workspace.clone(),
                     },

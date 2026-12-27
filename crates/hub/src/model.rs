@@ -146,6 +146,8 @@ pub enum InputKind {
 pub struct RunSpec {
     pub target: Target,
     pub agent: RunAgent,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) require_launch_catalog: bool,
     pub prompt: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reply: bool,
@@ -531,6 +533,9 @@ impl Trigger {
                 "name must use a lowercase slug"
             }
             .into());
+        }
+        if t.run.require_launch_catalog {
+            return Err("run.require_launch_catalog is reserved for Hub".into());
         }
         if t.on.is_empty() {
             return Err("on must declare at least one event".into());
