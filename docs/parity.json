@@ -9596,27 +9596,37 @@
     "capability": "workspace/workspace-explorer-toggle.tsx",
     "source": "paseo/packages/app/src/screens/workspace/workspace-explorer-toggle.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/workspace-controls.spec.ts",
+      "docs/evidence/workspace-controls-213.md"
+    ]
   },
   {
     "id": "UI-1FDB916FB46C",
     "capability": "workspace/sheet-pane/page.tsx",
     "source": "paseo/packages/app/src/screens/workspace/sheet-pane/page.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/compact-workspace-sheet.spec.ts",
+      "apps/workspace/packages/app/e2e/browser/command-center-file-search.spec.ts",
+      "docs/evidence/workspace-controls-213.md"
+    ]
   },
   {
     "id": "UI-205BC2EE7179",
     "capability": "workspace/adaptive-workspace-chrome.tsx",
     "source": "paseo/packages/app/src/screens/workspace/adaptive-workspace-chrome.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/compact-workspace-header.spec.ts",
+      "docs/evidence/workspace-controls-213.md"
+    ]
   },
   {
     "id": "UI-217109C78FA4",
@@ -9632,9 +9642,12 @@
     "capability": "settings/files-section.tsx",
     "source": "paseo/packages/app/src/screens/settings/files-section.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/settings-file-preferences.spec.ts",
+      "docs/evidence/settings-browser-213.md"
+    ]
   },
   {
     "id": "UI-29AB5A7F72CF",
@@ -9650,27 +9663,37 @@
     "capability": "workspace/sheet-pane/host.tsx",
     "source": "paseo/packages/app/src/screens/workspace/sheet-pane/host.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/compact-workspace-sheet.spec.ts",
+      "apps/workspace/packages/app/e2e/browser/command-center-file-search.spec.ts",
+      "docs/evidence/workspace-controls-213.md"
+    ]
   },
   {
     "id": "UI-2B4F7C6EBC43",
     "capability": "settings/keyboard-shortcuts-section.tsx",
     "source": "paseo/packages/app/src/screens/settings/keyboard-shortcuts-section.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/settings-shortcut-capture.spec.ts",
+      "docs/evidence/settings-browser-213.md"
+    ]
   },
   {
     "id": "UI-2C88EE0A7EF8",
     "capability": "workspace/workspace-header-project-row.tsx",
     "source": "paseo/packages/app/src/screens/workspace/workspace-header-project-row.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/compact-workspace-header.spec.ts",
+      "docs/evidence/workspace-controls-213.md"
+    ]
   },
   {
     "id": "UI-2CD5E6C3575A",
@@ -9689,9 +9712,12 @@
     "capability": "workspace/use-file-tab-menu.tsx",
     "source": "paseo/packages/app/src/screens/workspace/use-file-tab-menu.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/workspace-controls.spec.ts",
+      "docs/evidence/workspace-controls-213.md"
+    ]
   },
   {
     "id": "UI-37EFB915B048",
@@ -9720,9 +9746,12 @@
     "capability": "workspace/compact-workspace-header/index.tsx",
     "source": "paseo/packages/app/src/screens/workspace/compact-workspace-header/index.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/compact-workspace-header.spec.ts",
+      "docs/evidence/workspace-controls-213.md"
+    ]
   },
   {
     "id": "UI-4076D211D9BE",
@@ -9798,18 +9827,25 @@
     "capability": "workspace/workspace-center-column.tsx",
     "source": "paseo/packages/app/src/screens/workspace/workspace-center-column.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/workspace-pane-remount.spec.ts",
+      "apps/workspace/packages/app/e2e/browser/workspace-tab-recovery.spec.ts",
+      "docs/evidence/workspace-controls-213.md"
+    ]
   },
   {
     "id": "UI-567CFDB0D303",
     "capability": "workspace/workspace-header-menu.tsx",
     "source": "paseo/packages/app/src/screens/workspace/workspace-header-menu.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/compact-workspace-header.spec.ts",
+      "docs/evidence/workspace-controls-213.md"
+    ]
   },
   {
     "id": "UI-5A2AD8F8061A",
@@ -9864,9 +9900,13 @@
     "capability": "workspace/workspace-new-tab-menu.tsx",
     "source": "paseo/packages/app/src/screens/workspace/workspace-new-tab-menu.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/new-tab-startup.spec.ts",
+      "apps/workspace/packages/app/e2e/browser/workspace-tab-recovery.spec.ts",
+      "docs/evidence/workspace-controls-213.md"
+    ]
   },
   {
     "id": "UI-65B8EE699B7E",
@@ -9906,27 +9946,39 @@
     "capability": "workspace/workspace-pane-content.tsx",
     "source": "paseo/packages/app/src/screens/workspace/workspace-pane-content.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/workspace-pane-remount.spec.ts",
+      "apps/workspace/packages/app/e2e/browser/workspace-tab-recovery.spec.ts",
+      "docs/evidence/workspace-controls-213.md"
+    ]
   },
   {
     "id": "UI-76BC5331BD71",
     "capability": "workspace/explorer-sidebar/geometry.web.tsx",
     "source": "paseo/packages/app/src/screens/workspace/explorer-sidebar/geometry.web.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/workspace-controls.spec.ts",
+      "apps/workspace/packages/app/e2e/browser/explorer-pane-placement.spec.ts",
+      "apps/workspace/packages/app/e2e/browser/explorer-resize-performance.spec.ts",
+      "docs/evidence/workspace-controls-213.md"
+    ]
   },
   {
     "id": "UI-79F16E580F6B",
     "capability": "workspace/explorer-sidebar/frame.tsx",
     "source": "paseo/packages/app/src/screens/workspace/explorer-sidebar/frame.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/workspace-controls.spec.ts",
+      "docs/evidence/workspace-controls-213.md"
+    ]
   },
   {
     "id": "UI-7BC1AEED8003",
@@ -9954,27 +10006,36 @@
     "capability": "workspace/use-workspace-tab-rename.tsx",
     "source": "paseo/packages/app/src/screens/workspace/use-workspace-tab-rename.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/workspace-tab-switcher-rename.spec.ts",
+      "docs/evidence/workspace-controls-213.md"
+    ]
   },
   {
     "id": "UI-8008DD806B5F",
     "capability": "settings/open-location/open-location-section.tsx",
     "source": "paseo/packages/app/src/screens/settings/open-location/open-location-section.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-desktop-open-location.mjs",
+      "docs/evidence/settings-browser-213.md"
+    ]
   },
   {
     "id": "UI-8976BD04EE7C",
     "capability": "workspace/compact-workspace-header/tab-switcher.tsx",
     "source": "paseo/packages/app/src/screens/workspace/compact-workspace-header/tab-switcher.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/workspace-tab-switcher-rename.spec.ts",
+      "docs/evidence/workspace-controls-213.md"
+    ]
   },
   {
     "id": "UI-9596C4AEC6FF",
@@ -10024,9 +10085,13 @@
     "capability": "workspace/workspace-panel-host.tsx",
     "source": "paseo/packages/app/src/screens/workspace/workspace-panel-host.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/workspace-pane-remount.spec.ts",
+      "apps/workspace/packages/app/e2e/browser/workspace-tab-recovery.spec.ts",
+      "docs/evidence/workspace-controls-213.md"
+    ]
   },
   {
     "id": "UI-AAF3687CF262",
@@ -10058,9 +10123,14 @@
     "capability": "workspace/workspace-desktop-tabs-row.tsx",
     "source": "paseo/packages/app/src/screens/workspace/workspace-desktop-tabs-row.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/workspace-tab-relative-navigation.spec.ts",
+      "apps/workspace/packages/app/e2e/browser/workspace-tabs-wheel-scroll.spec.ts",
+      "apps/workspace/packages/app/e2e/browser/explorer-pane-placement.spec.ts",
+      "docs/evidence/workspace-controls-213.md"
+    ]
   },
   {
     "id": "UI-BADB55B6210A",
@@ -10091,9 +10161,13 @@
     "capability": "workspace/sheet-pane/sheet-pane.tsx",
     "source": "paseo/packages/app/src/screens/workspace/sheet-pane/sheet-pane.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/compact-workspace-sheet.spec.ts",
+      "apps/workspace/packages/app/e2e/browser/command-center-file-search.spec.ts",
+      "docs/evidence/workspace-controls-213.md"
+    ]
   },
   {
     "id": "UI-C8E9778FCD7E",
@@ -10109,9 +10183,13 @@
     "capability": "workspace/sheet-tabs.tsx",
     "source": "paseo/packages/app/src/screens/workspace/sheet-tabs.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/compact-workspace-sheet.spec.ts",
+      "apps/workspace/packages/app/e2e/browser/command-center-file-search.spec.ts",
+      "docs/evidence/workspace-controls-213.md"
+    ]
   },
   {
     "id": "UI-D0FE15E71000",
@@ -10158,9 +10236,14 @@
     "capability": "workspace/workspace-tab-trailing-accessory.tsx",
     "source": "paseo/packages/app/src/screens/workspace/workspace-tab-trailing-accessory.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/workspace-tab-relative-navigation.spec.ts",
+      "apps/workspace/packages/app/e2e/browser/workspace-tabs-wheel-scroll.spec.ts",
+      "apps/workspace/packages/app/e2e/browser/explorer-pane-placement.spec.ts",
+      "docs/evidence/workspace-controls-213.md"
+    ]
   },
   {
     "id": "UI-F67ABF482A5B",
@@ -10180,18 +10263,26 @@
     "capability": "settings/editor-section.tsx",
     "source": "paseo/packages/app/src/screens/settings/editor-section.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/file-editing.spec.ts",
+      "docs/evidence/settings-browser-213.md"
+    ]
   },
   {
     "id": "UI-F9B70F5A819E",
     "capability": "workspace/workspace-tab-presentation.tsx",
     "source": "paseo/packages/app/src/screens/workspace/workspace-tab-presentation.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/workspace-tab-relative-navigation.spec.ts",
+      "apps/workspace/packages/app/e2e/browser/workspace-tabs-wheel-scroll.spec.ts",
+      "apps/workspace/packages/app/e2e/browser/explorer-pane-placement.spec.ts",
+      "docs/evidence/workspace-controls-213.md"
+    ]
   },
   {
     "id": "UI-FBFF42F57E6D",
@@ -10207,9 +10298,14 @@
     "capability": "workspace/explorer-sidebar.tsx",
     "source": "paseo/packages/app/src/screens/workspace/explorer-sidebar.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/workspace-controls.spec.ts",
+      "apps/workspace/packages/app/e2e/browser/explorer-pane-placement.spec.ts",
+      "apps/workspace/packages/app/e2e/browser/explorer-resize-performance.spec.ts",
+      "docs/evidence/workspace-controls-213.md"
+    ]
   },
   {
     "id": "WEB-012783555FD2",
@@ -10532,18 +10628,24 @@
     "capability": "creation-idempotency.spec.ts",
     "source": "paseo/packages/app/e2e/browser/creation-idempotency.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/creation-idempotency.spec.ts",
+      "docs/evidence/browser-creation-recovery-200.md"
+    ]
   },
   {
     "id": "WEB-1163BE7B141E",
     "capability": "turn-collapse.spec.ts",
     "source": "paseo/packages/app/e2e/browser/turn-collapse.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/turn-collapse.spec.ts",
+      "docs/evidence/browser-chat-and-notifications-200.md"
+    ]
   },
   {
     "id": "WEB-12947C24C8EC",
@@ -10773,9 +10875,12 @@
     "capability": "provider-removal.spec.ts",
     "source": "paseo/packages/app/e2e/browser/provider-removal.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/provider-removal.spec.ts",
+      "docs/evidence/provider-browser-215.md"
+    ]
   },
   {
     "id": "WEB-24312662248D",
@@ -11198,9 +11303,12 @@
     "capability": "chat-find.spec.ts",
     "source": "paseo/packages/app/e2e/browser/chat-find.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/chat-find.spec.ts",
+      "docs/evidence/browser-chat-and-notifications-200.md"
+    ]
   },
   {
     "id": "WEB-48BC9F16D81F",
@@ -11219,9 +11327,12 @@
     "capability": "directory-bootstrap.spec.ts",
     "source": "paseo/packages/app/e2e/browser/directory-bootstrap.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/directory-bootstrap.spec.ts",
+      "docs/evidence/paired-route-compression-20261227.md"
+    ]
   },
   {
     "id": "WEB-4A093C9A7DA8",
@@ -11318,9 +11429,12 @@
     "capability": "client-slash-commands.spec.ts",
     "source": "paseo/packages/app/e2e/browser/client-slash-commands.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/client-slash-commands.spec.ts",
+      "docs/evidence/browser-chat-and-notifications-200.md"
+    ]
   },
   {
     "id": "WEB-4F33025C64B2",
@@ -11599,9 +11713,12 @@
     "capability": "new-workspace-model-recovery.spec.ts",
     "source": "paseo/packages/app/e2e/browser/new-workspace-model-recovery.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/new-workspace-model-recovery.spec.ts",
+      "docs/evidence/browser-workspace-preferences-200.md"
+    ]
   },
   {
     "id": "WEB-5FF42F638534",
@@ -11692,9 +11809,12 @@
     "capability": "host-version-after-daemon-restart.spec.ts",
     "source": "paseo/packages/app/e2e/browser/host-version-after-daemon-restart.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/host-version-after-daemon-restart.spec.ts",
+      "docs/evidence/paired-route-compression-20261227.md"
+    ]
   },
   {
     "id": "WEB-67542AFAD52F",
@@ -12095,18 +12215,24 @@
     "capability": "context-window-meter.spec.ts",
     "source": "paseo/packages/app/e2e/browser/context-window-meter.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/context-window-meter.spec.ts",
+      "docs/evidence/provider-browser-215.md"
+    ]
   },
   {
     "id": "WEB-8702D1FA8634",
     "capability": "provider-update-failure.spec.ts",
     "source": "paseo/packages/app/e2e/browser/provider-update-failure.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/provider-update-failure.spec.ts",
+      "docs/evidence/provider-browser-215.md"
+    ]
   },
   {
     "id": "WEB-88891BC89CAA",
@@ -12164,9 +12290,12 @@
     "capability": "new-workspace-model-memory.spec.ts",
     "source": "paseo/packages/app/e2e/browser/new-workspace-model-memory.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/new-workspace-model-memory.spec.ts",
+      "docs/evidence/browser-workspace-preferences-200.md"
+    ]
   },
   {
     "id": "WEB-8E8C3C8AA4E8",
@@ -12185,9 +12314,12 @@
     "capability": "viewed-agent-timelines.spec.ts",
     "source": "paseo/packages/app/e2e/browser/viewed-agent-timelines.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/viewed-agent-timelines.spec.ts",
+      "docs/evidence/browser-chat-and-notifications-200.md"
+    ]
   },
   {
     "id": "WEB-9097678D8DAB",
@@ -12203,9 +12335,12 @@
     "capability": "codex-speed.spec.ts",
     "source": "paseo/packages/app/e2e/browser/codex-speed.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/codex-speed.spec.ts",
+      "docs/evidence/provider-browser-215.md"
+    ]
   },
   {
     "id": "WEB-90A6603C514B",
@@ -12272,9 +12407,12 @@
     "capability": "new-workspace-host-project-preservation.spec.ts",
     "source": "paseo/packages/app/e2e/browser/new-workspace-host-project-preservation.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/new-workspace-host-project-preservation.spec.ts",
+      "docs/evidence/browser-workspace-preferences-200.md"
+    ]
   },
   {
     "id": "WEB-94C6F3C794FE",
@@ -13137,9 +13275,12 @@
     "capability": "workspace-archive-undo.spec.ts",
     "source": "paseo/packages/app/e2e/browser/workspace-archive-undo.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/workspace-archive-undo.spec.ts",
+      "docs/evidence/browser-archive-recovery-200.md"
+    ]
   },
   {
     "id": "WEB-D5DBB64F9381",
@@ -13246,9 +13387,12 @@
     "capability": "routed-host-frame-compression.spec.ts",
     "source": "paseo/packages/app/e2e/browser/routed-host-frame-compression.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/routed-host-frame-compression.spec.ts",
+      "docs/evidence/paired-route-compression-20261227.md"
+    ]
   },
   {
     "id": "WEB-E34732C0C97C",
@@ -13354,9 +13498,12 @@
     "capability": "new-workspace-codex-mode-preferences.spec.ts",
     "source": "paseo/packages/app/e2e/browser/new-workspace-codex-mode-preferences.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/new-workspace-codex-mode-preferences.spec.ts",
+      "docs/evidence/browser-workspace-preferences-200.md"
+    ]
   },
   {
     "id": "WEB-EF6AF1E9BEEF",
@@ -13486,9 +13633,12 @@
     "capability": "notification-settings.spec.ts",
     "source": "paseo/packages/app/e2e/browser/notification-settings.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/notification-settings.spec.ts",
+      "docs/evidence/browser-chat-and-notifications-200.md"
+    ]
   },
   {
     "id": "WEB-F73ED52ADA65",

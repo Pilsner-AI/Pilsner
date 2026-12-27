@@ -17,7 +17,7 @@ remain. A checked-in filename or a matching symbol does not prove behavior.
   the emulator. One flag was not judged by the reference renderer. Android device
   and release qualification, Windows, macOS, Linux ARM64 and iOS remain.
 - Identity and Hub: Keycloak 26.4.7 OIDC and SAML passed against the console.
-  PostgreSQL Hub passed 43 isolated cases including continuation and a separate
+  PostgreSQL Hub passed 46 isolated checks including continuation and a
   dump/restore drill from schema 21. Live third-party
   webhook and provider delivery still need verification.
 - Commercial: hosted [Stripe sandbox checkout](evidence/stripe-sandbox-20261226.md),
@@ -33,17 +33,18 @@ local archive nor a green path-filtered workflow is the production release.
 
 ## 2026-12-27 candidate review
 
-Candidate package `pilsner-linux-x86_64-0.1.0-f4fe6358.tar.gz` was built from
+Candidate package `pilsner-linux-x86_64-0.1.0-ac4c087d.tar.gz` was built from
 the Meshify release profile. SHA-256:
-`b9e7fd5fedd1323fbcd2d73617102e65ceaf6615a65c901f306475982b4d3d2b`.
+`272fb18d9cbcf442063c4c2b025bace4c641380816a37ed9a6c7740edd076603`.
 The Linux signed-update test installed, upgraded and rolled back using a
 test key. The installed CLI and terminal worker authenticated at each step.
-All four signed-update tests passed (`rc-203.log`). Rebuild before
-publication; this candidate predates the paired MCP dispatch fix.
+All four signed-update tests, file modes, checksums and reproducible
+packaging passed (`rc-217.log`). This candidate predates the session
+usage cache and authored trigger changes.
 
-The current ledger has 1,430 verified, 131 inventoried and 108 excluded rows.
-The independent export at `f1cefa34` passed 160 offline Community journeys
-and verified all 7,289 files before and after the build. A separate schema
+The current ledger has 1,474 verified, 87 inventoried and 108 excluded rows.
+The independent export at `940cd6c0` passed 169 offline Community journeys
+and verified all 7,317 files before and after the build. A separate schema
 31 to 32 upgrade and rollback preserved the host ID and original operation receipt. See [progress](progress.md)
 for the later changes and integrated verification.
 The production verifier still blocks native platform, external integration and

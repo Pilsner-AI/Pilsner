@@ -6,15 +6,15 @@ row can refer to a protocol frame, screen or entire integration; counts
 are not a percent-complete estimate.
 
 Current focus: terminal latency during concurrent streams, native mobile
-interactions, workspace setup and graphical archive undo. Large diff scrolling,
+interactions, usage cache isolation and authored triggers. Graphical archive undo, large diff scrolling,
 project retirement, browser reconnect and the schema 31 to 32 rollback passed.
-The independent Community export at f1cefa34 passed 160 offline journeys
+The independent Community export at 940cd6c0 passed 169 offline journeys
 after the locked Rust suite. The
 self-hosted runner verified cache population and submitted the dependency
 graph at 0b9e4b15. Refresh the full integrated jobs after the next changes.
 No long soak is scheduled.
 
-The integrated ledger has 1,430 verified, 131 inventoried and 108 excluded
+The integrated ledger has 1,474 verified, 87 inventoried and 108 excluded
 parity rows. The earlier Linux candidate archive is recorded in
 `docs/release-readiness.md`; production publication remains blocked until the
 remaining parity, native-platform, external-integration and commercial
@@ -40,7 +40,7 @@ or historically incomplete. Do not merge them automatically. Evidence:
 | M2 | Connect remaining provider-specific options, OpenCode variants, ACP extensions and account usage sources. Verify non-image uploads, Windows private previews, upload retention controls, cross-host senders, handoff tool summaries, additional switch adapters, non-Codex rewind, file restoration, child sessions, runtime resumption and permission coverage. Close graphical worktree/service and forge gaps. Qualify Codex rewind and other providers on separate test accounts. |
 | M3 | Complete native bindings, draft/cache recovery, Markdown, tabs, browser surfaces, source control review and remaining desktop/mobile interaction paths. Profile representative projects. |
 | M4 | Finish bundled usage/tunnel equivalents, voice, notification delivery, mobile packaging, SDK compatibility, cross-host workflows and background helpers. Expand the Android 16 emulator run beyond direct chat and terminal recovery to relay, accessibility and device testing. Qualify client exports and unsupported native references beyond the large mixed-provider and interrupted-import fixtures. |
-| M5 | Finish provider-specific Hub outbound workflows, OAuth, gateway integrations, advanced calendar choices, membership and legacy import. Qualify actual integrations and customer deployments beyond 37 isolated PostgreSQL cases and dump/restore. |
+| M5 | Finish provider-specific Hub outbound workflows, OAuth, gateway integrations, advanced calendar choices, membership and legacy import. Qualify actual integrations and customer deployments beyond 46 isolated PostgreSQL checks including dump/restore. |
 | M6 | The 1,000-machine enrollment and redistribution opt-ins, management suite and managed-host suite now pass on the SSD. Qualify real deployments beyond the loopback exercise, central PostgreSQL, additional identity providers and console workflows beyond the Keycloak OIDC/SAML run. Verify cross-host authority changes. |
 | M7 | Complete hook coverage. Qualify history and restore across signer rotation, concurrent administrators and distributed deployments. Expand named machine groups beyond exact signed batches of 100 enrolled targets. Review policy simulator coverage and content auditing. Qualify audit holds across distributed stores. Qualify required audit streams with external collectors. Repeat the optimized synthetic fleet run on dedicated hardware with PostgreSQL and distributed refresh. |
 | M8 | Hosted Checkout, CLI-forwarded signed invoices, paid proration, offline activation, access-key recovery and period-end cancellation passed in test mode. Qualify public webhook delivery, automatic Stripe renewal, invoicing and machine replacement across installations. Live purchases remain disabled. |

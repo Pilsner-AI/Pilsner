@@ -1,5 +1,47 @@
 # Integration evidence
 
+## 2026-12-27 UTC: session recovery, host routing and native controls
+
+- GitHub run 52044372131 on `f6bb0528` passed all ten jobs, including the
+  public export, browser, packages and the four private workspaces. The App
+  reported zero open security alerts and twelve pending dependency PRs.
+- The independent Community export at `25fe843f` passed the locked Rust
+  suite and all 168 journeys with 29 independent manifests. All 7,306 checksums
+  matched before and after. The next export, `940cd6c0`, passed 169 journeys
+  including native approvals, the locked suite and all 29 manifests. All
+  7,317 files matched before and after. See `community-210.log` and
+  `community-215.log`.
+- [Creation](evidence/browser-creation-recovery-200.md) and
+  [archive recovery](evidence/browser-archive-recovery-200.md) passed 35
+  Chromium checks together with one plugin skip on an immutable host copy
+  (`creation-recheck-216.log`). The integrated renderer passed 21
+  directory, Explorer and archive cases (`workspace-check-217.log`).
+  [Settings](evidence/settings-browser-213.md) and
+  [workspace actions](evidence/workspace-controls-213.md) cover the duplicate
+  CodeMirror and drag context fixes. [Chat](evidence/browser-chat-and-notifications-200.md)
+  includes active and paused queue preservation, notification delivery,
+  viewed chat retention and host-generated turn markers.
+- [Provider controls](evidence/provider-browser-215.md) include old and new
+  Codex versions, compact speed choices, all 16 context meter cases across
+  runs, cached account isolation and reload. The 137 daemon library and six
+  mock stream checks passed (`usage-scope-217.log`), as did app type checking
+  and four [paired, restart and provider](evidence/paired-route-compression-20261227.md)
+  browser cases (`app-types-217c.log`, `direct-paired-217.log`).
+- Hub schema 27 passed 46 PostgreSQL checks including backup/restore
+  (`postgres-215.log`). Six [native launch and steering](evidence/hub-trigger-native-20261227.md)
+  cases, four storage checks, 93 Hub tests and six dispatch/paired tests
+  passed. Strict Clippy passed after naming the native settings type.
+  Managed host passed six tests and strict Clippy with the updated lock.
+  See `hub-native-214.log`, `native-lints-215.log` and `managed-214.log`.
+- Chromium at 1440x900 measured 34 ms p95 and 391.7 ms p99 to the DOM with
+  20 simultaneous host streams. All 2,300 deltas and 150 numbered echoes
+  matched. See `terminal-browser-215.json`. This is not a screen presentation
+  measurement. The release archive at `ac4c087d` passed all four signed
+  fixture checks and reproducibility; see [release readiness](release-readiness.md).
+- The static site passed checks on five widths, analytics/privacy on 59
+  pages, and stable/beta catalog selection at 390 and 1440 px
+  (`site-integrated-214.log`). Synthetic downloads were not deployed.
+
 ## 2026-12-27 UTC: Hub dispatch, app discovery and paired-host recovery
 
 - The schema-26 Hub ran 43 isolated PostgreSQL tests and the two-step
@@ -17,13 +59,13 @@
   a separate timing check in the Hub revocation fixture. The receiver
   now verifies the local pause before applying each remote mutation;
   both frozen clients passed (`revocation-210.log`). A fresh independent
-  export at `25fe843f` is running with 7,306 source files.
+  export at `25fe843f` passed with 7,306 source files.
 - [Project search and draft handling](evidence/workspace-picker-206.md)
   passed 22 picker and persistence cases plus the draft and host-selection
   scenarios. [Help](evidence/app-help-205.md), [desktop selection](evidence/desktop-browser-210.md),
   [running indicators](evidence/browser-status-200.md) and the
   [archived chat fix](evidence/browser-archive-selection-200.md) have
-  individual evidence. Two archive-undo scenarios remain open.
+  individual evidence. The two archive-undo scenarios passed in the later rerun.
 - Four release-profile terminal runs compared `0e08456c` with the original
   renderer. The xterm write-to-commit p95 fell from 11.2-26.7 ms to 0.1 ms
   under concurrent load, with 600 exact inputs. End-to-end latency during
