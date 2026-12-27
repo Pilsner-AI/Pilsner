@@ -7,7 +7,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| M2 usage provider output bounds | Fixed locally; CI queued | Coordinator | Bounded Antigravity stdout now returns the size refusal before child-exit races. 21 usage tests and 20 repeated oversized-output runs pass. See `docs/evidence/usage-antigravity-limit-20261227.md`. |
+| M2 usage provider output bounds | Verified on runner | Coordinator | Bounded Antigravity stdout now returns the size refusal before child-exit races. 21 usage tests and 20 repeated oversized-output runs pass. GitHub Actions run `52132636919` passed route, core and result. See `docs/evidence/usage-antigravity-limit-20261227.md`. |
 | M4.09 Android Metro dependency | Repaired locally | Desktop worker and coordinator | `@getpaseo/highlight/dist` was missing from the isolated build cache; `npm run build:highlight` restored it and Metro started cleanly. Pairing still needs a live current-source emulator run. See `docs/evidence/mobile-pairing-dependency-fix.md`. |
 | M3 keyboard native sources | Verified at source level | Coordinator | Native shortcut/routing, app configuration and Chromium adapter suites passed; physical iOS/Android remains separate. See `docs/evidence/keyboard-native-sources-20261227.md`. |
 | M3 Xcode editor target | Verified at contract level | Coordinator | 34 editor registry/runtime tests passed, including Xcode discovery and macOS launch argument construction. See `docs/evidence/desktop-xcode-target-20261227.md`. |

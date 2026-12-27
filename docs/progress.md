@@ -1,5 +1,11 @@
 # Integration evidence
 
+## 2026-12-27 UTC: usage bound CI validation
+
+- GitHub Actions run `52132636919` passed route, core and result for the
+  Antigravity output-bound repair. Browser, Community, package and private
+  jobs were correctly skipped by path routing.
+
 ## 2026-12-27 UTC: Antigravity usage bound repair
 
 - Fixed a runner-only race where oversized Antigravity CLI output could be
