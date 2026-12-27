@@ -1,12 +1,16 @@
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { appendFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { startAcpVendorHost } from "./isolated-acp-vendor";
 
-export async function startCodexLoopback(config: Record<string, unknown> = {}, probe = false) {
+export async function startCodexLoopback(
+  config: Record<string, unknown> = {},
+  probe = false,
+  approvedTools: readonly string[] = [],
+) {
   const codex = process.env.CODEX_TEST_BINARY;
   const pilsner = process.env.PILSNER_E2E_BINARY;
   if (process.env.PILSNER_OFFLINE !== "1" || !codex || !path.isAbsolute(codex) || !pilsner) {
@@ -34,6 +38,19 @@ export async function startCodexLoopback(config: Record<string, unknown> = {}, p
       "-B", path.join(scripts, "codex_loopback_journey.py"), "--config", codex, root, `http://127.0.0.1:${port}`,
     ], { encoding: "utf8", timeout: 10_000 }));
     if (probe) provider.probe = true;
+    if (approvedTools.length) {
+      if (!approvedTools.every((name) => /^[a-z_]+$/.test(name))) {
+        throw new Error("Invalid Codex fixture tool approval");
+      }
+      // Scoped owner approvals in the disposable Codex profile. A missing
+      // host injection leaves only this inert placeholder transport.
+      const approvals = approvedTools.map((name) =>
+        `[mcp_servers.pilsner.tools.${name}]\napproval_mode = "approve"\n`,
+      );
+      await appendFile(path.join(provider.env.CODEX_HOME, "config.toml"), [
+        '\n[mcp_servers.pilsner]\ncommand = "/bin/false"\n', ...approvals,
+      ].join("\n"));
+    }
     const active = await startAcpVendorHost("codex", provider, provider.env, config);
     host = active;
     return {

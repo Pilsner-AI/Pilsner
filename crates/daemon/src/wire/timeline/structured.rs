@@ -53,6 +53,7 @@ pub(super) fn item(data: &Value, provider: &str) -> Option<Value> {
             &payload["params"]["item"],
             provider,
             kind == "item/completed",
+            payload["pilsnerBundledMcp"] == true,
         ),
         _ => None,
     }
@@ -98,7 +99,7 @@ fn status(value: &Value, finished: bool) -> &str {
         .unwrap_or(if finished { "completed" } else { "running" })
 }
 
-fn codex(item: &Value, provider: &str, finished: bool) -> Option<Value> {
+fn codex(item: &Value, provider: &str, finished: bool, bundled_mcp: bool) -> Option<Value> {
     let state = status(&item["status"], finished);
     let (name, detail) = match item["type"].as_str()? {
         "commandExecution" => {
@@ -139,6 +140,7 @@ fn codex(item: &Value, provider: &str, finished: bool) -> Option<Value> {
                 json!({"type":"search","toolName":"web_search","query":query}),
             )
         }
+        "mcpToolCall" if bundled_mcp => return bundled_tool(item, provider, state),
         "mcpToolCall" | "dynamicToolCall" => (
             item["tool"].as_str().unwrap_or("Tool"),
             json!({"type":"unknown","input":null,"output":null}),
@@ -150,6 +152,28 @@ fn codex(item: &Value, provider: &str, finished: bool) -> Option<Value> {
         _ => return None,
     };
     tool(provider, &item["id"], name, state, detail)
+}
+
+fn bounded_tool_data(value: &Value) -> Option<&Value> {
+    (!value.is_null() && serde_json::to_vec(value).ok()?.len() <= 32 * 1024).then_some(value)
+}
+
+fn bundled_tool(item: &Value, provider: &str, state: &str) -> Option<Value> {
+    let name = text(&item["tool"], 128)?;
+    let input = bounded_tool_data(&item["arguments"]);
+    let result = &item["result"];
+    let output = bounded_tool_data(&result["structuredContent"]);
+    // The workspace application uses the original Paseo namespace for its
+    // presentation catalog; only the host's own injected server gets this alias.
+    let mut row = tool(
+        provider,
+        &item["id"],
+        name,
+        state,
+        json!({"type":"unknown","input":input,"output":output}),
+    )?;
+    row["mcp"] = json!({"server":"paseo","tool":name});
+    Some(row)
 }
 
 fn acp(item: &Value, provider: &str) -> Option<Value> {
@@ -197,4 +221,36 @@ fn tool(provider: &str, id: &Value, name: &str, state: &str, detail: Value) -> O
     }
     row["detail"] = detail;
     Some(row)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codex_projects_only_proven_bundled_mcp_details() {
+        let mut data = json!({"kind":"item/completed","payload":{
+            "method":"item/completed","params":{"item":{
+                "id":"fixture-call","type":"mcpToolCall","server":"pilsner","status":"completed",
+                "tool":"create_workspace","arguments":{"isolation":"local","title":"QA workspace"},
+                "result":{"structuredContent":{"workspaceId":"wks_qa"},"_meta":{"private":"discard"}}
+            }}
+        }});
+        let external = item(&data, "codex").unwrap();
+        assert!(external["mcp"].is_null());
+        assert!(external["detail"]["input"].is_null());
+        assert!(external["detail"]["output"].is_null());
+        data["payload"]["pilsnerBundledMcp"] = json!(true);
+        let bundled = item(&data, "codex").unwrap();
+        assert_eq!(
+            bundled["mcp"],
+            json!({"server":"paseo","tool":"create_workspace"})
+        );
+        assert_eq!(bundled["detail"]["input"]["title"], "QA workspace");
+        assert_eq!(bundled["detail"]["output"]["workspaceId"], "wks_qa");
+        assert!(!bundled.to_string().contains("discard"));
+        data["payload"]["params"]["item"]["result"]["structuredContent"] =
+            json!("x".repeat(64 * 1024));
+        assert!(item(&data, "codex").unwrap()["detail"]["output"].is_null());
+    }
 }

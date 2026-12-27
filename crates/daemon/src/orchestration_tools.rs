@@ -204,6 +204,7 @@ impl Tools {
             );
         }
         scope.insert("PILSNER_CLI".into(), json!(cli));
+        request.bundled_mcp_server = Some(name.clone());
         native.insert(
             name,
             json!({"type":"stdio","command":mcp,"args":args,"env":scope}),

@@ -485,6 +485,25 @@ impl Session {
             Provider::Mock => None,
         };
         if let Some(kind) = native {
+            if self.request.provider == Provider::Codex
+                && matches!(kind.as_str(), "item/started" | "item/completed")
+                && frame["params"]["item"]["type"] == "mcpToolCall"
+                && let Some(fields) = frame.as_object_mut()
+            {
+                fields.remove("pilsnerBundledMcp");
+                if self
+                    .request
+                    .bundled_mcp_server
+                    .as_deref()
+                    .is_some_and(|server| {
+                        fields
+                            .get("params")
+                            .is_some_and(|p| p["item"]["server"] == server)
+                    })
+                {
+                    fields.insert("pilsnerBundledMcp".into(), json!(true));
+                }
+            }
             if self.request.provider == Provider::Acp && kind == "session/update" {
                 self.acp_tools.observe(&mut frame["params"]["update"]);
             }

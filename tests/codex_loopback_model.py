@@ -10,6 +10,79 @@ from pathlib import Path
 import sys
 
 
+def mcp_journey(document, request):
+    paths = json.loads(request.split("CODEX_FIXTURE_MCP ", 1)[1])
+    output = {}
+    for entry in document["input"]:
+        call = entry.get("call_id", "")
+        if entry.get("type") != "function_call_output" or not call.startswith("call_fixture_mcp_"):
+            continue
+        value = entry.get("output")
+        if isinstance(value, list):
+            value = "\n".join(part.get("text", "") for part in value if isinstance(part, dict))
+        if isinstance(value, str) and value.startswith("Wall time:") and "\nOutput:\n" in value:
+            value = value.split("\nOutput:\n", 1)[1]
+        try:
+            value = json.loads(value)
+            if isinstance(value, dict) and "content" in value:
+                value = value.get("structuredContent") or json.loads(value["content"][0]["text"])
+        except (TypeError, ValueError, IndexError, KeyError):
+            pass
+        output[int(call.rsplit("_", 1)[1])] = value
+
+    def identifier(step, *fields):
+        item = output.get(step, {})
+        if not isinstance(item, dict):
+            raise ValueError(f"Step {step} returned no usable result: {str(item)[:350]}")
+        item = item.get("schedule", item)
+        return next(item[field] for field in fields if field in item)
+
+    greeting = "Say hello back."
+    provider = "codex/fixture-model"
+    timing = {"prompt": greeting, "cron": "0 0 1 1 *", "timezone": "Europe/Berlin",
+              "maxRuns": 1, "expiresIn": "1h"}
+    steps = [
+        ("create_workspace", lambda: {"isolation": "local", "path": paths["child"],
+                                      "title": "Presentation QA workspace"}),
+        ("create_agent", lambda: {"provider": provider, "title": "Greeting child",
+                                 "initialPrompt": greeting, "notifyOnFinish": False}),
+        ("create_schedule", lambda: {**timing, "name": "Greeting schedule", "provider": provider,
+                                     "cwd": paths["launch"]}),
+        ("delete_schedule", lambda: {"id": identifier(2, "id", "scheduleId")}),
+        ("create_heartbeat", lambda: {**timing, "name": "Greeting heartbeat"}),
+        ("delete_heartbeat", lambda: {"id": identifier(4, "id", "scheduleId", "heartbeatId")}),
+        ("send_agent_prompt", lambda: {"agentId": identifier(1, "agentId"), "prompt": greeting,
+                                       "activeTurnBehavior": "queue", "notifyOnFinish": False}),
+        ("create_agent", lambda: {"provider": provider, "title": "Out of scope child",
+                                 "workspaceId": identifier(0, "workspaceId"),
+                                 "initialPrompt": greeting, "notifyOnFinish": False}),
+        ("archive_workspace", lambda: {"workspaceId": identifier(0, "workspaceId")}),
+    ]
+    step = next((i for i in range(len(steps)) if i not in output), len(steps))
+    if step == len(steps):
+        if any(not isinstance(output[i], str) or "local Pilsner command failed" not in output[i]
+               for i in (7, 8)):
+            raise ValueError(f"Unexpected scope results: {str(output[7])[:225]} / {str(output[8])[:225]}")
+        return None
+    name, args = steps[step]
+    namespace = None
+    tool = None
+    for spec in document.get("tools", []):
+        if spec.get("type") == "function" and spec.get("name") == f"mcp__pilsner__{name}":
+            tool = spec["name"]
+            break
+        if spec.get("type") == "namespace" and spec.get("name") in ("pilsner", "mcp__pilsner"):
+            tool = next((entry["name"] for entry in spec.get("tools", []) if entry.get("name") == name), None)
+            if tool:
+                namespace = spec["name"]
+                break
+    if not tool:
+        raise ValueError(f"Missing native tool {name}; observed " + str([
+            (entry.get("type"), entry.get("name")) for entry in document.get("tools", [])
+        ]))
+    return tool, args(), f"call_fixture_mcp_{step}", namespace
+
+
 def serve(root):
     requests = count(1)
 
@@ -57,6 +130,23 @@ def serve(root):
                 and entry.get("type") in ("function_call_output", "custom_tool_call_output")
                 for entry in document["input"]
             )
+            if last_user.startswith("CODEX_FIXTURE_MCP "):
+                try:
+                    action = mcp_journey(document, last_user)
+                except (ValueError, KeyError, StopIteration) as error:
+                    print(f"MCP fixture: {error}", file=sys.stderr, flush=True)
+                    marker = "TOOL_CALL_QA_FAILED"
+                    item["content"][0]["text"] = marker
+                    action = None
+                else:
+                    marker = "TOOL_CALL_QA_DONE"
+                    item["content"][0]["text"] = marker
+                if action:
+                    tool_name, arguments, call_id, namespace = action
+                    item = {"id": f"fc_{serial}", "type": "function_call", "status": "completed",
+                            "name": tool_name, "call_id": call_id, "arguments": json.dumps(arguments)}
+                    if namespace:
+                        item["namespace"] = namespace
             if marker == "CODEX_FIXTURE_DISCARD" and not tool_output:
                 tools = {tool.get("name"): tool.get("type") for tool in document.get("tools", [])}
                 path = root / "Codex lifecycle fixture" / "tracked.txt"

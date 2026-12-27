@@ -153,6 +153,7 @@ pub struct LaunchRequest {
     pub system_prompt: Option<String>,
     /// Explicit, host-validated MCP servers for this session.
     pub mcp_servers: Option<Value>,
+    pub bundled_mcp_server: Option<String>,
     /// Native output schema for this Codex turn only.
     pub output_schema: Option<Value>,
     pub images: Vec<PromptImage>,
@@ -196,6 +197,7 @@ impl LaunchRequest {
             prompt: prompt.into(),
             system_prompt: None,
             mcp_servers: None,
+            bundled_mcp_server: None,
             output_schema: None,
             images: Vec::new(),
             model: None,
