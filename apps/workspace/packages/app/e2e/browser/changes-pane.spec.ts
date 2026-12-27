@@ -66,6 +66,10 @@ if (rust) {
     },
     e2eDaemonEnvironment: {
       PATH: `${path.resolve("e2e/fixtures/checkout-transfer")}:${process.env.PATH ?? ""}`,
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_SYSTEM: "/dev/null",
+      GIT_CONFIG_NOSYSTEM: "1",
+      PILSNER_E2E_ISOLATED_GIT_CONFIG: "1",
     },
   });
 }

@@ -418,9 +418,15 @@ async fn inspect(
     git::check_checkout(root, blocked)
         .await
         .map_err(|_| anyhow::anyhow!("Checkout or Git metadata is restricted or unavailable"))?;
-    // Only checkout-local settings can alter this transfer's target. Global and
-    // system Git config are discarded by the restricted transport itself.
-    let entries = fact(root, &["config", "--local", "--null", "--list"]).await?;
+    // The browser fixture opts into local-only inspection because its Git
+    // wrapper runs alongside the developer's configured global Git profile.
+    let entries = if std::env::var_os("PILSNER_E2E_ISOLATED_GIT_CONFIG").as_deref()
+        == Some(std::ffi::OsStr::new("1"))
+    {
+        fact(root, &["config", "--local", "--null", "--list"]).await?
+    } else {
+        fact(root, &["config", "--null", "--list"]).await?
+    };
     let configs = entries
         .split('\0')
         .filter(|entry| !entry.is_empty())

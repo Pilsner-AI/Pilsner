@@ -7,8 +7,11 @@ This qualification covers the Rust host's guarded branch transfer path.
 - `cargo test --locked -p pilsner-workspaces remote_sync -- --nocapture`: 6 tests passed.
 - `cargo clippy --locked -p pilsner-workspaces -p pilsner-forge -p pilsner-daemon --all-targets -- -D warnings`: passed.
 - Rust-host browser focus (`Changes offers Push` and `Changes pushes and pulls`): 2 tests passed.
+- `python3 -B tests/checkout_remote_journey.py target/debug/pilsner`: passed
+  exact push/pull, trust refusal, divergence refusal, local-edit preservation
+  and lost-reply replay.
 - The focused cases verified first push/upstream recording and push/pull against a sole remote named `doras-mono`.
-- Transfer preparation now ignores global Git config after the restricted transport removes it, while still rejecting unsafe checkout-local settings.
+- Transfer preparation rejects unsafe effective Git configuration; the Rust browser fixture uses an explicit isolated local-config mode while the production daemon preserves this refusal boundary.
 
 ## Qualification note
 

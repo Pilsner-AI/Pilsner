@@ -98,7 +98,9 @@ def exercise(binary, root, sdk):
             "providers":{name:{"disabled":True,"probe":False}
                          for name in ("claude","codex","copilot","opencode","pi","omp")},
             "trustedWorkspaces":[workspace] if workspace else [],
-            "forge":{"git":system,"allowNetwork":network,"allowWrites":writes},
+            # The configured executable is the guarded fixture wrapper; it
+            # delegates to the system Git after recording the safe transfer.
+            "forge":{"git":str(shim / "git"),"allowNetwork":network,"allowWrites":writes},
         }))
         (home / "config.json").chmod(0o600)
 

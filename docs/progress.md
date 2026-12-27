@@ -4,8 +4,11 @@
 
 - Rust branch transfers now carry the validated Forge Git executable through
   push and pull instead of falling back to an unrelated `PATH` binary.
-- Transfer safety inspection is scoped to checkout-local Git configuration;
-  restricted transports already discard global and system configuration.
+- Transfer safety inspection retains the effective-config refusal boundary; the
+  Rust browser fixture now supplies an isolated empty global/system config.
+- The daemon-level `checkout_remote_journey.py` passed exact transfers,
+  trust refusal, divergence refusal, local-edit preservation and lost-reply
+  replay after the fixture switched to its configured Git wrapper.
 - The remote-sync unit suite (6 tests), strict Clippy for the affected crates,
   and the two focused Rust-host Changes browser cases passed. See
   [Changes Git transfer qualification](evidence/changes-pane-git-transfer-20261227.md).
