@@ -69,6 +69,7 @@ export interface TerminalKeystrokeStressReport {
   xtermWriteDurationMs: LatencyStats | null;
   keydownToXtermCommitMs: LatencyStats | null;
   exactInputMatch: boolean;
+  exactEchoMatch: boolean;
   firstKeydownAt: number | null;
   lastXtermCommitAt: number | null;
 }
@@ -78,6 +79,7 @@ export interface LatencyStats {
   minMs: number;
   p50Ms: number;
   p95Ms: number;
+  p99Ms: number;
   maxMs: number;
   avgMs: number;
 }
@@ -394,20 +396,26 @@ export async function installTerminalKeystrokeStressProbe(page: Page): Promise<v
         minMs: round2(sorted[0] ?? 0),
         p50Ms: round2(percentile(50)),
         p95Ms: round2(percentile(95)),
+        p99Ms: round2(percentile(99)),
         maxMs: round2(sorted[sorted.length - 1] ?? 0),
         avgMs: round2(total / values.length),
       };
     }
 
-    function nextEventLatencies(from: number[], to: number[]): number[] {
-      const values: number[] = [];
-      let index = 0;
-      for (const at of from) {
-        while (index < to.length && to[index] < at) index++;
-        if (index === to.length) break;
-        values.push(to[index] - at);
-      }
-      return values;
+    // The fixture echoes raw ASCII. A PTY read can combine several writes,
+    // and one read can span several xterm writes. Match the stream offset,
+    // never the next frame to arrive after a key was sent.
+    function echoTimes(events: { text: string; at: number }[], expected: string): number[] {
+      if (events.map(({ text }) => text).join("") !== expected) return [];
+      return events.flatMap(({ text, at }) => Array<number>(text.length).fill(at));
+    }
+
+    function echoLatencies(from: number[], to: number[]): number[] {
+      if (from.length !== to.length) return [];
+      return to.map((at, index) => {
+        if (at < from[index]) throw new Error(`Echo preceded input at byte ${index}`);
+        return at - from[index];
+      });
     }
 
     function countByType(events: AppProbeEvent[]): Record<string, number> {
@@ -489,20 +497,23 @@ export async function installTerminalKeystrokeStressProbe(page: Page): Promise<v
         const runtimeOperationStart = appEventsOf("runtime-operation-start", this.appEvents);
         const runtimeXtermWrite = appEventsOf("runtime-xterm-write", this.appEvents);
         const runtimeXtermCommitted = appEventsOf("runtime-xterm-committed", this.appEvents);
-        const keydownTimes = this.keydowns.map((event) => event.at);
-        const inputTimes = this.inputFrames.map((event) => event.at);
-        const outputTimes = this.outputFrames.map((event) => event.at);
-        const writeTimes = this.xtermWrites.map((event) => event.at);
+        const keydownTimes = echoTimes(this.keydowns.map(({ key, at }) => ({ text: key, at })), inputText);
+        const inputTimes = echoTimes(this.inputFrames, inputText);
+        const outputTimes = echoTimes(this.outputFrames, inputText);
+        const writeTimes = echoTimes(this.xtermWrites, inputText);
         const committed = this.xtermWrites.flatMap(({ text, committedAt }) =>
           committedAt === null ? [] : [{ text, at: committedAt }],
         );
+        const commitTimes = echoTimes(committed, inputText);
         const xtermWriteDurations = this.xtermWrites.flatMap((write) =>
           write.committedAt === null ? [] : [write.committedAt - write.at],
         );
         return {
           exactInputMatch:
-            this.keydowns.map((event) => event.key).join("") === inputText &&
-            this.inputFrames.map((event) => event.text).join("") === inputText,
+            keydownTimes.length === inputText.length && inputTimes.length === inputText.length,
+          exactEchoMatch:
+            outputTimes.length === inputText.length && writeTimes.length === inputText.length &&
+            commitTimes.length === inputText.length,
           inputTextLength: inputText.length,
           keydownCount: this.keydowns.length,
           inputFrameCount: this.inputFrames.length,
@@ -544,8 +555,8 @@ export async function installTerminalKeystrokeStressProbe(page: Page): Promise<v
           xtermWriteCount: this.xtermWrites.length,
           inputFramePayloadBytes: this.inputFrames.reduce((sum, frame) => sum + frame.bytes, 0),
           outputFramePayloadBytes: this.outputFrames.reduce((sum, frame) => sum + frame.bytes, 0),
-          keydownToInputFrameMs: summarize(nextEventLatencies(keydownTimes, inputTimes)),
-          inputFrameToOutputFrameMs: summarize(nextEventLatencies(inputTimes, outputTimes)),
+          keydownToInputFrameMs: summarize(echoLatencies(keydownTimes, inputTimes)),
+          inputFrameToOutputFrameMs: summarize(echoLatencies(inputTimes, outputTimes)),
           appBinaryReceivedToFrameDecodedMs: summarize(
             latencyByIndex(binaryReceived, frameDecoded),
           ),
@@ -583,11 +594,9 @@ export async function installTerminalKeystrokeStressProbe(page: Page): Promise<v
           appBinaryReceivedToXtermCommitMs: summarize(
             latencyByIndex(binaryReceived, runtimeXtermCommitted),
           ),
-          outputFrameToXtermWriteMs: summarize(nextEventLatencies(outputTimes, writeTimes)),
+          outputFrameToXtermWriteMs: summarize(echoLatencies(outputTimes, writeTimes)),
           xtermWriteDurationMs: summarize(xtermWriteDurations),
-          keydownToXtermCommitMs: summarize(
-            nextEventLatencies(keydownTimes, committed.map((event) => event.at)),
-          ),
+          keydownToXtermCommitMs: summarize(echoLatencies(keydownTimes, commitTimes)),
           firstKeydownAt: this.keydowns[0]?.at ?? null,
           lastXtermCommitAt:
             this.xtermWrites

@@ -16,6 +16,9 @@ const INPUT_TEXT = buildStressText(600);
 const BIG_DIFF_BYTES = 256_000;
 const SMALL_AGENT_STREAM_UPDATES = 1000;
 const STRESS_TIMEOUT_MS = 15_000;
+const READY = "PILSNER_ECHO_READY";
+// Split the sentinel so the shell's own echo cannot signal readiness.
+const START_ECHO = "stty -echo -icanon min 1 time 0 && printf 'PILSNER_%s\\n' ECHO_READY && exec cat\r";
 const RUN_MANUAL_TERMINAL_PERF = process.env.PASEO_TERMINAL_PERF_E2E === "1";
 const terminalPerfDescribe = RUN_MANUAL_TERMINAL_PERF ? test.describe : test.describe.skip;
 
@@ -70,6 +73,7 @@ terminalPerfDescribe("Terminal keystroke stress", () => {
     expect(appBaselineReport.inputFramePayloadBytes).toBeGreaterThanOrEqual(INPUT_TEXT.length);
     expect(appBaselineReport.outputFramePayloadBytes).toBeGreaterThanOrEqual(INPUT_TEXT.length);
     expect(appBaselineReport.exactInputMatch).toBe(true);
+    expect(appBaselineReport.exactEchoMatch).toBe(true);
     expect(appBaselineReport.keydownToXtermCommitMs?.count).toBe(INPUT_TEXT.length);
 
     const appObserveNodeBurstReport = await measureAppObservingNodeBurstEcho({
@@ -87,6 +91,7 @@ terminalPerfDescribe("Terminal keystroke stress", () => {
       INPUT_TEXT.length,
     );
     expect(appObserveNodeBurstReport.xtermWriteCount).toBeGreaterThan(0);
+    expect(appObserveNodeBurstReport.exactEchoMatch).toBe(true);
 
     const appSmallChunksReport = await measureAppBurstEcho({
       page,
@@ -102,6 +107,7 @@ terminalPerfDescribe("Terminal keystroke stress", () => {
     expect(appSmallChunksReport.inputFramePayloadBytes).toBeGreaterThanOrEqual(INPUT_TEXT.length);
     expect(appSmallChunksReport.outputFramePayloadBytes).toBeGreaterThanOrEqual(INPUT_TEXT.length);
     expect(appSmallChunksReport.exactInputMatch).toBe(true);
+    expect(appSmallChunksReport.exactEchoMatch).toBe(true);
     expect(appSmallChunksReport.keydownToXtermCommitMs?.count).toBe(INPUT_TEXT.length);
     expect(appSmallChunksReport.agentStreamTextMessageCount).toBeGreaterThanOrEqual(
       SMALL_AGENT_STREAM_UPDATES,
@@ -121,6 +127,7 @@ terminalPerfDescribe("Terminal keystroke stress", () => {
     expect(appBigDiffReport.inputFramePayloadBytes).toBeGreaterThanOrEqual(INPUT_TEXT.length);
     expect(appBigDiffReport.outputFramePayloadBytes).toBeGreaterThanOrEqual(INPUT_TEXT.length);
     expect(appBigDiffReport.exactInputMatch).toBe(true);
+    expect(appBigDiffReport.exactEchoMatch).toBe(true);
     expect(appBigDiffReport.keydownToXtermCommitMs?.count).toBe(INPUT_TEXT.length);
     expect(appBigDiffReport.largeAgentStreamTextMessageCount).toBeGreaterThanOrEqual(1);
     expect(appBigDiffReport.largestAgentStreamTextMessageBytes).toBeGreaterThanOrEqual(
@@ -175,8 +182,7 @@ async function measureAppBurstEcho(input: {
           };
 
     const terminal = input.harness.terminalSurface(input.page);
-    await terminal.press("Control+c");
-    await input.page.waitForTimeout(200);
+    await startAppEcho(input.harness, appTerminal, input.page);
     // A terminal-only layout has no visible agent timeline. Subscribe on its
     // own transport so both workloads actually share the measured connection.
     if (agent) await subscribeTerminalLoad(input.page, agent.id);
@@ -221,6 +227,11 @@ async function measureAppBurstEcho(input: {
   }
 }
 
+async function startAppEcho(harness: TerminalE2EHarness, terminal: TerminalInstance, page: Page) {
+  harness.client.sendTerminalInput(terminal.id, { type: "input", data: START_ECHO });
+  await waitForTerminalContent(page, (content) => content.includes(READY), STRESS_TIMEOUT_MS);
+}
+
 async function measureAppObservingNodeBurstEcho(input: {
   page: Page;
   harness: TerminalE2EHarness;
@@ -231,6 +242,7 @@ async function measureAppObservingNodeBurstEcho(input: {
     await input.harness.openTerminal(input.page, { terminalId: appTerminal.id });
     await input.harness.setupPrompt(input.page);
 
+    await startAppEcho(input.harness, appTerminal, input.page);
     await resetTerminalKeystrokeStressProbe(input.page);
 
     for (const char of INPUT_TEXT) {
@@ -276,6 +288,7 @@ async function measureDaemonBurstEcho(
   const outputTimesByByte: number[] = [];
   let outputEventCount = 0;
   let echoedBytes = 0;
+  let received = "";
   const decoder = new TextDecoder();
   const unsubscribe = harness.client.onTerminalStreamEvent((event) => {
     if (event.terminalId !== terminal.id || event.type !== "output" || !event.data) {
@@ -284,6 +297,7 @@ async function measureDaemonBurstEcho(
     outputEventCount += 1;
     const text = decoder.decode(event.data);
     const now = performance.now();
+    received += text;
     const previousEchoedBytes = echoedBytes;
     echoedBytes += text.length;
     for (let index = previousEchoedBytes; index < echoedBytes; index += 1) {
@@ -292,7 +306,10 @@ async function measureDaemonBurstEcho(
   });
 
   try {
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    harness.client.sendTerminalInput(terminal.id, { type: "input", data: START_ECHO });
+    await expect.poll(() => received.includes(READY + "\r\n"), { timeout: STRESS_TIMEOUT_MS }).toBe(true);
+    received = "";
+    outputEventCount = 0;
     echoedBytes = 0;
     outputTimesByByte.length = 0;
 
@@ -311,6 +328,7 @@ async function measureDaemonBurstEcho(
       timeoutMs: STRESS_TIMEOUT_MS,
     });
 
+    expect(received).toBe(inputText);
     const latencies = sendTimes.map((sentAt, index) => outputTimesByByte[index] - sentAt);
     return {
       inputTextLength: inputText.length,
@@ -344,8 +362,7 @@ async function waitForDaemonEchoBytes(input: {
 }
 
 async function waitForAppStressEcho(page: Page, text: string): Promise<void> {
-  const tail = text.slice(-80);
-  await waitForTerminalContent(page, (content) => content.includes(tail), STRESS_TIMEOUT_MS);
+  await waitForTerminalContent(page, (content) => content.replaceAll("\n", "").includes(text), STRESS_TIMEOUT_MS);
 }
 
 async function waitForAppProbePayload(page: Page, expectedBytes: number): Promise<void> {
@@ -417,6 +434,7 @@ function summarizeLatency(values: number[]): LatencyStats {
     minMs: round2(sorted[0] ?? 0),
     p50Ms: round2(percentile(50)),
     p95Ms: round2(percentile(95)),
+    p99Ms: round2(percentile(99)),
     maxMs: round2(sorted[sorted.length - 1] ?? 0),
     avgMs: round2(total / values.length),
   };
