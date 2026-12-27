@@ -7398,9 +7398,11 @@
     "capability": "Native sources",
     "source": "paseo/docs/keyboard-shortcuts.md",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Shortcut routing on native and web",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/keyboard-native-sources-20261227.md"
+    ]
   },
   {
     "id": "KEYS-9878D9334478",
