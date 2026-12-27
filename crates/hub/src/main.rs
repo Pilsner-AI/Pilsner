@@ -11,7 +11,11 @@ use pilsner_hub::{
 use std::{net::SocketAddr, path::PathBuf, time::Duration};
 
 #[derive(Parser)]
-#[command(name = "pilsner-hub", about = "Self-hosted Pilsner automation")]
+#[command(
+    name = "pilsner-hub",
+    version,
+    about = "Self-hosted Pilsner automation"
+)]
 struct Settings {
     #[arg(long, env = "PILSNER_HUB_BIND", default_value = "127.0.0.1:7880")]
     bind: SocketAddr,

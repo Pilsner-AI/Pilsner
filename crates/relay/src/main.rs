@@ -18,6 +18,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             Err(_) => return Err("invalid PILSNER_RELAY_LISTEN".into()),
         },
         (Some(flag), Some(value), None) if flag == "--listen" => value.parse()?,
+        (Some(flag), None, None) if matches!(flag.as_str(), "-V" | "--version") => {
+            println!("pilsner-relay {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
         (Some(flag), None, None) if matches!(flag.as_str(), "-h" | "--help") => {
             println!("usage: pilsner-relay [--listen <IP:PORT>]");
             return Ok(());

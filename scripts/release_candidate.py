@@ -4,7 +4,9 @@ import argparse
 import gzip
 import hashlib
 import json
+import os
 from pathlib import Path
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -90,6 +92,27 @@ def package_files(destination: Path, files: list[Path], epoch: int) -> None:
         pending.replace(destination)
 
 
+def verified_bundle(destination: Path, binaries: list[Path], epoch: int, version: str) -> None:
+    # Probe private copies so a concurrent Cargo rebuild cannot swap in another worker.
+    with tempfile.TemporaryDirectory(dir=destination.parent) as staging:
+        directory = Path(staging)
+        environment = {"PATH": os.defpath, "HOME": staging, "TMPDIR": staging,
+                       "LANG": "C", "TOKIO_WORKER_THREADS": "1"}
+        copies = []
+        for source in binaries:
+            copy = directory / source.name
+            shutil.copyfile(source, copy)
+            copy.chmod(0o500)
+            copies.append(copy)
+        for binary in copies:
+            result = subprocess.run([binary, "--version"], cwd=directory, env=environment,
+                                    stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+            if (result.returncode or result.stderr or
+                    result.stdout != f"{binary.name} {version}\n".encode("ascii")):
+                raise SystemExit(f"unexpected release executable or version: {binary.name}")
+        package_files(destination, [*copies, *(ROOT / name for name in LEGAL)], epoch)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--release-dir", type=Path, required=True,
@@ -129,7 +152,7 @@ def main() -> None:
     short = commit[:8]
     output_dir.mkdir(parents=True, exist_ok=True)
     package = output_dir / f"pilsner-linux-x86_64-{version}-{short}.tar.gz"
-    package_files(package, [*binaries, *(ROOT / name for name in LEGAL)], int(timestamp))
+    verified_bundle(package, binaries, int(timestamp), version)
     manifest = {
         "product": "Pilsner",
         "version": version,

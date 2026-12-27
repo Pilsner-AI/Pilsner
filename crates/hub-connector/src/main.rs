@@ -23,6 +23,7 @@ mod native_approval;
 #[derive(Parser)]
 #[command(
     name = "pilsner-hub-connector",
+    version,
     about = "Dispatch Hub jobs to a local Pilsner daemon"
 )]
 struct Options {

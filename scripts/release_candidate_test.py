@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 
 from release_candidate import BUILD, REQUIRED, LEGAL, ROOT, qualified
 
@@ -16,8 +17,9 @@ def exercise(base: Path) -> None:
     release, output, evidence = (base / name for name in ("release", "out", "evidence"))
     release.mkdir()
     evidence.mkdir()
+    version = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"]
     for name in REQUIRED:
-        (release / name).write_bytes((name + " fixture\n").encode())
+        (release / name).write_text(f"#!/bin/sh\ntest \"$1\" = --version || exit 2\necho '{name} {version}'\n")
 
     def invoke(*options):
         return subprocess.run(
@@ -44,6 +46,14 @@ def exercise(base: Path) -> None:
         os.utime(release / name, (1, 1))
         (release / name).chmod(0o700)
     assert json.loads(invoke().stdout)["sha256"] == digest
+
+    worker = release / "pilsner-terminal-worker"
+    saved = worker.read_bytes()
+    worker.write_text("#!/bin/sh\necho 'pilsner-terminal-worker 0.0.0'\n")
+    rejected = invoke()
+    assert rejected.returncode != 0 and "unexpected release executable or version" in rejected.stderr
+    assert hashlib.sha256(package.read_bytes()).hexdigest() == digest
+    worker.write_bytes(saved)
 
     blocked = invoke("--production")
     assert blocked.returncode != 0 and "production release blocked" in blocked.stderr

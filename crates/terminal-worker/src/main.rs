@@ -8,6 +8,10 @@ async fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1).peekable();
     let launch = args.next_if(|arg| arg == "--launch").is_some();
     let record = match (args.next(), args.next(), args.next()) {
+        (Some(flag), None, None) if !launch && (flag == "--version" || flag == "-V") => {
+            println!("pilsner-terminal-worker {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
         (Some(flag), Some(path), None) if flag == "--record" => PathBuf::from(path),
         _ => {
             eprintln!("usage: pilsner-terminal-worker [--launch] --record <private-worker-record>");
