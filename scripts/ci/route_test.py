@@ -24,6 +24,12 @@ class Routing(unittest.TestCase):
                 self.assertEqual(result["private"], ["issuer", "billing"])
                 self.assertFalse(result["billing_web"])
 
+    def test_public_release_catalog_runs_static_browser_checks(self):
+        for path in ("scripts/public_downloads.py", "scripts/public_downloads_test.py"):
+            result = select([path])
+            self.assertTrue(result["billing_web"])
+            self.assertFalse(result["web"] or result["private"])
+
     def test_node_journeys_run_in_the_node_enabled_job(self):
         scripts = Path(__file__).resolve().parent
         for name in ("index", "project_suggestions", "project_suggestions_claude", "project_clone", "sdk_hosts",

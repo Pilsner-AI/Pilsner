@@ -57,3 +57,11 @@ a verified version compatible with the contact bindings. Preserve the
 database and check receipt counts, Turnstile, mail configuration, sitemap,
 analytics, assets and excluded paths. A website release does not authorize
 publishing installers or connecting the billing service.
+
+When a stable Community release is public, run `scripts/public_downloads.py`
+without GitHub credentials and pass the resulting file to the static exporter
+with `--releases`. Compare every displayed hash with the signed distribution
+record and an independent download. The optional beta tab is only for a
+later release line. Keep the previous Worker version and catalog together
+for rollback. The automated catalog checks use synthetic packages that must
+never be deployed; see [the website checks](../commercial/site/README.md).

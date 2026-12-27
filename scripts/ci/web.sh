@@ -160,6 +160,9 @@ case "$mode" in
         rustc +1.100.1 --edition 2024 -Dwarnings commercial/site/preview.rs -o /work/pilsner-site
         /work/pilsner-site /work/pilsner-static
         /work/pilsner-site /work/pilsner-production --production
+        python3 -B /source/scripts/public_downloads_test.py /work/pilsner-site /work/pilsner-channels
+        PILSNER_PLAYWRIGHT_MODULE=/work/apps/workspace/node_modules/playwright PILSNER_BROWSER_PATH=/usr/bin/chromium \
+            node commercial/site/downloads-test.cjs /work/pilsner-channels/public
         node commercial/site/analytics-test.cjs /work/pilsner-production/public
         node --test commercial/site/worker/contact.test.mjs
         PILSNER_MINIFLARE_MODULE=/work/apps/workspace/node_modules/miniflare \

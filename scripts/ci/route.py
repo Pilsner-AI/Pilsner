@@ -60,6 +60,8 @@ def select(paths):
         elif path.startswith(("commercial/billing/", "commercial/site/")):
             enable("billing_web")
             private.add("billing")
+        elif path in {"scripts/public_downloads.py", "scripts/public_downloads_test.py"}:
+            enable("billing_web")
         elif path.startswith("deploy/"):
             enable("packages")
             if path.startswith("deploy/community/"):

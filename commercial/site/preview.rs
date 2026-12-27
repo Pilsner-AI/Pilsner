@@ -3,6 +3,7 @@ use std::{env, fs, io, path::Path};
 
 mod analytics;
 mod guides;
+mod releases;
 use guides::GUIDES;
 
 const HTML: &str = include_str!("index.html");
@@ -123,13 +124,20 @@ fn main() -> io::Result<()> {
     let mut args = env::args_os().skip(1);
     let destination = args
         .next()
-        .expect("usage: pilsner-site NEW_DIRECTORY [--production]");
-    let production = match args.next() {
-        None => false,
-        Some(flag) if flag == "--production" => true,
-        _ => panic!("expected --production"),
-    };
-    assert!(args.next().is_none());
+        .expect("usage: pilsner-site NEW_DIRECTORY [--production] [--releases FILE]");
+    let mut production = false;
+    let mut catalog = None;
+    while let Some(flag) = args.next() {
+        if flag == "--production" && !production {
+            production = true;
+        } else if flag == "--releases" && catalog.is_none() {
+            let path = args.next().expect("expected a release catalog");
+            catalog = Some(releases::Catalog::parse(&fs::read_to_string(path)?)?);
+        } else {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "unexpected option"));
+        }
+    }
+    let catalog = catalog.unwrap_or_default();
     let dir = Path::new(&destination);
     let pages: Vec<_> = ROUTES
         .windows(2)
@@ -164,6 +172,9 @@ fn main() -> io::Result<()> {
     for (route, source) in &pages {
         let route = *route;
         let mut html = source.clone();
+        if route == "/download" {
+            html = catalog.render(html);
+        }
         let slug = if route == "/" { "index" } else { &route[1..] };
         if production {
             html = analytics::tag(html).replace(
@@ -200,7 +211,9 @@ fn main() -> io::Result<()> {
 "#
             );
             html.insert_str(html.find("<title>").unwrap(), &tags);
-            html = html.replace("<div class=\"hero-copy shell\">", "<div class=\"hero-copy shell\"><p class=\"eyebrow\">Developer preview &middot; Public builds coming soon</p>");
+            if !catalog.has_stable() {
+                html = html.replace("<div class=\"hero-copy shell\">", "<div class=\"hero-copy shell\"><p class=\"eyebrow\">Developer preview &middot; Public builds coming soon</p>");
+            }
         } else {
             html = offline_links(&html, slug).replace(
                 r#"data-contact-mode="embedded""#,

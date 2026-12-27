@@ -33,6 +33,23 @@ over HTTPS. Expect 404 for /account, /sales, /api/catalog, /_headers,
 /wrangler.jsonc and unregistered routes. Never point Wrangler at this
 source directory or the billing server.
 
+After publishing Community packages, generate the download catalog from
+the public repository without credentials. Give each export a new path:
+
+    python3 -B scripts/public_downloads.py BUILD/releases.tsv
+    BUILD/pilsner-site BUILD/production --production --releases BUILD/releases.tsv
+
+The fetcher checks the public repository identity, latest stable release
+and newest eligible beta among the 100 most recent releases. A beta with
+the same or lower version than stable disappears on promotion. Only
+uploaded packages with a GitHub SHA-256 digest and the expected release URL
+qualify. The exporter validates channel, version, platform, filename and
+checksum before writing the site. Never deploy catalog test fixtures.
+Without `--releases`, the site continues to show the development preview.
+If a published catalog cannot be refreshed, keep the previous deployment.
+Check both `/download` and `/download?channel=beta` against the release
+and verify the linked files independently before directing users there.
+
 Production writes the Worker and config beside the public directory.
 Only the contents of public are site assets. Keep the D1 database,
 the destination binding, the verified sender and the Turnstile secret

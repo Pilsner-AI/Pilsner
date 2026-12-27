@@ -19,7 +19,10 @@ case "$job" in
         inputs=(scripts/ci/web.sh apps/workspace)
         if [[ "${CHECK_WEB:-false}" == true ]]; then inputs+=("${root[@]}" apps/desktop tests); fi
         if [[ "${CHECK_ENTERPRISE_WEB:-false}" == true || "${CHECK_BILLING_WEB:-false}" == true ]]; then inputs+=(enterprise); fi
-        if [[ "${CHECK_BILLING_WEB:-false}" == true ]]; then inputs+=(commercial/billing commercial/site); fi
+        if [[ "${CHECK_BILLING_WEB:-false}" == true ]]; then
+            inputs+=(commercial/billing commercial/site scripts/public_downloads.py
+                    scripts/public_downloads_test.py scripts/release_rehearsal.py)
+        fi
         ;;
     *) echo "Unknown CI workspace: $job" >&2; exit 64 ;;
 esac

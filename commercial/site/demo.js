@@ -97,6 +97,14 @@ const examples = [
   },
 ];
 const byId = (id) => document.getElementById(id);
+const betaRelease = document.querySelector('[data-release="beta"]');
+if (betaRelease && new URLSearchParams(location.search).get("channel") === "beta") {
+  document.querySelector('[data-release="stable"]').hidden = true;
+  betaRelease.hidden = false;
+  const channels = byId("releases").querySelectorAll(".channels a");
+  channels[0].removeAttribute("aria-current");
+  channels[1].setAttribute("aria-current", "page");
+}
 let active = examples[0];
 let selectedFile = 0;
 const tasks = Array.from(document.querySelectorAll("[data-task]"));
