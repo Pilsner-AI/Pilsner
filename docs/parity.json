@@ -3247,9 +3247,11 @@
     "capability": "ACP catalog updates",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Isolated release rehearsal",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/acp-release-245.md"
+    ]
   },
   {
     "id": "DEPLOY-BEBF47933AC8",
@@ -3996,9 +3998,11 @@
     "capability": "window/compositor-watchdog/index.ts",
     "source": "paseo/packages/desktop/src/window/compositor-watchdog/index.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/desktop-215.md"
+    ]
   },
   {
     "id": "DESKTOP-7988946D430F",
@@ -10992,9 +10996,11 @@
     "capability": "subagent-origin-pane.spec.ts",
     "source": "paseo/packages/app/e2e/browser/subagent-origin-pane.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/browser-subagents-and-waiting-200.md"
+    ]
   },
   {
     "id": "WEB-23C1566B6DDB",
