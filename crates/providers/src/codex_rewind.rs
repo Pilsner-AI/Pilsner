@@ -274,7 +274,8 @@ async fn perform(
         ));
     }
     let cut = original.len() - count;
-    let bounded = mode == History::Paginated || newer_codex(&initialized["userAgent"]);
+    let bounded = mode == History::Paginated
+        || crate::codex_server_version(&initialized["userAgent"]).is_some_and(|v| v >= (0, 156, 0));
     let mut params = json!({"threadId":source_id,"cwd":request.cwd,"model":request.model,"serviceTier":null,"excludeTurns":true,"persistExtendedHistory":true});
     crate::codex_controls::add_service_tier(&mut params, request);
     if let Some(extra) = codex_instructions::custom(request) {
@@ -451,21 +452,4 @@ fn check_idle(thread: &Value) -> Result<()> {
     } else {
         Ok(())
     }
-}
-
-fn newer_codex(user_agent: &Value) -> bool {
-    user_agent
-        .as_str()
-        .into_iter()
-        .flat_map(|value| value.split(|ch: char| !ch.is_ascii_digit() && ch != '.'))
-        .filter_map(|token| {
-            let mut parts = token.split('.');
-            Some((
-                parts.next()?.parse::<u32>().ok()?,
-                parts.next()?.parse::<u32>().ok()?,
-                parts.next()?.parse::<u32>().ok()?,
-            ))
-        })
-        .next()
-        .is_some_and(|version| version >= (0, 156, 0))
 }

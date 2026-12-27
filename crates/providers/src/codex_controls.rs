@@ -1,6 +1,21 @@
 use crate::{LaunchRequest, Provider, ProviderError};
 use serde_json::{Value, json};
 
+/// The initialize response starts with the client name and Codex version.
+pub fn codex_server_version(user_agent: &Value) -> Option<(u32, u32, u32)> {
+    user_agent
+        .as_str()?
+        .split(|ch: char| !ch.is_ascii_digit() && ch != '.')
+        .find_map(|token| {
+            let mut parts = token.split('.');
+            Some((
+                parts.next()?.parse().ok()?,
+                parts.next()?.parse().ok()?,
+                parts.next()?.parse().ok()?,
+            ))
+        })
+}
+
 pub(crate) fn validate(request: &LaunchRequest) -> Result<(), ProviderError> {
     if request.provider != Provider::Codex
         && (request.codex_plan_mode.is_some() || request.codex_service_tier.is_some())

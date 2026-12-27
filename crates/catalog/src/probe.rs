@@ -414,15 +414,18 @@ fn text<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
         .filter(|s| !s.trim().is_empty() && s.len() <= 512 && !s.contains('\0'))
 }
 
-async fn init_codex(rpc: &mut Rpc) -> Result<()> {
-    rpc.request(1,"initialize",json!({"clientInfo":{"name":"pilsner","title":"Pilsner","version":env!("CARGO_PKG_VERSION")}})).await?;
+async fn init_codex(rpc: &mut Rpc) -> Result<Value> {
+    let initialized = rpc.request(1,"initialize",json!({"clientInfo":{"name":"pilsner","title":"Pilsner","version":env!("CARGO_PKG_VERSION")}})).await?;
     rpc.send(json!({"jsonrpc":"2.0","method":"initialized","params":{}}))
         .await?;
-    Ok(())
+    Ok(initialized)
 }
 
 async fn codex(id: &str, rpc: &mut Rpc, deadline: Instant) -> Result<Discovered> {
-    init_codex(rpc).await?;
+    let initialized = init_codex(rpc).await?;
+    // Since 0.156, Codex accepts Flex even when model/list omits it.
+    let supports_flex = pilsner_providers::codex_server_version(&initialized["userAgent"])
+        .is_some_and(|v| v >= (0, 156, 0));
     let mut cursor = None::<String>;
     let mut models = Vec::new();
     for seq in 2..10 {
@@ -487,6 +490,16 @@ async fn codex(id: &str, rpc: &mut Rpc, deadline: Instant) -> Result<Discovered>
                         && seen.insert(t.id.clone())
                 })
                 .collect();
+            if supports_flex && !seen.contains("flex") {
+                model.controls.tiers.insert(
+                    0,
+                    crate::ServiceTier {
+                        id: "flex".into(),
+                        name: "Flex".into(),
+                        description: "Slower processing, reduced usage".into(),
+                    },
+                );
+            }
             models.push(model);
         }
         let Some(next) = text(&result, "nextCursor") else {

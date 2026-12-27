@@ -6,6 +6,7 @@ mod background_jobs;
 pub use acp_selection::{acp_model_selector, acp_thinking_selector};
 mod codex_children;
 mod codex_controls;
+pub use codex_controls::codex_server_version;
 mod codex_instructions;
 mod codex_rewind;
 mod codex_schema;

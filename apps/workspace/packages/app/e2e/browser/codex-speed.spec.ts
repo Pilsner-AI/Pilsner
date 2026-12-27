@@ -36,9 +36,8 @@ test.use({
 });
 
 // The Speed icon highlights any explicit tier other than Normal.
-const rust = Boolean(process.env.PILSNER_E2E_BINARY);
-const ALL_SPEEDS = rust ? ["Normal", "Fast", "Ultrafast"] : ["Normal", "Flex", "Fast", "Ultrafast"];
-const FAST_ONLY = rust ? ["Normal", "Fast"] : ["Normal", "Flex", "Fast"];
+const ALL_SPEEDS = ["Normal", "Flex", "Fast", "Ultrafast"];
+const FAST_ONLY = ["Normal", "Flex", "Fast"];
 const ACTIVE_SPEED_COLOR = "rgb(251, 191, 36)";
 const NORMAL_SPEED_COLOR = "rgb(113, 113, 122)";
 
@@ -160,11 +159,9 @@ for (const viewport of [
       await page.screenshot({
         path: testInfo.outputPath(`${viewport.name}-ultrafast-selected.png`),
       });
-      if (!rust) {
-        await selectSpeed(page, "Flex");
-        await expectSpeedIconColor(page, ACTIVE_SPEED_COLOR);
-        await openSpeedSelector(page);
-      }
+      await selectSpeed(page, "Flex");
+      await expectSpeedIconColor(page, ACTIVE_SPEED_COLOR);
+      await openSpeedSelector(page);
       await selectSpeed(page, "Normal");
       await expectSpeedIconColor(page, NORMAL_SPEED_COLOR);
       if (viewport.name === "desktop") {

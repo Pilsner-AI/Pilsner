@@ -260,6 +260,66 @@ fn installation_uses_profile_search_path_without_executing_or_caching_the_binary
 }
 
 #[tokio::test]
+async fn codex_flex_follows_the_server_version_and_keeps_advertised_names() {
+    let root = TempDir::new().unwrap();
+    fixture(
+        root.path(),
+        "codex",
+        r#"
+import json, sys, os
+def reply(result):
+    request = json.loads(sys.stdin.readline())
+    print(json.dumps({"id": request["id"], "result": result}), flush=True)
+reply({"userAgent": os.environ["FIXTURE_SERVER"]})
+assert json.loads(sys.stdin.readline())["method"] == "initialized"
+reply({"data": [
+    {"id":"plain"},
+    {"id":"fast","serviceTiers":[{"id":"priority","name":"Fast","description":"Fast"}]},
+    {"id":"custom","serviceTiers":[{"id":"flex","name":"Economy","description":"Custom"}]},
+]})
+reply({"data":[]})
+"#,
+    );
+    for (server, implicit) in [
+        ("unknown", false),
+        ("codex/0.155.9", false),
+        ("codex/0.156.0 (Linux)", true),
+        ("codex/1.0.0", true),
+    ] {
+        let mut ctx = context(root.path());
+        ctx.env.insert("FIXTURE_SERVER".into(), server.into());
+        let catalog = Catalog::new(CatalogConfig::default()).unwrap();
+        let snapshot = catalog.refresh(&ctx, "speed").await;
+        let entry = snapshot
+            .entries
+            .iter()
+            .find(|e| e.provider == "codex")
+            .unwrap();
+        assert_eq!(entry.status, Status::Ready);
+        let labels = |id: &str| {
+            entry
+                .models
+                .iter()
+                .find(|m| m.id == id)
+                .unwrap()
+                .native_controls()
+                .tiers
+                .iter()
+                .map(|t| t.name.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(labels("custom"), ["Economy"]);
+        if implicit {
+            assert_eq!(labels("plain"), ["Flex"]);
+            assert_eq!(labels("fast"), ["Flex", "Fast"]);
+        } else {
+            assert!(labels("plain").is_empty());
+            assert_eq!(labels("fast"), ["Fast"]);
+        }
+    }
+}
+
+#[tokio::test]
 async fn codex_app_server_discovers_models_and_preserves_last_good_after_timeout() {
     let root = TempDir::new().unwrap();
     fixture(
