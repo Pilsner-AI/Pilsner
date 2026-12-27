@@ -265,6 +265,7 @@ async fn run(
         .filter(|s| !s.is_empty() && s.len() <= 4096)
         .context("Missing checkout")?;
     let scope = Scope::resolve(host, cwd.to_owned(), None).await?;
+    pilsner_workspace_bridge::history::require_checkout_root(&scope.root).await?;
     let access = json!({"type":request["type"],"cwd":cwd,"workspaceId":scope.id,"requestId":key,
         "mergeMethod":request["mergeMethod"],"enabled":request["enabled"]});
     let intent = json!({"workspace":scope.id,"request":request});

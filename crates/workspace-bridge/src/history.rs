@@ -7,6 +7,10 @@ use crate::{
     permit, relative,
 };
 use anyhow::{Context, Result, bail, ensure};
+pub use checkout_facts::nested_checkout_status;
+pub async fn require_checkout_root(root: &std::path::Path) -> anyhow::Result<()> {
+    super::diff::require_checkout(root).await
+}
 pub use checkout_facts::{checkout_facts, checkout_snapshot, matches_clean_head};
 use serde::Serialize;
 use serde_json::{Value, json};

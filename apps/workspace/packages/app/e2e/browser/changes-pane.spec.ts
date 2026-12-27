@@ -903,6 +903,8 @@ for (const {
     page,
     context,
   }, testInfo) => {
+    test.skip(rust && workspaceSubdirectory === "src" && !filePath.startsWith("src/"),
+      "The Rust subfolder grant does not include parent or sibling files.");
     const workspace = await createWorkspaceWithMountedTabDiff({
       workspaceSubdirectory,
       includeRootFileSortingFirst: filePath === "a-root-note.txt",
@@ -910,7 +912,8 @@ for (const {
     });
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await openWorkspaceChanges(page, workspace);
-    const header = changedFileToggle(page, filePath);
+    const scopedPath = rust && workspaceSubdirectory === "src" ? filePath.slice("src/".length) : filePath;
+    const header = changedFileToggle(page, scopedPath);
 
     await header.click({ button: "right" });
     await testInfo.attach("changes-file-menu", {
@@ -935,7 +938,7 @@ for (const {
     );
     await expectChangedFileDownload(page, header, path.basename(filePath), content);
 
-    await openChangedFile(page, filePath, visibleContent);
+    await openChangedFile(page, scopedPath, visibleContent);
     await testInfo.attach("opened-changed-file", {
       body: await page.screenshot(),
       contentType: "image/png",
@@ -965,7 +968,7 @@ test("changes folder actions and drag-to-chat resolve without doubling prefix in
   await openChangesTreePanel(page);
 
   const tree = changesTree(page);
-  const folderToggle = tree.getByTestId("diff-folder-src/zz-folder-toggle");
+  const folderToggle = tree.getByTestId(rust ? "diff-folder-zz-folder-toggle" : "diff-folder-src/zz-folder-toggle");
   await expectCopiedMenuTarget(page, folderToggle, "Copy relative path", "zz-folder");
   await expectCopiedMenuTarget(
     page,
@@ -999,7 +1002,7 @@ test("changes folder actions and drag-to-chat resolve without doubling prefix in
 test("Changes and Files reuse a retained file tab in a subfolder project", async ({ page }) => {
   const workspace = await createWorkspaceWithMountedTabDiff({ workspaceSubdirectory: "src" });
   await openWorkspaceChanges(page, workspace);
-  await openChangedFile(page, "src/use-mounted-tab-set.ts");
+  await openChangedFile(page, rust ? "use-mounted-tab-set.ts" : "src/use-mounted-tab-set.ts");
   await editAndSaveChangedFile(page, workspace);
   await openChangesPanel(page);
   await openFileExplorer(page);

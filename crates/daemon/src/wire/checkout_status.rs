@@ -224,6 +224,18 @@ impl Registration {
             "repoRoot":null,"currentBranch":null,"isDirty":null,"baseRef":null,"aheadBehind":null,
             "aheadOfOrigin":null,"behindOfOrigin":null,"hasRemote":false,"remoteUrl":null});
         if !is_git {
+            if self.workspace.is_some()
+                && let Some(facts) = pilsner_workspace_bridge::history::nested_checkout_status(
+                    &self.root,
+                    &self.blocked,
+                )
+                .await
+                && let Value::Object(facts) = facts
+            {
+                status.as_object_mut().expect("status object").extend(facts);
+                status["repoRoot"] = json!(self.root);
+                status["worktreeRelativeCwd"] = json!("");
+            }
             return Ok(status);
         }
         let (facts, origin) = pilsner_workspace_bridge::history::checkout_snapshot(

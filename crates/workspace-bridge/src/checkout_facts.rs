@@ -8,6 +8,13 @@ use std::{
 };
 use tokio::time::{Instant, timeout_at};
 
+pub async fn nested_checkout_status(root: &Path, blocked: &[PathBuf]) -> Option<Value> {
+    let dirty = super::super::diff::nested_dirty(root, blocked)
+        .await
+        .ok()??;
+    Some(json!({"isGit":true,"isDirty":dirty,"comparisonBaseRef":"HEAD","baseRef":"HEAD"}))
+}
+
 #[path = "checkout_diff_stat.rs"]
 mod checkout_diff_stat;
 

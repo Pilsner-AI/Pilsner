@@ -179,6 +179,124 @@ async fn explorer_watches_and_concurrent_writes_use_the_current_revision() {
     );
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn nested_git_diff_only_reads_its_granted_subtree() {
+    use std::os::unix::fs::symlink;
+    let (_dir, repository) = fixture();
+    let child = repository.join("project");
+    let adjacent = child.join("adjacent");
+    fs::create_dir_all(&adjacent).unwrap();
+    fs::create_dir(repository.join("sibling")).unwrap();
+    fs::write(child.join("inside.txt"), "before\n").unwrap();
+    fs::write(child.join("move-out.txt"), "inside before rename\n").unwrap();
+    fs::write(
+        repository.join("sibling/move-in-private.txt"),
+        "incoming bytes\n",
+    )
+    .unwrap();
+    fs::write(adjacent.join("other-private.txt"), "adjacent original\n").unwrap();
+    fs::write(repository.join("parent-private.txt"), "private original\n").unwrap();
+    symlink("../parent-private.txt", child.join("old-link")).unwrap();
+    git(&repository, &["init", "-q"]);
+    git(&repository, &["add", "-A"]);
+    git(
+        &repository,
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "initial",
+        ],
+    );
+    fs::write(
+        repository.join("parent-private.txt"),
+        "parent changed secret\n",
+    )
+    .unwrap();
+    fs::write(
+        adjacent.join("other-private.txt"),
+        "adjacent changed secret\n",
+    )
+    .unwrap();
+    let blocked = [adjacent];
+    let scoped_status =
+        || pilsner_workspace_bridge::history::nested_checkout_status(&child, &blocked);
+    assert_eq!(scoped_status().await.unwrap()["isDirty"], false);
+    fs::write(child.join("inside.txt"), "inside changed\n").unwrap();
+    fs::write(child.join("inside-new.txt"), "inside untracked\n").unwrap();
+    fs::remove_file(child.join("old-link")).unwrap();
+    symlink("../sibling", child.join("link-to-sibling")).unwrap();
+    git(
+        &repository,
+        &["mv", "project/move-out.txt", "sibling/private-new-name.txt"],
+    );
+    git(
+        &repository,
+        &["mv", "sibling/move-in-private.txt", "project/moved-in.txt"],
+    );
+    let bridge = Bridge::default();
+    let mut session = Session::default();
+    let compare = json!({"type":"checkout.diff.get.request","compare":{"mode":"uncommitted"}});
+    let frames = handle(&bridge, &mut session, &child, &blocked, compare).await;
+    let response = payload(&frames[0], "checkout.diff.get.response");
+    assert!(response["error"].is_null(), "{response}");
+    let names = response["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|file| file["path"].as_str().unwrap())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        names,
+        [
+            "inside-new.txt",
+            "inside.txt",
+            "move-out.txt",
+            "moved-in.txt"
+        ]
+        .into_iter()
+        .collect()
+    );
+    assert!(!response.to_string().contains("private"), "{response}");
+    assert!(
+        response["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|file| file["oldPath"].is_null())
+    );
+    assert_eq!(scoped_status().await.unwrap()["isDirty"], true);
+    let denied = handle(
+        &bridge,
+        &mut session,
+        &child,
+        &blocked,
+        json!({
+            "type":"checkout.diff.get.request","cwd":repository,"compare":{"mode":"uncommitted"}
+        }),
+    )
+    .await;
+    assert!(payload(&denied[0], "checkout.diff.get.response")["error"].is_object());
+    let denied = handle(
+        &bridge,
+        &mut session,
+        &child,
+        &blocked,
+        json!({
+            "type":"diff.subscribe.request","base":{"kind":"rev","rev":"HEAD^"},
+            "head":{"kind":"worktree"}
+        }),
+    )
+    .await;
+    assert!(payload(&denied[0], "diff.subscribe.response")["error"].is_object());
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn folder_move_requires_confirmation_and_keeps_protected_descendants() {

@@ -729,6 +729,8 @@ impl Host {
                 };
                 let workspace = self.db.call(move |db| db.workspace(&id)).await?;
                 ensure!(!workspace.archived, "workspace archived");
+                pilsner_workspace_bridge::history::require_checkout_root(Path::new(&workspace.cwd))
+                    .await?;
                 let params = args.get("params").unwrap_or(&args);
                 bridge
                     .rpc(Path::new(&workspace.cwd), action, params, trusted)

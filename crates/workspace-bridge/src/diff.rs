@@ -69,6 +69,8 @@ struct File {
     hunks: Vec<Hunk>,
     #[serde(skip_serializing_if = "Option::is_none")]
     status: Option<&'static str>,
+    #[serde(skip)]
+    link_or_submodule: bool,
 }
 
 impl File {
@@ -419,7 +421,27 @@ async fn snapshot(
 }
 
 async fn collect(root: &Path, blocked: &[PathBuf], compare: &Compare) -> Result<Snapshot> {
-    require_checkout(root).await?;
+    let nested = nested_checkout(root, blocked).await?;
+    if nested {
+        // Only the current checkout's staged and pending edits are visible.
+        // Arbitrary revisions can expose history outside this workspace.
+        ensure!(
+            matches!(compare,
+                Compare::Legacy { mode, base, .. } if mode == "uncommitted"
+                    || (mode == "all" && base.as_deref().is_none_or(|rev| rev == "HEAD")))
+                || matches!(compare, Compare::Modern { base: Endpoint::Rev { rev },
+                head: Endpoint::Worktree | Endpoint::Index, .. } if rev == "HEAD")
+                || matches!(
+                    compare,
+                    Compare::Modern {
+                        base: Endpoint::Index,
+                        head: Endpoint::Worktree,
+                        ..
+                    }
+                ),
+            GitError::Compare
+        );
+    }
     let head_rev = resolve(root, "HEAD").await.ok();
     let (base, head, merge, whitespace) = match compare {
         Compare::Legacy {
@@ -431,6 +453,8 @@ async fn collect(root: &Path, blocked: &[PathBuf], compare: &Compare) -> Result<
             "base" | "all" => {
                 let base = if let Some(base) = base {
                     base.clone()
+                } else if nested {
+                    "HEAD".into()
                 } else {
                     default_base(root).await?
                 };
@@ -523,8 +547,12 @@ async fn collect(root: &Path, blocked: &[PathBuf], compare: &Compare) -> Result<
         "--src-prefix=a/",
         "--dst-prefix=b/",
         "--ignore-submodules=all",
-        "--no-relative",
-        "-M",
+        if nested {
+            "--relative"
+        } else {
+            "--no-relative"
+        },
+        if nested { "--no-renames" } else { "-M" },
     ];
     if whitespace {
         options.push("-w");
@@ -537,11 +565,17 @@ async fn collect(root: &Path, blocked: &[PathBuf], compare: &Compare) -> Result<
     }
     let excluded = exclusions(root, blocked);
     options.push("--");
+    if nested {
+        options.push(".");
+    }
     options.extend(excluded.iter().map(String::as_str));
     let patch = git(root, &options).await?;
     result.files = parse(&patch);
     if head == Endpoint::Worktree {
         let mut options = vec!["ls-files", "--others", "--exclude-standard", "-z", "--"];
+        if nested {
+            options.push(".");
+        }
         options.extend(excluded.iter().map(String::as_str));
         let names = git(root, &options).await?;
         let mut remaining = MAX_PATCH.saturating_sub(patch.len());
@@ -609,7 +643,10 @@ async fn collect(root: &Path, blocked: &[PathBuf], compare: &Compare) -> Result<
         }
     }
     result.files.retain(|f| {
-        relative(&f.path).is_ok_and(|path| permit(root, &path, blocked).is_ok())
+        (!nested || !f.link_or_submodule)
+            && relative(&f.path).is_ok_and(|path| {
+                permit(root, &path, blocked).is_ok() && (!nested || no_symlink(root, &path))
+            })
             && f.old_path
                 .as_ref()
                 .is_none_or(|old| relative(old).is_ok_and(|path| permits_old(root, &path, blocked)))
@@ -632,7 +669,83 @@ async fn collect(root: &Path, blocked: &[PathBuf], compare: &Compare) -> Result<
             result.too_large = true;
         }
     }
+    if nested {
+        result.base.clear();
+        result.head.clear();
+        result.merge.clear();
+    }
     Ok(result)
+}
+
+fn no_symlink(root: &Path, path: &Path) -> bool {
+    let mut current = root.to_owned();
+    for component in path.components() {
+        current.push(component);
+        match std::fs::symlink_metadata(&current) {
+            Ok(info) if !info.file_type().is_symlink() => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return true,
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// Git may read an ordinary containing repository's metadata, but only git
+/// commands using the nested checkout's relative pathspec may use this result.
+pub(crate) async fn nested_checkout(root: &Path, blocked: &[PathBuf]) -> Result<bool> {
+    let text = git(root, &["rev-parse", "--show-toplevel"])
+        .await
+        .map_err(|_| GitError::Repo)?;
+    let top = Path::new(text.trim_end_matches(['\r', '\n']));
+    if top == root {
+        return Ok(false);
+    }
+    let marker = top.join(".git");
+    ensure!(
+        top.is_absolute()
+            && root.starts_with(top)
+            && !blocked
+                .iter()
+                .any(|path| marker.starts_with(path) || path.starts_with(&marker))
+            && tokio::fs::symlink_metadata(&marker)
+                .await
+                .is_ok_and(|m| m.is_dir())
+            && tokio::fs::canonicalize(&marker)
+                .await
+                .is_ok_and(|path| path == marker),
+        GitError::Repo
+    );
+    let git_dir = git(root, &["rev-parse", "--absolute-git-dir"]).await?;
+    ensure!(
+        Path::new(git_dir.trim_end_matches(['\r', '\n'])) == marker,
+        GitError::Repo
+    );
+    let config = git(root, &["config", "--no-includes", "--name-only", "--list"]).await?;
+    ensure!(
+        !config.lines().any(|key| key.starts_with("include.")
+            || key.starts_with("includeif.")
+            || key.starts_with("filter.")
+            || matches!(key, "core.worktree" | "extensions.worktreeconfig")),
+        GitError::Repo
+    );
+    Ok(true)
+}
+
+pub(crate) async fn nested_dirty(root: &Path, blocked: &[PathBuf]) -> Result<Option<bool>> {
+    if !nested_checkout(root, blocked).await? {
+        return Ok(None);
+    }
+    let snapshot = collect(
+        root,
+        blocked,
+        &Compare::Legacy {
+            mode: "uncommitted".into(),
+            base: None,
+            whitespace: false,
+        },
+    )
+    .await?;
+    Ok(Some(!snapshot.files.is_empty() || snapshot.too_large))
 }
 
 pub(crate) async fn require_checkout(root: &Path) -> Result<()> {
@@ -785,6 +898,23 @@ fn parse(patch: &str) -> Vec<File> {
                 ..Default::default()
             });
         } else if let Some(file) = current.as_mut() {
+            if [
+                "old mode ",
+                "new mode ",
+                "new file mode ",
+                "deleted file mode ",
+                "index ",
+            ]
+            .iter()
+            .any(|prefix| line.starts_with(prefix))
+                && matches!(
+                    line.split_ascii_whitespace().last(),
+                    Some("120000" | "160000")
+                )
+                && file.hunks.is_empty()
+            {
+                file.link_or_submodule = true;
+            }
             if let Some(hunk) = hunk(line) {
                 file.hunks.push(hunk);
             } else if let Some(h) = file.hunks.last_mut() {
