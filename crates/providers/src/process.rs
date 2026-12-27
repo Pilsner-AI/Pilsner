@@ -138,7 +138,8 @@ fn spawn_with_permissions(
             }
         }
         Provider::OpenCode => {
-            cmd.args(["run", "--format", "json"]);
+            cmd.args(["run", "--format", "json", "--dir"])
+                .arg(&request.cwd);
             if let Some(id) = &request.session_id {
                 cmd.arg("--session").arg(id);
             }

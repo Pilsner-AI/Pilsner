@@ -1,6 +1,7 @@
 //! Read the model inventory used by the OpenCode CLI runtime.
 use crate::{LaunchRequest, ProviderError, process::provider_command};
 use serde_json::Value;
+use std::path::Path;
 use std::{process::Stdio, time::Duration};
 use tokio::{io::AsyncReadExt, process::Child, time::timeout};
 
@@ -8,6 +9,192 @@ const MAX_BYTES: usize = 1024 * 1024;
 const MAX_MODELS: usize = 512;
 const MAX_VARIANTS: usize = 64;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+const SESSION_BYTES: usize = 2 * 1024 * 1024;
+
+#[derive(Clone)]
+pub struct OpenCodeSession {
+    pub id: String,
+    pub title: String,
+    pub updated_millis: i64,
+}
+
+fn session_id(value: &str) -> bool {
+    value.starts_with("ses_")
+        && (5..=128).contains(&value.len())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+async fn session_command(request: &LaunchRequest, args: &[&str]) -> Result<Value, ProviderError> {
+    let (mut command, program) = provider_command(request)?;
+    let mut child = command
+        .args(&request.args)
+        .env("PWD", &request.cwd)
+        .arg("--pure")
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|source| ProviderError::Spawn { program, source })?;
+    timeout(Duration::from_secs(10), async {
+        let mut bytes = Vec::new();
+        child
+            .stdout
+            .take()
+            .ok_or_else(invalid_session)?
+            .take(SESSION_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .await?;
+        if bytes.len() > SESSION_BYTES || !child.wait().await?.success() {
+            return Err(invalid_session());
+        }
+        if args.first() == Some(&"session") && bytes.iter().all(|b| b.is_ascii_whitespace()) {
+            return Ok(Value::Array(vec![]));
+        }
+        serde_json::from_slice(&bytes).map_err(|_| invalid_session())
+    })
+    .await
+    .map_err(|_| ProviderError::Timeout)?
+}
+
+fn invalid_session() -> ProviderError {
+    ProviderError::Protocol("Could not verify the saved OpenCode session".into())
+}
+
+pub async fn list_sessions(request: &LaunchRequest) -> Result<Vec<OpenCodeSession>, ProviderError> {
+    let payload = session_command(
+        request,
+        &["session", "list", "--format", "json", "--max-count", "200"],
+    )
+    .await?;
+    let Some(rows) = payload.as_array().filter(|rows| rows.len() <= 200) else {
+        return Err(invalid_session());
+    };
+    Ok(rows
+        .iter()
+        .filter_map(|row| {
+            let id = row["id"].as_str().filter(|id| session_id(id))?;
+            let cwd = row["directory"].as_str()?;
+            if Path::new(cwd) != request.cwd {
+                return None;
+            }
+            let title = row["title"].as_str()?;
+            let updated_millis = row["updated"]
+                .as_i64()
+                .or_else(|| row["time"]["updated"].as_i64())?;
+            Some(OpenCodeSession {
+                id: id.into(),
+                title: title.chars().take(256).collect(),
+                updated_millis,
+            })
+        })
+        .collect())
+}
+
+pub async fn export_session(request: &LaunchRequest, id: &str) -> Result<Value, ProviderError> {
+    if !session_id(id) {
+        return Err(invalid_session());
+    }
+    let payload = session_command(request, &["export", id]).await?;
+    if payload["info"]["id"] != id
+        || payload["info"]["directory"].as_str().map(Path::new) != Some(request.cwd.as_path())
+        || payload["info"]["revert"].is_object()
+        || !payload["messages"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty() && rows.len() <= 512)
+    {
+        return Err(invalid_session());
+    }
+    Ok(payload)
+}
+
+pub struct SavedOpenCodeTurn {
+    pub id: String,
+    pub prompt: String,
+    pub response: String,
+}
+
+pub async fn read_import(
+    request: &LaunchRequest,
+    id: &str,
+) -> Result<(String, Vec<SavedOpenCodeTurn>), ProviderError> {
+    let payload = export_session(request, id).await?;
+    let title = payload["info"]["title"]
+        .as_str()
+        .ok_or_else(invalid_session)?;
+    let mut messages = payload["messages"]
+        .as_array()
+        .ok_or_else(invalid_session)?
+        .chunks_exact(2);
+    let mut turns = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for pair in &mut messages {
+        let user = &pair[0]["info"];
+        let assistant = &pair[1]["info"];
+        let user_id = user["id"].as_str().ok_or_else(invalid_session)?;
+        let assistant_id = assistant["id"].as_str().ok_or_else(invalid_session)?;
+        if user["role"] != "user"
+            || assistant["role"] != "assistant"
+            || user["sessionID"] != id
+            || assistant["sessionID"] != id
+            || assistant["parentID"] != user_id
+            || !assistant["time"]["completed"].is_number()
+            || assistant["finish"] != "stop"
+            || !assistant["error"].is_null()
+            || ![user_id, assistant_id].into_iter().all(|id| {
+                id.starts_with("msg_")
+                    && (5..=128).contains(&id.len())
+                    && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    && seen.insert(id)
+            })
+        {
+            return Err(invalid_session());
+        }
+        turns.push(SavedOpenCodeTurn {
+            id: user_id.into(),
+            prompt: saved_text(&pair[0], id, user_id, false)?,
+            response: saved_text(&pair[1], id, assistant_id, true)?,
+        });
+    }
+    if !messages.remainder().is_empty() || turns.is_empty() {
+        return Err(invalid_session());
+    }
+    Ok((
+        title
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(256)
+            .collect(),
+        turns,
+    ))
+}
+
+fn saved_text(
+    message: &Value,
+    session: &str,
+    id: &str,
+    assistant: bool,
+) -> Result<String, ProviderError> {
+    let mut text = String::new();
+    for part in message["parts"].as_array().ok_or_else(invalid_session)? {
+        if part["sessionID"] != session || part["messageID"] != id {
+            return Err(invalid_session());
+        }
+        match part["type"].as_str() {
+            Some("text") if part["synthetic"] != true && part["ignored"] != true => {
+                text.push_str(part["text"].as_str().ok_or_else(invalid_session)?);
+            }
+            Some("step-start" | "step-finish") if assistant => {}
+            _ => return Err(invalid_session()),
+        }
+    }
+    if text.trim().is_empty() || text.len() > 64 * 1024 || text.contains('\0') {
+        return Err(invalid_session());
+    }
+    Ok(text)
+}
 
 pub struct InventoryModel {
     pub id: String,

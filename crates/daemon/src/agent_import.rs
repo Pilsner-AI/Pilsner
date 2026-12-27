@@ -89,19 +89,20 @@ impl Host {
 
     async fn import_launch(
         &self,
+        provider: &str,
         cwd: &str,
         session_id: Option<String>,
     ) -> Result<(pilsner_providers::LaunchRequest, Arc<()>)> {
         let config = self.config.read().await;
         let timeout = config
             .providers
-            .get("codex")
+            .get(provider)
             .and_then(|config| config.timeout_seconds)
             .map(Duration::from_secs)
             .unwrap_or(Duration::from_secs(15))
             .min(Duration::from_secs(15));
-        let launch = config.catalog.launch(
-            "codex",
+        let mut launch = config.catalog.launch(
+            provider,
             cwd,
             "",
             &pilsner_catalog::LaunchOptions {
@@ -111,6 +112,19 @@ impl Host {
                 timeout: Some(timeout),
             },
         )?;
+        if provider == "opencode" {
+            ensure!(
+                launch.provider == pilsner_providers::Provider::OpenCode,
+                "OpenCode native import requires the OpenCode adapter"
+            );
+            // History commands use the account's base arguments. Turn mode
+            // flags such as --agent apply only to the run subcommand.
+            launch.args = config
+                .providers
+                .get(provider)
+                .map(|p| p.args.clone())
+                .unwrap_or_default();
+        }
         Ok((launch, config.launch_revision.clone()))
     }
 
@@ -132,10 +146,14 @@ impl Host {
         let request: Request =
             serde_json::from_value(input).context("Invalid session import request")?;
         ensure!(
-            request.provider == "codex",
-            "Only Codex history import is supported"
+            matches!(request.provider.as_str(), "codex" | "opencode"),
+            "Unsupported native history provider"
         );
         let fresh = request.new_workspace;
+        ensure!(
+            !fresh || request.provider == "codex",
+            "Register the checkout before importing an OpenCode session"
+        );
         ensure!(
             !fresh || request.workspace_id.is_none(),
             "Select one workspace placement"
@@ -146,7 +164,7 @@ impl Host {
         let lookup = key.clone();
         let find = cwd.clone();
         let selected = selection.clone();
-        let (candidate, existing, project) = self
+        let (mut candidate, existing, project) = self
             .db
             .call(move |db| {
                 let (workspace_id, project) = if fresh {
@@ -157,7 +175,7 @@ impl Host {
                 } else {
                     let selected = match selected {
                         Some(id) => Some(id),
-                        None => db.codex_import_workspace_id(&lookup)?,
+                        None => db.native_import_workspace_id(&request.provider, &lookup)?,
                     };
                     (target(db, &find, selected.as_deref())?.id, None)
                 };
@@ -188,7 +206,7 @@ impl Host {
                 let receipt = if let Some(project) = &project {
                     db.codex_new_workspace_import_receipt(&lookup, &candidate, project, &find)?
                 } else {
-                    db.codex_import_receipt(&lookup, &candidate)?
+                    db.native_import_receipt(&lookup, &candidate)?
                 };
                 if let Some(agent) = &receipt {
                     let workspace = target(db, &find, Some(&agent.workspace_id))?;
@@ -202,7 +220,8 @@ impl Host {
                 Ok((candidate, receipt, project))
             })
             .await?;
-        let mut scope = json!({"provider":"codex","workspaceId":candidate.workspace_id,"cwd":cwd});
+        let mut scope =
+            json!({"provider":candidate.provider,"workspaceId":candidate.workspace_id,"cwd":cwd});
         if let Some(project) = &project {
             scope["projectId"] = json!(project);
             scope["newWorkspace"] = json!(true);
@@ -221,26 +240,62 @@ impl Host {
             return Ok(agent);
         }
         let (launch, revision) = self
-            .import_launch(&cwd, candidate.session_id.clone())
+            .import_launch(&candidate.provider, &cwd, candidate.session_id.clone())
             .await?;
         scope["model"] = json!(launch.model);
         authorize(actor, self.policy.as_ref(), &scope, graphical)?;
         let mut stop = self.stop.subscribe();
-        let history = tokio::select! {
+        let history = async {
+            if candidate.provider == "opencode" {
+                let (title, turns) = pilsner_providers::opencode::read_import(
+                    &launch,
+                    candidate
+                        .session_id
+                        .as_deref()
+                        .context("Missing session ID")?,
+                )
+                .await
+                .context("Could not verify the saved OpenCode session and checkout")?;
+                Ok::<_, anyhow::Error>((
+                    Some(title),
+                    turns
+                        .into_iter()
+                        .map(|turn| SavedCodexTurn {
+                            id: turn.id,
+                            prompt: turn.prompt,
+                            response: turn.response,
+                            summaries: vec![],
+                        })
+                        .collect::<Vec<_>>(),
+                ))
+            } else {
+                let history = pilsner_providers::read_codex_import(launch)
+                    .await
+                    .map_err(|_| {
+                        anyhow::anyhow!("Could not verify the saved Codex thread and workspace")
+                    })?;
+                Ok((
+                    None,
+                    history
+                        .into_iter()
+                        .map(|turn| SavedCodexTurn {
+                            id: turn.id,
+                            prompt: turn.prompt,
+                            response: turn.response,
+                            summaries: turn.summaries,
+                        })
+                        .collect(),
+                ))
+            }
+        };
+        let (title, saved) = tokio::select! {
             biased;
             _ = stop.wait_for(|stopping| *stopping) => anyhow::bail!("Host is shutting down"),
-            result = pilsner_providers::read_codex_import(launch) => result
-                .map_err(|_| anyhow::anyhow!("Could not verify the saved Codex thread and workspace"))?,
+            result = history => result?,
         };
-        let saved: Vec<_> = history
-            .into_iter()
-            .map(|turn| SavedCodexTurn {
-                id: turn.id,
-                prompt: turn.prompt,
-                response: turn.response,
-                summaries: turn.summaries,
-            })
-            .collect();
+        if let Some(title) = title {
+            candidate.title = title;
+        }
         let settings = self.config.read().await;
         ensure!(
             Arc::ptr_eq(&settings.launch_revision, &revision),
@@ -260,7 +315,7 @@ impl Host {
                         workspace.id == candidate.workspace_id,
                         "Import workspace changed"
                     );
-                    db.import_codex_history(&key, candidate, &saved)?
+                    db.import_native_history(&key, candidate, &saved)?
                 };
                 if !created {
                     // A concurrent identical import can win with another provisional ID.
