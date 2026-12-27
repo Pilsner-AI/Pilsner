@@ -330,7 +330,7 @@ impl Host {
         let policy_host = Arc::downgrade(self);
         tokio::spawn(async move {
             let mut automated = std::collections::HashSet::new();
-            let mut claude_plans = HashMap::new();
+            let mut reviewed_plans = HashMap::new();
             while let Some(event) = permissions.recv().await {
                 if let Some((authority, policy)) = &automatic {
                     match &event {
@@ -367,22 +367,35 @@ impl Host {
                         _ => {}
                     }
                 }
-                let (kind, data) = permissions::log_activity(&event);
+                let (kind, mut data) = permissions::log_activity(&event);
+                let mut finished_review = None;
                 let plan = match &event {
                     pilsner_runtime::PermissionEvent::Requested { request }
-                        if request.provider == pilsner_providers::Provider::Claude =>
+                        if matches!(
+                            request.provider,
+                            pilsner_providers::Provider::Claude
+                                | pilsner_providers::Provider::Codex
+                        ) =>
                     {
                         if let Some(text) = request.plan_text() {
-                            claude_plans.insert(request.id, text.to_owned());
+                            if request.provider == pilsner_providers::Provider::Codex {
+                                pending.begin_review(request.id);
+                            }
+                            reviewed_plans.insert(request.id, (request.provider, text.to_owned()));
                         }
                         None
                     }
-                    pilsner_runtime::PermissionEvent::Resolved { resolution } => {
-                        claude_plans.remove(&resolution.id).filter(|_| {
-                            data["reason"] == "explicit"
-                                && matches!(data["choice"].as_str(), Some("allow_once" | "deny"))
-                        })
-                    }
+                    pilsner_runtime::PermissionEvent::Resolved { resolution } => reviewed_plans
+                        .remove(&resolution.id)
+                        .and_then(|(provider, text)| {
+                            if provider == pilsner_providers::Provider::Codex {
+                                finished_review = Some(resolution.id);
+                                data["reviewProvider"] = json!("codex");
+                            }
+                            (data["reason"] == "explicit"
+                                && matches!(data["choice"].as_str(), Some("allow_once" | "deny")))
+                            .then_some(text)
+                        }),
                     _ => None,
                 };
                 let agent = aid.clone();
@@ -423,6 +436,9 @@ impl Host {
                     }
                     Ok(None) => {}
                     Err(_) => tracing::warn!(agent_id=%aid, "could not record permission activity"),
+                }
+                if let Some(id) = finished_review {
+                    pending.finish_review(id);
                 }
                 let _ = permission_events.send(permissions::broadcast_event(&aid, &event));
                 let _ = permission_events.send(json!({"workspaceChanged":workspace}));
@@ -820,6 +836,9 @@ impl Host {
                 } else {
                     None
                 };
+                if terminal {
+                    worker.pending.wait_for_review_history().await;
+                }
                 let replacing = terminal && worker.replacing.swap(false, Ordering::SeqCst);
                 let agent = id.to_owned();
                 let mut data = match event {

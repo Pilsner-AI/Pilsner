@@ -11,8 +11,12 @@ fn explicit_refresh(context: &mut pilsner_catalog::DiscoveryContext, providers: 
     context.max_age = Duration::ZERO;
     // OpenCode runs a verbose inventory and a plain compatibility fallback
     // under one deadline. A cold start can use most of the default budget.
-    if matches!(providers, Some([provider]) if provider == "opencode") {
-        context.timeout = Duration::from_secs(15);
+    match providers {
+        Some([provider]) if provider == "opencode" => context.timeout = Duration::from_secs(15),
+        // Codex may need to exhaust the native catalog refresh before it can
+        // report its built-in model inventory from an offline checkout.
+        Some([provider]) if provider == "codex" => context.timeout = Duration::from_secs(25),
+        _ => {}
     }
 }
 

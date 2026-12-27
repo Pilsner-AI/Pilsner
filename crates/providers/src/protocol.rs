@@ -63,6 +63,9 @@ pub struct Session {
     codex_interrupt_ack: bool,
     codex_children: Children,
     codex_compactions: Compactions,
+    codex_plan: Option<String>,
+    codex_review: Option<crate::PermissionId>,
+    codex_review_result: Option<ProviderEvent>,
     codex_warnings: HashSet<String>,
     claude_interactive: bool,
     claude_init: Option<(&'static str, Instant)>,
@@ -234,6 +237,9 @@ impl Session {
             codex_interrupt_ack: false,
             codex_children: Children::default(),
             codex_compactions: Compactions::default(),
+            codex_plan: None,
+            codex_review: None,
+            codex_review_result: None,
             codex_warnings: HashSet::new(),
             claude_interactive,
             claude_init: None,
@@ -250,7 +256,8 @@ impl Session {
                 1,
                 "initialize",
                 json!({
-                    "clientInfo":{"name":"pilsner","title":"Pilsner","version":env!("CARGO_PKG_VERSION")}
+                    "clientInfo":{"name":"pilsner","title":"Pilsner","version":env!("CARGO_PKG_VERSION")},
+                    "capabilities":{"experimentalApi": self.request.codex_plan_mode == Some(true)}
                 }),
             )],
             Provider::Acp => vec![rpc(
@@ -331,11 +338,24 @@ impl Session {
         self.muse.as_ref()?.deadline()
     }
 
+    pub(crate) fn take_codex_review_result(&mut self) -> Option<ProviderEvent> {
+        self.codex_review_result.take()
+    }
+
     pub(crate) fn permission_delivered(
         &mut self,
         settlement: crate::permission::Settlement,
         reply: Option<Reply>,
     ) -> Result<(), ProviderError> {
+        if self.codex_review == Some(settlement.id()) {
+            self.codex_review = None;
+            self.codex_review_result =
+                Some(if settlement.choice() == crate::PermissionChoice::Cancel {
+                    ProviderEvent::Cancelled
+                } else {
+                    ProviderEvent::Completed
+                });
+        }
         if let Some(muse) = self.muse.as_mut() {
             muse.permission_delivered(settlement, reply)
         } else {
@@ -349,7 +369,9 @@ impl Session {
 
     pub fn cancel(&mut self) -> Option<Value> {
         match self.request.provider {
-            Provider::Codex => {
+            Provider::Codex
+                if self.codex_review_result.is_none() && self.codex_review.is_none() =>
+            {
                 let scope =
                     json!({"threadId":self.session_id.as_ref()?, "turnId":self.turn_id.as_ref()?});
                 self.codex_interrupt_requested = true;
@@ -370,7 +392,7 @@ impl Session {
     pub fn steer(&mut self, prompt: String, reply: Reply, wait: Duration) -> Option<Value> {
         let id = self.next_id;
         let frame = match self.request.provider {
-            Provider::Codex if self.turn_id.is_some() => Some(rpc(
+            Provider::Codex if self.turn_id.is_some() && self.codex_review.is_none() => Some(rpc(
                 id,
                 "turn/steer",
                 json!({
@@ -405,6 +427,7 @@ impl Session {
         if self.turn_id.as_deref() != Some(id) {
             self.permissions.clear_codex_items();
             self.codex_compactions = Compactions::default();
+            self.codex_plan = None;
             self.turn_id = Some(id.to_owned());
         }
     }
@@ -723,6 +746,27 @@ impl Session {
                         }
                         return Ok(None);
                     }
+                    "item/plan/delta" => return Ok(None),
+                    "item/started" if p["item"]["type"] == "plan" => return Ok(None),
+                    "item/completed" if p["item"]["type"] == "plan" => {
+                        if self.request.codex_plan_mode == Some(true)
+                            && self.codex_review.is_none()
+                            && self
+                                .session_id
+                                .as_deref()
+                                .is_some_and(|id| p["threadId"] == id)
+                            && self.turn_id.as_deref().is_some_and(|id| p["turnId"] == id)
+                            && p["item"]["id"].as_str().is_some_and(|id| {
+                                crate::permission::valid_text(id, 512)
+                                    && !id.chars().any(char::is_control)
+                            })
+                            && let Some(text) = str_at(p, &["/item/text"])
+                                .filter(|text| crate::permission::valid_text(text, 32 * 1024))
+                        {
+                            self.codex_plan = Some(text.to_owned());
+                        }
+                        return Ok(None);
+                    }
                     "item/completed"
                         if str_at(p, &["/item/type"]) == Some("agentMessage")
                             && !self.has_delta =>
@@ -732,6 +776,9 @@ impl Session {
                         }
                     }
                     "turn/completed" => {
+                        if self.codex_review.is_some() {
+                            return Ok(None);
+                        }
                         if str_at(p, &["/turn/id"]).is_some_and(|id| {
                             self.turn_id.as_deref().is_some_and(|turn| turn != id)
                         }) {
@@ -739,6 +786,23 @@ impl Session {
                         }
                         self.permissions.clear_codex_items();
                         self.codex_compactions.settle(next);
+                        if let Some(plan) = self.codex_plan.take()
+                            && p["turn"]["status"] == "completed"
+                            && !self.codex_interrupt_requested
+                            && self
+                                .session_id
+                                .as_deref()
+                                .is_some_and(|id| p["threadId"] == id)
+                            && self
+                                .turn_id
+                                .as_deref()
+                                .is_some_and(|id| p["turn"]["id"] == id)
+                        {
+                            self.codex_review = self.permissions.offer_codex_plan(plan);
+                            if self.codex_review.is_some() {
+                                return Ok(None);
+                            }
+                        }
                         next.terminal = Some(match str_at(p, &["/turn/status"]) {
                             Some("completed") => ProviderEvent::Completed,
                             Some("interrupted") | Some("cancelled") | Some("canceled") => {
@@ -766,6 +830,7 @@ impl Session {
                             }
                             _ => failure(message(&p["turn"], "Codex turn did not complete")),
                         });
+                        return Ok(None);
                     }
                     _ => {}
                 }

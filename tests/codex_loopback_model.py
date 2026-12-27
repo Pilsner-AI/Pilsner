@@ -34,6 +34,14 @@ def serve(root):
                  if (m := re.search(r"CODEX_FIXTURE_[A-Z_]+", text))),
                 "CODEX_FIXTURE_UNEXPECTED",
             )
+            last_user = users[-1] if users else ""
+            if "Produce a concise implementation plan with exactly these steps:" in last_user:
+                marker = ("<proposed_plan>\n"
+                          "1. Inspect permission steering in the fixture checkout.\n"
+                          "2. Implement permission steering.\n"
+                          "3. Verify permission steering.\n</proposed_plan>")
+            elif "CODEX_STEER_RECEIVED" in last_user:
+                marker = "CODEX_STEER_RECEIVED"
             serial = next(requests)
             turn_ids = [
                 m.group() for text in users

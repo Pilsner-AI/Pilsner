@@ -116,9 +116,36 @@ impl TurnAuthority {
     }
 }
 
-#[derive(Default, Clone)]
-pub(super) struct Pending(Arc<std::sync::Mutex<HashMap<PermissionId, PermissionRequest>>>);
+#[derive(Clone)]
+pub(super) struct Pending(
+    Arc<std::sync::Mutex<HashMap<PermissionId, PermissionRequest>>>,
+    watch::Sender<Option<PermissionId>>,
+);
+
+impl Default for Pending {
+    fn default() -> Self {
+        Self(Default::default(), watch::channel(None).0)
+    }
+}
 impl Pending {
+    pub fn begin_review(&self, id: PermissionId) {
+        self.1.send_replace(Some(id));
+    }
+
+    pub fn finish_review(&self, id: PermissionId) {
+        self.1.send_if_modified(|current| {
+            if *current != Some(id) {
+                return false;
+            }
+            *current = None;
+            true
+        });
+    }
+
+    pub async fn wait_for_review_history(&self) {
+        let _ = self.1.subscribe().wait_for(Option::is_none).await;
+    }
+
     pub fn count(&self) -> usize {
         self.0.lock().unwrap().len()
     }
@@ -140,7 +167,11 @@ impl Pending {
 }
 
 impl execution::Worker {
-    async fn deliver_decision(&self, id: PermissionId, decision: PermissionDecision) -> Result<()> {
+    pub(super) async fn deliver_decision(
+        &self,
+        id: PermissionId,
+        decision: PermissionDecision,
+    ) -> Result<()> {
         self.runtime.resolve_permission(id, decision).await?;
         // The resolution event still records and broadcasts the outcome. Its database
         // write can lag behind the provider acknowledgement, even on a local host.
@@ -372,6 +403,10 @@ impl Host {
             snapshot["attentionReason"] = json!("permission");
             snapshot["attentionTimestamp"] = Value::Null;
         }
+    }
+
+    pub(super) fn may_dismiss_plan(&self, actor: &access::Principal, binding: &Value) -> bool {
+        authorized(self, actor, binding)
     }
 
     pub(super) fn plan_visible_to(&self, actor: &access::Principal, id: &str) -> bool {

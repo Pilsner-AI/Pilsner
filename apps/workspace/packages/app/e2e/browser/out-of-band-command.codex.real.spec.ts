@@ -1,34 +1,16 @@
-import { execFileSync, spawn } from "node:child_process";
-import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { spawn } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { expect, metroTest as test } from "../support/fixtures";
 import { submitMessageWithButton } from "../support/helpers/composer";
-import { startAcpVendorHost } from "../support/helpers/isolated-acp-vendor";
+import { startCodexLoopback } from "../support/helpers/codex-loopback";
 
 test("real Codex settles a native goal clear without starting a turn", async ({ page }) => {
   test.setTimeout(90_000);
-  const codex = process.env.CODEX_TEST_BINARY;
-  const pilsner = process.env.PILSNER_E2E_BINARY;
-  if (process.env.PILSNER_OFFLINE !== "1" || !codex || !path.isAbsolute(codex) || !pilsner) {
-    throw new Error("Run with the isolated vendor and host binaries in the offline launcher");
-  }
-  const root = await mkdtemp(path.join(tmpdir(), "pilsner-codex-goal-"));
-  const scripts = path.resolve(__dirname, "../../../../../../tests");
-  const backend = spawn("python3", ["-B", path.join(scripts, "codex_loopback_model.py"), root],
-    { stdio: ["ignore", "pipe", "inherit"] });
-  let fixture: Awaited<ReturnType<typeof startAcpVendorHost>> | undefined;
+  const fixture = await startCodexLoopback();
   try {
-    const lines = createInterface({ input: backend.stdout });
-    const [port] = await once(lines, "line", { signal: AbortSignal.timeout(10_000) }).finally(() => lines.close());
-    expect(port).toMatch(/^\d+$/);
-    const provider = JSON.parse(execFileSync("python3", [
-      "-B", path.join(scripts, "codex_loopback_journey.py"), "--config", codex, root, `http://127.0.0.1:${port}`,
-    ], { encoding: "utf8", timeout: 10_000 }));
-    const host = await startAcpVendorHost("codex", provider, provider.env);
-    fixture = host;
+    const { host, codex, root, provider, rpc } = fixture;
     const agent = await host.client.createAgent({
       provider: "codex", model: "fixture-model", workspaceId: host.workspace.id, cwd: host.cwd, title: "Codex goal",
     });
@@ -36,8 +18,7 @@ test("real Codex settles a native goal clear without starting a turn", async ({ 
     await submitMessageWithButton(page, "Reply with exactly CODEX_FIXTURE_INITIAL.");
     await expect(page.getByTestId("assistant-message").last()).toContainText("CODEX_FIXTURE_INITIAL", { timeout: 30_000 });
     expect((await host.client.waitForFinish(agent.id, 20_000)).status).toBe("idle");
-    const native = JSON.parse(execFileSync(pilsner, ["--home", host.home, "--json", "rpc", "agent.get",
-      JSON.stringify({ id: agent.id })], { encoding: "utf8", timeout: 10_000 }));
+    const native = rpc("agent.get", { id: agent.id });
     expect(native.sessionId).toBeTruthy();
     const scope = { codex, cwd: host.cwd, environment: provider.env, threadId: native.sessionId };
     await nativeGoal(scope, "set");
@@ -54,9 +35,7 @@ test("real Codex settles a native goal clear without starting a turn", async ({ 
     expect((await nativeGoal(scope, "get")).goal).toBeNull();
     expect(await readFile(journal, "utf8")).toBe(before);
   } finally {
-    await fixture?.close();
-    backend.kill();
-    await rm(root, { recursive: true, force: true });
+    await fixture.close();
   }
 });
 

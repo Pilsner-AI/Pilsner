@@ -370,7 +370,7 @@ fn history_entries(
                 return None;
             };
             let mut row = json!({
-                "provider":if plans.contains_key(&event.seq) { "claude" } else { provider },"item":it,"timestamp":event.at,
+                "provider":if plans.contains_key(&event.seq) { plan_provider(event) } else { provider },"item":it,"timestamp":event.at,
                 "seqStart":event.seq,"seqEnd":event.seq,
                 "sourceSeqRanges":[{"startSeq":event.seq,"endSeq":event.seq}],"collapsed":[]
             });
@@ -403,12 +403,20 @@ fn claude_plan(event: &Event, text: &str) -> Option<Value> {
     )
 }
 
+fn plan_provider(event: &Event) -> &str {
+    if event.data["reviewProvider"] == "codex" {
+        "codex"
+    } else {
+        "claude"
+    }
+}
+
 pub(super) fn claude_plan_frame(raw: &Value, epoch: &str, text: &str) -> Result<Option<Value>> {
     let event: Event = serde_json::from_value(raw.clone())?;
     let Some(item) = claude_plan(&event, text) else {
         return Ok(None);
     };
-    let mut projected = json!({"type":"timeline","provider":"claude","item":item});
+    let mut projected = json!({"type":"timeline","provider":plan_provider(&event),"item":item});
     if let Some(turn) = event.data["turnId"].as_str() {
         projected["turnId"] = json!(turn);
     }

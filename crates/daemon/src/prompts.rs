@@ -399,6 +399,31 @@ impl Host {
                 }).await;
             }
         }
+        let codex_review = if action == "agent.send"
+            && !steer_only
+            && source.is_none()
+            && parts.turn_trigger.is_none()
+            && args["prompt"]
+                .as_str()
+                .is_some_and(|text| !text.trim().is_empty())
+        {
+            worker.and_then(|worker| {
+                let mut binding = worker.scope();
+                binding["choice"] = json!(pilsner_runtime::PermissionChoice::Deny);
+                worker.pending.list().into_iter().find_map(|request| {
+                    if request.kind != pilsner_runtime::PermissionKind::Plan
+                        || request.provider != pilsner_providers::Provider::Codex
+                    {
+                        return None;
+                    }
+                    binding["requestId"] = json!(request.id);
+                    self.may_dismiss_plan(&principal, &binding)
+                        .then_some(request.id)
+                })
+            })
+        } else {
+            None
+        };
         if steer_only {
             let id = id.clone();
             let record = self.db.call(move |db| db.agent(&id)).await?;
@@ -482,7 +507,11 @@ impl Host {
                     SendBehavior::Steer => "steer",
                     SendBehavior::Interrupt => "interrupt",
                 });
-                let mut behavior = behavior;
+                let mut behavior = if codex_review.is_some() {
+                    SendBehavior::Queue
+                } else {
+                    behavior
+                };
                 let replay = intent.is_some() && db.has_message_receipt(&key)?;
                 ensure!(
                     !steer_only || replay || running,
@@ -708,6 +737,13 @@ impl Host {
         }
         if record.status == "running" {
             let msg = string(&receipt, "messageId")?;
+            if let (Some(w), Some(request)) = (worker, codex_review) {
+                // The follow-up is durable, but cannot enter the finished native turn.
+                // Settle the exact review; the driver records it before claiming the queue.
+                let _ = w
+                    .deliver_decision(request, pilsner_runtime::PermissionChoice::Deny.into())
+                    .await;
+            }
             // Steering never grants permission to stop a turn. On rejection
             // the original queue record stays eligible for normal dispatch.
             // A steer changes the current turn without creating a new authority

@@ -33,6 +33,23 @@ if provider=="codex":
     turn=frame()
     assert turn["method"]=="turn/start"
     answer(turn,{"turn":{"id":"t1"}})
+    if mode.startswith("plan-review"):
+        for thread_id, turn_id, text in (
+            ("wrong-thread", "t1", "foreign plan"),
+            ("fixture-thread", "old-turn", "stale plan"),
+            ("fixture-thread", "t1", "private accepted scope"),
+        ):
+            send({"jsonrpc":"2.0","method":"item/completed","params":{
+                "threadId":thread_id,"turnId":turn_id,"item":{
+                    "type":"plan","id":"plan-id","text":text,
+                },
+            }})
+            if mode.endswith("foreign") and text == "stale plan":
+                break
+        prompt_status("completed")
+        prompt_status("completed")
+        assert not sys.stdin.readline(), "local plan review sent a provider RPC"
+        sys.exit(0)
     is_file = mode.startswith("file")
     method="item/fileChange/requestApproval" if is_file else "item/commandExecution/requestApproval"
     callback={"jsonrpc":"2.0","id":101,"method":method,"params":{

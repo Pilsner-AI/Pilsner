@@ -2,7 +2,8 @@ import { mkdtempSync, realpathSync } from "node:fs";
 import type { Page, TestInfo } from "@playwright/test";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { expect, test } from "../support/fixtures";
+import { expect, metroTest, test } from "../support/fixtures";
+import { startCodexLoopback } from "../support/helpers/codex-loopback";
 import { submitMessage } from "../support/helpers/composer";
 import { waitForPermissionPrompt } from "../support/helpers/permissions";
 import { cleanupRewindFlow, type AgentHandle, launchAgent } from "../support/helpers/rewind-flow";
@@ -161,7 +162,7 @@ async function restoreConversationOrder({ page, scenario }: PlanSteer): Promise<
   ]);
 }
 
-for (const scenario of scenarios) {
+for (const scenario of scenarios.filter(({ provider }) => provider === "claude")) {
   test(`${scenario.provider} keeps the rejected plan in the timeline`, async ({
     page,
   }, testInfo) => {
@@ -176,3 +177,37 @@ for (const scenario of scenarios) {
     });
   });
 }
+
+metroTest("codex keeps the rejected plan in the timeline", async ({ page }, testInfo) => {
+  metroTest.setTimeout(90_000);
+  const fixture = await startCodexLoopback({}, true);
+  try {
+    const scenario = scenarios[1];
+    await fixture.host.client.refreshProvidersSnapshot({ cwd: fixture.host.cwd, providers: ["codex"] });
+    await expect.poll(() => {
+      const catalog = fixture.rpc("provider.list", { cwd: fixture.host.cwd });
+      const entry = catalog.providers.find((entry: { provider: string }) => entry.provider === "codex");
+      return entry.error ?? entry.models.find((model: { id: string }) => model.id === scenario.providerConfig.model)?.nativeOptions;
+    }, { timeout: 40_000 }).toMatchObject({ plan_mode: true });
+    const agent = fixture.rpc("agent.create", {
+      provider: "codex", model: scenario.providerConfig.model, workspaceId: fixture.host.workspace.id,
+      cwd: fixture.host.cwd, title: "Codex plan review", featureValues: { plan_mode: true },
+    });
+    await fixture.host.openAgent(page, agent.id);
+    const context = { page, scenario, testInfo };
+    await reviewCollapsibleProposal(context);
+    const pending = fixture.rpc("permission.list", { id: agent.id });
+    expect(pending).toHaveLength(1);
+    await rejectWithFollowUp(context);
+    await rereadRejectedPlan(context);
+    await restoreConversationOrder(context);
+    expect(fixture.rpc("permission.list", { id: agent.id })).toEqual([]);
+    expect(() => fixture.rpc("permission.resolve", {
+      id: agent.id, requestId: pending[0].id, choice: "deny",
+    })).toThrow();
+    expect(JSON.stringify(fixture.rpc("agent.logs", { id: agent.id })))
+      .not.toContain("Inspect permission steering in the fixture checkout");
+  } finally {
+    await fixture.close();
+  }
+});

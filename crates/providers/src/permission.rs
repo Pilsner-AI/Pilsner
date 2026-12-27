@@ -260,6 +260,7 @@ enum Options {
     MuseQuestion(MuseQuestion),
     Codex,
     MockPlan,
+    CodexPlan(String),
     CodexQuestion(Vec<Question>),
     AcpQuestion(PublicQuestion),
     CodexProtectedQuestion,
@@ -422,6 +423,7 @@ impl Options {
     fn plan_text(&self) -> Option<String> {
         match self {
             Self::MockPlan => Some(crate::mock_permissions::PLAN_TEXT.to_owned()),
+            Self::CodexPlan(text) => Some(text.clone()),
             Self::Claude(stage) => stage.plan_text().map(str::to_owned),
             _ => None,
         }
@@ -456,6 +458,8 @@ impl Options {
                     .decision(id, choice, None, None)
                     .expect("Claude automatic settlement is a refusal");
             }
+            // A Pilsner review has no provider request ID or RPC reply.
+            Self::CodexPlan(_) => return Value::Null,
             Self::Codex | Self::MockPlan => json!({"decision": match choice {
                 PermissionChoice::AllowOnce => "accept",
                 PermissionChoice::Deny => "decline",
@@ -724,6 +728,18 @@ impl Permissions {
         })
         .is_none()
         .then_some(fallback)
+    }
+
+    pub(crate) fn offer_codex_plan(&mut self, text: String) -> Option<PermissionId> {
+        self.offer(PermissionOffer {
+            provider: Provider::Codex,
+            kind: PermissionKind::Plan,
+            title: "Plan".into(),
+            detail: None,
+            native_id: Value::Null,
+            options: Options::CodexPlan(text),
+            tool: None,
+        })
     }
 
     pub(crate) fn offer_mock_plan(&mut self) -> Option<PermissionId> {

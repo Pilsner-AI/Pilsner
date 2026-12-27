@@ -71,6 +71,68 @@ async fn terminal(run: &mut ProviderRun) -> ProviderEvent {
 }
 
 #[tokio::test]
+async fn codex_plan_review_is_private_scoped_and_single_use() {
+    let cwd = TempDir::new().unwrap();
+    for (scenario, planning, expect_review) in [
+        ("plan-review-foreign", true, false),
+        ("plan-review-valid", false, false),
+        ("plan-review-valid", true, true),
+    ] {
+        let mut req = request(&cwd, Provider::Codex, scenario);
+        req.model = Some("fixture-model".into());
+        req.codex_plan_mode = Some(planning);
+        let (send, mut decisions) = mpsc::channel(8);
+        let mut run =
+            launch_with_permissions(req, PermissionListener::new(send, Duration::from_secs(3)))
+                .await
+                .unwrap();
+        if expect_review {
+            let review = requested(&mut decisions).await;
+            assert_eq!(review.kind, PermissionKind::Plan);
+            assert_eq!(review.plan_text(), Some("private accepted scope"));
+            assert!(
+                !serde_json::to_string(&review)
+                    .unwrap()
+                    .contains("private accepted scope")
+            );
+            assert!(matches!(
+                run.control
+                    .resolve_permission(review.id, PermissionChoice::AllowOnce)
+                    .await,
+                Err(ProviderError::UnsupportedPermissionChoice)
+            ));
+            run.control
+                .resolve_permission(review.id, PermissionChoice::Deny)
+                .await
+                .unwrap();
+            assert_eq!(
+                resolved(&mut decisions).await.choice,
+                PermissionChoice::Deny
+            );
+            assert!(matches!(
+                run.control
+                    .resolve_permission(review.id, PermissionChoice::Deny)
+                    .await,
+                Err(ProviderError::UnknownPermission | ProviderError::Closed)
+            ));
+        }
+        let result = timeout(Duration::from_secs(4), async {
+            loop {
+                let event = run.events.recv().await.unwrap();
+                assert!(!serde_json::to_string(&event).unwrap().contains("plan-id"));
+                if event.is_terminal() {
+                    break event;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(result, ProviderEvent::Completed);
+        assert!(decisions.try_recv().is_err());
+    }
+}
+
+#[tokio::test]
 async fn codex_allows_only_once_and_file_approval_uses_decline() {
     let cwd = TempDir::new().unwrap();
     for (scenario, kind, choice, name) in [

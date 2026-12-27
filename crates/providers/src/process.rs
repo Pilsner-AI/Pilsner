@@ -671,6 +671,9 @@ async fn drive(
         Some(input)
     };
     loop {
+        if let Some(terminal) = session.take_codex_review_result() {
+            return Ok(terminal);
+        }
         let control_deadline = stop
             .as_ref()
             .map(|(until, _)| *until)
@@ -743,7 +746,8 @@ async fn drive(
                     Operation::Permission(id, decision) => {
                         match session.permissions.resolve(id, decision) {
                             Ok(settlement) => {
-                                if let Err(error) = write_drive_json(&mut input, &settlement.frame).await {
+                                if !settlement.frame.is_null()
+                                    && let Err(error) = write_drive_json(&mut input, &settlement.frame).await {
                                     let _ = reply.send(Err(error));
                                     return Err(ProviderError::Protocol("could not deliver permission response".into()));
                                 }
@@ -862,7 +866,9 @@ async fn send_settlements(
     settlements: Vec<Settlement>,
 ) -> Result<(), ProviderError> {
     for settlement in settlements {
-        write_drive_json(input, &settlement.frame).await?;
+        if !settlement.frame.is_null() {
+            write_drive_json(input, &settlement.frame).await?;
+        }
         session.permission_delivered(settlement, None)?;
     }
     Ok(())

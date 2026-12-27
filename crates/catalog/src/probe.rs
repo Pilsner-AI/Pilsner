@@ -418,7 +418,7 @@ fn text<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 async fn init_codex(rpc: &mut Rpc) -> Result<Value> {
-    let initialized = rpc.request(1,"initialize",json!({"clientInfo":{"name":"pilsner","title":"Pilsner","version":env!("CARGO_PKG_VERSION")}})).await?;
+    let initialized = rpc.request(1,"initialize",json!({"clientInfo":{"name":"pilsner","title":"Pilsner","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":true}})).await?;
     rpc.send(json!({"jsonrpc":"2.0","method":"initialized","params":{}}))
         .await?;
     Ok(initialized)
@@ -512,8 +512,8 @@ async fn codex(id: &str, rpc: &mut Rpc, deadline: Instant) -> Result<Discovered>
             );
             // Older servers may not have this optional RPC. Do not discard
             // successful model discovery when they decline or do not reply.
-            let until = (Instant::now() + Duration::from_millis(350))
-                .min(deadline - Duration::from_millis(20));
+            let until =
+                (Instant::now() + Duration::from_secs(2)).min(deadline - Duration::from_millis(20));
             if until > Instant::now()
                 && let Ok(Ok(modes)) =
                     timeout_at(until, rpc.request(10, "collaborationMode/list", json!({}))).await

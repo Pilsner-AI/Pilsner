@@ -12,6 +12,7 @@ export async function startAcpVendorHost(
   provider: string,
   profile: Record<string, unknown>,
   environment: NodeJS.ProcessEnv,
+  config: Record<string, unknown> = {},
 ) {
   if (process.env.PILSNER_OFFLINE !== "1") throw new Error("Run vendor fixtures in the offline launcher");
   const repo = await createTempGitRepo(`browser-${provider}-checkout-`);
@@ -32,6 +33,7 @@ export async function startAcpVendorHost(
     const host = await startIsolatedHostDaemon(`${provider}-vendor`, {
       environment,
       config: {
+        ...config,
         providers: {
           ...Object.fromEntries(["claude", "codex", "copilot", "opencode", "pi", "omp"].map(
             (id) => [id, { disabled: true }],
