@@ -44,6 +44,12 @@ The host and migration crates share the following numbered schema transitions:
 | 31 | Optional queue `turn_trigger` records host-assigned heartbeat and delegated completion context. Existing prompts retain a null trigger. Minimum reader 31. |
 | 32 | `projects.archived_registration` hides a retired project without deleting its workspaces, history or checkout files. Prior registrations remain visible. Minimum reader 32. |
 | 33 | `workspace_merge_archives` remembers each managed workspace's automatic archive by repository, change number, and merged head. The record survives restore, preventing that merge from archiving the workspace again. Minimum reader 33. |
+| 34 | `provider_children` identifies Codex or Claude and stores an optional description. Existing rows remain Codex. `claude_plan_history` stores the resolved plan separately, keyed by agent and timeline sequence. Deleting the timeline row also removes the plan. Minimum reader 34. |
+
+Resolved Claude plans are limited to 32,768 characters. The host returns
+their Markdown only to a local owner requesting Claude plan history.
+Ordinary event history and activity logs retain the decision without the
+plan text. Restore the pre-upgrade snapshot to return to schema 33.
 
 The trigger is stored with the queued message and follows it through a
 restart. The host preserves the prompt for provider input and uses the

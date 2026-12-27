@@ -34,20 +34,20 @@ local archive nor a green path-filtered workflow is the production release.
 
 ## 2026-12-27 candidate review
 
-Candidate package `pilsner-linux-x86_64-0.2.0-beta.1-3234b1d9.tar.gz` was built from
+Candidate package `pilsner-linux-x86_64-0.2.0-beta.1-8c51abd3.tar.gz` was built from
 the Meshify release profile. SHA-256:
-`fa1f851ab15a163207ea88a762b827798e070638aae12e27f216114c429e3807`.
+`d46c5ff50fa93f5c22faad8650c926b4fe784967988036bc5f53e59c2e4805f6`.
 All four test-key install, discovery, upgrade and rollback checks and
-the reproducible packaging check passed (`rc-beta-228.log`). The separate
-offline signer hashed all 50,579,310 archive bytes. The release binary
+the reproducible packaging check passed (`rc-beta-237.log`). The separate
+offline signer hashed all 51,049,683 archive bytes. The release binary
 verified that envelope with a disposable key and reported the same
-installed version (`signer-rehearsal-228.log`). The archive predates
-the OpenCode import changes and has no production signature.
+installed version (`signer-rehearsal-239.log`). The archive predates
+the targeted OpenCode refresh fix and schema 34 and has no production signature.
 
-The current ledger has 1,513 verified, 47 inventoried and 109 excluded rows.
-The independent export at `bcdfe7a7` passed 171 offline Community journeys
-and verified all 7,338 files before and after the build. A separate schema
-32 to 33 upgrade and rollback preserved the host ID and original operation receipt. See [progress](progress.md)
+The current ledger has 1,518 verified, 42 inventoried and 109 excluded rows.
+The independent export at `fd63cc6d` passed 172 offline Community journeys
+and verified all 7,345 files before and after the build. A separate schema
+33 to 34 upgrade and rollback preserved the host ID and original operation receipt. See [progress](progress.md)
 for the later changes and integrated verification.
 The production verifier still blocks native platform, external integration and
 commercial qualification records for the current commit.

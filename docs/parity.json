@@ -12028,9 +12028,13 @@
     "capability": "plan-approval.claude.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/plan-approval.claude.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/claude-loopback-231.md",
+      "apps/workspace/scripts/smoke-real-claude-workflows.mjs",
+      "tests/claude_permissions_journey.py"
+    ]
   },
   {
     "id": "WEB-6E9C065A489D",
@@ -13048,9 +13052,13 @@
     "capability": "rewind-flow.pi.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/rewind-flow.pi.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/web-231-pi-rewind.md",
+      "apps/workspace/packages/app/e2e/browser/rewind-flow.pi.real.spec.ts",
+      "crates/storage/tests/host.rs"
+    ]
   },
   {
     "id": "WEB-BA3C3E71832D",
@@ -13093,9 +13101,13 @@
     "capability": "acp-permission-choices.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/acp-permission-choices.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/web-234-acp-vendors.md",
+      "apps/workspace/packages/app/e2e/browser/acp-permission-choices.real.spec.ts",
+      "crates/providers/src/permission.rs"
+    ]
   },
   {
     "id": "WEB-BFAEBEC153A6",
@@ -13314,9 +13326,12 @@
     "capability": "hoplite-model-discovery.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/hoplite-model-discovery.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/web-234-acp-vendors.md",
+      "apps/workspace/packages/app/e2e/browser/hoplite-model-discovery.real.spec.ts"
+    ]
   },
   {
     "id": "WEB-CEC3DE94EA5A",
@@ -13807,9 +13822,13 @@
     "capability": "claude-workflow-project-inspection.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/claude-workflow-project-inspection.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/claude-loopback-231.md",
+      "apps/workspace/scripts/smoke-real-claude-workflows.mjs",
+      "crates/storage/src/provider_children_tests.rs"
+    ]
   },
   {
     "id": "WEB-F7F12D28183B",

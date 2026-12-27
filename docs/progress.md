@@ -1,5 +1,26 @@
 # Integration evidence
 
+## 2026-12-27 UTC: scoped Claude history and provider recovery
+
+- Schema 34 upgraded the frozen 3f8d02bf host and restored the preceding
+  backup using the older executable. The identity and creation receipt
+  remained stable. The 0e433506 host passed seven provider child tests,
+  the Claude permission and MCP voice journeys, formatting and strict
+  Clippy. The client rebuilt and typechecked (`host-239.log`, `web-239.log`).
+- [Claude](evidence/claude-loopback-231.md) recovered approved and denied
+  plans and the four-section child report across daemon restart.
+  [Pi](evidence/web-231-pi-rewind.md) preserved real tool-written bytes.
+  [Kimi and Hoplite](evidence/web-234-acp-vendors.md) used their real CLIs
+  with an isolated local model and catalog. The targeted OpenCode refresh
+  passed all three formerly failing browser scenarios (`real-provider-238.log`).
+- [Android camera](evidence/mobile-231.md) checks established preview clipping,
+  not successful live QR redemption. [Electron](evidence/desktop-240.md)
+  rejected a held snapshot after a reload at the same URL.
+- Export fd63cc6d passed 172 journeys and 7,345 checksums (`community-234.log`).
+  [GitHub run 52059502891](https://github.com/Pilsner-AI/Pilsner-Private/actions/runs/52059502891)
+  passed all seven jobs. The 8c51abd3 Linux archive passed rehearsal
+  signing and verification (`signer-rehearsal-239.log`).
+
 ## 2026-12-27 UTC: migration ownership, native rewinds and checkout authority
 
 - [Legacy workspace migration](evidence/legacy-ownership-231.md) passed the two
