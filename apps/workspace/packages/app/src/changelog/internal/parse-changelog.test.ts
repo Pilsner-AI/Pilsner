@@ -1,5 +1,6 @@
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+// Modified for Pilsner: run the pinned format fixtures and the bundled release notes.
+import { releaseNotes } from "./notes";
+import cases from "./changelog-structure.json";
 import { describe, expect, it } from "vitest";
 import {
   formatChangelogDate,
@@ -36,10 +37,6 @@ function isNotBlank(line: string): boolean {
   return line.trim().length > 0;
 }
 
-function readRepositoryFile(path: string): string {
-  return readFileSync(fileURLToPath(new URL(`../../../../../${path}`, import.meta.url)), "utf8");
-}
-
 /** The cases the app, the website and the release scripts must all split the same way. */
 interface ChangelogStructureCases {
   document: string[];
@@ -51,9 +48,7 @@ interface ChangelogStructureCases {
   }[];
 }
 
-const structureCases: ChangelogStructureCases = JSON.parse(
-  readRepositoryFile("scripts/test-support/changelog-structure.json"),
-);
+const structureCases: ChangelogStructureCases = cases;
 
 describe("parseChangelog", () => {
   it("reads the shape the changelog is authored in today", () => {
@@ -343,8 +338,19 @@ describe("the structure every changelog surface shares", () => {
   }
 });
 
-describe("the repository's own CHANGELOG.md", () => {
-  const markdown = readRepositoryFile("CHANGELOG.md");
+it("parses long histories without losing releases or fenced examples", () => {
+  const markdown = Array.from({ length: 100 }, (_, index) =>
+    `## 1.0.${index} - 2026-12-24\n\n### Fixed\n\n~~~md\n## Ignored\n~~~\n`,
+  ).join("\n");
+  const history = parseChangelog(markdown);
+  expect(history.map(({ version }) => version)).toEqual(
+    Array.from({ length: 100 }, (_, index) => `1.0.${index}`),
+  );
+  expect(history.every(({ sections }) => sections[0]?.body.includes("## Ignored"))).toBe(true);
+});
+
+describe("bundled Pilsner release notes", () => {
+  const markdown = releaseNotes;
   const releases = parseChangelog(markdown);
 
   it("finds a release for every release heading line", () => {
@@ -353,7 +359,8 @@ describe("the repository's own CHANGELOG.md", () => {
   });
 
   it("parses every release heading", () => {
-    expect(releases.length).toBeGreaterThan(50);
+    expect(releases.length).toBeGreaterThan(0);
+    expect(releases.some((entry) => entry.version === "0.1.0")).toBe(true);
     for (const release of releases) {
       expect(release.version).toMatch(/^\d+\.\d+\.\d+/);
       expect(release.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);

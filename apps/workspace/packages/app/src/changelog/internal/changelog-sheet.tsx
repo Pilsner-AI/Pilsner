@@ -26,8 +26,7 @@ import {
   type ChangelogRelease,
   type ChangelogSection,
 } from "./parse-changelog";
-
-const WEBSITE_CHANGELOG_URL = "https://pilsner.app/changelog";
+import { PILSNER_LINKS } from "@/utils/pilsner-links";
 
 const ThemedGift = withUnistyles(Gift);
 const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
@@ -45,7 +44,7 @@ export function ChangelogSheet({ visible, onClose }: ChangelogSheetProps) {
   const { count, showMore } = useRevealedReleases(visible && state.status === "ready");
 
   const handleOpenWebsite = useCallback(() => {
-    void openExternalUrl(WEBSITE_CHANGELOG_URL);
+    void openExternalUrl(PILSNER_LINKS.changelog);
   }, []);
 
   const header: SheetHeader = useMemo(

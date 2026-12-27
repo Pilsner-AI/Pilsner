@@ -1,54 +1,35 @@
-import { useCallback } from "react";
+// Modified for Pilsner: keep documentation and feedback within Pilsner.
 import { View } from "react-native";
+import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
-import Heart from "lucide-react-native/icons/heart";
+import BookOpen from "lucide-react-native/icons/book-open";
+import LifeBuoy from "lucide-react-native/icons/life-buoy";
+import MessageSquare from "lucide-react-native/icons/message-square";
 import { Button } from "@/components/ui/button";
-import { GitHubIcon } from "@/components/icons/github-icon";
-import { DiscordIcon } from "@/components/icons/discord-icon";
 import { openExternalUrl } from "@/utils/open-external-url";
+import { PILSNER_LINKS } from "@/utils/pilsner-links";
 
-const renderGitHubIcon = (color: string) => <GitHubIcon color={color} size={14} />;
-const renderDiscordIcon = (color: string) => <DiscordIcon color={color} size={14} />;
+const links = [
+  { name: "documentation", icon: BookOpen },
+  { name: "support", icon: LifeBuoy },
+  { name: "feedback", icon: MessageSquare },
+] as const;
 
 export function CommunityLinks() {
-  const handleOpenGitHub = useCallback(() => {
-    void openExternalUrl("https://github.com/getpaseo/paseo");
-  }, []);
-
-  const handleOpenSponsor = useCallback(() => {
-    void openExternalUrl("https://github.com/sponsors/boudra");
-  }, []);
-
-  const handleOpenDiscord = useCallback(() => {
-    void openExternalUrl("https://discord.gg/jz8T2uahpH");
-  }, []);
-
+  const { t } = useTranslation();
   return (
     <View style={styles.row}>
-      <Button
-        variant="ghost"
-        leftIcon={renderGitHubIcon}
-        onPress={handleOpenGitHub}
-        testID="community-links-github-star"
-      >
-        Star
-      </Button>
-      <Button
-        variant="ghost"
-        leftIcon={Heart}
-        onPress={handleOpenSponsor}
-        testID="community-links-sponsor"
-      >
-        Sponsor
-      </Button>
-      <Button
-        variant="ghost"
-        leftIcon={renderDiscordIcon}
-        onPress={handleOpenDiscord}
-        testID="community-links-discord"
-      >
-        Community
-      </Button>
+      {links.map(({ name, icon }) => (
+        <Button
+          key={name}
+          variant="ghost"
+          leftIcon={icon}
+          onPress={() => void openExternalUrl(PILSNER_LINKS[name])}
+          testID={`community-links-${name}`}
+        >
+          {t(`sidebar.help.${name}`)}
+        </Button>
+      ))}
     </View>
   );
 }

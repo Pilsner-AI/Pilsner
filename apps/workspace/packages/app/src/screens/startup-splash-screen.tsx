@@ -13,6 +13,7 @@ import MaskedView from "@react-native-masked-view/masked-view";
 import Svg, { Defs, LinearGradient as SvgLinearGradient, Rect, Stop } from "react-native-svg";
 import * as Clipboard from "expo-clipboard";
 import { useTranslation } from "react-i18next";
+import { PILSNER_LINKS } from "@/utils/pilsner-links";
 import { openExternalUrl } from "@/utils/open-external-url";
 import BookOpen from "lucide-react-native/icons/book-open";
 import Copy from "lucide-react-native/icons/copy";
@@ -34,21 +35,18 @@ interface StartupSplashScreenProps {
   };
 }
 
-const GITHUB_ISSUE_URL = "https://github.com/getpaseo/paseo/issues/new";
-const DOCS_URL = "https://pilsner.app/docs";
-
 // On native this screen sits under the launch splash and takes over when it fades, so its logo
 // matches the launch logo: 135dp wide, which the glyph reaches at this SVG size.
 const LOGO_SIZE = isNative ? 182 : 96;
 const SHIMMER_PEAK_WIDTH = 120;
 const SHIMMER_DURATION_MS = 1800;
 
-function openGithubIssue(): void {
-  void openExternalUrl(GITHUB_ISSUE_URL);
+function openSupport(): void {
+  void openExternalUrl(PILSNER_LINKS.support);
 }
 
 function openDocs(): void {
-  void openExternalUrl(DOCS_URL);
+  void openExternalUrl(PILSNER_LINKS.documentation);
 }
 
 const WEB_SPLASH_SHIMMER_KEYFRAME_ID = "paseo-splash-shimmer-keyframes";
@@ -440,11 +438,11 @@ export function StartupSplashScreen({ bootstrapState }: StartupSplashScreenProps
             <Button variant="secondary" leftIcon={copyIcon} onPress={handleCopyLogs}>
               Copy logs
             </Button>
-            <Button variant="outline" leftIcon={warningIcon} onPress={openGithubIssue}>
-              Open GitHub issue
+            <Button variant="outline" leftIcon={warningIcon} onPress={openSupport}>
+              {t("sidebar.help.support")}
             </Button>
             <Button variant="outline" leftIcon={bookIcon} onPress={openDocs}>
-              Docs
+              {t("sidebar.help.documentation")}
             </Button>
             <Button variant="default" leftIcon={retryIcon} onPress={bootstrapState.retry}>
               Retry

@@ -1,3 +1,4 @@
+// Modified for Pilsner: support requests go to the private contact form.
 import { useCallback, useState } from "react";
 import { View } from "react-native";
 import Activity from "lucide-react-native/icons/activity";
@@ -6,8 +7,8 @@ import Gift from "lucide-react-native/icons/gift";
 import Keyboard from "lucide-react-native/icons/keyboard";
 import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { DiscordIcon } from "@/components/icons/discord-icon";
-import { GitHubIcon } from "@/components/icons/github-icon";
+import LifeBuoy from "lucide-react-native/icons/life-buoy";
+import MessageSquare from "lucide-react-native/icons/message-square";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -28,14 +29,13 @@ import { formatVersionWithPrefix } from "@/desktop/updates/desktop-updates";
 import { resolveAppVersion } from "@/utils/app-version";
 import { openChangelog } from "@/changelog";
 import { openExternalUrl } from "@/utils/open-external-url";
+import { PILSNER_LINKS } from "@/utils/pilsner-links";
 
-const DISCORD_URL = "https://discord.gg/jz8T2uahpH";
-const GITHUB_ISSUE_URL = "https://github.com/getpaseo/paseo/issues/new";
 const ThemedActivity = withUnistyles(Activity);
 const ThemedGift = withUnistyles(Gift);
 const ThemedKeyboard = withUnistyles(Keyboard);
-const ThemedDiscordIcon = withUnistyles(DiscordIcon);
-const ThemedGitHubIcon = withUnistyles(GitHubIcon);
+const ThemedLifeBuoy = withUnistyles(LifeBuoy);
+const ThemedMessageSquare = withUnistyles(MessageSquare);
 const foregroundMutedColorMapping = (theme: Theme) => ({
   color: theme.colors.foregroundMuted,
 });
@@ -45,11 +45,11 @@ const diagnosticLeadingIcon = (
 const shortcutsLeadingIcon = (
   <ThemedKeyboard size={ICON_SIZE.sm} uniProps={foregroundMutedColorMapping} />
 );
-const discordLeadingIcon = (
-  <ThemedDiscordIcon size={ICON_SIZE.sm} uniProps={foregroundMutedColorMapping} />
+const supportLeadingIcon = (
+  <ThemedLifeBuoy size={ICON_SIZE.sm} uniProps={foregroundMutedColorMapping} />
 );
-const githubLeadingIcon = (
-  <ThemedGitHubIcon size={ICON_SIZE.sm} uniProps={foregroundMutedColorMapping} />
+const feedbackLeadingIcon = (
+  <ThemedMessageSquare size={ICON_SIZE.sm} uniProps={foregroundMutedColorMapping} />
 );
 const changelogLeadingIcon = (
   <ThemedGift size={ICON_SIZE.sm} uniProps={foregroundMutedColorMapping} />
@@ -109,12 +109,12 @@ export function SidebarHelpMenuItems() {
     setShortcutsDialogOpen(true);
   }, [setShortcutsDialogOpen]);
 
-  const openDiscord = useCallback(() => {
-    void openExternalUrl(DISCORD_URL);
+  const openSupport = useCallback(() => {
+    void openExternalUrl(PILSNER_LINKS.support);
   }, []);
 
-  const openGitHubIssue = useCallback(() => {
-    void openExternalUrl(GITHUB_ISSUE_URL);
+  const openFeedback = useCallback(() => {
+    void openExternalUrl(PILSNER_LINKS.feedback);
   }, []);
 
   return (
@@ -146,18 +146,18 @@ export function SidebarHelpMenuItems() {
       <DropdownMenuSeparator />
       <DropdownMenuLabel>{t("sidebar.help.reportIssue")}</DropdownMenuLabel>
       <DropdownMenuItem
-        testID="sidebar-help-discord"
-        leading={discordLeadingIcon}
-        onSelect={openDiscord}
+        testID="sidebar-help-support"
+        leading={supportLeadingIcon}
+        onSelect={openSupport}
       >
-        {t("sidebar.help.discord")}
+        {t("sidebar.help.support")}
       </DropdownMenuItem>
       <DropdownMenuItem
-        testID="sidebar-help-github"
-        leading={githubLeadingIcon}
-        onSelect={openGitHubIssue}
+        testID="sidebar-help-feedback"
+        leading={feedbackLeadingIcon}
+        onSelect={openFeedback}
       >
-        {t("sidebar.help.github")}
+        {t("sidebar.help.feedback")}
       </DropdownMenuItem>
       <DropdownMenuSeparator />
       <View style={styles.versionList}>

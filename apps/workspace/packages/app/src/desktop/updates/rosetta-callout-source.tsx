@@ -5,14 +5,12 @@ import { SidebarCalloutDescriptionText } from "@/components/sidebar-callout";
 import { getIsElectronMac } from "@/constants/platform";
 import { useSidebarCallouts } from "@/contexts/sidebar-callout-context";
 import {
-  buildMacAppleSiliconDownloadUrl,
   getDesktopRuntimeInfo,
   type DesktopRuntimeInfo,
 } from "@/desktop/updates/desktop-updates";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { openExternalUrl } from "@/utils/open-external-url";
-
-const FALLBACK_DOWNLOAD_URL = "https://pilsner.app/download";
+import { PILSNER_LINKS } from "@/utils/pilsner-links";
 
 function RosettaCalloutDescription({ t }: { t: ReturnType<typeof useTranslation>["t"] }) {
   return (
@@ -32,9 +30,7 @@ export function RosettaCalloutSource() {
   const isElectronMac = getIsElectronMac();
 
   const openDownload = useStableEvent(() => {
-    const downloadUrl =
-      buildMacAppleSiliconDownloadUrl(runtimeInfo?.appVersion) ?? FALLBACK_DOWNLOAD_URL;
-    void openExternalUrl(downloadUrl);
+    void openExternalUrl(PILSNER_LINKS.download);
   });
 
   useEffect(() => {

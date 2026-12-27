@@ -15,6 +15,11 @@ The optional registry and downloadable plugin artifacts are outside the baseline
 all 20 bundled registrations represent first-party capabilities to preserve.
 Later updates require a recorded revision, rationale, files affected and regression evidence.
 
+The changelog parser uses the unmodified Apache-2.0 structure fixture from
+`scripts/test-support/changelog-structure.json` at the frozen v0.21.3
+revision. It lives alongside the app parser under `src/changelog/internal`.
+Release notes and support destinations are Pilsner's own.
+
 The independent Rust project bundle reader follows the pinned Paseo CLI
 `packages/cli/src/commands/hub/deploy-bundle.ts` and Hub's
 `src/config/prompt-partials.ts`, `prompt-partial-limits.ts`, `compiler.ts`

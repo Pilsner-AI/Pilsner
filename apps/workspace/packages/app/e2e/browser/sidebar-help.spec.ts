@@ -1,3 +1,4 @@
+// Modified for Pilsner: check bundled notes and Pilsner support destinations.
 import { expect, test, type Page } from "../support/fixtures";
 import { gotoAppShell, openSettings } from "../support/helpers/app";
 import { openSettingsSection } from "../support/helpers/settings";
@@ -6,7 +7,6 @@ import {
   hideAllChanges,
   openWhatsNew,
   release,
-  serveChangelog,
   showAllChanges,
 } from "../support/helpers/changelog";
 import {
@@ -16,14 +16,13 @@ import {
   phoneMoreSheet,
 } from "../support/helpers/phone-sidebar";
 
-const DISCORD_DESTINATION =
-  /^https:\/\/(?:discord\.gg\/jz8T2uahpH|discord\.com\/invite\/jz8T2uahpH)(?:[/?#]|$)/;
-const GITHUB_ISSUE_DESTINATION =
-  /^https:\/\/github\.com\/(?:getpaseo\/paseo\/issues\/new(?:\/choose)?(?:[/?#]|$)|login\?return_to=https%3A%2F%2Fgithub\.com%2Fgetpaseo%2Fpaseo%2Fissues%2Fnew$)/;
-const CHANGELOG_DESTINATION = /^https:\/\/paseo\.sh\/changelog(?:[/?#]|$)/;
+const SUPPORT_DESTINATION = /^https:\/\/pilsner\.app\/contact#support$/;
+const FEEDBACK_DESTINATION = /^https:\/\/pilsner\.app\/contact#feedback$/;
+const DOCS_DESTINATION = /^https:\/\/pilsner\.app\/docs$/;
+const CHANGELOG_DESTINATION = /^https:\/\/pilsner\.app\/changelog$/;
 // The name and the version are separate cells of a key/value row, so they meet with no space
 // between them in the row's text content.
-const APP_VERSION = /^Paseo\s*v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+const APP_VERSION = /^Pilsner\s*v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
 async function openHelpMenu(page: Page): Promise<void> {
   await page.getByTestId("sidebar-help").click();
@@ -48,6 +47,7 @@ async function expectExternalPage(
   actionTestID: string,
   expectedUrl: RegExp,
 ): Promise<void> {
+  await page.context().route("https://pilsner.app/**", (route) => route.fulfill({ body: "" }));
   const popupPromise = page.waitForEvent("popup");
   await page.getByTestId(actionTestID).click();
   const popup = await popupPromise;
@@ -78,75 +78,32 @@ test("opens troubleshooting and support destinations", async ({ page }) => {
 
   await test.step("opens support pages", async () => {
     await openHelpMenu(page);
-    await expectExternalPage(page, "sidebar-help-discord", DISCORD_DESTINATION);
+    await expectExternalPage(page, "sidebar-help-support", SUPPORT_DESTINATION);
 
     await openHelpMenu(page);
-    await expectExternalPage(page, "sidebar-help-github", GITHUB_ISSUE_DESTINATION);
+    await expectExternalPage(page, "sidebar-help-feedback", FEEDBACK_DESTINATION);
   });
 });
 
 test("renders the changelog in the app and links the website", async ({ page }) => {
-  // Highlights, a section name the app has never seen, a callout, and a fenced
-  // sample whose contents look like a release heading.
-  await serveChangelog(page, [
-    "# Changelog",
-    "",
-    "## 9.1.0 - 2026-03-04",
-    "",
-    "- **Background tasks:** Paseo now shows the tasks an agent is running.",
-    "",
-    "### Sparkles",
-    "",
-    "- Added a brand new thing",
-    "",
-    "> [!WARNING]",
-    "> Read this before upgrading.",
-    "",
-    "```md",
-    "## 0.0.0 - 1999-01-01",
-    "```",
-    "",
-    "### Fixed",
-    "",
-    "- Fixed a crash",
-    "",
-    "## 9.0.0 - 2026-02-01",
-    "",
-    "### Fixed",
-    "",
-    "- Fixed an older thing",
-    "",
-  ]);
+  const externalRequests: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().startsWith("https:")) externalRequests.push(request.url());
+  });
   await gotoAppShell(page);
-
   const sheet = await openWhatsNew(page);
-  const latest = release(sheet, "9.1.0");
-  const older = release(sheet, "9.0.0");
-
-  await test.step("leads a release with its highlights and tucks the rest away", async () => {
-    await expect(latest.getByText("March 4, 2026", { exact: true })).toBeVisible();
-    await expect(latest.getByText("Paseo now shows the tasks an agent is running.")).toBeVisible();
-    await expect(latest.getByText("Added a brand new thing")).toHaveCount(0);
-    await expect(latest.getByText("Fixed a crash")).toHaveCount(0);
-  });
-
-  await test.step("shows every section on request and tucks them away again", async () => {
-    await showAllChanges(latest);
-    await expect(latest.getByText("Sparkles", { exact: true })).toBeVisible();
-    await expect(latest.getByText("Added a brand new thing")).toBeVisible();
-    await expect(latest.getByText("Read this before upgrading.")).toBeVisible();
-    await expect(latest.getByText("Fixed a crash")).toBeVisible();
-    await expect(release(sheet, "0.0.0")).toHaveCount(0);
-
-    await hideAllChanges(latest);
-    await expect(latest.getByText("Added a brand new thing")).toHaveCount(0);
-    await expect(latest.getByText("Paseo now shows the tasks an agent is running.")).toBeVisible();
-  });
-
-  await test.step("shows a release without highlights whole", async () => {
-    await expect(older.getByText("Fixed an older thing")).toBeVisible();
-    await expect(allChangesToggle(older)).toHaveCount(0);
-  });
+  const preview = release(sheet, "0.1.0");
+  await expect(preview.getByText("December 24, 2026", { exact: true })).toBeVisible();
+  await expect(preview.getByText("Development preview.", { exact: false })).toBeVisible();
+  await expect(preview.getByText("Workspaces", { exact: true })).toHaveCount(0);
+  await showAllChanges(preview);
+  await expect(preview.getByText("Workspaces", { exact: true })).toBeVisible();
+  await expect(preview.getByText("Recovery", { exact: true })).toBeVisible();
+  await expect(preview.getByText("Reconnect to the same host", { exact: false })).toBeVisible();
+  await hideAllChanges(preview);
+  await expect(preview.getByText("Recovery", { exact: true })).toHaveCount(0);
+  await expect(allChangesToggle(preview)).toBeVisible();
+  expect(externalRequests).toEqual([]);
 
   await expectExternalPage(page, "changelog-open-website", CHANGELOG_DESTINATION);
   await closeSheet(page, "changelog-sheet");
@@ -183,6 +140,9 @@ test("keeps diagnostics available from Settings after globalizing the sheet", as
   await openSettings(page);
   await openSettingsSection(page, "about");
 
+  await expectExternalPage(page, "community-links-documentation", DOCS_DESTINATION);
+  await expectExternalPage(page, "community-links-support", SUPPORT_DESTINATION);
+  await expectExternalPage(page, "community-links-feedback", FEEDBACK_DESTINATION);
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expectDiagnosticReport(page);
 });
