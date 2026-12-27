@@ -45,8 +45,8 @@ try {
   const legacySelection = '{"selection":{"mode":"custom","skills":["disposable-fixture-skill"]}}';
   mkdirSync(profile, { recursive: true, mode: 0o700 });
   writeFileSync(legacyPath, legacySelection, { mode: 0o600 });
-  app = await _electron.launch({executablePath:desktop,args:["--ozone-platform=x11"],
-    env:{...env,PILSNER_DESKTOP_CLI:"/does-not-exist"},timeout:45000});
+  app = await _electron.launch({executablePath:desktop,args:["--ozone-platform=x11"],cwd:root,
+    env:{...env,PILSNER_HOME:"./local daemon home",PILSNER_DESKTOP_CLI:"/does-not-exist"},timeout:45000});
   const page = await app.firstWindow({ timeout: 90000 });
   await page.waitForFunction(() => Boolean(window.pilsnerLocalHost));
   const endpoint = JSON.parse(readFileSync(join(home,"runtime/endpoint.json"),"utf8"));

@@ -225,7 +225,7 @@ async function connectLocal() {
   bridge = await startDesktopBridge({
     binary,
     env,
-    home: process.env.PILSNER_HOME,
+    home: selectedHome,
     listen: app.isPackaged ? undefined : "127.0.0.1:0",
     onEndpoint(change) {
       if (!bridge || bridge.serverId !== change.serverId) return;
