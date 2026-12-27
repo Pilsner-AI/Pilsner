@@ -113,16 +113,20 @@ function resolveWithCustomWebOverlay(context, moduleName, platform) {
 
 // CodeMirror extensions use class identity. Resolve ESM and CommonJS callers
 // to one copy so Vim and the source editor cannot load different classes.
-const codeMirrorSingletons = Object.fromEntries(
+const webSingletons = Object.fromEntries(
   ["@codemirror/state", "@codemirror/view"].map((name) => [
     name,
     path.join(path.dirname(require.resolve(name)), "index.js"),
   ]),
 );
+// Sortable hooks and DndContext must use the same context instance.
+webSingletons["@dnd-kit/core"] = path.join(
+  path.dirname(require.resolve("@dnd-kit/core")), "core.esm.js",
+);
 
 config.resolver.resolveRequest = (context, moduleName, platform) => {
-  if (platform === "web" && Object.hasOwn(codeMirrorSingletons, moduleName)) {
-    return defaultResolveRequest(context, codeMirrorSingletons[moduleName], platform);
+  if (platform === "web" && Object.hasOwn(webSingletons, moduleName)) {
+    return defaultResolveRequest(context, webSingletons[moduleName], platform);
   }
   if (
     isWatchdogBuild &&

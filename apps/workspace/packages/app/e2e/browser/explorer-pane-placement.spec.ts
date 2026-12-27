@@ -96,6 +96,7 @@ async function dragChipTo(
   // Exceed the 8px PointerSensor activation distance before heading to the target.
   await page.mouse.move(chipBox.x + chipBox.width / 2 + 12, chipBox.y + chipBox.height / 2 + 4);
   await page.mouse.move(target.x, target.y, { steps: 20 });
+  await expect(page.getByTestId("workspace-tab-drag-ghost")).toBeVisible({ timeout: 2000 });
   await page.mouse.up();
 }
 
