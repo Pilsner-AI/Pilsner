@@ -284,7 +284,7 @@ pub(super) async fn handle_trigger(
             if cap.reply_available() {
                 tools.push(json!({"name":"reply","description":"Send text to this arrival's reply destination.",
                     "inputSchema":{"type":"object","properties":{"executionId":execution,
-                        "text":{"type":"string"}},"required":["executionId","text"],"additionalProperties":false}}));
+                        "content":{"type":"string","minLength":1}},"required":["executionId","content"],"additionalProperties":false}}));
             }
             reply(id, json!({"tools":tools}))
         }
@@ -306,7 +306,7 @@ pub(super) async fn handle_trigger(
                     .map(|_| "Execution finished")
                 }
                 Some("reply") if args.as_object().is_some_and(|args| args.len() == 2) => {
-                    let Some(body) = args["text"].as_str().map(str::to_owned) else {
+                    let Some(body) = args["content"].as_str().map(str::to_owned) else {
                         return reply(id, tool_result("Reply text is required.", true));
                     };
                     let request_id = id.to_string();

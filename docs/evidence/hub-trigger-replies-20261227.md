@@ -24,6 +24,12 @@ outputs for credential exposure. `replies::tests` also checks missing
 destinations, duplicate calls, changed retry content, cross-execution rejection,
 and required completion on SQLite and PostgreSQL.
 
+The pinned Hub compiler at `8f090525dd0337d8de7155708d8340fd9be2c529`
+adds an unlimited optional native reply when an explicit optional limit
+targets a different service. The fixture enforces a Slack limit only on Slack:
+the corresponding GitHub arrival sends two replies and may finish before they
+are delivered. The `reply` argument is `content`, as in the pinned tool.
+
 Use the absolute `/srv/meshify/.meshify-work/projects/pilsner/scripts/meshify-run`
 launcher with slot `wire180`, `PILSNER_OFFLINE=1`, `CARGO_PROFILE_DEV_DEBUG=0`,
 `CARGO_PROFILE_TEST_DEBUG=0`, and `CARGO_INCREMENTAL=0`.

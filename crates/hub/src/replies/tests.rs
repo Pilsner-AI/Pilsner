@@ -221,7 +221,7 @@ async fn trigger_output_journey(store: Store) {
             other,
             1,
             "reply",
-            json!({"executionId":first,"text":"foreign"})
+            json!({"executionId":first,"content":"foreign"})
         )
         .await
         .1["result"]["isError"],
@@ -243,7 +243,7 @@ async fn trigger_output_journey(store: Store) {
         store.report(&worker.id, &first, &worker.token, report.clone(), now_ms()),
         Err(Fault::Conflict(_))
     ));
-    let arguments = json!({"executionId":first,"text":"synthetic agent reply"});
+    let arguments = json!({"executionId":first,"content":"synthetic agent reply"});
     for _ in 0..2 {
         assert_eq!(
             tool(cap, 3, "reply", arguments.clone()).await.1["result"]["content"][0]["text"],
@@ -255,7 +255,7 @@ async fn trigger_output_journey(store: Store) {
             cap,
             3,
             "reply",
-            json!({"executionId":first,"text":"different"})
+            json!({"executionId":first,"content":"different"})
         )
         .await
         .1["result"]["isError"],
@@ -315,26 +315,76 @@ async fn trigger_output_journey(store: Store) {
             &follow_cap,
             3,
             "reply",
-            json!({"executionId":follow,"text":"follow-up reply"})
+            json!({"executionId":follow,"content":"follow-up reply"})
         )
         .await
         .1["result"]["isError"],
         Value::Null
     );
     sender.tick(&store).await.unwrap();
-    server.abort();
+    let alternate = yaml.replace(
+        "github.reply: {max: 1, required: true}",
+        "slack.reply: {max: 1}",
+    );
+    store
+        .save_trigger(org, "notify", &alternate, Some(1))
+        .unwrap();
+    let native = admit("native", "github.issue_comment_created", Some(44));
+    let native_job = claim();
+    assert_eq!(native_job.run_id, native);
+    let native_cap = native_job.trigger_mcp.as_ref().unwrap();
+    for (id, content) in [(1, "native first"), (2, "native second")] {
+        let args = json!({"executionId":native,"content":content});
+        assert_eq!(
+            tool(native_cap, id, "reply", args).await.1["result"]["isError"],
+            Value::Null
+        );
+    }
     assert_eq!(
-        *seen.lock().unwrap(),
-        vec![
-            (
-                "/repos/fixture/repo/issues/42/comments".into(),
-                json!({"body":"synthetic agent reply"})
-            ),
-            (
-                "/repos/fixture/repo/issues/42/comments".into(),
-                json!({"body":"follow-up reply"})
-            ),
-        ]
+        tool(
+            native_cap,
+            3,
+            "finish_execution",
+            json!({"executionId":native})
+        )
+        .await
+        .1["result"]["isError"],
+        Value::Null
+    );
+    sender.tick(&store).await.unwrap();
+    sender.tick(&store).await.unwrap();
+    server.abort();
+    let deliveries = seen.lock().unwrap();
+    assert_eq!(deliveries.len(), 4);
+    assert_eq!(
+        deliveries[0],
+        (
+            "/repos/fixture/repo/issues/42/comments".into(),
+            json!({"body":"synthetic agent reply"})
+        )
+    );
+    assert_eq!(
+        deliveries[1],
+        (
+            "/repos/fixture/repo/issues/42/comments".into(),
+            json!({"body":"follow-up reply"})
+        )
+    );
+    let native = &deliveries[2..];
+    assert!(
+        native
+            .iter()
+            .all(|(path, _)| path == "/repos/fixture/repo/issues/44/comments")
+    );
+    assert!(
+        native
+            .iter()
+            .any(|(_, body)| body["body"] == "native first")
+    );
+    assert!(
+        native
+            .iter()
+            .any(|(_, body)| body["body"] == "native second")
     );
 }
 

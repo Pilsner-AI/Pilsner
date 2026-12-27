@@ -10,6 +10,7 @@ pub(super) fn prepare<'a>(
         return Ok(None);
     }
     let service = target.map(ReplyTarget::service);
+    // Undeclared event-native replies are optional and have no authored limit.
     let mut selected = model::ReplyRule {
         max: None,
         required: false,
@@ -176,12 +177,12 @@ fn lookup(db: &Connection, root: &str, execution: Option<&str>, now: i64) -> Res
          JOIN runs anchor ON anchor.id=o.capability_root AND anchor.org=r.org
            AND anchor.workspace=r.workspace AND anchor.worker=r.worker
            AND (r.id=anchor.id OR r.resume_agent_id=anchor.local_agent_id)
-         JOIN workers w ON w.id=r.worker AND w.org=r.org AND w.revoked_ms IS NULL
+         JOIN workers pw ON pw.id=r.worker AND pw.org=r.org AND pw.revoked_ms IS NULL
          LEFT JOIN run_idle idle ON idle.run_id=r.id
-         WHERE o.capability_root=?1 AND (?3 IS NULL OR r.id=?3)
+         WHERE o.capability_root=?1 AND (CAST(?3 AS TEXT) IS NULL OR r.id=?3)
            AND r.state IN ('leased','running') AND r.lease_until_ms>?2 AND r.deadline_ms>?2
            AND (idle.idle_until_ms IS NULL OR idle.idle_until_ms>?2)
-           AND r.workspace IN (SELECT value FROM json_each(w.workspaces))
+           AND r.workspace IN (SELECT value FROM json_each(pw.workspaces))
          ORDER BY r.run_order LIMIT 1",
         params![root, now, execution],
         |row| {

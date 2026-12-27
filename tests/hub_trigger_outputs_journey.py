@@ -60,8 +60,8 @@ def provider():
                     "params":{"name":name,"arguments":{"executionId":execution, **args}}})["result"]
 
             assert tool("finish_execution", 2)["isError"]
-            assert not tool("reply", 3, text="fixture reply " + execution).get("isError", False)
-            assert "limit" in tool("reply", 4, text="second reply must fail")["content"][0]["text"]
+            assert not tool("reply", 3, content="fixture reply " + execution).get("isError", False)
+            assert "limit" in tool("reply", 4, content="second reply must fail")["content"][0]["text"]
             for _ in range(100):
                 if not tool("finish_execution", 5).get("isError", False):
                     break
