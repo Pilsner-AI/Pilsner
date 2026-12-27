@@ -383,8 +383,12 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       if (!workspaceId) return;
       const session = useSessionStore.getState().sessions[serverId];
       const workspaceKey = `${serverId}:${workspaceId}`;
-      useWorkspaceLayoutStore.getState().removeAgentTabsFromHost(serverId, agentId);
-      useWorkspaceLayoutStore.getState().removeAgentTabs(workspaceKey, agentId);
+      const layout = useWorkspaceLayoutStore.getState();
+      // Explicit opens can show archived agents. Active directory entries lose
+      // their pin during reconciliation, so a newly archived live tab still closes.
+      if (layout.pinnedAgentIdsByWorkspace[workspaceKey]?.has(agentId)) return;
+      layout.removeAgentTabsFromHost(serverId, agentId);
+      layout.removeAgentTabs(workspaceKey, agentId);
       const activeAgentIds = new Set(
         [...(session?.agents.values() ?? [])]
           .filter(
@@ -392,12 +396,10 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
           )
           .map((agent) => agent.id),
       );
-      useWorkspaceLayoutStore.getState().reconcileTabs(workspaceKey, {
+      layout.reconcileTabs(workspaceKey, {
         agentsHydrated: true,
         activeAgentIds,
         autoOpenAgentIds: new Set(),
-        // Mark the archived id as foreign for this reconciliation so a pinned tab cannot
-        // override the authoritative archive state.
         foreignAgentIds: new Set([agentId]),
         terminalsHydrated: false,
         knownTerminalIds: [],
