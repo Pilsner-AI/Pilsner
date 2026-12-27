@@ -1,12 +1,13 @@
 # Publication record
 
 No production product release has been completed. The static website is live.
-The private beta release [v0.2.0-beta.1](https://github.com/Pilsner-AI/Pilsner-Private/releases/tag/v0.2.0-beta.1)
-was published on 2026-12-27 from commit `3ddea4649460a99052851d5a9d23093ee7d2bfb7`.
-It is a prerelease and is not the stable Community publication. Its Linux archive is:
+The private beta release [v0.2.0-beta.2](https://github.com/Pilsner-AI/Pilsner-Private/releases/tag/v0.2.0-beta.2)
+was published on 2026-12-27 from commit `5d649dca7b3e0931a5abcc17158b5b91edb6829b`.
+It supersedes beta.1 and is a prerelease, not the stable Community publication.
+Its Linux archive is:
 
-- File: `pilsner-linux-x86_64-0.2.0-beta.1-3ddea464.tar.gz`
-- SHA-256: `109bfbb2e7410f75c157704857f0cc66abf5a050a61c8d0812a4315234a0fd1d`
+- File: `pilsner-linux-x86_64-0.2.0-beta.2-5d649dca.tar.gz`
+- SHA-256: `96d657ebad88ce79167e1d7020367e3dd69d2041f6232da5d4700375928d6d66`
 
 The beta notes record the remaining native-platform, external-integration and commercial
 qualification work. The static website remains live without enabling a stable product

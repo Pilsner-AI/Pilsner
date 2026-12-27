@@ -5,10 +5,10 @@
 - Corrected `stream_burst_journey.py` to treat Codex `turn/completed` as the
   normalized durable `completed` row. The focused journey now passes with 768
   exact deltas, native boundaries, live order and cold resume.
-- Built the seven Linux release executables from `3ddea464` under the SSD
+- Built the seven Linux release executables from `5d649dca` under the SSD
   target, verified the archive, and published private prerelease
-  `v0.2.0-beta.1`. Archive SHA-256 is
-  `109bfbb2e7410f75c157704857f0cc66abf5a050a61c8d0812a4315234a0fd1d`.
+  `v0.2.0-beta.2`. Archive SHA-256 is
+  `96d657ebad88ce79167e1d7020367e3dd69d2041f6232da5d4700375928d6d66`.
 - The beta is explicitly non-stable while 26 parity rows and native,
   external-integration and commercial qualification records remain open.
 
