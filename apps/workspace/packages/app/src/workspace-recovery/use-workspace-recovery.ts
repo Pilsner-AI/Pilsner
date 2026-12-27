@@ -5,6 +5,7 @@ import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-
 import { useSessionStore } from "@/stores/session-store";
 import { toErrorMessage } from "@/utils/error-messages";
 import { resolveWorkspaceRecoveryModel, type WorkspaceRecoveryController } from "./model";
+import { prepareRestoredWorkspace } from "./prepare-restored-workspace";
 
 export type { WorkspaceRecoveryController, WorkspaceRecoveryModel } from "./model";
 
@@ -57,6 +58,8 @@ export function useWorkspaceRecovery(input: {
       await waitForRecoveryLoadingPresentation();
       await waitForMinimumRecoveryLoadingTime();
       await client.restoreWorkspace(input.workspaceId);
+      // Keep the recovery gate up until the initial chat has its data.
+      await prepareRestoredWorkspace(client, input.serverId, input.workspaceId).catch(() => {});
     },
   });
 

@@ -54,6 +54,7 @@ import { showProviderNoticeToast } from "@/utils/provider-notice-toast";
 import { applyCheckoutStatusUpdateFromEvent } from "@/git/checkout-status-cache";
 import { resyncProviderSubagents, useProviderSubagentStore } from "@/subagents/provider-store";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
+import { isWorkspaceArchiveUndoRestoringAgent } from "./session-workspace-upserts";
 
 // Re-export types from session-store and draft-store for backward compatibility
 export type { DraftInput } from "@/stores/draft-store";
@@ -382,6 +383,13 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     const pruneArchivedAgentTab = (workspaceId: string | undefined, agentId: string) => {
       if (!workspaceId) return;
       const session = useSessionStore.getState().sessions[serverId];
+      // Workspace archive keeps its layout until Undo is no longer available.
+      if (
+        !session?.workspaces.has(workspaceId) ||
+        isWorkspaceArchiveUndoRestoringAgent({ serverId, workspaceId, agentId })
+      ) {
+        return;
+      }
       const workspaceKey = `${serverId}:${workspaceId}`;
       const layout = useWorkspaceLayoutStore.getState();
       // Explicit opens can show archived agents. Active directory entries lose

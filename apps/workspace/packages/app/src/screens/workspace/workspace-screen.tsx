@@ -1298,6 +1298,12 @@ function WorkspaceScreenContent({
     toast,
   });
   const queryClient = useQueryClient();
+  // The optimistic row can open before the host allows scoped workspace requests.
+  const isArchiveUndoRunning = useWorkspaceArchiveUndoRunning({
+    serverId: normalizedServerId,
+    workspaceId: normalizedWorkspaceId,
+  });
+  const canReadWorkspace = isConnected && !isArchiveUndoRunning;
   const {
     createMutation: createTerminalMutation,
     createTerminal,
@@ -1311,7 +1317,7 @@ function WorkspaceScreenContent({
     standaloneTerminalIds,
   } = useWorkspaceTerminals({
     client,
-    isConnected,
+    isConnected: canReadWorkspace,
     isRouteFocused,
     normalizedServerId,
     normalizedWorkspaceId,
@@ -1335,7 +1341,7 @@ function WorkspaceScreenContent({
 
   const { checkoutQuery, isCheckoutStatusLoading } = useWorkspaceCheckoutStatus({
     client,
-    isConnected,
+    isConnected: canReadWorkspace,
     isRouteFocused,
     normalizedServerId,
     normalizedWorkspaceId,
@@ -1344,11 +1350,6 @@ function WorkspaceScreenContent({
   const hasHydratedAgents = useSessionStore(
     (state) => state.sessions[normalizedServerId]?.hasHydratedAgents ?? false,
   );
-  // An undo puts the row back before the host restores its agents. Their tabs stay until it settles.
-  const isArchiveUndoRunning = useWorkspaceArchiveUndoRunning({
-    serverId: normalizedServerId,
-    workspaceId: normalizedWorkspaceId,
-  });
   const hostName = useWorkspaceHostName(normalizedServerId);
   const workspaceRouteState = useResolvedWorkspaceRouteState({
     serverId: normalizedServerId,
@@ -1624,7 +1625,7 @@ function WorkspaceScreenContent({
   );
 
   useLayoutEffect(() => {
-    if (!isRouteFocused) {
+    if (!isRouteFocused || !workspaceDescriptor) {
       return;
     }
     if (!normalizedServerId || !normalizedWorkspaceId || !persistenceKey) {
@@ -1672,6 +1673,7 @@ function WorkspaceScreenContent({
     terminalsQuery.isSuccess,
     uiTabs,
     workspaceAgentVisibility,
+    workspaceDescriptor,
   ]);
 
   useEffect(() => {

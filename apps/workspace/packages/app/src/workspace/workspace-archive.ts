@@ -15,6 +15,7 @@ import {
   resolveWorkspaceMapKeyByIdentity,
 } from "@/utils/workspace-identity";
 import { i18n } from "@/i18n/i18next";
+import { prepareRestoredWorkspace } from "@/workspace-recovery/prepare-restored-workspace";
 
 export interface WorkspaceArchiveTarget {
   serverId: string;
@@ -317,6 +318,13 @@ export async function undoWorkspaceArchiveOptimistically(input: {
   }
   try {
     await input.client.undoWorkspaceArchive(workspaceId);
+    const client = getHostRuntimeStore().getClient(serverId);
+    const isCurrent = () => isWorkspaceArchiveIntentCurrent(intent);
+    if (client && isCurrent()) {
+      // The acknowledgement can beat the agent upserts. Keep the old tabs
+      // eligible until the restored agent snapshots reach the client.
+      await prepareRestoredWorkspace(client, serverId, workspaceId, isCurrent).catch(() => {});
+    }
   } catch (error) {
     if (isWorkspaceArchiveIntentCurrent(intent)) {
       getHostRuntimeStore().removeWorkspaceSnapshot(serverId, workspaceId);
