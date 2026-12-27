@@ -249,6 +249,36 @@ const STREAM_PARAGRAPH: &str = concat!(
 
 pub(crate) const OVERVIEW_STREAM: &str = "tool-overview-stream";
 
+pub(crate) fn file_payload(prompt: &str) -> Option<[crate::ProviderEvent; 2]> {
+    let bytes = prompt
+        .strip_prefix("emit ")?
+        .strip_suffix(" byte file agent stream payload")?
+        .parse::<usize>()
+        .ok()
+        .filter(|n| *n > 0)?
+        .min(1_000_000);
+    let line = "Example file contents.\n";
+    let mut content = line.repeat(bytes.div_ceil(line.len()));
+    content.truncate(bytes);
+    Some([
+        crate::ProviderEvent::Native {
+            kind: "mock_file".into(),
+            payload: serde_json::json!({
+                "callId":format!("mock-file:{}", uuid::Uuid::new_v4()),
+                "status":"completed", "content":content
+            }),
+        },
+        crate::ProviderEvent::Native {
+            kind: crate::PROVIDER_USAGE_EVENT.into(),
+            payload: serde_json::json!({
+                "provider":"mock", "totalScope":"run",
+                "last":{"inputTokens":1, "outputTokens":bytes},
+                "contextWindowUsedTokens":bytes, "contextWindowMaxTokens":128_000
+            }),
+        },
+    ])
+}
+
 pub(crate) fn large_diff(prompt: &str) -> Option<crate::ProviderEvent> {
     let bytes = prompt
         .strip_prefix("emit ")?

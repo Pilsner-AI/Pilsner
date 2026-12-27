@@ -75,6 +75,17 @@ pub(super) fn bundled_tool(data: &Value, provider: &str, show_detail: bool) -> O
     let id = payload["callId"].as_str()?;
     let status = payload["status"].as_str()?;
     match data["kind"].as_str()? {
+        "mock_file"
+            if provider == "mock" && id.starts_with("mock-file:") && status == "completed" =>
+        {
+            let mut row = tool(provider, id, "read", status)?;
+            if show_detail {
+                let content = payload["content"].as_str()?;
+                row["detail"] =
+                    json!({"type":"read","filePath":"src/large-file.txt","content":content});
+            }
+            Some(row)
+        }
         "mock_diff"
             if provider == "mock" && id.starts_with("mock-diff:") && status == "completed" =>
         {

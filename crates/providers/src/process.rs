@@ -388,6 +388,8 @@ fn launch_mock(
         let mut overview: VecDeque<_> =
             if timed_model.as_deref() == Some(crate::mock_fixture::OVERVIEW_STREAM) {
                 crate::mock_fixture::overview_stream().into()
+            } else if let Some(events) = crate::mock_fixture::file_payload(&request.prompt) {
+                events.into()
             } else {
                 crate::mock_fixture::large_diff(&request.prompt)
                     .into_iter()
