@@ -371,6 +371,18 @@ fn launch_mock(
         {
             return;
         }
+        if request
+            .prompt
+            .trim()
+            .eq_ignore_ascii_case("emit a synthetic turn failure")
+        {
+            let _ = event_tx
+                .send(ProviderEvent::Failed {
+                    message: "Synthetic turn failure".into(),
+                })
+                .await;
+            return;
+        }
         if let Some(duration_ms) = crate::mock_fixture::background_shell_duration(&request.prompt) {
             if event_tx
                 .send(ProviderEvent::MockBackgroundShell { duration_ms })

@@ -39,6 +39,13 @@ async function withOpenReadyMockAgent(
   });
 
   try {
+    if (process.env.PILSNER_E2E_BINARY) {
+      await session.client.waitForAgentUpsert(
+        session.agentId,
+        (agent) => agent.status === "idle",
+        15_000,
+      );
+    }
     await openAgentRoute(page, session);
     await expectWorkspaceTabVisible(page, session.agentId);
     await expectComposerVisible(page);
@@ -146,6 +153,7 @@ async function waitForReplacementAgentId(page: Page, oldAgentId: string): Promis
 
 test.describe("Client slash commands", () => {
   test("keeps the draft when a typed plugin slash command has an attachment", async ({ page }) => {
+    test.skip(Boolean(process.env.PILSNER_E2E_BINARY), "Rust does not load directory client plugins.");
     test.setTimeout(90_000);
     await withDirectoryPlugin({
       pluginId: "attachment-slash-e2e",

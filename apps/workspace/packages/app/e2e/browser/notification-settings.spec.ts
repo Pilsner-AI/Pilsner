@@ -23,9 +23,10 @@ import { copyPluginExample } from "../support/helpers/plugin-fixture";
 import { seedWorkspace, type SeedDaemonClient } from "../support/helpers/seed-client";
 
 const FAST_FINISHED_PROMPT =
-  "emit settled assistant image markdown: ![done](https://example.com/done.png)";
+  "Emit settled assistant image Markdown: ![done](https://example.com/done.png)";
 const PERMISSION_PROMPT = "emit a synthetic plan approval";
 const ERROR_PROMPT = "emit a synthetic turn failure";
+const rustHost = Boolean(process.env.PILSNER_E2E_BINARY);
 
 async function runMockAgentTurn(
   client: SeedDaemonClient,
@@ -34,7 +35,7 @@ async function runMockAgentTurn(
     workspaceId: string;
     title: string;
     prompt: string;
-    waitForStatus: "idle" | "error" | "running";
+    waitForStatus: "idle" | "error" | "permission";
   },
 ): Promise<string> {
   const agent = await client.createAgent({
@@ -48,7 +49,10 @@ async function runMockAgentTurn(
   });
   await client.waitForAgentUpsert(
     agent.id,
-    (snapshot) => snapshot.status === input.waitForStatus,
+    (snapshot) =>
+      input.waitForStatus === "permission"
+        ? snapshot.pendingPermissions.length > 0
+        : snapshot.status === input.waitForStatus,
     15_000,
   );
   return agent.id;
@@ -59,12 +63,17 @@ test.describe("Settings → Notifications and OS notification filtering", () => 
     page,
   }) => {
     await installBrowserNotificationRecorder(page);
-    const seeded = await seedWorkspace({ repoPrefix: "notification-settings-" });
-    const pluginExample = await copyPluginExample("notifications");
+    const seeded = await seedWorkspace({
+      repoPrefix: "notification-settings-",
+      cleanupProjectWorkspaces: true,
+    });
+    const pluginExample = rustHost ? null : await copyPluginExample("notifications");
     let installedPlugin = false;
+    let permissionAgentId: string | undefined;
 
     try {
       await gotoAppShell(page);
+      await reloadAndWaitForDevicePresence(page);
       await openSettings(page);
       await openNotificationSettings(page);
 
@@ -88,12 +97,12 @@ test.describe("Settings → Notifications and OS notification filtering", () => 
           waitForStatus: "idle",
         });
 
-        const permissionAgentId = await runMockAgentTurn(seeded.client, {
+        permissionAgentId = await runMockAgentTurn(seeded.client, {
           cwd: seeded.repoPath,
           workspaceId: seeded.workspaceId,
           title: "Default permission agent",
           prompt: PERMISSION_PROMPT,
-          waitForStatus: "running",
+          waitForStatus: "permission",
         });
 
         const errorAgentId = await runMockAgentTurn(seeded.client, {
@@ -108,6 +117,11 @@ test.describe("Settings → Notifications and OS notification filtering", () => 
           { agentId: permissionAgentId, reason: "permission" },
           { agentId: errorAgentId, reason: "error" },
         ]);
+        if (rustHost) {
+          await seeded.client.cancelAgent(permissionAgentId);
+          await seeded.client.waitForFinish(permissionAgentId, 10_000);
+          permissionAgentId = undefined;
+        }
       });
 
       await test.step("enabling Agent finished persists across page reload and allows finished notifications", async () => {
@@ -172,7 +186,7 @@ test.describe("Settings → Notifications and OS notification filtering", () => 
         expect(await readRecordedBrowserNotifications(page)).toEqual([]);
       });
 
-      await test.step("delivers plugin notifications, routes OS notification taps through client.onNotificationOpen, and suppresses notifications when the plugin is muted", async () => {
+      if (pluginExample) await test.step("delivers plugin notifications, routes OS notification taps through client.onNotificationOpen, and suppresses notifications when the plugin is muted", async () => {
         await setNotificationSwitch(page, "Enable notifications", true);
         await seeded.client.patchDaemonConfig({ pluginsEnabled: true });
         await seeded.client.installDirectoryPlugin(pluginExample.directory);
@@ -241,10 +255,14 @@ test.describe("Settings → Notifications and OS notification filtering", () => 
         ]);
       });
     } finally {
+      if (rustHost && permissionAgentId) {
+        await seeded.client.cancelAgent(permissionAgentId);
+        await seeded.client.waitForFinish(permissionAgentId, 10_000);
+      }
       if (installedPlugin) {
         await seeded.client.removePlugin("notifications-example").catch(() => undefined);
       }
-      await pluginExample.cleanup().catch(() => undefined);
+      await pluginExample?.cleanup().catch(() => undefined);
       await seeded.cleanup();
     }
   });
@@ -252,6 +270,7 @@ test.describe("Settings → Notifications and OS notification filtering", () => 
   test("tells a plugin its notification was suppressed while the agent is on screen", async ({
     page,
   }) => {
+    test.skip(rustHost, "Rust does not load directory notification plugins.");
     await installBrowserNotificationRecorder(page);
     const reportedFocus = watchReportedAgentFocus(page);
     const agent = await seedMockAgentWorkspace({
