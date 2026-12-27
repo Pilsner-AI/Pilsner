@@ -1,0 +1,194 @@
+// Chromium and the real Codex app-server, with a deterministic local model only.
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { desktopOwner } from "./test-support/desktop-owner.mjs";
+
+const require = createRequire(process.env.PILSNER_WORKSPACE_DEPS
+  ? resolve(process.env.PILSNER_WORKSPACE_DEPS, "package.json") : import.meta.url);
+const { chromium, expect } = require("@playwright/test");
+assert.ok(process.argv[2] && process.argv[3], "Pass the built Pilsner and a disposable Codex binary");
+const binary = resolve(process.argv[2]);
+const codex = resolve(process.argv[3]);
+const web = resolve(process.env.PILSNER_WEB_DIST ??
+  fileURLToPath(new URL("../packages/app/dist", import.meta.url)));
+assert.ok(existsSync(join(web, "index.html")), "Build the workspace web app first");
+const fixtures = fileURLToPath(new URL("../../../tests/", import.meta.url));
+const root = mkdtempSync(join(tmpdir(), "pilsner-real-codex-"));
+const home = join(root, "host");
+const checkout = join(root, "Codex lifecycle fixture");
+const env = { HOME: root, TMPDIR: root, PATH: "/usr/bin:/bin", LANG: "C.UTF-8",
+  TOKIO_WORKER_THREADS: "2", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+const options = { cwd: root, encoding: "utf8", env, timeout: 65_000 };
+const cli = (...args) => JSON.parse(execFileSync(binary, ["--home", home, "--json", ...args], options));
+const rpc = (method, args) => cli("rpc", method, JSON.stringify(args));
+const prompt = (marker) => `Reply with exactly ${marker} and nothing else.`;
+const keep = "CODEX_FIXTURE_KEEP";
+const discard = "CODEX_FIXTURE_DISCARD";
+const stale = "CODEX_FIXTURE_STALE";
+const follow = "CODEX_FIXTURE_FOLLOW";
+const after = "CODEX_FIXTURE_AFTER_ARCHIVE";
+const worktreeInitial = "CODEX_FIXTURE_WORKTREE_INITIAL";
+const worktreeFollow = "CODEX_FIXTURE_WORKTREE_FOLLOW";
+let model;
+let browser;
+let phase = "setup";
+
+try {
+  mkdirSync(home, { mode: 0o700 });
+  mkdirSync(checkout);
+  model = spawn("/usr/bin/python3", ["-B", join(fixtures, "codex_loopback_model.py"), root], {
+    cwd: root, env, stdio: ["ignore", "pipe", "inherit"],
+  });
+  const lines = createInterface({ input: model.stdout });
+  const [port] = await once(lines, "line", { signal: AbortSignal.timeout(10_000) }).finally(() => lines.close());
+  assert.match(port, /^[1-9][0-9]{0,4}$/);
+  const provider = JSON.parse(execFileSync("/usr/bin/python3", [
+    "-B", join(fixtures, "codex_loopback_journey.py"), "--config", codex, root, `http://127.0.0.1:${port}`,
+  ], options));
+  writeFileSync(join(home, "config.json"), JSON.stringify({
+    listen: "127.0.0.1:0", relayEnabled: false,
+    providers: { codex: provider, ...Object.fromEntries(
+      ["claude", "copilot", "omp", "opencode", "pi"].map(name => [name, { disabled: true, probe: false }])) },
+  }), { mode: 0o600 });
+  const git = (...args) => execFileSync("/usr/bin/git", ["-C", checkout, ...args], options).trim();
+  git("init", "-q", "-b", "main");
+  writeFileSync(join(checkout, "tracked.txt"), "original fixture bytes\n");
+  git("add", "tracked.txt");
+  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Fixture");
+  cli("daemon", "start", "--web", web);
+  const snapshot = () => JSON.parse(readFileSync(join(home, "runtime/endpoint.json"), "utf8"));
+  const endpoint = snapshot();
+  const workspace = cli("workspace", "create", checkout);
+  const info = (id) => rpc("agent.get", { id });
+  const start = (workspaceId, marker, title) => cli("run", "--workspace", workspaceId,
+    "--provider", "codex", "--model", "fixture-model", "--title", title, prompt(marker));
+  const wait = (id) => assert.equal(cli("wait", id, "--timeout", "30s").status, "idle");
+  const seeded = start(workspace.id, keep, "Real Codex rewind");
+  assert.ok(seeded.sessionId);
+  browser = await chromium.launch({ channel: "chrome", headless: true });
+  const modelRequests = () => readFileSync(join(root, "requests.jsonl"), "utf8")
+    .trim().split("\n").map(JSON.parse);
+  const submitted = (marker) => modelRequests().filter(row => row.marker === marker).at(-1);
+  async function fresh() {
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 900 }, locale: "en-US", serviceWorkers: "block",
+    });
+    const { page } = await desktopOwner(context, endpoint, snapshot, cli);
+    await page.goto("http://" + endpoint.listen);
+    const sidebar = page.getByTestId(`sidebar-workspace-row-${endpoint.serverId}:${workspace.id}`)
+      .filter({ visible: true });
+    await sidebar.click({ timeout: 30_000 });
+    await page.waitForURL(address => address.pathname.includes(workspace.id));
+    return { page, context };
+  }
+  const url = (workspaceId, agentId) => `http://${endpoint.listen}/h/${endpoint.serverId}/workspace/${workspaceId}?open=${encodeURIComponent("agent:" + agentId)}`;
+  const message = (page, marker) => page.getByTestId("assistant-message").getByText(marker, { exact: true });
+  const composer = (page) => page.getByRole("textbox", { name: "Message agent..." }).filter({ visible: true }).first();
+  async function submit(page, id, marker, { reload = false } = {}) {
+    await composer(page).fill(prompt(marker));
+    await composer(page).press("Enter");
+    await expect.poll(() => Boolean(submitted(marker)), { timeout: 60_000 }).toBe(true);
+    wait(id);
+    if (reload) await page.reload();
+    await expect(message(page, marker)).toBeVisible({ timeout: 30_000 });
+  }
+
+  phase = "rewind";
+  let { page, context } = await fresh();
+  await page.goto(url(workspace.id, seeded.id));
+  await expect(message(page, keep)).toBeVisible({ timeout: 30_000 });
+  await submit(page, seeded.id, discard);
+  await submit(page, seeded.id, stale);
+  writeFileSync(join(checkout, "tracked.txt"), "local change survives conversation rewind\n");
+  const retired = page.getByTestId("user-message").filter({ hasText: prompt(discard) });
+  await retired.locator('[data-message-text="true"]').hover();
+  await retired.getByTestId("rewind-menu-trigger").click();
+  await expect(page.getByTestId("rewind-menu-files")).toHaveCount(0);
+  await page.getByTestId("rewind-menu-conversation").click();
+  await expect(message(page, discard)).toHaveCount(0, { timeout: 30_000 });
+  await expect(message(page, stale)).toHaveCount(0);
+  await expect(message(page, keep)).toHaveCount(1);
+  assert.equal(readFileSync(join(checkout, "tracked.txt"), "utf8"), "local change survives conversation rewind\n");
+  await submit(page, seeded.id, follow, { reload: true });
+  assert.deepEqual(submitted(follow)?.turns, [keep, follow]);
+  const nativeThread = info(seeded.id).sessionId;
+  assert.ok(nativeThread);
+  console.log("PASS: Chromium conversation rewind retired the native Codex suffix and kept local files");
+
+  phase = "agent archive";
+  await composer(page).fill("/exit");
+  await composer(page).press("Enter");
+  await expect.poll(() => info(seeded.id).archived).toBe(true);
+  const requestsAtArchive = modelRequests().length;
+  await context.close();
+  ({ page, context } = await fresh());
+  await page.goto(url(workspace.id, seeded.id));
+  const callout = page.getByTestId("agent-archived-callout");
+  await expect(callout).toBeVisible({ timeout: 30_000 });
+  await expect(composer(page)).toHaveCount(0);
+  await callout.getByRole("button", { name: "Unarchive", exact: true }).click();
+  await expect(message(page, follow)).toBeVisible({ timeout: 30_000 });
+  assert.equal(modelRequests().length, requestsAtArchive);
+  await submit(page, seeded.id, after);
+  assert.equal(info(seeded.id).sessionId, nativeThread);
+  assert.deepEqual(submitted(after)?.turns, [keep, follow, after]);
+  console.log("PASS: a cold Chromium profile unarchived and resumed the same native Codex thread");
+
+  phase = "workspace archive";
+  await context.close();
+  const tree = cli("workspace", "create", "--path", checkout, "--isolation", "worktree",
+    "--new-branch", "fixture-codex-worktree", "--base", "main");
+  assert.ok(tree.workspaceId && tree.cwd !== checkout);
+  const branch = start(tree.workspaceId, worktreeInitial, "Archived Codex worktree");
+  assert.ok(branch.sessionId);
+  cli("workspace", "archive", tree.workspaceId);
+  assert.ok(cli("workspace", "inspect", tree.workspaceId).archived);
+  assert.ok(info(branch.id).archived && existsSync(tree.cwd));
+  ({ page, context } = await fresh());
+  await page.goto(url(workspace.id, seeded.id));
+  await page.getByTestId("sidebar-archived").filter({ visible: true }).click();
+  const key = endpoint.serverId + ":" + tree.workspaceId;
+  const panel = page.getByTestId("command-center-panel");
+  await expect(panel.getByTestId("command-center-workspace-" + key)).toBeVisible({ timeout: 30_000 });
+  await panel.getByTestId("command-center-unarchive-" + key).click();
+  await expect.poll(() => cli("workspace", "inspect", tree.workspaceId).archived,
+    { timeout: 30_000 }).toBe(false);
+  await page.goto(url(tree.workspaceId, branch.id));
+  await expect(message(page, worktreeInitial)).toBeVisible({ timeout: 30_000 });
+  if (info(branch.id).archived) {
+    await callout.getByRole("button", { name: "Unarchive", exact: true }).click();
+  }
+  await page.reload();
+  await expect(composer(page)).toBeEditable({ timeout: 30_000 });
+  await expect(message(page, worktreeInitial)).toBeVisible();
+  await submit(page, branch.id, worktreeFollow);
+  assert.equal(info(branch.id).sessionId, branch.sessionId);
+  assert.deepEqual(submitted(worktreeFollow)?.turns, [worktreeInitial, worktreeFollow]);
+  console.log("PASS: a fresh browser restored the managed Git worktree and resumed its native Codex thread");
+} catch (error) {
+  console.error("Failed fixture phase:", phase);
+  throw error;
+} finally {
+  await browser?.close();
+  try {
+    if (existsSync(join(home, "runtime/endpoint.json"))) cli("daemon", "stop", "--timeout", "55");
+  } finally {
+    if (model && model.exitCode === null && model.signalCode === null) {
+      const exited = once(model, "exit");
+      model.kill();
+      await exited;
+    }
+    for (let i = 0; i < 3; i++) {
+      try { rmSync(root, { recursive: true, force: true }); break; }
+      catch (error) { if (i === 2) throw error; await delay(100); }
+    }
+  }
+}
