@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, metroTest as test, type Page } from "../support/fixtures";
 import { submitMessageWithButton } from "../support/helpers/composer";
@@ -56,6 +56,34 @@ test("rewinds a real OpenCode conversation and its file changes", async ({ page 
     const resumed = fixture.requests.find(({ prompts }) => prompts.at(-1)?.includes(followup));
     expect(resumed?.prompts).toEqual(expect.arrayContaining([expect.stringContaining(kept)]));
     expect(resumed?.prompts).not.toEqual(expect.arrayContaining([expect.stringContaining(rewindFilePrompt)]));
+  } finally {
+    await fixture.close();
+  }
+});
+
+test("refuses a native snapshot restore across a nested checkout", async () => {
+  test.setTimeout(120_000);
+  const fixture = await startOpenCodeLoopback();
+  try {
+    const agent = await fixture.cli("run", "--workspace", fixture.workspace.id,
+      "--provider", "opencode", "--model", plainModel, rewindFilePrompt);
+    expect(agent.status).toBe("idle");
+    const file = path.join(fixture.cwd, rewindFileName);
+    expect(await readFile(file, "utf8")).toBe(rewindFileContents);
+    const directory = path.join(fixture.cwd, "nested");
+    await mkdir(directory);
+    const nested = await fixture.cli("workspace", "create", directory);
+    expect(nested.id).not.toEqual(fixture.workspace.id);
+    const logs: { kind: string; seq: number }[] = await fixture.cli("logs", agent.id);
+    const sequence = logs.find(({ kind }) => kind === "user_message")?.seq;
+    expect(sequence).toBeGreaterThan(0);
+    const command = ["agent", "rewind", "from", agent.id, String(sequence)];
+    await expect(fixture.cli(...command)).rejects.toThrow(/restores both conversation and files/);
+    await expect(fixture.cli(...command, "--mode", "both"))
+      .rejects.toThrow(/isolated, unchanged checkout/);
+    expect(await readFile(file, "utf8")).toBe(rewindFileContents);
+    expect(await fixture.cli("agent", "rewind", "status", agent.id)).toMatchObject({ needsReview: false });
+    expect((await fixture.cli("agent", "inspect", agent.id)).sessionId).toBe(agent.sessionId);
   } finally {
     await fixture.close();
   }

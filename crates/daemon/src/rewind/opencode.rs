@@ -490,6 +490,39 @@ pub(super) async fn verify_checkouts(
 }
 
 impl Boundary {
+    pub async fn authorize_files(
+        &self,
+        host: &Host,
+        actor: &Principal,
+        workspace: &str,
+        cwd: &Path,
+    ) -> Result<()> {
+        if !self.has_file_changes() {
+            return Ok(());
+        }
+        let scope = crate::checkout_scope::Scope::resolve(
+            host,
+            cwd.to_str()
+                .context("Invalid OpenCode checkout")?
+                .to_owned(),
+            Some(workspace.to_owned()),
+        )
+        .await?;
+        // Native snapshot restoration can touch more than the reported patch list.
+        ensure!(
+            !*host.stop.borrow()
+                && scope.root == tokio::fs::canonicalize(cwd).await?
+                && !scope.blocked.iter().any(|root| root.starts_with(cwd)),
+            "OpenCode file rewind needs an isolated, unchanged checkout"
+        );
+        for path in &self.paths {
+            let file = json!({"cwd":cwd, "workspaceId":workspace, "path":path.strip_prefix(cwd)?});
+            actor.check(host.policy.as_ref(), "fs.file.write.request", &file)?;
+            actor.check(host.policy.as_ref(), "fs.entry.delete.request", &file)?;
+        }
+        Ok(())
+    }
+
     pub fn has_file_changes(&self) -> bool {
         self.first_snapshot != self.last_snapshot
     }

@@ -18,6 +18,15 @@ and a deterministic loopback model. No developer provider home, credentials, or
 external inference were used. This qualifies the native CLI integration, not
 networked OpenCode providers.
 
+The integrated app and Rust CLI also passed `native-rewind-233.log`.
+The native write and rewind case refused a newer manual edit, then
+restored the original snapshot. A second real CLI case created another
+registered checkout underneath the first. The host refused both the
+implicit conversation mode and explicit file restoration across that
+boundary. The file and session ID remained unchanged, with no uncertain
+operation. The signed-in local owner must have current write and deletion
+permissions. Native restoration shares the editor and branch edit lock.
+
 The saved import is limited to completed text turns from the exact registered
 checkout. The Rust storage suite passed all 13 existing Codex history tests;
 both OpenCode provider stream tests and the app typecheck also passed.

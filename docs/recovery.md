@@ -264,6 +264,21 @@ from status. The host verifies the original native thread and its turn count
 before releasing the hold. If verification fails, preserve the database and
 both threads for inspection. See codex-rollback.md.
 
+OpenCode can restore both conversation and files. As the local owner,
+run `pilsner agent rewind from AGENT SEQUENCE --mode both` only when
+you intend to revert the files from that prompt onward. A plain
+conversation rewind never implicitly opts into file restoration. Use a
+registered Git checkout with no nested registrations or other active
+agents. The host checks the current checkout against the provider's
+snapshot before restoring; save newer edits separately and review them
+before retrying. Keep the original native session and snapshot cache.
+
+After an interruption, inspect `pilsner agent rewind status AGENT`. If the
+original session was reverted, `keep-original` also restores its previous
+file state. It requires the same prompt boundary, original snapshot and
+current file permissions. If verification fails, preserve the checkout,
+database and native snapshots, and resolve the mismatch before resuming.
+
 The importer stages before publication. Use a dedicated, previously unused home.
 Run import paseo --report to inspect exclusions. With the destination host stopped,
 import paseo --rollback parks a marked imported database without deleting it.

@@ -235,11 +235,15 @@ impl Host {
             let history = api.history(source).await?;
             let boundary = history.boundary(&local, pending.remove)?;
             if !history.revert.is_null() {
+                let _edit = self.files.try_edit()?;
                 ensure!(
                     boundary.matches_revert(&history.revert),
                     "Different OpenCode rewind was applied"
                 );
                 opencode::verify_checkouts(&launch, &history, &boundary, &boundary.first_snapshot)
+                    .await?;
+                boundary
+                    .authorize_files(self, actor, &agent.workspace_id, &launch.cwd)
                     .await?;
                 authorize()?;
                 api.unrevert(&history).await?;
@@ -299,6 +303,9 @@ impl Host {
                 "OpenCode already reports a reverted source"
             );
             let boundary = history.boundary(&local, op.remove)?;
+            boundary
+                .authorize_files(self, actor, &agent.workspace_id, &launch.cwd)
+                .await?;
             opencode::verify_checkouts(&launch, &history, &boundary, &boundary.last_snapshot)
                 .await?;
             authorize()?;
@@ -313,6 +320,7 @@ impl Host {
                 "OpenCode returned an already attached replacement session"
             );
             if boundary.has_file_changes() {
+                let _edit = self.files.try_edit()?;
                 ensure!(
                     api.history(source).await? == history,
                     "OpenCode source changed while preparing the rewind"
@@ -327,6 +335,9 @@ impl Host {
                         == local,
                     "OpenCode prompt history changed while preparing the rewind"
                 );
+                boundary
+                    .authorize_files(self, actor, &agent.workspace_id, &launch.cwd)
+                    .await?;
                 authorize()?;
                 api.revert(&history, &boundary).await?;
                 opencode::verify_checkouts(&launch, &history, &boundary, &boundary.first_snapshot)

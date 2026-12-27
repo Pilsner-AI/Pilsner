@@ -358,7 +358,7 @@ enum Agent {
         #[arg(long,conflicts_with_all=["plan_mode","service_tier"])]
         clear_options: bool,
     },
-    /// Rewind a Codex conversation without changing workspace files.
+    /// Rewind a saved conversation using the provider's supported mode.
     #[command(subcommand)]
     Rewind(Rewind),
     /// Show detailed information about an agent.
@@ -397,6 +397,9 @@ enum Rewind {
         id: String,
         #[arg(value_parser=clap::value_parser!(i64).range(1..))]
         sequence: i64,
+        /// Use both only to restore files and conversation with OpenCode.
+        #[arg(long, default_value = "conversation", value_parser = ["conversation", "both"])]
+        mode: String,
     },
     /// Inspect an unconfirmed native fork after an interruption.
     Status { id: String },
@@ -1168,9 +1171,9 @@ async fn connected(
             Agent::Restore { id } => ("agent.restore", json!({"id":id})),
             Agent::Logs(_) => unreachable!(),
             Agent::Rewind(command) => match command {
-                Rewind::From { id, sequence } => (
+                Rewind::From { id, sequence, mode } => (
                     "agent.rewind",
-                    json!({"id":id,"messageId":format!("prompt:{sequence}"),"mode":"conversation"}),
+                    json!({"id":id,"messageId":format!("prompt:{sequence}"),"mode":mode}),
                 ),
                 Rewind::Status { id } => ("agent.rewind.status", json!({"id":id})),
                 Rewind::KeepOriginal { id, request_id } => (

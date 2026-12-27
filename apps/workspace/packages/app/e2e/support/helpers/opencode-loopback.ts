@@ -210,6 +210,15 @@ export async function startOpenCodeLoopback({ warmCatalog = true } = {}) {
       workspace,
       client: seed,
       serverId: daemon.serverId,
+      async cli(...args: string[]) {
+        const binary = process.env.PILSNER_E2E_BINARY;
+        if (!binary || !path.isAbsolute(binary)) throw new Error("Expected an isolated Rust host");
+        const result = await promisify(execFile)(
+          binary, ["--home", hostDaemon.paseoHome, "--json", ...args],
+          { cwd: repo.path, timeout: 45_000 },
+        );
+        return JSON.parse(result.stdout);
+      },
       close,
       async openWorkspace(page: Page) {
         await seedBrowser(page);
