@@ -72,6 +72,7 @@ async function listTriggers() {
     field("yaml").value = current.authored;
     editingRevision = current.version;
     clearSchedule();
+    scheduleAgentChoices();
   }
   clearSavedSchedule();
 }
@@ -550,6 +551,7 @@ handle("trigger-list","change",async () => {
   editingRevision = selected?.version ?? 0;
   field("name").value = selected?.name ?? "review";
   field("yaml").value = selected?.authored ?? initialYaml;
+  scheduleAgentChoices();
   clearSchedule();
   clearSavedSchedule();
   text("editor-status","");
@@ -701,6 +703,90 @@ handle("schedule-insert","click",async () => {
   editor.focus();
 },"schedule-status");
 handle("refresh-triggers","click",listTriggers,"editor-status");
+let agentChoiceGeneration = 0;
+let agentChoiceTimer;
+let agentChoices = null;
+const agentSelect = (name) => field("trigger-agent-" + name);
+const preferred = { provider: "", model: "", mode: "", thinking: "" };
+
+function setAgentOptions(name, choices, keep) {
+  const select = agentSelect(name);
+  const options = [...new Set(choices)].sort().map(id => new Option(id, id));
+  if (name !== "provider") options.unshift(new Option("Default", ""));
+  if (keep && !choices.includes(keep)) options.unshift(new Option(keep + " (unavailable)", keep));
+  select.replaceChildren(...options);
+  if (keep || name !== "provider") select.value = keep;
+}
+
+function renderAgentChoices() {
+  const providers = agentChoices?.choices.catalogs.flatMap(catalog => catalog.providers) ?? [];
+  setAgentOptions("provider", providers.map(provider => provider.id), preferred.provider);
+  const selected = providers.filter(provider => provider.id === agentSelect("provider").value);
+  setAgentOptions("model", selected.flatMap(provider => Object.keys(provider.models)), preferred.model);
+  const model = agentSelect("model").value;
+  const matchingModel = selected.filter(provider => !model || Object.hasOwn(provider.models, model));
+  setAgentOptions("mode", matchingModel.flatMap(provider => provider.modes), preferred.mode);
+  const mode = agentSelect("mode").value;
+  const matchingMode = matchingModel.filter(provider => !mode || provider.modes.includes(mode));
+  setAgentOptions("thinking", matchingMode.flatMap(provider => provider.models[model || provider.default_model] ?? []), preferred.thinking);
+  const thinking = agentSelect("thinking").value;
+  agentSelect("apply").disabled = !matchingMode.some(provider => !thinking ||
+    (provider.models[model || provider.default_model] ?? []).includes(thinking));
+}
+
+async function loadAgentChoices() {
+  const version = ++agentChoiceGeneration;
+  const yaml = field("yaml").value;
+  agentChoices = null;
+  agentSelect("fields").hidden = true;
+  agentSelect("apply").hidden = true;
+  text("trigger-agent-status", "Reading agent choices...");
+  try {
+    const result = await request(withinOrg("/trigger-agent-draft"), {
+      method: "POST", headers: {"content-type":"application/json"}, body: JSON.stringify({yaml}),
+    });
+    if (version !== agentChoiceGeneration) return;
+    agentChoices = result;
+    Object.assign(preferred, {provider: result.agent.provider, model: result.agent.model ?? "",
+      mode: result.agent.mode ?? "", thinking: result.agent.thinkingOptionId ?? ""});
+    renderAgentChoices();
+    agentSelect("fields").hidden = false;
+    agentSelect("apply").hidden = !result.choices.online;
+    text("trigger-agent-status", result.choices.online ? "Choices for " + result.workspace + "." :
+      "No connected worker for " + result.workspace + ". Current settings are kept.");
+  } catch (error) {
+    if (version === agentChoiceGeneration) text("trigger-agent-status", error.message);
+  }
+}
+
+function scheduleAgentChoices() {
+  ++agentChoiceGeneration;
+  clearTimeout(agentChoiceTimer);
+  if (field("trigger-agent-choices").open) agentChoiceTimer = setTimeout(loadAgentChoices, 220);
+}
+field("trigger-agent-choices").addEventListener("toggle", scheduleAgentChoices);
+for (const id of ["yaml", "org", "token"]) field(id).addEventListener("input", scheduleAgentChoices);
+handle("trigger-agent-refresh", "click", loadAgentChoices, "trigger-agent-status");
+for (const choice of ["provider", "model", "mode", "thinking"]) agentSelect(choice).addEventListener("change", () => {
+  const value = agentSelect(choice).value;
+  if (choice === "provider") Object.assign(preferred, { model: "", mode: "", thinking: "" });
+  if (choice === "model" || choice === "mode") preferred.thinking = "";
+  preferred[choice] = value;
+  renderAgentChoices();
+});
+handle("trigger-agent-apply", "click", async () => {
+  const version = agentChoiceGeneration;
+  const editor = field("yaml");
+  const yaml = editor.value;
+  const selection = {provider: agentSelect("provider").value, model: agentSelect("model").value || null,
+    mode: agentSelect("mode").value || null, thinkingOptionId: agentSelect("thinking").value || null};
+  const result = await request(withinOrg("/trigger-agent-draft"), {method:"POST", headers:{"content-type":"application/json"},
+    body:JSON.stringify({yaml, selection})});
+  if (version !== agentChoiceGeneration || yaml !== editor.value) return;
+  editor.value = result.yaml;
+  clearSchedule();
+  text("trigger-agent-status", "Agent choices added to the draft. Save when ready.");
+},"trigger-agent-status");
 handle("trigger-editor","submit",async () => {
   const saved = await request(draftPath(), { method:"PUT", headers:{"if-match":String(editingRevision)},body:field("yaml").value });
   text("editor-status","Saved revision " + saved.version + ".");

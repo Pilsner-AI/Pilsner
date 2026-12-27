@@ -105,6 +105,19 @@ run:
     provider: codex
   prompt: Review this workspace and report what you find.
 </textarea></label>
+<details id="trigger-agent-choices" class="schedule-presets">
+<summary>Agent choices</summary>
+<p>Choices come from the connected worker for the workspace in this draft.</p>
+<p id="trigger-agent-status" class="status" aria-live="polite"></p>
+<div id="trigger-agent-fields" class="schedule-fields" hidden>
+<label>Provider<select id="trigger-agent-provider" aria-label="Provider"></select></label>
+<label>Model<select id="trigger-agent-model" aria-label="Model"></select></label>
+<label>Mode<select id="trigger-agent-mode" aria-label="Mode"></select></label>
+<label>Thinking<select id="trigger-agent-thinking" aria-label="Thinking"></select></label>
+</div>
+<button id="trigger-agent-refresh" type="button" class="quiet">Refresh choices</button>
+<button id="trigger-agent-apply" type="button" hidden>Apply agent choices to draft</button>
+</details>
 <div><button>Save trigger</button> <button type="button" class="quiet" id="validate">Validate</button> <button type="button" class="quiet" id="rotate">Rotate webhook key</button></div>
 </form>
 <p id="editor-status" class="status" aria-live="polite"></p>

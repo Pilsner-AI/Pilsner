@@ -29,6 +29,7 @@ mod public_manual;
 mod public_resources;
 mod public_validate;
 mod public_webhook;
+mod trigger_agent_editor;
 mod worker_permissions;
 
 #[derive(Clone)]
@@ -125,6 +126,10 @@ pub fn router_with_catalog(
             delete(revoke_worker),
         )
         .route("/v1/organizations/{org}/triggers", get(triggers))
+        .route(
+            "/v1/organizations/{org}/trigger-agent-draft",
+            post(trigger_agent_editor::edit),
+        )
         .route(
             "/v1/organizations/{org}/trigger-launch-choices/{workspace}",
             get(trigger_launch_choices),
