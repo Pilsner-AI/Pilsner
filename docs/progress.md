@@ -1,5 +1,35 @@
 # Integration evidence
 
+## 2026-12-27 UTC: Hub dispatch, app discovery and paired-host recovery
+
+- The schema-26 Hub ran 43 isolated PostgreSQL tests and the two-step
+  schema-21 backup and restore drill (`pg-204.log`, `integrated-hub-206.log`).
+  The v5 upgrade retained 520 revisions without inventing reply permissions
+  or session targets. Branch-off, existing-branch and PR checkouts passed
+  with scoped local grants. All three Hub browser suites passed after
+  checking the replay HTTP result independently of its UI (`hubui-211.log`).
+  See [worktrees](evidence/hub-trigger-worktree-188.md) and
+  [audience and Form](evidence/hub-trigger-form-188.md).
+- The Community run at `f4fe6358` exposed a stack overflow during a nested
+  WebSocket handshake. Direct dispatch of paired reads and queues passed
+  on the default test stack, including removal and revocation policy.
+  The next export at `70cc78e1` passed the locked Rust suite but failed
+  a separate timing check in the Hub revocation fixture. The receiver
+  now verifies the local pause before applying each remote mutation;
+  both frozen clients passed (`revocation-210.log`). A fresh independent
+  export at `25fe843f` is running with 7,306 source files.
+- [Project search and draft handling](evidence/workspace-picker-206.md)
+  passed 22 picker and persistence cases plus the draft and host-selection
+  scenarios. [Help](evidence/app-help-205.md), [desktop selection](evidence/desktop-browser-210.md),
+  [running indicators](evidence/browser-status-200.md) and the
+  [archived chat fix](evidence/browser-archive-selection-200.md) have
+  individual evidence. Two archive-undo scenarios remain open.
+- Four release-profile terminal runs compared `0e08456c` with the original
+  renderer. The xterm write-to-commit p95 fell from 11.2-26.7 ms to 0.1 ms
+  under concurrent load, with 600 exact inputs. End-to-end latency during
+  1,004 agent messages remained 294-373 ms p95. See `terminal-latency-206`.
+  The packaged timing change passed 52 browser tests and 40 unit tests.
+
 ## 2026-12-27 UTC: recovery, diff scrolling and provider compatibility
 
 - Independent export `f1cefa34` passed 29 manifests, the locked Rust suite and

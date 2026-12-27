@@ -17,7 +17,7 @@ remain. A checked-in filename or a matching symbol does not prove behavior.
   the emulator. One flag was not judged by the reference renderer. Android device
   and release qualification, Windows, macOS, Linux ARM64 and iOS remain.
 - Identity and Hub: Keycloak 26.4.7 OIDC and SAML passed against the console.
-  PostgreSQL Hub passed 37 isolated cases including continuation and a separate
+  PostgreSQL Hub passed 43 isolated cases including continuation and a separate
   dump/restore drill from schema 21. Live third-party
   webhook and provider delivery still need verification.
 - Commercial: hosted [Stripe sandbox checkout](evidence/stripe-sandbox-20261226.md),
@@ -33,14 +33,15 @@ local archive nor a green path-filtered workflow is the production release.
 
 ## 2026-12-27 candidate review
 
-Candidate package `pilsner-linux-x86_64-0.1.0-a13806a6.tar.gz` was built from
+Candidate package `pilsner-linux-x86_64-0.1.0-f4fe6358.tar.gz` was built from
 the Meshify release profile. SHA-256:
-`a5aa3bb9907e62bfd415dff1c2513315478c4187a3cd2cd55cd49c691ed2ca69`.
+`b9e7fd5fedd1323fbcd2d73617102e65ceaf6615a65c901f306475982b4d3d2b`.
 The Linux signed-update test installed, upgraded and rolled back using a
 test key. The installed CLI and terminal worker authenticated at each step.
-Rebuild before publication; the candidate predates the archive restore fix.
+All four signed-update tests passed (`rc-203.log`). Rebuild before
+publication; this candidate predates the paired MCP dispatch fix.
 
-The current ledger has 1,422 verified, 139 inventoried and 108 excluded rows.
+The current ledger has 1,430 verified, 131 inventoried and 108 excluded rows.
 The independent export at `f1cefa34` passed 160 offline Community journeys
 and verified all 7,289 files before and after the build. A separate schema
 31 to 32 upgrade and rollback preserved the host ID and original operation receipt. See [progress](progress.md)

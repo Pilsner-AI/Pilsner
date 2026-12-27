@@ -8,11 +8,13 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
 | M0.08/M0.10 runner and graph | Verified on main | Coordinator | Core run 52017579340 verified the source cache. Run 52020479941 resolved all five Cargo graphs and submitted the snapshot for 0b9e4b15. |
-| M9.10 Community requalification | Verified at f1cefa34 | Coordinator | community-196: 7,289 checksums before and after, 29 independent manifests, all Rust suites and 160 offline journeys passed. Repeat with project recovery, new Hub targets and setup output. |
+| M9.10 Community requalification | Running at 25fe843f | Coordinator | community-210: 7,306 checksums, 29 independent manifests. Verify all offline journeys after paired-host stack fix and remote revocation ordering checks. |
+| M3.07/M3.18 project picker and Help | Verified locally | Coordinator | 22 project picker checks, 14 project/draft/host checks, six Help checks. See workspace-picker-206.md and app-help-205.md. |
+| M5 trigger grants and channel tools | Active | Hub worker and coordinator | Three scoped Git modes, Form and audience passed. Schema 27 reserved for scoped Slack/Discord post receipts. |
 | M1.02 deployment password | Verified locally | Coordinator | Launch-only verifier, explicit client target, private child environments, rotation, live reload and supervised replacement. See [evidence](evidence/launch-password-185.md). |
 | M9.02 browser load | Active | Coordinator | All four diff cases passed under sixfold CPU slowdown; 10 replica writes and zero duplicates. See diff-scroll-199.md and browser-host-194.md. Terminal burst latency remains open. |
 | M2/M3 archive recovery | Verified locally | Coordinator | d2b6855b: two sockets receive agent updates on archive and restore. Exact resume, stale snapshot, independent restoration, release and retained bytes passed. See archive-restore-184.log. |
-| M5 continuation and replies | Active | Hub worker and coordinator | Conditional replies, mapped directories, named agent settings and signed-in run links passed. Verify mapped steering and updated PostgreSQL migration. |
+| M5 continuation and replies | Verified locally | Hub worker and coordinator | Mapped steering, implicit replies, run links, 43 PostgreSQL scenarios and a two-step restore drill passed on schema 26. |
 | M9.09 Linux release rehearsal | Verified with test key | Coordinator | a13806a6 candidate and signed test install, upgrade and rollback with authenticated worker. See release-readiness.md. |
 | M8.13 signed invoice intake | Verified in sandbox | Coordinator | Hosted Checkout, Stripe CLI forwarding, paid seat increase, offline revisions, stale refusal, account recovery and period-end cancellation passed. See stripe-sandbox-20261226.md. Test clocks and public endpoint remain unqualified. |
 | M0.06/M3 behavioral checks | Active | Wire, desktop and browser workers | Qualify outstanding protocol, packaged desktop and Chromium scenarios in isolated worktrees; attach individual test evidence to the ledger. |
@@ -34,7 +36,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M8 paid capacity changes | Verified in sandbox | Coordinator | [Hosted checkout to offline import](evidence/stripe-sandbox-20261226.md). Qualify real webhook delivery, cancellation and renewal next. |
 | M9.09 Linux updates | Verified locally | Distribution worker and coordinator | Two distinct signed local test releases, 0.1.0 to 0.1.1. Supervisor upgrade, rotation, preserved PTY and port, cancel and refusal tests in daemon-update-160.log. Signing is a fixture. |
 | M0/M9 release correction | Verified | Coordinator | Private Linux prerelease, corrected notes, manifest and SHA-256. No long soak. See production-release.md and release-readiness.md. |
-| M0.06 ledger audit | Active | Coordinator | 1,422 verified, 108 excluded and 139 inventoried. All wire rows have scoped evidence or plugin classification. Continue remaining browser, distribution and native cases. |
+| M0.06 ledger audit | Active | Coordinator | 1,430 verified, 108 excluded and 131 inventoried. All wire rows have scoped evidence or plugin classification. Continue remaining browser, distribution and native cases. |
 | M1/M2 host isolation and provider adapters | Verified locally | Coordinator and CLI worker | Ambient settings ignored, rotating local tokens, native MCP configuration and admission validation. See host-153-integrated.log, rust-153-focused.log. |
 | M2/M3 setup and recovery | Active | Coordinator and CLI worker | Relay, voice, hostnames and synthetic project history passed. Check tools, provider install, mobile setup, draft checkpoint and long-stream cleanup in Chromium. |
 | M5 Hub sessions and attachments | Verified locally | Hub worker and coordinator | 33 PostgreSQL cases, SQLite route fixtures and private connector staging. Live third-party delivery remains open. |

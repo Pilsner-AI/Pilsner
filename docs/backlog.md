@@ -14,7 +14,7 @@ self-hosted runner verified cache population and submitted the dependency
 graph at 0b9e4b15. Refresh the full integrated jobs after the next changes.
 No long soak is scheduled.
 
-The integrated ledger has 1,422 verified, 139 inventoried and 108 excluded
+The integrated ledger has 1,430 verified, 131 inventoried and 108 excluded
 parity rows. The earlier Linux candidate archive is recorded in
 `docs/release-readiness.md`; production publication remains blocked until the
 remaining parity, native-platform, external-integration and commercial

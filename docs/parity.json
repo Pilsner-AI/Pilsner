@@ -4650,9 +4650,13 @@
     "capability": "features/browser-automation/cdp-session-queue.ts",
     "source": "paseo/packages/desktop/src/features/browser-automation/cdp-session-queue.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-desktop-browser-inventory.mjs",
+      "apps/workspace/packages/desktop/src/features/browser-automation/scoped-click.test.ts",
+      "docs/evidence/desktop-browser-210.md"
+    ]
   },
   {
     "id": "DESKTOP-EFBDB6DB621A",
@@ -7525,9 +7529,12 @@
     "capability": "composer-overlay/assert-footer-clear.mjs",
     "source": "paseo/packages/app/e2e/mobile/composer-overlay/assert-footer-clear.mjs",
     "target": "mobile",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Android and iOS scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/mobile/composer-overlay/assert-footer-clear.mjs",
+      "docs/evidence/mobile-190.md"
+    ]
   },
   {
     "id": "MOBILE-6A661E5EFD6C",
@@ -10960,9 +10967,12 @@
     "capability": "sidebar-nav-settings.spec.ts",
     "source": "paseo/packages/app/e2e/browser/sidebar-nav-settings.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/sidebar-nav-settings.spec.ts",
+      "docs/evidence/workspace-picker-206.md"
+    ]
   },
   {
     "id": "WEB-35EBB33E3DB5",
@@ -10981,9 +10991,12 @@
     "capability": "empty-project-persists.spec.ts",
     "source": "paseo/packages/app/e2e/browser/empty-project-persists.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/empty-project-persists.spec.ts",
+      "docs/evidence/workspace-picker-206.md"
+    ]
   },
   {
     "id": "WEB-374A576297D8",
@@ -11840,9 +11853,12 @@
     "capability": "running-indicators.spec.ts",
     "source": "paseo/packages/app/e2e/browser/running-indicators.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/running-indicators.spec.ts",
+      "docs/evidence/browser-status-200.md"
+    ]
   },
   {
     "id": "WEB-761E784AFC42",
@@ -11942,9 +11958,12 @@
     "capability": "new-workspace-composer-draft.spec.ts",
     "source": "paseo/packages/app/e2e/browser/new-workspace-composer-draft.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/new-workspace-composer-draft.spec.ts",
+      "docs/evidence/workspace-picker-206.md"
+    ]
   },
   {
     "id": "WEB-7E7A4ED7E713",
@@ -12471,9 +12490,12 @@
     "capability": "new-workspace-preselect.spec.ts",
     "source": "paseo/packages/app/e2e/browser/new-workspace-preselect.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/new-workspace-preselect.spec.ts",
+      "docs/evidence/workspace-picker-206.md"
+    ]
   },
   {
     "id": "WEB-A1C2637DEFB2",
@@ -13359,9 +13381,12 @@
     "capability": "sidebar-help.spec.ts",
     "source": "paseo/packages/app/e2e/browser/sidebar-help.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/sidebar-help.spec.ts",
+      "docs/evidence/app-help-205.md"
+    ]
   },
   {
     "id": "WEB-F133B7B47324",
