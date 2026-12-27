@@ -4,10 +4,10 @@ The live website and the private Linux development preview are available.
 There is no complete production build. See [publication record](production-release.md).
 The owner removed the long soak. This is not a passed stability result.
 
-The current beta candidate package was rebuilt from `a0c9fb60` and is stored on
+The current beta candidate package was rebuilt from `c813727e` and is stored on
 the Meshify volume at
-`/srv/meshify-work/build/pilsner/release/pilsner-linux-x86_64-0.2.0-beta.3-a0c9fb60.tar.gz`
-(SHA-256 `5eca162b3847eb971d92be69bc03e1fe0351f94d02eb125596647dc917be28f3`).
+`/srv/meshify-work/build/pilsner/release/pilsner-linux-x86_64-0.2.0-beta.3-c813727e.tar.gz`
+(SHA-256 `de4ed4bc9e1b9007c40ff7ffa398ce837f3a16f26c4403901db2885c62a7522f`).
 It remains non-publishable until the parity, native, external-integration and
 commercial qualification records below pass.
 
