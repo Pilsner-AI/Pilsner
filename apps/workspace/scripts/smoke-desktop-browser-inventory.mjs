@@ -170,7 +170,8 @@ try {
   console.log("PASS: packaged Electron reported the local page only in its owning Rust workspace");
   const browserId = tabs[0].browserId;
   const observe = (command, args = {}, workspaceId = target.id) => query({
-    type: "browser.automation.request", workspaceId, command: { command, args: { browserId, ...args } },
+    type: "browser.automation.request", workspaceId,
+    command: { command, args: command === "new_tab" ? args : { browserId, ...args } },
   });
   if (!observeEnabled) {
     assert.equal((await observe("snapshot")).payload.code, "browser_no_host");
@@ -214,6 +215,32 @@ try {
     assert.equal((await observe("screenshot", {}, other.id)).payload.code, "browser_tab_not_found");
     const ref = /button "Fixture control".*(@e\d+)/.exec(result.snapshot)?.[1];
     assert.ok(ref);
+    const unsupported = [
+      ["new_tab", { url: localUrl }], ["close_tab", {}],
+      ["navigate", { url: localUrl }], ["back", {}], ["forward", {}], ["reload", {}],
+      ["fill", { ref, value: "fixture" }], ["type", { ref, text: "fixture" }],
+      ["keypress", { ref, key: "A" }], ["select", { ref, value: "fixture" }],
+      ["hover", { ref }], ["drag", { sourceRef: ref, targetRef: ref }],
+      ["scroll", { deltaX: 0, deltaY: 20 }], ["resize", { width: 320, height: 240 }],
+      ["logs", { maxEntries: 1 }], ["evaluate", { function: "() => document.title" }],
+      ["upload", { ref, filePaths: [join(profile, "not-a-fixture-upload")] }],
+    ];
+    for (const [command, args] of unsupported) {
+      assert.equal((await observe(command, args)).payload.code, "invalid_request", command);
+    }
+    const refusalCodes = await page.evaluate(async ({ workspaceId, browserId, serverId, unsupported }) => {
+      const codes = [];
+      for (const [command, args] of [...unsupported, ["screenshot", { fullPage: true }]]) {
+        const reply = await window.paseoDesktop.browser.executeAutomationCommand({
+          type: "browser.automation.execute.request", requestId: "unsupported-" + command, workspaceId,
+          command: { command, args: command === "new_tab" ? args : { browserId, ...args } },
+        }, { serverId, uploadRoot: null });
+        codes.push(reply.error?.code);
+      }
+      return codes;
+    }, { workspaceId: target.id, browserId, serverId, unsupported });
+    assert.deepEqual(refusalCodes, Array(unsupported.length + 1).fill("browser_unsupported"));
+    console.log("PASS: Rust and Desktop reject all 17 unsupported pinned commands and full-page capture");
     if (mode === "--click") {
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].focus());
       assert.equal((await observe("click", { ref, button: "right" })).payload.code, "invalid_request");
@@ -273,7 +300,6 @@ try {
       assert.equal((await observe("click", { ref })).payload.code, "browser_no_host");
     }
     assert.equal((await observe("snapshot", {}, other.id)).payload.code, "browser_tab_not_found");
-    assert.equal((await observe("evaluate", { expression: "document.title" })).payload.code, "invalid_request");
     assert.equal((await observe("wait", { text: "Local page", url: "/fixture" })).payload.code, "invalid_request");
     const crossHost = await page.evaluate(({ workspaceId, browserId, serverId }) =>
       window.paseoDesktop.browser.executeAutomationCommand({

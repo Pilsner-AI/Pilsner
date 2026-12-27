@@ -51,7 +51,7 @@ impl Selection {
         let selection = Self::Custom {
             skills: skills
                 .into_iter()
-                .filter(|name| name != "paseo-plugin")
+                .filter(|name| !matches!(name.as_str(), RETIRED | "paseo-plugin"))
                 .map(|name| match name.strip_prefix("paseo") {
                     Some(suffix) if suffix.is_empty() || suffix.starts_with('-') => {
                         format!("pilsner{suffix}")
