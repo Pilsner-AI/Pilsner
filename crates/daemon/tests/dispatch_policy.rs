@@ -111,6 +111,106 @@ async fn queued_mode_revocation_leaves_the_original_mode_and_holds_the_prompt() 
     check_held_prompt("agent.configure.effective").await
 }
 
+#[derive(Default)]
+struct ModePolicy(std::sync::Mutex<Vec<Value>>);
+
+impl AccessPolicy for ModePolicy {
+    fn authorize(&self, _: Origin, _: Option<&str>, method: &str, input: &Value) -> Result<()> {
+        if method == "agent.turn" {
+            self.0.lock().unwrap().push(input["modeId"].clone());
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn focused_mode_change_keeps_active_turn_authority_and_rebinds_next_turn() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let home = directory.path().join("home");
+    pilsner_daemon::init_home(&home)?;
+    fs::write(
+        home.join("config.json"),
+        serde_json::to_vec(&json!({
+            "listen":"127.0.0.1:0","providers":{"mock":{"adapter":"mock","probe":false,
+            "modes":[{"id":"load-test","label":"Load test"},{"id":"approval-test","label":"Approval test"}]}}
+        }))?,
+    )?;
+    let policy = Arc::new(ModePolicy::default());
+    let daemon = DaemonFixture::start(
+        &home,
+        serve_with_policy(home.clone(), None, None, policy.clone()),
+    )
+    .await?;
+    let token = fs::read_to_string(home.join("runtime/local-credential"))?;
+    let mut client = Client::connect(
+        &format!("ws://{}/ws", daemon.endpoint.listen),
+        Auth::Local(token),
+    )
+    .await?;
+    let agent = client
+        .request(
+            "agent.create",
+            json!({
+                "cwd":directory.path(),"provider":"mock","model":"one-minute-stream",
+                "modeId":"approval-test","prompt":"Hold the first turn"
+            }),
+        )
+        .await?;
+    let id = &agent["id"];
+    timeout(Duration::from_secs(5), async {
+        while client.request("agent.get", json!({"id":id})).await?["status"] != "running" {
+            sleep(Duration::from_millis(15)).await;
+        }
+        Ok::<_, anyhow::Error>(())
+    })
+    .await??;
+    client.send_session(json!({
+        "type":"set_agent_mode_request","requestId":"next-mode","agentId":id,"modeId":"load-test",
+        "expectedProvider":"mock"
+    })).await?;
+    let response = timeout(Duration::from_secs(5), async {
+        loop {
+            let frame = client.recv().await?;
+            if frame["message"]["type"] == "set_agent_mode_response" {
+                break Ok::<_, anyhow::Error>(frame["message"]["payload"].clone());
+            }
+        }
+    })
+    .await??;
+    assert_eq!(response["accepted"], true, "{response}");
+    assert_eq!(response["notice"]["type"], "info");
+    let current = client.request("agent.get", json!({"id":id})).await?;
+    assert_eq!(current["status"], "running");
+    assert_eq!(current["modeId"], "load-test");
+    client.request("agent.stop", json!({"id":id})).await?;
+    timeout(Duration::from_secs(5), async {
+        while client.request("agent.get", json!({"id":id})).await?["status"] == "running" {
+            sleep(Duration::from_millis(15)).await;
+        }
+        Ok::<_, anyhow::Error>(())
+    })
+    .await??;
+    client
+        .request(
+            "agent.send",
+            json!({"id":id,"prompt":"Start the next turn"}),
+        )
+        .await?;
+    timeout(Duration::from_secs(5), async {
+        while client.request("agent.get", json!({"id":id})).await?["status"] != "running" {
+            sleep(Duration::from_millis(15)).await;
+        }
+        Ok::<_, anyhow::Error>(())
+    })
+    .await??;
+    assert_eq!(
+        *policy.0.lock().unwrap(),
+        vec![json!("approval-test"), json!("load-test")]
+    );
+    client.request("agent.stop", json!({"id":id})).await?;
+    daemon.stop(&mut client).await
+}
+
 async fn check_held_prompt(gate: &'static str) -> Result<()> {
     let dir = tempfile::tempdir()?;
     let home = dir.path().join("home");

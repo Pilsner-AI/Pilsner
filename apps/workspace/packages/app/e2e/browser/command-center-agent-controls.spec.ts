@@ -68,12 +68,16 @@ test.describe("Command Center agent controls", () => {
     const workspace = await seedMockAgentWorkspace({
       repoPrefix: "command-center-live-controls-",
       title: "Command Center live controls",
-      model: "five-minute-stream",
+      model: "one-minute-stream",
+      modeId: "approval-test",
+      initialPrompt: "Start a synthetic streaming turn",
     });
     try {
-      // A stale runtime mode makes selecting the provider's supported mode
-      // exercise the live setting RPC instead of the selected-row no-op.
-      await workspace.client.setAgentMode(workspace.agentId, "legacy-mode");
+      await workspace.client.waitForAgentUpsert(
+        workspace.agentId,
+        (agent) => agent.status === "running",
+        15_000,
+      );
       await openAgentRoute(page, {
         workspaceId: workspace.workspaceId,
         agentId: workspace.agentId,
@@ -87,9 +91,11 @@ test.describe("Command Center agent controls", () => {
       await expectWorkspaceAgentConfiguration(workspace, {
         id: workspace.agentId,
         provider: "mock",
-        model: "five-minute-stream",
+        model: "one-minute-stream",
         modeId: "load-test",
       });
+      const configured = await workspace.client.fetchAgent({ agentId: workspace.agentId });
+      expect(configured?.agent.status).toBe("running");
       await openCommandCenter(page);
       await expectCommandCenterAgentControlSelected({
         page,
@@ -156,7 +162,7 @@ test.describe("Command Center agent controls", () => {
       model: "five-minute-stream",
     });
     try {
-      await workspace.client.setAgentMode(workspace.agentId, "legacy-mode");
+      await workspace.client.setAgentMode(workspace.agentId, "approval-test");
       await openAgentRoute(page, {
         workspaceId: workspace.workspaceId,
         agentId: workspace.agentId,
@@ -245,7 +251,10 @@ test.describe("Command Center agent controls", () => {
   test("applies New workspace model and mode choices before the first message", async ({
     page,
   }) => {
-    const workspace = await seedWorkspace({ repoPrefix: "command-center-new-workspace-controls-" });
+    const workspace = await seedWorkspace({
+      repoPrefix: "command-center-new-workspace-controls-",
+      cleanupProjectWorkspaces: true,
+    });
     await seedMockDraftPreferences(page);
     const client = await connectNewWorkspaceDaemonClient();
 

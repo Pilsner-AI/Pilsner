@@ -1,4 +1,4 @@
-//! Persist changes only between turns, after checking the effective launch.
+//! Validate saved settings against the effective launch before committing.
 use super::*;
 use crate::access::Principal;
 use std::sync::atomic::Ordering;
@@ -20,7 +20,19 @@ pub(super) fn choice(value: &Value) -> Result<Option<String>> {
 
 impl Host {
     pub(super) async fn configure_agent(&self, actor: &Principal, args: &Value) -> Result<Value> {
-        self.apply_configuration(actor, args, None).await
+        self.apply_configuration(actor, args, None, false)
+            .await
+            .map(|(updated, _)| updated)
+    }
+
+    pub(super) async fn configure_agent_mode(
+        &self,
+        actor: &Principal,
+        args: &Value,
+    ) -> Result<bool> {
+        self.apply_configuration(actor, args, None, true)
+            .await
+            .map(|(_, next_turn)| next_turn)
     }
 
     pub(super) async fn configure_automation_agent(
@@ -44,7 +56,7 @@ impl Host {
         }
         let request = json!({"agentId":id,"config":config});
         actor.check(self.policy.as_ref(), "agent.configure", &request)?;
-        self.apply_configuration(actor, &request, Some(args))
+        self.apply_configuration(actor, &request, Some(args), false)
             .await?;
         Ok(())
     }
@@ -54,7 +66,8 @@ impl Host {
         actor: &Principal,
         args: &Value,
         automation: Option<Value>,
-    ) -> Result<Value> {
+        allow_running_mode: bool,
+    ) -> Result<(Value, bool)> {
         let id = dispatch::string(args, "agentId")?;
         let patch = match args["type"].as_str() {
             Some("set_agent_mode_request") => json!({"modeId":args["modeId"]}),
@@ -84,6 +97,10 @@ impl Host {
         let worker = self.lock_worker(&id).await;
         let aid = id.clone();
         let original = self.db.call(move |db| db.agent(&aid)).await?;
+        let next_turn = allow_running_mode
+            && args["type"] == "set_agent_mode_request"
+            && original.status == "running"
+            && worker.is_some();
         ensure!(
             args.get("expectedProvider")
                 .is_none_or(|expected| expected == &original.provider),
@@ -181,11 +198,20 @@ impl Host {
         let updated = self
             .db
             .call(move |db| {
-                db.configure_agent_with_annotations(&original, &next, annotations.as_ref())
+                if next_turn {
+                    db.configure_agent_next_mode(
+                        &original,
+                        next.mode_id.context("missing mode ID")?,
+                    )
+                } else {
+                    db.configure_agent_with_annotations(&original, &next, annotations.as_ref())
+                }
             })
             .await?;
         drop(pinned);
-        if let Some((worker, _)) = &worker {
+        // The active worker keeps its authorized launch scope until it settles.
+        // The next claim reads the saved mode and rebinds the now idle runtime.
+        if !next_turn && let Some((worker, _)) = &worker {
             worker.retired.store(true, Ordering::Release);
             worker.wake.notify_one();
             let mut all = self.workers.lock().await;
@@ -201,6 +227,6 @@ impl Host {
         let _ = self
             .events
             .send(json!({"agentId":id, "kind":"agent_configured"}));
-        Ok(json!(updated))
+        Ok((json!(updated), next_turn))
     }
 }

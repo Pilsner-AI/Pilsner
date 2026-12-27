@@ -335,6 +335,22 @@ impl Store {
         next: &Agent,
         annotations: Option<&Value>,
     ) -> Result<Agent> {
+        self.configure_agent_settings(before, next, annotations, false)
+    }
+
+    pub fn configure_agent_next_mode(&mut self, before: &Agent, mode: String) -> Result<Agent> {
+        let mut next = before.clone();
+        next.mode_id = Some(mode);
+        self.configure_agent_settings(before, &next, None, true)
+    }
+
+    fn configure_agent_settings(
+        &mut self,
+        before: &Agent,
+        next: &Agent,
+        annotations: Option<&Value>,
+        allow_running: bool,
+    ) -> Result<Agent> {
         let tx = self
             .0
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -351,15 +367,16 @@ impl Store {
              WHERE id=?4 AND internal=0 AND provider=?5 AND model IS ?6 AND mode_id IS ?7
              AND thinking_option_id IS ?8 AND session_id IS ?9 AND archived=0
              AND provider_options=?11
-             AND status IN ('idle','error')
+             AND (status IN ('idle','error') OR (?14 AND status='running'))
              AND EXISTS(SELECT 1 FROM workspaces WHERE id=agents.workspace_id AND archived=0)
-             AND NOT EXISTS(SELECT 1 FROM queue WHERE agent_id=agents.id AND dispatch!='imported')
+             AND NOT EXISTS(SELECT 1 FROM queue WHERE agent_id=agents.id AND dispatch!='imported'
+                 AND NOT (?14 AND dispatch='started'))
              AND NOT EXISTS(SELECT 1 FROM rewinds WHERE agent_id=agents.id AND status IN ('pending','unknown'))
              RETURNING *",
             params![next.model, next.mode_id, next.thinking_option_id, before.id, before.provider,
                 before.model, before.mode_id, before.thinking_option_id, before.session_id,
                 serde_json::to_string(&next.provider_options)?,serde_json::to_string(&before.provider_options)?,
-                title, labels],
+                title, labels, allow_running],
             records::agent,
         ).optional()?.context("agent is busy, archived, queued, under review or has changed settings")?;
         tx.commit()?;

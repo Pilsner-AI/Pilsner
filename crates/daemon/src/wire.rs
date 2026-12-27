@@ -752,8 +752,17 @@ async fn handle(
             labels::annotate(h, m).await,
         )),
         name if schedules::handles(name) => Ok(schedules::handle(h, principal, m).await),
-        "set_agent_mode_request"
-        | "set_agent_model_request"
+        "set_agent_mode_request" => {
+            let result = h.configure_agent_mode(principal, m).await;
+            let notice = matches!(result, Ok(true))
+                .then(|| json!({"type":"info","message":"Mode change applies to the next turn."}));
+            Ok(frame(
+                "set_agent_mode_response",
+                json!({"agentId":m["agentId"],"accepted":result.is_ok(),
+                       "error":result.err().map(|e|e.to_string()),"notice":notice}),
+            ))
+        }
+        "set_agent_model_request"
         | "set_agent_thinking_request"
         | "set_agent_feature_request"
         | "agent.config.apply.request" => {
