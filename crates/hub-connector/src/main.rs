@@ -57,6 +57,9 @@ struct Options {
     /// Discover exact directory targets for the workspaces in this grant.
     #[arg(long)]
     report_target_paths: bool,
+    /// Supply the default conversation reply tool on providers configured for Hub MCP.
+    #[arg(long)]
+    implicit_replies: bool,
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..=10))]
     poll_seconds: u64,
     #[arg(long)]
@@ -458,6 +461,11 @@ impl Connector {
                 .header("x-pilsner-agent-idle", "1")
                 .header("x-pilsner-step-output", "1")
                 .header("x-pilsner-trigger-mcp", "1")
+        } else {
+            request
+        };
+        let request = if self.execute_jobs && self.options.implicit_replies {
+            request.header("x-pilsner-trigger-implicit-replies", "1")
         } else {
             request
         };

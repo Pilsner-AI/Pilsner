@@ -853,6 +853,8 @@ async fn worker_claim(
                 execution_mcp,
                 session_mcp,
                 trigger_mcp: opted_in("x-pilsner-trigger-mcp"),
+                implicit_replies: opted_in("x-pilsner-trigger-mcp")
+                    && opted_in("x-pilsner-trigger-implicit-replies"),
             },
         )?;
         if let (Some(job), Some(origin)) = (&mut job, origin.and_then(|origin| origin.0.into_url()))

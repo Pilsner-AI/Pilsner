@@ -45,7 +45,7 @@ type ExistingLease = (
     bool,
 );
 pub const LEASE_MS: i64 = 30_000;
-pub(crate) const VERSION: i64 = 24;
+pub(crate) const VERSION: i64 = 25;
 const WEBHOOK_LIMIT: i64 = 60;
 const SCOPES: &[&str] = &[
     "configure",
@@ -262,6 +262,7 @@ pub(crate) struct ClaimFeatures {
     pub execution_mcp: bool,
     pub session_mcp: bool,
     pub trigger_mcp: bool,
+    pub implicit_replies: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -447,6 +448,10 @@ impl Store {
                 migration.batch(include_str!("trigger_steering.sql"))?;
                 migration.batch("PRAGMA user_version = 24")?;
             }
+            if version < 25 {
+                migration.batch(include_str!("trigger_implicit_replies.sql"))?;
+                migration.batch("PRAGMA user_version = 25")?;
+            }
         } else {
             // Schema installation can flush many new relations. Keep the
             // regular query and lock budgets for all subsequent requests.
@@ -533,6 +538,9 @@ impl Store {
             }
             if version < 24 {
                 migration.batch(include_str!("trigger_steering.sql"))?;
+            }
+            if version < 25 {
+                migration.batch(include_str!("trigger_implicit_replies.sql"))?;
                 migration.execute(
                     "UPDATE pilsner_hub_schema_version SET version=?1 WHERE singleton=TRUE",
                     params![VERSION],
@@ -1244,7 +1252,9 @@ impl Store {
                    AND NOT EXISTS (SELECT 1 FROM run_idle WHERE run_id=?1)
                    AND NOT EXISTS (SELECT 1 FROM project_run_sequences WHERE run_id=?1)
                    AND NOT EXISTS (SELECT 1 FROM execution_attachments a WHERE a.receipt=runs.receipt)
-                   AND NOT EXISTS (SELECT 1 FROM trigger_outputs t WHERE t.run_id=runs.id)",
+                   AND NOT EXISTS (SELECT 1 FROM trigger_outputs t
+                       LEFT JOIN trigger_implicit_replies i ON i.run_id=t.run_id
+                       WHERE t.run_id=runs.id AND (i.run_id IS NULL OR t.capability_root IS NOT NULL))",
                 params![run, worker, org, now, workspace_grant],
                 |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)),
             ).optional()?.ok_or(Fault::NotFound)?;
@@ -1304,13 +1314,14 @@ impl Store {
         let candidates = tx.query(
             "SELECT r.id,r.workspace,r.agent,r.prompt,r.deadline_ms,r.attempts,
                  CASE WHEN r.state='queued' AND p.state='succeeded' AND pw.id IS NOT NULL
-                      AND (o.run_id IS NULL OR po.capability_root IS NOT NULL)
+                      AND (o.run_id IS NULL OR (imp.run_id IS NOT NULL AND NOT ?9) OR po.capability_root IS NOT NULL)
                       AND p.session_available=TRUE THEN p.local_agent_id ELSE r.resume_agent_id END,
                  r.trigger_name LIKE 'project:%', i.timeout_ms, po.capability_root, steer.run_id IS NOT NULL
              FROM runs r
              LEFT JOIN run_idle i ON i.run_id=r.id
              LEFT JOIN trigger_steers steer ON steer.run_id=r.id
              LEFT JOIN trigger_outputs o ON o.run_id=r.id
+             LEFT JOIN trigger_implicit_replies imp ON imp.run_id=r.id
              LEFT JOIN runs p ON r.continue_session=TRUE AND p.run_order=(
                SELECT q.run_order FROM runs q WHERE q.org=r.org AND q.trigger_name=r.trigger_name
                AND q.workspace=r.workspace
@@ -1324,17 +1335,17 @@ impl Store {
                AND r.workspace IN (SELECT value FROM json_each(pw.workspaces))
              WHERE r.org=?1 AND r.workspace IN (SELECT value FROM json_each(?2))
                AND (i.run_id IS NULL OR ?6)
-               AND (o.run_id IS NULL OR ?8)
+               AND (o.run_id IS NULL OR imp.run_id IS NOT NULL OR ?8)
                AND (?7 OR NOT EXISTS (SELECT 1 FROM project_run_steps s WHERE s.run_id=r.id
                     AND s.state='active' AND s.output_schema IS NOT NULL))
                AND (r.trigger_name NOT LIKE 'project:%' OR (?5 AND r.worker=?3))
                AND ((r.state='queued' AND (r.worker IS NULL OR r.worker=?3)
                  AND (p.state IS NULL OR p.state NOT IN ('queued','leased','running'))
                  AND (p.state IS DISTINCT FROM 'succeeded' OR p.session_available=FALSE OR pw.id IS NULL OR pw.id=?3
-                      OR (o.run_id IS NOT NULL AND po.capability_root IS NULL)))
+                      OR (o.run_id IS NOT NULL AND (imp.run_id IS NULL OR ?9) AND po.capability_root IS NULL)))
                  OR (r.state IN ('leased','running') AND r.worker=?3 AND r.lease_until_ms<=?4))
              ORDER BY CASE WHEN r.state='queued' THEN 1 ELSE 0 END,r.run_order LIMIT 64",
-            params![org,workspaces,worker,now,grants.is_some(),features.idle,features.output,features.trigger_mcp], |r| Ok((
+            params![org,workspaces,worker,now,grants.is_some(),features.idle,features.output,features.trigger_mcp,features.implicit_replies], |r| Ok((
               r.get::<String>(0)?,r.get::<String>(1)?,r.get::<String>(2)?,r.get::<String>(3)?,r.get::<i64>(4)?,r.get::<i64>(5)?,r.get::<Option<String>>(6)?,r.get::<bool>(7)?,r.get::<Option<i64>>(8)?,r.get::<Option<String>>(9)?,r.get::<bool>(10)?
             ))
         )?;
@@ -1440,7 +1451,13 @@ impl Store {
             let parent = job.run_id.clone();
             if !*project && features.trigger_mcp {
                 let predecessor = job.agent_id.as_ref().and(root.as_deref());
-                job.trigger_mcp = trigger_outputs::claim(&tx, &self.bootstrap, job, predecessor)?;
+                job.trigger_mcp = trigger_outputs::claim(
+                    &tx,
+                    &self.bootstrap,
+                    job,
+                    predecessor,
+                    features.implicit_replies,
+                )?;
                 if job.trigger_mcp.is_some() {
                     job.prompt
                         .push_str(&format!("\n\nHub execution ID: {}", job.run_id));
@@ -2049,6 +2066,13 @@ fn admit_with_reply(
     let route_key = receipt_route
         .or(trigger)
         .unwrap_or(event.connection.as_deref().unwrap_or(""));
+    let target = target.filter(|target| {
+        event
+            .source
+            .split_once('.')
+            .is_some_and(|(service, _)| service == target.service().as_str())
+            && event.connection.is_some()
+    });
     if let Some(result) = duplicate(tx, org, &event.source, route_key, delivery)? {
         return Ok(result);
     }

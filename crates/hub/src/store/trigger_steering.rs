@@ -76,7 +76,10 @@ impl Store {
              FROM runs p JOIN runs r ON r.org=p.org AND r.trigger_name=p.trigger_name
                AND r.workspace=p.workspace AND r.agent=p.agent AND r.conversation_key=p.conversation_key
              JOIN trigger_outputs o ON o.run_id=r.id
+             LEFT JOIN trigger_implicit_replies child_implicit ON child_implicit.run_id=r.id
+             LEFT JOIN trigger_implicit_replies parent_implicit ON parent_implicit.run_id=p.id
              WHERE p.id=?1 AND r.state='queued' AND r.worker IS NULL AND r.run_order>p.run_order
+               AND (child_implicit.run_id IS NULL OR parent_implicit.run_id IS NOT NULL)
                AND NOT EXISTS (SELECT 1 FROM execution_attachments a WHERE a.receipt=r.receipt)
                AND NOT EXISTS (SELECT 1 FROM run_idle i WHERE i.run_id=r.id)
                AND NOT EXISTS (SELECT 1 FROM runs q WHERE q.org=r.org AND q.trigger_name=r.trigger_name
@@ -119,7 +122,7 @@ impl Store {
             trigger_mcp: None,
             attachments: Vec::new(),
         };
-        job.trigger_mcp = trigger_outputs::claim(&tx, &self.bootstrap, &job, Some(&root))?;
+        job.trigger_mcp = trigger_outputs::claim(&tx, &self.bootstrap, &job, Some(&root), true)?;
         tx.commit()?;
         Ok(Some(job))
     }

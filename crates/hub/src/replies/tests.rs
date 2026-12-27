@@ -425,6 +425,146 @@ async fn postgres_trigger_reply_outputs() {
     trigger_output_journey(Store::open_postgres(&dsn, BOOTSTRAP).unwrap()).await;
 }
 
+fn implicit_replies(store: Store) {
+    use crate::store::ClaimFeatures;
+    store.create_org("demo", "Fixture").unwrap();
+    store
+        .save_trigger(
+            "demo",
+            "notify",
+            &TRIGGER.replace("  reply: true\n", ""),
+            Some(0),
+        )
+        .unwrap();
+    let worker = store
+        .enroll("demo", "connector", ["fixture".into()].into())
+        .unwrap();
+    let admit = |receipt: &str, target| {
+        store
+            .ingest_signed_with_reply(
+                "demo",
+                receipt,
+                receipt.as_bytes(),
+                event("github.issue_comment_created", "github"),
+                Some(target),
+            )
+            .unwrap()
+            .run_ids
+            .remove(0)
+    };
+    let target = || ReplyTarget::github("fixture/repo", 7).unwrap();
+    let legacy = admit("legacy", target());
+    let job = store
+        .claim(&worker.id, &worker.token, now_ms())
+        .unwrap()
+        .unwrap();
+    assert_eq!(job.run_id, legacy);
+    assert!(job.trigger_mcp.is_none());
+    let report = |job: &crate::store::Job| Report {
+        lease_token: job.lease_token.clone(),
+        status: "succeeded".into(),
+        output: None,
+        agent_id: None,
+        session_available: false,
+    };
+    store
+        .report(&worker.id, &legacy, &worker.token, report(&job), now_ms())
+        .unwrap();
+    let claim = || {
+        store
+            .claim_job(
+                &worker.id,
+                &worker.token,
+                now_ms(),
+                None,
+                ClaimFeatures {
+                    trigger_mcp: true,
+                    implicit_replies: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .unwrap()
+    };
+    let wrong = admit("mismatch", ReplyTarget::discord("123456789").unwrap());
+    let wrong_job = claim();
+    assert_eq!(wrong_job.run_id, wrong);
+    assert!(wrong_job.trigger_mcp.is_none());
+    store
+        .report(
+            &worker.id,
+            &wrong,
+            &worker.token,
+            report(&wrong_job),
+            now_ms(),
+        )
+        .unwrap();
+    let run = admit("correct", target());
+    let actual = claim();
+    assert_eq!(actual.run_id, run);
+    let offer = actual.trigger_mcp.as_ref().unwrap();
+    let root = offer.path.split('/').nth(2).unwrap();
+    assert!(
+        store
+            .queue_trigger_reply(root, &offer.token, &legacy, "foreign", "never", now_ms())
+            .is_err()
+    );
+    assert!(
+        store
+            .queue_trigger_reply(
+                root,
+                &offer.token,
+                &run,
+                "correct",
+                "actual reply",
+                now_ms()
+            )
+            .is_ok()
+    );
+    assert!(
+        store
+            .claim_reply("demo", "other", Service::GitHub, now_ms())
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        store
+            .claim_reply("demo", "github", Service::Discord, now_ms())
+            .unwrap()
+            .is_none()
+    );
+    let delivery = store
+        .claim_reply("demo", "github", Service::GitHub, now_ms())
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(delivery.target).unwrap(),
+        serde_json::to_value(target()).unwrap()
+    );
+    assert_eq!(delivery.body.as_deref(), Some("actual reply"));
+    store
+        .report(&worker.id, &run, &worker.token, report(&actual), now_ms())
+        .unwrap();
+    assert!(
+        store
+            .queue_trigger_reply(root, &offer.token, &run, "late", "never", now_ms())
+            .is_err()
+    );
+}
+
+#[test]
+fn sqlite_implicit_trigger_replies_are_optional_and_scoped() {
+    let dir = tempfile::tempdir().unwrap();
+    implicit_replies(Store::open(&dir.path().join("implicit.sqlite"), BOOTSTRAP).unwrap());
+}
+
+#[test]
+#[ignore = "requires an isolated PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
+fn postgres_implicit_trigger_replies_are_optional_and_scoped() {
+    let dsn = std::env::var("PILSNER_TEST_POSTGRES_URL").unwrap();
+    implicit_replies(Store::open_postgres(&dsn, BOOTSTRAP).unwrap());
+}
+
 #[tokio::test]
 async fn delivers_to_signed_affinity_only_and_recovers_after_restart() {
     let dir = tempfile::tempdir().unwrap();

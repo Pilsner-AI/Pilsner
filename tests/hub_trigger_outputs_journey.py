@@ -31,7 +31,7 @@ def request(origin, path, token, body=None, *, method=None, headers=None):
         return json.loads(raw) if raw else None
 
 
-def provider():
+def provider(implicit=False):
     endpoint = token = None
     for line in sys.stdin:
         req = json.loads(line)
@@ -61,15 +61,17 @@ def provider():
                 return request(endpoint, "", token, {"jsonrpc":"2.0", "id":rpc_id, "method":"tools/call",
                     "params":{"name":name,"arguments":{"executionId":execution, **args}}})["result"]
 
-            assert tool("finish_execution", 2)["isError"]
+            if not implicit:
+                assert tool("finish_execution", 2)["isError"]
             assert not tool("reply", 3, content="fixture reply " + execution).get("isError", False)
-            assert "limit" in tool("reply", 4, content="second reply must fail")["content"][0]["text"]
-            for _ in range(100):
-                if not tool("finish_execution", 5).get("isError", False):
-                    break
-                time.sleep(0.1)
-            else:
-                raise AssertionError("fixture reply was not delivered")
+            if not implicit:
+                assert "limit" in tool("reply", 4, content="second reply must fail")["content"][0]["text"]
+                for _ in range(100):
+                    if not tool("finish_execution", 5).get("isError", False):
+                        break
+                    time.sleep(0.1)
+                else:
+                    raise AssertionError("fixture reply was not delivered")
             result = {"stopReason": "end_turn"}
         else:
             raise AssertionError(req["method"])
@@ -165,14 +167,14 @@ def wait_for(predicate, reason):
     raise AssertionError(reason)
 
 
-def exercise(binary, root, steering=False, recover=False, options=False, mapped=False):
+def exercise(binary, root, steering=False, recover=False, options=False, mapped=False, implicit=False):
     home, cwd, state = (root / name for name in ("host", "workspace", "connector"))
     for path in (home, cwd, state):
         path.mkdir(mode=0o700)
     providers = {name:{"disabled":True,"probe":False} for name in ("claude","codex","copilot","omp","opencode","pi")}
     codex = steering or options
     provider_id = "codex" if codex else "fixture-acp"
-    provider_args = ["--steering-provider", str(root)] if codex else ["--provider"]
+    provider_args = ["--steering-provider", str(root)] if codex else ["--implicit-provider" if implicit else "--provider"]
     if options:
         (root / "native-options").touch()
     providers[provider_id] = {"adapter":"codex" if codex else "acp","probe":options,"command":sys.executable,
@@ -231,6 +233,8 @@ def exercise(binary, root, steering=False, recover=False, options=False, mapped=
                     command += ["--allow-plan-mode","codex","--allow-service-tier","codex=priority"]
                 if mapped:
                     command += ["--report-target-paths"]
+                if implicit:
+                    command += ["--implicit-replies"]
                 return command
 
             def poll():
@@ -252,6 +256,8 @@ run:
     github.reply: {{max: 1, required: true}}
 """
             trigger_url = "/v1/organizations/demo/triggers/reply"
+            if implicit:
+                yaml = yaml.split("  outputs:\n")[0]
             if options:
                 yaml = yaml.replace("agent: {provider: codex}", "agent: {provider: codex, model: fixture-option-model, options: {plan_mode: true, service_tier: priority}}")
                 try:
@@ -364,7 +370,8 @@ run:
                          cli("logs", first["agent_id"], "--after", "0")):
                 encoded = json.dumps(data)
                 assert "/trigger-sessions/" not in encoded and "pilsner_hub_trigger" not in encoded
-            assert len(replies) == 2 and replies[0][1] != replies[1][1]
+            wait_for(lambda: len(replies) == 2, "conversation replies were not delivered")
+            assert replies[0][1] != replies[1][1]
             for (path, _, body), execution in zip(replies, executions):
                 assert path == "/repos/demo/fixture/issues/42/comments" and body == "fixture reply " + execution
         finally:
@@ -376,8 +383,8 @@ run:
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--provider"]:
-        provider()
+    if sys.argv[1:] in (["--provider"], ["--implicit-provider"]):
+        provider(sys.argv[1] == "--implicit-provider")
     elif sys.argv[1] == "--steering-provider":
         steering_provider(Path(sys.argv[2]))
     else:
@@ -385,9 +392,11 @@ if __name__ == "__main__":
         steering = recover or sys.argv[2:] == ["--steering"]
         mapped = sys.argv[2:] == ["--named-target"]
         options = mapped or sys.argv[2:] == ["--options"]
+        implicit = sys.argv[2:] == ["--implicit-replies"]
         with tempfile.TemporaryDirectory(prefix="hub-reply-outputs-") as temporary:
-            exercise(Path(sys.argv[1]).resolve(strict=True), Path(temporary), steering, recover, options, mapped)
-        print("PASS: exact mapped target and named choice reach the native Codex turn" if mapped else
+            exercise(Path(sys.argv[1]).resolve(strict=True), Path(temporary), steering, recover, options, mapped, implicit)
+        print("PASS: default scoped conversation replies deliver without finish_execution" if implicit else
+              "PASS: exact mapped target and named choice reach the native Codex turn" if mapped else
               "PASS: scoped options validate and reach the native Codex turn" if options else
               "PASS: live scoped steering and independent completion" if steering else
               "PASS: provider reply limits, required delivery, scoped archive recovery, and execution affinity")

@@ -286,7 +286,7 @@ async fn sqlite_v5_keeps_trigger_identity_after_backfill_and_update() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 24);
+    assert_eq!(version, 25);
 }
 
 #[tokio::test]

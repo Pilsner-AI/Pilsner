@@ -2,19 +2,32 @@ use super::*;
 use hmac::{Hmac, KeyInit, Mac};
 pub(crate) const MISSING_FINISH: &str = "Call finish_execution before reporting success";
 
+pub(super) struct OutputPolicy<'a> {
+    rule: model::ReplyRule,
+    target: Option<&'a ReplyTarget>,
+    implicit: bool,
+}
+
 pub(super) fn prepare<'a>(
     trigger: &Trigger,
     target: Option<&'a ReplyTarget>,
-) -> std::result::Result<Option<(model::ReplyRule, Option<&'a ReplyTarget>)>, String> {
-    if trigger.run.outputs.is_empty() {
-        return Ok(None);
-    }
-    let service = target.map(ReplyTarget::service);
-    // Undeclared event-native replies are optional and have no authored limit.
-    let mut selected = model::ReplyRule {
+) -> std::result::Result<Option<OutputPolicy<'a>>, String> {
+    let unlimited = model::ReplyRule {
         max: None,
         required: false,
     };
+    if trigger.run.outputs.is_empty() {
+        return Ok(target
+            .filter(|_| !trigger.run.reply)
+            .map(|target| OutputPolicy {
+                rule: unlimited,
+                target: Some(target),
+                implicit: true,
+            }));
+    }
+    let service = target.map(ReplyTarget::service);
+    // Undeclared event-native replies are optional and have no authored limit.
+    let mut selected = unlimited;
     for (capability, rule) in &trigger.run.outputs {
         if service == Some(capability.service()) {
             selected = *rule;
@@ -25,14 +38,22 @@ pub(super) fn prepare<'a>(
             ));
         }
     }
-    Ok(Some((selected, target)))
+    Ok(Some(OutputPolicy {
+        rule: selected,
+        target,
+        implicit: false,
+    }))
 }
 
 pub(super) fn register(
     tx: &Transaction<'_>,
     run: &str,
     connection: &str,
-    (rule, target): (model::ReplyRule, Option<&ReplyTarget>),
+    OutputPolicy {
+        rule,
+        target,
+        implicit,
+    }: OutputPolicy<'_>,
 ) -> Result<()> {
     tx.execute(
         "INSERT INTO trigger_outputs(run_id,connection,service,target,maximum,required)
@@ -46,6 +67,12 @@ pub(super) fn register(
             rule.required
         ],
     )?;
+    if implicit {
+        tx.execute(
+            "INSERT INTO trigger_implicit_replies(run_id) VALUES(?1)",
+            params![run],
+        )?;
+    }
     Ok(())
 }
 
@@ -61,7 +88,17 @@ pub(super) fn claim(
     key: &[u8],
     job: &Job,
     predecessor: Option<&str>,
+    implicit_replies: bool,
 ) -> Result<Option<ExecutionMcp>> {
+    if !implicit_replies
+        && tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM trigger_implicit_replies WHERE run_id=?1)",
+            params![job.run_id],
+            |row| row.get::<bool>(0),
+        )?
+    {
+        return Ok(None);
+    }
     let mut root: Option<String> = tx
         .query_row(
             "SELECT capability_root FROM trigger_outputs WHERE run_id=?1",
@@ -93,7 +130,8 @@ pub(super) fn claim(
 pub(super) fn check_report(tx: &Transaction<'_>, run: &str) -> Result<()> {
     let finished = tx
         .query_row(
-            "SELECT finished FROM trigger_outputs WHERE run_id=?1",
+            "SELECT finished FROM trigger_outputs WHERE run_id=?1
+             AND NOT EXISTS(SELECT 1 FROM trigger_implicit_replies WHERE run_id=?1)",
             params![run],
             |row| row.get::<bool>(0),
         )
