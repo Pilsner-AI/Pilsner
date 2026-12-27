@@ -52,7 +52,7 @@ import {
   parseRelayConnectionUri,
   shouldUseTlsForDefaultHostedRelay,
 } from "@/utils/daemon-endpoints";
-import { resolveAppVersion } from "@/utils/app-version";
+import { resolveWireAppVersion } from "@/utils/app-version";
 import { resolveAppClientIdentity } from "@/devices/client-info";
 import { ConnectionOfferSchema, type ConnectionOffer } from "@getpaseo/protocol/connection-offer";
 import { HostConfirmations, type HostConfirmationRequest } from "./host-confirmation";
@@ -630,7 +630,7 @@ export async function buildRoutedProbeClientConfig(params: {
     ),
     reconnect: { enabled: false },
     logger: createHostLogger(() => params.serverId),
-    appVersion: resolveAppVersion() ?? undefined,
+    appVersion: resolveWireAppVersion(),
     ...(params.capabilities ? { capabilities: params.capabilities } : {}),
     ...(params.trace ? { trace: params.trace } : {}),
     createPluginClientBundleStore: createHostPluginClientBundleStore,
@@ -656,7 +656,7 @@ function createDefaultDeps(
         clientId,
         clientType: appIdentity.clientType,
         clientInfo: appIdentity.clientInfo,
-        appVersion: resolveAppVersion() ?? undefined,
+        appVersion: resolveWireAppVersion(),
         runtimeGeneration,
         capabilities: appCapabilities,
         frameCodecs: createAppFrameCodecs(),

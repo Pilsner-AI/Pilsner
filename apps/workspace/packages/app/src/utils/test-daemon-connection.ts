@@ -13,7 +13,7 @@ import { createAppFrameCodecs } from "@/runtime/frame-codecs";
 import { createAppWebSocketFactory } from "@/runtime/websocket-factory";
 import { createHostLogger } from "@/runtime/host-logger";
 import { getOrCreateClientId } from "./client-id";
-import { resolveAppVersion } from "./app-version";
+import { resolveWireAppVersion } from "./app-version";
 import { resolveAppClientIdentity } from "@/devices/client-info";
 import {
   buildDaemonWebSocketUrl,
@@ -48,7 +48,7 @@ export interface DaemonConnectionDependencies<TClient extends DaemonProbeClient>
 const defaultDaemonConnectionDependencies: DaemonConnectionDependencies<DaemonClient> = {
   createLogger: createHostLogger,
   getClientId: getOrCreateClientId,
-  resolveAppVersion,
+  resolveAppVersion: resolveWireAppVersion,
   resolveClientIdentity: resolveAppClientIdentity,
   createDesktopTransportFactory: createDesktopDaemonTransportFactory,
   buildDesktopTransportUrl: buildDesktopDaemonTransportUrl,

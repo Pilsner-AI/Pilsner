@@ -64,6 +64,13 @@ Filtering precedes sorting, search, pagination and catalog hashing. Switching
 views requires a new page cursor or directory snapshot. This is a display
 compatibility rule; policy checks still apply independently.
 
+The graphical client sends the bundled protocol revision as the numeric part
+of `hello.appVersion` and the Pilsner version as a suffix, for example
+`0.21.3-pilsner.0.1.0`. Older hosts compare only that numeric part. Sending
+the independent product version alone caused them to hide custom providers
+and drop their tabs on reconnect. Pilsner's device list displays the product
+version. The UI and update checks use the packaged product version directly.
+
 Owner-defined modes may include an optional `icon` name (1-64 ASCII
 letters, digits, underscores or hyphens, starting with a letter).
 With `custom_mode_icons`, this name is preserved. Other clients receive

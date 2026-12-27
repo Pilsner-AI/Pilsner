@@ -69,6 +69,17 @@ pub(super) fn entry(hello: &Value, owner: bool, origin: access::Origin) -> Optio
         return None;
     }
     let details = &hello["clientInfo"];
+    // Legacy hosts negotiate using the wire revision before the Pilsner suffix.
+    // Device lists should display the actual product version.
+    let version = label(&hello["appVersion"], 48).map(|wire| {
+        wire.split_once("-pilsner.")
+            .filter(|(prefix, product)| {
+                !product.is_empty()
+                    && prefix.split('.').count() == 3
+                    && prefix.split('.').all(|part| part.parse::<u32>().is_ok())
+            })
+            .map_or(wire, |(_, product)| product)
+    });
     let platform = details["platform"].as_str().filter(|p| {
         matches!(
             *p,
@@ -77,7 +88,7 @@ pub(super) fn entry(hello: &Value, owner: bool, origin: access::Origin) -> Optio
     });
     Some(json!({
         "name":label(&details["name"], 128),
-        "platform":platform, "clientType":kind, "appVersion":label(&hello["appVersion"], 48),
+        "platform":platform, "clientType":kind, "appVersion":version,
         "transport":if owner { "local" } else { "direct" },
         "authMethod":if owner { "local" } else { "password" },
         "permissions":if owner && origin == access::Origin::Local { FULL } else { &[] },
@@ -209,7 +220,7 @@ mod tests {
         let owner = registry
             .connect(
                 entry(
-                    &json!({"clientType":"browser","clientId":"private",
+                    &json!({"clientType":"browser","clientId":"private","appVersion":"0.21.3-pilsner.0.1.0",
                     "clientInfo":{"name":"Test Browser","platform":"web"},
                     "auth":{"token":"private"}}),
                     true,
@@ -227,6 +238,10 @@ mod tests {
             &observer.reply(&registry, Some(&owner), &request, true)["message"]["payload"];
         let rows = payload["sessions"].as_array().unwrap();
         assert_eq!(rows.len(), 2);
+        assert!(
+            rows.iter()
+                .any(|row| row["isCurrentSession"] == true && row["appVersion"] == "0.1.0")
+        );
         assert_eq!(
             rows.iter()
                 .filter(|row| row["isCurrentSession"] == true)

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DaemonClientConfig } from "@getpaseo/client/internal/daemon-client";
 import {
   DaemonAuthenticationError,
@@ -85,6 +85,11 @@ class FakeDaemonProbe {
 
 describe("test-daemon-connection connectToDaemon", () => {
   let probe: FakeDaemonProbe;
+
+  beforeAll(async () => {
+    vi.stubGlobal("__DEV__", false);
+    await import("./test-daemon-connection");
+  });
 
   beforeEach(() => {
     vi.stubGlobal("__DEV__", false);

@@ -243,10 +243,11 @@ async function waitForServer(
       );
     }
     try {
-      const serverId = await readServerId(port, identity.paseoHome);
+      const rust = Boolean(process.env.PILSNER_E2E_BINARY && !published);
+      const serverId = await readServerId(port, identity.paseoHome, rust);
       if (
         serverId === identity.serverId ||
-        (process.env.PILSNER_E2E_BINARY && serverId.length > 0)
+        (rust && serverId.length > 0)
       ) {
         if (published) await checkWebSocketUpgrade(port);
         return serverId;
@@ -278,8 +279,8 @@ async function checkWebSocketUpgrade(port: number): Promise<void> {
  * on a password-protected daemon; the daemon accepts the local credential it
  * writes into its home before listening, as the CLI does for local status.
  */
-async function readServerId(port: number, paseoHome: string): Promise<string> {
-  if (process.env.PILSNER_E2E_BINARY) {
+async function readServerId(port: number, paseoHome: string, rust: boolean): Promise<string> {
+  if (rust) {
     const response = await fetch(`http://127.0.0.1:${port}/healthz`, {
       signal: AbortSignal.timeout(1_000),
     });
@@ -346,7 +347,20 @@ export async function startIsolatedHostDaemon(
   const paseoHome =
     options.paseoHome ?? (await mkdtemp(path.join(tmpdir(), "paseo-e2e-secondary-host-")));
   let publishedPackageRoot: string | null = null;
-  if (options.publishedVersion) {
+  const version = options.publishedVersion;
+  const rustBinary = version ? undefined : process.env.PILSNER_E2E_BINARY;
+  const cache = process.env.PILSNER_E2E_PUBLISHED_ROOT;
+  let cachedServer: string | undefined;
+  if (version && cache) {
+    if (!path.isAbsolute(cache) || !/^\d+\.\d+\.\d+(?:-beta\.\d+)?$/u.test(version)) {
+      throw new Error("Invalid historical server fixture");
+    }
+    cachedServer = path.join(cache, version, "node_modules", "@getpaseo", "server");
+    const pkg = JSON.parse(await readFile(path.join(cachedServer, "package.json"), "utf8"));
+    if (pkg.name !== "@getpaseo/server" || pkg.version !== version) {
+      throw new Error(`Expected historical server ${version}`);
+    }
+  } else if (version) {
     publishedPackageRoot = await mkdtemp(path.join(tmpdir(), "paseo-e2e-published-server-"));
     await writeFile(
       path.join(publishedPackageRoot, "package.json"),
@@ -380,7 +394,7 @@ export async function startIsolatedHostDaemon(
     }
   }
   const configPath = path.join(paseoHome, "config.json");
-  if (process.env.PILSNER_E2E_BINARY) {
+  if (rustBinary) {
     const saved = existsSync(configPath) ? JSON.parse(await readFile(configPath, "utf8")) : {};
     const config = { ...saved, ...options.config };
     if (config.daemon && Object.hasOwn(config.daemon, "terminalProfiles")) {
@@ -405,18 +419,31 @@ export async function startIsolatedHostDaemon(
     }
     await writeFile(configPath, JSON.stringify(config), { mode: 0o600 });
   } else {
-    const config = options.mutableRelay
-      ? withMutableRelay(options.config ?? {}, options.mutableRelay)
+    // Published daemons probe every installed CLI on startup. Older Pi probes can
+    // crash the host on EPIPE when a disabled test executable exits immediately.
+    const base = version
+      ? {
+          agents: {
+            providers: Object.fromEntries(
+              ["claude", "codex", "copilot", "opencode", "pi", "omp"].map((id) => [
+                id,
+                { enabled: false },
+              ]),
+            ),
+          },
+          ...options.config,
+        }
       : options.config;
+    const config = options.mutableRelay ? withMutableRelay(base ?? {}, options.mutableRelay) : base;
     if (config) await writeFile(configPath, JSON.stringify({ version: 1, ...config }) + "\n");
   }
-  const serverDir = publishedPackageRoot
+  const serverDir = cachedServer ?? (publishedPackageRoot
     ? path.join(publishedPackageRoot, "node_modules", "@getpaseo", "server")
-    : path.resolve(__dirname, "../../../../server");
+    : path.resolve(__dirname, "../../../../server"));
   let child: ChildProcess | null = null;
   let resolvedServerId = serverId;
   const rustProcesses = async () => {
-    const binary = process.env.PILSNER_E2E_BINARY;
+    const binary = rustBinary;
     if (!binary || process.platform !== "linux") return { programs: [] };
     const fixtureRoot = await realpath(tmpdir());
     const home = await realpath(paseoHome);
@@ -453,7 +480,10 @@ export async function startIsolatedHostDaemon(
   };
   const stopDaemon = async (): Promise<void> => {
     // Ask the real CLI to shut down before escalating fixture-owned writers.
-    const rustBinary = process.env.PILSNER_E2E_BINARY;
+    if (version) {
+      await killProcessTree(child);
+      return;
+    }
     if (rustBinary) {
       unregisterRustHost(port);
       const owned = await rustProcesses();
@@ -511,7 +541,8 @@ export async function startIsolatedHostDaemon(
       env: withDisabledE2ESpeechEnv({
         ...process.env,
         ...options.environment,
-        PASEO_PASSWORD: process.env.PILSNER_E2E_BINARY ? undefined : options.password,
+        PILSNER_E2E_BINARY: rustBinary,
+        PASEO_PASSWORD: rustBinary ? undefined : options.password,
         PASEO_HOME: paseoHome,
         PASEO_SERVER_ID: serverId,
         PASEO_LISTEN: `127.0.0.1:${port}`,
@@ -527,9 +558,9 @@ export async function startIsolatedHostDaemon(
     };
     const builtSupervisor = path.join(serverDir, "dist/scripts/supervisor-entrypoint.js");
     const useBuiltSupervisor = Boolean(
-      publishedPackageRoot || (process.env.CI && existsSync(builtSupervisor)),
+      version || (process.env.CI && existsSync(builtSupervisor)),
     );
-    const spawned = process.env.PILSNER_E2E_BINARY
+    const spawned = rustBinary
       ? spawn(
           process.execPath,
           [path.resolve(serverDir, "scripts/supervisor-entrypoint.mjs"), "--dev"],
@@ -551,9 +582,9 @@ export async function startIsolatedHostDaemon(
         port,
         spawned,
         { serverId, paseoHome },
-        Boolean(publishedPackageRoot),
+        Boolean(version),
       );
-      if (process.env.PILSNER_E2E_BINARY) registerRustHost(port, paseoHome);
+      if (rustBinary) registerRustHost(port, paseoHome);
       return spawned;
     } catch (error) {
       throw new Error(
