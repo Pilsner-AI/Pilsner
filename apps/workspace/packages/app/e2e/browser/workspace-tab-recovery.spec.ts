@@ -71,6 +71,8 @@ async function measureNewTabLauncherBoxes(page: Page) {
   const panel = page.getByTestId("workspace-new-tab-panel").filter({ visible: true });
   await expect(panel).toBeVisible({ timeout: 15_000 });
   const launchers = panel.getByTestId("workspace-new-tab-launchers");
+  // The Git-only launcher returns independently of the archived agent cache.
+  await expect(launchers.getByTestId("workspace-new-tab-diff")).toBeVisible();
   const rows = launchers.locator('[data-new-tab-launcher-row="true"]');
   const count = await rows.count();
   expect(count).toBeGreaterThanOrEqual(3);

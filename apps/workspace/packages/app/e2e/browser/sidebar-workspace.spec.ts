@@ -337,6 +337,8 @@ async function cacheSecondaryHostWorkspace(page: Page, serverId: string, workspa
   await expect.poll(() => readCachedRowIds(page, "workspace", serverId)).toContain(workspaceId);
 }
 
+test.use({ e2eFreshHost: Boolean(process.env.PILSNER_E2E_BINARY) });
+
 test.describe("Sidebar workspace list", () => {
   test("keeps time sorting when a host's cached workspaces load offline", async ({ page }) => {
     test.setTimeout(120_000);

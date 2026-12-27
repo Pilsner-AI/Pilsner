@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Locator } from "@playwright/test";
 import { test, expect, type Page } from "../support/fixtures";
@@ -10,6 +10,8 @@ import { buildHostWorkspaceRoute } from "../../src/utils/host-routes";
 
 // The compact toolbar flattens every git action into one menu, and the policy keeps the actions
 // it can promote to `primary` in `secondary` as well. A promoted action must still show once.
+test.use({ e2eFreshHost: Boolean(process.env.PILSNER_E2E_BINARY) });
+
 const cleanupTasks: Array<() => Promise<void>> = [];
 
 test.afterEach(async () => {
@@ -30,6 +32,14 @@ async function createRemoteRepo(prefix: string): Promise<string> {
 }
 
 async function registerWorkspace(repoPath: string): Promise<string> {
+  if (process.env.PILSNER_E2E_BINARY) {
+    // Cache the refs from the real local fixture first. The host only advertises
+    // writable network remotes; this test inspects the menu and never contacts it.
+    execFileSync("git", ["remote", "set-url", "origin", "https://github.com/fixture/repo.git"], {
+      cwd: repoPath,
+      stdio: "ignore",
+    });
+  }
   const client = await connectSeedClient();
   cleanupTasks.push(async () => {
     await client.close().catch(() => undefined);
@@ -37,6 +47,26 @@ async function registerWorkspace(repoPath: string): Promise<string> {
   const created = await client.createWorkspace({ source: { kind: "directory", path: repoPath } });
   if (!created.workspace) {
     throw new Error(created.error ?? `Failed to create workspace ${repoPath}`);
+  }
+  const binary = process.env.PILSNER_E2E_BINARY;
+  const home = process.env.E2E_PASEO_HOME;
+  if (binary && home) {
+    const configPath = path.join(home, "config.json");
+    const original = await readFile(configPath, "utf8");
+    const reload = () => execFileSync(binary, ["--home", home, "daemon", "reload"], {
+      cwd: repoPath,
+      timeout: 15_000,
+    });
+    await writeFile(configPath, JSON.stringify({
+      ...JSON.parse(original),
+      trustedWorkspaces: [created.workspace.id],
+      forge: { git: "/usr/bin/git", allowNetwork: true, allowWrites: true },
+    }));
+    reload();
+    cleanupTasks.unshift(async () => {
+      await writeFile(configPath, original);
+      reload();
+    });
   }
   return created.workspace.id;
 }
@@ -100,13 +130,12 @@ test("compact git actions menu lists a promoted Push once", async ({ page }) => 
   cleanupTasks.push(async () => {
     execFileSync("rm", ["-rf", repoPath]);
   });
-  const workspaceId = await registerWorkspace(repoPath);
-
   // Commit so the clean checkout is ahead of origin and Push is the promoted action.
   await writeFile(path.join(repoPath, "src/mine.ts"), "export const mine = 1;\n");
   execFileSync("git", ["add", "--all"], { cwd: repoPath, stdio: "ignore" });
   execFileSync("git", ["commit", "-m", "Local commit"], { cwd: repoPath, stdio: "ignore" });
 
+  const workspaceId = await registerWorkspace(repoPath);
   const menu = await openCompactActionsMenu(page, workspaceId);
 
   await expect(menu.getByTestId("changes-menu-push")).toHaveCount(1);
