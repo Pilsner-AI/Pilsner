@@ -29,3 +29,31 @@ Artifacts are at
 `/srv/meshify/.meshify-work/build/pilsner/evidence/mobile231/`:
 `camera-service.log`, `camera-square.xml`, `native-camera.xml`,
 `named-approval.xml`, `joined.xml`, and `paired-agents.xml`.
+
+## Camera frame calibration and callback follow-up
+
+A second fresh AVD fed a 640 x 480 camera frame with four color markers
+and a 308 x 308 QR. Android opened the camera without a second permission
+request. The on-screen preview retained the red and blue left markers but
+lost the green and yellow right markers; it clipped the centered QR at
+the right edge. Moving an integer-scaled 231 x 231 code left kept more of
+the code in view. Independent ZXing decoded the exact invitation from
+that source PNG, but found zero codes in the actual captured preview.
+A shorter non-invitation QR also did not produce a scan result. The
+bundled Expo Camera is configured for QR and uses the local ML Kit
+barcode detector. These observations show a fixture feed or preview
+problem; they do not identify an app decoding defect.
+
+With both test dependencies using the same React instance and Android
+view styles stubbed in the DOM test runner, all seven production
+paired-host scanner callback tests passed. They exercise a valid
+invitation, invalid inputs, duplicate and late frame callbacks, permission
+and mount errors, and separate explicit confirmation. These tests did
+not substitute a camera decode. The real native approval and relay
+connection remain the separate clipboard-backed checks recorded above.
+
+Calibration artifacts:
+`/srv/meshify/.meshify-work/build/pilsner/evidence/mobile231-calibration/`
+(`preview-color-map-live.txt`, `offset-preview-map.txt`,
+`independent-decode.log`, `control-live-ready.xml`,
+`callback-unified-react.log`).
