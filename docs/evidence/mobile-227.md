@@ -27,3 +27,30 @@ Artifacts: `/srv/meshify/.meshify-work/build/pilsner/evidence/mobile227/`.
 See `pinned-plugin-wire.log`, `autocomplete-fixed/`,
 `new-workspace-retry-stall.log`, `new-workspace-retry-pixels.log` and
 `new-workspace-retry-*.capture`. No physical device or iOS was tested.
+
+## Draft autocomplete and first-party overlay
+
+The modified Metro bundle keeps the selected project directory available
+for file autocomplete while the draft is still waiting for a provider.
+Using the same APK, both New Agent and New workspace showed
+`resolution-fixture.txt` above Gboard with Select model still unresolved.
+Tapping it inserted the file, closed the suggestion list and left
+Gboard open. See `new-agent-autocomplete/` and
+`new-workspace-autocomplete/`. Eleven focused unit tests passed. The live test suite did not load under the reused dependencies (unexpected type syntax).
+
+The New Agent composer also returned to its keyboard-hidden layout during
+a confirmed 6500 ms Hermes stall. The capture finished 4870 ms before the
+helper confirmed completion. The full pane-width composer crop changed
+0.034% during the stall and 0.000% afterward, compared with 62.016% when
+Gboard was open. See `new-agent-confirmed-stall.log` and
+`new-agent-confirmed-pixels.log`.
+
+A fixture-only Metro change mounted the production Changes pill 14 seconds
+after the completed mock chat opened. Copy turn and Fork chat from here
+were visible before it arrived. Both ended at y=1667 with the pill starting
+at y=1719 when the keyboard was closed. With Gboard open both ended at y=926
+and the pill started at y=978. The pinned footer geometry assertion passed
+in both states. This exercises the first-party pill on Android; the pinned
+directory plugin installation remains unsupported. See
+`late-first-party-pill-fixture.diff`, `overlay-cold-3.xml`, and
+`overlay-registered{,-ime}-geometry.log`.

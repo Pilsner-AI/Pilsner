@@ -546,10 +546,10 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
   );
   const autocompleteCwd = useMemo(() => {
     if (isDraftContext) {
-      return queryDraftConfig?.cwd ?? "";
+      return draft?.status === "needs-provider" ? draft.cwd : (queryDraftConfig?.cwd ?? "");
     }
     return agentCwd.trim();
-  }, [agentCwd, isDraftContext, queryDraftConfig]);
+  }, [agentCwd, draft, isDraftContext, queryDraftConfig]);
 
   const client = useHostRuntimeClient(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);

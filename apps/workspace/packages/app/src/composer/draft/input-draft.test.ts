@@ -145,7 +145,7 @@ describe("buildDraftCommandTarget", () => {
     ).toEqual({ status: "needs-project" });
   });
 
-  it("needs a provider when none is selected", () => {
+  it("retains the project directory while waiting for a provider", () => {
     expect(
       buildDraftCommandTarget({
         selection: { ...codexSelection, provider: null },
@@ -153,7 +153,7 @@ describe("buildDraftCommandTarget", () => {
         effectiveModelId: "",
         effectiveThinkingOptionId: "",
       }),
-    ).toEqual({ status: "needs-provider" });
+    ).toEqual({ status: "needs-provider", cwd: "/repo" });
   });
 
   it("builds the draft command config from derived composer state", () => {

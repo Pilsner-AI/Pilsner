@@ -26,7 +26,7 @@ export type DraftCommandConfig = AgentCommandsDraftConfig;
 export type DraftCommandTarget =
   | { status: "ready"; config: DraftCommandConfig }
   | { status: "needs-project" }
-  | { status: "needs-provider" };
+  | { status: "needs-provider"; cwd: string };
 
 interface ListAgentCommandsOptions {
   agentId: string;

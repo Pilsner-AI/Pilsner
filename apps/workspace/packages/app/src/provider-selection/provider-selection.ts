@@ -340,7 +340,7 @@ export function buildDraftCommandTarget(input: {
     return { status: "needs-project" };
   }
   if (!input.selection.provider) {
-    return { status: "needs-provider" };
+    return { status: "needs-provider", cwd };
   }
 
   const config = {
