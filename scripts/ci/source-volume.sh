@@ -16,11 +16,11 @@ case "$job" in
     issuer) inputs+=(enterprise commercial/issuer) ;;
     billing) inputs+=(enterprise commercial/billing commercial/issuer commercial/site scripts/fulfillment_worker.py) ;;
     web)
-        inputs=(scripts/ci/web.sh apps/workspace)
+        inputs=(scripts/ci/web.sh apps/workspace CHANGELOG.md CHANGELOG.zh-CN.md)
         if [[ "${CHECK_WEB:-false}" == true ]]; then inputs+=("${root[@]}" apps/desktop tests); fi
         if [[ "${CHECK_ENTERPRISE_WEB:-false}" == true || "${CHECK_BILLING_WEB:-false}" == true ]]; then inputs+=(enterprise); fi
         if [[ "${CHECK_BILLING_WEB:-false}" == true ]]; then
-            inputs+=(CHANGELOG.md CHANGELOG.zh-CN.md commercial/billing commercial/site scripts/public_downloads.py
+            inputs+=(commercial/billing commercial/site scripts/public_downloads.py
                     scripts/public_downloads_test.py scripts/release_rehearsal.py)
         fi
         ;;

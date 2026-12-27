@@ -1,4 +1,4 @@
-import { releaseNotes } from "./notes";
+import { chineseReleaseNotes, releaseNotes } from "./notes";
 import { parseChangelog, type ChangelogRelease } from "./parse-changelog";
 
 // Fork change: Pilsner does not request release information from Paseo.
@@ -12,12 +12,18 @@ export interface Changelog {
   reload: () => void;
 }
 
-let bundled: Changelog | undefined;
+const bundled = new Map<string, Changelog>();
 
-export function useChangelog(enabled: boolean): Changelog {
+export function useChangelog(enabled: boolean, locale = "en"): Changelog {
   if (!enabled) return { state: { status: "loading" }, reload: () => undefined };
-  return (bundled ??= {
-    state: { status: "ready", releases: parseChangelog(releaseNotes) },
+  const language = locale === "zh-CN" ? "zh-CN" : "en";
+  const cached = bundled.get(language);
+  if (cached) return cached;
+  const notes = language === "zh-CN" ? chineseReleaseNotes : releaseNotes;
+  const result: Changelog = {
+    state: { status: "ready", releases: parseChangelog(notes) },
     reload: () => undefined,
-  });
+  };
+  bundled.set(language, result);
+  return result;
 }

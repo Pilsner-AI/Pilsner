@@ -92,21 +92,39 @@ test("renders the changelog in the app and links the website", async ({ page }) 
   });
   await gotoAppShell(page);
   const sheet = await openWhatsNew(page);
+  const current = release(sheet, "0.2.0-beta.1");
+  await expect(current.getByText("December 27, 2026", { exact: true })).toBeVisible();
+  await expect(current.getByText("Open a registered Git worktree", { exact: false })).toBeVisible();
+  await expect(current.getByText("Security", { exact: true })).toHaveCount(0);
+  await showAllChanges(current);
+  await expect(current.getByText("Security", { exact: true })).toBeVisible();
+  await expect(current.getByText("Limit subfolder diffs", { exact: false })).toBeVisible();
+  await hideAllChanges(current);
+  await expect(current.getByText("Security", { exact: true })).toHaveCount(0);
+  await expect(allChangesToggle(current)).toBeVisible();
   const preview = release(sheet, "0.1.0");
-  await expect(preview.getByText("December 24, 2026", { exact: true })).toBeVisible();
-  await expect(preview.getByText("Development preview.", { exact: false })).toBeVisible();
-  await expect(preview.getByText("Workspaces", { exact: true })).toHaveCount(0);
-  await showAllChanges(preview);
-  await expect(preview.getByText("Workspaces", { exact: true })).toBeVisible();
-  await expect(preview.getByText("Recovery", { exact: true })).toBeVisible();
-  await expect(preview.getByText("Reconnect to the same host", { exact: false })).toBeVisible();
-  await hideAllChanges(preview);
-  await expect(preview.getByText("Recovery", { exact: true })).toHaveCount(0);
-  await expect(allChangesToggle(preview)).toBeVisible();
+  await expect(preview.getByText("December 25, 2026", { exact: true })).toBeVisible();
+  await expect(preview.getByText("Private Linux development preview", { exact: false })).toBeVisible();
   expect(externalRequests).toEqual([]);
 
   await expectExternalPage(page, "changelog-open-website", CHANGELOG_DESTINATION);
   await closeSheet(page, "changelog-sheet");
+});
+
+test("uses the selected language for cached offline release notes", async ({ page }) => {
+  await gotoAppShell(page);
+  const english = release(await openWhatsNew(page), "0.2.0-beta.1");
+  await expect(english.getByText("Open a registered Git worktree", { exact: false })).toBeVisible();
+  await closeSheet(page, "changelog-sheet");
+  await openSettings(page);
+  await openSettingsSection(page, "general");
+  await page.getByRole("button", { name: "System", exact: true }).click();
+  await page.getByRole("menuitem", { name: "简体中文 - Simplified Chinese", exact: true }).click();
+  await expect(page.getByText("语言", { exact: true }).first()).toBeVisible();
+  await page.keyboard.press("Escape");
+  const chinese = release(await openWhatsNew(page), "0.2.0-beta.1");
+  await expect(chinese.getByText("打开已注册的 Git 工作树", { exact: false })).toBeVisible();
+  await expect(chinese.getByText("Open a registered Git worktree", { exact: false })).toHaveCount(0);
 });
 
 test("searches keyboard shortcuts from the sidebar help menu", async ({ page }) => {

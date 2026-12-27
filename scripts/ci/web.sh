@@ -32,6 +32,7 @@ case "$mode" in
     ;;
   check)
     export CARGO_NET_OFFLINE=true
+    node /source/apps/workspace/scripts/bundle-release-notes.mjs --check
     if [[ "$CHECK_WEB" == true ]]; then
         node apps/workspace/scripts/check-matcher-compat.mjs
         node crates/daemon/src/wire/daemon_settings/generate-acp-catalog.mjs --check
