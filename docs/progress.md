@@ -8,6 +8,8 @@
   entry bundle strict; its four readiness tests and app typecheck passed.
 - Published private prerelease `v0.2.0-beta.3` from `85399452` with archive
   SHA-256 `aeb0bb60d45942f4fed66b503c64a4284afe5df0ed48a2c1203939aa62d5bc25`.
+- Refreshed `enterprise-host/Cargo.lock` for beta.3; locked dependency
+  metadata now resolves the managed-host workspace again.
 
 ## 2026-12-27 UTC: beta publication and burst-contract repair
 
