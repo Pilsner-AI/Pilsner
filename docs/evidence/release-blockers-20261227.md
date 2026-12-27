@@ -29,6 +29,12 @@ closed:
   rehearsal is verified, but the checklist includes native packaging and
   publication operations that have not run for this commit.
 
+The full provider-task attempt is retained at
+`/srv/meshify-work/build/pilsner/evidence/web-246/task-full.log`. All 13 cases
+failed before a complete scenario result: one waited for the composer while
+history was still loading, and the remaining cases hit isolated-provider
+startup or agent-creation failures. It produced no qualifying evidence.
+
 ## Qualification categories
 
 `release_candidate.py --production` also requires current-commit records for:
