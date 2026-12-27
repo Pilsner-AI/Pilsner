@@ -102,7 +102,18 @@ run:
       await form.getByRole("button", {name:"Form",exact:true}).click();
       await form.getByLabel("Event", {exact:true}).selectOption("github.issue_created");
       assert.equal(await form.getByLabel("Audience", {exact:true}).inputValue(), "everyone");
-      await form.getByLabel("Connection").fill("github");
+      await form.getByRole("textbox", {name:"Connection", exact:true}).fill("github");
+      for (const provider of ["Slack", "Discord"]) {
+        const optIn = form.getByLabel("Grant " + provider + " access", {exact:true});
+        assert.equal(await optIn.isChecked(), false);
+        await optIn.check();
+        const read = form.getByLabel("Read " + provider + " messages", {exact:true});
+        const post = form.getByLabel("Post " + provider + " messages", {exact:true});
+        assert.equal(await read.isChecked(), false);
+        assert.equal(await post.isChecked(), false);
+        await optIn.uncheck();
+        assert.equal(await read.isVisible(), false);
+      }
       await form.getByLabel("Repository", {exact:true}).fill("demo/fixture");
       await form.getByLabel("Agent model").fill("unavailable");
       await form.getByRole("button", {name:"Save trigger",exact:true}).click();

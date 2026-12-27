@@ -59,9 +59,16 @@ export async function setupContract({ listen, hello, cli, git, repo, main, confi
     const archive = await observer.rpc("archive_workspace_request", args);
     assert.match(archive.error, /setup/);
     writeFileSync(join(tree, "setup-release"), "");
+    // The last command can finish before the host commits the workspace state.
+    const commandDone = await progress();
+    assert.equal(commandDone.status, "running");
+    assert.equal(commandDone.detail.commands.length, 1);
+    assert.equal(commandDone.detail.commands[0].status, "completed");
+    assert.equal(commandDone.detail.commands[0].exitCode, 0);
     const finished = await progress();
     assert.equal(finished.status, "completed");
     assert.equal(finished.error, null);
+    assert.deepEqual(finished.detail.commands, commandDone.detail.commands);
     assert.equal((await observer.rpc("fetch_workspace_request", args)).workspace.setupStatus, "completed");
     assert.deepEqual(cli("workspace", "setup", args.workspaceId), { ...args, status: "already_allowed" });
     assert.equal(readFileSync(join(tree, "setup-count"), "utf8"), "ran\n");
