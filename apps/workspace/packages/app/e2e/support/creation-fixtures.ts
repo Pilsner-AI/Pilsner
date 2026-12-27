@@ -191,7 +191,7 @@ export default function contribute(client) {
     }
   },
   creation: async ({ page }, provide) => {
-    const creation = await createCreationScenario(page);
+    const creation = await createCreationScenario(page, { cleanupProjectWorkspaces: true });
     try {
       await provide(creation);
     } finally {
