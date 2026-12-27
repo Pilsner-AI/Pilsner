@@ -68,6 +68,7 @@ export interface TerminalKeystrokeStressReport {
   outputFrameToXtermWriteMs: LatencyStats | null;
   xtermWriteDurationMs: LatencyStats | null;
   keydownToXtermCommitMs: LatencyStats | null;
+  exactInputMatch: boolean;
   firstKeydownAt: number | null;
   lastXtermCommitAt: number | null;
 }
@@ -398,15 +399,15 @@ export async function installTerminalKeystrokeStressProbe(page: Page): Promise<v
       };
     }
 
-    function firstAtOrAfter<T extends { at: number }>(events: T[], at: number): T | null {
-      return events.find((event) => event.at >= at) ?? null;
-    }
-
-    function firstCommitAtOrAfter(events: XtermWriteEvent[], at: number): XtermWriteEvent | null {
-      return (
-        events.find((event) => typeof event.committedAt === "number" && event.committedAt >= at) ??
-        null
-      );
+    function nextEventLatencies(from: number[], to: number[]): number[] {
+      const values: number[] = [];
+      let index = 0;
+      for (const at of from) {
+        while (index < to.length && to[index] < at) index++;
+        if (index === to.length) break;
+        values.push(to[index] - at);
+      }
+      return values;
     }
 
     function countByType(events: AppProbeEvent[]): Record<string, number> {
@@ -488,33 +489,20 @@ export async function installTerminalKeystrokeStressProbe(page: Page): Promise<v
         const runtimeOperationStart = appEventsOf("runtime-operation-start", this.appEvents);
         const runtimeXtermWrite = appEventsOf("runtime-xterm-write", this.appEvents);
         const runtimeXtermCommitted = appEventsOf("runtime-xterm-committed", this.appEvents);
-        const keydownToInputFrame = this.keydowns
-          .map((keydown) => firstAtOrAfter(this.inputFrames, keydown.at)?.at ?? null)
-          .filter((at): at is number => at !== null)
-          .map((at, index) => at - this.keydowns[index].at);
-        const inputFrameToOutputFrame = this.inputFrames
-          .map((input) => {
-            const output = firstAtOrAfter(this.outputFrames, input.at);
-            return output ? output.at - input.at : null;
-          })
-          .filter((value): value is number => value !== null);
-        const outputFrameToXtermWrite = this.outputFrames
-          .map((output) => {
-            const write = firstAtOrAfter(this.xtermWrites, output.at);
-            return write ? write.at - output.at : null;
-          })
-          .filter((value): value is number => value !== null);
-        const xtermWriteDurations = this.xtermWrites
-          .map((write) => (write.committedAt === null ? null : write.committedAt - write.at))
-          .filter((value): value is number => value !== null);
-        const keydownToXtermCommit = this.keydowns
-          .map((keydown) => {
-            const write = firstCommitAtOrAfter(this.xtermWrites, keydown.at);
-            return write?.committedAt ? write.committedAt - keydown.at : null;
-          })
-          .filter((value): value is number => value !== null);
-
+        const keydownTimes = this.keydowns.map((event) => event.at);
+        const inputTimes = this.inputFrames.map((event) => event.at);
+        const outputTimes = this.outputFrames.map((event) => event.at);
+        const writeTimes = this.xtermWrites.map((event) => event.at);
+        const committed = this.xtermWrites.flatMap(({ text, committedAt }) =>
+          committedAt === null ? [] : [{ text, at: committedAt }],
+        );
+        const xtermWriteDurations = this.xtermWrites.flatMap((write) =>
+          write.committedAt === null ? [] : [write.committedAt - write.at],
+        );
         return {
+          exactInputMatch:
+            this.keydowns.map((event) => event.key).join("") === inputText &&
+            this.inputFrames.map((event) => event.text).join("") === inputText,
           inputTextLength: inputText.length,
           keydownCount: this.keydowns.length,
           inputFrameCount: this.inputFrames.length,
@@ -556,8 +544,8 @@ export async function installTerminalKeystrokeStressProbe(page: Page): Promise<v
           xtermWriteCount: this.xtermWrites.length,
           inputFramePayloadBytes: this.inputFrames.reduce((sum, frame) => sum + frame.bytes, 0),
           outputFramePayloadBytes: this.outputFrames.reduce((sum, frame) => sum + frame.bytes, 0),
-          keydownToInputFrameMs: summarize(keydownToInputFrame),
-          inputFrameToOutputFrameMs: summarize(inputFrameToOutputFrame),
+          keydownToInputFrameMs: summarize(nextEventLatencies(keydownTimes, inputTimes)),
+          inputFrameToOutputFrameMs: summarize(nextEventLatencies(inputTimes, outputTimes)),
           appBinaryReceivedToFrameDecodedMs: summarize(
             latencyByIndex(binaryReceived, frameDecoded),
           ),
@@ -595,9 +583,11 @@ export async function installTerminalKeystrokeStressProbe(page: Page): Promise<v
           appBinaryReceivedToXtermCommitMs: summarize(
             latencyByIndex(binaryReceived, runtimeXtermCommitted),
           ),
-          outputFrameToXtermWriteMs: summarize(outputFrameToXtermWrite),
+          outputFrameToXtermWriteMs: summarize(nextEventLatencies(outputTimes, writeTimes)),
           xtermWriteDurationMs: summarize(xtermWriteDurations),
-          keydownToXtermCommitMs: summarize(keydownToXtermCommit),
+          keydownToXtermCommitMs: summarize(
+            nextEventLatencies(keydownTimes, committed.map((event) => event.at)),
+          ),
           firstKeydownAt: this.keydowns[0]?.at ?? null,
           lastXtermCommitAt:
             this.xtermWrites
@@ -631,18 +621,19 @@ export async function installTerminalKeystrokeStressProbe(page: Page): Promise<v
           super(url, protocols);
         }
         super.addEventListener("message", (event) => {
-          void eventDataBytes(event.data).then((bytes) => {
-            if (!bytes || bytes.byteLength < 2 || bytes[0] !== OUTPUT_OPCODE) {
-              return;
-            }
+          const receivedAt = performance.now();
+          const recordTerminalFrame = (bytes: Uint8Array | null) => {
+            if (!bytes || bytes.byteLength < 2 || bytes[0] !== OUTPUT_OPCODE) return;
             terminalSocket = this;
             probe.outputFrames.push({
-              at: performance.now(),
+              at: receivedAt,
               text: frameText(bytes),
               bytes: bytes.byteLength - 2,
             });
-            return;
-          });
+          };
+          const bytes = bytesFrom(event.data);
+          if (bytes) recordTerminalFrame(bytes);
+          else if (event.data instanceof Blob) void eventDataBytes(event.data).then(recordTerminalFrame);
           void eventDataText(event.data).then((text) => {
             if (text === null) {
               return;

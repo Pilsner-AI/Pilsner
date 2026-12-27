@@ -51,6 +51,13 @@ export interface TerminalFindResult {
 }
 
 const FIND_HIGHLIGHT_LIMIT = 20_000;
+const INTERACTIVE_WRITE_WINDOW_MS = 500;
+const MAX_INTERACTIVE_WRITE_BYTES = 1024;
+const MAX_INTERACTIVE_WRITES = 64;
+
+type TerminalWithWriteBuffer = {
+  _core?: { _writeBuffer?: { flushSyncAttempt?(): void } };
+};
 
 export interface TerminalEmulatorRuntimeMountInput {
   root: HTMLDivElement;
@@ -312,6 +319,8 @@ export class TerminalEmulatorRuntime {
   // pending until xterm commits the write. unmount() disposes xterm before those fire, so we
   // track them here to flush remaining callbacks and avoid stalling upstream backpressure.
   private pendingWriteCommits = new Set<() => void>();
+  private pendingWriteBytes = 0;
+  private lastUserInputAt = -Infinity;
   // True once a plain write has been submitted to xterm that no later barrier has gated
   // yet. A barrier only needs the sentinel-write gate when this is set; at mount or right
   // after another barrier it's false and the barrier applies immediately, saving a parse
@@ -773,6 +782,7 @@ export class TerminalEmulatorRuntime {
       if (this.suppressInput && !this.isDispatchingUserInput()) {
         return;
       }
+      if (this.isDispatchingUserInput()) this.lastUserInputAt = performance.now();
       this.callbacks.onInput?.(data);
     });
 
@@ -1162,6 +1172,7 @@ export class TerminalEmulatorRuntime {
       commit();
     }
     this.hasUngatedWrites = false;
+    this.lastUserInputAt = -Infinity;
     this.replayResize = null;
 
     this.cleanup?.();
@@ -1213,6 +1224,7 @@ export class TerminalEmulatorRuntime {
 
     const operation = this.outputOperations.shift();
     if (!operation) {
+      this.flushInteractiveWrites(terminal);
       return;
     }
 
@@ -1246,6 +1258,20 @@ export class TerminalEmulatorRuntime {
     }
   }
 
+  private flushInteractiveWrites(terminal: Terminal): void {
+    if (
+      this.pendingWriteCommits.size === 0 ||
+      this.pendingWriteCommits.size > MAX_INTERACTIVE_WRITES ||
+      this.pendingWriteBytes > MAX_INTERACTIVE_WRITE_BYTES ||
+      performance.now() - this.lastUserInputAt > INTERACTIVE_WRITE_WINDOW_MS
+    ) return;
+    // xterm normally waits for a timer when a write is already pending. Use the
+    // same bounded-by-parser flush that xterm uses before resize; it preserves
+    // write order and stops at an asynchronous parser handler.
+    const buffer = (terminal as unknown as TerminalWithWriteBuffer)._core?._writeBuffer;
+    buffer?.flushSyncAttempt?.();
+  }
+
   private submitWrite(terminal: Terminal, operation: TerminalOutputOperation): void {
     this.preserveFindViewport(terminal);
     // Synchronous per-write tracking must run in frame order; doing it here in the drain
@@ -1261,8 +1287,10 @@ export class TerminalEmulatorRuntime {
       if (!this.pendingWriteCommits.delete(commit)) {
         return;
       }
+      this.pendingWriteBytes -= operation.data.length;
       onCommitted?.();
     };
+    this.pendingWriteBytes += operation.data.length;
     this.pendingWriteCommits.add(commit);
     try {
       terminal.write(operation.data, commit);

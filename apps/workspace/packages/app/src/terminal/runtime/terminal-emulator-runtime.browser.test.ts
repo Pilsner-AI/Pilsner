@@ -322,6 +322,34 @@ afterEach(() => {
 });
 
 describe("terminal emulator runtime in a real browser", () => {
+  it("commits a small echo after typing without pulling a bulk write into the same task", async () => {
+    const mounted = createTerminalHost({ width: 640, height: 360 });
+    const commits: string[] = [];
+    typeText(mounted, "a");
+    expect(mounted.inputs).toEqual(["a"]);
+    mounted.runtime.write({
+      data: terminalOutput("a"),
+      onCommitted: () => commits.push("a"),
+    });
+    mounted.runtime.write({
+      data: terminalOutput("b"),
+      onCommitted: () => commits.push("b"),
+    });
+    expect(commits).toEqual(["a", "b"]);
+
+    mounted.runtime.write({
+      data: terminalOutput("x".repeat(2048)),
+      onCommitted: () => commits.push("bulk"),
+    });
+    mounted.runtime.write({
+      data: terminalOutput("z"),
+      onCommitted: () => commits.push("tail"),
+    });
+    expect(commits).toEqual(["a", "b"]);
+    await waitFor({ predicate: () => commits.length === 4 });
+    expect(commits).toEqual(["a", "b", "bulk", "tail"]);
+  });
+
   it("passes configured scrollback to xterm", async () => {
     await page.viewport(900, 600);
     createTerminalHost({ width: 720, height: 360, scrollback: 42_000 });

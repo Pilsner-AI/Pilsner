@@ -1,3 +1,4 @@
+import { writeFile } from "node:fs/promises";
 import { performance } from "node:perf_hooks";
 import type { Page, TestInfo } from "@playwright/test";
 import { test, expect } from "../support/fixtures";
@@ -59,6 +60,7 @@ terminalPerfDescribe("Terminal keystroke stress", () => {
     const appBaselineReport = await measureAppBurstEcho({
       page,
       harness,
+      testInfo,
       terminalName: "app-keystroke-stress",
     });
     await attachJson(testInfo, "app-keystroke-stress", appBaselineReport);
@@ -67,7 +69,8 @@ terminalPerfDescribe("Terminal keystroke stress", () => {
     expect(appBaselineReport.keydownCount).toBeGreaterThanOrEqual(INPUT_TEXT.length);
     expect(appBaselineReport.inputFramePayloadBytes).toBeGreaterThanOrEqual(INPUT_TEXT.length);
     expect(appBaselineReport.outputFramePayloadBytes).toBeGreaterThanOrEqual(INPUT_TEXT.length);
-    expect(appBaselineReport.keydownToXtermCommitMs?.count ?? 0).toBeGreaterThan(0);
+    expect(appBaselineReport.exactInputMatch).toBe(true);
+    expect(appBaselineReport.keydownToXtermCommitMs?.count).toBe(INPUT_TEXT.length);
 
     const appObserveNodeBurstReport = await measureAppObservingNodeBurstEcho({
       page,
@@ -88,6 +91,7 @@ terminalPerfDescribe("Terminal keystroke stress", () => {
     const appSmallChunksReport = await measureAppBurstEcho({
       page,
       harness,
+      testInfo,
       terminalName: "app-keystroke-stress-small-agent-chunks",
       agentStreamUpdateCount: SMALL_AGENT_STREAM_UPDATES,
     });
@@ -97,7 +101,8 @@ terminalPerfDescribe("Terminal keystroke stress", () => {
     expect(appSmallChunksReport.keydownCount).toBeGreaterThanOrEqual(INPUT_TEXT.length);
     expect(appSmallChunksReport.inputFramePayloadBytes).toBeGreaterThanOrEqual(INPUT_TEXT.length);
     expect(appSmallChunksReport.outputFramePayloadBytes).toBeGreaterThanOrEqual(INPUT_TEXT.length);
-    expect(appSmallChunksReport.keydownToXtermCommitMs?.count ?? 0).toBeGreaterThan(0);
+    expect(appSmallChunksReport.exactInputMatch).toBe(true);
+    expect(appSmallChunksReport.keydownToXtermCommitMs?.count).toBe(INPUT_TEXT.length);
     expect(appSmallChunksReport.agentStreamTextMessageCount).toBeGreaterThanOrEqual(
       SMALL_AGENT_STREAM_UPDATES,
     );
@@ -105,6 +110,7 @@ terminalPerfDescribe("Terminal keystroke stress", () => {
     const appBigDiffReport = await measureAppBurstEcho({
       page,
       harness,
+      testInfo,
       terminalName: "app-keystroke-stress-big-diff",
       bigDiffBytes: BIG_DIFF_BYTES,
     });
@@ -114,7 +120,8 @@ terminalPerfDescribe("Terminal keystroke stress", () => {
     expect(appBigDiffReport.keydownCount).toBeGreaterThanOrEqual(INPUT_TEXT.length);
     expect(appBigDiffReport.inputFramePayloadBytes).toBeGreaterThanOrEqual(INPUT_TEXT.length);
     expect(appBigDiffReport.outputFramePayloadBytes).toBeGreaterThanOrEqual(INPUT_TEXT.length);
-    expect(appBigDiffReport.keydownToXtermCommitMs?.count ?? 0).toBeGreaterThan(0);
+    expect(appBigDiffReport.exactInputMatch).toBe(true);
+    expect(appBigDiffReport.keydownToXtermCommitMs?.count).toBe(INPUT_TEXT.length);
     expect(appBigDiffReport.largeAgentStreamTextMessageCount).toBeGreaterThanOrEqual(1);
     expect(appBigDiffReport.largestAgentStreamTextMessageBytes).toBeGreaterThanOrEqual(
       BIG_DIFF_BYTES,
@@ -126,6 +133,7 @@ async function measureAppBurstEcho(input: {
   page: Page;
   harness: TerminalE2EHarness;
   terminalName: string;
+  testInfo: TestInfo;
   bigDiffBytes?: number;
   agentStreamUpdateCount?: number;
 }) {
@@ -174,20 +182,40 @@ async function measureAppBurstEcho(input: {
     if (agent) await subscribeTerminalLoad(input.page, agent.id);
     await resetTerminalKeystrokeStressProbe(input.page);
 
-    const activeAgentLoadPromise = startAgentLoad === null ? Promise.resolve() : startAgentLoad();
+    const profiler = process.env.PASEO_TERMINAL_CPU_PROFILE === "1"
+      ? await input.page.context().newCDPSession(input.page)
+      : null;
+    try {
+      if (profiler) {
+        await profiler.send("Profiler.enable");
+        await profiler.send("Profiler.start");
+      }
+      const activeAgentLoadPromise = startAgentLoad === null ? Promise.resolve() : startAgentLoad();
 
-    await terminal.pressSequentially(INPUT_TEXT, { delay: 0 });
-    await waitForAppStressEcho(input.page, INPUT_TEXT);
-    await waitForAppProbePayload(input.page, INPUT_TEXT.length);
-    if (input.bigDiffBytes !== undefined) {
-      await waitForLargeAgentStreamMessage(input.page, input.bigDiffBytes);
-    }
-    if (input.agentStreamUpdateCount !== undefined) {
-      await waitForAgentStreamMessages(input.page, input.agentStreamUpdateCount);
-    }
-    await activeAgentLoadPromise;
+      await terminal.pressSequentially(INPUT_TEXT, { delay: 0 });
+      await waitForAppStressEcho(input.page, INPUT_TEXT);
+      await waitForAppProbePayload(input.page, INPUT_TEXT.length);
+      if (input.bigDiffBytes !== undefined) {
+        await waitForLargeAgentStreamMessage(input.page, input.bigDiffBytes);
+      }
+      if (input.agentStreamUpdateCount !== undefined) {
+        await waitForAgentStreamMessages(input.page, input.agentStreamUpdateCount);
+      }
+      await activeAgentLoadPromise;
 
-    return readTerminalKeystrokeStressReport(input.page, INPUT_TEXT);
+      return readTerminalKeystrokeStressReport(input.page, INPUT_TEXT);
+    } finally {
+      if (profiler) {
+        try {
+          const { profile } = await profiler.send("Profiler.stop");
+          const path = input.testInfo.outputPath(`${input.terminalName}.cpuprofile`);
+          await writeFile(path, JSON.stringify(profile));
+          await input.testInfo.attach("chromium-cpu-profile", { path, contentType: "application/json" });
+        } finally {
+          await profiler.detach();
+        }
+      }
+    }
   } finally {
     await input.harness.killTerminal(appTerminal.id);
   }
