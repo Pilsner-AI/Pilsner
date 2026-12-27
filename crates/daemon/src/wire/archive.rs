@@ -22,7 +22,7 @@ pub(super) async fn inspect(host: &Host, actor: &access::Principal, id: &str) ->
     let present = tokio::fs::metadata(&workspace.cwd)
         .await
         .is_ok_and(|m| m.is_dir());
-    let mut recoverable = present;
+
     if managed::is_managed(&host.home, &workspace) {
         use crate::workspace_actions::retirement;
         let retained = retirement::destination(&workspace)?;
@@ -46,16 +46,31 @@ pub(super) async fn inspect(host: &Host, actor: &access::Principal, id: &str) ->
                 .await?;
             let home = host.home.clone();
             let candidate = workspace.clone();
-            recoverable = tokio::task::spawn_blocking(move || {
+            let project_root = Path::new(&root).to_owned();
+            let recoverable = tokio::task::spawn_blocking(move || {
                 retirement::check_recovery(&home, &candidate, Path::new(&root)).unwrap_or(false)
             })
             .await?;
+            if recoverable {
+                let live = pilsner_workspaces::execute(&project_root, "worktree.list", Value::Null)
+                    .await?;
+                let entry = live["worktrees"]
+                    .as_array()
+                    .and_then(|rows| rows.iter().find(|row| row["worktree"] == json!(retained)));
+                if let Some(row) = entry {
+                    let branch = row["branch"]
+                        .as_str()
+                        .and_then(|name| name.strip_prefix("refs/heads/"));
+                    return Ok(json!({"kind":"recoverable","workspaceId":workspace.id,
+                        "workspaceName":workspace.name,"action":"restore","branch":branch}));
+                }
+            }
         }
     }
-    if !recoverable {
+    if !present {
         return Ok(unavailable(
             "missing_directory",
-            "Restore the workspace directory before unarchiving",
+            "The archived workspace directory no longer exists and cannot be recreated.",
         ));
     }
     Ok(

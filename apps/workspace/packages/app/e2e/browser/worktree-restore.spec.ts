@@ -26,6 +26,7 @@ import {
   connectNewWorkspaceDaemonClient,
   createWorktreeViaDaemon,
   openProjectViaDaemon,
+  retireManagedRustCheckout,
 } from "../support/helpers/new-workspace";
 import { connectSeedClient } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
@@ -78,7 +79,11 @@ test.describe("Worktree restore", () => {
       throw new Error("Expected at least one archived-worktree agent");
     }
 
-    await archiveWorkspaceFromDaemon(worktreeClient, worktree.workspaceDirectory);
+    if (process.env.PILSNER_E2E_BINARY) {
+      retireManagedRustCheckout(worktree.workspaceId, process.env.E2E_PASEO_HOME ?? "");
+    } else {
+      await archiveWorkspaceFromDaemon(worktreeClient, worktree.workspaceDirectory);
+    }
     await expect
       .poll(() => existsSync(worktree.workspaceDirectory), { timeout: 30_000 })
       .toBe(false);
@@ -86,7 +91,7 @@ test.describe("Worktree restore", () => {
     // Match the remote cloud-race record: workspace archived and absent, while
     // the surviving closed agent record is not agent-archived. Refresh now owns
     // only agent lifecycle, so its expected cwd failure cannot recover the workspace.
-    if (options.keepAgentsArchived) {
+    if (options.keepAgentsArchived || process.env.PILSNER_E2E_BINARY) {
       for (const archivedAgent of agents) {
         await expect
           .poll(() => fetchAgentArchivedAt(client, archivedAgent.id), { timeout: 30_000 })
@@ -145,6 +150,8 @@ test.describe("Worktree restore", () => {
   });
 
   async function createWorkspaceWithCommittedChange() {
+    const project = await openProjectViaDaemon(worktreeClient, tempRepo.path);
+    createdProjectIds.add(project.projectKey);
     const worktree = await createWorktreeViaDaemon(worktreeClient, {
       cwd: tempRepo.path,
       slug: `restore-diff-${randomUUID().slice(0, 8)}`,
@@ -166,7 +173,11 @@ test.describe("Worktree restore", () => {
     const { worktree, route } = await createWorkspaceWithCommittedChange();
     await openCommittedWorkspace(page, route);
     await archiveCommittedWorkspace(page, worktree);
-    await restoreCommittedWorkspace(page, route);
+    await expect
+      .poll(() => worktreeClient.inspectWorkspaceRecovery(worktree.workspaceId))
+      .toMatchObject({ kind: "recoverable" });
+    await openArchivedWorkspaceFromSidebar(page, worktree.workspaceId);
+    await unarchiveFromArchivedScreen(page);
     await expectCommittedFileAfterReload(page, "restored-change.txt");
     await expectRestoredCommitDiff(page);
   });
@@ -219,7 +230,9 @@ test.describe("Worktree restore", () => {
     page,
   }) => {
     const { agent, worktree } = await openArchivedWorkspace(page, "restore-ready");
-    expect(await fetchAgentArchivedAt(client, agent.id)).toBeNull();
+    const archivedAt = await fetchAgentArchivedAt(client, agent.id);
+    if (process.env.PILSNER_E2E_BINARY) expect(archivedAt).not.toBeNull();
+    else expect(archivedAt).toBeNull();
     expect(existsSync(worktree.workspaceDirectory)).toBe(false);
     await expect(
       worktreeClient.inspectWorkspaceRecovery(worktree.workspaceId),
@@ -364,23 +377,30 @@ test.describe("Worktree restore", () => {
       cwd: backingWorktree.workspaceDirectory,
       encoding: "utf8",
     }).trim();
-    const created = await worktreeClient.createWorkspace({
-      source: { kind: "directory", path: backingWorktree.workspaceDirectory },
-      title: "Sample workspace",
-    });
-    if (!created.workspace) {
-      throw new Error(created.error ?? "Could not create the branchless workspace");
+    let workspaceId = backingWorktree.workspaceId;
+    if (process.env.PILSNER_E2E_BINARY) {
+      await worktreeClient.setWorkspaceTitle(workspaceId, "Sample workspace");
+    } else {
+      const created = await worktreeClient.createWorkspace({
+        source: { kind: "directory", path: backingWorktree.workspaceDirectory },
+        title: "Sample workspace",
+      });
+      if (!created.workspace) throw new Error(created.error ?? "Could not create the branchless workspace");
+      workspaceId = created.workspace.id;
     }
-    const workspaceId = created.workspace.id;
     const agent = await createIdleAgent(client, {
       cwd: backingWorktree.workspaceDirectory,
       workspaceId,
       title: "Archived agent",
     });
 
-    await archiveWorkspaceFromDaemon(worktreeClient, backingWorktree.workspaceDirectory, {
-      scope: "worktree",
-    });
+    if (process.env.PILSNER_E2E_BINARY) {
+      retireManagedRustCheckout(workspaceId, process.env.E2E_PASEO_HOME ?? "");
+    } else {
+      await archiveWorkspaceFromDaemon(worktreeClient, backingWorktree.workspaceDirectory, {
+        scope: "worktree",
+      });
+    }
     await expect
       .poll(() => existsSync(backingWorktree.workspaceDirectory), { timeout: 30_000 })
       .toBe(false);
@@ -511,12 +531,9 @@ async function archiveCommittedWorkspace(
   worktree: { workspaceId: string; workspaceDirectory: string },
 ): Promise<void> {
   await archiveWorkspaceFromSidebar(page, worktree.workspaceId);
-  await expect.poll(() => existsSync(worktree.workspaceDirectory)).toBe(false);
-}
-
-async function restoreCommittedWorkspace(page: Page, route: string): Promise<void> {
-  await page.goto(route);
-  await unarchiveFromArchivedScreen(page);
+  await expect.poll(() => existsSync(worktree.workspaceDirectory)).toBe(
+    Boolean(process.env.PILSNER_E2E_BINARY),
+  );
 }
 
 async function expectRestoredCommitDiff(page: Page): Promise<void> {

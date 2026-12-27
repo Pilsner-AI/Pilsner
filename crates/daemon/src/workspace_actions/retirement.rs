@@ -169,12 +169,15 @@ impl Checkout {
         let id = workspace.project_id.clone();
         let project = host.db.call(move |db| db.project(&id)).await?;
         let root = PathBuf::from(project.root);
+        let current_root = tokio::fs::canonicalize(&root).await.context(
+            "The source repository needed to unarchive this workspace no longer exists.",
+        )?;
         ensure!(
             project.kind == "git"
                 && root.is_absolute()
                 && !root.starts_with(&host.home)
                 && !host.home.starts_with(&root)
-                && tokio::fs::canonicalize(&root).await? == root,
+                && current_root == root,
             "invalid registered Git repository"
         );
         let source = PathBuf::from(&workspace.cwd);

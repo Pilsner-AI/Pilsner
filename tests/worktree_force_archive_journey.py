@@ -81,7 +81,8 @@ def exercise(binary, root):
             assert cli(*args) == result
             assert git(retained, "show", ":tracked") == "staged"
             state = inspect(row["workspaceId"])
-            assert state["kind"] == "recoverable" and state["action"] == "unarchive", state
+            assert state["kind"] == "recoverable" and state["action"] == "restore", state
+            assert state["branch"] == name, state
             missing = retained.with_name(retained.name + "-missing")
             retained.rename(missing)
             try:

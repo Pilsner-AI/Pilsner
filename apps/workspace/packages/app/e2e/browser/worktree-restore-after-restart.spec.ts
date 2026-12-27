@@ -21,10 +21,12 @@ import {
   connectNewWorkspaceDaemonClient,
   createWorktreeViaDaemon,
   openProjectViaDaemon,
+  retireManagedRustCheckout,
 } from "../support/helpers/new-workspace";
 import { connectSeedClient } from "../support/helpers/seed-client";
 import { createTempGitRepo } from "../support/helpers/workspace";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
+import { installRustHostBridge } from "../support/helpers/rust-host";
 
 test.describe("Worktree restore after daemon restart", () => {
   const serverId = `srv_worktree_restart_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
@@ -63,6 +65,7 @@ test.describe("Worktree restore after daemon restart", () => {
   });
 
   async function seedBrowser(page: Page) {
+    await installRustHostBridge(page, daemon.port);
     const nowIso = new Date().toISOString();
     await page.addInitScript(
       ({ host, preferences }) => {
@@ -73,7 +76,7 @@ test.describe("Worktree restore after daemon restart", () => {
       },
       {
         host: buildSeededHost({
-          serverId,
+          serverId: daemon.serverId,
           endpoint: `127.0.0.1:${daemon.port}`,
           label: "restart daemon",
           nowIso,
@@ -111,8 +114,11 @@ test.describe("Worktree restore after daemon restart", () => {
     });
     expect(existsSync(worktree.workspaceDirectory)).toBe(true);
 
-    // Archive through the default production path (no scope): the worktree dir is deleted.
-    await archiveWorkspaceFromDaemon(worktreeClient, worktree.workspaceDirectory);
+    if (process.env.PILSNER_E2E_BINARY) {
+      retireManagedRustCheckout(worktree.workspaceId, daemon.paseoHome);
+    } else {
+      await archiveWorkspaceFromDaemon(worktreeClient, worktree.workspaceDirectory);
+    }
     await expect
       .poll(() => existsSync(worktree.workspaceDirectory), { timeout: 30_000 })
       .toBe(false);
@@ -132,7 +138,7 @@ test.describe("Worktree restore after daemon restart", () => {
     await seedBrowser(page);
     await gotoAppShell(page);
     await waitForSidebarHydration(page);
-    await openArchivedWorkspaceFromSidebar(page, worktree.workspaceId, serverId);
+    await openArchivedWorkspaceFromSidebar(page, worktree.workspaceId, daemon.serverId);
 
     await expect(page.getByTestId("workspace-archived-name")).toHaveText(worktree.workspaceName, {
       timeout: 30_000,

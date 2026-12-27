@@ -1,4 +1,5 @@
 import { expect, type BrowserContext, type Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
 import type { CreateAgentRequestMessage, SessionInboundMessage } from "@getpaseo/protocol/messages";
 import type { DaemonClient as InternalDaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { decodeWorkspaceIdFromPathSegment } from "@/utils/host-routes";
@@ -172,6 +173,18 @@ export async function archiveLocalWorkspaceFromDaemon(
   if (!payload.archivedAt) {
     throw new Error(`Failed to archive workspace: ${workspaceId}`);
   }
+}
+
+export function retireManagedRustCheckout(workspaceId: string, home: string): void {
+  const binary = process.env.PILSNER_E2E_BINARY;
+  if (!binary || !home) throw new Error("Retirement requires an isolated Rust fixture host");
+  const result = JSON.parse(
+    execFileSync(binary, ["--home", home, "workspace", "archive", workspaceId, "--force", "--json"], {
+      encoding: "utf8",
+      timeout: 30_000,
+    }),
+  );
+  expect(result.removedDirectory).toBe(true);
 }
 
 export async function createWorktreeViaDaemon(
