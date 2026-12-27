@@ -167,7 +167,7 @@ def wait_for(predicate, reason):
     raise AssertionError(reason)
 
 
-def exercise(binary, root, steering=False, recover=False, options=False, mapped=False, implicit=False, worktree=False):
+def exercise(binary, root, steering=False, recover=False, options=False, mapped=False, implicit=False, worktree=None):
     home, cwd, state = (root / name for name in ("host", "workspace", "connector"))
     for path in (home, cwd, state):
         path.mkdir(mode=0o700)
@@ -179,16 +179,38 @@ def exercise(binary, root, steering=False, recover=False, options=False, mapped=
         (root / "native-options").touch()
     providers[provider_id] = {"adapter":"codex" if codex else "acp","probe":options,"command":sys.executable,
         "args":["-B", str(Path(__file__).resolve()), *provider_args]}
-    (home / "config.json").write_text(json.dumps({"listen":"127.0.0.1:0","providers":providers}))
+    configuration = {"listen":"127.0.0.1:0","providers":providers}
     env = {"HOME":str(root),"TMPDIR":str(root),"PATH":os.defpath,"LANG":"C.UTF-8",
         "GIT_CONFIG_NOSYSTEM":"1","GIT_CONFIG_GLOBAL":os.devnull,"TOKIO_WORKER_THREADS":"2"}
     def git(directory, *args):
         return subprocess.check_output(["git","-C",directory,*args],env=env,text=True).strip()
     if worktree:
+        remote = root / "origin.git"
+        wrappers = root / "forge-bin"
+        wrappers.mkdir()
+        for tool in ("gh", "glab", "tea"):
+            command = wrappers / tool
+            command.write_text("#!/bin/sh\nprintf '%s\\n' unexpected-forge-command >> \"$TMPDIR/forge-called\"\nexit 72\n")
+            command.chmod(0o700)
+        configuration["forge"] = {tool: str(wrappers / tool) for tool in ("gh", "glab", "tea")}
         git(cwd,"init","-b","main")
-        (cwd / "fixture.txt").write_text("Source checkout\n")
+        git(cwd,"config","user.name","Fixture")
+        git(cwd,"config","user.email","fixture@example.invalid")
+        git(cwd,"init","--bare","-b","main",str(remote))
+        git(cwd,"remote","add","origin",str(remote))
+        (cwd / "fixture.txt").write_text("Pull request checkout\n")
         git(cwd,"add","fixture.txt")
-        git(cwd,"-c","user.name=Fixture","-c","user.email=fixture@example.invalid","commit","-m","initial")
+        git(cwd,"commit","-m","pull request")
+        pr_head = git(cwd,"rev-parse","HEAD")
+        git(cwd,"push","origin","HEAD:refs/heads/main","HEAD:refs/pull/42/head")
+        (cwd / "fixture.txt").write_text("Existing branch checkout\n")
+        git(cwd,"commit","-am","branch")
+        branch_head = git(cwd,"rev-parse","HEAD")
+        git(cwd,"branch","existing")
+        (cwd / "fixture.txt").write_text("Source checkout\n")
+        git(cwd,"commit","-am","source")
+        source_head = git(cwd,"rev-parse","HEAD")
+    (home / "config.json").write_text(json.dumps(configuration))
     replies = []
 
     class Receiver(http.server.BaseHTTPRequestHandler):
@@ -246,8 +268,8 @@ def exercise(binary, root, steering=False, recover=False, options=False, mapped=
                     command += ["--implicit-replies"]
                 return command
 
-            def poll():
-                subprocess.run(poll_command(),env=env,cwd=root,check=True,timeout=40)
+            def poll(allow_worktree=True):
+                subprocess.run(poll_command(allow_worktree=allow_worktree),env=env,cwd=root,check=True,timeout=40)
 
             if options:
                 cli("provider","refresh","--workspace",workspace,"codex")
@@ -289,10 +311,16 @@ run:
                 else:
                     raise AssertionError("Ungranted path was accepted")
             if worktree:
+                directives = {
+                    "branch-off": "{mode: branch-off, newBranch: 'trigger-${{ paseo.execution.id }}', base: refs/heads/main}",
+                    "checkout-branch": "{mode: checkout-branch, branch: existing}",
+                    "checkout-pr": "{mode: checkout-pr, prNumber: 42}",
+                }
                 yaml = yaml.replace(f"  target: {{daemon: worker, cwd: {json.dumps(str(cwd))}}}",
                     f"  target:\n    daemon: worker\n    cwd: {json.dumps(str(cwd))}\n"
-                    "    worktree: {mode: branch-off, newBranch: 'trigger-${{ paseo.execution.id }}', base: refs/heads/main}\n"
+                    f"    worktree: {directives[worktree]}\n"
                     "  continuation: {mode: new}")
+                yaml = yaml.replace("from_users: [alice]", "from_users: [alice], repo: demo/fixture")
                 subprocess.run(poll_command(catalog=True,allow_worktree=False),env=env,cwd=root,check=True,timeout=40)
                 try:
                     request(origin,trigger_url,key,yaml.encode(),method="PUT")
@@ -302,12 +330,15 @@ run:
                     raise AssertionError("Worktree was accepted without connector permission")
                 subprocess.run(poll_command(catalog=True),env=env,cwd=root,check=True,timeout=40)
             request(origin,trigger_url,key,yaml.encode(),method="PUT")
-            def admit(index):
-                payload = json.dumps({"action":"created","repository":{"full_name":"demo/fixture"},
-                    "issue":{"number":42},"sender":{"login":"alice"},"comment":{"id":index,"body":f"fixture {index}"}}).encode()
+            def admit(index, *, actor="alice", repo="demo/fixture", accepted=True):
+                payload = json.dumps({"action":"created","repository":{"full_name":repo},
+                    "issue":{"number":42},"sender":{"login":actor},"comment":{"id":index,"body":f"fixture {index}"}}).encode()
                 proof = hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
                 receipt = request(origin,"/integrations/github/events","",payload,headers={"X-GitHub-Event":"issue_comment",
                     "X-GitHub-Delivery":f"fixture-{index}","X-Hub-Signature-256":"sha256="+proof})
+                if not accepted:
+                    assert not receipt["run_ids"], receipt
+                    return
                 run, = receipt["run_ids"]
                 return run
 
@@ -315,7 +346,15 @@ run:
                 return request(origin,f"/v1/organizations/demo/activity/runs/{run}",key)
 
             if options and not steering:
+                if worktree:
+                    admit(2,actor="other",accepted=False)
+                    admit(3,repo="demo/foreign",accepted=False)
                 run = admit(1)
+                if worktree:
+                    assert admit(1) == run
+                    poll(allow_worktree=False)
+                    assert activity(run)["status"] == "queued"
+                    assert git(cwd,"worktree","list","--porcelain").count("worktree ") == 1
                 (root / "release-turn").touch()
                 poll()
                 detail = activity(run)
@@ -327,8 +366,18 @@ run:
                     derived = cli("workspace", "inspect", spawned["workspaceId"])
                     source = cli("workspace", "inspect", workspace)
                     assert derived["projectId"] == source["projectId"] and derived["cwd"] != str(cwd), derived
-                    assert git(derived["cwd"],"branch","--show-current") == "trigger-" + run
+                    checkout = derived["cwd"]
+                    branch, head, contents = {
+                        "branch-off": ("trigger-" + run, source_head, "Source checkout\n"),
+                        "checkout-branch": ("existing", branch_head, "Existing branch checkout\n"),
+                        "checkout-pr": ("", pr_head, "Pull request checkout\n"),
+                    }[worktree]
+                    assert git(checkout,"branch","--show-current") == branch
+                    assert git(checkout,"rev-parse","HEAD") == head
+                    assert (Path(checkout) / "fixture.txt").read_text() == contents
                     assert git(cwd,"branch","--show-current") == "main"
+                    assert git(cwd,"rev-parse","HEAD") == source_head
+                    assert not (root / "forge-called").exists()
                 return
 
             if steering:
@@ -422,13 +471,15 @@ if __name__ == "__main__":
     else:
         recover = sys.argv[2:] == ["--steering-recovery"]
         steering = recover or sys.argv[2:] in (["--steering"], ["--mapped-steering"])
-        worktree = sys.argv[2:] == ["--worktree"]
-        mapped = worktree or sys.argv[2:] in (["--named-target"], ["--mapped-steering"])
+        worktree = {
+            "--worktree": "branch-off", "--checkout-branch": "checkout-branch", "--checkout-pr": "checkout-pr",
+        }.get(sys.argv[2]) if len(sys.argv) > 2 else None
+        mapped = worktree is not None or sys.argv[2:] in (["--named-target"], ["--mapped-steering"])
         options = mapped or sys.argv[2:] == ["--options"]
         implicit = sys.argv[2:] == ["--implicit-replies"]
         with tempfile.TemporaryDirectory(prefix="hub-reply-outputs-") as temporary:
             exercise(Path(sys.argv[1]).resolve(strict=True), Path(temporary), steering, recover, options, mapped, implicit, worktree)
-        print("PASS: Hub launches agent in the scoped child worktree, preserving the source" if worktree else
+        print(f"PASS: Hub {worktree} launches only in the authorized child checkout" if worktree else
               "PASS: default scoped conversation replies deliver without finish_execution" if implicit else
               "PASS: exact mapped target and named choice steer the same native Codex turn" if mapped and steering else
               "PASS: exact mapped target and named choice reach the native Codex turn" if mapped else

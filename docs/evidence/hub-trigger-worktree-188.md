@@ -12,15 +12,28 @@ the run's durable operation key. Before launch it checks the returned parent,
 project, managed workspace ID, and exact local checkout path. It does not
 grant the Hub permission to supply the derived workspace ID.
 
-The scoped connector fixture refused a worktree without local permission,
-then created a branch named for the actual run ID in a disposable Git
-repository. The agent used the derived workspace and delivered a reply.
-The source checkout stayed on its original branch. The separate CLI fixture
-passed branch-off, checkout of an existing branch and a synthetic pull request,
-plus restart receipts and retained changes. Only branch-off was exercised
-through the Hub connector; no real forge account was used.
+All three worktree modes passed through the Hub, real connector, local daemon
+and native-protocol provider fixture. The fixture uses a disposable Git
+repository and a local bare origin. It gives the source, named branch, and
+pull request different commits. The tests verify the agent's actual workspace,
+commit, file contents and reply. Branch-off creates a branch named for the
+execution ID, checkout-branch selects the existing branch, and checkout-pr
+detaches at the local origin's `refs/pull/42/head`. The source branch and
+commit remain unchanged. Synthetic forge commands are configured to reject
+and record any unexpected call; the PR checkout uses the local Git ref
+without invoking them.
+
+The fixture refuses an ungranted target directory, a save without local
+worktree permission, signed events with the wrong actor or repository,
+and a claim after the connector withdraws worktree permission. These
+attempts leave only the source checkout. Redelivery yields the same run ID,
+and restoring the connector permission permits the exact job.
 
 Logs: `hub-188-trigger-worktree-connector.log`,
 `hub-188-trigger-worktree-cli.log`, and `hub-188-trigger-worktree-sqlite.log`.
 The full Hub library suite passed 90 tests; the 17 external PostgreSQL tests
-were skipped in this run. This slice adds no schema change.
+were skipped in that run. Integrated checkout evidence is in
+`hub-188-trigger-worktree-integrated.log`,
+`hub-188-trigger-checkout-branch-integrated.log`, and
+`hub-188-trigger-checkout-pr-integrated.log`. The expanded fixture adds no
+runtime or database change.
