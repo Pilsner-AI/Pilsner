@@ -7,6 +7,34 @@ import {
   MAX_DIALOGS_PER_COMMAND,
 } from "./dialog-handling.js";
 
+// Only the main world of the selected guest can intercept the page's unsupported
+// synchronous prompt(). Return cleanup as a debugger object rather than a page global.
+const installPrompt = `(() => {
+  const original = Object.getOwnPropertyDescriptor(window, "prompt");
+  if (!original?.configurable || typeof original.value !== "function") return null;
+  const prompts = [];
+  const replacement = (message = "", defaultValue = "") => {
+    if (prompts.length < ${MAX_DIALOGS_PER_COMMAND}) {
+      prompts.push([String(message).slice(0, 1024), String(defaultValue).slice(0, 1024)]);
+    }
+    return null;
+  };
+  Object.defineProperty(window, "prompt", { ...original, value: replacement });
+  const restore = () => {
+    if (Object.getOwnPropertyDescriptor(window, "prompt")?.value === replacement) {
+      Object.defineProperty(window, "prompt", original);
+    }
+  };
+  // A detached debugger cannot call cleanup. Restore independently in that case.
+  const timer = setTimeout(restore, 5000);
+  return () => {
+    clearTimeout(timer);
+    restore();
+    return prompts;
+  };
+})()`;
+const promptObjectGroup = "pilsner-scoped-click-prompt";
+
 type ClickGuest = Pick<WebContents, "debugger" | "isDestroyed">;
 const queues = new WeakMap<ClickGuest, CdpSessionQueue>();
 const INPUT_TIMEOUT_MS = 5000;
@@ -25,6 +53,7 @@ export function createScopedBrowserClick(guest: ClickGuest, authorize: () => boo
   let attached = false;
   let closed = false;
   let dispatching = false;
+  let promptObject: string | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let cancel: ((error: Error) => void) | undefined;
   let interrupted: Promise<never> | undefined;
@@ -41,6 +70,35 @@ export function createScopedBrowserClick(guest: ClickGuest, authorize: () => boo
   function onDetach() {
     attached = false;
     invalidate(new Error("The browser debugger detached."));
+  }
+
+  async function finishPrompt() {
+    const objectId = promptObject;
+    promptObject = undefined;
+    if (!objectId || !attached || guest.isDestroyed() || !debuggerSession.isAttached()) return;
+    try {
+      const response = await Promise.race([
+        debuggerSession.sendCommand("Runtime.callFunctionOn", {
+          objectId, functionDeclaration: "function () { return this(); }", returnByValue: true,
+        }),
+        interrupted!,
+      ]) as { result?: { value?: unknown } };
+      const entries = response.result?.value;
+      if (Array.isArray(entries) && !closed && authorize()) {
+        for (const entry of entries.slice(0, MAX_DIALOGS_PER_COMMAND - dialogs.length)) {
+          if (Array.isArray(entry) && typeof entry[0] === "string" && typeof entry[1] === "string") {
+            dialogs.push(handledDialogEvent({
+              type: "prompt", message: entry[0].slice(0, 1024), defaultPrompt: entry[1].slice(0, 1024),
+            }));
+          }
+        }
+      }
+    } catch {
+      // A navigation or detach may have already destroyed the old document.
+    } finally {
+      void debuggerSession.sendCommand("Runtime.releaseObjectGroup", { objectGroup: promptObjectGroup })
+        .catch(() => {});
+    }
   }
 
   function close() {
@@ -97,7 +155,17 @@ export function createScopedBrowserClick(guest: ClickGuest, authorize: () => boo
         }
       }
       assertCurrent();
-      if (method === "Input.dispatchMouseEvent") dispatching = true;
+      if (method === "Input.dispatchMouseEvent" && !dispatching) {
+        const response = await Promise.race([
+          debuggerSession.sendCommand("Runtime.evaluate", {
+            expression: installPrompt, objectGroup: promptObjectGroup,
+          }),
+          interrupted!,
+        ]) as { result?: { objectId?: string } } | undefined;
+        promptObject = response?.result?.objectId;
+        assertCurrent();
+        dispatching = true;
+      }
       return Promise.race([debuggerSession.sendCommand(method, params), interrupted!]);
     });
   }
@@ -105,10 +173,14 @@ export function createScopedBrowserClick(guest: ClickGuest, authorize: () => boo
   return {
     sendDebugCommand,
     async captureDialogs<T>(task: () => Promise<T>) {
-      const result = await task();
-      if (pendingDialogs.size) await Promise.race([Promise.all(pendingDialogs), interrupted!]);
-      if (dialogFailure) throw dialogFailure;
-      return { result, dialogs };
+      try {
+        const result = await task();
+        if (pendingDialogs.size) await Promise.race([Promise.all(pendingDialogs), interrupted!]);
+        if (dialogFailure) throw dialogFailure;
+        return { result, dialogs };
+      } finally {
+        await finishPrompt();
+      }
     },
     close,
   };

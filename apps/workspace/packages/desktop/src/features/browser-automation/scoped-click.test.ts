@@ -10,7 +10,7 @@ class FixtureDebugger extends EventEmitter {
     this.emit("detach", {}, "target closed");
   });
   isAttached = () => this.attached;
-  sendCommand = vi.fn(async (_method: string, _params?: Record<string, unknown>) => {});
+  sendCommand = vi.fn(async (_method: string, _params?: Record<string, unknown>): Promise<unknown> => {});
 }
 
 function fixture() {
@@ -49,6 +49,7 @@ describe("desktop browser click session", () => {
       const outcome = await click.captureDialogs(() => click.sendDebugCommand("Input.dispatchMouseEvent"));
       expect(session.sendCommand.mock.calls).toEqual([
         ["Page.enable"],
+        ["Runtime.evaluate", expect.objectContaining({ expression: expect.any(String) })],
         ["Input.dispatchMouseEvent", undefined],
         ["Page.handleJavaScriptDialog", { accept }],
       ]);
@@ -59,6 +60,30 @@ describe("desktop browser click session", () => {
     expect(session.detach).toHaveBeenCalledTimes(1);
     expect(session.listenerCount("message")).toBe(0);
     expect(session.listenerCount("detach")).toBe(0);
+  });
+
+  it("restores the prompt after the click and accepts no caller-supplied script", async () => {
+    const { session, create } = fixture();
+    const click = create();
+    session.sendCommand.mockImplementation(async (method) => {
+      if (method === "Runtime.evaluate") return { result: { objectId: "fixture-cleanup" } };
+      if (method === "Runtime.callFunctionOn") {
+        return { result: { value: [["prompt text", "default text"]] } };
+      }
+    });
+    try {
+      await expect(click.sendDebugCommand("Runtime.evaluate", { expression: "forbidden" }))
+        .rejects.toThrow("unavailable");
+      const outcome = await click.captureDialogs(() => click.sendDebugCommand("Input.dispatchMouseEvent"));
+      expect(outcome.dialogs).toEqual([expect.objectContaining({
+        type: "prompt", action: "dismissed", message: "prompt text", defaultValue: "default text",
+      })]);
+      expect(session.sendCommand).toHaveBeenCalledWith("Runtime.callFunctionOn", expect.objectContaining({
+        objectId: "fixture-cleanup", returnByValue: true,
+      }));
+    } finally {
+      click.close();
+    }
   });
 
   it("serializes dispatch and checks authority when a queued command reaches the debugger", async () => {
@@ -83,7 +108,7 @@ describe("desktop browser click session", () => {
       await first;
       await later;
       expect(session.sendCommand.mock.calls.map(([method]) => method)).toEqual([
-        "Page.enable", "Input.dispatchMouseEvent",
+        "Page.enable", "Runtime.evaluate", "Input.dispatchMouseEvent",
       ]);
     } finally {
       click.close();
@@ -101,9 +126,11 @@ describe("desktop browser click session", () => {
 
     const click = create();
     const entered = deferred();
-    session.sendCommand.mockImplementationOnce(async () => {}).mockImplementationOnce(async () => {
-      entered.resolve();
-      await new Promise<void>(() => {});
+    session.sendCommand.mockImplementation(async (method) => {
+      if (method === "Input.dispatchMouseEvent") {
+        entered.resolve();
+        await new Promise<void>(() => {});
+      }
     });
     const interrupted = expect(click.sendDebugCommand("Input.dispatchMouseEvent")).rejects.toThrow("debugger detached");
     await entered.promise;
@@ -114,6 +141,7 @@ describe("desktop browser click session", () => {
     click.close();
     expect(session.detach).toHaveBeenCalledTimes(1);
     session.attached = false;
+    session.sendCommand.mockImplementation(async () => {});
     const next = create();
     try {
       await expect(next.sendDebugCommand("Input.dispatchMouseEvent")).resolves.toBeUndefined();

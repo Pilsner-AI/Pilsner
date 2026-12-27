@@ -235,7 +235,7 @@ try {
       const dialogCases = [
         { label: "alert", message: "Local alert", action: "accepted", text: "Alert returned" },
         { label: "confirm", message: "Local confirm", action: "dismissed", text: "Confirm returned false" },
-        { label: "prompt", text: "Prompt threw prompt() is not supported." },
+        { label: "prompt", message: "Local prompt", action: "dismissed", text: "Prompt returned null" },
         { label: "beforeunload" },
       ];
       for (const { label, message, action, text } of dialogCases) {
@@ -267,7 +267,7 @@ try {
         }
       }
       console.log("PASS: native guest alerts are accepted and confirms dismissed; concurrent scoped clicks are refused");
-      console.log("PASS: Electron 44 guest throws on prompt and navigates after beforeunload without opening a dialog");
+      console.log("PASS: scoped prompt is dismissed; Electron 44 guest still navigates after beforeunload without opening a dialog");
 
     } else {
       assert.equal((await observe("click", { ref })).payload.code, "browser_no_host");
