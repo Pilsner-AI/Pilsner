@@ -290,6 +290,12 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
       registry.unregisterWebContents(tab.guestId);
       state.tabs.delete(id);
       state.snapshots?.clearBrowser(id);
+      if (state.active.get(tab.workspaceId) === id) state.active.delete(tab.workspaceId);
+      if (state.menuBrowser?.id === id) {
+        state.menuBrowser = null;
+        state.selectionVersion++;
+      }
+      if (state.clickSnapshot?.guest.id === tab.guestId) state.clickSnapshot = null;
     }
   });
   ipc.handle("pilsner:browser:focus", (event, id) => {

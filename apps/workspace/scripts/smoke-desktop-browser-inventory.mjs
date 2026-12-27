@@ -315,6 +315,65 @@ try {
     if (!recovered.payload.result) await inspectRenderer();
     assert.equal(recovered.payload.result?.matched, "text", JSON.stringify(recovered.payload));
     console.log("PASS: changing workspace cancels an admitted wait; returning to the workspace restores its active browser automatically");
+
+    const nextWindow = app.waitForEvent("window", { predicate: window => window !== page });
+    await app.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById("new-window").click());
+    const sibling = await nextWindow;
+    await sibling.waitForFunction(() => typeof window.paseoDesktop?.browser?.executeAutomationCommand === "function");
+    const registration = await page.evaluate(({ browserId, serverId, workspaceId }) => {
+      const guest = document.querySelector("webview[data-registered-partition]");
+      return {
+        browserId, serverId, workspaceId,
+        partition: guest.getAttribute("partition"), webContentsId: guest.getWebContentsId(),
+      };
+    }, { browserId, serverId, workspaceId: target.id });
+    await assert.rejects(sibling.evaluate(input => window.paseoDesktop.browser.registerAttachedBrowser(input), registration));
+    await sibling.evaluate(id => window.paseoDesktop.browser.unregisterWorkspaceBrowser(id), browserId);
+    assert.equal((await inventory(target.id))[0]?.browserId, browserId);
+    const foreignInventory = await sibling.evaluate(({ serverId, workspaceId }) =>
+      window.paseoDesktop.browser.executeAutomationCommand({
+        type: "browser.automation.execute.request", requestId: "sibling-inventory", workspaceId,
+        command: { command: "list_tabs" },
+      }, { serverId, uploadRoot: null }), { serverId, workspaceId: target.id });
+    assert.equal(foreignInventory.ok, true, JSON.stringify(foreignInventory));
+    assert.deepEqual(foreignInventory.result.tabs, []);
+    await sibling.close();
+    console.log("PASS: a sibling desktop window cannot inspect, register or unregister another window's local guest");
+
+    const detached = await page.evaluate(async input => {
+      const desktop = window.paseoDesktop.browser;
+      await desktop.unregisterWorkspaceBrowser(input.browserId);
+      await desktop.registerAttachedBrowser(input);
+      return desktop.executeAutomationCommand({
+        type: "browser.automation.execute.request", requestId: "unregistered-snapshot", workspaceId: input.workspaceId,
+        command: { command: "snapshot", args: { browserId: input.browserId } },
+      }, { serverId: input.serverId, uploadRoot: null });
+    }, registration);
+    assert.equal(detached.error?.code, "browser_tab_not_found", JSON.stringify(detached));
+    assert.equal((await inventory(target.id))[0]?.isActive, false);
+    await page.evaluate(input => window.paseoDesktop.browser.setWorkspaceActiveBrowser(input), registration);
+    assert.equal((await observe("snapshot")).type, "browser.automation.response");
+    console.log("PASS: explicit unregister drops selection; registering the guest again does not restore it");
+
+    const admitted = await page.evaluate(input => {
+      const desktop = window.paseoDesktop.browser;
+      const wait = (requestId, args) => desktop.executeAutomationCommand({
+        type: "browser.automation.execute.request", requestId, workspaceId: input.workspaceId,
+        command: { command: "wait", args: { browserId: input.browserId, ...args } },
+      }, { serverId: input.serverId, uploadRoot: null });
+      window.pendingBrowserFixtureWait = wait("destroy-wait", { text: "Never reached", timeoutMs: 5000 });
+      return wait("destroy-admitted", { url: "/noise", timeoutMs: 1000 });
+    }, registration);
+    assert.equal(admitted.result?.matched, "url", JSON.stringify(admitted));
+    await page.evaluate(id => {
+      const guest = Array.from(document.querySelectorAll("webview")).find(view => view.getWebContentsId() === id);
+      if (!guest) throw new Error("Missing disposable guest");
+      guest.remove();
+    }, registration.webContentsId);
+    const afterDestroy = await page.evaluate(() => window.pendingBrowserFixtureWait);
+    assert.equal(afterDestroy.error?.code, "browser_tab_not_found", JSON.stringify(afterDestroy));
+    assert.deepEqual(await inventory(target.id), []);
+    console.log("PASS: guest teardown cancels an admitted wait and removes the guest from inventory");
     console.log("PASS: other workspaces, other hosts, hidden tabs, oversized frames, full-page capture and arbitrary script requests are refused");
   }
 } finally {
