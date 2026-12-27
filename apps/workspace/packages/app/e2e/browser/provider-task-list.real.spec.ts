@@ -26,14 +26,11 @@ import { startOpenCodeLoopback } from "../support/helpers/opencode-loopback";
 for (const provider of ["claude"] as const) {
   metroTest(`${provider} shows native task progress above the composer`, async ({ page }, testInfo) => {
     metroTest.setTimeout(100_000);
-    const codex = provider === "codex" ? await startCodexLoopback() : undefined;
-    const fixture = codex?.host ?? (provider === "claude" ? await startClaudeLoopback()
-      : await startOpenCodeLoopback({ warmCatalog: false }));
+    const fixture = await startClaudeLoopback();
     try {
       const agent = await fixture.client.createAgent({
         provider, workspaceId: fixture.workspace.id, cwd: fixture.cwd,
-        ...(provider === "claude" ? { model: "haiku" }
-          : { model: provider === "codex" ? "fixture-model" : "fixture/plain" }),
+        model: "haiku",
       });
       await fixture.openAgent(page, agent.id);
       await submitMessageWithButton(page, `${provider.toUpperCase()}_FIXTURE_TASKS`);
@@ -47,7 +44,7 @@ for (const provider of ["claude"] as const) {
       await expectAssistantReply(page, "TASKS_COMPLETE");
       await page.screenshot({ path: testInfo.outputPath(`${provider}-composer-tasks.png`) });
     } finally {
-      await (codex ?? fixture).close();
+      await fixture.close();
     }
   });
 }

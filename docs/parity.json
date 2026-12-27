@@ -3863,18 +3863,25 @@
     "capability": "features/browser-automation/service.ts",
     "source": "paseo/packages/desktop/src/features/browser-automation/service.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/desktop-243.md",
+      "apps/workspace/scripts/smoke-desktop-browser-inventory.mjs",
+      "apps/workspace/scripts/smoke-desktop-editor-targets.mjs"
+    ]
   },
   {
     "id": "DESKTOP-65B6284B5CEB",
     "capability": "integrations/legacy-skill-selection.ts",
     "source": "paseo/packages/desktop/src/integrations/legacy-skill-selection.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/desktop-241.md",
+      "apps/workspace/scripts/smoke-desktop-native-entry.mjs"
+    ]
   },
   {
     "id": "DESKTOP-65F5C6602944",
@@ -4205,9 +4212,12 @@
     "capability": "features/browser-automation/ipc.ts",
     "source": "paseo/packages/desktop/src/features/browser-automation/ipc.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/desktop-243.md",
+      "apps/workspace/scripts/smoke-desktop-browser-inventory.mjs"
+    ]
   },
   {
     "id": "DESKTOP-A1288BD3E250",
@@ -4354,9 +4364,12 @@
     "capability": "features/browser-automation/dialog-handling.ts",
     "source": "paseo/packages/desktop/src/features/browser-automation/dialog-handling.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/desktop-243.md",
+      "apps/workspace/scripts/smoke-desktop-browser-inventory.mjs"
+    ]
   },
   {
     "id": "DESKTOP-B8D89B42D22D",
@@ -9468,9 +9481,13 @@
     "capability": "index.md",
     "source": "paseo/public-docs/hub/triggers/index.md",
     "target": "hub",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Delivery, rejection, deduplication and recovery",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/hub-trigger-reference-20261227.md",
+      "tests/hub_authored_trigger_journey.py",
+      "tests/hub_trigger_outputs_journey.py"
+    ]
   },
   {
     "id": "TRIGGER-4C3EDB480025",
@@ -11129,9 +11146,12 @@
     "capability": "rewind-flow.claude.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/rewind-flow.claude.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/claude-rewind-240.md",
+      "apps/workspace/packages/app/e2e/browser/rewind-flow.claude.real.spec.ts"
+    ]
   },
   {
     "id": "WEB-31C214469EF0",
@@ -11253,9 +11273,12 @@
     "capability": "new-workspace-model-memory.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/new-workspace-model-memory.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/codex-model-memory-240.md",
+      "apps/workspace/packages/app/e2e/browser/new-workspace-model-memory.real.spec.ts"
+    ]
   },
   {
     "id": "WEB-3BC1A7554FB1",
@@ -11802,9 +11825,12 @@
     "capability": "archived-codex-agent.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/archived-codex-agent.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/codex-loopback-222.md",
+      "apps/workspace/packages/app/e2e/browser/archived-codex-agent.real.spec.ts"
+    ]
   },
   {
     "id": "WEB-5EBEB6EC742E",
@@ -13694,9 +13720,12 @@
     "capability": "relay-deployment-reconnect.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/relay-deployment-reconnect.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/relay-deployment-221.md",
+      "apps/workspace/packages/app/e2e/browser/relay-deployment-reconnect.real.spec.ts"
+    ]
   },
   {
     "id": "WEB-F121D29D8B67",
@@ -13874,9 +13903,12 @@
     "capability": "worktree-codex-restore.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/worktree-codex-restore.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/codex-loopback-222.md",
+      "apps/workspace/packages/app/e2e/browser/worktree-codex-restore.real.spec.ts"
+    ]
   },
   {
     "id": "WEB-FD3A1306E20B",
