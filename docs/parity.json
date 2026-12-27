@@ -7571,9 +7571,12 @@
     "capability": "image-preview/android.mjs",
     "source": "paseo/packages/app/e2e/mobile/image-preview/android.mjs",
     "target": "mobile",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Android and iOS scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/mobile/image-preview/android.mjs",
+      "docs/evidence/mobile-182.md"
+    ]
   },
   {
     "id": "MOBILE-F0AFC97B55D8",
@@ -9852,9 +9855,12 @@
     "capability": "settings/appearance/appearance-preview.tsx",
     "source": "paseo/packages/app/src/screens/settings/appearance/appearance-preview.tsx",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Interactive screen, keyboard, theme and viewport",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/settings-persistence.spec.ts",
+      "docs/evidence/settings-182.md"
+    ]
   },
   {
     "id": "UI-7D6B65273C37",
@@ -10322,7 +10328,8 @@
     "test": "Browser scenario",
     "evidence": [
       "apps/workspace/packages/app/e2e/browser/command-center-archive-directory-workspace.spec.ts",
-      "docs/evidence/web-181.md"
+      "docs/evidence/web-181.md",
+      "docs/evidence/archive-182.md"
     ]
   },
   {
@@ -10366,9 +10373,12 @@
     "capability": "workspace-archive-cache.spec.ts",
     "source": "paseo/packages/app/e2e/browser/workspace-archive-cache.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/workspace-archive-cache.spec.ts",
+      "docs/evidence/archive-182.md"
+    ]
   },
   {
     "id": "WEB-0FC03424F978",
@@ -10411,9 +10421,12 @@
     "capability": "new-workspace-launch-memory.spec.ts",
     "source": "paseo/packages/app/e2e/browser/new-workspace-launch-memory.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/new-workspace-launch-memory.spec.ts",
+      "docs/evidence/web-182.md"
+    ]
   },
   {
     "id": "WEB-110A4D1AFC49",
@@ -10918,9 +10931,12 @@
     "capability": "explorer-surface-upgrade.spec.ts",
     "source": "paseo/packages/app/e2e/browser/explorer-surface-upgrade.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/explorer-surface-upgrade.spec.ts",
+      "docs/evidence/web-183.md"
+    ]
   },
   {
     "id": "WEB-3C9E03227F7E",
@@ -11849,9 +11865,12 @@
     "capability": "sidebar-context-menu.spec.ts",
     "source": "paseo/packages/app/e2e/browser/sidebar-context-menu.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/sidebar-context-menu.spec.ts",
+      "docs/evidence/web-183.md"
+    ]
   },
   {
     "id": "WEB-8194696B7090",
@@ -12070,9 +12089,12 @@
     "capability": "worktree-archive-risk-warning.spec.ts",
     "source": "paseo/packages/app/e2e/browser/worktree-archive-risk-warning.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/worktree-archive-risk-warning.spec.ts",
+      "docs/evidence/archive-182.md"
+    ]
   },
   {
     "id": "WEB-91F8B2280D21",
@@ -12091,9 +12113,12 @@
     "capability": "project-path-spaces.spec.ts",
     "source": "paseo/packages/app/e2e/browser/project-path-spaces.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/project-path-spaces.spec.ts",
+      "docs/evidence/web-182.md"
+    ]
   },
   {
     "id": "WEB-9292574F425E",
@@ -12121,9 +12146,12 @@
     "capability": "sidebar-host-filter-multi.spec.ts",
     "source": "paseo/packages/app/e2e/browser/sidebar-host-filter-multi.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/sidebar-host-filter-multi.spec.ts",
+      "docs/evidence/web-183.md"
+    ]
   },
   {
     "id": "WEB-960EAEF81A5C",
@@ -12270,9 +12298,12 @@
     "capability": "sidebar-project-grouping.spec.ts",
     "source": "paseo/packages/app/e2e/browser/sidebar-project-grouping.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/sidebar-project-grouping.spec.ts",
+      "docs/evidence/web-182.md"
+    ]
   },
   {
     "id": "WEB-9D47CA7256BA",
@@ -12318,9 +12349,12 @@
     "capability": "sidebar-touch-laptop.spec.ts",
     "source": "paseo/packages/app/e2e/browser/sidebar-touch-laptop.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/sidebar-touch-laptop.spec.ts",
+      "docs/evidence/web-183.md"
+    ]
   },
   {
     "id": "WEB-A3D3017C9FDE",
@@ -12348,9 +12382,12 @@
     "capability": "new-agent-draft-close.spec.ts",
     "source": "paseo/packages/app/e2e/browser/new-agent-draft-close.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/new-agent-draft-close.spec.ts",
+      "docs/evidence/web-182.md"
+    ]
   },
   {
     "id": "WEB-A8795157F2C8",
@@ -12399,9 +12436,12 @@
     "capability": "new-tab-startup.spec.ts",
     "source": "paseo/packages/app/e2e/browser/new-tab-startup.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/new-tab-startup.spec.ts",
+      "docs/evidence/web-183.md"
+    ]
   },
   {
     "id": "WEB-AEEF018BD07E",
@@ -12554,9 +12594,12 @@
     "capability": "sidebar-workspace-archive-shortcut.spec.ts",
     "source": "paseo/packages/app/e2e/browser/sidebar-workspace-archive-shortcut.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/sidebar-workspace-archive-shortcut.spec.ts",
+      "docs/evidence/archive-182.md"
+    ]
   },
   {
     "id": "WEB-B98022F22413",
@@ -12665,9 +12708,12 @@
     "capability": "sidebar-footer-overflow.spec.ts",
     "source": "paseo/packages/app/e2e/browser/sidebar-footer-overflow.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/sidebar-footer-overflow.spec.ts",
+      "docs/evidence/web-182.md"
+    ]
   },
   {
     "id": "WEB-C2566ABE3663",
@@ -12707,18 +12753,24 @@
     "capability": "root-error-recovery.spec.ts",
     "source": "paseo/packages/app/e2e/browser/root-error-recovery.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/root-error-recovery.spec.ts",
+      "docs/evidence/web-183.md"
+    ]
   },
   {
     "id": "WEB-C753DD08D456",
     "capability": "explorer-sidebar.spec.ts",
     "source": "paseo/packages/app/e2e/browser/explorer-sidebar.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/explorer-sidebar.spec.ts",
+      "docs/evidence/web-183.md"
+    ]
   },
   {
     "id": "WEB-C8BC788E322A",
@@ -12734,9 +12786,12 @@
     "capability": "empty-pane-keyboard.spec.ts",
     "source": "paseo/packages/app/e2e/browser/empty-pane-keyboard.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/empty-pane-keyboard.spec.ts",
+      "docs/evidence/web-183.md"
+    ]
   },
   {
     "id": "WEB-CC1F5C34EBB7",
@@ -12766,9 +12821,12 @@
     "capability": "sidebar-project-filter-scroll.spec.ts",
     "source": "paseo/packages/app/e2e/browser/sidebar-project-filter-scroll.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/sidebar-project-filter-scroll.spec.ts",
+      "docs/evidence/web-183.md"
+    ]
   },
   {
     "id": "WEB-CD4C75F342FF",
@@ -12862,9 +12920,12 @@
     "capability": "new-workspace-navigation-guard.spec.ts",
     "source": "paseo/packages/app/e2e/browser/new-workspace-navigation-guard.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/new-workspace-navigation-guard.spec.ts",
+      "docs/evidence/web-182.md"
+    ]
   },
   {
     "id": "WEB-D555B24193E1",
@@ -12880,9 +12941,12 @@
     "capability": "worktree-archive.spec.ts",
     "source": "paseo/packages/app/e2e/browser/worktree-archive.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/worktree-archive.spec.ts",
+      "docs/evidence/archive-182.md"
+    ]
   },
   {
     "id": "WEB-D58D8DFC330D",
@@ -12898,9 +12962,12 @@
     "capability": "sidebar-workspace-mark-unread.spec.ts",
     "source": "paseo/packages/app/e2e/browser/sidebar-workspace-mark-unread.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/sidebar-workspace-mark-unread.spec.ts",
+      "docs/evidence/web-183.md"
+    ]
   },
   {
     "id": "WEB-D609FD3A4142",
@@ -12962,9 +13029,12 @@
     "capability": "split-pane-drag-tracking.spec.ts",
     "source": "paseo/packages/app/e2e/browser/split-pane-drag-tracking.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/split-pane-drag-tracking.spec.ts",
+      "docs/evidence/web-182.md"
+    ]
   },
   {
     "id": "WEB-DE8ED2309FE2",
@@ -13001,9 +13071,12 @@
     "capability": "workspace-agent-title-handoff.spec.ts",
     "source": "paseo/packages/app/e2e/browser/workspace-agent-title-handoff.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/workspace-agent-title-handoff.spec.ts",
+      "docs/evidence/web-182.md"
+    ]
   },
   {
     "id": "WEB-E59FD708BD27",
@@ -13019,9 +13092,12 @@
     "capability": "sidebar-project-name-whitespace.spec.ts",
     "source": "paseo/packages/app/e2e/browser/sidebar-project-name-whitespace.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/sidebar-project-name-whitespace.spec.ts",
+      "docs/evidence/web-183.md"
+    ]
   },
   {
     "id": "WEB-E81F70A9AE0A",
@@ -13115,9 +13191,12 @@
     "capability": "file-explorer-collapse.spec.ts",
     "source": "paseo/packages/app/e2e/browser/file-explorer-collapse.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/file-explorer-collapse.spec.ts",
+      "docs/evidence/web-183.md"
+    ]
   },
   {
     "id": "WEB-F2BF4BD2942B",
@@ -13274,9 +13353,12 @@
     "capability": "sidebar-model-b.spec.ts",
     "source": "paseo/packages/app/e2e/browser/sidebar-model-b.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/sidebar-model-b.spec.ts",
+      "docs/evidence/web-183.md"
+    ]
   },
   {
     "id": "WEB-FE37D933632A",
@@ -16895,9 +16977,13 @@
     "capability": "activity_log",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/agent_resume_journey.py",
+      "tests/agent_resume_codec.mjs",
+      "docs/evidence/wire-182.md"
+    ]
   },
   {
     "id": "WIRE-8A92B598A58C",
@@ -17754,9 +17840,13 @@
     "capability": "permission_resolved",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/claude_permissions_journey.py",
+      "tests/wire_permission_resolution_codec.mjs",
+      "docs/evidence/wire-182.md"
+    ]
   },
   {
     "id": "WIRE-AA831B901C02",

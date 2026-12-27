@@ -13,10 +13,11 @@ remain. A checked-in filename or a matching symbol does not prove behavior.
   [Android 16 x86_64](evidence/android-20261226.md) passed connection, chat,
   relay revocation, keyboard and restart checks with a development signature.
   Terminal captures passed 934 layout and 204 judged identity checks.
-  One flag was not judged by the reference renderer. Android device
+  [Image previews and draft recovery](evidence/mobile-182.md) also passed on
+  the emulator. One flag was not judged by the reference renderer. Android device
   and release qualification, Windows, macOS, Linux ARM64 and iOS remain.
 - Identity and Hub: Keycloak 26.4.7 OIDC and SAML passed against the console.
-  PostgreSQL Hub passed 34 isolated cases with schema 22 and a separate
+  PostgreSQL Hub passed 37 isolated cases including continuation and a separate
   dump/restore drill from schema 21. Live third-party
   webhook and provider delivery still need verification.
 - Commercial: hosted [Stripe sandbox checkout](evidence/stripe-sandbox-20261226.md),
@@ -30,13 +31,16 @@ See [distribution checks](release.md) for the qualification record format.
 The seven-executable Linux archive is one component of the full distribution. Neither a
 local archive nor a green path-filtered workflow is the production release.
 
-## 2026-12-26 candidate
+## 2026-12-27 candidate review
 
-Candidate package `pilsner-linux-x86_64-0.1.0-b962dbec.tar.gz` was built from
+Candidate package `pilsner-linux-x86_64-0.1.0-a13806a6.tar.gz` was built from
 the Meshify release profile. SHA-256:
-`e7a0e99a5f5c8530e7a72947fbe366397a74f20ef5353ec84b2185a550661720`.
+`a5aa3bb9907e62bfd415dff1c2513315478c4187a3cd2cd55cd49c691ed2ca69`.
+The Linux signed-update test installed, upgraded and rolled back using a
+test key. The installed CLI and terminal worker authenticated at each step.
+Rebuild before publication; the candidate predates the archive restore fix.
 
-The current ledger has 1,327 verified, 237 inventoried and 105 excluded rows.
+The current ledger has 1,356 verified, 208 inventoried and 105 excluded rows.
 At `1eb339a1`, GitHub exercised all 156 offline Community journeys and found
 no discrepancies in the 7,261 exported files. See [progress](progress.md)
 for the later changes and integrated verification.

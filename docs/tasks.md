@@ -8,7 +8,11 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
 | M0.08/M0.10 runner and graph | Verified on main | Coordinator | Core run 52017579340 verified the source cache. Run 52020479941 resolved all five Cargo graphs and submitted the snapshot for 0b9e4b15. |
-| M9.10 Community requalification | Verified at 1eb339a1 | Coordinator | Job 160851215783: 7,261 checksums, 29 manifests and 156 journeys passed. Verify the next export after the lock and Explorer fixes. |
+| M9.10 Community requalification | Running at d2b6855b | Coordinator | Job 160851215783: 7,261 checksums, 29 manifests and 156 journeys passed at 1eb339a1. The independent run in community-183 adds the project checkout journey. |
+| M1.02 deployment password | Active | Coordinator | Test launch-only daemon password, explicit client target, private child environments, rotation, reload and local owner access. |
+| M2/M3 archive recovery | Verified locally | Coordinator | d2b6855b: two sockets receive agent updates on archive and restore. Exact resume, stale snapshot, independent restoration, release and retained bytes passed. See archive-restore-184.log. |
+| M5 continuation and replies | Active | Hub worker | 89 SQLite and 37 PostgreSQL checks passed for conversation and key continuation. Verify per-execution limits and required outbound delivery next. |
+| M9.09 Linux release rehearsal | Verified with test key | Coordinator | a13806a6 candidate and signed test install, upgrade and rollback with authenticated worker. See release-readiness.md. |
 | M8.13 signed invoice intake | Verified in sandbox | Coordinator | Hosted Checkout, Stripe CLI forwarding, paid seat increase, offline revisions, stale refusal, account recovery and period-end cancellation passed. See stripe-sandbox-20261226.md. Test clocks and public endpoint remain unqualified. |
 | M0.06/M3 behavioral checks | Active | Wire, desktop and browser workers | Qualify outstanding protocol, packaged desktop and Chromium scenarios in isolated worktrees; attach individual test evidence to the ledger. |
 | M8 paid plan changes | Verified locally | Coordinator | `0bf2733a` advances stored expiration on a paid `subscription_update` and keeps quantity/proration behavior intact. Billing tests and strict Clippy pass. |
@@ -19,7 +23,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M3.05 chat | Verified locally | Client worker and coordinator | Chat scrolling, live Thinking and delegated agent and heartbeat turn boundaries passed; plugin-dependent browser cases stay separate. See chat-browser-156.md. |
 | M5 execution | Verified locally | Hub worker and coordinator | Both frozen clients and 30-event catch-up across the live boundary passed. See hub-execution-catchup-20261226.md and integrated-host-158.log. |
 | M3.07/M3.09 browser verification | Active | Coordinator and workers | See chat-desktop-162.md and browser-permission-159.md. Resolve queue and follow-up timing, file authority and remaining native integrations. |
-| M4.09/M9.07 Android | Active | Coordinator | Relay revocation and reconnect; 934 geometry, 204 glyph, four overhang and three reattach checks; reconnect toast and settings keyboard passed. See android-20261226.md. Continue additional views, physical Android and iOS. |
+| M4.09/M9.07 Android | Active | Desktop worker | Android 16 preview zoom and fit, autocomplete with keyboard and cold draft recovery passed. See mobile-182.md and android-20261226.md. Continue additional native views, physical Android and iOS. |
 | M2/M3 rewind, terminal and timeline | Verified locally | Rust workers and coordinator | 79 Chromium passes plus one plugin skip in browser-156-integrated. Terminal input and turn starts decoded at both pins. See docs/evidence/browser-terminal-20261226.md. |
 | M2 provider updates | Verified with operator fixture | Runtime worker | 24 real wire messages accepted by the pinned decoder. Local owner starts configured commands; live vendor installs remain open. |
 | M9.10 Community export | Active | Coordinator | b029e0c8 passed exact source set (7,232), 29 independent manifests, all Rust tests and 153 offline journeys. Repeat 155 with the new deployment and structured timeline tests at 0f3e6caf. |
@@ -29,7 +33,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 | M8 paid capacity changes | Verified in sandbox | Coordinator | [Hosted checkout to offline import](evidence/stripe-sandbox-20261226.md). Qualify real webhook delivery, cancellation and renewal next. |
 | M9.09 Linux updates | Verified locally | Distribution worker and coordinator | Two distinct signed local test releases, 0.1.0 to 0.1.1. Supervisor upgrade, rotation, preserved PTY and port, cancel and refusal tests in daemon-update-160.log. Signing is a fixture. |
 | M0/M9 release correction | Verified | Coordinator | Private Linux prerelease, corrected notes, manifest and SHA-256. No long soak. See production-release.md and release-readiness.md. |
-| M0.06 ledger audit | Active | Coordinator | 1,327 verified, 105 excluded and 237 inventoried. Next: delayed creation, cross-host grouping, archive undo and outstanding settings journeys. |
+| M0.06 ledger audit | Active | Coordinator | 1,356 verified, 105 excluded and 208 inventoried. Next: configuration, waiting indicators, compact Git actions and remaining native cases. |
 | M1/M2 host isolation and provider adapters | Verified locally | Coordinator and CLI worker | Ambient settings ignored, rotating local tokens, native MCP configuration and admission validation. See host-153-integrated.log, rust-153-focused.log. |
 | M2/M3 setup and recovery | Active | Coordinator and CLI worker | Relay, voice, hostnames and synthetic project history passed. Check tools, provider install, mobile setup, draft checkpoint and long-stream cleanup in Chromium. |
 | M5 Hub sessions and attachments | Verified locally | Hub worker and coordinator | 33 PostgreSQL cases, SQLite route fixtures and private connector staging. Live third-party delivery remains open. |

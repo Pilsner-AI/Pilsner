@@ -1,5 +1,13 @@
 # Integration evidence
 
+## 2026-12-27 UTC: workspace recovery and deployment checks
+
+- The Rust daemon omitted the workspace ID from the agent archive refresh on restore. An isolated client reproduced the missing event after reconnect. With `d2b6855b` the complete pinned host contract and strict daemon Clippy passed (`archive-restore-184.log`). Both sockets receive the same change; a separate, previously archived agent stays archived. The stopped Tailscale fixture also passed without probing the workstation.
+- [Project grouping](evidence/web-182.md) passed twelve delayed navigation and cross-host cases, plus both pinned codecs. [Archive recovery](evidence/archive-182.md) preserved mixed Git state across collision and restart. [Permission resolution](evidence/wire-182.md) reached both client revisions. The integrated application typecheck passed in `app-integrated-182b.log`.
+- [Startup and sidebar](evidence/web-183.md) qualified thirteen complete Chromium specs. [Android](evidence/mobile-182.md) passed image preview, keyboard containment, file autocomplete and cold draft recovery on an existing development APK. The ledger now has 1,356 verified, 208 inventoried and 105 excluded rows.
+- Hub [trigger continuation](evidence/hub-trigger-continuation-20261226.md) passed 89 SQLite and 37 PostgreSQL checks including backup and restore. Live third-party delivery remains separate.
+- The Linux candidate at `a13806a6` is recorded in [release readiness](release-readiness.md). A signed test update exercised installed CLI and authenticated terminal worker at 0.90.1, 0.90.2 and rolled back 0.90.1 (`signed-update-182.log`).
+
 ## 2026-12-26 UTC: Stripe signed delivery
 
 The full [sandbox journey](evidence/stripe-sandbox-20261226.md) passed with
