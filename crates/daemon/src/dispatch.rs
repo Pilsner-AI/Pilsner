@@ -306,6 +306,23 @@ impl Host {
         if action == "agent.create" {
             return Box::pin(self.create_agent_with_attribution(principal, args, key, None)).await;
         }
+        // Pairing polls a complete TLS/WebSocket handshake. Keep that poll
+        // outside the general dispatcher, including for a nested local read.
+        if action == "mcp.host.read" {
+            return Box::pin(self.mcp_host_read(principal, args, key))
+                .await
+                .map_err(|_| anyhow::anyhow!("paired host read unavailable"));
+        }
+        if action == "mcp.host.queue" {
+            return tokio::time::timeout(
+                std::time::Duration::from_secs(9),
+                Box::pin(self.mcp_host_queue(principal, args, key)),
+            )
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .context("paired queue admission not confirmed");
+        }
         Box::pin(self.dispatch_other(principal, action, args, key)).await
     }
 
@@ -597,18 +614,6 @@ impl Host {
         let bool_opt = |key: &str| args[key].as_bool().unwrap_or_default();
         match action {
             "host.directory" => self.host_directory(&principal, &args).await,
-            "mcp.host.read" => self
-                .mcp_host_read(&principal, args, key)
-                .await
-                .map_err(|_| anyhow::anyhow!("paired host read unavailable")),
-            "mcp.host.queue" => tokio::time::timeout(
-                std::time::Duration::from_secs(9),
-                self.mcp_host_queue(&principal, args, key),
-            )
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .context("paired queue admission not confirmed"),
             "script.list" => {
                 self.script_inventory(&principal, string(&args, "workspaceId")?)
                     .await
