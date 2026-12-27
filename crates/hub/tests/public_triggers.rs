@@ -350,14 +350,16 @@ fn postgres_v5_preserves_trigger_revisions_across_backfill_pages() {
         let totals = db
             .query_one(
                 "SELECT version, (SELECT count(*) FROM trigger_revisions),
-                    (SELECT count(*) FROM trigger_implicit_replies)
+                    (SELECT count(*) FROM trigger_implicit_replies),
+                    (SELECT count(*) FROM trigger_session_targets)
              FROM pilsner_hub_schema_version",
                 &[],
             )
             .unwrap();
-        assert_eq!(totals.get::<_, i64>(0), 25);
+        assert_eq!(totals.get::<_, i64>(0), 26);
         assert_eq!(totals.get::<_, i64>(1), 520);
         assert_eq!(totals.get::<_, i64>(2), 0);
+        assert_eq!(totals.get::<_, i64>(3), 0);
     }
 }
 
