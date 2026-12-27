@@ -35,8 +35,7 @@ test("bounds a tall inline diagram", async ({ page }) => {
     repoPrefix: "mermaid-tall-",
     title: "Tall Mermaid",
     featureValues: {
-      mockStreamingAssistantResponse: diagram,
-      mockStreamingAssistantIntervalMs: 10,
+      mockAssistantResponse: diagram,
     },
   });
   try {
