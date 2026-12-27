@@ -1,7 +1,13 @@
-import type { BrowserWindow } from "electron";
+import { EventEmitter } from "node:events";
+import { app, type BrowserWindow, powerMonitor } from "electron";
 import { describe, expect, it, vi } from "vitest";
 
 import { setupDarwinCompositorWatchdog, shouldRecoverFromFrameStall } from ".";
+
+vi.mock("electron", async () => {
+  const { EventEmitter } = await import("node:events");
+  return { app: { getAppMetrics: vi.fn(() => []) }, powerMonitor: new EventEmitter() };
+});
 
 describe("compositor-watchdog", () => {
   it.skipIf(process.platform === "darwin")("does not probe or install timers off macOS", () => {
@@ -16,6 +22,44 @@ describe("compositor-watchdog", () => {
     } finally {
       installTimer.mockRestore();
     }
+  });
+
+  it("coalesces pending probes and ignores a result queued before the window hid", async () => {
+    const originalPlatform = process.platform;
+    Object.defineProperty(process, "platform", { value: "darwin" });
+    vi.useFakeTimers();
+    const metrics = vi.mocked(app.getAppMetrics);
+    metrics.mockClear();
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const result = { visibilityState: "visible", producedFrame: false };
+    let complete!: (value: typeof result) => void;
+    const executeJavaScript = vi.fn(async () => result)
+      .mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+    const fixture = Object.assign(new EventEmitter(), {
+      isDestroyed: () => false,
+      isVisible: () => true,
+      isMinimized: () => false,
+      webContents: { executeJavaScript },
+    });
+    try {
+      setupDarwinCompositorWatchdog(fixture as unknown as BrowserWindow);
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(executeJavaScript).toHaveBeenCalledTimes(1);
+      fixture.emit("hide");
+      complete(result);
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(executeJavaScript).toHaveBeenCalledTimes(3);
+      expect(metrics).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(metrics).toHaveBeenCalledTimes(1);
+    } finally {
+      fixture.emit("closed");
+      vi.useRealTimers();
+      warning.mockRestore();
+      Object.defineProperty(process, "platform", { value: originalPlatform });
+    }
+    expect(powerMonitor.listenerCount("lock-screen")).toBe(0);
+    expect(powerMonitor.listenerCount("unlock-screen")).toBe(0);
   });
 
   describe("shouldRecoverFromFrameStall", () => {

@@ -82,6 +82,13 @@ export function setupDarwinCompositorWatchdog(win: BrowserWindow): void {
   let lastRecoveryAt = 0;
   let consecutiveRecoveries = 0;
   let screenLocked = false;
+  let probePending = false;
+  let visibilityEpoch = 0;
+
+  const resetVisibility = () => {
+    visibilityEpoch += 1;
+    stalledChecks = 0;
+  };
 
   const recoverCompositor = async () => {
     recovering = true;
@@ -105,7 +112,7 @@ export function setupDarwinCompositorWatchdog(win: BrowserWindow): void {
   };
 
   const probeFrameProduction = async () => {
-    if (win.isDestroyed() || recovering) {
+    if (win.isDestroyed() || recovering || probePending) {
       return;
     }
     // A freeze is only meaningful, and only distinguishable from a normal idle
@@ -117,9 +124,23 @@ export function setupDarwinCompositorWatchdog(win: BrowserWindow): void {
     }
 
     let result: { producedFrame?: unknown; visibilityState?: unknown } | null;
+    const epoch = visibilityEpoch;
+    probePending = true;
     try {
       result = await win.webContents.executeJavaScript(FRAME_PROBE_SOURCE);
     } catch {
+      return;
+    } finally {
+      probePending = false;
+    }
+    // A late result cannot count after a lock, minimize, hide, or window close.
+    if (
+      epoch !== visibilityEpoch ||
+      win.isDestroyed() ||
+      screenLocked ||
+      !win.isVisible() ||
+      win.isMinimized()
+    ) {
       return;
     }
     if (!result || result.visibilityState !== "visible") {
@@ -148,16 +169,19 @@ export function setupDarwinCompositorWatchdog(win: BrowserWindow): void {
   const probeTimer = setInterval(() => void probeFrameProduction(), FRAME_PROBE_INTERVAL_MS);
   const handleScreenLocked = () => {
     screenLocked = true;
-    stalledChecks = 0;
+    resetVisibility();
   };
   const handleScreenUnlocked = () => {
     screenLocked = false;
-    stalledChecks = 0;
+    resetVisibility();
   };
   powerMonitor.on("lock-screen", handleScreenLocked);
   powerMonitor.on("unlock-screen", handleScreenUnlocked);
 
+  win.on("hide", resetVisibility);
+  win.on("minimize", resetVisibility);
   win.once("closed", () => {
+    resetVisibility();
     clearInterval(probeTimer);
     powerMonitor.off("lock-screen", handleScreenLocked);
     powerMonitor.off("unlock-screen", handleScreenUnlocked);
