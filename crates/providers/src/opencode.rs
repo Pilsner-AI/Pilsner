@@ -27,6 +27,14 @@ fn session_id(value: &str) -> bool {
 }
 
 async fn session_command(request: &LaunchRequest, args: &[&str]) -> Result<Value, ProviderError> {
+    let bytes = read_cli(request, args).await?;
+    if args.first() == Some(&"session") && bytes.iter().all(|b| b.is_ascii_whitespace()) {
+        return Ok(Value::Array(vec![]));
+    }
+    serde_json::from_slice(&bytes).map_err(|_| invalid_session())
+}
+
+pub async fn read_cli(request: &LaunchRequest, args: &[&str]) -> Result<Vec<u8>, ProviderError> {
     let (mut command, program) = provider_command(request)?;
     let mut child = command
         .args(&request.args)
@@ -50,13 +58,47 @@ async fn session_command(request: &LaunchRequest, args: &[&str]) -> Result<Value
         if bytes.len() > SESSION_BYTES || !child.wait().await?.success() {
             return Err(invalid_session());
         }
-        if args.first() == Some(&"session") && bytes.iter().all(|b| b.is_ascii_whitespace()) {
-            return Ok(Value::Array(vec![]));
-        }
-        serde_json::from_slice(&bytes).map_err(|_| invalid_session())
+        Ok(bytes)
     })
     .await
     .map_err(|_| ProviderError::Timeout)?
+}
+
+pub async fn start_session_server(
+    request: &LaunchRequest,
+    port: u16,
+    password: &str,
+) -> Result<Child, ProviderError> {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let (mut command, program) = provider_command(request)?;
+    let mut child = command
+        .args(&request.args)
+        .env("PWD", &request.cwd)
+        .env("OPENCODE_SERVER_USERNAME", "opencode")
+        .env("OPENCODE_SERVER_PASSWORD", password)
+        .args([
+            "--pure",
+            "serve",
+            "--hostname",
+            "127.0.0.1",
+            "--port",
+            &port.to_string(),
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|source| ProviderError::Spawn { program, source })?;
+    let output = child.stdout.take().ok_or_else(invalid_session)?;
+    let mut output = BufReader::new(output.take(1024));
+    let mut line = String::new();
+    timeout(Duration::from_secs(10), output.read_line(&mut line))
+        .await
+        .map_err(|_| ProviderError::Timeout)??;
+    if line.trim() != format!("opencode server listening on http://127.0.0.1:{port}") {
+        return Err(invalid_session());
+    }
+    Ok(child)
 }
 
 fn invalid_session() -> ProviderError {

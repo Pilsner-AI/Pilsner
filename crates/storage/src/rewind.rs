@@ -63,12 +63,84 @@ impl Store {
         key: &str,
         target: i64,
     ) -> Result<Option<Rewind>> {
+        self.reserve_provider_rewind(agent, key, target, "codex")
+    }
+
+    pub fn reserve_opencode_rewind(
+        &mut self,
+        agent: &str,
+        key: &str,
+        target: i64,
+    ) -> Result<Option<Rewind>> {
+        self.reserve_provider_rewind(agent, key, target, "opencode")
+    }
+
+    fn reserve_provider_rewind(
+        &mut self,
+        agent: &str,
+        key: &str,
+        target: i64,
+        provider: &str,
+    ) -> Result<Option<Rewind>> {
         let tx = self
             .0
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let operation = Self::reserve_rewind_in(&tx, agent, key, target, "codex")?;
+        let operation = Self::reserve_rewind_in(&tx, agent, key, target, provider)?;
         tx.commit()?;
         Ok(operation)
+    }
+
+    pub fn opencode_rewind_prompts(&self, op: &Rewind) -> Result<Vec<String>> {
+        ensure!(
+            op.before <= 256,
+            "OpenCode rewind history exceeds the verification limit"
+        );
+        let head: i64 = self.0.query_row(
+            "SELECT r.head FROM rewinds r JOIN agents a ON a.id=r.agent_id
+             JOIN workspaces w ON w.id=a.workspace_id
+             WHERE r.agent_id=?1 AND r.request_key=?2 AND r.target=?3 AND r.status IN ('pending','unknown')
+               AND a.provider='opencode' AND a.session_id=r.original_session AND r.original_session=?4
+               AND NOT EXISTS (
+                   SELECT 1 FROM agents other JOIN workspaces ow ON ow.id=other.workspace_id
+                   WHERE other.id<>a.id AND ow.cwd=w.cwd AND (other.status IN ('running','initializing')
+                     OR EXISTS(SELECT 1 FROM rewinds pending WHERE pending.agent_id=other.id
+                               AND pending.status IN ('pending','unknown')))
+               )
+               AND r.head=(SELECT max(seq) FROM timeline WHERE agent_id=a.id)",
+            params![op.agent,op.key,op.target,op.source], |row| row.get(0),
+        ).context("OpenCode rewind needs an unchanged timeline and no other active agent in the checkout")?;
+        let segment = crate::provider_switch::active_segment(&self.0, &op.agent)?;
+        let mut query = self.0.prepare_cached(
+            "SELECT seq, json_extract(data,'$.text') FROM timeline
+             WHERE agent_id=?1 AND seq>?2 AND seq<=?3 AND retired_by IS NULL
+               AND kind='user_message' AND json_extract(data,'$.steered') IS NOT 1 ORDER BY seq LIMIT 257",
+        )?;
+        let mut rows = query.query(params![op.agent, segment, head])?;
+        let mut prompts = Vec::new();
+        let mut bytes = 0usize;
+        let mut found = false;
+        while let Some(row) = rows.next()? {
+            let seq: i64 = row.get(0)?;
+            let prompt: String = row.get(1)?;
+            bytes = bytes.saturating_add(prompt.len());
+            ensure!(
+                bytes <= 2 * 1024 * 1024 && prompts.len() < op.before as usize,
+                "OpenCode rewind history exceeds the verification limit"
+            );
+            if seq == op.target {
+                found = true;
+                ensure!(
+                    prompts.len() == (op.before - op.remove) as usize,
+                    "OpenCode prompt boundary changed"
+                );
+            }
+            prompts.push(prompt);
+        }
+        ensure!(
+            found && prompts.len() == op.before as usize,
+            "OpenCode prompt history changed"
+        );
+        Ok(prompts)
     }
 
     /// The Mock provider never edits a file. Validate the same active prompt

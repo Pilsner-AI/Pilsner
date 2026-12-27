@@ -17,6 +17,9 @@ import { createTempGitRepo } from "./workspace";
 
 export const reasoningModel = "fixture/reasoning";
 export const plainModel = "fixture/plain";
+export const rewindFilePrompt = "Create the OpenCode fixture rewind file.";
+export const rewindFileName = "qa.txt";
+export const rewindFileContents = "OpenCode fixture write.\n";
 export const replyText = (model: string) => `Loopback reply from ${model}`;
 
 export async function startOpenCodeLoopback({ warmCatalog = true } = {}) {
@@ -48,6 +51,9 @@ export async function startOpenCodeLoopback({ warmCatalog = true } = {}) {
       const prompts = input.messages.filter((m: { role: string }) => m.role === "user")
         .map((m: { content: unknown }) => typeof m.content === "string" ? m.content : JSON.stringify(m.content));
       requests.push({ model: input.model, reasoning: input.reasoning_effort, prompts });
+      const shouldWrite = input.stream && input.messages.at(-1)?.role === "user"
+        && prompts.at(-1)?.includes(rewindFilePrompt)
+        && input.tools?.some((tool: { function?: { name?: string } }) => tool.function?.name === "write");
       const answer = replyText(input.model);
       const packet = { id: "chatcmpl-fixture", model: input.model, created: 0 };
       if (input.stream) {
@@ -58,8 +64,19 @@ export async function startOpenCodeLoopback({ warmCatalog = true } = {}) {
             choices: [{ index: 0, delta, finish_reason }],
           })}\n\n`,
         );
-        chunk({ role: "assistant", content: answer }, null);
-        chunk({}, "stop");
+        if (shouldWrite) {
+          chunk({ role: "assistant", tool_calls: [{
+            index: 0, id: "fixture_write", type: "function", function: {
+              name: "write", arguments: JSON.stringify({
+                filePath: path.join(repo.path, rewindFileName), content: rewindFileContents,
+              }),
+            },
+          }] }, null);
+          chunk({}, "tool_calls");
+        } else {
+          chunk({ role: "assistant", content: answer }, null);
+          chunk({}, "stop");
+        }
         response.end("data: [DONE]\n\n");
       } else {
         response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({

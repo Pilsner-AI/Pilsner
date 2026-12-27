@@ -327,6 +327,10 @@ impl Host {
             let controls = catalog.cached_controls(provider, &context, snapshot["model"].as_str());
             let mock_rewind = !snapshot["archivedAt"].is_string()
                 && catalog.enabled_adapter(provider) == Some(pilsner_catalog::Adapter::Mock);
+            let opencode_rewind = provider == "opencode"
+                && !self.remote_listener
+                && !snapshot["archivedAt"].is_string()
+                && catalog.enabled_adapter(provider) == Some(pilsner_catalog::Adapter::Opencode);
             let mut projected = provider_options::fields(&controls, &snapshot["options"]);
             snapshot["controls"] = projected["controls"].take();
             snapshot["features"] = projected["features"].take();
@@ -334,6 +338,9 @@ impl Host {
             if mock_rewind {
                 snapshot["capabilities"]["supportsRewindConversation"] = json!(true);
                 snapshot["capabilities"]["supportsRewindFiles"] = json!(true);
+                snapshot["capabilities"]["supportsRewindBoth"] = json!(true);
+            }
+            if opencode_rewind {
                 snapshot["capabilities"]["supportsRewindBoth"] = json!(true);
             }
             snapshot["availableModes"] = json!(modes);
