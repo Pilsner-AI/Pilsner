@@ -368,18 +368,27 @@ impl ForgeClient {
         let sha = std::str::from_utf8(&resolved.stdout)?.trim();
         ensure!(parse::valid_sha(sha), "invalid local HEAD");
         // A matching branch alone could refer to a fork's change request.
-        let list = self.list(repo, cwd, State::Open, 100).await?;
-        let mut matching = list
-            .into_iter()
-            .filter(|v| v.head_ref_name == branch && v.head_sha.as_deref() == Some(sha));
-        let Some(entry) = matching.next() else {
-            return Ok(None);
-        };
-        ensure!(
-            matching.next().is_none(),
-            "multiple change requests share this branch; select a request number"
-        );
-        self.inspect(repo, cwd, entry.number).await.map(Some)
+        for state in [State::Open, State::All] {
+            let mut matching = self.list(repo, cwd, state, 100).await?.into_iter().filter(|v| {
+                v.head_ref_name == branch && v.head_sha.as_deref() == Some(sha)
+                    && (state == State::Open || matches!(v.state, State::Closed | State::Merged))
+            });
+            let Some(entry) = matching.next() else {
+                continue;
+            };
+            ensure!(
+                matching.next().is_none(),
+                "multiple change requests share this branch; select a request number"
+            );
+            let inspected = self.inspect(repo, cwd, entry.number).await?;
+            ensure!(
+                inspected.head_ref_name == branch && inspected.head_sha.as_deref() == Some(sha)
+                    && self.discover(cwd).await?.as_ref() == Some(repo),
+                "change request head changed during status read"
+            );
+            return Ok(Some(inspected));
+        }
+        Ok(None)
     }
 
     /// Updates only title or body. No merge, push, or arbitrary CLI operation.
