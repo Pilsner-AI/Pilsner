@@ -355,6 +355,42 @@ try {
     assert.equal((await observe("snapshot")).type, "browser.automation.response");
     console.log("PASS: explicit unregister drops selection; registering the guest again does not restore it");
 
+    // Hold a real snapshot reply across a same-URL reload in the disposable guest.
+    await app.evaluate(({ webContents }, id) => {
+      const guest = webContents.fromId(id);
+      const original = guest.executeJavaScriptInIsolatedWorld;
+      guest.executeJavaScriptInIsolatedWorld = async function (...args) {
+        guest.executeJavaScriptInIsolatedWorld = original;
+        const result = await original.apply(this, args);
+        globalThis.heldBrowserSnapshot = new Promise(resolve => { globalThis.releaseBrowserSnapshot = resolve; });
+        await globalThis.heldBrowserSnapshot;
+        return result;
+      };
+    }, registration.webContentsId);
+    const pendingSnapshot = observe("snapshot");
+    await app.evaluate(async () => {
+      for (let attempt = 0; !globalThis.releaseBrowserSnapshot && attempt < 200; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      if (!globalThis.releaseBrowserSnapshot) throw new Error("No snapshot reply was held");
+    });
+    const concurrentSnapshot = await page.evaluate(input =>
+      window.paseoDesktop.browser.executeAutomationCommand({
+        type: "browser.automation.execute.request", requestId: "concurrent-snapshot",
+        workspaceId: input.workspaceId, command: { command: "snapshot", args: { browserId: input.browserId } },
+      }, { serverId: input.serverId, uploadRoot: null }), registration);
+    await app.evaluate(async ({ webContents }, id) => {
+      const guest = webContents.fromId(id);
+      await guest.loadURL(guest.getURL());
+      globalThis.releaseBrowserSnapshot();
+      delete globalThis.releaseBrowserSnapshot;
+      delete globalThis.heldBrowserSnapshot;
+    }, registration.webContentsId);
+    assert.equal((await pendingSnapshot).payload.code, "browser_tab_not_found");
+    assert.equal(concurrentSnapshot.error?.code, "browser_denied", JSON.stringify(concurrentSnapshot));
+    assert.equal((await observe("snapshot")).type, "browser.automation.response");
+    console.log("PASS: a reload cancels the old snapshot and fresh observation still works");
+
     const admitted = await page.evaluate(input => {
       const desktop = window.paseoDesktop.browser;
       const wait = (requestId, args) => desktop.executeAutomationCommand({

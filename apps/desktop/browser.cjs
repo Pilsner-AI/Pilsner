@@ -37,6 +37,8 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
   const sessions = new Map();
   const guestPartitions = new Map();
   const guestOwners = new Map();
+  const guestDocumentVersions = new WeakMap();
+  const snapshotsInFlight = new WeakSet();
   const localServerId = () => endpoint()?.serverId;
   const automationEnabled = process.env.PILSNER_DESKTOP_BROWSER_AUTOMATION === "1";
   const actionsEnabled = automationEnabled && process.env.PILSNER_DESKTOP_BROWSER_ACTIONS === "1";
@@ -189,7 +191,12 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
       const invalidateClickSnapshot = () => {
         if (state.clickSnapshot?.guest === guest) state.clickSnapshot = null;
       };
-      guest.on("did-start-navigation", invalidateClickSnapshot);
+      guest.on("did-start-navigation", details => {
+        invalidateClickSnapshot();
+        if (details.isMainFrame) {
+          guestDocumentVersions.set(guest, (guestDocumentVersions.get(guest) ?? 0) + 1);
+        }
+      });
       if (parseBrowserPartition(matching[0])?.route === "host") {
         guest.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
       }
@@ -438,10 +445,17 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
           capturesInFlight.delete(guest);
         }
       }
+      const documentVersion = guestDocumentVersions.get(guest);
+      const sameDocument = () => guestDocumentVersions.get(guest) === documentVersion &&
+        !guest.isLoadingMainFrame();
       const clickSnapshot = state.clickSnapshot;
       const activeWindow = () => BrowserWindow.fromWebContents(event.sender)?.isFocused();
       if (command === "snapshot") {
-        if (state.clickInFlight) return failure("browser_denied", "A browser click is in progress.");
+        if (state.clickInFlight || snapshotsInFlight.has(guest)) {
+          return failure("browser_denied", "Browser input or observation is in progress.");
+        }
+        if (!sameDocument()) return failure("browser_tab_not_found", "The browser document is changing.");
+        snapshotsInFlight.add(guest);
         state.clickSnapshot = null;
       }
       if (command === "click") {
@@ -482,7 +496,7 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
       try {
         const response = await executeAutomationCommand(parsed.data, selectedRegistry,
           { serverId, uploadRoot: null }, { snapshotEngine: state.snapshots });
-        if (selected() === guest) {
+        if (selected() === guest && (command !== "snapshot" || sameDocument())) {
           if (command === "snapshot" && response.ok) state.clickSnapshot = { guest, selectionVersion };
           return response;
         }
@@ -490,6 +504,7 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
         state.snapshots.clearBrowser(id);
         if (selected() === guest) return failure("browser_unknown_error", "The browser tab did not answer.");
       } finally {
+        if (command === "snapshot") snapshotsInFlight.delete(guest);
         if (click) {
           state.clickInFlight = false;
           state.clickSnapshot = null;
