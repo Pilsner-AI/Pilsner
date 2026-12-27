@@ -25,6 +25,9 @@ use std::{
 use tokio::time::timeout;
 
 const SERVER: &str = "srv_paired_fixture";
+// Registry reads and commits may queue behind other jobs on the shared runner.
+// Keep the protocol's own ACK expiry and the no-delivery checks independent.
+const REGISTRY_TIMEOUT: Duration = Duration::from_secs(30);
 const PRIVATE: [&str; 6] = [
     "fixture-password",
     "unpublished-pairing-secret",
@@ -141,9 +144,13 @@ fn redacted(value: &Value) {
 
 async fn request(client: &mut Client, mut body: Value) -> Result<Value> {
     let id = uuid::Uuid::new_v4().to_string();
+    let method = body["type"]
+        .as_str()
+        .context("missing request type")?
+        .to_owned();
     body["requestId"] = json!(id);
     client.send_session(body).await?;
-    timeout(Duration::from_secs(8), async {
+    timeout(REGISTRY_TIMEOUT, async {
         loop {
             let envelope = client.recv().await?;
             redacted(&envelope);
@@ -152,7 +159,8 @@ async fn request(client: &mut Client, mut body: Value) -> Result<Value> {
             }
         }
     })
-    .await?
+    .await
+    .with_context(|| format!("no reply for {method} within {REGISTRY_TIMEOUT:?}"))?
 }
 
 fn refused(frame: &Value, kind: &str, code: Option<&str>) {
@@ -418,7 +426,9 @@ async fn paired_hosts_owner_policy_and_socket_observation_revocation() -> Result
         "hosts.probe.request",
         Some("host_disabled"),
     );
-    let change = timeout(Duration::from_secs(8), observer.recv()).await??;
+    let change = timeout(REGISTRY_TIMEOUT, observer.recv())
+        .await
+        .context("missing update on the retained host directory subscription")??;
     redacted(&change);
     assert_eq!(change["message"]["type"], "hosts.changed");
     assert_eq!(change["message"]["payload"]["subscriptionId"], subscription);
@@ -428,7 +438,9 @@ async fn paired_hosts_owner_policy_and_socket_observation_revocation() -> Result
     );
 
     policy.revoke.store(true, Ordering::SeqCst);
-    let closed = timeout(Duration::from_secs(8), observer.recv()).await?;
+    let closed = timeout(Duration::from_secs(8), observer.recv())
+        .await
+        .context("host directory observation did not close after revocation")?;
     assert!(closed.is_err(), "revoked observation remained connected");
     for socket in [&mut owner, &mut sibling] {
         refused(
@@ -536,7 +548,9 @@ async fn exercise_flow(url: &str, token: &str, policy: &Policy) -> Result<()> {
     feed(&mut client, &held, json!({"type":"ping"})).await?;
     ack(&mut client, &held, 2).await?; // Future credit cannot acknowledge delivery 1.
     feed(&mut client, &sibling, json!({"type":"ping"})).await?;
-    let next = timeout(Duration::from_secs(2), client.recv()).await??;
+    let next = timeout(Duration::from_secs(2), client.recv())
+        .await
+        .context("waiting for sibling pong while first link held credit")??;
     assert_eq!(next["message"]["payload"]["subscriptionId"], sibling);
     assert!(
         timeout(Duration::from_millis(120), client.recv())
@@ -611,5 +625,6 @@ async fn route_event(client: &mut Client, route: &str) -> Result<Value> {
             }
         }
     })
-    .await?
+    .await
+    .context("expected route delivery or close within eight seconds")?
 }
