@@ -1,5 +1,14 @@
 # Integration evidence
 
+## 2026-12-27 UTC: current beta candidate package
+
+- Repackaged the current main commit `2bdb61eda1cb880b55a6e099bf8eaaf7b4e6ac0a`
+  after Codex parity evidence landed.
+- Archive SHA-256: `87d90136a7c0368dbf4b98cbbd14de66daf720ebe026c975f77bb967ad906778`.
+- The production verifier reports five inventoried parity rows plus native,
+  external and commercial qualification records still open.
+- Evidence: [current candidate package](evidence/release-candidate-2bdb61ed.md).
+
 ## 2026-12-27 UTC: Codex browser parity closure
 
 - The Rust host passed the real-Codex tool-call details and out-of-band goal
