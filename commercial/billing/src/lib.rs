@@ -143,6 +143,11 @@ impl Db {
                 invoice TEXT PRIMARY KEY, state TEXT NOT NULL DEFAULT 'queued',
                 failure TEXT
             ) STRICT;
+            CREATE INDEX IF NOT EXISTS inbox_by_state ON inbox(state);
+            CREATE TABLE IF NOT EXISTS reconciliation_scan (
+                id INTEGER PRIMARY KEY CHECK (id=1), position INTEGER NOT NULL,
+                through INTEGER NOT NULL
+            ) STRICT;
             CREATE TABLE IF NOT EXISTS receipts (
                 invoice TEXT PRIMARY KEY, org TEXT NOT NULL REFERENCES accounts(org), receipt TEXT NOT NULL
             ) STRICT;
@@ -489,6 +494,52 @@ impl Db {
             .collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Advance only the scan position, never invoice state. A crash or a
+    /// transient Stripe failure leaves the invoice eligible on the next pass.
+    pub fn next_reconciliation_batch(&self) -> Result<Vec<String>> {
+        let mut db = self.conn()?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (mut position, mut through): (i64, i64) = tx
+            .query_row(
+                "SELECT position,through FROM reconciliation_scan WHERE id=1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?
+            .unwrap_or_default();
+        let mut batch = Vec::new();
+        for _ in 0..2 {
+            if position >= through {
+                // A busy stream of new invoices must not postpone retries indefinitely.
+                position = 0;
+                through = tx.query_row("SELECT coalesce(max(rowid),0) FROM inbox", [], |row| {
+                    row.get(0)
+                })?;
+            }
+            let mut select = tx.prepare(
+                "SELECT rowid,invoice FROM inbox WHERE state='queued'
+                 AND rowid>?1 AND rowid<=?2 ORDER BY rowid LIMIT 100",
+            )?;
+            let mut rows = select.query(params![position, through])?;
+            while let Some(row) = rows.next()? {
+                position = row.get(0)?;
+                batch.push(row.get(1)?);
+            }
+            if batch.len() < 100 {
+                position = through;
+            }
+            if !batch.is_empty() || through == 0 {
+                break;
+            }
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO reconciliation_scan(id,position,through) VALUES(1,?1,?2)",
+            params![position, through],
+        )?;
+        tx.commit()?;
+        Ok(batch)
+    }
+
     pub fn ignore(&self, invoice: &str, reason: &str) -> Result<()> {
         self.conn()?.execute(
             "UPDATE inbox SET state='ignored', failure=?2 WHERE invoice=?1 AND state='queued'",
@@ -774,6 +825,33 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unresolved_invoices_cannot_starve_new_payments_or_lose_retries() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("billing.sqlite");
+        let db = Db::open(&path)?;
+        for index in 0..100 {
+            db.enqueue(&format!("in_awaiting_{index}"))?;
+        }
+        db.enqueue("in_paid")?;
+        let stalled = db.next_reconciliation_batch()?;
+        assert_eq!(stalled.len(), 100);
+        // Simulate a worker exiting before Stripe replies to any of the requests.
+        drop(db);
+        let db = Db::open(&path)?;
+        db.enqueue("in_paid")?;
+        db.enqueue("in_later")?;
+        assert_eq!(db.next_reconciliation_batch()?, ["in_paid"]);
+        db.ignore("in_paid", "fixture settled")?;
+        assert_eq!(db.next_reconciliation_batch()?, stalled);
+        assert_eq!(db.next_reconciliation_batch()?, ["in_later"]);
+        db.ignore("in_later", "fixture settled")?;
+        assert_eq!(db.next_reconciliation_batch()?, stalled);
+        // If a different worker settles the tail, the next scan wraps immediately.
+        assert_eq!(db.next_reconciliation_batch()?, stalled);
+        Ok(())
+    }
 
     #[test]
     fn retirement_rechecks_the_latest_paid_term_and_exact_end_boundary() {

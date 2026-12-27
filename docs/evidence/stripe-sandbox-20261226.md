@@ -53,3 +53,24 @@ seat capacity and enrollment preservation. These exercise an authenticated
 local test listener, not a deployed public webhook endpoint. The restricted
 profile rejects test-clock creation, so automatic renewal used a controlled
 invoice fixture, not a Stripe clock. No live subscription was accessed.
+
+## Provider-created renewal, 2026-12-27 UTC
+
+`stripe-renewal-227.log` passed the complete `--renewal` journey. A short
+trial on the newly purchased test subscription advanced its billing cycle.
+Stripe created a positive `subscription_cycle` invoice. The harness checked
+test mode, organization, customer and subscription before accelerating
+finalization and collection of only that test invoice. The signed CLI
+forwarder and server-side invoice lookup produced a longer three-machine
+term. The offline manager accepted revision three and Stripe confirmed
+cancellation at term end. This covers provider-created renewal and paid
+delivery, not an unattended collection interval or a public webhook.
+
+The first run stopped during reconciliation. A scoped re-fetch of its
+four sandbox invoices recovered three paid receipts and ignored the
+zero-value adjustment. The harness now reports a fixed failure category
+and retries transient reconciliation failures up to three times. The
+production code walks bounded batches with a durable high-water mark so
+100 unresolved invoices cannot hide the next payment or starve retries.
+All ten billing tests and strict Clippy passed in `billing-225.log`,
+including worker restart, duplicate delivery and offline fulfillment.

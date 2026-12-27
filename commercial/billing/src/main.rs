@@ -243,7 +243,7 @@ async fn main() -> Result<()> {
             let config = Config::read(&config)?;
             let client = Client::new(config.stripe.context("Stripe is disabled")?.restricted_key)?;
             let mut failed = 0usize;
-            for invoice in db.pending()? {
+            for invoice in db.next_reconciliation_batch()? {
                 if let Err(error) = client.reconcile(&db, &config.pricing, &invoice).await {
                     eprintln!("{invoice}: {error}");
                     failed += 1;

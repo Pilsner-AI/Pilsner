@@ -34,6 +34,18 @@ def require(condition, message):
 
 def command(arguments, label, *, data=None, timeout=90):
     process = subprocess.run(arguments, capture_output=True, input=data, timeout=timeout, cwd=ROOT)
+    if process.returncode and label == "Authenticated reconciliation":
+        # Full stderr includes invoice identifiers. Only carry fixed diagnostics into evidence.
+        reasons = (
+            "Stripe connection failed", "Stripe returned HTTP", "Stripe response interrupted",
+            "unexpected Stripe response", "invalid paid period", "invalid purchase quantity",
+            "invoice scope mismatch", "invalid invoice scope", "invoice is missing customer",
+            "paid invoice has no payment time", "invoice refers to a different customer",
+            "ambiguous Enterprise invoice lines", "paid invoice terms changed",
+            "UNIQUE constraint failed", "database is locked", "could not open",
+        )
+        reason = next((s for s in reasons if s.encode() in process.stderr), "unknown error")
+        raise RuntimeError(label + ": " + reason)
     if process.returncode and label == "Hosted sandbox form":
         failure = re.search(rb"Sandbox form did not complete at: ([a-z ]+)\n", process.stderr)
         if failure:
@@ -47,6 +59,54 @@ def command(arguments, label, *, data=None, timeout=90):
 def private(path, data):
     with path.open("xb") as output:
         output.write(data if isinstance(data, bytes) else json.dumps(data).encode())
+
+
+def renew_test_subscription(stripe, subscription, org, previous):
+    """Let Stripe create a cycle invoice; accelerate only its draft collection."""
+    def call(method, path, *fields):
+        response = json.loads(command([*stripe, method, path, *fields], "Stripe renewal " + method))
+        require("error" not in response and response.get("livemode") is False,
+                "Sandbox refused renewal operation: " + path.split("/")[2])
+        return response
+
+    path = "/v1/subscriptions/" + subscription
+    original = call("get", path)
+    require(original["id"] == subscription and original["metadata"]["pilsner_organization"] == org
+            and original["status"] == "active" and original["latest_invoice"] == previous,
+            "Refuse to advance a different subscription")
+    # Only the restricted test profile and the subscription created in this run
+    # can reach this path. Never move the host clock or synthesize a paid event.
+    end = int(time.time()) + 100
+    scheduled = call("post", path, "-d", f"trial_end={end}", "-d", "proration_behavior=none")
+    require(scheduled["id"] == subscription and scheduled["status"] == "trialing"
+            and scheduled["trial_end"] == end, "Sandbox did not schedule the new cycle")
+    print("PASS: short sandbox trial scheduled on the test purchase", flush=True)
+    deadline = time.monotonic() + 650
+    while time.monotonic() < deadline:
+        time.sleep(5)
+        if time.time() < end:
+            continue
+        current = call("get", path)
+        require(current["id"] == subscription and current["customer"] == original["customer"]
+                and current["metadata"]["pilsner_organization"] == org, "Renewal scope changed")
+        latest = current["latest_invoice"]
+        if latest in (previous, scheduled["latest_invoice"]):
+            continue
+        require(re.fullmatch(r"in_[A-Za-z0-9]+", latest), "Invalid renewal invoice reference")
+        invoice_path = "/v1/invoices/" + latest
+        bill = call("get", invoice_path)
+        require(bill["id"] == latest and bill["customer"] == original["customer"]
+                and bill["parent"]["subscription_details"]["subscription"] == subscription
+                and bill["billing_reason"] == "subscription_cycle" and bill["amount_due"] > 0,
+                "Not a new billable Stripe subscription cycle")
+        if bill["status"] == "draft":
+            bill = call("post", invoice_path + "/finalize", "-d", "auto_advance=false")
+        if bill["status"] == "open":
+            bill = call("post", invoice_path + "/pay")
+        require(bill["id"] == latest and bill["status"] == "paid" and bill["amount_paid"] > 0,
+                "Stripe did not settle the cycle invoice")
+        return latest
+    raise RuntimeError("No provider-created renewal invoice within deadline")
 
 
 def stop(child):
@@ -161,9 +221,20 @@ def run(args, root, stack):
 
     def paid(quantity, previous=None):
         deadline = time.monotonic() + 95
+        retries = 0
         while time.monotonic() < deadline:
             require(forwarder.poll() is None, "Stripe listener exited")
-            command([*billing, "reconcile", "--config", config], "Authenticated reconciliation")
+            try:
+                command([*billing, "reconcile", "--config", config], "Authenticated reconciliation")
+            except RuntimeError as error:
+                transient = str(error).endswith(("connection failed", "response interrupted",
+                                                 "Stripe returned HTTP", "database is locked"))
+                if not transient or retries == 3:
+                    raise
+                retries += 1
+                print("Retrying queued invoices:", error, flush=True)
+                time.sleep(2 ** retries)
+                continue
             current = api("account")
             if current["paid_machines"] == quantity and current["purchased_invoice"] != previous:
                 require(
@@ -201,7 +272,7 @@ def run(args, root, stack):
                 result["livemode"] is False and result["metadata"]["pilsner_organization"] == org,
                 "Refuse to change another subscription",
             )
-            if not result["cancel_at_period_end"] and result["status"] == "active":
+            if not result["cancel_at_period_end"] and result["status"] in ("active", "trialing", "past_due"):
                 end = json.loads(
                     command(
                         [*stripe, "subscriptions", "update", sub, "-d", "cancel_at_period_end=true"],
@@ -331,6 +402,15 @@ def run(args, root, stack):
             (org, org),
         ).fetchone()
     require(count == 2 and re.fullmatch("sub_[A-Za-z0-9]+", sub), "Unexpected receipt count")
+    if args.renewal:
+        old_end = api("account")["paid_until"]
+        expected = renew_test_subscription(stripe, sub, org, updated)
+        renewed = paid(3, updated)
+        require(renewed == expected and api("account")["paid_until"] > old_end,
+                "Signed delivery did not extend the paid term")
+        deliver(3, 3)
+        print("PASS: Stripe cycle invoice, verified paid event, longer term and offline revision 3",
+              flush=True)
     cleanup()
     end = json.loads(command([*stripe, "subscriptions", "retrieve", sub], "Confirm cancellation"))
     require(
@@ -342,6 +422,8 @@ def run(args, root, stack):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--renewal", action="store_true",
+                        help="exercise a short trial transition and collect Stripe's next sandbox invoice")
     for name in ("profile", "stripe", "billing", "issuer", "management"):
         parser.add_argument("--" + name, type=Path, required=True)
     options = parser.parse_args()
