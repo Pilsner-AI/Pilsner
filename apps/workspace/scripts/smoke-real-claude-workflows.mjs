@@ -112,9 +112,8 @@ try {
   const base = `http://${endpoint.listen}`;
   const open = id => page.goto(`${base}/h/${endpoint.serverId}/workspace/${workspaceId}?open=agent:${id}`);
   await page.goto(base);
-  await page.locator('[data-testid^="sidebar-workspace-row-"]').filter({
-    hasText: "Orchard", visible: true,
-  }).click({ timeout: 30_000 });
+  await page.getByTestId(`sidebar-workspace-row-${endpoint.serverId}:${workspaceId}`)
+    .filter({ visible: true }).click({ timeout: 30_000 });
 
   if (rewindOnly) {
     const { id } = rpc("agent.create", { workspaceId, provider: "claude", model: "haiku",
