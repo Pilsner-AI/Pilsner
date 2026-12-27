@@ -95,7 +95,7 @@ if (process.isMainFrame && initial) {
   Object.assign(desktop, {
     browserHostLabel: "Pilsner Desktop",
     browserAutomationCommands: process.argv.includes("--pilsner-browser-automation")
-      ? ["list_tabs", "snapshot", "wait",
+      ? ["list_tabs", "snapshot", "wait", "screenshot",
         ...(process.argv.includes("--pilsner-browser-actions") ? ["click"] : [])] : ["list_tabs"],
     browser: {
       profilePartition: "persist:paseo-browser",

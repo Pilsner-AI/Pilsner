@@ -147,7 +147,7 @@ async fn browser_inventory_uses_ticket_socket_and_workspace() -> Result<()> {
         "browser_no_host"
     );
     let mut opt_in = register.clone();
-    opt_in["supportedCommands"] = json!(["list_tabs", "snapshot"]);
+    opt_in["supportedCommands"] = json!(["list_tabs", "snapshot", "screenshot"]);
     send(&mut host, opt_in).await?;
     recv(&mut host, "browser.host.register.response").await?;
     for (id, reported_workspace) in [("other-workspace", "wrong"), ("snapshot", workspace)] {
@@ -168,6 +168,37 @@ async fn browser_inventory_uses_ticket_socket_and_workspace() -> Result<()> {
             assert_eq!(
                 reply["message"]["payload"]["result"]["snapshot"],
                 "- heading: Local page"
+            );
+        } else {
+            assert_eq!(reply["message"]["payload"]["code"], "browser_no_host");
+        }
+    }
+    // A one-pixel PNG; the wire must reject inconsistent header dimensions.
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jF2sAAAAASUVORK5CYII=";
+    for width in [400, 1] {
+        let id = format!("screenshot-{width}");
+        owner
+            .send_session(
+                json!({"type":"browser.automation.request","requestId":id,"workspaceId":workspace,
+                "command":{"command":"screenshot","args":{"browserId":browser,"fullPage":false}}}),
+            )
+            .await?;
+        let request = recv(&mut host, "browser.automation.execute.request").await?;
+        assert_eq!(request["message"]["command"]["command"], "screenshot");
+        send(
+            &mut host,
+            json!({"type":"browser.automation.execute.response","payload":{
+                "requestId":request["message"]["requestId"],"ok":true,"result":{
+                    "command":"screenshot","browserId":browser,"mimeType":"image/png",
+                    "dataBase64":png,"width":width,"height":1,"unrelated":"omitted"}}}),
+        )
+        .await?;
+        let reply = owner_reply(&mut owner, &id).await?;
+        if width == 1 {
+            assert_eq!(
+                reply["message"]["payload"]["result"],
+                json!({"command":"screenshot","browserId":browser,"mimeType":"image/png",
+                    "dataBase64":png,"width":1,"height":1})
             );
         } else {
             assert_eq!(reply["message"]["payload"]["code"], "browser_no_host");

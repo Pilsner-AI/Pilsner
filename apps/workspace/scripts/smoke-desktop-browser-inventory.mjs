@@ -24,10 +24,28 @@ env.PILSNER_DESKTOP_BROWSER_AUTOMATION = observeEnabled ? "1" : "0";
 env.PILSNER_DESKTOP_BROWSER_ACTIONS = mode === "--click" ? "1" : "0";
 const cli = (...args) => JSON.parse(execFileSync(binary, ["--home", home, "--json", ...args],
   { env, timeout: 20000, encoding: "utf8" }));
-const guest = createServer((_request, response) => {
+const guest = createServer((request, response) => {
   response.setHeader("Content-Type", "text/html");
+  if (request.url === "/noise") {
+    response.end(`<!doctype html><title>Oversize screenshot fixture</title>
+      <canvas width="700" height="550"></canvas><script>
+      const context = document.querySelector("canvas").getContext("2d");
+      const image = context.createImageData(700, 550);
+      for (let i = 0; i < image.data.length; i += 4) {
+        image.data[i] = Math.random() * 256;
+        image.data[i + 1] = Math.random() * 256;
+        image.data[i + 2] = Math.random() * 256;
+        image.data[i + 3] = 255;
+      }
+      context.putImageData(image, 0, 0);
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        document.body.append("Noise frame is ready");
+      }));
+      </script>`);
+    return;
+  }
   response.end(`<!doctype html><title>Disposable browser inventory fixture</title>
-    <h1>Local page</h1><button>Fixture control</button><input type=password value=fixture-password><p></p>
+    <style>html{background:#159652}</style><h1>Local page</h1><button>Fixture control</button><input type=password value=fixture-password><p></p>
     <script>document.querySelector("button").addEventListener("click", event => {
       document.querySelector("p").textContent = event.isTrusted ? "Trusted click received" : "Untrusted click received";
     });</script>`);
@@ -46,7 +64,7 @@ try {
   guest.listen(0, "127.0.0.1");
   await once(guest, "listening");
   const localUrl = `http://127.0.0.1:${guest.address().port}/fixture`;
-  app = await _electron.launch({ executablePath: desktop, env, timeout: 45000 });
+  app = await _electron.launch({ executablePath: desktop, args: ["--ozone-platform=x11"], env, timeout: 45000 });
   const page = await app.firstWindow();
   page.setDefaultTimeout(30000);
   const { listen, serverId } = JSON.parse(readFileSync(join(home, "runtime/endpoint.json"), "utf8"));
@@ -116,7 +134,8 @@ try {
   });
   if (!observeEnabled) {
     assert.equal((await observe("snapshot")).payload.code, "browser_no_host");
-    console.log("PASS: the Desktop does not advertise or serve snapshots by default");
+    assert.equal((await observe("screenshot")).payload.code, "browser_no_host");
+    console.log("PASS: the Desktop does not advertise or serve snapshots or screenshots by default");
   } else {
     const snapshot = await observe("snapshot");
     assert.equal(snapshot.type, "browser.automation.response");
@@ -132,6 +151,27 @@ try {
     assert.equal((await observe("wait", { url: "/fixture", timeoutMs: 200 })).payload.result?.matched, "url");
     assert.equal((await observe("wait", { text: "Absent", timeoutMs: 100 })).payload.code, "browser_timeout");
     console.log("PASS: Rust relays a real ARIA snapshot plus bounded text and URL waits");
+    const capture = await observe("screenshot", { fullPage: false });
+    const image = capture.payload.result;
+    assert.equal(capture.type, "browser.automation.response");
+    assert.equal(image?.mimeType, "image/png", JSON.stringify(capture.payload));
+    assert.equal(image.browserId, browserId);
+    const png = Buffer.from(image.dataBase64, "base64");
+    assert.ok(png.length > 0 && png.length <= 180 * 1024);
+    assert.equal(png.readUInt32BE(16), image.width);
+    assert.equal(png.readUInt32BE(20), image.height);
+    const pixel = await page.evaluate(async base64 => {
+      const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0));
+      const picture = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+      const canvas = new OffscreenCanvas(picture.width, picture.height);
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(picture, 0, 0);
+      return [...ctx.getImageData(picture.width - 4, picture.height - 4, 1, 1).data];
+    }, image.dataBase64);
+    assert.deepEqual(pixel, [21, 150, 82, 255]);
+    console.log("PASS: Rust relays real selected guest viewport pixels in a bounded PNG");
+    assert.equal((await observe("screenshot", { fullPage: true })).payload.code, "invalid_request");
+    assert.equal((await observe("screenshot", {}, other.id)).payload.code, "browser_tab_not_found");
     const ref = /button "Fixture control".*(@e\d+)/.exec(result.snapshot)?.[1];
     assert.ok(ref);
     if (mode === "--click") {
@@ -161,14 +201,20 @@ try {
     const crossHost = await page.evaluate(({ workspaceId, browserId, serverId }) =>
       window.paseoDesktop.browser.executeAutomationCommand({
         type: "browser.automation.execute.request", requestId: "foreign", workspaceId,
-        command: { command: "snapshot", args: { browserId } },
+        command: { command: "screenshot", args: { browserId } },
       }, { serverId: serverId + "-foreign", uploadRoot: null }),
     { workspaceId: target.id, browserId, serverId });
     assert.equal(crossHost.error.code, "browser_denied");
+    await address.fill(localUrl.replace(/\/fixture$/, "/noise"));
+    await address.press("Enter");
+    const ready = await observe("wait", { text: "Noise frame is ready", timeoutMs: 2500 });
+    assert.equal(ready.payload.result?.matched, "text");
+    assert.equal((await observe("screenshot")).payload.code, "screenshot_no_frame");
     await page.locator('[data-testid^="sidebar-workspace-row-"]').filter({ hasText: "Garden", visible: true }).first().click();
     await address.waitFor({ state: "hidden" });
     assert.equal((await observe("snapshot")).payload.code, "browser_tab_not_found");
-    console.log("PASS: other workspaces, other hosts, hidden tabs and arbitrary script requests are refused");
+    assert.equal((await observe("screenshot")).payload.code, "browser_tab_not_found");
+    console.log("PASS: other workspaces, other hosts, hidden tabs, oversized frames, full-page capture and arbitrary script requests are refused");
   }
 } finally {
   socket?.close();

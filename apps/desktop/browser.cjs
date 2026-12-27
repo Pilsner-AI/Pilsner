@@ -8,6 +8,8 @@ const browserId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a
 const valid = (value, re) => typeof value === "string" && re.test(value);
 const CAPTURE_EDGE = 4096;
 const CAPTURE_PIXELS = 4194304;
+// Base64 and the response envelope must fit the daemon's 256 KiB frame cap.
+const AUTOMATION_PNG_BYTES = 180 * 1024;
 const validSize = (width, height) => width > 0 && height > 0 &&
   width <= CAPTURE_EDGE && height <= CAPTURE_EDGE && width * height <= CAPTURE_PIXELS;
 function urlAllowed(value) {
@@ -38,6 +40,7 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
   const localServerId = () => endpoint()?.serverId;
   const automationEnabled = process.env.PILSNER_DESKTOP_BROWSER_AUTOMATION === "1";
   const actionsEnabled = automationEnabled && process.env.PILSNER_DESKTOP_BROWSER_ACTIONS === "1";
+  const capturesInFlight = new WeakSet();
   const registry = new PaseoBrowserWebviewRegistry();
   const keyboard = new BrowserKeyboard(registry);
   const pendingOpens = new PendingBrowserWindowOpenRequests();
@@ -365,13 +368,16 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
     }
     const command = request.command?.command;
     if (command !== "list_tabs") {
-      if (!automationEnabled || !["snapshot", "wait", "click"].includes(command) ||
+      if (!automationEnabled || !["snapshot", "wait", "screenshot", "click"].includes(command) ||
           (command === "click" && !actionsEnabled)) {
         return failure("browser_unsupported", "This browser command is unavailable.");
       }
       const parsed = BrowserAutomationExecuteRequestSchema.safeParse(request);
       if (!parsed.success) return failure("browser_denied", "Invalid browser request.");
       const args = parsed.data.command.args;
+      if (command === "screenshot" && args.fullPage) {
+        return failure("browser_unsupported", "Only a viewport screenshot is available.");
+      }
       const id = args.browserId;
       if (!valid(id, browserId) || (command === "wait" &&
           ((args.text?.length ?? args.url?.length ?? 0) > 512 || (args.timeoutMs ?? 0) > 5000)) ||
@@ -396,6 +402,36 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
       };
       const guest = selected();
       if (!guest) return failure("browser_tab_not_found", "Select the browser tab in its workspace first.");
+      if (command === "screenshot") {
+        const noFrame = () => failure("screenshot_no_frame", "No viewport image fits the capture limits.");
+        if (guest.isLoadingMainFrame() || capturesInFlight.has(guest)) return noFrame();
+        const url = guest.getURL();
+        let navigated = false;
+        const invalidate = () => { navigated = true; };
+        capturesInFlight.add(guest);
+        guest.on("did-start-navigation", invalidate);
+        try {
+          const image = await guest.capturePage();
+          if (selected() !== guest || navigated || guest.getURL() !== url) {
+            return failure("browser_tab_not_found", "The browser selection changed.");
+          }
+          const { width, height } = image.getSize(1);
+          if (image.isEmpty() || !validSize(width, height)) return noFrame();
+          // Encode the same scale as getSize so the PNG header matches the result.
+          const data = image.toPNG({ scaleFactor: 1 });
+          if (data.length === 0 || data.length > AUTOMATION_PNG_BYTES) return noFrame();
+          return { requestId, ok: true, result: { command, browserId: id,
+            mimeType: "image/png", dataBase64: data.toString("base64"), width, height } };
+        } catch {
+          if (selected() !== guest || navigated) {
+            return failure("browser_tab_not_found", "The browser selection changed.");
+          }
+          return noFrame();
+        } finally {
+          guest.removeListener("did-start-navigation", invalidate);
+          capturesInFlight.delete(guest);
+        }
+      }
       const clickSnapshot = state.clickSnapshot;
       const activeWindow = () => BrowserWindow.fromWebContents(event.sender)?.isFocused();
       if (command === "snapshot") {

@@ -1,6 +1,7 @@
 //! Desktop ticket registrations and workspace-scoped browser requests.
 use super::*;
 use access::Principal;
+use base64::{Engine, engine::general_purpose::STANDARD};
 use std::{collections::BTreeMap, sync::Mutex};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::timeout;
@@ -11,6 +12,7 @@ pub(super) const LIST: &str = "browser.tabs.list.request";
 pub(super) const AUTOMATION: &str = "browser.automation.request";
 const LIMIT: usize = 8;
 const TIMEOUT: Duration = Duration::from_secs(15);
+const SCREENSHOT_PNG_LIMIT: usize = 180 * 1024;
 
 #[derive(Default)]
 pub(crate) struct Broker(Mutex<BTreeMap<String, BrowserHost>>);
@@ -20,6 +22,7 @@ struct BrowserHost {
     snapshot: bool,
     wait: bool,
     click: bool,
+    screenshot: bool,
 }
 
 impl BrowserHost {
@@ -29,6 +32,7 @@ impl BrowserHost {
             "snapshot" => self.snapshot,
             "wait" => self.wait,
             "click" => self.click,
+            "screenshot" => self.screenshot,
             _ => false,
         }
     }
@@ -83,6 +87,9 @@ fn error(kind: &str, id: &Value, code: &str) -> Value {
         "unsupported_capability" => "This browser host must support tab inventory.",
         "browser_tab_not_found" => "Select the browser tab in its workspace first.",
         "browser_timeout" => "The desktop browser did not respond before the deadline.",
+        "screenshot_no_frame" => {
+            "The selected browser tab returned no image within capture limits."
+        }
         "browser_unknown_error" => "The selected browser tab could not complete the request.",
         "browser_stale_ref" => "Take a fresh snapshot before clicking that browser element.",
         "browser_denied" => "The selected tab cannot receive browser input right now.",
@@ -158,6 +165,7 @@ impl Socket {
                 snapshot: commands.iter().any(|item| item == "snapshot"),
                 wait: commands.iter().any(|item| item == "wait"),
                 click: commands.iter().any(|item| item == "click"),
+                screenshot: commands.iter().any(|item| item == "screenshot"),
             },
         );
         self.0 = Some(Registration {
@@ -269,6 +277,13 @@ fn automation_command(command: &Value) -> Option<Value> {
     match name {
         "snapshot" if args.len() == 1 => Some(command.clone()),
         "click" if args.len() == 2 && valid_ref(&command["args"]["ref"]) => Some(command.clone()),
+        "screenshot"
+            if args.len() == 1
+                || (args.len() == 2
+                    && args.get("fullPage").and_then(Value::as_bool) == Some(false)) =>
+        {
+            Some(command.clone())
+        }
         "wait" => {
             let count = ["text", "url"]
                 .into_iter()
@@ -441,6 +456,11 @@ async fn collect_automation(
         if payload["ok"] != true {
             match payload["error"]["code"].as_str() {
                 Some("browser_timeout") => failure = "browser_timeout",
+                Some("screenshot_no_frame")
+                    if name == "screenshot" && failure != "browser_timeout" =>
+                {
+                    failure = "screenshot_no_frame";
+                }
                 Some("browser_tab_not_found" | "browser_tab_closed")
                     if failure == "browser_no_host" =>
                 {
@@ -475,6 +495,11 @@ async fn collect_automation(
                 continue;
             }
             json!({"command":name,"browserId":browser,"ref":reference})
+        } else if name == "screenshot" {
+            let Some(clean) = screenshot_result(result, browser) else {
+                continue;
+            };
+            clean
         } else {
             let Some(snapshot) = result["snapshot"]
                 .as_str()
@@ -513,4 +538,33 @@ async fn collect_automation(
         }
     }
     matched.ok_or(failure)
+}
+
+fn screenshot_result(result: &Value, browser: &Value) -> Option<Value> {
+    if result["mimeType"] != "image/png" {
+        return None;
+    }
+    let width = result["width"]
+        .as_u64()
+        .filter(|n| (1..=4096).contains(n))?;
+    let height = result["height"]
+        .as_u64()
+        .filter(|n| (1..=4096).contains(n))?;
+    if width * height > 4_194_304 {
+        return None;
+    }
+    let data = result["dataBase64"]
+        .as_str()
+        .filter(|s| s.len() <= SCREENSHOT_PNG_LIMIT * 4 / 3)?;
+    let png = STANDARD.decode(data).ok()?;
+    if !png.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR")
+        || png.get(16..20)? != (width as u32).to_be_bytes()
+        || png.get(20..24)? != (height as u32).to_be_bytes()
+    {
+        return None;
+    }
+    Some(
+        json!({"command":"screenshot","browserId":browser,"mimeType":"image/png",
+        "dataBase64":data,"width":width,"height":height}),
+    )
 }
