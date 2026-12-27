@@ -105,6 +105,8 @@ export async function archiveContract({ listen, hello, cli, cwd, workspaceId }) 
 
     let firstCursor = cursor(firstWs.sync);
     let secondCursor = cursor(secondWs.sync);
+    let firstAgentCursor = updateCursor(agentOnFirst);
+    let secondAgentCursor = updateCursor(agentOnSecond);
     for (const workspace of [alpha, beta]) {
       assert.equal(cli("workspace", "archive", workspace.id).archived, true);
       archivedWorkspaces.add(workspace.id);
@@ -120,6 +122,15 @@ export async function archiveContract({ listen, hello, cli, cwd, workspaceId }) 
       if (workspace === alpha) {
         assert.ok(archive.agents.some(item => item.id === known.id && item.title === known.title));
         assert.ok(archive.agents.some(item => item.id === keeper.id && item.title === keeper.title));
+        const [firstArchived, secondArchived] = await Promise.all([
+          update(first, agentUpdate, firstAg.subscriptionId, firstAgentCursor),
+          update(second, agentUpdate, secondAg.subscriptionId, secondAgentCursor),
+        ]);
+        assert.deepEqual(firstArchived.event, secondArchived.event);
+        assert.deepEqual(firstArchived.event.upserts.map(item => item.value.id), [keeper.id]);
+        assert.deepEqual(firstArchived.event.removals, []);
+        firstAgentCursor = updateCursor(firstArchived);
+        secondAgentCursor = updateCursor(secondArchived);
       }
       firstCursor = updateCursor(left);
       secondCursor = updateCursor(right);
@@ -149,12 +160,14 @@ export async function archiveContract({ listen, hello, cli, cwd, workspaceId }) 
     first.close();
     first = await connection(listen, hello);
     const resumedWs = await openHead(first, workspaceSync, {}, { subscribe: {}, sync: firstCursor });
-    const agentCursor = updateCursor(agentOnFirst);
-    const resumedAg = await openHead(first, agentSync, args, { subscribe: {}, sync: agentCursor });
+    const resumedAg = await openHead(first, agentSync, args, { subscribe: {}, sync: firstAgentCursor });
     assert.notEqual(resumedWs.subscriptionId, firstWs.subscriptionId);
     assert.notEqual(resumedAg.subscriptionId, firstAg.subscriptionId);
     assertExact(resumedWs, firstCursor);
-    assertExact(resumedAg, agentCursor);
+    assertExact(resumedAg, firstAgentCursor);
+    const staleAgents = await openHead(first, agentSync, args, { sync: updateCursor(agentOnFirst) });
+    assert.equal(staleAgents.sync.reason, "cursor_expired");
+    assert.deepEqual(staleAgents.snapshot.items.find(item => item.value.id === known.id)?.value, agentItem);
     const behind = await openHead(first, workspaceSync, {}, { sync: cursor(firstWs.sync) });
     const currentItems = behind.sync.mode === "snapshot" ? behind.snapshot.items : behind.delta.upserts;
     assert.deepEqual(cursor(behind.sync), firstCursor);
@@ -165,14 +178,21 @@ export async function archiveContract({ listen, hello, cli, cwd, workspaceId }) 
     archivedWorkspaces.delete(alpha.id);
     const restored = await update(second, workspaceUpdate, secondWs.subscriptionId, secondCursor);
     assert.ok(restored.event.removals.some(item => item.id === alpha.id));
+    const [firstRestored, secondRestored] = await Promise.all([
+      update(first, agentUpdate, resumedAg.subscriptionId, firstAgentCursor, resumedWs.subscriptionId),
+      update(second, agentUpdate, secondAg.subscriptionId, secondAgentCursor),
+    ]);
+    assert.deepEqual(firstRestored.event, secondRestored.event);
+    assert.deepEqual(firstRestored.event.removals.map(item => item.id), [keeper.id]);
+    assert.deepEqual(firstRestored.event.upserts, []);
     assert.ok((await activeWorkspaces()).includes(alpha.id));
     assert.ok((await activeAgents()).includes(keeper.id));
     assert.ok(!(await activeAgents()).includes(known.id));
     assert.equal(cli("agent", "restore", known.id).archived, false);
     archivedAgents.delete(known.id);
     const [removedOnFirst, removedOnSecond] = await Promise.all([
-      update(first, agentUpdate, resumedAg.subscriptionId, agentCursor, resumedWs.subscriptionId),
-      update(second, agentUpdate, secondAg.subscriptionId, updateCursor(agentOnSecond)),
+      update(first, agentUpdate, resumedAg.subscriptionId, updateCursor(firstRestored), resumedWs.subscriptionId),
+      update(second, agentUpdate, secondAg.subscriptionId, updateCursor(secondRestored)),
     ]);
     assert.deepEqual(removedOnFirst.event, removedOnSecond.event);
     assert.ok(removedOnFirst.event.removals.some(item => item.id === known.id));

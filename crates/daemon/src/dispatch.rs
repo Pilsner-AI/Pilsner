@@ -904,13 +904,12 @@ impl Host {
                         .events
                         .send(json!({"agentId":agent,"kind":"agent_archived"}));
                 }
-                if !agents.is_empty() {
+                // Restore updates the workspace's archive head in the database
+                // without returning individual agents. Wake its subscribers too.
+                if !archive || !agents.is_empty() {
                     let _ = self
                         .events
                         .send(json!({"workspaceChanged":indexed,"archiveChanged":"agents"}));
-                }
-                if !archive {
-                    let _ = self.events.send(json!({"archiveChanged":"agents"}));
                 }
                 Ok(json!({"archived":archive,"archivedAt":archived_at}))
             }
