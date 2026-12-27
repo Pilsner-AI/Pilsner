@@ -147,6 +147,17 @@ impl ForgeClient {
         if result.status.success() {
             return AuthState::Authenticated;
         }
+        // GitHub App installation tokens can call the repository API but are
+        // rejected by `gh auth status` because they have no user identity.
+        // Probe the scoped repository before treating that token as logged out.
+        if repo.forge() == Forge::Github {
+            let path = format!("api repos/{}", repo.project_path());
+            if let Ok(probe) = self.command(tool, cwd, vec![path], None).await {
+                if probe.status.success() {
+                    return AuthState::Authenticated;
+                }
+            }
+        }
         let details = [result.stdout, result.stderr].concat();
         let text = String::from_utf8_lossy(&details).to_ascii_lowercase();
         if [

@@ -39,6 +39,7 @@ type NewWorkspaceDaemonClient = Pick<
   | "listTerminals"
   | "on"
   | "patchDaemonConfig"
+  | "reloadDaemonConfig"
   | "removeProject"
   | "removePlugin"
   | "reloadPlugin"

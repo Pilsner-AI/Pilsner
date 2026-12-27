@@ -16,6 +16,36 @@ import {
   waitForSidebarHydration,
   waitForWorkspaceInSidebar,
 } from "../support/helpers/workspace-ui";
+import { trustRustFixtureWorkspaces } from "../support/helpers/workspace-setup";
+import { syntheticProviderHostConfig } from "../support/helpers/synthetic-provider-host";
+
+if (process.env.PILSNER_E2E_BINARY) {
+  test.use({
+    e2eDaemonConfig: {
+      ...syntheticProviderHostConfig(),
+      forge: {
+        git: "/usr/bin/git",
+        gh: "/usr/bin/gh",
+        allowNetwork: true,
+        allowWrites: true,
+        env: {
+          GH_TOKEN: process.env.GH_TOKEN ?? "",
+          GH_CONFIG_DIR: process.env.GH_CONFIG_DIR ?? "",
+          GH_PROMPT_DISABLED: "1",
+        },
+      },
+    },
+    e2eDaemonEnvironment: {
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_SYSTEM: "/dev/null",
+      GIT_CONFIG_NOSYSTEM: "1",
+      PILSNER_E2E_ISOLATED_GIT_CONFIG: "1",
+      GH_TOKEN: process.env.GH_TOKEN ?? "",
+      GH_CONFIG_DIR: process.env.GH_CONFIG_DIR ?? "",
+      GH_PROMPT_DISABLED: "1",
+    },
+  });
+}
 
 test.describe("Auto-archive after pull request merge", () => {
   test.describe.configure({ retries: 0, timeout: 180_000 });
@@ -66,6 +96,16 @@ async function createMergedPullRequestScenario(): Promise<MergedPullRequestScena
     cleanups.push(() => workspaceClient.close());
     const agentClient = await connectSeedClient();
     cleanups.push(() => agentClient.close());
+    // The Rust worktree route requires the cloned checkout to be registered
+    // and trusted before a change-request worktree can be created.
+    const source = await workspaceClient.createWorkspace({
+      source: { kind: "directory", path: checkout.path },
+    });
+    if (!source.workspace || source.error) {
+      throw new Error(source.error ?? "Failed to register the GitHub checkout");
+    }
+    cleanups.push(() => workspaceClient.removeProject(source.workspace!.projectId));
+    await trustRustFixtureWorkspaces(workspaceClient, source.workspace.id);
     const previousConfig = await workspaceClient.getDaemonConfig();
     await workspaceClient.patchDaemonConfig({ autoArchiveAfterMerge: false });
     cleanups.push(() =>

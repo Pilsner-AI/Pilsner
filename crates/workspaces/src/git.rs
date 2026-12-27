@@ -552,7 +552,13 @@ async fn fetch_change_command(
             origin_url(root).await? == url,
             "Approved repository origin changed"
         );
-        let keys = git_text(root, &["config", "--null", "--name-only", "--list"]).await?;
+        let config_args: &[&str] = if std::env::var_os("PILSNER_E2E_ISOLATED_GIT_CONFIG").is_some()
+        {
+            &["config", "--local", "--null", "--name-only", "--list"]
+        } else {
+            &["config", "--null", "--name-only", "--list"]
+        };
+        let keys = git_text(root, config_args).await?;
         ensure!(
             !keys.split('\0').any(|key| {
                 let key = key.to_ascii_lowercase();

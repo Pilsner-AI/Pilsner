@@ -134,7 +134,9 @@ async function seedPr(args: {
   }
 
   if (spec.state === "merged") {
-    gh(["pr", "merge", String(prNumber), "--merge"], { cwd: basePath });
+    // Keep the merged head ref available for the worktree qualification.
+    gh(["pr", "merge", String(prNumber), "--merge", "--delete-branch=false"], { cwd: basePath });
+    git(["push", "origin", branch], basePath);
   } else if (spec.state === "closed") {
     gh(["pr", "close", String(prNumber)], { cwd: basePath });
   }
@@ -198,7 +200,12 @@ export async function createTempGithubRepo(options: {
   if (!process.env.PILSNER_GITHUB_OWNER) {
     gh(["repo", "create", repoName, "--private", `--source=${basePath}`, "--push"]);
   } else {
-    gh(["api", "--method", "POST", `/orgs/${owner}/repos`, "-f", `name=${repoName}`, "-F", "private=true"]);
+    const createRepositoryArgs = [
+      "api", "--method", "POST", `/orgs/${owner}/repos`, "-f", `name=${repoName}`,
+      "-F", `private=${process.env.PILSNER_GITHUB_PUBLIC !== "1"}`,
+    ];
+    if (process.env.PILSNER_GITHUB_PUBLIC === "1") createRepositoryArgs.push("-f", "visibility=public");
+    gh(createRepositoryArgs);
   }
   const fullName = `${owner}/${repoName}`;
   const token = process.env.GH_TOKEN ?? gh(["auth", "token"]);
@@ -292,6 +299,10 @@ export async function cloneGithubRepoDefaultBranchOnly(
     ["clone", "--quiet", "--single-branch", "--branch", repo.defaultBranch, authedUrl, clonePath],
     { stdio: ["ignore", "pipe", "pipe"] },
   );
+  if (process.env.PILSNER_GITHUB_PUBLIC === "1") {
+    git(["remote", "set-url", "origin", `https://github.com/${repo.fullName}.git`], clonePath);
+    git(["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"], clonePath);
+  }
   git(["config", "user.email", "e2e@paseo.test"], clonePath);
   git(["config", "user.name", "Paseo E2E"], clonePath);
   git(["config", "commit.gpgsign", "false"], clonePath);
