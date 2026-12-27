@@ -89,6 +89,8 @@ struct Job {
     #[serde(default)]
     trigger_mcp: Option<TriggerOffer>,
     #[serde(default)]
+    steering: bool,
+    #[serde(default)]
     agent_id: Option<String>,
     #[serde(default = "empty_attachments")]
     attachments: Value,
@@ -114,7 +116,7 @@ impl std::error::Error for MissingTriggerFinish {}
 fn empty_attachments() -> Value {
     Value::Array(Vec::new())
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 struct AgentConfig {
     provider: String,
     model: Option<String>,
@@ -457,8 +459,25 @@ impl Connector {
         if !self.execute_jobs {
             return Ok(false);
         }
+        if job.agent.provider == "codex" && job.trigger_mcp.is_some() && !job.steering {
+            let (done, stopped) = tokio::sync::watch::channel(false);
+            let main = async {
+                let result = self.run_job(&job).await;
+                done.send_replace(true);
+                result
+            };
+            let (main, steering) = tokio::join!(main, self.steer_during(&job, stopped));
+            main?;
+            steering?;
+        } else {
+            self.run_job(&job).await?;
+        }
+        Ok(true)
+    }
+
+    async fn run_job(&self, job: &Job) -> Result<()> {
         let capability = if self.options.finish_session_mcp || self.options.finish_execution_mcp {
-            execution_mcp::Capability::from_job(self, &job, self.options.finish_session_mcp)?
+            execution_mcp::Capability::from_job(self, job, self.options.finish_session_mcp)?
         } else {
             None
         };
@@ -473,8 +492,8 @@ impl Connector {
             Ok::<(), anyhow::Error>(())
         };
         let outcome = tokio::select! {
-            result = self.execute(&job) => result,
-            result = renewal => return result.map(|_| true),
+            result = self.execute(job) => result,
+            result = renewal => return result,
         };
         match outcome {
             Ok(("succeeded", agent, _, output)) if capability.is_some() => {
@@ -528,7 +547,70 @@ impl Connector {
             // submission after the lease expires, with the original idempotency key.
             Err(error) => return Err(error),
         }
-        Ok(true)
+        Ok(())
+    }
+
+    async fn steer_during(
+        &self,
+        parent: &Job,
+        mut stopped: tokio::sync::watch::Receiver<bool>,
+    ) -> Result<()> {
+        let journal = self.options.state.join(format!("{}.json", parent.run_id));
+        loop {
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_millis(200)) => {},
+                _ = stopped.changed() => return Ok(()),
+            }
+            if *stopped.borrow() || now() >= parent.deadline_ms {
+                return Ok(());
+            }
+            let Ok(entry) = tokio::fs::read(&journal).await else {
+                continue;
+            };
+            let entry: Entry =
+                serde_json::from_slice(&entry).context("invalid local job journal")?;
+            let Some(id) = &entry.agent_id else {
+                continue;
+            };
+            let Ok(agent) = self.check_agent(id, parent).await else {
+                continue;
+            };
+            if agent.status != "running" || agent.session_id.is_none() {
+                continue;
+            }
+            self.check_registration().await?;
+            let response = self
+                .http
+                .post(self.url(&format!("/runs/{}/steer", parent.run_id))?)
+                .bearer_auth(&self.bearer)
+                .json(&json!({"lease_token":parent.lease_token}))
+                .send()
+                .await?;
+            // Older Hubs have no active-claim endpoint; ordinary idle continuation remains intact.
+            if response.status() == reqwest::StatusCode::NOT_FOUND {
+                return Ok(());
+            }
+            let Some(job) = response.error_for_status()?.json::<Claim>().await?.job else {
+                continue;
+            };
+            require(
+                job.steering
+                    && job.run_id != parent.run_id
+                    && job.workspace == parent.workspace
+                    && job.agent == parent.agent
+                    && job.agent_id.as_deref() == Some(id)
+                    && job.deadline_ms <= parent.deadline_ms
+                    && job
+                        .trigger_mcp
+                        .as_ref()
+                        .zip(parent.trigger_mcp.as_ref())
+                        .is_some_and(|(child, parent)| {
+                            child.path == parent.path && child.token == parent.token
+                        }),
+                "invalid scoped steering lease",
+            )?;
+            self.run_job(&job).await?;
+        }
     }
 
     async fn execute(&self, job: &Job) -> Result<(&'static str, String, bool, Option<Value>)> {
@@ -594,7 +676,8 @@ impl Connector {
                 if let Some(id) = &job.agent_id {
                     let agent = self.check_agent(id, job).await?;
                     require(
-                        agent.status == "idle" && agent.session_id.is_some(),
+                        (agent.status == "idle" || (job.steering && agent.status == "running"))
+                            && agent.session_id.is_some(),
                         "continuation agent does not have an idle provider session",
                     )?;
                 }
@@ -638,7 +721,13 @@ impl Connector {
             if job.expected_cwd.is_some() || attachment_context.is_some() {
                 self.check_workspace(job).await?;
             }
-            let sent: SendReceipt = if attachment_context.is_some() {
+            let sent: SendReceipt = if job.steering {
+                self.cli(
+                    Some(job.run_id),
+                    &["send", agent, "--behavior", "steer", "--", &prompt],
+                )
+                .await?
+            } else if attachment_context.is_some() {
                 self.cli_with_prompt(
                     Some(job.run_id),
                     &["send", agent, "--prompt-file", "-"],
@@ -724,6 +813,7 @@ impl Connector {
         // A newly created agent belongs to this run alone. On an existing agent wait
         // for the exact queued message; earlier or later turns cannot settle this run.
         let mut matched = !saved.reuse;
+        let mut turn_id = None;
         let mut output = job
             .output_schema
             .as_ref()
@@ -749,6 +839,16 @@ impl Connector {
                 cursor = event.seq;
                 if !matched {
                     matched = matches_continuation(&event, saved.message_id.as_deref());
+                    if matched && job.steering {
+                        turn_id = event.data["turnId"].as_str().map(str::to_owned);
+                        ensure!(
+                            turn_id.is_some(),
+                            "steering receipt did not identify a provider turn"
+                        );
+                    }
+                    continue;
+                }
+                if job.steering && event.data["turnId"].as_str() != turn_id.as_deref() {
                     continue;
                 }
                 match event.kind.as_str() {
@@ -772,6 +872,9 @@ impl Connector {
                 }
             }
             if !page_full {
+                if job.steering && matched && self.steering_finished(job).await? {
+                    return Ok(("succeeded", agent.into(), true, None));
+                }
                 if job.idle_timeout_ms.is_some() && matched && cursor > 0 {
                     // Read status after reaching the live end of this run's timeline.
                     let current = self.check_agent(agent, job).await?;
@@ -812,6 +915,23 @@ impl Connector {
             )?;
         }
         Ok(authorized)
+    }
+
+    async fn steering_finished(&self, job: &Job) -> Result<bool> {
+        self.check_registration().await?;
+        let state: Value = self
+            .http
+            .post(self.url(&format!("/runs/{}/steering-finished", job.run_id))?)
+            .bearer_auth(&self.bearer)
+            .json(&json!({"lease_token":job.lease_token}))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        state["finished"]
+            .as_bool()
+            .context("invalid steering completion status")
     }
 
     async fn check_workspace(&self, job: &Job) -> Result<()> {

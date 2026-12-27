@@ -8,11 +8,13 @@ import os
 from pathlib import Path
 import secrets
 import selectors
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import traceback
 import urllib.request
 from uuid import UUID
 
@@ -74,13 +76,93 @@ def provider():
         print(json.dumps({"jsonrpc":"2.0", "id":req["id"], "result":result}), flush=True)
 
 
-def exercise(binary, root):
+def steering_provider(root):
+    def emit(**fields):
+        print(json.dumps({"jsonrpc":"2.0", **fields}), flush=True)
+
+    started, steered, release = (root / name for name in ("active-turn", "steered-turn", "release-turn"))
+    endpoint = token = None
+    thread, turn = "fixture-thread", "fixture-turn"
+
+    def output(execution):
+        def call(name, id, **args):
+            body = {"jsonrpc":"2.0","id":id,"method":"tools/call",
+                "params":{"name":name,"arguments":{"executionId":execution, **args}}}
+            return request(endpoint, "", token, body)["result"]
+        assert not call("reply", 1, content="fixture reply " + execution).get("isError", False)
+        wait_for(lambda: not call("finish_execution", 2).get("isError", False), "reply was not delivered")
+
+    def execution(params):
+        authored, id = params["input"][0]["text"].split("\n\nHub execution ID: ")
+        assert authored == "Reply to this fixture and finish the execution." and UUID(id)
+        return id
+
+    def complete(parent):
+        try:
+            wait_for(release.exists, "parent turn was never released")
+            output(parent)
+            emit(method="turn/completed", params={"threadId":thread,"turn":{"id":turn,"status":"completed"}})
+            (root / "provider-completed").touch()
+        except Exception:
+            (root / "provider-error").write_text(traceback.format_exc())
+
+    for line in sys.stdin:
+        req = json.loads(line)
+        params = req.get("params", {})
+        method = req["method"]
+        if method == "initialized":
+            continue
+        if method == "initialize":
+            result = {"userAgent":"codex/0.159.0"}
+        elif method in ("thread/start", "thread/resume"):
+            server = params["config"]["mcp_servers"]["pilsner_hub_trigger"]
+            endpoint = server["url"]
+            token = server["http_headers"]["Authorization"].removeprefix("Bearer ")
+            assert endpoint.startswith("http://127.0.0.1:") and len(token) == 64
+            result = {"thread":{"id":thread}}
+        elif method == "turn/start":
+            assert not started.exists(), "provider turn started twice instead of steering"
+            parent = execution(params)
+            emit(id=req["id"], result={"turn":{"id":turn}})
+            emit(method="turn/started", params={"threadId":thread,"turn":{"id":turn}})
+            started.write_text(parent)
+            threading.Thread(target=complete, args=(parent,), daemon=True).start()
+            continue
+        elif method == "turn/steer":
+            assert params["expectedTurnId"] == turn and not steered.exists()
+            child = execution(params)
+            emit(id=req["id"],result={"turnId":turn})
+            steered.write_text(child)
+            if (root / "recover-steer").exists():
+                def finish_child():
+                    wait_for((root / "release-child").exists, "child execution was never released")
+                    output(child)
+                threading.Thread(target=finish_child, daemon=True).start()
+            else:
+                output(child)
+            continue
+        else:
+            raise AssertionError(method)
+        emit(id=req["id"], result=result)
+
+
+def wait_for(predicate, reason):
+    for _ in range(300):
+        if predicate():
+            return
+        time.sleep(0.05)
+    raise AssertionError(reason)
+
+
+def exercise(binary, root, steering=False, recover=False):
     home, cwd, state = (root / name for name in ("host", "workspace", "connector"))
     for path in (home, cwd, state):
         path.mkdir(mode=0o700)
     providers = {name:{"disabled":True,"probe":False} for name in ("claude","codex","copilot","omp","opencode","pi")}
-    providers["fixture-acp"] = {"adapter":"acp","probe":False,"command":sys.executable,
-        "args":["-B", str(Path(__file__).resolve()), "--provider"]}
+    provider_id = "codex" if steering else "fixture-acp"
+    provider_args = ["--steering-provider", str(root)] if steering else ["--provider"]
+    providers[provider_id] = {"adapter":"codex" if steering else "acp","probe":False,"command":sys.executable,
+        "args":["-B", str(Path(__file__).resolve()), *provider_args]}
     (home / "config.json").write_text(json.dumps({"listen":"127.0.0.1:0","providers":providers}))
     env = {"HOME":str(root),"TMPDIR":str(root),"PATH":os.defpath,"LANG":"C.UTF-8",
         "GIT_CONFIG_NOSYSTEM":"1","GIT_CONFIG_GLOBAL":os.devnull,"TOKIO_WORKER_THREADS":"2"}
@@ -127,10 +209,13 @@ def exercise(binary, root):
             key = request(origin,keys,bootstrap,{"scopes":["configure","activity"]})["token"]
             cli("hub","connect",origin,"--name","worker","--permission","hub.execute","--allow-workspace",workspace,
                 extra={"PILSNER_HUB_API_KEY":enrollment})
-            def poll():
-                subprocess.run([binary.with_name("pilsner-hub-connector"),"--saved","--once","--state",state,
+            def poll_command():
+                return [binary.with_name("pilsner-hub-connector"),"--saved","--once","--state",state,
                     "--pilsner",binary,"--pilsner-home",home,"--allow-workspace",workspace,
-                    "--allow-provider","fixture-acp"],env=env,cwd=root,check=True,timeout=40)
+                    "--allow-provider",provider_id]
+
+            def poll():
+                subprocess.run(poll_command(),env=env,cwd=root,check=True,timeout=40)
 
             poll()
             yaml = f"""name: reply
@@ -138,26 +223,85 @@ on:
   github.issue_comment_created: {{filters: {{from_users: [alice]}}}}
 run:
   target: {{workspace: {workspace}}}
-  agent: {{provider: fixture-acp}}
+  agent: {{provider: {provider_id}}}
   prompt: Reply to this fixture and finish the execution.
   outputs:
     github.reply: {{max: 1, required: true}}
 """
             request(origin,"/v1/organizations/demo/triggers/reply",key,yaml.encode(),method="PUT")
-            executions = []
-            for index in (1, 2):
-                if index == 2:
-                    cli("workspace", "archive", workspace)
-                    assert cli("workspace", "inspect", workspace)["archived"]
+            def admit(index):
                 payload = json.dumps({"action":"created","repository":{"full_name":"demo/fixture"},
                     "issue":{"number":42},"sender":{"login":"alice"},"comment":{"id":index,"body":f"fixture {index}"}}).encode()
                 proof = hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
                 receipt = request(origin,"/integrations/github/events","",payload,headers={"X-GitHub-Event":"issue_comment",
                     "X-GitHub-Delivery":f"fixture-{index}","X-Hub-Signature-256":"sha256="+proof})
                 run, = receipt["run_ids"]
+                return run
+
+            def activity(run):
+                return request(origin,f"/v1/organizations/demo/activity/runs/{run}",key)
+
+            if steering:
+                if recover:
+                    (root / "recover-steer").touch()
+                parent = admit(1)
+                worker = subprocess.Popen(poll_command(),env=env,cwd=root)
+                try:
+                    wait_for(lambda:(root / "active-turn").exists(), "parent turn did not start")
+                    child = admit(2)
+                    if recover:
+                        journal = state / f"{child}.json"
+                        wait_for(lambda: journal.exists() and json.loads(journal.read_text()).get("message_id"),
+                                 "child has no durable receipt")
+                        worker.kill()
+                        worker.wait(timeout=10)
+                        # Simulate losing a connector acknowledgment after the daemon committed its receipt.
+                        entry = json.loads(journal.read_text())
+                        entry["message_id"] = None
+                        journal.write_text(json.dumps(entry))
+                        with sqlite3.connect(root / "hub.db") as db:
+                            db.execute("UPDATE runs SET lease_until_ms=1 WHERE id=?", (child,))
+                        worker = subprocess.Popen(poll_command(),env=env,cwd=root)
+                        wait_for(lambda: activity(child)["attempts"] == 2, "child lease was not recovered")
+                        (root / "release-child").touch()
+                    wait_for(lambda:activity(child)["status"] == "succeeded", "child did not settle during parent turn")
+                    assert activity(parent)["status"] == "running"
+                    assert (root / "steered-turn").read_text() == child
+                    assert activity(parent)["deadline_ms"] == activity(child)["deadline_ms"]
+                    if recover:
+                        assert worker.wait(timeout=20) == 0
+                        with sqlite3.connect(root / "hub.db") as db:
+                            db.execute("UPDATE runs SET lease_until_ms=1 WHERE id=?", (parent,))
+                        worker = subprocess.Popen(poll_command(),env=env,cwd=root)
+                        wait_for(lambda: activity(parent)["attempts"] == 2, "parent lease was not recovered")
+                    (root / "release-turn").touch()
+                    try:
+                        assert worker.wait(timeout=20) == 0
+                    except subprocess.TimeoutExpired:
+                        error = root / "provider-error"
+                        entry = json.loads((state / f"{parent}.json").read_text())
+                        timeline = cli("logs",entry["agent_id"],"--after","0")
+                        raise AssertionError((activity(parent)["status"], (root / "provider-completed").exists(), len(replies),
+                            [row["kind"] for row in timeline], error.read_text() if error.exists() else "no provider diagnostic"))
+                finally:
+                    if worker.poll() is None:
+                        worker.kill()
+                        worker.wait(timeout=10)
+                assert activity(parent)["status"] == "succeeded"
+                assert [body for _, _, body in replies] == ["fixture reply " + child, "fixture reply " + parent]
+                jobs = [json.loads((state / f"{run}.json").read_text()) for run in (parent, child)]
+                assert jobs[1]["reuse"] and jobs[0]["agent_id"] == jobs[1]["agent_id"]
+                return
+
+            executions = []
+            for index in (1, 2):
+                if index == 2:
+                    cli("workspace", "archive", workspace)
+                    assert cli("workspace", "inspect", workspace)["archived"]
+                run = admit(index)
                 executions.append(run)
                 poll()
-                detail = request(origin,f"/v1/organizations/demo/activity/runs/{run}",key)
+                detail = activity(run)
                 assert detail["status"] == "succeeded", detail
                 assert not cli("workspace", "inspect", workspace)["archived"]
             first, follow = [json.loads((state / f"{run}.json").read_text()) for run in executions]
@@ -180,7 +324,12 @@ run:
 if __name__ == "__main__":
     if sys.argv[1:] == ["--provider"]:
         provider()
+    elif sys.argv[1] == "--steering-provider":
+        steering_provider(Path(sys.argv[2]))
     else:
+        recover = sys.argv[2:] == ["--steering-recovery"]
+        steering = recover or sys.argv[2:] == ["--steering"]
         with tempfile.TemporaryDirectory(prefix="hub-reply-outputs-") as temporary:
-            exercise(Path(sys.argv[1]).resolve(strict=True), Path(temporary))
-        print("PASS: provider reply limits, required delivery, scoped archive recovery, and execution affinity")
+            exercise(Path(sys.argv[1]).resolve(strict=True), Path(temporary), steering, recover)
+        print("PASS: live scoped steering and independent completion" if steering else
+              "PASS: provider reply limits, required delivery, scoped archive recovery, and execution affinity")
