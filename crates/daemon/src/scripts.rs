@@ -151,6 +151,25 @@ impl Host {
                 }
                 terminal.stop_script(&id, &name).await?;
             } else {
+                if crate::wire::managed::is_managed(&self.home, &w) {
+                    let parent = self
+                        .home
+                        .join("worktrees")
+                        .join(crate::wire::managed::bucket(&w.project_id));
+                    let checkout = pilsner_workspaces::creation::worktree_setup(&parent, &id)
+                        .await?
+                        .context("worktree setup record missing")?;
+                    if checkout.branch == "HEAD" {
+                        use pilsner_workspaces::creation::SetupState;
+                        match checkout.setup {
+                            SetupState::Completed => (),
+                            SetupState::Blocked { reason } => anyhow::bail!("{reason}"),
+                            _ => anyhow::bail!(
+                                "Review and complete change request setup before running scripts"
+                            ),
+                        }
+                    }
+                }
                 let settings = self.config.read().await;
                 ensure!(
                     settings.trusted_workspaces.contains(&w.id),

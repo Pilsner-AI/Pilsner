@@ -8,7 +8,6 @@ import {
   openWorkspaceScriptsMenu,
   seedProjectForWorkspaceSetup,
   startWorkspaceScriptFromMenu,
-  trustRustFixtureWorkspaces,
   waitForWorkspaceSetupProgress,
 } from "../support/helpers/workspace-setup";
 import { waitForWorkspaceTabsVisible } from "../support/helpers/workspace-tabs";
@@ -51,9 +50,7 @@ test("scripts menu resizes when a service row grows after launch", async ({ page
       worktreeSlug: `script-menu-resize-${Date.now()}`,
     });
     if (source) {
-      await trustRustFixtureWorkspaces(client, source.id, workspace.id);
-      const setup = await client.runWorkspaceSetup(workspace.id);
-      expect(setup).toMatchObject({ started: true, error: null });
+      // createWorkspaceThroughDaemon already starts the trusted setup.
       await expect
         .poll(async () => (await client.fetchWorkspaceSetupStatus(workspace.id)).snapshot?.status)
         .toBe("completed");

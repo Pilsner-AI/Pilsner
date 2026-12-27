@@ -2,7 +2,9 @@
 use super::{Host, Store, access::Principal, wire::managed};
 use anyhow::{Result, ensure};
 use pilsner_storage::Workspace;
-use pilsner_workspaces::creation::{SetupState, reserve_blocked_setup, worktree_setup};
+use pilsner_workspaces::creation::{
+    SetupState, reserve_blocked_setup, reserve_reviewed_setup, worktree_setup,
+};
 use serde_json::{Value, json};
 use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
 use tokio::{sync::Mutex, task::JoinHandle};
@@ -90,6 +92,7 @@ impl Host {
         self: &Arc<Self>,
         principal: &Principal,
         id: &str,
+        local_owner: bool,
     ) -> Result<bool> {
         // Share the admission lock with archive and script start, never with the script itself.
         let _admission = self.script_ports.lock().await;
@@ -139,9 +142,28 @@ impl Host {
             .home
             .join("worktrees")
             .join(managed::bucket(&project.id));
-        let Some(reserved) =
-            reserve_blocked_setup(&parent, id, Path::new(&project.root), Path::new(&w.cwd)).await?
-        else {
+        let repo = Path::new(&project.root);
+        let path = Path::new(&w.cwd);
+        let reservation = if fields["branch"] == "HEAD" {
+            ensure!(
+                local_owner
+                    && !self.remote_listener
+                    && self.listen.ip().is_loopback()
+                    && principal.session.is_none()
+                    && matches!(
+                        principal.origin,
+                        crate::access::Origin::Local | crate::access::Origin::ManagedLocal
+                    ),
+                "change request setup requires the local owner"
+            );
+            let head = fields["baseBranch"]
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("missing change request commit"))?;
+            reserve_reviewed_setup(&parent, id, repo, path, head).await?
+        } else {
+            reserve_blocked_setup(&parent, id, repo, path).await?
+        };
+        let Some(reserved) = reservation else {
             return Ok(false);
         };
         let branch = fields["branch"].as_str().unwrap_or_default().to_owned();

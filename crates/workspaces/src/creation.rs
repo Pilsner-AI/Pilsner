@@ -194,7 +194,7 @@ pub async fn prepare_worktree(
     drop(lock);
 
     let mut latest = Vec::new();
-    let setup = run_setup(&repo, &record.worktree.path, trusted, |commands| {
+    let setup = run_setup(&repo, &record.worktree.path, trusted, true, |commands| {
         latest = commands.to_vec();
     })
     .await;
@@ -211,6 +211,42 @@ pub async fn reserve_blocked_setup(
     expected_repo: &Path,
     expected_path: &Path,
 ) -> Result<Option<ReservedSetup>> {
+    reserve_setup(
+        worktrees_dir,
+        workspace_id,
+        expected_repo,
+        expected_path,
+        None,
+    )
+    .await
+}
+
+/// Explicit local review is separate from ordinary worktree trust. The host
+/// must authorize both paths and supply the commit from its checkout record.
+pub async fn reserve_reviewed_setup(
+    worktrees_dir: &Path,
+    workspace_id: &str,
+    expected_repo: &Path,
+    expected_path: &Path,
+    reviewed_head: &str,
+) -> Result<Option<ReservedSetup>> {
+    reserve_setup(
+        worktrees_dir,
+        workspace_id,
+        expected_repo,
+        expected_path,
+        Some(reviewed_head),
+    )
+    .await
+}
+
+async fn reserve_setup(
+    worktrees_dir: &Path,
+    workspace_id: &str,
+    expected_repo: &Path,
+    expected_path: &Path,
+    reviewed_head: Option<&str>,
+) -> Result<Option<ReservedSetup>> {
     let parent = verified_dir(worktrees_dir).await?;
     let _lock = PREPARE.lock().await;
     let file = record_path(&parent, workspace_id, false).await?;
@@ -223,10 +259,18 @@ pub async fn reserve_blocked_setup(
             && expected_repo != expected_path,
         "Worktree identity changed"
     );
-    ensure!(
-        !record.source.is_change_request(),
-        "Setup is disabled for change request checkouts"
-    );
+    let review = record.source.is_change_request();
+    if review {
+        ensure!(
+            reviewed_head == Some(record.worktree.base_ref.as_str()),
+            "Explicit review required for this change request checkout"
+        );
+    } else {
+        ensure!(
+            reviewed_head.is_none(),
+            "Expected a change request checkout"
+        );
+    }
     ensure_checkout_ready(&record)?;
     match &record.worktree.setup {
         SetupState::Completed => return Ok(None),
@@ -234,7 +278,7 @@ pub async fn reserve_blocked_setup(
         SetupState::Running => bail!("{SETUP_INTERRUPTED}"),
         SetupState::Failed { error } => bail!("Worktree setup previously failed: {error}"),
         SetupState::Blocked { reason } => ensure!(
-            reason == TRUST_REQUIRED,
+            review || reason == TRUST_REQUIRED,
             "Worktree setup is blocked for a reason other than trust"
         ),
     }
@@ -275,6 +319,7 @@ impl ReservedSetup {
                 &self.record.repo,
                 &self.record.worktree.path,
                 true,
+                !self.record.source.is_change_request(),
                 |commands| {
                     latest = commands.to_vec();
                     observe(commands);
@@ -397,6 +442,29 @@ async fn verify_setup_checkout(parent: &Path, record: &Record) -> Result<()> {
     git::check_checkout(&record.repo, &[]).await?;
     verify_recorded_checkout(parent, record).await?;
     let branch = git::git_text(&record.worktree.path, &["branch", "--show-current"]).await?;
+    if record.source.is_change_request() {
+        let path = &record.worktree.path;
+        ensure!(
+            branch.trim().is_empty() && resolve(path, "HEAD").await? == record.worktree.base_ref,
+            "The reviewed change request checkout has moved"
+        );
+        ensure!(
+            git::git_text(
+                path,
+                &[
+                    "status",
+                    "--porcelain=v1",
+                    "--untracked-files=all",
+                    "--ignored=matching",
+                    "--ignore-submodules=none"
+                ]
+            )
+            .await?
+            .is_empty(),
+            "The reviewed change request checkout has local changes"
+        );
+        return Ok(());
+    }
     ensure!(
         branch.trim_end_matches(['\r', '\n']) == record.worktree.branch,
         "The recorded worktree is no longer on its original branch"
@@ -525,7 +593,12 @@ async fn plan_change_request(
             branch: "HEAD".into(),
             base_ref: commit.clone(),
             setup: SetupState::Blocked {
-                reason: "Automatic setup is disabled for change request checkouts".into(),
+                reason: format!(
+                    "Scripts are blocked for {} #{} at {}. Review the checkout before running setup.",
+                    request.label(),
+                    request.number,
+                    commit
+                ),
             },
             setup_commands: Vec::new(),
         },
@@ -818,6 +891,7 @@ async fn run_setup(
     repo: &Path,
     path: &Path,
     trusted: bool,
+    copy_includes: bool,
     mut observe: impl FnMut(&[Value]) + Send,
 ) -> Result<SetupState> {
     let report = config::read(path).await?;
@@ -838,9 +912,11 @@ async fn run_setup(
     let commands = report
         .automation(AutomationTrust::Trusted)?
         .map_or(&[][..], |config| config.setup.as_slice());
-    git::copy_included(repo, path)
-        .await
-        .context("Copy .worktreeinclude files")?;
+    if copy_includes {
+        git::copy_included(repo, path)
+            .await
+            .context("Copy .worktreeinclude files")?;
+    }
     let env = BTreeMap::from([
         ("PASEO_ROOT_PATH", repo),
         ("PASEO_SOURCE_CHECKOUT_PATH", repo),

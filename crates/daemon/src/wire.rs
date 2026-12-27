@@ -746,6 +746,7 @@ async fn authenticate(
 }
 #[derive(Clone, Copy, Default)]
 struct RequestCapabilities {
+    local_owner: bool,
     providers: ProviderView,
     timeline_items: timeline::ItemCapabilities,
     background_agents: bool,
@@ -1180,7 +1181,9 @@ async fn handle(
                     && id.len() <= 256,
                 "invalid workspace setup request"
             );
-            let result = h.start_workspace_setup(principal, &id).await;
+            let result = h
+                .start_workspace_setup(principal, &id, capabilities.local_owner)
+                .await;
             Ok(frame(
                 "workspace.setup.run.response",
                 json!({
@@ -1457,6 +1460,7 @@ pub(super) async fn session(
     let mut watches = HashSet::new();
     let presence = h.presence.connect();
     let request_caps = RequestCapabilities {
+        local_owner,
         providers: catalog_caps,
         timeline_items: timeline::ItemCapabilities::from_client(&capabilities),
         agent_behaviors: capabilities["agent_active_turn_behaviors"] == true,

@@ -78,6 +78,14 @@ impl CheckoutSource {
 }
 
 impl ChangeRequest<'_> {
+    pub(crate) fn label(self) -> &'static str {
+        match self.forge {
+            Some(Forge::GitHub | Forge::Gitea) => "PR",
+            Some(Forge::GitLab) => "MR",
+            None => "change request",
+        }
+    }
+
     pub(crate) fn legacy_github(number: u64) -> Result<Self> {
         check_number(number)?;
         Ok(Self {

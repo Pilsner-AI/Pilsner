@@ -1565,8 +1565,10 @@ and `checkoutSource: { kind: "change_request", number: 12, forge: "github" }`.
 The registered repository must have a single origin. The host authorizes
 worktree creation and fetch, then checks out the exact advertised commit
 with detached HEAD. A replay uses the saved checkout even if the change
-head subsequently moves. Setup and copying ignored files are blocked for
-change requests, including from a trusted source repository.
+head subsequently moves. Automatic setup and copying ignored files are
+blocked for change requests, including from a trusted source repository.
+The local owner may explicitly start setup only after trusting both paths
+and reviewing the immutable head. See [workspace configuration](workspace-config.md).
 
 ## Prompt modes
 

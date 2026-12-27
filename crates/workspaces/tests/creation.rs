@@ -1,5 +1,6 @@
 use pilsner_workspaces::creation::{
-    SetupState, WorktreeSource, prepare_worktree, reserve_blocked_setup, worktree_setup,
+    SetupState, WorktreeSource, prepare_worktree, reserve_blocked_setup, reserve_reviewed_setup,
+    worktree_setup,
 };
 use serde_json::{Value, json};
 use std::{
@@ -455,7 +456,7 @@ async fn setup_status_does_not_duplicate_or_remove_an_interrupted_or_failed_chec
 }
 
 #[tokio::test]
-async fn change_request_checkout_is_exact_detached_and_never_runs_setup() {
+async fn change_request_checkout_is_exact_detached_and_requires_review_before_setup() {
     let (dir, repo, trees) = fixture(Some(
         json!({"trusted":true,"worktree":{"setup":"touch setup-ran"}}),
     ));
@@ -568,6 +569,38 @@ async fn change_request_checkout_is_exact_detached_and_never_runs_setup() {
         .await
         .unwrap();
     assert_eq!(git(&second.path, &["rev-parse", "HEAD"]), sha);
+
+    assert!(
+        reserve_reviewed_setup(&trees, FIRST, &repo, &checked.path, &sha)
+            .await
+            .is_err()
+    );
+    assert!(
+        reserve_reviewed_setup(&trees, SECOND, &repo, &second.path, "wrong-head")
+            .await
+            .is_err()
+    );
+    git(&second.path, &["checkout", "--detach", "HEAD^"]);
+    assert!(
+        reserve_reviewed_setup(&trees, SECOND, &repo, &second.path, &sha)
+            .await
+            .is_err()
+    );
+    git(&second.path, &["checkout", "--detach", &sha]);
+    let approved = reserve_reviewed_setup(&trees, SECOND, &repo, &second.path, &sha)
+        .await
+        .unwrap()
+        .unwrap();
+    let completed = approved.run().await.unwrap();
+    assert_eq!(completed.setup, SetupState::Completed);
+    assert!(second.path.join("setup-ran").exists());
+    assert!(!second.path.join("private.env").exists());
+    assert!(
+        reserve_reviewed_setup(&trees, SECOND, &repo, &second.path, &sha)
+            .await
+            .unwrap()
+            .is_none()
+    );
 
     for request in [
         json!({"action":"checkout","checkoutSource":{"kind":"change_request","forge":"gitlab","number":0}}),

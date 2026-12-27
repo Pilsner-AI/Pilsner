@@ -122,10 +122,12 @@ function BlockedSetupNotice({
   serverId,
   workspaceId,
   source,
+  reason,
 }: {
   serverId: string;
   workspaceId: string;
-  source: NonNullable<WorkspaceSetupSnapshot["blockedSource"]>;
+  source: WorkspaceSetupSnapshot["blockedSource"];
+  reason: string | null;
 }) {
   const { t } = useTranslation();
   const client = useHostRuntimeClient(serverId);
@@ -152,9 +154,11 @@ function BlockedSetupNotice({
         size="sm"
         variant="warning"
         title={t("workspace.setup.blocked.title")}
-        description={t("workspace.setup.blocked.description", {
-          repository: source.headRepository,
-        })}
+        description={
+          source
+            ? t("workspace.setup.blocked.description", { repository: source.headRepository })
+            : reason ?? t("workspace.setup.descriptor.blocked")
+        }
         testID="workspace-setup-blocked"
       >
         {supportsSetupRun ? (
@@ -339,12 +343,13 @@ interface SetupPanelBodyProps {
 function SetupPanelBody(props: SetupPanelBodyProps) {
   const { t } = useTranslation();
   const { snapshot, commands } = props;
-  if (snapshot?.status === "blocked" && snapshot.blockedSource) {
+  if (snapshot?.status === "blocked") {
     return (
       <BlockedSetupNotice
         serverId={props.serverId}
         workspaceId={props.workspaceId}
         source={snapshot.blockedSource}
+        reason={snapshot.error}
       />
     );
   }

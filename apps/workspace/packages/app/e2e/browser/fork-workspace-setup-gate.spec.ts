@@ -6,9 +6,11 @@ import { createTempGitRepo } from "../support/helpers/workspace";
 import {
   connectWorkspaceSetupClient,
   openHomeWithProject,
+  openProjectViaDaemon,
   openWorkspaceScriptsMenu,
   seedProjectForWorkspaceSetup,
   startWorkspaceScriptFromMenu,
+  trustRustFixtureWorkspaces,
 } from "../support/helpers/workspace-setup";
 import { waitForWorkspaceTabsVisible } from "../support/helpers/workspace-tabs";
 import { getServerId } from "../support/helpers/server-id";
@@ -52,7 +54,10 @@ test("fork workspace setup stays blocked until the user runs it", async ({ page 
       ],
       { cwd: repo.path },
     );
-    await seedProjectForWorkspaceSetup(client, repo.path);
+    const source = process.env.PILSNER_E2E_BINARY
+      ? await openProjectViaDaemon(client, repo.path)
+      : undefined;
+    if (!source) await seedProjectForWorkspaceSetup(client, repo.path);
     const result = await client.createWorkspace({
       source: {
         kind: "worktree",
@@ -71,7 +76,16 @@ test("fork workspace setup stays blocked until the user runs it", async ({ page 
 
     await test.step("the blocked setup tab opens with the fork warning", async () => {
       await expect(page.getByTestId("workspace-setup-panel")).toBeVisible({ timeout: 30_000 });
-      await expect(page.getByRole("alert")).toContainText("fork-owner/local-fixture");
+      if (source) {
+        const head = execFileSync("git", ["rev-parse", "refs/pull/2/head"], {
+          cwd: localRemote,
+          encoding: "utf8",
+        }).trim();
+        await expect(page.getByRole("alert")).toContainText("PR #2");
+        await expect(page.getByRole("alert")).toContainText(head);
+      } else {
+        await expect(page.getByRole("alert")).toContainText("fork-owner/local-fixture");
+      }
       await expect(page.getByRole("button", { name: "Run setup" })).toBeVisible();
       await page.screenshot({
         path: path.join(evidenceDir, "blocked-fork-setup.png"),
@@ -80,9 +94,17 @@ test("fork workspace setup stays blocked until the user runs it", async ({ page 
     });
 
     await test.step("starting a script explains why it is blocked", async () => {
+      if (source) {
+        const blocked = await client.runWorkspaceSetup(result.workspace!.id);
+        expect(blocked.started).toBe(false);
+        expect(blocked.error).toContain("trusted source");
+        await trustRustFixtureWorkspaces(client, source.id, result.workspace!.id);
+      }
       await openWorkspaceScriptsMenu(page);
       await startWorkspaceScriptFromMenu(page, "dev");
-      await expect(page.getByText(/Scripts are blocked for PR #2/)).toBeVisible();
+      const blockedMessages = page.getByText(/Scripts are blocked for PR #2/);
+      await expect(blockedMessages).toHaveCount(source ? 2 : 1);
+      await expect(blockedMessages.last()).toBeVisible();
       await page.screenshot({
         path: path.join(evidenceDir, "blocked-script-error.png"),
         fullPage: true,

@@ -51,8 +51,17 @@ source checkout ID and the worktree ID to `trustedWorkspaces` in the host's
 permission. The command returns `started` when accepted; use the setup
 view to check completion. A second request reports `already_allowed`.
 An interrupted or failed setup requires manual inspection and never runs
-again through this command. Change-request checkouts remain ineligible.
+again through this command.
 The command is unavailable from an agent launch or through the SSH bridge.
+
+Pull request and merge request checkouts always start with scripts blocked.
+Review the commit shown in Setup and the commands it contains. Trust both
+checkout IDs as above. Only a local owner on a loopback host can then
+choose **Run setup**. The host checks the detached commit, repository
+identity and clean status at reservation and again before running commands.
+Any local edits or additional files, including ignored files, prevent setup.
+It never copies ignored source files into a change request checkout. Start
+an ordinary script only after this setup has completed.
 
 `pilsner_workspaces::config::read` reports the selected file, conflict status,
 and the parsed configuration or error. `script.list` returns script and service
