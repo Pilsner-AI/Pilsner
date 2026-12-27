@@ -13,6 +13,8 @@
   external-integration and commercial qualification records remain open.
 - Refreshed `enterprise-host/Cargo.lock`; locked metadata now resolves the
   managed-host workspace for dependency submission.
+- Fresh Community export from `7a110924` contains 7,368 allowlisted files;
+  all `SOURCE.sha256` entries verified in the SSD export directory.
 
 ## 2026-12-27 UTC: scoped Claude history and provider recovery
 
