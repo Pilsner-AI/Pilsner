@@ -49,7 +49,8 @@ def exercise(binary, root, sdk):
     env = {"HOME": str(root), "PATH": os.environ.get("PATH", os.defpath),
            "TMPDIR": str(root), "LANG": "C.UTF-8"}
     puts, gets, unexpected = [], [], []
-    entered, release = Event(), Event()
+    release = Event()
+    observed = []
     mode = "normal"
     errors = []
 
@@ -85,9 +86,10 @@ def exercise(binary, root, sdk):
                 self.respond({}, 409)
                 return
             action = mode
+            # Observe the pause at the remote effect, not after a scheduler-dependent wait.
+            observed.append((saved() == pending, len(gets)))
             next_row = {**current, "grantRevision": current["grantRevision"] + 1, "workspaces": []}
             write(remote, next_row)
-            entered.set()
             if action == "lost":
                 self.close_connection = True
             elif action == "timeout":
@@ -207,18 +209,17 @@ def exercise(binary, root, sdk):
                     for action in ("lost", "timeout", "wrong-worker"):
                         reset()
                         mode = action
-                        entered.clear()
                         release.clear()
                         rid = review(owner)
                         before = len(puts)
                         owner.send(UPDATE, requestId=rid, **REVOKE)
-                        assert entered.wait(4), "Reviewed revocation did not reach the Hub"
-                        reads_at_put = len(gets)
-                        assert saved() == pending, "Connector was not paused before the remote effect"
                         try:
                             rejection(owner, rid, UNCERTAIN)
                         finally:
                             release.set()
+                        assert len(observed) == before + 1, f"Expected one reviewed PUT for {action}"
+                        paused, reads_at_put = observed[before]
+                        assert paused, "Connector was not paused before the remote effect"
                         assert saved() == pending
                         reject(owner, rid, "hub_status_required")
                         _, uncertain = status(owner)
@@ -256,6 +257,7 @@ def exercise(binary, root, sdk):
             assert not unexpected and not errors, "Unexpected request or error on synthetic Hub"
             assert all(gets)
             assert puts == [(True, {"expectedRevision": 2, "workspaces": []})] * (6 if sdk else 4)
+            assert len(observed) == len(puts) and all(paused for paused, _ in observed)
         finally:
             release.set()
             server.shutdown()
