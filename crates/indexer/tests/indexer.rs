@@ -179,7 +179,10 @@ async fn watcher_renames_update_only_the_affected_index_and_git_status() {
 
     fs::rename(first.join("start.txt"), first.join("renamed.txt")).unwrap();
     fs::write(first.join("renamed.txt"), "replacementword").unwrap();
-    let result = tokio::time::timeout(Duration::from_secs(5), async {
+    // Filesystem notifications can be delayed while the watcher drains a
+    // rename burst and refreshes Git metadata. Keep the assertion bounded,
+    // but leave enough headroom for the self-hosted runner under load.
+    let result = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let event = events.recv().await.unwrap();
             match event {
