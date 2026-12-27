@@ -1,5 +1,13 @@
 # Integration evidence
 
+## 2026-12-27 UTC: upstream vendor deployment scope
+
+- Marked the frozen Paseo EAS mobile-build and npm Trusted Publishing setup
+  headings as excluded from Pilsner's independent distribution. The rationale
+  is recorded in [upstream deployment exclusions](evidence/upstream-deployment-exclusions-20261227.md);
+  Pilsner uses local native packaging and its own Community export path.
+- The ledger now reports 1,543 verified, 115 excluded and 11 inventoried rows.
+
 ## 2026-12-27 UTC: beta 3 CI regression repairs
 
 - The web workflow's release-notes check now passes with the workspace package
