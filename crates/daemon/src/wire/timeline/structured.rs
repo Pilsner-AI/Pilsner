@@ -38,6 +38,9 @@ pub(super) fn item(data: &Value, provider: &str) -> Option<Value> {
             row["name"] = json!("Sub-agent");
             Some(row)
         }
+        "provider_task_inventory" if payload["items"].is_array() => {
+            Some(json!({"type":"todo","items":payload["items"]}))
+        }
         "turn/plan/updated" if payload["method"] == kind => {
             todo(&payload["params"]["plan"], "step")
         }

@@ -63,7 +63,15 @@ async function startNativeLoopback(provider: "opencode" | "pi", warmCatalog: boo
       const shouldWrite = input.stream && input.messages.at(-1)?.role === "user"
         && prompts.at(-1)?.includes(rewindFilePrompt)
         && input.tools?.some((tool: { function?: { name?: string } }) => tool.function?.name === "write");
-      const answer = replyText(input.model);
+      const taskStage = prompts.at(-1)?.includes("OPENCODE_FIXTURE_TASKS")
+        ? input.messages.filter((m: { role: string; tool_call_id?: string }) =>
+            m.role === "tool" && m.tool_call_id?.startsWith("fixture_todos_")).length
+        : undefined;
+      const statuses = [
+        ["pending", "pending"], ["in_progress", "pending"],
+        ["completed", "in_progress"], ["completed", "completed"],
+      ];
+      const answer = taskStage === undefined ? replyText(input.model) : "TASKS_COMPLETE";
       const packet = { id: "chatcmpl-fixture", model: input.model, created: 0 };
       if (input.stream) {
         response.writeHead(200, { "Content-Type": "text/event-stream" });
@@ -73,7 +81,19 @@ async function startNativeLoopback(provider: "opencode" | "pi", warmCatalog: boo
             choices: [{ index: 0, delta, finish_reason }],
           })}\n\n`,
         );
-        if (shouldWrite) {
+        if (provider === "opencode" && taskStage !== undefined && taskStage < statuses.length) {
+          const todo = input.tools?.find((tool: { function?: { name?: string } }) =>
+            tool.function?.name?.toLowerCase() === "todowrite");
+          if (!todo?.function?.name) throw new Error("Native OpenCode TodoWrite unavailable");
+          chunk({ role: "assistant", tool_calls: [{
+            index: 0, id: `fixture_todos_${taskStage}`, type: "function", function: {
+              name: todo.function.name, arguments: JSON.stringify({ todos: statuses[taskStage].map((status, index) => ({
+                content: `OpenCode inventory ${index === 0 ? "alpha" : "beta"}`, status, priority: "medium", id: String(index + 1),
+              })) }),
+            },
+          }] }, null);
+          chunk({}, "tool_calls");
+        } else if (shouldWrite) {
           chunk({ role: "assistant", tool_calls: [{
             index: 0, id: "fixture_write", type: "function", function: {
               name: "write", arguments: JSON.stringify({

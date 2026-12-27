@@ -3,6 +3,7 @@ mod acp_dialects;
 mod acp_selection;
 mod acp_tools;
 mod background_jobs;
+mod task_inventory;
 pub use acp_selection::{acp_model_selector, acp_thinking_selector};
 pub mod claude_rewind;
 mod claude_subagents;

@@ -48,6 +48,7 @@ pub struct Session {
     saw_done: bool,
     latest_usage: Option<ProviderUsage>,
     jobs: Jobs,
+    tasks: crate::task_inventory::Inventory,
     pi_last_usage: Option<TokenUsage>,
     opencode_parts: HashSet<String>,
     opencode_cost: Option<f64>,
@@ -222,6 +223,7 @@ impl Session {
             saw_done: false,
             latest_usage: None,
             jobs: Jobs::default(),
+            tasks: Default::default(),
             pi_last_usage: None,
             opencode_parts: HashSet::new(),
             opencode_cost: None,
@@ -1405,6 +1407,9 @@ impl Session {
         if !matched && job_metadata {
             return Ok(None);
         }
+        if matched && let Some(tasks) = self.tasks.claude(frame) {
+            next.events.push(tasks);
+        }
         if matched && let Some(items) = self.jobs.claude_metadata(frame) {
             next.events.push(ProviderEvent::BackgroundWork { items });
         }
@@ -1626,6 +1631,15 @@ impl Session {
                     Self::reasoning(text, next);
                 }
                 return None;
+            }
+            "tool_use"
+                if self.session_id.as_deref().is_some_and(|id| {
+                    frame["part"]["sessionID"] == id || frame["sessionID"] == id
+                }) =>
+            {
+                if let Some(tasks) = self.tasks.opencode(&frame["part"]) {
+                    next.events.push(tasks);
+                }
             }
             "error" => next.terminal = Some(failure(message(frame, "OpenCode failed"))),
             // A multi-step turn can finish multiple tool steps; successful EOF is the turn boundary.

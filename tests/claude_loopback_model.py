@@ -79,6 +79,21 @@ def reply(document, root, number, tools):
                 "file_path": str(project / "README.md"), "content": README + "Hello\n"}), results
         else:
             answer = "PLAN_IMPLEMENTED" if not results[-1][1] else "PLAN_WRITE_FAILED"
+    elif marker == "CLAUDE_FIXTURE_TASKS":
+        assert all(not error for _, error, _ in results), results
+        created = [description for name, _, description in results if name == "TaskCreate"]
+        if len(created) < 2:
+            name = "Claude inventory " + ("alpha", "beta")[len(created)]
+            assert "TaskCreate" in tools, sorted(tools)
+            return marker, tool_call(number, "TaskCreate", {
+                "subject": name, "description": name, "activeForm": f"Reviewing {name}"}), results
+        index = names.count("TaskUpdate")
+        if index < 4:
+            candidates = re.findall(r"Task #([0-9]+)", created[index // 2])
+            assert candidates, created
+            return marker, tool_call(number, "TaskUpdate", {
+                "taskId": candidates[0], "status": ("in_progress", "completed")[index % 2]}), results
+        answer = "TASKS_COMPLETE"
     elif marker == "CLAUDE_FIXTURE_REWIND_WRITE":
         if "Write" not in names:
             return marker, tool_call(number, "Write", {
