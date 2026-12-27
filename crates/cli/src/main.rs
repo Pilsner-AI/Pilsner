@@ -1318,16 +1318,24 @@ fn main() -> Result<std::process::ExitCode> {
     run(cli)
 }
 
-#[tokio::main]
-async fn run(cli: Cli) -> Result<std::process::ExitCode> {
-    match execute(cli).await {
-        Ok(()) => Ok(std::process::ExitCode::SUCCESS),
-        Err(error) => match error.downcast::<output::RenderedError>() {
-            Ok(error) => {
-                eprintln!("{}", error.0);
-                Ok(std::process::ExitCode::FAILURE)
-            }
-            Err(error) => Err(error),
-        },
-    }
+fn run(cli: Cli) -> Result<std::process::ExitCode> {
+    // Nested agent/worktree creation can hold several dispatcher futures at
+    // once. Keep the worker count configurable while giving each worker enough
+    // stack for the deepest supported launch path.
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(8 * 1024 * 1024)
+        .build()?;
+    runtime.block_on(async move {
+        match execute(cli).await {
+            Ok(()) => Ok(std::process::ExitCode::SUCCESS),
+            Err(error) => match error.downcast::<output::RenderedError>() {
+                Ok(error) => {
+                    eprintln!("{}", error.0);
+                    Ok(std::process::ExitCode::FAILURE)
+                }
+                Err(error) => Err(error),
+            },
+        }
+    })
 }
