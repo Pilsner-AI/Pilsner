@@ -2963,7 +2963,7 @@
     "capability": "Notes",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Isolated release rehearsal",
     "evidence": []
   },
@@ -2996,9 +2996,11 @@
     "capability": "Manual step-by-step",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Isolated release rehearsal",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/distribution-process-20261227.md"
+    ]
   },
   {
     "id": "DEPLOY-3D2A23EA1986",
@@ -3031,9 +3033,11 @@
     "capability": "Website behavior",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Isolated release rehearsal",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/distribution-process-20261227.md"
+    ]
   },
   {
     "id": "DEPLOY-5243B1B884F4",
@@ -3066,9 +3070,11 @@
     "capability": "Pre-release sanity check",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Isolated release rehearsal",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/distribution-process-20261227.md"
+    ]
   },
   {
     "id": "DEPLOY-55A13F4981CF",
@@ -3270,9 +3276,11 @@
     "capability": "Changelog attribution",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Isolated release rehearsal",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/distribution-process-20261227.md"
+    ]
   },
   {
     "id": "DEPLOY-C9E5166C2DE6",
@@ -3315,7 +3323,7 @@
     "capability": "Release completion and heartbeat",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Isolated release rehearsal",
     "evidence": []
   },
@@ -3324,7 +3332,7 @@
     "capability": "0.16.0 - 2026-11-20",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Isolated release rehearsal",
     "evidence": []
   },
@@ -3345,9 +3353,11 @@
     "capability": "Release notes on GitHub",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Isolated release rehearsal",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/distribution-process-20261227.md"
+    ]
   },
   {
     "id": "DESKTOP-049E6CF6FB2C",
