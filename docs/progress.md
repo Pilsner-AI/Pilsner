@@ -10,6 +10,12 @@
   and the two focused Rust-host Changes browser cases passed. See
   [Changes Git transfer qualification](evidence/changes-pane-git-transfer-20261227.md).
 
+## 2026-12-27 UTC: desktop ARM64 translation evidence
+
+- The ARM64 translation detector passed its four focused cases for non-macOS,
+  Electron-reported translation, `sysctl` fallback and missing `sysctl`
+  support. The parity ledger promotes `DESKTOP-C9A6DB982916` to verified.
+
 ## 2026-12-27 UTC: beta 3 pairing and Metro hardening
 
 - The pairing QR tile now uses the available sheet width with a 224px cap;
