@@ -7,14 +7,13 @@ const duration = Number(durationArgument);
 if (!Number.isInteger(duration) || duration <= 0) {
   throw new Error("Pass a positive Hermes stall duration in milliseconds");
 }
-const targets = await fetch(`http://127.0.0.1:${metroPort}/json/list`).then((response) =>
-  response.json(),
-);
+const metroOrigin = `http://127.0.0.1:${metroPort}`;
+const targets = await fetch(`${metroOrigin}/json/list`).then((response) => response.json());
 const target = targets.find((candidate) => candidate.appId === appId);
 if (!target) throw new Error(`Missing Hermes target for ${appId}`);
 
 await new Promise((resolve, reject) => {
-  const socket = new WebSocket(target.webSocketDebuggerUrl);
+  const socket = new WebSocket(target.webSocketDebuggerUrl, { origin: metroOrigin });
   let finished = false;
   function finish(error) {
     if (finished) return;
