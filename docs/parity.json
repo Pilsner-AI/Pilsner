@@ -7458,9 +7458,11 @@
     "capability": "composer-keyboard/stall-hermes.mjs",
     "source": "paseo/packages/app/e2e/mobile/composer-keyboard/stall-hermes.mjs",
     "target": "mobile",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Android and iOS scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/mobile-242.md"
+    ]
   },
   {
     "id": "MOBILE-1BD04DD82E59",
@@ -7599,9 +7601,11 @@
     "capability": "composer-overlay/android.mjs",
     "source": "paseo/packages/app/e2e/mobile/composer-overlay/android.mjs",
     "target": "mobile",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Android and iOS scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/mobile-242.md"
+    ]
   },
   {
     "id": "MOBILE-9FFE332B7000",
@@ -7689,9 +7693,11 @@
     "capability": "composer-keyboard/assert-composer-keyboard.mjs",
     "source": "paseo/packages/app/e2e/mobile/composer-keyboard/assert-composer-keyboard.mjs",
     "target": "mobile",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Android and iOS scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/mobile-242.md"
+    ]
   },
   {
     "id": "MOBILE-F418EB2E0200",
@@ -7710,9 +7716,12 @@
     "capability": "composer-keyboard/autocomplete-placement.mjs",
     "source": "paseo/packages/app/e2e/mobile/composer-keyboard/autocomplete-placement.mjs",
     "target": "mobile",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Android and iOS scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/mobile-242-ordering.md",
+      "apps/workspace/packages/app/e2e/mobile/composer-keyboard/autocomplete-adb.mjs"
+    ]
   },
   {
     "id": "MOBILE-FE5C76E2DEA3",
@@ -10468,9 +10477,12 @@
     "capability": "provider-subagents.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/provider-subagents.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/claude-subagent-240.md",
+      "apps/workspace/packages/app/e2e/browser/provider-subagents.real.spec.ts"
+    ]
   },
   {
     "id": "WEB-05DEBF668342",
@@ -12077,9 +12089,12 @@
     "capability": "claude-workflow-subagent.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/claude-workflow-subagent.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/claude-subagent-240.md",
+      "apps/workspace/packages/app/e2e/browser/claude-workflow-subagent.real.spec.ts"
+    ]
   },
   {
     "id": "WEB-74421B7E3CAB",

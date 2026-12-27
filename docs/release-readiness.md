@@ -44,10 +44,17 @@ verified that envelope with a disposable key and reported the same
 installed version (`signer-rehearsal-239.log`). The archive predates
 the targeted OpenCode refresh fix and schema 34 and has no production signature.
 
-The current ledger has 1,518 verified, 42 inventoried and 109 excluded rows.
+The current ledger has 1,524 verified, 36 inventoried and 109 excluded rows.
 The independent export at `fd63cc6d` passed 172 offline Community journeys
-and verified all 7,345 files before and after the build. A separate schema
+and verified all 7,345 files before and after the build. The fixed integrated
+checkout passed 1,104 Rust tests, 50 intentional ignores, strict Clippy and
+app typechecking. A separate schema
 33 to 34 upgrade and rollback preserved the host ID and original operation receipt. See [progress](progress.md)
 for the later changes and integrated verification.
 The production verifier still blocks native platform, external integration and
 commercial qualification records for the current commit.
+
+The private Community staging repository contains one parentless commit
+`0b1ccbeb742f10c401d06df55016e39b23bb29a6` with tree
+`5a13da5491871aaa7ea3c91df09f95f568e76e94` and 7,356 files. It remains
+private pending production qualification and publication.
