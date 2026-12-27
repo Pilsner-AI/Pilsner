@@ -19,8 +19,13 @@ ROOT = Path(__file__).resolve().parents[1]
 # fallback for older checkouts, but is never preferred when Meshify SSD storage
 # is available.
 MESHIFY = Path("/srv/meshify-work")
-if not MESHIFY.is_dir():
-    MESHIFY = Path("/srv/meshify/.meshify-work")
+# The launcher exposes the canonical mount inside its namespace. Prefer it so
+# the package never falls back to an unmounted alias that is read-only there.
+CANONICAL_MESHIFY = Path("/srv/meshify/.meshify-work")
+if CANONICAL_MESHIFY.is_dir():
+    MESHIFY = CANONICAL_MESHIFY
+elif not MESHIFY.is_dir():
+    MESHIFY = CANONICAL_MESHIFY
 BUILD = MESHIFY / "build/pilsner"
 REQUIRED = (
     "pilsner", "pilsner-terminal-worker", "pilsner-mcp", "pilsner-automation",
