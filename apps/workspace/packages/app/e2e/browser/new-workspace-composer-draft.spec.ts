@@ -95,7 +95,10 @@ test.describe("New workspace composer draft", () => {
   });
 
   test("does not restore a submitted draft after deferred publication", async ({ page }) => {
-    const project = await seedWorkspace({ repoPrefix: "new-workspace-submitted-draft-" });
+    const project = await seedWorkspace({
+      repoPrefix: "new-workspace-submitted-draft-",
+      cleanupProjectWorkspaces: true,
+    });
 
     try {
       await startWithoutRememberedModel(page);
@@ -148,7 +151,10 @@ test.describe("New workspace composer draft", () => {
 test("fullscreen creation returns inline and keeps submission locked when reopened", async ({
   page,
 }) => {
-  const project = await seedWorkspace({ repoPrefix: "fullscreen-submit-pending-" });
+  const project = await seedWorkspace({
+    repoPrefix: "fullscreen-submit-pending-",
+    cleanupProjectWorkspaces: true,
+  });
   const delay = await delayBrowserWorkspaceCreatedResponse(page);
   try {
     await gotoAppShell(page);

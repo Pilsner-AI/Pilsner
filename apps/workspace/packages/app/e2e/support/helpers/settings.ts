@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import { buildCreateAgentPreferences, buildSeededHost, TEST_HOST_LABEL } from "./daemon-registry";
 import { getServerId } from "./server-id";
+import { getE2EDaemonPort } from "./daemon-port";
 import { expectAppRoute } from "./route-assertions";
 import {
   buildClientHostSettingsRoute,
@@ -351,14 +352,19 @@ export async function seedSavedSettingsHosts(
   );
 
   if (process.env.PILSNER_E2E_BINARY) {
-    const listen = hosts[0]!.endpoint.replace(/^localhost:/u, "127.0.0.1:");
+    // A stale offline entry may precede the worker in the saved registry.
+    const owner = hosts.find((host) =>
+      host.serverId === getServerId() &&
+      host.endpoint.replace(/^localhost:/u, "127.0.0.1:") === `127.0.0.1:${getE2EDaemonPort()}`
+    ) ?? hosts[0]!;
+    const listen = owner.endpoint.replace(/^localhost:/u, "127.0.0.1:");
     await page.evaluate(({ nextListen, serverId }) => {
       const bridge = (globalThis as {
         pilsnerLocalHost?: { setCurrent?: (listen: string, serverId: string) => void };
       })
         .pilsnerLocalHost;
       bridge?.setCurrent?.(nextListen, serverId);
-    }, { nextListen: listen, serverId: firstHost.serverId });
+    }, { nextListen: listen, serverId: owner.serverId });
   }
 }
 

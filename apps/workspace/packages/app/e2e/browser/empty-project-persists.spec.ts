@@ -220,7 +220,14 @@ test.describe("Project remove", () => {
       expect(readded.project).not.toBeNull();
       readdedProjectId = readded.project?.projectId ?? "";
       const readdedProjectKey = readded.project?.projectKey ?? "";
-      expect(readdedProjectId).not.toBe(workspace.projectId);
+      if (process.env.PILSNER_E2E_BINARY) {
+        // The recoverable registration keeps the archive tied to the original project.
+        expect(readdedProjectId).toBe(workspace.projectId);
+        const active = await workspace.client.fetchWorkspaces({ filter: { projectId: readdedProjectId } });
+        expect(active.entries).toHaveLength(0);
+      } else {
+        expect(readdedProjectId).not.toBe(workspace.projectId);
+      }
       expect(readdedProjectKey).toBe(workspace.projectKey);
       expect(readded.project?.projectDisplayName).toBe(workspace.projectDisplayName);
 
