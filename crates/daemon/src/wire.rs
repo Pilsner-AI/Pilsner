@@ -427,6 +427,7 @@ async fn authenticate(
         "pilsnerRunWorkspace",
         "pilsnerRunEnvironment",
         "pilsnerTurnOutputSchema",
+        "pilsnerHubTriggerMcp",
         "pilsnerSendOutcomes",
         "pilsnerScopedAgentLogs",
         "pilsnerProjectedLogActivity",

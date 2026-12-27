@@ -86,10 +86,30 @@ struct Job {
     #[serde(default)]
     session_mcp: Option<Value>,
     #[serde(default)]
+    trigger_mcp: Option<TriggerOffer>,
+    #[serde(default)]
     agent_id: Option<String>,
     #[serde(default = "empty_attachments")]
     attachments: Value,
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TriggerOffer {
+    path: String,
+    token: String,
+}
+
+#[derive(Debug)]
+struct MissingTriggerFinish;
+
+impl std::fmt::Display for MissingTriggerFinish {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the agent did not finish its Hub trigger execution")
+    }
+}
+
+impl std::error::Error for MissingTriggerFinish {}
 fn empty_attachments() -> Value {
     Value::Array(Vec::new())
 }
@@ -406,6 +426,7 @@ impl Connector {
                 .header("x-pilsner-project-binding", "1")
                 .header("x-pilsner-agent-idle", "1")
                 .header("x-pilsner-step-output", "1")
+                .header("x-pilsner-trigger-mcp", "1")
         } else {
             request
         };
@@ -468,8 +489,22 @@ impl Connector {
                 }
             }
             Ok((status, agent, session, output)) => {
-                self.report(&job, status, Some(&agent), session, output)
-                    .await?;
+                match self
+                    .report(&job, status, Some(&agent), session, output)
+                    .await
+                {
+                    Err(error) if error.is::<MissingTriggerFinish>() => {
+                        self.report(
+                            &job,
+                            "failed",
+                            Some(&agent),
+                            false,
+                            Some(json!({"reason":"Agent did not call finish_execution"})),
+                        )
+                        .await?;
+                    }
+                    outcome => outcome?,
+                }
             }
             Err(error) if error.is::<Refused>() => {
                 self.report(
@@ -635,6 +670,26 @@ impl Connector {
             if let Some(schema) = schema_json.as_deref() {
                 args.extend(["--hub-output-schema-json", schema]);
             }
+            let trigger_launch = if let Some(offer) = &job.trigger_mcp {
+                let expected = format!("/trigger-sessions/{}/mcp", job.run_id);
+                require(
+                    offer.path == expected
+                        && offer.token.len() == 64
+                        && offer.token.bytes().all(|b| b.is_ascii_hexdigit())
+                        && offer.token != self.bearer
+                        && offer.token != job.lease_token,
+                    "invalid trigger tool capability",
+                )?;
+                let url = self.hub.join(&expected)?;
+                require(
+                    url.origin() == self.hub.origin(),
+                    "invalid trigger tool origin",
+                )?;
+                args.push("--hub-trigger-mcp");
+                Some(json!({"url":url.as_str(),"token":offer.token}).to_string())
+            } else {
+                None
+            };
             let stdin = if attachment_context.is_some() {
                 args.extend(["--prompt-file", "-"]);
                 Some(prompt.as_str())
@@ -645,7 +700,9 @@ impl Connector {
             if job.expected_cwd.is_some() || attachment_context.is_some() {
                 self.check_workspace(job).await?;
             }
-            let agent: Agent = self.cli_with_prompt(Some(job.run_id), &args, stdin).await?;
+            let agent: Agent = self
+                .cli_launch(Some(job.run_id), &args, stdin, trigger_launch.as_deref())
+                .await?;
             check_identity(&agent, job)?;
             self.check_settings(&agent, job)?;
             saved.agent_id = Some(agent.id);
@@ -816,7 +873,20 @@ impl Connector {
             }
             .send()
         };
-        let Err(error) = send().await.and_then(reqwest::Response::error_for_status) else {
+        let first = send().await;
+        if status == "succeeded"
+            && job.trigger_mcp.is_some()
+            && first.as_ref().is_ok_and(|response| {
+                response.status() == reqwest::StatusCode::CONFLICT
+                    && response
+                        .headers()
+                        .get("x-pilsner-trigger-outcome")
+                        .is_some_and(|value| value == "missing-finish")
+            })
+        {
+            return Err(MissingTriggerFinish.into());
+        }
+        let Err(error) = first.and_then(reqwest::Response::error_for_status) else {
             return Ok(());
         };
         // Hub accepts an identical report under the original lease. Retry
@@ -864,6 +934,16 @@ impl Connector {
         args: &[&str],
         prompt: Option<&str>,
     ) -> Result<T> {
+        self.cli_launch(key, args, prompt, None).await
+    }
+
+    async fn cli_launch<T: DeserializeOwned>(
+        &self,
+        key: Option<Uuid>,
+        args: &[&str],
+        prompt: Option<&str>,
+        trigger_mcp: Option<&str>,
+    ) -> Result<T> {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         self.check_registration().await?;
         let mut command = tokio::process::Command::new(&self.options.pilsner);
@@ -885,7 +965,11 @@ impl Connector {
             .env_remove("PILSNER_HUB_WORKER_ID")
             .env_remove("PILSNER_HUB_URL")
             .env_remove("PILSNER_HUB_BOOTSTRAP_TOKEN")
+            .env_remove("PILSNER_INTERNAL_HUB_TRIGGER_MCP")
             .kill_on_drop(true);
+        if let Some(trigger_mcp) = trigger_mcp {
+            command.env("PILSNER_INTERNAL_HUB_TRIGGER_MCP", trigger_mcp);
+        }
         if let Some(key) = key {
             command.arg("--key").arg(key.to_string());
         }

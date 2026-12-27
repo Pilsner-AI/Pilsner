@@ -541,6 +541,7 @@ impl Store {
                     max_runtime: flow.source.max_runtime.clone(),
                     idle_timeout: flow.source.idle_timeout.clone(),
                     reply: false,
+                    outputs: Default::default(),
                     continuation: model::Continuation::Legacy(model::LegacyContinuation::New),
                 },
             };

@@ -40,6 +40,7 @@ CASES = {
     "execution_attachments": ("pilsner_hub", "http::attachments::tests::postgres_execution_attachments_are_receipt_scoped_and_bounded"),
     "chat_continuation": ("pilsner_hub", "ingress::chat_tests::postgres_signed_chat_continuation_and_reply_affinity"),
     "trigger_continuation": ("pilsner_hub", "store::continuation_tests::postgres_scoped_trigger_continuation"),
+    "trigger_replies": ("pilsner_hub", "replies::tests::postgres_trigger_reply_outputs"),
     "schema_references": ("project_install", "postgres_local_output_schema_refs_preserve_workflow_authority"),
     "sequence_upgrade": ("pilsner_hub", "store::projects::sequence::tests::postgres_sequence_v14_upgrade_preserves_jobs_and_receipts"),
     "sequence_grants": ("project_install", "postgres_manual_sequence_grant_loss_cannot_advance_or_replace_a_successor"),

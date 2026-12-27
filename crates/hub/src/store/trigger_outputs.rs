@@ -1,0 +1,320 @@
+use super::*;
+use hmac::{Hmac, KeyInit, Mac};
+pub(crate) const MISSING_FINISH: &str = "Call finish_execution before reporting success";
+
+pub(super) fn prepare<'a>(
+    trigger: &Trigger,
+    target: Option<&'a ReplyTarget>,
+) -> std::result::Result<Option<(model::ReplyRule, Option<&'a ReplyTarget>)>, String> {
+    if trigger.run.outputs.is_empty() {
+        return Ok(None);
+    }
+    let service = target.map(ReplyTarget::service);
+    let mut selected = model::ReplyRule {
+        max: None,
+        required: false,
+    };
+    for (capability, rule) in &trigger.run.outputs {
+        if service == Some(capability.service()) {
+            selected = *rule;
+        } else if rule.required {
+            return Err(format!(
+                "Required {} reply has no destination for this event",
+                capability.service().as_str()
+            ));
+        }
+    }
+    Ok(Some((selected, target)))
+}
+
+pub(super) fn register(
+    tx: &Transaction<'_>,
+    run: &str,
+    connection: &str,
+    (rule, target): (model::ReplyRule, Option<&ReplyTarget>),
+) -> Result<()> {
+    tx.execute(
+        "INSERT INTO trigger_outputs(run_id,connection,service,target,maximum,required)
+         VALUES(?1,?2,?3,?4,?5,?6)",
+        params![
+            run,
+            connection,
+            target.map(|t| t.service().as_str()),
+            target.map(serde_json::to_string).transpose()?,
+            rule.max.map(i64::from),
+            rule.required
+        ],
+    )?;
+    Ok(())
+}
+
+fn token(key: &[u8], root: &str) -> String {
+    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("Hub key");
+    mac.update(b"pilsner/trigger-output/v1\0");
+    mac.update(root.as_bytes());
+    base16ct::lower::encode_string(&mac.finalize().into_bytes())
+}
+
+pub(super) fn claim(
+    tx: &Transaction<'_>,
+    key: &[u8],
+    job: &Job,
+    predecessor: Option<&str>,
+) -> Result<Option<ExecutionMcp>> {
+    let mut root: Option<String> = tx
+        .query_row(
+            "SELECT capability_root FROM trigger_outputs WHERE run_id=?1",
+            params![job.run_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    if root.is_none() {
+        root = predecessor
+            .map(str::to_owned)
+            .or_else(|| Some(job.run_id.clone()));
+        if tx.execute(
+            "UPDATE trigger_outputs SET capability_root=?2 WHERE run_id=?1",
+            params![job.run_id, root],
+        )? == 0
+        {
+            return Ok(None);
+        }
+    }
+    let root = root.ok_or(Fault::Internal)?;
+    Ok(Some(ExecutionMcp {
+        path: format!("/trigger-sessions/{root}/mcp"),
+        token: token(key, &root),
+    }))
+}
+
+// Ordinary worker success must honor the same requirements as tool completion.
+pub(super) fn check_report(tx: &Transaction<'_>, run: &str) -> Result<()> {
+    let finished = tx
+        .query_row(
+            "SELECT finished FROM trigger_outputs WHERE run_id=?1",
+            params![run],
+            |row| row.get::<bool>(0),
+        )
+        .optional()?;
+    if finished == Some(false) {
+        return Err(Fault::Conflict(MISSING_FINISH.into()));
+    }
+    Ok(())
+}
+
+pub(super) fn claim_reply(
+    tx: &Transaction<'_>,
+    org: &str,
+    connection: &str,
+    service: Service,
+    now: i64,
+) -> Result<Option<Delivery>> {
+    #[allow(clippy::type_complexity)]
+    let row: Option<(String, String, String, String, i64)> = tx
+        .query_row(
+            "SELECT d.id,d.run_id,o.target,d.body,d.attempts
+         FROM trigger_replies d JOIN trigger_outputs o ON o.run_id=d.run_id
+         JOIN runs r ON r.id=o.run_id
+         WHERE r.org=?1 AND o.connection=?2 AND o.service=?3 AND d.state='ready' AND d.due_ms<=?4
+         ORDER BY d.due_ms,d.id LIMIT 1",
+            params![org, connection, service.as_str(), now],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((id, run_id, target, body, attempts)) = row else {
+        return Ok(None);
+    };
+    let generation = super::id();
+    if tx.execute(
+        "UPDATE trigger_replies SET state='sending',due_ms=?2,generation=?3,attempts=attempts+1
+         WHERE id=?1 AND state='ready'",
+        params![id, now.saturating_add(crate::replies::CLAIM_MS), generation],
+    )? != 1
+    {
+        return Err(Fault::Internal);
+    }
+    Ok(Some(Delivery {
+        run_id,
+        reply_id: Some(id),
+        body: Some(body),
+        generation,
+        status: String::new(),
+        target: serde_json::from_str(&target)?,
+        attempts: attempts + 1,
+    }))
+}
+
+#[derive(Debug)]
+pub(crate) struct Capability {
+    pub(crate) run: String,
+    service: Option<String>,
+    maximum: Option<i64>,
+    required: bool,
+    finished: bool,
+}
+
+impl Capability {
+    pub(crate) fn reply_available(&self) -> bool {
+        self.service.is_some() && self.maximum != Some(0) && !self.finished
+    }
+}
+
+fn lookup(db: &Connection, root: &str, execution: Option<&str>, now: i64) -> Result<Capability> {
+    // Only a single live run on the bound worker and agent can use this session.
+    db.query_row(
+        "SELECT r.id,o.service,o.maximum,o.required,o.finished
+         FROM trigger_outputs o JOIN runs r ON r.id=o.run_id
+         JOIN runs anchor ON anchor.id=o.capability_root AND anchor.org=r.org
+           AND anchor.workspace=r.workspace AND anchor.worker=r.worker
+           AND (r.id=anchor.id OR r.resume_agent_id=anchor.local_agent_id)
+         JOIN workers w ON w.id=r.worker AND w.org=r.org AND w.revoked_ms IS NULL
+         LEFT JOIN run_idle idle ON idle.run_id=r.id
+         WHERE o.capability_root=?1 AND (?3 IS NULL OR r.id=?3)
+           AND r.state IN ('leased','running') AND r.lease_until_ms>?2 AND r.deadline_ms>?2
+           AND (idle.idle_until_ms IS NULL OR idle.idle_until_ms>?2)
+           AND r.workspace IN (SELECT value FROM json_each(w.workspaces))
+         ORDER BY r.run_order LIMIT 1",
+        params![root, now, execution],
+        |row| {
+            Ok(Capability {
+                run: row.get(0)?,
+                service: row.get(1)?,
+                maximum: row.get(2)?,
+                required: row.get(3)?,
+                finished: row.get(4)?,
+            })
+        },
+    )
+    .optional()?
+    .ok_or_else(|| Fault::Conflict("Execution is no longer active in this session".into()))
+}
+
+impl Store {
+    fn verify_trigger_mcp(&self, root: &str, auth: &str) -> Result<()> {
+        if auth.len() != 64
+            || Uuid::parse_str(root).is_err()
+            || !bool::from(
+                token(&self.bootstrap, root)
+                    .as_bytes()
+                    .ct_eq(auth.as_bytes()),
+            )
+        {
+            return Err(Fault::Unauthorized);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn trigger_capability(
+        &self,
+        root: &str,
+        auth: &str,
+        now: i64,
+    ) -> Result<Capability> {
+        self.verify_trigger_mcp(root, auth)?;
+        let db = self.lock()?;
+        lookup(&db, root, None, now)
+    }
+
+    pub(crate) fn queue_trigger_reply(
+        &self,
+        root: &str,
+        auth: &str,
+        execution: &str,
+        request_id: &str,
+        body: &str,
+        now: i64,
+    ) -> Result<String> {
+        self.verify_trigger_mcp(root, auth)?;
+        if body.trim().is_empty() || body.contains('\0') || body.len() > 32_768 {
+            return Err(Fault::Invalid("Reply must contain 1 to 32768 bytes".into()));
+        }
+        let mut db = self.lock()?;
+        let tx = db.transaction()?;
+        let cap = lookup(&tx, root, Some(execution), now)?;
+        let original: Option<(String, String)> = tx
+            .query_row(
+                "SELECT body,state FROM trigger_replies WHERE run_id=?1 AND request_id=?2",
+                params![execution, request_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        if let Some((original, state)) = original {
+            return if original == body {
+                Ok(state)
+            } else {
+                Err(Fault::Conflict("Reply request ID is already used".into()))
+            };
+        }
+        if !cap.reply_available() {
+            return Err(Fault::Conflict(
+                "Reply is not available for this execution".into(),
+            ));
+        }
+        let body_limit = match cap.service.as_deref() {
+            Some("discord") => 2_000,
+            Some("slack") => 4_000,
+            _ => 32_768,
+        };
+        if body.chars().count() > body_limit {
+            return Err(Fault::Invalid(
+                "Reply exceeds destination length limit".into(),
+            ));
+        }
+        let count: i64 = tx.query_row(
+            "SELECT count(*) FROM trigger_replies WHERE run_id=?1",
+            params![execution],
+            |row| row.get(0),
+        )?;
+        if cap.maximum.is_some_and(|max| count >= max) {
+            return Err(Fault::Conflict(
+                "Reply limit reached for this execution".into(),
+            ));
+        }
+        tx.execute(
+            "INSERT INTO trigger_replies(id,run_id,request_id,body,state,due_ms)
+             VALUES(?1,?2,?3,?4,'ready',?5)",
+            params![id(), execution, request_id, body, now],
+        )?;
+        tx.commit()?;
+        Ok("ready".into())
+    }
+
+    pub(crate) fn finish_trigger_execution(
+        &self,
+        root: &str,
+        auth: &str,
+        execution: &str,
+        now: i64,
+    ) -> Result<()> {
+        self.verify_trigger_mcp(root, auth)?;
+        let mut db = self.lock()?;
+        let tx = db.transaction()?;
+        let cap = lookup(&tx, root, Some(execution), now)?;
+        if cap.required
+            && !tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM trigger_replies WHERE run_id=?1 AND state='sent')",
+                params![execution],
+                |row| row.get::<bool>(0),
+            )?
+        {
+            return Err(Fault::Conflict(
+                "A required reply has not been delivered".into(),
+            ));
+        }
+        tx.execute(
+            "UPDATE trigger_outputs SET finished=TRUE WHERE run_id=?1",
+            params![execution],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+}

@@ -27,6 +27,7 @@ pub(crate) mod idle;
 pub(crate) mod launch_contract;
 pub(crate) mod projects;
 pub(crate) mod public_manual;
+pub(crate) mod trigger_outputs;
 pub(crate) mod worker_control;
 pub(crate) use events::provider_source;
 
@@ -42,7 +43,7 @@ type ExistingLease = (
     bool,
 );
 pub const LEASE_MS: i64 = 30_000;
-pub(crate) const VERSION: i64 = 22;
+pub(crate) const VERSION: i64 = 23;
 const WEBHOOK_LIMIT: i64 = 60;
 const SCOPES: &[&str] = &[
     "configure",
@@ -218,6 +219,8 @@ pub struct Job {
     pub execution_mcp: Option<ExecutionMcp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_mcp: Option<ExecutionMcp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_mcp: Option<ExecutionMcp>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<crate::attachments::AttachmentLink>,
     pub attempt: i64,
@@ -253,6 +256,7 @@ pub(crate) struct ClaimFeatures {
     pub output: bool,
     pub execution_mcp: bool,
     pub session_mcp: bool,
+    pub trigger_mcp: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -430,6 +434,10 @@ impl Store {
                 migration.batch(include_str!("chat_continuation.sql"))?;
                 migration.batch("PRAGMA user_version = 22")?;
             }
+            if version < 23 {
+                migration.batch(include_str!("trigger_outputs.sql"))?;
+                migration.batch("PRAGMA user_version = 23")?;
+            }
         } else {
             // Schema installation can flush many new relations. Keep the
             // regular query and lock budgets for all subsequent requests.
@@ -510,6 +518,9 @@ impl Store {
             }
             if version < 22 {
                 migration.batch(include_str!("chat_continuation.sql"))?;
+            }
+            if version < 23 {
+                migration.batch(include_str!("trigger_outputs.sql"))?;
                 migration.execute(
                     "UPDATE pilsner_hub_schema_version SET version=?1 WHERE singleton=TRUE",
                     params![VERSION],
@@ -1168,7 +1179,8 @@ impl Store {
                    AND resume_agent_id IS NULL
                    AND NOT EXISTS (SELECT 1 FROM run_idle WHERE run_id=?1)
                    AND NOT EXISTS (SELECT 1 FROM project_run_sequences WHERE run_id=?1)
-                   AND NOT EXISTS (SELECT 1 FROM execution_attachments a WHERE a.receipt=runs.receipt)",
+                   AND NOT EXISTS (SELECT 1 FROM execution_attachments a WHERE a.receipt=runs.receipt)
+                   AND NOT EXISTS (SELECT 1 FROM trigger_outputs t WHERE t.run_id=runs.id)",
                 params![run, worker, org, now, workspace_grant],
                 |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)),
             ).optional()?.ok_or(Fault::NotFound)?;
@@ -1217,10 +1229,12 @@ impl Store {
         let mut result = tx.query_row(
             "SELECT r.id,r.workspace,r.agent,r.prompt,r.deadline_ms,r.attempts,
                  CASE WHEN r.state='queued' AND p.state='succeeded' AND pw.id IS NOT NULL
+                      AND (o.run_id IS NULL OR po.capability_root IS NOT NULL)
                       AND p.session_available=TRUE THEN p.local_agent_id ELSE r.resume_agent_id END,
-                 r.trigger_name LIKE 'project:%', i.timeout_ms
+                 r.trigger_name LIKE 'project:%', i.timeout_ms, po.capability_root
              FROM runs r
              LEFT JOIN run_idle i ON i.run_id=r.id
+             LEFT JOIN trigger_outputs o ON o.run_id=r.id
              LEFT JOIN runs p ON r.continue_session=TRUE AND p.run_order=(
                SELECT q.run_order FROM runs q WHERE q.org=r.org AND q.trigger_name=r.trigger_name
                AND q.workspace=r.workspace
@@ -1229,26 +1243,29 @@ impl Store {
                AND q.conversation_key IS NOT DISTINCT FROM r.conversation_key
                AND q.run_order<r.run_order ORDER BY q.run_order DESC LIMIT 1
              )
+             LEFT JOIN trigger_outputs po ON po.run_id=p.id
              LEFT JOIN workers pw ON pw.id=p.worker AND pw.revoked_ms IS NULL
                AND (r.conversation_key IS NULL OR r.workspace IN (SELECT value FROM json_each(pw.workspaces)))
              WHERE r.org=?1 AND r.workspace IN (SELECT value FROM json_each(?2))
                AND (i.run_id IS NULL OR ?6)
+               AND (o.run_id IS NULL OR ?8)
                AND (?7 OR NOT EXISTS (SELECT 1 FROM project_run_steps s WHERE s.run_id=r.id
                     AND s.state='active' AND s.output_schema IS NOT NULL))
                AND (r.trigger_name NOT LIKE 'project:%' OR (?5 AND r.worker=?3))
                AND ((r.state='queued'
                  AND (p.state IS NULL OR p.state NOT IN ('queued','leased','running'))
-                 AND (p.state IS DISTINCT FROM 'succeeded' OR p.session_available=FALSE OR pw.id IS NULL OR pw.id=?3))
+                 AND (p.state IS DISTINCT FROM 'succeeded' OR p.session_available=FALSE OR pw.id IS NULL OR pw.id=?3
+                      OR (o.run_id IS NOT NULL AND po.capability_root IS NULL)))
                  OR (r.state IN ('leased','running') AND r.worker=?3 AND r.lease_until_ms<=?4))
              ORDER BY CASE WHEN r.state='queued' THEN 1 ELSE 0 END,r.run_order LIMIT 1",
-            params![org,workspaces,worker,now,grants.is_some(),features.idle,features.output], |r| Ok((
-              r.get::<String>(0)?,r.get::<String>(1)?,r.get::<String>(2)?,r.get::<String>(3)?,r.get::<i64>(4)?,r.get::<i64>(5)?,r.get::<Option<String>>(6)?,r.get::<bool>(7)?,r.get::<Option<i64>>(8)?
+            params![org,workspaces,worker,now,grants.is_some(),features.idle,features.output,features.trigger_mcp], |r| Ok((
+              r.get::<String>(0)?,r.get::<String>(1)?,r.get::<String>(2)?,r.get::<String>(3)?,r.get::<i64>(4)?,r.get::<i64>(5)?,r.get::<Option<String>>(6)?,r.get::<bool>(7)?,r.get::<Option<i64>>(8)?,r.get::<Option<String>>(9)?
             ))
-        ).optional()?.map(|(run_id,workspace,agent,prompt,deadline_ms,attempts,agent_id,project,idle_timeout_ms)| -> Result<_> {
-            Ok((Job{run_id,expected_cwd:None,output_schema:None,execution_mcp:None,session_mcp:None,attachments:Vec::new(),workspace,agent:serde_json::from_str(&agent)?,prompt,deadline_ms,idle_timeout_ms,
-                lease_token:token(),attempt:attempts+1,agent_id},project))
+        ).optional()?.map(|(run_id,workspace,agent,prompt,deadline_ms,attempts,agent_id,project,idle_timeout_ms,root)| -> Result<_> {
+            Ok((Job{run_id,expected_cwd:None,output_schema:None,execution_mcp:None,session_mcp:None,trigger_mcp:None,attachments:Vec::new(),workspace,agent:serde_json::from_str(&agent)?,prompt,deadline_ms,idle_timeout_ms,
+                lease_token:token(),attempt:attempts+1,agent_id},project,root))
         }).transpose()?;
-        if let Some((job, project)) = result.as_mut() {
+        if let Some((job, project, root)) = result.as_mut() {
             if *project {
                 let binding = projects::for_run(&tx, &org, &job.run_id)?.ok_or(Fault::Internal)?;
                 if !grants.is_some_and(|g| binding.permits_job(g, &org, job)) {
@@ -1262,6 +1279,14 @@ impl Store {
             tx.execute("UPDATE runs SET state='leased',worker=?2,lease_verifier=?3,lease_until_ms=?4,attempts=?5,status_changed_ms=?6,resume_agent_id=?7 WHERE id=?1",
                 params![job.run_id,worker,digest(&job.lease_token).as_slice(),(now+LEASE_MS).min(job.deadline_ms),job.attempt,now,job.agent_id])?;
             let parent = job.run_id.clone();
+            if !*project && features.trigger_mcp {
+                let predecessor = job.agent_id.as_ref().and(root.as_deref());
+                job.trigger_mcp = trigger_outputs::claim(&tx, &self.bootstrap, job, predecessor)?;
+                if job.trigger_mcp.is_some() {
+                    job.prompt
+                        .push_str(&format!("\n\nHub execution ID: {}", job.run_id));
+                }
+            }
             if *project && let Some(step) = sequence::worker_job(&tx, &job.run_id)? {
                 job.run_id = step.id;
                 job.output_schema = step.schema;
@@ -1282,7 +1307,7 @@ impl Store {
             job.attachments = attachments::links(&tx, &self.bootstrap, job, &parent)?;
         }
         tx.commit()?;
-        Ok(result.map(|(job, _)| job))
+        Ok(result.map(|(job, _, _)| job))
     }
 
     pub fn report(
@@ -1391,6 +1416,9 @@ impl Store {
         if now >= lease {
             return Err(Fault::Conflict("run lease expired".into()));
         }
+        if report.status == "succeeded" && sequence.is_none() {
+            trigger_outputs::check_report(&tx, run)?;
+        }
         if project {
             let grants = context.grants.ok_or(Fault::Forbidden)?;
             let binding = projects::for_run(&tx, &org, run)?.ok_or(Fault::Internal)?;
@@ -1461,6 +1489,10 @@ impl Store {
     ) -> Result<Option<Delivery>> {
         let mut db = self.lock()?;
         let tx = db.transaction()?;
+        if let Some(reply) = trigger_outputs::claim_reply(&tx, org, connection, service, now)? {
+            tx.commit()?;
+            return Ok(Some(reply));
+        }
         let entry: Option<(String, String, String, i64)> = tx.query_row(
             "SELECT o.run_id,o.target,r.state,o.attempts FROM reply_outbox o JOIN runs r ON r.id=o.run_id
              WHERE o.org=?1 AND o.connection=?2 AND o.service=?3 AND o.state='ready' AND o.due_ms<=?4
@@ -1490,6 +1522,8 @@ impl Store {
         tx.commit()?;
         Ok(Some(Delivery {
             run_id,
+            reply_id: None,
+            body: None,
             generation,
             target: serde_json::from_str(&target)?,
             status,
@@ -1545,6 +1579,14 @@ impl Store {
 
     pub(crate) fn finish_reply(&self, job: &Delivery, state: &str, due: i64) -> Result<()> {
         let db = self.lock()?;
+        if let Some(id) = &job.reply_id {
+            db.execute(
+                "UPDATE trigger_replies SET state=?3,due_ms=?4,generation=NULL
+             WHERE id=?1 AND generation=?2 AND state='sending'",
+                params![id, job.generation, state, due],
+            )?;
+            return Ok(());
+        }
         db.execute(
             "UPDATE reply_outbox SET state=?3,due_ms=?4,generation=NULL
              WHERE run_id=?1 AND generation=?2 AND state='sending'",
@@ -1694,6 +1736,10 @@ fn expire(conn: &Connection, now: i64) -> Result<()> {
     let steps_expired = sequence::expire_steps(conn, now)?;
     conn.execute(
         "UPDATE reply_outbox SET state='uncertain',generation=NULL WHERE state='sending' AND due_ms<=?1",
+        params![now],
+    )?;
+    conn.execute(
+        "UPDATE trigger_replies SET state='uncertain',generation=NULL WHERE state='sending' AND due_ms<=?1",
         params![now],
     )?;
     let hard = conn.execute(
@@ -1871,9 +1917,11 @@ fn admit_with_reply(
         let deadline = now + model::runtime_ms(&trigger.run.max_runtime).map_err(Fault::Invalid)?;
         let workspace = &trigger.run.target.workspace;
         let agent = serde_json::to_string(&trigger.run.agent)?;
-        let mut prepared = trigger
-            .render(event)
-            .and_then(|prompt| Ok((prompt, trigger.continuation(event, target, &run_id)?)));
+        let outputs = trigger_outputs::prepare(&trigger, target);
+        let mut prepared = trigger.render(event).and_then(|prompt| {
+            outputs.as_ref().map_err(Clone::clone)?;
+            Ok((prompt, trigger.continuation(event, target, &run_id)?))
+        });
         if let Ok((_, binding)) = &prepared
             && binding.scoped
             && let Some(key) = &binding.key
@@ -1914,6 +1962,9 @@ fn admit_with_reply(
               agent,prompt,state,now,deadline,details,continuation,conversation])?;
         if state == "queued" {
             idle::register(tx, &run_id, &trigger.run)?;
+            if let Ok(Some(outputs)) = outputs {
+                trigger_outputs::register(tx, &run_id, route_key, outputs)?;
+            }
         }
         if state == "queued"
             && trigger.run.reply

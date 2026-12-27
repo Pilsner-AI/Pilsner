@@ -129,6 +129,8 @@ pub(crate) fn is_completion(body: &str) -> bool {
 
 pub(crate) struct Delivery {
     pub run_id: String,
+    pub reply_id: Option<String>,
+    pub body: Option<String>,
     pub generation: String,
     pub target: ReplyTarget,
     pub status: String,
@@ -304,17 +306,22 @@ impl Sender {
         if job.target.service() != self.service {
             return None;
         }
-        let status = match job.status.as_str() {
-            "succeeded" => "completed successfully",
-            "failed" => "failed",
-            "interrupted" => "was interrupted",
-            "timed_out" => "timed out",
-            _ => return None,
+        let delivery_id = job.reply_id.as_deref().unwrap_or(&job.run_id);
+        let message = if let Some(body) = &job.body {
+            body.clone()
+        } else {
+            let status = match job.status.as_str() {
+                "succeeded" => "completed successfully",
+                "failed" => "failed",
+                "interrupted" => "was interrupted",
+                "timed_out" => "timed out",
+                _ => return None,
+            };
+            format!(
+                "Pilsner run {status}. Reference: {}",
+                Uuid::parse_str(&job.run_id).ok()?
+            )
         };
-        let message = format!(
-            "Pilsner run {status}. Reference: {}",
-            Uuid::parse_str(&job.run_id).ok()?
-        );
         let mut url = self.endpoint.clone();
         let payload = match &job.target {
             ReplyTarget::Github {
@@ -355,7 +362,7 @@ impl Sender {
                     .ok()?
                     .pop_if_empty()
                     .extend(["channels", thread, "messages"]);
-                let nonce = job.run_id.replace('-', "");
+                let nonce = Uuid::parse_str(delivery_id).ok()?.simple().to_string();
                 json!({"content":message, "nonce":&nonce[..24], "enforce_nonce":true, "allowed_mentions":{"parse":[]}})
             }
         };
@@ -363,7 +370,7 @@ impl Sender {
             client
                 .post(url)
                 .header(header::AUTHORIZATION, self.authorization.clone())
-                .header("Idempotency-Key", &job.run_id)
+                .header("Idempotency-Key", delivery_id)
                 .json(&payload),
         )
     }

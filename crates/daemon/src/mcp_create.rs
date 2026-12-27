@@ -287,6 +287,7 @@ impl Host {
                     | "thinkingOptionId"
                     | "providerOptions"
                     | "mcpServers"
+                    | "triggerMcp"
                     | "workspaceId"
                     | "newWorkspace"
                     | "outputSchema"
@@ -310,7 +311,7 @@ impl Host {
             );
         }
         let text = |name: &str, size| choice(fields.get(name).filter(|v| !v.is_null()), name, size);
-        let mcp_servers = fields
+        let mut mcp_servers = fields
             .get("mcpServers")
             .filter(|v| !v.is_null())
             .map(dispatch::mcp_servers)
@@ -320,6 +321,39 @@ impl Host {
         let mode = text("modeId", 512)?;
         let thinking = text("thinkingOptionId", 512)?;
         let explicit = text("workspaceId", 256)?;
+        if let Some(config) = fields.get("triggerMcp") {
+            ensure!(
+                actor.origin == Origin::Local
+                    && agent.is_none()
+                    && workspace.is_none()
+                    && explicit.is_some()
+                    && mcp_servers.is_none()
+                    && fields.get("newWorkspace").is_none(),
+                "trigger tools require an isolated local connector launch"
+            );
+            let id = uuid::Uuid::parse_str(&key)
+                .map_err(|_| anyhow::anyhow!("invalid trigger execution"))?;
+            let url = config["url"]
+                .as_str()
+                .filter(|url| url.len() <= 2048)
+                .and_then(|url| reqwest::Url::parse(url).ok())
+                .context("invalid trigger MCP URL")?;
+            let token = config["token"]
+                .as_str()
+                .filter(|token| {
+                    token.len() == 64 && token.bytes().all(|byte| byte.is_ascii_hexdigit())
+                })
+                .context("invalid trigger MCP credential")?;
+            ensure!(
+                config.as_object().is_some_and(|config| config.len() == 2)
+                    && url.path() == format!("/trigger-sessions/{id}/mcp")
+                    && url.query().is_none(),
+                "invalid trigger MCP scope"
+            );
+            mcp_servers = Some(dispatch::mcp_servers(&json!({"pilsner_hub_trigger":{
+                "type":"http","url":url.as_str(),"headers":{"Authorization":format!("Bearer {token}")},
+            }}))?);
+        }
         let environment = if let Some(input) = fields.get("env") {
             ensure!(
                 agent.is_none()
@@ -430,6 +464,9 @@ impl Host {
         if let Some(servers) = mcp_servers {
             args["mcpServers"] = servers;
         }
+        args.as_object_mut()
+            .expect("validated run options")
+            .remove("triggerMcp");
         if parent.is_some() {
             args["modeId"] = json!(mode);
         }

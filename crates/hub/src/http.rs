@@ -191,6 +191,10 @@ pub fn router_with_catalog(
         )
         .route("/agent-executions/{id}/mcp", post(execution_mcp::handle))
         .route(
+            "/trigger-sessions/{id}/mcp",
+            post(execution_mcp::handle_trigger),
+        )
+        .route(
             "/agent-sessions/{id}/mcp",
             post(execution_mcp::handle_session),
         )
@@ -794,6 +798,7 @@ async fn worker_claim(
                 output: h.get("x-pilsner-step-output").is_some_and(|v| v == "1"),
                 execution_mcp,
                 session_mcp,
+                trigger_mcp: opted_in("x-pilsner-trigger-mcp"),
             },
         )?;
         if let (Some(job), Some(origin)) = (&mut job, origin.and_then(|origin| origin.0.into_url()))
@@ -837,9 +842,9 @@ async fn worker_report(
     Extension(grants): Extension<ProjectGrants>,
     h: HeaderMap,
     Json(report): Json<Report>,
-) -> Result<StatusCode, Fault> {
+) -> Result<Response, Fault> {
     background(move || {
-        s.store.report_with_projects(
+        let result = s.store.report_with_projects(
             &id,
             &run,
             bearer(&h)?,
@@ -849,8 +854,19 @@ async fn worker_report(
                 grants: Some(&grants),
                 observation: observation(&h)?,
             },
-        )?;
-        Ok(StatusCode::NO_CONTENT)
+        );
+        match result {
+            Ok(()) => Ok(StatusCode::NO_CONTENT.into_response()),
+            Err(Fault::Conflict(message)) if message == store::trigger_outputs::MISSING_FINISH => {
+                let mut response = Fault::Conflict(message).into_response();
+                response.headers_mut().insert(
+                    "x-pilsner-trigger-outcome",
+                    HeaderValue::from_static("missing-finish"),
+                );
+                Ok(response)
+            }
+            Err(error) => Err(error),
+        }
     })
     .await
 }

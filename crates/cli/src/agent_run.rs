@@ -56,6 +56,8 @@ pub(super) struct Run {
     output_schema: Option<String>,
     #[arg(long, hide = true, requires_all = ["no_wait", "workspace"], conflicts_with_all = ["hidden", "output_schema"])]
     hub_output_schema_json: Option<String>,
+    #[arg(long, hide = true, requires_all = ["no_wait", "workspace"], conflicts_with = "hidden")]
+    hub_trigger_mcp: bool,
     #[command(flatten)]
     input: PromptInput,
 }
@@ -196,6 +198,28 @@ impl Run {
         } else {
             None
         };
+        let trigger_mcp = if self.hub_trigger_mcp {
+            ensure!(
+                raw && cli.host.is_none()
+                    && !scope.is_bound()
+                    && cli
+                        .key
+                        .as_deref()
+                        .is_some_and(|key| uuid::Uuid::parse_str(key).is_ok())
+                    && client.info["features"]["pilsnerHubTriggerMcp"] == true,
+                "Hub trigger tools require a keyed local connector run on an updated host"
+            );
+            let launch = std::env::var("PILSNER_INTERNAL_HUB_TRIGGER_MCP")
+                .ok()
+                .filter(|value| value.len() <= 4096)
+                .context("missing trigger tool configuration")?;
+            Some(
+                serde_json::from_str::<Value>(&launch)
+                    .map_err(|_| anyhow!("invalid trigger tool configuration"))?,
+            )
+        } else {
+            None
+        };
         ensure!(
             self.cwd.is_none() || (!scope.is_bound() && self.workspace.is_none()),
             "--cwd cannot be combined with --workspace or a launch workspace"
@@ -279,6 +303,9 @@ impl Run {
             args["outputSchema"] = contract.schema.clone();
         } else if let Some(schema) = hub_schema {
             args["outputSchema"] = schema;
+        }
+        if let Some(trigger_mcp) = trigger_mcp {
+            args["triggerMcp"] = trigger_mcp;
         }
         if let Some(cwd) = &cwd {
             args["cwd"] = json!(cwd);

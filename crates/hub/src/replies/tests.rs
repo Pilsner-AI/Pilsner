@@ -90,6 +90,268 @@ fn reply_state(store: &Store, run: &str) -> Value {
         .unwrap()
 }
 
+async fn trigger_output_journey(store: Store) {
+    use crate::{
+        http::{AppState, router},
+        store::{ClaimFeatures, Fault},
+    };
+    use axum::{
+        body::{Body, to_bytes},
+        http::{Request, StatusCode},
+    };
+    use tower::ServiceExt;
+
+    let org = "trigger-outputs";
+    store.create_org(org, "Fixture").unwrap();
+    let yaml = TRIGGER
+        .replace(
+            "  reply: true",
+            "  outputs:\n    github.reply: {max: 1, required: true}",
+        )
+        .replace(
+            "  github.issue_comment_created:",
+            "  github.push: {filters: {from_users: ['fixture']}}\n  github.issue_comment_created:",
+        );
+    store.save_trigger(org, "notify", &yaml, Some(0)).unwrap();
+    let worker = store
+        .enroll(org, "runner", ["fixture".into()].into())
+        .unwrap();
+    let admit = |name: &str, source: &str, number: Option<u64>| {
+        store
+            .ingest_signed_with_reply(
+                org,
+                name,
+                name.as_bytes(),
+                event(source, "github"),
+                number.map(|number| ReplyTarget::github("fixture/repo", number).unwrap()),
+            )
+            .unwrap()
+            .run_ids
+            .remove(0)
+    };
+    let push = admit("push", "github.push", None);
+    let first = admit("first", "github.issue_comment_created", Some(42));
+    let follow = admit("follow", "github.issue_comment_created", Some(42));
+    let separate = admit("separate", "github.issue_comment_created", Some(43));
+    assert_eq!(
+        store.activity(org, 10, 0, Some("rejected")).unwrap().runs[0]["run_id"],
+        push
+    );
+    assert!(
+        store
+            .claim(&worker.id, &worker.token, now_ms())
+            .unwrap()
+            .is_none()
+    );
+    let claim = || {
+        store
+            .claim_job(
+                &worker.id,
+                &worker.token,
+                now_ms(),
+                None,
+                ClaimFeatures {
+                    trigger_mcp: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .unwrap()
+    };
+    let first_job = claim();
+    assert_eq!(first_job.run_id, first);
+    let other_job = claim();
+    assert_eq!(other_job.run_id, separate);
+    let cap = first_job.trigger_mcp.as_ref().unwrap();
+    let other = other_job.trigger_mcp.as_ref().unwrap();
+    assert_ne!(cap.token, other.token);
+    assert!(first_job.prompt.contains(&first));
+    let app = router(AppState {
+        store: store.clone(),
+        integration: None,
+    });
+    let call = |path: String, token: String, id: u64, method: &str, params: Value| {
+        let app = app.clone();
+        let request = Request::post(path)
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}).to_string(),
+            ))
+            .unwrap();
+        async move {
+            let response = app.oneshot(request).await.unwrap();
+            let status = response.status();
+            let body = to_bytes(response.into_body(), 4096).await.unwrap();
+            (status, serde_json::from_slice::<Value>(&body).unwrap())
+        }
+    };
+    let tool = |cap: &crate::store::ExecutionMcp, id, name: &str, arguments| {
+        call(
+            cap.path.clone(),
+            cap.token.clone(),
+            id,
+            "tools/call",
+            json!({"name":name,"arguments":arguments}),
+        )
+    };
+    let auth_failure = call(
+        cap.path.clone(),
+        worker.token.clone(),
+        1,
+        "tools/list",
+        json!({}),
+    )
+    .await;
+    assert_eq!(auth_failure.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        call(
+            cap.path.clone(),
+            cap.token.clone(),
+            1,
+            "tools/list",
+            json!({})
+        )
+        .await
+        .1["result"]["tools"][1]["name"],
+        "reply"
+    );
+    assert_eq!(
+        tool(
+            other,
+            1,
+            "reply",
+            json!({"executionId":first,"text":"foreign"})
+        )
+        .await
+        .1["result"]["isError"],
+        true
+    );
+    let finish = json!({"executionId":first});
+    assert_eq!(
+        tool(cap, 2, "finish_execution", finish.clone()).await.1["result"]["isError"],
+        true
+    );
+    let report = Report {
+        lease_token: first_job.lease_token.clone(),
+        status: "succeeded".into(),
+        output: None,
+        agent_id: Some("agt_11111111111111111111111111111111".into()),
+        session_available: true,
+    };
+    assert!(matches!(
+        store.report(&worker.id, &first, &worker.token, report.clone(), now_ms()),
+        Err(Fault::Conflict(_))
+    ));
+    let arguments = json!({"executionId":first,"text":"synthetic agent reply"});
+    for _ in 0..2 {
+        assert_eq!(
+            tool(cap, 3, "reply", arguments.clone()).await.1["result"]["content"][0]["text"],
+            "Reply queued; delivery is pending"
+        );
+    }
+    assert_eq!(
+        tool(
+            cap,
+            3,
+            "reply",
+            json!({"executionId":first,"text":"different"})
+        )
+        .await
+        .1["result"]["isError"],
+        true
+    );
+    assert_eq!(
+        tool(cap, 4, "reply", arguments.clone()).await.1["result"]["content"][0]["text"],
+        "Reply limit reached for this execution"
+    );
+    assert_eq!(
+        tool(cap, 5, "finish_execution", finish.clone()).await.1["result"]["isError"],
+        true
+    );
+
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let capture = seen.clone();
+    let endpoint = Router::new().fallback(move |uri: Uri, Json(body): Json<Value>| {
+        capture.lock().unwrap().push((uri.path().to_owned(), body));
+        async { StatusCode::CREATED }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, endpoint).await.unwrap() });
+    let mut config = test_conn(Service::GitHub, "github", base);
+    config.org = org.into();
+    let sender = ReplyWorker::configure(vec![config], |_| Some("fixture-token".into())).unwrap();
+    sender.tick(&store).await.unwrap();
+    sender.tick(&store).await.unwrap();
+    assert_eq!(
+        tool(cap, 3, "reply", arguments.clone()).await.1["result"]["content"][0]["text"],
+        "Reply delivered"
+    );
+    assert_eq!(
+        tool(cap, 6, "finish_execution", finish).await.1["result"]["content"][0]["text"],
+        "Execution finished"
+    );
+    store
+        .report(&worker.id, &first, &worker.token, report, now_ms())
+        .unwrap();
+    let follow_job = claim();
+    assert_eq!(follow_job.run_id, follow);
+    assert_eq!(
+        follow_job.agent_id.as_deref(),
+        Some("agt_11111111111111111111111111111111")
+    );
+    let follow_cap = follow_job.trigger_mcp.unwrap();
+    assert_eq!(
+        (follow_cap.path.as_str(), follow_cap.token.as_str()),
+        (cap.path.as_str(), cap.token.as_str())
+    );
+    assert_eq!(
+        tool(&follow_cap, 7, "reply", arguments).await.1["result"]["isError"],
+        true
+    );
+    assert_eq!(
+        tool(
+            &follow_cap,
+            3,
+            "reply",
+            json!({"executionId":follow,"text":"follow-up reply"})
+        )
+        .await
+        .1["result"]["isError"],
+        Value::Null
+    );
+    sender.tick(&store).await.unwrap();
+    server.abort();
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![
+            (
+                "/repos/fixture/repo/issues/42/comments".into(),
+                json!({"body":"synthetic agent reply"})
+            ),
+            (
+                "/repos/fixture/repo/issues/42/comments".into(),
+                json!({"body":"follow-up reply"})
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn sqlite_trigger_reply_outputs() {
+    let dir = tempfile::tempdir().unwrap();
+    trigger_output_journey(Store::open(&dir.path().join("outputs.sqlite"), BOOTSTRAP).unwrap())
+        .await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
+async fn postgres_trigger_reply_outputs() {
+    let dsn = std::env::var("PILSNER_TEST_POSTGRES_URL").unwrap();
+    trigger_output_journey(Store::open_postgres(&dsn, BOOTSTRAP).unwrap()).await;
+}
+
 #[tokio::test]
 async fn delivers_to_signed_affinity_only_and_recovers_after_restart() {
     let dir = tempfile::tempdir().unwrap();

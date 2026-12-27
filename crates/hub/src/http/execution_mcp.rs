@@ -201,6 +201,151 @@ pub(super) async fn handle_session(
     serve(state, grants, id, headers, body, true).await
 }
 
+pub(super) async fn handle_trigger(
+    State(state): State<AppState>,
+    Path(root): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let Some(token) = bearer(&headers).map(str::to_owned) else {
+        return http_error(StatusCode::UNAUTHORIZED, "unauthorized");
+    };
+    if body.len() > MAX_BODY {
+        return http_error(StatusCode::PAYLOAD_TOO_LARGE, "request_too_large");
+    }
+    if !json_content(&headers) {
+        return http_error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "expected_json");
+    }
+    let protocol = single(&headers, "mcp-protocol-version");
+    if headers.contains_key("mcp-protocol-version")
+        && !protocol.is_some_and(|version| VERSIONS.contains(&version))
+    {
+        return http_error(StatusCode::BAD_REQUEST, "unsupported_protocol_version");
+    }
+    let request = match decode(&body) {
+        Ok(request) => request,
+        Err(code) => {
+            return rpc_error(
+                StatusCode::BAD_REQUEST,
+                Value::Null,
+                code,
+                "Invalid request",
+            );
+        }
+    };
+    if request.id.is_none() && request.method != "notifications/initialized" {
+        return rpc_error(
+            StatusCode::BAD_REQUEST,
+            Value::Null,
+            -32600,
+            "Request ID required",
+        );
+    }
+    let store = state.store;
+    let active = {
+        let (db, root, token) = (store.clone(), root.clone(), token.clone());
+        background(move || db.trigger_capability(&root, &token, now_ms())).await
+    };
+    let cap = match active {
+        Ok(active) => active,
+        Err(Fault::Unauthorized) => return http_error(StatusCode::UNAUTHORIZED, "unauthorized"),
+        Err(Fault::Conflict(_)) => return http_error(StatusCode::CONFLICT, "execution_not_live"),
+        Err(_) => return http_error(StatusCode::INTERNAL_SERVER_ERROR, "execution_unavailable"),
+    };
+    let params = request.params.unwrap_or_else(|| json!({}));
+    let Some(id) = request.id else {
+        return limited(StatusCode::ACCEPTED.into_response());
+    };
+    match request.method.as_str() {
+        "initialize" if initialize(&params) => {
+            let asked = params["protocolVersion"].as_str().unwrap_or_default();
+            if protocol.is_some_and(|version| version != asked) {
+                return http_error(StatusCode::BAD_REQUEST, "inconsistent_protocol_version");
+            }
+            let version = if VERSIONS.contains(&asked) {
+                asked
+            } else {
+                VERSION
+            };
+            reply(
+                id,
+                json!({"protocolVersion":version,"capabilities":{"tools":{}},
+                "serverInfo":{"name":"pilsner-hub-trigger","version":"1.0.0"}}),
+            )
+        }
+        "ping" if fields(&params, &[]) => reply(id, json!({})),
+        "tools/list" if fields(&params, &[]) => {
+            let execution = json!({"type":"string","format":"uuid",
+                "description":"Execution ID supplied in the prompt."});
+            let mut finish = schema_definition(None);
+            finish["inputSchema"]["properties"]["executionId"] = execution.clone();
+            finish["inputSchema"]["required"] = json!(["executionId"]);
+            let mut tools = vec![finish];
+            if cap.reply_available() {
+                tools.push(json!({"name":"reply","description":"Send text to this arrival's reply destination.",
+                    "inputSchema":{"type":"object","properties":{"executionId":execution,
+                        "text":{"type":"string"}},"required":["executionId","text"],"additionalProperties":false}}));
+            }
+            reply(id, json!({"tools":tools}))
+        }
+        "tools/call" if fields(&params, &["name", "arguments"]) => {
+            let args = &params["arguments"];
+            let Some(execution) = args["executionId"].as_str().filter(|id| *id == cap.run) else {
+                return reply(
+                    id,
+                    tool_result("Execution is not live in this agent session.", true),
+                );
+            };
+            let execution = execution.to_owned();
+            let result = match params["name"].as_str() {
+                Some(TOOL) if args.as_object().is_some_and(|args| args.len() == 1) => {
+                    background(move || {
+                        store.finish_trigger_execution(&root, &token, &execution, now_ms())
+                    })
+                    .await
+                    .map(|_| "Execution finished")
+                }
+                Some("reply") if args.as_object().is_some_and(|args| args.len() == 2) => {
+                    let Some(body) = args["text"].as_str().map(str::to_owned) else {
+                        return reply(id, tool_result("Reply text is required.", true));
+                    };
+                    let request_id = id.to_string();
+                    background(move || {
+                        store.queue_trigger_reply(
+                            &root,
+                            &token,
+                            &execution,
+                            &request_id,
+                            &body,
+                            now_ms(),
+                        )
+                    })
+                    .await
+                    .and_then(|status| match status.as_str() {
+                        "sent" => Ok("Reply delivered"),
+                        "failed" | "uncertain" => {
+                            Err(Fault::Conflict("Reply delivery was not confirmed".into()))
+                        }
+                        _ => Ok("Reply queued; delivery is pending"),
+                    })
+                }
+                _ => return rpc_error(StatusCode::OK, id, -32602, "Invalid tool arguments"),
+            };
+            match result {
+                Ok(message) => reply(id, tool_result(message, false)),
+                Err(Fault::Conflict(message) | Fault::Invalid(message)) => reply(
+                    id,
+                    json!({
+                    "isError":true,"content":[{"type":"text","text":message}]}),
+                ),
+                Err(Fault::Unauthorized) => http_error(StatusCode::UNAUTHORIZED, "unauthorized"),
+                Err(_) => reply(id, tool_result("Execution tool failed.", true)),
+            }
+        }
+        _ => rpc_error(StatusCode::OK, id, -32601, "Method not found"),
+    }
+}
+
 fn scope(id: &str, session: bool) -> Scope<'_> {
     if session {
         Scope::Session(id)

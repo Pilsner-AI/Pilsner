@@ -148,12 +148,46 @@ pub struct RunSpec {
     pub prompt: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reply: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub outputs: BTreeMap<ReplyCapability, ReplyRule>,
     #[serde(default)]
     pub continuation: Continuation,
     #[serde(default = "default_runtime")]
     pub max_runtime: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idle_timeout: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ReplyCapability {
+    #[serde(rename = "github.reply")]
+    GitHub,
+    #[serde(rename = "linear.reply")]
+    Linear,
+    #[serde(rename = "slack.reply")]
+    Slack,
+    #[serde(rename = "discord.reply")]
+    Discord,
+}
+
+impl ReplyCapability {
+    pub(crate) fn service(self) -> crate::replies::Service {
+        use crate::replies::Service;
+        match self {
+            Self::GitHub => Service::GitHub,
+            Self::Linear => Service::Linear,
+            Self::Slack => Service::Slack,
+            Self::Discord => Service::Discord,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReplyRule {
+    pub max: Option<u32>,
+    #[serde(default)]
+    pub required: bool,
 }
 
 impl RunSpec {
@@ -310,6 +344,16 @@ impl Trigger {
         }
         runtime_ms(&t.run.max_runtime)?;
         t.run.idle_ms()?;
+        if t.run.reply && !t.run.outputs.is_empty() {
+            return Err("run.reply cannot be combined with run.outputs".into());
+        }
+        if t.run
+            .outputs
+            .values()
+            .any(|rule| rule.required && rule.max == Some(0))
+        {
+            return Err("a required reply must have a positive maximum".into());
+        }
         for (source, rule) in &t.on {
             if !SOURCES.contains(&source.as_str()) {
                 return Err(format!("unknown event: {source}"));
