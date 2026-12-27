@@ -347,12 +347,17 @@ fn postgres_v5_preserves_trigger_revisions_across_backfill_pages() {
             260
         );
         assert_eq!(identity.get_or_insert_with(|| ids.clone()), &ids);
-        let totals = db.query_one(
-            "SELECT version, (SELECT count(*) FROM trigger_revisions) FROM pilsner_hub_schema_version",
-            &[],
-        ).unwrap();
-        assert_eq!(totals.get::<_, i64>(0), 24);
+        let totals = db
+            .query_one(
+                "SELECT version, (SELECT count(*) FROM trigger_revisions),
+                    (SELECT count(*) FROM trigger_implicit_replies)
+             FROM pilsner_hub_schema_version",
+                &[],
+            )
+            .unwrap();
+        assert_eq!(totals.get::<_, i64>(0), 25);
         assert_eq!(totals.get::<_, i64>(1), 520);
+        assert_eq!(totals.get::<_, i64>(2), 0);
     }
 }
 
