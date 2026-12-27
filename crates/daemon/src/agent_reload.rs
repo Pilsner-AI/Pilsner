@@ -219,6 +219,7 @@ impl Host {
                     db.finish_agent_reload(&key)
                 })
                 .await?;
+            self.usage_scopes.forget(id);
             self.publish_agent_archive(id, &restored.workspace_id, false);
             break restored;
         };

@@ -227,6 +227,7 @@ struct Host {
     files: pilsner_workspace_bridge::Bridge,
     index: index::WorkspaceIndex,
     usage: watch::Sender<Arc<pilsner_usage::UsageService>>,
+    usage_scopes: usage::Scopes,
 }
 impl Host {
     fn request_stop(&self) {
@@ -483,6 +484,7 @@ async fn serve_inner(
         label_generation: pilsner_domain::id("labels"),
         directories: Default::default(),
         archive_queries: Arc::new(tokio::sync::Semaphore::new(4)),
+        usage_scopes: Default::default(),
         usage: watch::channel(Arc::new(pilsner_usage::UsageService::new(
             &home,
             config.usage.enabled,

@@ -1,4 +1,7 @@
 import path from "node:path";
+import { unlink, writeFile } from "node:fs/promises";
+import { getE2EDaemonPort } from "../support/helpers/daemon-port";
+import { rustHostTicket } from "../support/helpers/rust-host";
 import { seedWorkspace } from "../support/helpers/seed-client";
 import { syntheticProviderHostConfig } from "../support/helpers/synthetic-provider-host";
 import type { Locator, Page } from "@playwright/test";
@@ -167,6 +170,22 @@ const DESKTOP = { width: 1440, height: 900 };
 const COMPACT = { width: 390, height: 844 };
 const LOGIN_EXPIRED = /^Login expired .*Run claude to refresh it\.$/;
 
+async function installScopedUsage(agentId: string) {
+  const home = process.env.E2E_PASEO_HOME;
+  if (!process.env.PILSNER_E2E_BINARY || !home || !rustHostTicket(Number(getE2EDaemonPort()))) {
+    throw new Error("Expected a registered isolated Rust host");
+  }
+  const source = path.join(home, "data", "usage-sources.json");
+  const account = {
+    source: "claude", key: "account", agentId, provider: "mock",
+    fixture: { five_hour: { utilization: 31 } },
+  };
+  await writeFile(source, JSON.stringify({ version: 1, accounts: [account] }), {
+    mode: 0o600, flag: "wx",
+  });
+  return { cleanup: () => unlink(source) };
+}
+
 for (const layout of [
   {
     name: "desktop",
@@ -183,7 +202,9 @@ for (const layout of [
 ]) {
   test(`shows account usage before the first turn (${layout.name})`, async ({ page }) => {
     test.setTimeout(180_000);
-    const source = await installLoginUsage({
+    const rustHost = Boolean(process.env.PILSNER_E2E_BINARY);
+    const reportId = rustHost ? "claude:account" : "login-journey:account";
+    let source: { cleanup(): Promise<void> } | undefined = rustHost ? undefined : await installLoginUsage({
       status: "available",
       windows: [{ id: "session", label: "Session", usedPct: 31 }],
     });
@@ -193,6 +214,7 @@ for (const layout of [
         title: "Agent before its first turn",
       });
       try {
+        if (rustHost) source = await installScopedUsage(agent.agentId);
         await page.setViewportSize(layout.viewport);
         await openAgent(page, agent);
 
@@ -201,7 +223,7 @@ for (const layout of [
           await expect(details.getByText("No context data", { exact: true })).toBeVisible();
           await expect(details.getByText("0% used", { exact: true })).toHaveCount(0);
           await expect(details.getByText(/tokens$/)).toHaveCount(0);
-          const account = usageCard(details, "login-journey:account");
+          const account = usageCard(details, reportId);
           await expect(account.getByText("Session", { exact: true })).toBeVisible();
           await expect(account.getByText("31% used", { exact: true })).toBeVisible();
           await qaScreenshot(page, `context-without-data-${layout.name}`);
@@ -215,14 +237,14 @@ for (const layout of [
           await expect(details.getByText("32k / 128k tokens", { exact: true })).toBeVisible();
           await expect(details.getByText("No context data", { exact: true })).toHaveCount(0);
           await expect(
-            usageCard(details, "login-journey:account").getByText("31% used", { exact: true }),
+            usageCard(details, reportId).getByText("31% used", { exact: true }),
           ).toBeVisible();
         });
       } finally {
         await agent.cleanup();
       }
     } finally {
-      await source.cleanup();
+      await source?.cleanup();
     }
   });
 }

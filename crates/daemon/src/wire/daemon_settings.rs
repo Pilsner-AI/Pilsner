@@ -427,6 +427,7 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
     // Preserve the active listener, credential generation, and any tunnel
     // leases. Unrelated edits in the saved document still require reload.
     if let Some(catalog) = catalog {
+        h.usage_scopes.clear();
         live.config.providers = next.providers;
         live.catalog = catalog;
         live.launch_revision = Arc::new(());

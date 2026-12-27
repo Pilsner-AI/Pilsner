@@ -115,6 +115,7 @@ async fn resume(h: &Host, principal: &access::Principal, request: &Value) -> Res
         })
         .await?;
     if restored {
+        h.usage_scopes.forget(&target.id);
         h.publish_agent_archive(&target.id, &target.workspace_id, false);
     }
     let policy = h.policy.clone();

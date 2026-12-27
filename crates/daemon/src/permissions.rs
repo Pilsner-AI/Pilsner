@@ -303,12 +303,19 @@ impl Host {
         };
         let pending = self.pending_permissions(id).await;
         let mut waiting = self.completion.waiting_on(id) as u64;
+        let usage_key = snapshot["provider"].as_str().map(|provider| {
+            self.usage_scopes
+                .key(id, provider, snapshot["model"].as_str())
+        });
         if let Some(summary) = self.background.summary(id) {
             waiting += summary["runningCount"]
                 .as_u64()
                 .or_else(|| summary["count"].as_u64())
                 .unwrap_or_default();
             snapshot["backgroundWork"] = summary;
+        }
+        if let Some(key) = usage_key {
+            snapshot["usageScopeKey"] = Value::String(key);
         }
         snapshot["waitingOn"] = json!(waiting);
         if let (Some(provider), Some(cwd)) =

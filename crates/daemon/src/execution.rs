@@ -727,7 +727,10 @@ impl Host {
                         }
                         continue;
                     }
-                    ProviderEvent::SessionStarted { .. } => "session_started",
+                    ProviderEvent::SessionStarted { .. } => {
+                        self.usage_scopes.forget(id);
+                        "session_started"
+                    }
                     ProviderEvent::TextDelta { .. } => "text_delta",
                     ProviderEvent::ReasoningDelta { .. } => "reasoning_delta",
                     ProviderEvent::Todo { .. } => "todo",

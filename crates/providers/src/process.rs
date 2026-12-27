@@ -407,7 +407,11 @@ fn launch_mock(
         let tool_count = fixture.tool_stress(&request.prompt).unwrap_or(0);
         let mut tools = 0..tool_count;
         let tool_group = (tool_count != 0).then(uuid::Uuid::new_v4);
-        if quiet_tool.is_none() && (!request.prompt.is_empty() || !request.images.is_empty()) {
+        let withhold = request.prompt == "withhold synthetic user message until interrupted";
+        if !withhold
+            && quiet_tool.is_none()
+            && (!request.prompt.is_empty() || !request.images.is_empty())
+        {
             reasoning = fixture.reasoning().into();
             if !overview.is_empty() {
                 interval = Duration::from_millis(300);
