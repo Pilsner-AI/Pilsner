@@ -45,7 +45,7 @@ type ExistingLease = (
     bool,
 );
 pub const LEASE_MS: i64 = 30_000;
-pub(crate) const VERSION: i64 = 25;
+pub(crate) const VERSION: i64 = 26;
 const WEBHOOK_LIMIT: i64 = 60;
 const SCOPES: &[&str] = &[
     "configure",
@@ -280,6 +280,7 @@ pub struct Report {
 pub(crate) struct ReportContext<'a> {
     pub grants: Option<&'a crate::project_grants::ProjectGrants>,
     pub observation: Option<idle::Observation>,
+    pub session_server: Option<&'a str>,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -452,6 +453,10 @@ impl Store {
                 migration.batch(include_str!("trigger_implicit_replies.sql"))?;
                 migration.batch("PRAGMA user_version = 25")?;
             }
+            if version < 26 {
+                migration.batch(include_str!("trigger_session_targets.sql"))?;
+                migration.batch("PRAGMA user_version = 26")?;
+            }
         } else {
             // Schema installation can flush many new relations. Keep the
             // regular query and lock budgets for all subsequent requests.
@@ -541,6 +546,9 @@ impl Store {
             }
             if version < 25 {
                 migration.batch(include_str!("trigger_implicit_replies.sql"))?;
+            }
+            if version < 26 {
+                migration.batch(include_str!("trigger_session_targets.sql"))?;
                 migration.execute(
                     "UPDATE pilsner_hub_schema_version SET version=?1 WHERE singleton=TRUE",
                     params![VERSION],
@@ -1591,6 +1599,32 @@ impl Store {
         }
         if now >= lease {
             return Err(Fault::Conflict("run lease expired".into()));
+        }
+        if let Some(server) = context.session_server
+            && !project
+            && sequence.is_none()
+        {
+            if report.status != "running"
+                || report.agent_id.is_none()
+                || !server.strip_prefix("srv_").is_some_and(|value| {
+                    value.len() == 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+                })
+            {
+                return Err(Fault::Invalid("invalid session server identity".into()));
+            }
+            tx.execute(
+                "INSERT INTO trigger_session_targets(run_id,server_id) VALUES(?1,?2)
+                 ON CONFLICT(run_id) DO NOTHING",
+                params![run, server],
+            )?;
+            let recorded: String = tx.query_row(
+                "SELECT server_id FROM trigger_session_targets WHERE run_id=?1",
+                params![run],
+                |row| row.get(0),
+            )?;
+            if recorded != server {
+                return Err(Fault::Conflict("run server identity cannot change".into()));
+            }
         }
         if report.status == "succeeded" && sequence.is_none() {
             trigger_outputs::check_report(&tx, run)?;

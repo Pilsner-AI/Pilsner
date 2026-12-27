@@ -80,6 +80,7 @@ fn exercise(open: impl Fn() -> Store) {
             ReportContext {
                 grants: None,
                 observation: sample.map(|(idle, sequence)| Observation { idle, sequence }),
+                session_server: None,
             },
         )
     };

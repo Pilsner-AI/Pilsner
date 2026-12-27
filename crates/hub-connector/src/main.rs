@@ -1079,12 +1079,31 @@ impl Connector {
         let endpoint = self.url(&format!("/runs/{}", job.run_id))?;
         let body = json!({"lease_token":job.lease_token,"status":status,
             "agent_id":agent_id,"session_available":session_available,"output":output});
+        let server = if status == "running" && agent_id.is_some() && observation.is_none() {
+            self.cli::<Value>(None, &["daemon", "status"])
+                .await
+                .ok()
+                .filter(|value| value["status"] == "running")
+                .and_then(|value| {
+                    value["serverId"]
+                        .as_str()
+                        .filter(|id| daemon_id(id, "srv_"))
+                        .map(str::to_owned)
+                })
+        } else {
+            None
+        };
         let send = || {
             let request = self
                 .http
                 .post(endpoint.clone())
                 .bearer_auth(&self.bearer)
                 .json(&body);
+            let request = if let Some(server) = &server {
+                request.header("x-pilsner-session-server", server)
+            } else {
+                request
+            };
             match observation {
                 Some(observation) => request
                     .header("x-pilsner-agent-state", observation.state)

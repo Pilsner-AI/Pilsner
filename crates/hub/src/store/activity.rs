@@ -403,6 +403,8 @@ pub(crate) struct RunDetail {
     reply_reconciliation: Option<ReplyControls>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sequence: Option<RunSequence>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session_url: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -436,10 +438,14 @@ impl Store {
                     CASE WHEN r.state='timed_out' THEN
                         CASE WHEN r.details='agent idle deadline reached' THEN 'idle' ELSE 'runtime' END
                     END, i.idle_until_ms, s.step_name, s.state,
-                    CASE WHEN s.state='active' AND s.position=q.position THEN s.position END
+                    CASE WHEN s.state='active' AND s.position=q.position THEN s.position END,
+                    target.server_id,r.local_agent_id
              FROM runs r {PROJECT_REVISION} JOIN receipts e ON e.id=r.receipt AND e.org=r.org
              LEFT JOIN run_idle i ON i.run_id=r.id
              LEFT JOIN workers w ON w.id=r.worker AND w.org=r.org
+             LEFT JOIN trigger_session_targets target ON target.run_id=r.id
+               AND w.revoked_ms IS NULL AND (r.state='running' OR r.session_available=TRUE)
+               AND r.workspace IN (SELECT value FROM json_each(w.workspaces))
              LEFT JOIN reply_outbox o ON o.run_id=r.id AND o.org=r.org
              LEFT JOIN project_run_sequences q ON q.run_id=r.id
                AND (q.step_count>1 OR q.resolved_inputs IS NOT NULL)
@@ -451,6 +457,10 @@ impl Store {
                     Some(id) => Some(RunStep { id, status: row.get(18)? }),
                     None => None,
                 };
+                let server: Option<String> = row.get(20)?;
+                let agent: Option<String> = row.get(21)?;
+                let session_url = server.zip(agent).map(|(server, agent)|
+                    format!("pilsner://h/{server}/agent/{agent}"));
                 Ok((RunDetail {
                     run_id: row.get(0)?,
                     trigger: row.get(1)?,
@@ -471,6 +481,7 @@ impl Store {
                     timeout_kind: row.get(15)?,
                     idle_deadline_ms: row.get(16)?,
                     sequence: None,
+                    session_url,
                 }, step, row.get::<Option<i64>>(19)?))
             },
         )?.into_iter();
@@ -684,7 +695,11 @@ fn search_pattern(search: Option<&str>) -> Result<Option<String>> {
 
 #[cfg(test)]
 mod tests {
-    use super::search_pattern;
+    use super::*;
+    use crate::{
+        model::Event,
+        store::{Report, ReportContext},
+    };
 
     #[test]
     fn search_escapes_pattern_syntax_and_rejects_excess_input() {
@@ -695,5 +710,91 @@ mod tests {
         assert_eq!(search_pattern(Some("   ")).unwrap(), None);
         assert!(search_pattern(Some(&"a".repeat(121))).is_err());
         assert!(search_pattern(Some("a\nb")).is_err());
+    }
+
+    fn session_target(store: Store) {
+        store.create_org("demo", "Demo").unwrap();
+        store.create_org("other", "Other").unwrap();
+        let activity = store.issue_key("demo", vec!["activity".into()]).unwrap();
+        let foreign = store.issue_key("other", vec!["activity".into()]).unwrap();
+        let worker = store
+            .enroll("demo", "test", ["fixture".into()].into())
+            .unwrap();
+        store.save_trigger("demo","session",
+            "name: session\non: {manual.run: {}}\nrun:\n  target: {workspace: fixture}\n  agent: {provider: codex}\n  prompt: fixture\n",
+            Some(0)).unwrap();
+        let event = Event::manual(None, String::new(), Default::default());
+        let run = store
+            .ingest("demo", Some("session"), "one", event)
+            .unwrap()
+            .run_ids
+            .remove(0);
+        let job = store
+            .claim(&worker.id, &worker.token, now_ms())
+            .unwrap()
+            .unwrap();
+        let server = "srv_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let agent = "agt_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let report = Report {
+            lease_token: job.lease_token,
+            status: "running".into(),
+            output: None,
+            agent_id: Some(agent.into()),
+            session_available: false,
+        };
+        store
+            .report_with_projects(
+                &worker.id,
+                &run,
+                &worker.token,
+                report.clone(),
+                now_ms(),
+                ReportContext {
+                    session_server: Some(server),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(store.activity_run("demo", &foreign.token, &run).is_err());
+        let detail = || store.activity_run("demo", &activity.token, &run).unwrap();
+        assert_eq!(
+            detail().session_url,
+            Some(format!("pilsner://h/{server}/agent/{agent}"))
+        );
+        assert!(matches!(
+            store.report_with_projects(
+                &worker.id,
+                &run,
+                &worker.token,
+                report,
+                now_ms(),
+                ReportContext {
+                    session_server: Some("srv_cccccccccccccccccccccccccccccccc"),
+                    ..Default::default()
+                }
+            ),
+            Err(Fault::Conflict(_))
+        ));
+        store.revoke_worker("demo", &worker.id).unwrap();
+        assert!(detail().session_url.is_none());
+    }
+
+    #[test]
+    fn sqlite_trigger_session_target_is_activity_scoped() {
+        let dir = tempfile::tempdir().unwrap();
+        session_target(
+            Store::open(
+                &dir.path().join("session.sqlite"),
+                "fixture-session-bootstrap",
+            )
+            .unwrap(),
+        )
+    }
+
+    #[test]
+    #[ignore = "requires an isolated PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
+    fn postgres_trigger_session_target_is_activity_scoped() {
+        let dsn = std::env::var("PILSNER_TEST_POSTGRES_URL").unwrap();
+        session_target(Store::open_postgres(&dsn, "fixture-session-bootstrap").unwrap())
     }
 }

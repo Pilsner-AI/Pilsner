@@ -900,6 +900,18 @@ async fn worker_report(
     Json(report): Json<Report>,
 ) -> Result<Response, Fault> {
     background(move || {
+        let mut servers = h.get_all("x-pilsner-session-server").iter();
+        let server = servers
+            .next()
+            .map(|server| {
+                server
+                    .to_str()
+                    .map_err(|_| Fault::Invalid("invalid session server identity".into()))
+            })
+            .transpose()?;
+        if servers.next().is_some() {
+            return Err(Fault::Invalid("duplicate session server identity".into()));
+        }
         let result = s.store.report_with_projects(
             &id,
             &run,
@@ -909,6 +921,7 @@ async fn worker_report(
             store::ReportContext {
                 grants: Some(&grants),
                 observation: observation(&h)?,
+                session_server: server,
             },
         );
         match result {

@@ -16,6 +16,8 @@ const admin = "fixture-hub-reconciliation-admin";
 const github = "fixture-hub-reconciliation-signing-key";
 const outbound = "fixture-hub-reconciliation-outbound-token";
 const privateBody = "PRIVATE-SYNTHETIC-EVENT-BODY";
+const agent = "agt_" + "a".repeat(32);
+const server = "srv_" + "b".repeat(32);
 const counts = new Map();
 const provider = createServer(async (request, response) => {
   let data = "";
@@ -55,9 +57,9 @@ try {
   assert.ok(address, "Hub must bind loopback");
   const base = "http://" + address;
   const prefix = "/v1/organizations/fixture";
-  async function api(path, body, token = admin, method = "POST") {
+  async function api(path, body, token = admin, method = "POST", headers = {}) {
     const response = await fetch(base + path, {
-      method, headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+      method, headers: { authorization: "Bearer " + token, "content-type": "application/json", ...headers },
       body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
     });
     return response;
@@ -93,8 +95,15 @@ try {
     } });
     assert.ok(received.ok);
     const { job } = await setup("/v1/workers/" + worker.id + "/claim", {}, worker.token);
-    await setup("/v1/workers/" + worker.id + "/runs/" + job.run_id, {
+    const endpoint = "/v1/workers/" + worker.id + "/runs/" + job.run_id;
+    if (delivery === "mark") {
+      const body = { lease_token: job.lease_token, status: "running", agent_id: agent };
+      assert.equal((await api(endpoint, body, worker.token, "POST", { "x-pilsner-session-server": server })).status, 204);
+      assert.equal((await api(endpoint, body, worker.token, "POST", { "x-pilsner-session-server": "srv_" + "c".repeat(32) })).status, 409);
+    }
+    await setup(endpoint, {
       lease_token: job.lease_token, status: "succeeded",
+      ...(delivery === "mark" ? { agent_id: agent, session_available: true } : {}),
     }, worker.token);
     await wait(async () => (await setup(details(job.run_id), undefined, reader, "GET")).reply_state === "uncertain");
     return job.run_id;
@@ -160,9 +169,15 @@ try {
   await page.getByRole("button", { name: "Open organization" }).click();
   await page.waitForFunction(() => !document.getElementById("access-status").textContent.includes("linked run"));
   assert.equal(await page.locator("#run-detail").isVisible(), false);
+  assert.equal((await api(details(mark), undefined, "", "GET")).status, 401);
   await open(reader);
   await page.locator("#run-detail").getByText(mark, { exact: true }).waitFor();
-  console.log("PASS: external review links show the run only after organization authorization");
+  const link = page.getByRole("link", { name: "Open agent in Pilsner" });
+  assert.equal(await link.getAttribute("href"), "pilsner://h/" + server + "/agent/" + agent);
+  await setup("/v1/organizations/fixture/workers/" + worker.id, undefined, admin, "DELETE");
+  const revoked = await setup(details(mark), undefined, reader, "GET");
+  assert.equal(revoked.session_url, undefined);
+  console.log("PASS: authorized run review links to the verified agent and hides the link after worker revocation");
 } finally {
   await browser?.close();
   hub.kill("SIGTERM");

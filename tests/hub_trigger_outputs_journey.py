@@ -363,6 +363,8 @@ run:
                 poll()
                 detail = activity(run)
                 assert detail["status"] == "succeeded", detail
+                identity = cli("daemon", "status")
+                assert detail["session_url"].startswith(f"pilsner://h/{identity['serverId']}/agent/"), detail
                 assert not cli("workspace", "inspect", workspace)["archived"]
             first, follow = [json.loads((state / f"{run}.json").read_text()) for run in executions]
             assert follow["reuse"] and first["agent_id"] == follow["agent_id"]

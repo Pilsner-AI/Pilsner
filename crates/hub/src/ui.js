@@ -399,11 +399,18 @@ async function reconcileReply() {
 
 function showRunDetail(run) {
   const stamp = (value) => new Date(value).toLocaleString();
+  let session = null;
+  if (/^pilsner:\/\/h\/srv_[a-f\d]{32}\/agent\/agt_[a-f\d]{32}$/i.test(run.session_url ?? "")) {
+    session = document.createElement("a");
+    session.href = run.session_url;
+    session.textContent = "Open agent in Pilsner";
+  }
   const pairs = [
     ["Run", run.run_id], ...(run.project_slug ? [["Project", run.project_slug]] : []),
     [run.project_slug ? "Workflow" : "Trigger", run.trigger], ["Revision", run.revision],
     ["Source", run.source], ["Workspace", run.workspace], ["Worker", run.worker ?? "Unassigned"],
     ["Status", run.status], ...(run.sequence ? [["Workflow steps", showWorkflowSteps(run.sequence)]] : []),
+    ...(session ? [["Agent session", session]] : []),
     ["Duration", formatRunDuration(run.duration_ms)], ["Attempts", run.attempts], ["Created", stamp(run.created_ms)],
     ["Updated", stamp(run.status_changed_ms)], ["Deadline", stamp(run.deadline_ms)],
     ...(run.idle_deadline_ms != null ? [["Idle deadline", stamp(run.idle_deadline_ms)]] : []),
