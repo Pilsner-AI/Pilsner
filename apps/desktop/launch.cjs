@@ -49,6 +49,28 @@ const bundledRenderer = !process.env.PILSNER_DESKTOP_RENDERER &&
 const launchFeatures = bundledRenderer ? require("./dist/launch-features.cjs") : null;
 launchFeatures?.protectConsoleStreams();
 const appLog = launchFeatures && createAppLog(profile, launchFeatures.tailFile);
+let chromeMode;
+let iconPath;
+async function configureWindowAppearance() {
+  const baseIconPath = app.isPackaged
+    ? join(process.resourcesPath, "icon.png")
+    : join(__dirname, "../workspace/packages/desktop/assets/icon-dev.png");
+  iconPath = baseIconPath;
+  if (!launchFeatures) return;
+  chromeMode = launchFeatures.resolveDesktopWindowChromeMode({
+    platform: process.platform,
+    isPackaged: app.isPackaged,
+    override: process.env.PASEO_DESKTOP_WINDOW_CONTROLS,
+  });
+  const label = process.env.EXPO_PUBLIC_PASEO_DEV_BUILD_LABEL?.trim();
+  iconPath = await launchFeatures.resolveAppIconPath({
+    isPackaged: app.isPackaged,
+    baseIconPath,
+    devLabel: /^[a-z0-9._-]{1,60}$/i.test(label ?? "") ? label : null,
+    cacheDir: profile,
+  }) ?? baseIconPath;
+  if (!app.isPackaged) app.dock?.setIcon(iconPath);
+}
 const pendingProjects = launchFeatures ? new launchFeatures.PendingOpenProjectStore() : null;
 const projectPathFromArgv = argv => launchFeatures?.parseOpenProjectPathFromArgv({
   argv, isDefaultApp: Boolean(process.defaultApp),
@@ -235,9 +257,11 @@ function open({ route = null, projectPath = null } = {}) {
     ...bounds,
     minWidth: Math.min(minimum.width, bounds.width),
     minHeight: Math.min(minimum.height, bounds.height),
-    icon: app.isPackaged
-      ? join(process.resourcesPath, "icon.png")
-      : join(__dirname, "../workspace/packages/desktop/assets/icon.png"),
+    icon: iconPath,
+    ...(chromeMode ? {
+      backgroundColor: launchFeatures.getWindowBackgroundColor(launchFeatures.resolveSystemWindowTheme()),
+      ...launchFeatures.getMainWindowChromeOptions({ mode: chromeMode }),
+    } : {}),
     webPreferences: {
       sandbox: true,
       contextIsolation: true,
@@ -247,6 +271,7 @@ function open({ route = null, projectPath = null } = {}) {
       additionalArguments: [
         ...(editorEnabled ? ["--pilsner-editor-targets"] : []),
         ...(navigation ? ["--pilsner-navigation"] : []),
+        ...(chromeMode ? [launchFeatures.windowChromeModeArgument(chromeMode)] : []),
         ...(registerProjection ? ["--pilsner-native-projection"] : []),
         ...(bridge ? ["--pilsner-listen=" + bridge.listen] : []),
         ...(bridge ? ["--pilsner-server-id=" + bridge.serverId] : []),
@@ -258,7 +283,9 @@ function open({ route = null, projectPath = null } = {}) {
     },
   });
   registered.add(window.webContents);
+  if (chromeMode) launchFeatures.applyDesktopWindowChromeMode({ win: window, mode: chromeMode });
   launchFeatures?.setupWindowResizeEvents(window);
+  launchFeatures?.setupDarwinCompositorWatchdog(window);
   if (projectPath) {
     const id = window.webContents.id;
     pendingProjects.set(id, projectPath);
@@ -310,15 +337,14 @@ function open({ route = null, projectPath = null } = {}) {
 void app
   .whenReady()
   .then(async () => {
-    if (!app.isPackaged && process.platform === "darwin") {
-      app.dock.setIcon(join(__dirname, "../workspace/packages/desktop/assets/icon-dev.png"));
-    }
+    await configureWindowAppearance();
+    if (!launchFeatures && !app.isPackaged) app.dock?.setIcon(iconPath);
     renderer = await selectRenderer();
     appLog?.write("Desktop renderer ready");
     if (launchFeatures) {
       installOpener();
       launchFeatures.registerWindowManager({
-        mode: process.platform === "darwin" ? "native-mac" : process.platform === "linux" ? "custom-linux" : "custom-windows",
+        mode: chromeMode,
         authorize: isTrustedFrame,
       });
       ipcMain.handle("paseo:window:openNew", (event, input) => {

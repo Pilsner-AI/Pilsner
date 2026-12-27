@@ -9,6 +9,11 @@ if (process.isMainFrame && process.argv.includes("--pilsner-editor-targets")) {
   };
 }
 if (process.isMainFrame && process.argv.includes("--pilsner-navigation")) {
+  const chromeArgument = "--paseo-window-chrome-mode=";
+  const chromeMode = process.argv.find(value => value.startsWith(chromeArgument))?.slice(chromeArgument.length);
+  if (["native-mac", "custom-windows", "custom-linux"].includes(chromeMode)) {
+    desktop.windowChromeMode = chromeMode;
+  }
   const channel = "pilsner:navigation:open";
   const channels = {
     "open-agent": channel,

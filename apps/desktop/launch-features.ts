@@ -10,4 +10,7 @@ export { createDesktopSettingsCommandHandlers } from "../workspace/packages/desk
 export { getDesktopSettingsStore } from "../workspace/packages/desktop/src/settings/desktop-settings-electron";
 export { isExistingDirectoryAbsolutePath, parseOpenProjectPathFromArgv } from "../workspace/packages/desktop/src/open-project-routing";
 export { PendingOpenProjectStore } from "../workspace/packages/desktop/src/pending-open-project-store";
-export { registerWindowManager, setupWindowResizeEvents } from "../workspace/packages/desktop/src/window/window-manager";
+export { registerWindowManager, setupWindowResizeEvents, applyDesktopWindowChromeMode, getMainWindowChromeOptions, getWindowBackgroundColor, resolveSystemWindowTheme } from "../workspace/packages/desktop/src/window/window-manager";
+export { resolveDesktopWindowChromeMode, windowChromeModeArgument } from "../workspace/packages/desktop/src/window/chrome";
+export { setupDarwinCompositorWatchdog } from "../workspace/packages/desktop/src/window/compositor-watchdog/index";
+export { resolveAppIconPath } from "../workspace/packages/desktop/src/features/stamped-icon";
