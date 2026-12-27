@@ -37,3 +37,13 @@ Evidence is in `/srv/meshify/.meshify-work/build/pilsner/evidence/desktop242/`:
 `apk-identity.log`, `metro-current.log`, `workspace-open/`,
 `workspace-closed/retry.log` and its captures, `chat-command/`, and
 `chat-stall/`. No iOS or physical device was tested.
+
+The current Metro bundle also repeated the first-party overlay check with
+a disposable fixture that mounted the production Changes pill 14 seconds
+after the completed chat opened. Before it mounted, both turn actions
+were visible and the pill was absent. After it mounted, both action
+bottoms were 1667 px and the pill top was 1719 px. With Gboard open,
+the action bottoms were 926 px and the pill top was 978 px. The pinned
+footer assertion passed in both states. See `overlay/fixture.patch`,
+`overlay/cold-before.json`, `overlay/cold-after.log`, and
+`overlay/open-ime.log`. The fixture was removed from the checkout.
