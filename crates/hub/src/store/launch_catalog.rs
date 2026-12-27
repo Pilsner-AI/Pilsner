@@ -11,6 +11,8 @@ pub(crate) struct WorkspaceCatalog {
     pub(crate) workspace: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    worktrees: bool,
     pub(crate) providers: Vec<Provider>,
 }
 
@@ -135,6 +137,7 @@ impl Store {
             daemon,
             cwd,
             binding,
+            ..
         } = &mut trigger.run.target
         {
             *binding = self.directory_binding(conn, org, daemon, cwd, now)?;
@@ -145,6 +148,16 @@ impl Store {
             }
         }
         Ok(())
+    }
+
+    pub(super) fn directory_allows_worktrees(&self, worker: &str, workspace: &str) -> Result<bool> {
+        let reports = self.launch_catalogs.lock().map_err(|_| Fault::Internal)?;
+        Ok(reports.get(worker).is_some_and(|report| {
+            report
+                .catalogs
+                .iter()
+                .any(|entry| entry.workspace == workspace && entry.worktrees)
+        }))
     }
 
     pub(super) fn worker_advertises_agent(
@@ -311,7 +324,13 @@ impl Store {
         trigger: &Trigger,
         now: i64,
     ) -> Result<Option<Validation>> {
-        if let model::Target::Directory { daemon, cwd, .. } = &trigger.run.target {
+        if let model::Target::Directory {
+            daemon,
+            cwd,
+            worktree,
+            ..
+        } = &trigger.run.target
+        {
             let Some(binding) = self.directory_binding(conn, org, daemon, cwd, now)? else {
                 return Ok(Some(Validation {
                     field: "target.cwd",
@@ -327,6 +346,13 @@ impl Store {
                 .find(|catalog| {
                     catalog.workspace == binding.workspace && catalog.cwd.as_deref() == Some(cwd)
                 });
+            if worktree.is_some() && !catalog.is_some_and(|catalog| catalog.worktrees) {
+                return Ok(Some(Validation {
+                    field: "target.cwd",
+                    message: "This worker has not authorized trigger worktrees",
+                    choice: None,
+                }));
+            }
             return Ok(trigger.run.agent.all().find_map(|(choice, agent)| {
                 let choices: Vec<_> = catalog.into_iter().collect();
                 Self::validate_agent_choices(&choices, choice, agent)

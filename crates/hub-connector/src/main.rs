@@ -57,6 +57,9 @@ struct Options {
     /// Discover exact directory targets for the workspaces in this grant.
     #[arg(long)]
     report_target_paths: bool,
+    /// Allow triggers to create a managed worktree from their exact granted directory.
+    #[arg(long, requires = "report_target_paths")]
+    allow_trigger_worktrees: bool,
     /// Supply the default conversation reply tool on providers configured for Hub MCP.
     #[arg(long)]
     implicit_replies: bool,
@@ -85,12 +88,14 @@ struct Options {
 struct Claim {
     job: Option<Job>,
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Job {
     run_id: Uuid,
     lease_token: String,
     workspace: String,
     expected_cwd: Option<String>,
+    #[serde(default)]
+    worktree: Option<Worktree>,
     agent: AgentConfig,
     prompt: String,
     deadline_ms: i64,
@@ -111,11 +116,28 @@ struct Job {
     attachments: Value,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TriggerOffer {
     path: String,
     token: String,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(tag = "mode", rename_all = "kebab-case", deny_unknown_fields)]
+enum Worktree {
+    BranchOff {
+        #[serde(rename = "newBranch")]
+        new_branch: String,
+        base: Option<String>,
+    },
+    CheckoutBranch {
+        branch: String,
+    },
+    CheckoutPr {
+        #[serde(rename = "prNumber")]
+        pr_number: u64,
+    },
 }
 
 #[derive(Debug)]
@@ -131,7 +153,7 @@ impl std::error::Error for MissingTriggerFinish {}
 fn empty_attachments() -> Value {
     Value::Array(Vec::new())
 }
-#[derive(Deserialize, PartialEq)]
+#[derive(Clone, Deserialize, PartialEq)]
 struct AgentConfig {
     provider: String,
     model: Option<String>,
@@ -146,6 +168,9 @@ struct Workspace {
     id: String,
     archived: bool,
     cwd: Option<String>,
+    kind: Option<String>,
+    #[serde(rename = "projectId")]
+    project: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -490,7 +515,11 @@ impl Connector {
         if !self.execute_jobs {
             return Ok(false);
         }
-        if job.agent.provider == "codex" && job.trigger_mcp.is_some() && !job.steering {
+        if job.agent.provider == "codex"
+            && job.trigger_mcp.is_some()
+            && !job.steering
+            && job.worktree.is_none()
+        {
             let (done, stopped) = tokio::sync::watch::channel(false);
             let main = async {
                 let result = self.run_job(&job).await;
@@ -697,6 +726,13 @@ impl Connector {
         )?;
         ensure!(now() < job.deadline_ms, "job deadline has passed");
         self.prepare_workspace(job).await?;
+        let workspace_job;
+        let job = if let Some(directive) = &job.worktree {
+            workspace_job = self.checkout_job(job, directive).await?;
+            &workspace_job
+        } else {
+            job
+        };
         let plan = attachments::Plan::new(self, job)?;
         let attachment_context = plan.as_ref().map(|plan| plan.context.clone());
         let prompt = match &attachment_context {
@@ -848,7 +884,13 @@ impl Connector {
                 self.check_workspace(job).await?;
             }
             let agent: Agent = self
-                .cli_launch(Some(job.run_id), &args, stdin, trigger_launch.as_deref())
+                .cli_launch(
+                    Some(job.run_id),
+                    &args,
+                    stdin,
+                    trigger_launch.as_deref(),
+                    None,
+                )
                 .await?;
             check_identity(&agent, job)?;
             self.check_settings(&agent, job)?;
@@ -948,6 +990,83 @@ impl Connector {
                 tokio::time::sleep(delay).await;
             }
         }
+    }
+
+    async fn checkout_job(&self, job: &Job, directive: &Worktree) -> Result<Job> {
+        require(
+            self.options.allow_trigger_worktrees
+                && job.expected_cwd.is_some()
+                && !job.steering
+                && job.agent_id.is_none()
+                && job.output_schema.is_none()
+                && job.attachments.as_array().is_some_and(Vec::is_empty),
+            "derived worktrees require an explicitly allowed fresh trigger directory",
+        )?;
+        let source = self.inspect_workspace(job).await?;
+        require(
+            !source.archived && source.project.is_some(),
+            "worktree source is not active",
+        )?;
+        let identity: Value = self.cli(None, &["daemon", "status"]).await?;
+        let server = identity["serverId"]
+            .as_str()
+            .filter(|id| daemon_id(id, "srv_"))
+            .filter(|_| identity["status"] == "running")
+            .context("local daemon identity unavailable")?;
+        let mut args = vec!["worktree", "create", "--mode"];
+        let number;
+        match directive {
+            Worktree::BranchOff { new_branch, base } => {
+                args.extend(["branch-off", "--new-branch", new_branch]);
+                if let Some(base) = base {
+                    args.extend(["--base", base]);
+                }
+            }
+            Worktree::CheckoutBranch { branch } => {
+                args.extend(["checkout-branch", "--branch", branch])
+            }
+            Worktree::CheckoutPr { pr_number } => {
+                number = pr_number.to_string();
+                args.extend(["checkout-pr", "--pr-number", &number]);
+            }
+        }
+        self.report(job, "running", None, false, None).await?;
+        let created: Value = self
+            .cli_launch(
+                Some(job.run_id),
+                &args,
+                None,
+                None,
+                Some((&job.workspace, server)),
+            )
+            .await?;
+        let workspace = created["workspaceId"]
+            .as_str()
+            .filter(|id| {
+                id.strip_prefix("wks_").is_some_and(|part| {
+                    part.len() == 16 && part.bytes().all(|b| b.is_ascii_hexdigit())
+                })
+            })
+            .filter(|id| *id != job.workspace)
+            .context("created worktree has no distinct workspace")?;
+        let cwd = created["worktreePath"]
+            .as_str()
+            .filter(|cwd| Path::new(cwd).is_absolute() && !cwd.chars().any(char::is_control))
+            .context("invalid created worktree directory")?;
+        let mut derived = job.clone();
+        derived.workspace = workspace.into();
+        derived.expected_cwd = Some(cwd.into());
+        let actual = self.inspect_workspace(&derived).await?;
+        require(
+            !actual.archived
+                && actual.kind.as_deref() == Some("worktree")
+                && actual.project == source.project
+                && created["projectId"].as_str() == source.project.as_deref()
+                && created["parentWorkspaceId"] == job.workspace,
+            "created worktree is outside the granted source workspace",
+        )?;
+        self.check_workspace(job).await?;
+        Ok(derived)
     }
 
     async fn inspect_workspace(&self, job: &Job) -> Result<Workspace> {
@@ -1173,7 +1292,7 @@ impl Connector {
         args: &[&str],
         prompt: Option<&str>,
     ) -> Result<T> {
-        self.cli_launch(key, args, prompt, None).await
+        self.cli_launch(key, args, prompt, None, None).await
     }
 
     async fn cli_launch<T: DeserializeOwned>(
@@ -1182,6 +1301,7 @@ impl Connector {
         args: &[&str],
         prompt: Option<&str>,
         trigger_mcp: Option<&str>,
+        scoped_workspace: Option<(&str, &str)>,
     ) -> Result<T> {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         self.check_registration().await?;
@@ -1205,9 +1325,17 @@ impl Connector {
             .env_remove("PILSNER_HUB_URL")
             .env_remove("PILSNER_HUB_BOOTSTRAP_TOKEN")
             .env_remove("PILSNER_INTERNAL_HUB_TRIGGER_MCP")
+            .env_remove("PILSNER_WORKSPACE_ID")
+            .env_remove("PILSNER_AGENT_ID")
+            .env_remove("PILSNER_AGENT_SERVER_ID")
             .kill_on_drop(true);
         if let Some(trigger_mcp) = trigger_mcp {
             command.env("PILSNER_INTERNAL_HUB_TRIGGER_MCP", trigger_mcp);
+        }
+        if let Some((workspace, server)) = scoped_workspace {
+            command
+                .env("PILSNER_WORKSPACE_ID", workspace)
+                .env("PILSNER_AGENT_SERVER_ID", server);
         }
         if let Some(key) = key {
             command.arg("--key").arg(key.to_string());

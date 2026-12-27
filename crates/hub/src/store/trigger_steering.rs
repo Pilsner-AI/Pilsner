@@ -112,7 +112,11 @@ impl Store {
                 daemon,
                 cwd,
                 binding,
+                worktree,
             } => {
+                if worktree.is_some() {
+                    return Ok(None);
+                }
                 let Some(binding) = binding else {
                     return Ok(None);
                 };
@@ -167,6 +171,7 @@ impl Store {
             steering: true,
             idle_timeout_ms: None,
             expected_cwd,
+            worktree: None,
             output_schema: None,
             execution_mcp: None,
             session_mcp: None,

@@ -249,8 +249,63 @@ pub enum Target {
         daemon: String,
         cwd: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        worktree: Option<Worktree>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         binding: Option<DirectoryBinding>,
     },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(tag = "mode", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Worktree {
+    BranchOff {
+        #[serde(rename = "newBranch")]
+        new_branch: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<String>,
+    },
+    CheckoutBranch {
+        branch: String,
+    },
+    CheckoutPr {
+        #[serde(rename = "prNumber")]
+        pr_number: u64,
+    },
+}
+
+impl Worktree {
+    fn valid(&self) -> bool {
+        let reference = |value: &str| {
+            !value.is_empty()
+                && value.len() <= 180
+                && value.as_bytes()[0].is_ascii_alphanumeric()
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-/".contains(&b))
+                && !value.contains("..")
+                && value
+                    .split('/')
+                    .all(|p| !p.is_empty() && !p.starts_with('.'))
+        };
+        match self {
+            Self::BranchOff { new_branch, base } => {
+                reference(&new_branch.replace("${{ paseo.execution.id }}", "fixture-id"))
+                    && base.as_ref().is_none_or(|base| reference(base))
+            }
+            Self::CheckoutBranch { branch } => reference(branch),
+            Self::CheckoutPr { pr_number } => (1..=9_007_199_254_740_991).contains(pr_number),
+        }
+    }
+
+    pub(crate) fn resolved(self, run: &str) -> Self {
+        match self {
+            Self::BranchOff { new_branch, base } => Self::BranchOff {
+                new_branch: new_branch.replace("${{ paseo.execution.id }}", run),
+                base,
+            },
+            other => other,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -274,12 +329,18 @@ impl Target {
         match (self, other) {
             (
                 Self::Directory {
-                    daemon: a, cwd: x, ..
+                    daemon: a,
+                    cwd: x,
+                    worktree: wa,
+                    ..
                 },
                 Self::Directory {
-                    daemon: b, cwd: y, ..
+                    daemon: b,
+                    cwd: y,
+                    worktree: wb,
+                    ..
                 },
-            ) => a == b && x == y,
+            ) => a == b && x == y && wa == wb,
             _ => self == other,
         }
     }
@@ -476,11 +537,20 @@ impl Trigger {
                 daemon,
                 cwd,
                 binding,
+                worktree,
             } => {
                 valid_slug(daemon)
                     && cwd.starts_with('/')
                     && crate::project_grants::valid_cwd(cwd)
                     && binding.is_none()
+                    && worktree.as_ref().is_none_or(|tree| {
+                        tree.valid()
+                            && matches!(
+                                t.run.continuation,
+                                Continuation::Scoped(ContinuationMode::New)
+                                    | Continuation::Legacy(LegacyContinuation::New)
+                            )
+                    })
             }
         } {
             return Err("invalid workspace target".into());

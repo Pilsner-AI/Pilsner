@@ -167,7 +167,7 @@ def wait_for(predicate, reason):
     raise AssertionError(reason)
 
 
-def exercise(binary, root, steering=False, recover=False, options=False, mapped=False, implicit=False):
+def exercise(binary, root, steering=False, recover=False, options=False, mapped=False, implicit=False, worktree=False):
     home, cwd, state = (root / name for name in ("host", "workspace", "connector"))
     for path in (home, cwd, state):
         path.mkdir(mode=0o700)
@@ -182,6 +182,13 @@ def exercise(binary, root, steering=False, recover=False, options=False, mapped=
     (home / "config.json").write_text(json.dumps({"listen":"127.0.0.1:0","providers":providers}))
     env = {"HOME":str(root),"TMPDIR":str(root),"PATH":os.defpath,"LANG":"C.UTF-8",
         "GIT_CONFIG_NOSYSTEM":"1","GIT_CONFIG_GLOBAL":os.devnull,"TOKIO_WORKER_THREADS":"2"}
+    def git(directory, *args):
+        return subprocess.check_output(["git","-C",directory,*args],env=env,text=True).strip()
+    if worktree:
+        git(cwd,"init","-b","main")
+        (cwd / "fixture.txt").write_text("Source checkout\n")
+        git(cwd,"add","fixture.txt")
+        git(cwd,"-c","user.name=Fixture","-c","user.email=fixture@example.invalid","commit","-m","initial")
     replies = []
 
     class Receiver(http.server.BaseHTTPRequestHandler):
@@ -225,7 +232,7 @@ def exercise(binary, root, steering=False, recover=False, options=False, mapped=
             key = request(origin,keys,bootstrap,{"scopes":["configure","activity"]})["token"]
             cli("hub","connect",origin,"--name","worker","--permission","hub.execute","--allow-workspace",workspace,
                 extra={"PILSNER_HUB_API_KEY":enrollment})
-            def poll_command(catalog=False):
+            def poll_command(catalog=False, allow_worktree=True):
                 command = [binary.with_name("pilsner-hub-connector"),"--saved","--catalog-only" if catalog else "--once","--state",state,
                     "--pilsner",binary,"--pilsner-home",home,"--allow-workspace",workspace,
                     "--allow-provider",provider_id]
@@ -233,6 +240,8 @@ def exercise(binary, root, steering=False, recover=False, options=False, mapped=
                     command += ["--allow-plan-mode","codex","--allow-service-tier","codex=priority"]
                 if mapped:
                     command += ["--report-target-paths"]
+                if worktree and allow_worktree:
+                    command += ["--allow-trigger-worktrees"]
                 if implicit:
                     command += ["--implicit-replies"]
                 return command
@@ -279,6 +288,19 @@ run:
                     assert error.code == 422 and "run.target.cwd" in error.read().decode()
                 else:
                     raise AssertionError("Ungranted path was accepted")
+            if worktree:
+                yaml = yaml.replace(f"  target: {{daemon: worker, cwd: {json.dumps(str(cwd))}}}",
+                    f"  target:\n    daemon: worker\n    cwd: {json.dumps(str(cwd))}\n"
+                    "    worktree: {mode: branch-off, newBranch: 'trigger-${{ paseo.execution.id }}', base: refs/heads/main}\n"
+                    "  continuation: {mode: new}")
+                subprocess.run(poll_command(catalog=True,allow_worktree=False),env=env,cwd=root,check=True,timeout=40)
+                try:
+                    request(origin,trigger_url,key,yaml.encode(),method="PUT")
+                except urllib.error.HTTPError as error:
+                    assert error.code == 422 and "has not authorized trigger worktrees" in error.read().decode()
+                else:
+                    raise AssertionError("Worktree was accepted without connector permission")
+                subprocess.run(poll_command(catalog=True),env=env,cwd=root,check=True,timeout=40)
             request(origin,trigger_url,key,yaml.encode(),method="PUT")
             def admit(index):
                 payload = json.dumps({"action":"created","repository":{"full_name":"demo/fixture"},
@@ -299,6 +321,14 @@ run:
                 detail = activity(run)
                 assert detail["status"] == "succeeded", detail
                 assert [body for _, _, body in replies] == ["fixture reply " + run]
+                if worktree:
+                    entry = json.loads((state / f"{run}.json").read_text())
+                    spawned = cli("agent", "inspect", entry["agent_id"])
+                    derived = cli("workspace", "inspect", spawned["workspaceId"])
+                    source = cli("workspace", "inspect", workspace)
+                    assert derived["projectId"] == source["projectId"] and derived["cwd"] != str(cwd), derived
+                    assert git(derived["cwd"],"branch","--show-current") == "trigger-" + run
+                    assert git(cwd,"branch","--show-current") == "main"
                 return
 
             if steering:
@@ -392,12 +422,14 @@ if __name__ == "__main__":
     else:
         recover = sys.argv[2:] == ["--steering-recovery"]
         steering = recover or sys.argv[2:] in (["--steering"], ["--mapped-steering"])
-        mapped = sys.argv[2:] in (["--named-target"], ["--mapped-steering"])
+        worktree = sys.argv[2:] == ["--worktree"]
+        mapped = worktree or sys.argv[2:] in (["--named-target"], ["--mapped-steering"])
         options = mapped or sys.argv[2:] == ["--options"]
         implicit = sys.argv[2:] == ["--implicit-replies"]
         with tempfile.TemporaryDirectory(prefix="hub-reply-outputs-") as temporary:
-            exercise(Path(sys.argv[1]).resolve(strict=True), Path(temporary), steering, recover, options, mapped, implicit)
-        print("PASS: default scoped conversation replies deliver without finish_execution" if implicit else
+            exercise(Path(sys.argv[1]).resolve(strict=True), Path(temporary), steering, recover, options, mapped, implicit, worktree)
+        print("PASS: Hub launches agent in the scoped child worktree, preserving the source" if worktree else
+              "PASS: default scoped conversation replies deliver without finish_execution" if implicit else
               "PASS: exact mapped target and named choice steer the same native Codex turn" if mapped and steering else
               "PASS: exact mapped target and named choice reach the native Codex turn" if mapped else
               "PASS: scoped options validate and reach the native Codex turn" if options else

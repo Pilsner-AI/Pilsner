@@ -209,6 +209,8 @@ pub struct Job {
     pub run_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<model::Worktree>,
     pub lease_token: String,
     pub workspace: String,
     pub agent: Agent,
@@ -1375,6 +1377,7 @@ impl Store {
             let agent: Agent = serde_json::from_str(&agent)?;
             let mut scoped = !agent.options.is_empty();
             let mut expected_cwd = None;
+            let mut worktree = None;
             if !project {
                 let compiled: String = tx.query_row(
                     "SELECT t.compiled FROM trigger_revisions t JOIN runs r
@@ -1389,6 +1392,7 @@ impl Store {
                     daemon,
                     cwd,
                     binding,
+                    worktree: directive,
                 } = trigger.run.target
                 {
                     scoped = true;
@@ -1405,6 +1409,12 @@ impl Store {
                         continue;
                     }
                     expected_cwd = Some(cwd);
+                    if directive.is_some()
+                        && !self.directory_allows_worktrees(worker, &workspace)?
+                    {
+                        continue;
+                    }
+                    worktree = directive.map(|directive| directive.resolved(&run_id));
                 }
             }
             if scoped
@@ -1423,6 +1433,7 @@ impl Store {
                 Job {
                     run_id,
                     expected_cwd,
+                    worktree,
                     output_schema: None,
                     execution_mcp: None,
                     session_mcp: None,

@@ -180,7 +180,11 @@ impl Host {
                     .to_owned();
                 let fields = self.db.call(move |db| db.workspace_fields(&id)).await?;
                 let cwd = created["cwd"].as_str().context("missing worktree path")?;
-                Ok(json!({"name":label(cwd),"branchName":fields["branch"],"worktreePath":cwd}))
+                Ok(
+                    json!({"name":label(cwd),"branchName":fields["branch"],"worktreePath":cwd,
+                        "workspaceId":created["workspaceId"],"parentWorkspaceId":created["parentWorkspaceId"],
+                        "projectId":created["projectId"]}),
+                )
             }
             TREE_LIST | TREE_ARCHIVE => {
                 let query = serde_json::from_value(args)?;

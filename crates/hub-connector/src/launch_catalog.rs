@@ -113,6 +113,9 @@ impl Catalog {
                         "Workspace is outside the active directory grant"
                     );
                     catalog["cwd"] = json!(cwd);
+                    if connector.options.allow_trigger_worktrees {
+                        catalog["worktrees"] = json!(true);
+                    }
                 }
             }
             report.push(catalog);
