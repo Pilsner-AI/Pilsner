@@ -31,5 +31,17 @@ The delayed-pill APK SHA-256 is
 
 A fresh owner invitation encoded into nine QR tiles was independently
 decoded off-device. The emulator opened the app camera but its
-visible preview yielded no decodable code. This does not establish
-in-app camera decoding or a physical camera result.
+visible preview yielded no decodable code.
+
+A separate fixture in the same Android APK container passed a still
+image of that invitation to Expo Camera's native decoder. The decoded
+invitation was reviewed by the native relay link, which reported the
+exact fixture host ID and relay origin. Confirmation joined on a
+second disposable Android AVD with a fresh relay registry. After
+reinstalling the full development APK on that AVD, the saved
+registration remained under Relay access and View agents loaded both
+fixture agents through the real Rust relay. See
+`still-qr-isolated-review.log`, `still-qr-isolated-join.log`,
+`still-full-registry.log`, and `still-full-read.log` in the same evidence
+directory. This verifies native still-image decoding and redemption.
+Camera preview decoding and owner-side QR geometry remain open.
