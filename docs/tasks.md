@@ -7,6 +7,8 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
+| M3 keyboard native sources | Verified at source level | Coordinator | Native shortcut/routing, app configuration and Chromium adapter suites passed; physical iOS/Android remains separate. See `docs/evidence/keyboard-native-sources-20261227.md`. |
+| M3 Xcode editor target | Verified at contract level | Coordinator | 34 editor registry/runtime tests passed, including Xcode discovery and macOS launch argument construction. See `docs/evidence/desktop-xcode-target-20261227.md`. |
 | M0/M9 upstream vendor release scope | Excluded for Pilsner | Coordinator | Paseo-only EAS and npm Trusted Publishing headings are explicitly excluded with rationale in `docs/evidence/upstream-deployment-exclusions-20261227.md`; local native and Community distribution remain tracked separately. |
 | M0.08/M9 CI beta 3 regression repair | Pushed; runner validating | Coordinator | Aligned the web package version and generated notes with `0.2.0-beta.3`; extended the indexer rename watcher test's bounded timeout for loaded runners. `bundle-release-notes.mjs --check` and all six indexer tests pass locally. Current commit `c7556786`; latest Actions run is being scheduled. |
 | M9 release signing | Verified in rehearsal | Coordinator | [Offline signer](signed-updates.md), digest refusal, key separation, monotonic refresh and real beta CLI check. See signer-tests-229.log and signer-rehearsal-228.log. |

@@ -37,8 +37,8 @@ local archive nor a green path-filtered workflow is the production release.
 The transfer hardening commits `c8282aa3`, `fc0654dc`, `87df8812` and
 `5365fcea` now carry the configured Git executable through Rust push/pull,
 preserve effective Git-config refusal, and qualify the daemon and focused
-browser journeys. The ledger currently reports 1,543 verified, 115 excluded
-and 11 inventoried rows. This remains a beta qualification update; the native,
+browser journeys. The ledger currently reports 1,545 verified, 115 excluded
+and 9 inventoried rows. This remains a beta qualification update; the native,
 external-integration and commercial gates below are still open.
 
 ## 2026-12-27 beta publication

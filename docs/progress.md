@@ -1,5 +1,16 @@
 # Integration evidence
 
+## 2026-12-27 UTC: desktop and native keyboard parity closure
+
+- Qualified the native keyboard source contract: 29 native/routing unit tests,
+  16 app configuration tests and one Chromium DOM-source test passed from the
+  current checkout. Physical device qualification remains separate.
+- Qualified the Xcode editor-target contract: the registry/runtime suite passed
+  34 tests, including workspace/project/Swift-package discovery and macOS
+  `open -a` argument construction. The evidence uses a fake macOS runtime and
+  does not replace native macOS qualification.
+- The ledger now reports 1,545 verified, 115 excluded and 9 inventoried rows.
+
 ## 2026-12-27 UTC: upstream vendor deployment scope
 
 - Marked the frozen Paseo EAS mobile-build and npm Trusted Publishing setup
