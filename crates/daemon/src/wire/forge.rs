@@ -146,14 +146,20 @@ async fn run(
     // Only internally constructed refresh requests carry a workspace ID.
     let selected = request["workspaceId"].as_str().map(str::to_owned);
     let scope = Scope::resolve(host, cwd.to_owned(), selected).await?;
-    pilsner_workspace_bridge::history::require_checkout_root(&scope.root).await?;
     ensure!(
         tokio::fs::canonicalize(&scope.root).await? == scope.root,
         "Checkout moved"
     );
     request["workspaceId"] = json!(scope.id);
-    let bridge = host.config.read().await.forge.clone();
     authorize(host, actor, lease, &request)?;
+    let mut bridge = host.config.read().await.forge.clone();
+    if bridge.watch_enabled()
+        && pilsner_workspace_bridge::history::require_checkout_root(&scope.root)
+            .await
+            .is_err()
+    {
+        bridge = bridge.without_remote();
+    }
     let frame = bridge
         .handle_wire(&scope.root, &request)
         .await?

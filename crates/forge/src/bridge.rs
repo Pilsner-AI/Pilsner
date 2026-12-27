@@ -207,6 +207,13 @@ impl ForgeBridge {
     pub fn watch_enabled(&self) -> bool {
         self.network
     }
+    /// Keep the configuration identity for delivery checks without discovering
+    /// a parent repository on behalf of a subfolder or plain directory.
+    pub fn without_remote(mut self) -> Self {
+        self.network = false;
+        self.writes = false;
+        self
+    }
     pub async fn watch_snapshot(
         &self,
         repo: &Repository,

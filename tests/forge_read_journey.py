@@ -199,6 +199,18 @@ def exercise(binary, root):
                 assert "workspace directory not registered" in denied["message"], denied
             assert not calls(), "Unregistered requests started a forge tool"
 
+            # Ordinary folders and subfolder grants must return typed empty
+            # status without letting Git discover the containing repository.
+            for folder in (root / "plain", repo / "nested"):
+                folder.mkdir()
+                subprocess.run([binary, "--home", home, "--json", "workspace", "create", folder],
+                               cwd=folder, env=env, capture_output=True, check=True, timeout=60)
+                empty = read(wire, METHODS[0], folder)
+                assert empty["status"] is None and empty["authState"] == "no_remote", empty
+                assert empty["error"] is None and not empty["githubFeaturesEnabled"], empty
+                assert not read(wire, METHODS[2], folder)["items"]
+                assert not calls(), "A folder read invoked the parent repository's forge"
+
             status, timeline, modern, legacy, check, old_check = (
                 read(wire, method, repo) for method in METHODS
             )
