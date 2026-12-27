@@ -2533,7 +2533,7 @@ export const ko: TranslationResources = {
         "릴레이 없이 TCP, Tailscale 또는 다른 VPN을 통해 직접 연결하세요. QR 코드가 생성되지 않습니다.",
       tailscaleDocs: "Tailscale 설정",
       tailscaleDocsAccessibility: "Tailscale로 연결하는 방법 읽기",
-      updateRequired: "Pilsner 데스크톱에서 릴레이를 활성화하려면 호스트를 업데이트하세요.",
+      openOnHost: "릴레이 초대장을 만들려면 호스트의 Pilsner Desktop에서 기기를 여세요.",
       unavailable: "페어링 정보를 사용할 수 없습니다.",
       hint: "휴대폰의 Paseo로 이 QR 코드를 스캔하거나 아래 링크를 복사하세요.",
       securityWarning:

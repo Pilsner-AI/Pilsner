@@ -2564,7 +2564,7 @@ export const fr: TranslationResources = {
         "Sans relais, connectez-vous directement via TCP, Tailscale ou un autre VPN. Aucun code QR n’est créé.",
       tailscaleDocs: "Configurer Tailscale",
       tailscaleDocsAccessibility: "Lire comment se connecter via Tailscale",
-      updateRequired: "Mettez à jour l’hôte pour activer le relais depuis Pilsner Desktop.",
+      openOnHost: "Pour créer une invitation via le relais, ouvrez Appareils dans Pilsner Desktop sur l’hôte.",
       unavailable: "Offre d’association indisponible.",
       hint: "Scannez ce code QR avec Pilsner sur votre téléphone, ou copiez le lien ci-dessous.",
       securityWarning:

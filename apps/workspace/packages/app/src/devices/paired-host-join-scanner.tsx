@@ -25,7 +25,7 @@ export function PairedHostJoinScanner(props: Props) {
 
 function NativeScanner({ client, onInvitation }: Props) {
   const { t } = useTranslation();
-  const [, requestPermission] = useCameraPermissions({ get: false });
+  const [, requestPermission, getPermission] = useCameraPermissions({ get: false });
   const [scan, setScan] = useState<{ id: number; ready: boolean } | null>(null);
   const [message, setMessage] = useState<"scanUnavailable" | "scanInvalid" | null>(null);
   const sequence = useRef(0);
@@ -66,8 +66,14 @@ function NativeScanner({ client, onInvitation }: Props) {
     setMessage(null);
     setScan({ id, ready: false });
     try {
-      const permission = await requestPermission();
+      // Android opens a permission activity even when the camera is already
+      // allowed. Query first so the scanner survives the second press.
+      let permission = await getPermission();
       if (active.current !== id) return;
+      if (!permission.granted && permission.canAskAgain) {
+        permission = await requestPermission();
+        if (active.current !== id) return;
+      }
       if (!permission.granted) {
         unavailable(id);
         return;

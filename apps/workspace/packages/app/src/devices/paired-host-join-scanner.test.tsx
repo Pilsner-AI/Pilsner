@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { PairedHostJoin } from "./paired-host-join";
 
 const device = vi.hoisted(() => ({
+  getPermission: vi.fn<() => Promise<{ granted: boolean; canAskAgain: boolean }>>(),
   requestPermission: vi.fn<() => Promise<{ granted: boolean }>>(),
   onBarcodeScanned: undefined as undefined | ((result: { data: unknown }) => void),
   onMountError: undefined as undefined | (() => void),
@@ -36,7 +37,7 @@ vi.mock("react-native", async (importOriginal) => ({
   },
 }));
 vi.mock("expo-camera", () => ({
-  useCameraPermissions: () => [null, device.requestPermission],
+  useCameraPermissions: () => [null, device.requestPermission, device.getPermission],
   CameraView: (props: {
     onBarcodeScanned: typeof device.onBarcodeScanned;
     onMountError: typeof device.onMountError;
@@ -119,6 +120,7 @@ beforeEach(() => {
   device.appState = "active";
   device.onBarcodeScanned = undefined;
   device.onMountError = undefined;
+  device.getPermission.mockReset().mockResolvedValue({ granted: false, canAskAgain: true });
   device.requestPermission.mockReset().mockResolvedValue({ granted: true });
 });
 
@@ -144,6 +146,13 @@ test("a scan begins on press and reviews a valid invitation once without confirm
   expect(screen.queryByText(invitation)).toBeNull();
   expect(methods.reviewPairedHostInvitation).toHaveBeenCalledExactlyOnceWith(invitation, expect.any(AbortSignal));
   expect(methods.addReviewedHost).not.toHaveBeenCalled();
+});
+
+test("opening an already allowed camera skips the Android permission activity", async () => {
+  device.getPermission.mockResolvedValue({ granted: true, canAskAgain: true });
+  open();
+  await startCamera();
+  expect(device.requestPermission).not.toHaveBeenCalled();
 });
 
 test("camera denial and a mount error leave paste available", async () => {

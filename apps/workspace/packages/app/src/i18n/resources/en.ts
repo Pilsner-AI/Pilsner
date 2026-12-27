@@ -2567,7 +2567,7 @@ export const en = {
         "Without relay, connect directly over TCP, Tailscale, or another VPN. No QR code is created.",
       tailscaleDocs: "Set up Tailscale",
       tailscaleDocsAccessibility: "Read how to connect over Tailscale",
-      updateRequired: "Update the host to enable relay from Pilsner Desktop.",
+      openOnHost: "To create a relay invitation, open Devices in Pilsner Desktop on the host.",
       unavailable: "Pairing offer unavailable.",
       hint: "Scan this QR code with Pilsner on your phone, or copy the link below.",
       securityWarning:

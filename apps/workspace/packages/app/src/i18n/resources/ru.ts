@@ -2555,7 +2555,7 @@ export const ru: TranslationResources = {
         "Без ретранслятора подключайтесь напрямую через TCP, Tailscale или другую VPN. QR-код создаваться не будет.",
       tailscaleDocs: "Настроить Tailscale",
       tailscaleDocsAccessibility: "Узнать, как подключиться через Tailscale",
-      updateRequired: "Обновите хост, чтобы включить ретранслятор из Pilsner Desktop.",
+      openOnHost: "Чтобы создать приглашение через ретранслятор, откройте раздел «Устройства» в Pilsner Desktop на хосте.",
       unavailable: "Данные для сопряжения недоступны.",
       hint: "Отсканируйте этот QR-код с помощью Pilsner на телефоне или скопируйте ссылку ниже.",
       securityWarning:

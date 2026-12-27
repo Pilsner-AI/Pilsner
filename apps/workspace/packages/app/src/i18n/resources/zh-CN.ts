@@ -2477,7 +2477,7 @@ export const zhCN: TranslationResources = {
         "不使用中继时，请通过 TCP、Tailscale 或其他 VPN 直接连接。不会生成二维码。",
       tailscaleDocs: "设置 Tailscale",
       tailscaleDocsAccessibility: "了解如何通过 Tailscale 连接",
-      updateRequired: "请更新主机，以便从 Pilsner Desktop 启用中继。",
+      openOnHost: "要创建中继邀请，请在主机上的 Pilsner Desktop 中打开“设备”。",
       unavailable: "配对 offer 不可用。",
       hint: "用手机上的 Pilsner 扫描此二维码，或复制下方链接。",
       securityWarning: "请像保管密码一样保管此配对链接。任何获得此链接的人都可以访问此守护进程。",

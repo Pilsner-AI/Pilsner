@@ -324,7 +324,7 @@ function LegacyPairDeviceSection({ serverId, onClose, onOpenPassword }: PairDevi
   const enableRelay = useMutation({
     mutationFn: async () => {
       if (client?.getLastServerInfoMessage()?.features?.relayConfig !== true) {
-        throw new Error(t("pairing.device.updateRequired"));
+        throw new Error(t("pairing.device.openOnHost"));
       }
       const config = await patchConfig({ relay: { enabled: true } });
       if (!config) throw new Error(t("workspace.terminal.hostDisconnected"));
@@ -465,7 +465,7 @@ function RelayConsent(props: PairDeviceBodyProps) {
         <Alert size="sm" variant="error" description={props.enableError.message} />
       ) : null}
       {!props.canConfigureRelay ? (
-        <Alert size="sm" variant="warning" description={t("pairing.device.updateRequired")} />
+        <Alert size="sm" variant="warning" description={t("pairing.device.openOnHost")} />
       ) : null}
       <View style={styles.actions}>
         <Button variant="secondary" style={FLEX_ONE_STYLE} onPress={props.onClose}>

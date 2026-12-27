@@ -2521,7 +2521,7 @@ export const ar: TranslationResources = {
         "بدون التتابع، اتصل مباشرة عبر TCP أو Tailscale أو شبكة VPN أخرى. لن يتم إنشاء رمز QR.",
       tailscaleDocs: "إعداد Tailscale",
       tailscaleDocsAccessibility: "اقرأ كيفية الاتصال عبر Tailscale",
-      updateRequired: "حدّث المضيف لتمكين التتابع من Pilsner Desktop.",
+      openOnHost: "لإنشاء دعوة عبر التتابع، افتح الأجهزة في Pilsner Desktop على المضيف.",
       unavailable: "عرض الاقتران غير متاح.",
       hint: "قم بمسح رمز QR هذا باستخدام Pilsner على هاتفك، أو انسخ الرابط أدناه.",
       securityWarning:
