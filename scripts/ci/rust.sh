@@ -74,6 +74,8 @@ case "$mode" in
         python3 -B tests/hub_login_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/hub_connection_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/hub_init_journey.py "$PWD/target/debug/pilsner"
+        python3 -B tests/hub_authored_trigger_journey.py "$PWD/target/debug/pilsner"
+        python3 -B tests/hub_trigger_native_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/hub_onboarding_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/hub_run_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/daemon_status_cli_journey.py "$PWD/target/debug/pilsner"
