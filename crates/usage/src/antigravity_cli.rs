@@ -130,16 +130,20 @@ async fn collect(
     let mut group = ProcessGroup(child.id().map(|pid| pid as libc::pid_t));
     let output = timeout(deadline, async {
         let mut bytes = Vec::new();
-        child
-            .stdout
-            .take()
-            .ok_or(FAILED)?
-            .take(LIMIT + 1)
-            .read_to_end(&mut bytes)
-            .await
-            .map_err(|_| FAILED)?;
-        if bytes.len() as u64 > LIMIT {
-            return Err("Antigravity CLI usage output exceeded 1 MiB.");
+        let mut stdout = child.stdout.take().ok_or(FAILED)?;
+        let mut chunk = [0_u8; 8192];
+        loop {
+            let read = stdout.read(&mut chunk).await.map_err(|_| FAILED)?;
+            if read == 0 {
+                break;
+            }
+            bytes.extend_from_slice(&chunk[..read]);
+            if bytes.len() as u64 > LIMIT {
+                // Stop as soon as the bound is crossed. Waiting for the child
+                // can turn a deterministic size refusal into a generic exit
+                // failure when the producer inherits the stdout pipe.
+                return Err("Antigravity CLI usage output exceeded 1 MiB.");
+            }
         }
         let status = child.wait().await.map_err(|_| FAILED)?;
         group.0 = None;
