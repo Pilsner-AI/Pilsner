@@ -25,3 +25,14 @@ Captures and build logs are in
 `release-apk.sha256`, `new-agent-ime.xml`, `new-agent-attach.xml`,
 `new-workspace-ime.xml`, `new-workspace-attach.xml`, and
 `new-workspace-contained.log`.
+
+The offline x86_64 `assembleDebug` run used a disposable copy of the
+mobile-184 native project. It reached Android debug-classpath resolution
+but could not find cached artifacts for
+`androidx.lifecycle:lifecycle-extensions:2.2.0`,
+`androidx.browser:browser:1.9.0`, or
+`io.github.lukmccall:radix-ui-colors:1.0.1`. See
+`debug-gradle-fast.log`. In the emulator namespace, Metro returned
+`packager-status:running` but `/json/list` returned `[]`.
+Android also reported that the installed release APK was not debuggable
+(`release-run-as.log`). No actual Hermes stall was run.
