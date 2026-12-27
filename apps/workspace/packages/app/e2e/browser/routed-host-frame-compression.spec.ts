@@ -450,6 +450,36 @@ test.describe("Routed host frame compression in browser", () => {
         expect(frame.bytes.toString()).toContain(marker);
         expect(frame.compressed.length + 4).toBeLessThan(frame.bytes.length);
       }
+      const recovery = await page.evaluate(async (port) => {
+        const { DaemonClient, createWebDeflateRawCodec } = await import("/paired-transport-fixture.js");
+        const sockets: WebSocket[] = [];
+        const client = new DaemonClient({
+          url: `ws://localhost:${port}/ws`, clientId: "browser-direct-recovery", clientType: "browser",
+          localCredential: () => (globalThis as any).pilsnerFixtureTicket(`127.0.0.1:${port}`),
+          frameCodecs: [createWebDeflateRawCodec()],
+          capabilities: { frame_codecs: ["deflate-raw"] },
+          webSocketFactory: (url: string, options?: { protocols?: string[] }) => {
+            const socket = new WebSocket(url, options?.protocols);
+            sockets.push(socket);
+            return socket;
+          },
+        });
+        try {
+          await client.connect();
+          const first = await client.fetchWorkspaces({ requestId: "direct-before" });
+          const closed = new Promise<number>((resolve) => {
+            sockets[0]!.addEventListener("close", ({ code }) => resolve(code), { once: true });
+          });
+          sockets[0]!.send(Uint8Array.of(0x31, 0, 0, 3));
+          const closeCode = await closed;
+          await client.connect();
+          const next = await client.fetchWorkspaces({ requestId: "direct-after" });
+          return { closeCode, sockets: sockets.length, first: first.requestId, next: next.requestId };
+        } finally {
+          await client.close();
+        }
+      }, primaryPort);
+      expect(recovery).toEqual({ closeCode: 1002, sockets: 2, first: "direct-before", next: "direct-after" });
     } finally {
       await page.unroute(localRoute);
       if (paired) execFileSync(binary!, ["--home", managerHome, "--json", "host", "remove", secondary!.serverId]);

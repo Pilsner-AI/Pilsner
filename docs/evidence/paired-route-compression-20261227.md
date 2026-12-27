@@ -9,6 +9,9 @@ Initial route negotiation and standalone host links remain plain.
 Chromium uses the production SDK, routed transport and Web Streams codec. It
 opens only the managing daemon socket, observes no encoded outer frames, reads
 two compressed directory replies in order, and decodes their exact UTF-8 bytes.
+The same browser fixture opens a direct SDK session, verifies that an unsupported
+frame version closes its socket with WebSocket code 1002, and repeats a directory
+request on the replacement socket.
 The ordinary legacy connected-host file assertion is retained for its native
 server fixture. It is not applicable to the Rust Observe grant, which does not
 permit file access.
