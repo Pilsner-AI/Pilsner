@@ -152,10 +152,10 @@ impl ForgeClient {
         // Probe the scoped repository before treating that token as logged out.
         if repo.forge() == Forge::Github {
             let path = format!("api repos/{}", repo.project_path());
-            if let Ok(probe) = self.command(tool, cwd, vec![path], None).await {
-                if probe.status.success() {
-                    return AuthState::Authenticated;
-                }
+            if let Ok(probe) = self.command(tool, cwd, vec![path], None).await
+                && probe.status.success()
+            {
+                return AuthState::Authenticated;
             }
         }
         let details = [result.stdout, result.stderr].concat();
