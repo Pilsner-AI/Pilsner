@@ -164,13 +164,41 @@ async fn rejects_entire_batch_for_unknown_ignored_protected_or_unrelated_staged_
     git(root, &["restore", "--staged", "--", "other"]);
     git(root, &["rm", "--", "gone"]);
     assert!(
-        discard(root, &[], &paths(&["tracked", "gone"]))
+        discard(root, &[], &paths(&["tracked", "gone", "directory/file"]))
             .await
             .is_err()
     );
     assert!(stashes(root).is_empty());
+    assert_eq!(
+        git(root, &["diff", "--cached", "--name-status"]),
+        "D\tgone\n"
+    );
+    assert_eq!(content(root, "directory/file"), "keep nested");
     assert_eq!(content(root, "tracked"), "keep edits");
     assert_eq!(content(root, "ignored.txt"), "keep ignored");
+}
+
+#[tokio::test]
+async fn staged_deletion_and_working_edit_round_trip_through_the_recovery_stash() {
+    let fixture = repo();
+    let root = fixture.path();
+    fs::write(root.join("tracked"), "working edit").unwrap();
+    fs::write(root.join("other"), "untouched").unwrap();
+    git(root, &["rm", "--", "gone"]);
+    let before = git(root, &["status", "--porcelain"]);
+    discard(root, &[], &paths(&["tracked", "gone"]))
+        .await
+        .unwrap();
+    assert_eq!(content(root, "gone"), "original\n");
+    assert_eq!(content(root, "tracked"), "original\n");
+    assert_eq!(content(root, "other"), "untouched");
+    assert_eq!(git(root, &["status", "--porcelain"]), " M other\n");
+    assert_eq!(stashes(root).lines().count(), 1);
+    git(root, &["stash", "apply", "--index", "stash@{0}"]);
+    assert_eq!(git(root, &["status", "--porcelain"]), before);
+    assert!(!root.join("gone").exists());
+    assert_eq!(content(root, "tracked"), "working edit");
+    assert_eq!(content(root, "other"), "untouched");
 }
 
 #[cfg(unix)]
