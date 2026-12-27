@@ -34,6 +34,12 @@ impl Host {
         images: bool,
     ) -> Result<(LaunchRequest, Value)> {
         let next = switch_target(current, target)?;
+        let old = pilsner_domain::native_approval::select(&current.provider_options);
+        let new = pilsner_domain::native_approval::select(&next.provider_options);
+        ensure!(
+            old == new && (old == Ok(None) || current.provider == next.provider),
+            "start a new agent to change native approval settings"
+        );
         let mode_only = target["sessionModeOnly"] == true;
         if mode_only {
             let mode = next.mode_id.as_ref().context("missing session mode")?;

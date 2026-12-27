@@ -90,6 +90,7 @@ fn spawn_with_permissions(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(stderr);
+    crate::native_approval::command(request, &mut cmd)?;
     match request.provider {
         Provider::Codex => {
             cmd.arg("app-server");

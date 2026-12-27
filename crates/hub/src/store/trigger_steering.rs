@@ -36,6 +36,7 @@ impl Store {
         parent: &str,
         lease: &str,
         now: i64,
+        allow_plain: bool,
     ) -> Result<Option<Job>> {
         let mut db = self.lock()?;
         let tx = db.transaction()?;
@@ -44,21 +45,23 @@ impl Store {
         let Some((verifier, agent, root)) = tx
             .query_row(
                 "SELECT r.lease_verifier,r.local_agent_id,o.capability_root
-             FROM runs r JOIN trigger_outputs o ON o.run_id=r.id
+             FROM runs r LEFT JOIN trigger_outputs o ON o.run_id=r.id
              WHERE r.id=?1 AND r.org=?3 AND r.worker=?4 AND r.state='running'
                AND r.lease_until_ms>?5 AND r.deadline_ms>?5
                AND r.workspace IN (SELECT value FROM json_each(?2))
                AND (r.conversation_key LIKE 'conversation:%' OR r.conversation_key LIKE 'key:%')
-               AND r.local_agent_id IS NOT NULL AND o.capability_root IS NOT NULL
+               AND r.local_agent_id IS NOT NULL
+               AND (o.capability_root IS NOT NULL OR (?6 AND (o.run_id IS NULL OR
+                    EXISTS (SELECT 1 FROM trigger_implicit_replies WHERE run_id=r.id))))
                AND NOT EXISTS (SELECT 1 FROM trigger_steers s WHERE s.run_id=r.id)
                AND NOT EXISTS (SELECT 1 FROM trigger_steers s JOIN runs child ON child.id=s.run_id
                  WHERE s.parent=r.id AND child.state IN ('leased','running'))",
-                params![parent, grants, org, worker, now],
+                params![parent, grants, org, worker, now, allow_plain],
                 |row| {
                     Ok((
                         row.get::<Vec<u8>>(0)?,
                         row.get::<String>(1)?,
-                        row.get::<String>(2)?,
+                        row.get::<Option<String>>(2)?,
                     ))
                 },
             )
@@ -78,18 +81,20 @@ impl Store {
                AND r.workspace=p.workspace AND r.agent=p.agent AND r.conversation_key=p.conversation_key
              JOIN trigger_revisions pr ON pr.org=p.org AND pr.name=p.trigger_name AND pr.version=p.trigger_revision
              JOIN trigger_revisions rr ON rr.org=r.org AND rr.name=r.trigger_name AND rr.version=r.trigger_revision
-             JOIN trigger_outputs o ON o.run_id=r.id
+             LEFT JOIN trigger_outputs o ON o.run_id=r.id
              LEFT JOIN trigger_implicit_replies child_implicit ON child_implicit.run_id=r.id
              LEFT JOIN trigger_implicit_replies parent_implicit ON parent_implicit.run_id=p.id
              WHERE p.id=?1 AND r.state='queued' AND (r.worker IS NULL OR r.worker=?2) AND r.run_order>p.run_order
-               AND (child_implicit.run_id IS NULL OR parent_implicit.run_id IS NOT NULL)
+               AND ((?3 AND o.run_id IS NOT NULL
+                     AND (child_implicit.run_id IS NULL OR parent_implicit.run_id IS NOT NULL))
+                    OR (NOT ?3 AND (o.run_id IS NULL OR child_implicit.run_id IS NOT NULL)))
                AND NOT EXISTS (SELECT 1 FROM execution_attachments a WHERE a.receipt=r.receipt)
                AND NOT EXISTS (SELECT 1 FROM run_idle i WHERE i.run_id=r.id)
                AND NOT EXISTS (SELECT 1 FROM runs q WHERE q.org=r.org AND q.trigger_name=r.trigger_name
                  AND q.workspace=r.workspace AND q.conversation_key=r.conversation_key
                  AND q.run_order>=p.run_order AND q.run_order<r.run_order AND q.state='queued')
              ORDER BY r.run_order LIMIT 1",
-            params![parent, worker], |row| Ok((row.get::<String>(0)?, row.get::<String>(1)?,
+            params![parent, worker, root.is_some()], |row| Ok((row.get::<String>(0)?, row.get::<String>(1)?,
                 row.get::<String>(2)?, row.get::<String>(3)?, row.get::<i64>(4)?,
                 row.get::<String>(5)?, row.get::<String>(6)?)),
         ).optional()?;
@@ -160,7 +165,9 @@ impl Store {
             "INSERT INTO trigger_steers(run_id,parent) VALUES (?1,?2)",
             params![run_id, parent],
         )?;
-        prompt.push_str(&format!("\n\nHub execution ID: {run_id}"));
+        if root.is_some() {
+            prompt.push_str(&format!("\n\nHub execution ID: {run_id}"));
+        }
         let mut job = Job {
             run_id,
             workspace,
@@ -180,7 +187,9 @@ impl Store {
             trigger_mcp: None,
             attachments: Vec::new(),
         };
-        job.trigger_mcp = trigger_outputs::claim(&tx, &self.bootstrap, &job, Some(&root), true)?;
+        if let Some(root) = root.as_deref() {
+            job.trigger_mcp = trigger_outputs::claim(&tx, &self.bootstrap, &job, Some(root), true)?;
+        }
         tx.commit()?;
         Ok(Some(job))
     }
@@ -281,16 +290,37 @@ run:
         assert!(!other.steering);
         assert!(
             store
-                .claim_steering(&peer.id, &peer.token, &first, &parent.lease_token, time)
+                .claim_steering(
+                    &peer.id,
+                    &peer.token,
+                    &first,
+                    &parent.lease_token,
+                    time,
+                    false
+                )
                 .unwrap()
                 .is_none()
         );
         assert!(matches!(
-            store.claim_steering(&owner.id, &owner.token, &first, &other.lease_token, time),
+            store.claim_steering(
+                &owner.id,
+                &owner.token,
+                &first,
+                &other.lease_token,
+                time,
+                false
+            ),
             Err(Fault::Unauthorized)
         ));
         let child_job = store
-            .claim_steering(&owner.id, &owner.token, &first, &parent.lease_token, time)
+            .claim_steering(
+                &owner.id,
+                &owner.token,
+                &first,
+                &parent.lease_token,
+                time,
+                false,
+            )
             .unwrap()
             .unwrap();
         assert_eq!(child_job.run_id, child);
@@ -305,7 +335,14 @@ run:
         assert_ne!(child_job.lease_token, parent.lease_token);
         assert!(
             store
-                .claim_steering(&owner.id, &owner.token, &first, &parent.lease_token, time)
+                .claim_steering(
+                    &owner.id,
+                    &owner.token,
+                    &first,
+                    &parent.lease_token,
+                    time,
+                    false
+                )
                 .unwrap()
                 .is_none()
         );
@@ -320,7 +357,14 @@ run:
         ));
         report(&store, &owner, &child_job, "succeeded", time).unwrap();
         let third_job = store
-            .claim_steering(&owner.id, &owner.token, &first, &parent.lease_token, time)
+            .claim_steering(
+                &owner.id,
+                &owner.token,
+                &first,
+                &parent.lease_token,
+                time,
+                false,
+            )
             .unwrap()
             .unwrap();
         assert_eq!(third_job.run_id, third);
@@ -446,7 +490,14 @@ run:
             )
             .unwrap();
         let steer = |who: &NewCredential| {
-            store.claim_steering(&who.id, &who.token, &parent, &parent_job.lease_token, time)
+            store.claim_steering(
+                &who.id,
+                &who.token,
+                &parent,
+                &parent_job.lease_token,
+                time,
+                false,
+            )
         };
         assert!(steer(&peer).unwrap().is_none());
         publish("/fixture/moved");

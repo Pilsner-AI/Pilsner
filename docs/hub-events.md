@@ -80,3 +80,33 @@ arguments during the live execution to check its state. Hub retries definite
 rejections that can safely be retried and records an ambiguous send as
 uncertain. An integration post does not count as a required reply to a
 signed arrival.
+
+### Native approval settings and busy follow-ups
+
+Set approval restrictions under `run.agent.options`. The connector only
+advertises exact settings listed in its local `--native-approval-grants`
+JSON file, keyed by provider ID. For example:
+
+```json
+{
+  "codex": [
+    {
+      "approval_policy": "never",
+      "sandbox_mode": "read-only",
+      "web_search": "disabled"
+    }
+  ]
+}
+```
+
+The trigger must request one of those objects exactly. Codex accepts
+read-only sandbox and approval settings; Claude accepts tool denies and a
+sandbox that fails if unavailable; OpenCode accepts tool denies and explicit
+read-only allowances, with other tools denied. Changing these settings requires
+a new agent or continuation key.
+
+When `--allow-busy-steering PROVIDER` names a granted Pi or OMP profile,
+Hub can deliver a follow-up within the active provider turn. The follow-up
+keeps the parent deadline and its own lease. A provider rejection does not
+queue a new turn. These adapters do not provide Hub execution MCP in this
+mode, so triggers that require MCP tools cannot use this path.

@@ -25,6 +25,8 @@ pub(crate) struct Provider {
     default_model: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     native_options: BTreeMap<String, NativeOptions>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    approval_options: Vec<serde_json::Map<String, Value>>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -36,6 +38,11 @@ struct NativeOptions {
 
 impl Provider {
     fn supports_option(&self, agent: &Agent, key: &str, value: &Value) -> bool {
+        if pilsner_domain::native_approval::adapter(key).is_some() {
+            return pilsner_domain::native_approval::select(&agent.options).is_ok_and(|selected| {
+                selected.is_some_and(|(_, set)| self.approval_options.contains(&set))
+            });
+        }
         let Some(controls) = agent
             .model
             .as_ref()
@@ -249,6 +256,14 @@ impl Store {
                                     .default_model
                                     .as_ref()
                                     .is_some_and(|model| !provider.models.contains_key(model))
+                                || provider.approval_options.len() > 16
+                                || provider.approval_options.iter().any(|set| {
+                                    !pilsner_domain::native_approval::select(set).is_ok_and(
+                                        |entry| {
+                                            entry.is_some_and(|(_, validated)| &validated == set)
+                                        },
+                                    )
+                                })
                                 || provider.native_options.iter().any(|(model, options)| {
                                     !provider.models.contains_key(model)
                                         || options.service_tier.len() > 32

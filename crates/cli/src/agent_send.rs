@@ -21,6 +21,8 @@ pub(super) struct SendPrompt {
     /// During a turn: interrupt (human default), steer (agent default), or queue.
     #[arg(long, visible_alias = "behavior", value_parser = ["queue", "steer", "interrupt"])]
     active_turn_behavior: Option<String>,
+    #[arg(long, hide = true)]
+    hub_steer_only: bool,
     /// Return the delivery receipt immediately.
     #[arg(long)]
     no_wait: bool,
@@ -90,6 +92,21 @@ impl SendPrompt {
         let behavior = self.active_turn_behavior.as_deref().unwrap_or(default);
         let mut args =
             json!({"id":self.id,"prompt":prompt,"images":images,"activeTurnBehavior":behavior});
+        if self.hub_steer_only {
+            ensure!(
+                raw && cli.host.is_none()
+                    && !scope.is_bound()
+                    && scoped
+                    && cli
+                        .key
+                        .as_deref()
+                        .is_some_and(|key| uuid::Uuid::parse_str(key).is_ok())
+                    && behavior == "steer"
+                    && args["images"].as_array().is_none_or(Vec::is_empty),
+                "Hub steering requires a keyed local connector send"
+            );
+            args["hubSteerOnly"] = json!(true);
+        }
         if let Some(source) = &scope.agent {
             args["sourceAgentId"] = json!(source);
             if let Ok(server) = std::env::var("PILSNER_AGENT_SERVER_ID") {

@@ -503,6 +503,7 @@ impl Session {
             params["model"] = json!(model);
         }
         crate::codex_controls::add_service_tier(&mut params, &self.request);
+        crate::native_approval::codex_thread(&self.request, &mut params);
         if let Some(instructions) = instructions {
             params["developerInstructions"] = Value::String(instructions);
         }
@@ -955,6 +956,7 @@ impl Session {
                     params["effort"] = json!(effort);
                 }
                 crate::codex_controls::add_turn_controls(&mut params, &self.request, r)?;
+                crate::native_approval::codex_turn(&self.request, &mut params);
                 if let Some(schema) = self.request.output_schema.take() {
                     params["outputSchema"] = schema;
                 }
@@ -1291,6 +1293,9 @@ impl Session {
                 let command = str_at(frame, &["/command"]).unwrap_or("");
                 let ok = frame.get("success").and_then(Value::as_bool) == Some(true);
                 if let Some(control) = id.strip_prefix("ctl").and_then(|id| id.parse().ok()) {
+                    if command != "steer" {
+                        return Ok(None);
+                    }
                     self.finish_control(
                         control,
                         (!ok).then(|| message(frame, "steering rejected")),

@@ -96,6 +96,14 @@ impl Catalog {
                     if !native_options.is_empty() {
                         provider["native_options"] = json!(native_options);
                     }
+                    if let Ok(adapter) =
+                        serde_json::from_value(row["nativeApprovalAdapter"].clone())
+                    {
+                        let approved = connector.native_approval.advertised(id, adapter);
+                        if !approved.is_empty() {
+                            provider["approval_options"] = json!(approved);
+                        }
+                    }
                     Some(provider)
                 })
                 .take(32)

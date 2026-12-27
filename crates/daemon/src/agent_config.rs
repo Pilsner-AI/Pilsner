@@ -161,6 +161,11 @@ impl Host {
                 provider_options::apply(&mut next.provider_options, value)?;
             }
         }
+        ensure!(
+            pilsner_domain::native_approval::select(&original.provider_options)
+                == pilsner_domain::native_approval::select(&next.provider_options),
+            "start a new agent to change native approval settings"
+        );
         let mut revision = None;
         if let Some(caller) = automation.as_ref().and_then(|a| a.get("callerAgentId")) {
             let caller = caller

@@ -58,6 +58,8 @@ pub(super) struct Run {
     hub_output_schema_json: Option<String>,
     #[arg(long, hide = true, requires_all = ["no_wait", "workspace"], conflicts_with = "hidden")]
     hub_trigger_mcp: bool,
+    #[arg(long, hide = true, requires_all = ["no_wait", "workspace"], conflicts_with = "hidden")]
+    hub_native_approval_json: Option<String>,
     #[command(flatten)]
     input: PromptInput,
 }
@@ -285,10 +287,33 @@ impl Run {
             None
         };
 
+        let mut options = self.options.patch();
+        if let Some(approval) = self.hub_native_approval_json.as_ref() {
+            ensure!(
+                raw && cli.host.is_none()
+                    && !scope.is_bound()
+                    && cli
+                        .key
+                        .as_deref()
+                        .is_some_and(|key| uuid::Uuid::parse_str(key).is_ok())
+                    && approval.len() <= 16 * 1024,
+                "native approval settings require a keyed local connector run"
+            );
+            let approval: serde_json::Map<String, Value> = serde_json::from_str(approval)
+                .map_err(|_| anyhow!("invalid native approval settings"))?;
+            ensure!(
+                approval.keys().all(|key| options.get(key).is_none()),
+                "duplicate provider setting"
+            );
+            options
+                .as_object_mut()
+                .expect("options object")
+                .extend(approval);
+        }
         let mut args = json!({
             "provider":provider,"model":model,"modeId":mode,"thinkingOptionId":thinking,
             "prompt":prompt,"images":images,"workspaceId":workspace,"title":title,
-            "background":self.hidden,"providerOptions":self.options.patch(),
+            "background":self.hidden,"providerOptions":options,
         });
         if !labels.is_empty() {
             args["labels"] = json!(labels);

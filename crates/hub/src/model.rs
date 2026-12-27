@@ -422,6 +422,7 @@ impl RunAgent {
         }
         if !self.all().all(|(_, agent)| {
             valid_slug(&agent.provider)
+                && pilsner_domain::native_approval::select(&agent.options).is_ok()
                 && [&agent.model, &agent.mode, &agent.thinking_option_id]
                     .into_iter()
                     .flatten()

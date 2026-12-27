@@ -1,4 +1,5 @@
 //! Stable identities and serializable development records. No OS or database types.
+pub mod native_approval;
 pub mod tool_policy;
 
 use serde::{Deserialize, Serialize};

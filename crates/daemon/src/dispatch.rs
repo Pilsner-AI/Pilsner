@@ -694,7 +694,13 @@ impl Host {
                     .await?;
                 let mut response = json!({"providers":snapshot.entries,"cwd":snapshot.cwd,"generatedAt":snapshot.generated_at});
                 if let Some(rows) = response["providers"].as_array_mut() {
+                    let config = self.config.read().await;
                     for (row, entry) in rows.iter_mut().zip(&snapshot.entries) {
+                        if let Some(adapter) = provider_options::approval_adapter(
+                            config.catalog.enabled_adapter(&entry.provider),
+                        ) {
+                            row["nativeApprovalAdapter"] = json!(adapter);
+                        }
                         if let Some(models) = row["models"].as_array_mut() {
                             for (item, model) in models.iter_mut().zip(&entry.models) {
                                 let controls = model.native_controls();
@@ -1050,7 +1056,20 @@ impl Host {
             )),
             "agent.get" => {
                 let id = string(&args, "id")?;
-                Ok(json!(self.db.call(move |db| db.agent(&id)).await?))
+                let agent = self.db.call(move |db| db.agent(&id)).await?;
+                let steering = matches!(
+                    self.config
+                        .read()
+                        .await
+                        .catalog
+                        .enabled_adapter(&agent.provider),
+                    Some(pilsner_catalog::Adapter::Pi | pilsner_catalog::Adapter::Omp)
+                );
+                let mut response = json!(agent);
+                if steering {
+                    response["busySteering"] = json!(true);
+                }
+                Ok(response)
             }
             "agent.configure" => self.configure_agent(&principal, &args).await,
             "agent.rewind" | "agent.rewind.status" | "agent.rewind.keep-original" => {

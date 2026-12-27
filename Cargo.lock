@@ -2630,6 +2630,7 @@ dependencies = [
  "hmac",
  "jsonschema",
  "native-tls",
+ "pilsner-domain",
  "pilsner-hub-bundle",
  "postgres",
  "postgres-native-tls",
@@ -2666,6 +2667,7 @@ dependencies = [
  "cap-std",
  "clap",
  "libc",
+ "pilsner-domain",
  "pilsner-hub",
  "reqwest",
  "rusqlite",
@@ -2726,6 +2728,7 @@ name = "pilsner-providers"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "pilsner-domain",
  "serde",
  "serde_json",
  "tempfile",

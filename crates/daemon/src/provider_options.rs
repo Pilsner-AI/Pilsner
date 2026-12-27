@@ -1,7 +1,7 @@
 //! Only native, advertised controls enter a launch. Arbitrary provider config never does.
 use super::*;
 use crate::{
-    access::Principal,
+    access::{Origin, Principal},
     dispatch::{discovery_context, string, workspace_context},
 };
 use pilsner_catalog::{Catalog, CodexControls, DiscoveryContext};
@@ -25,6 +25,7 @@ pub(super) fn apply(options: &mut Options, patch: &Value) -> Result<()> {
                             .all(|c| c.is_ascii_alphanumeric() || b"-_".contains(&c))),
                 "invalid service tier"
             ),
+            _ if pilsner_domain::native_approval::adapter(key).is_some() => {}
             _ => anyhow::bail!("unsupported provider option"),
         }
         if value.is_null() {
@@ -33,6 +34,7 @@ pub(super) fn apply(options: &mut Options, patch: &Value) -> Result<()> {
             options.insert(key.clone(), value.clone());
         }
     }
+    pilsner_domain::native_approval::select(&*options).map_err(|e| anyhow::anyhow!("{e}"))?;
     Ok(())
 }
 
@@ -65,6 +67,18 @@ pub(super) fn mock_from_draft(args: &Value) -> Result<Options> {
     }
     pilsner_providers::MockFixture::parse(&options)?;
     Ok(options)
+}
+
+pub(super) fn approval_adapter(
+    adapter: Option<pilsner_catalog::Adapter>,
+) -> Option<pilsner_domain::native_approval::Adapter> {
+    use pilsner_domain::native_approval::Adapter;
+    match adapter {
+        Some(pilsner_catalog::Adapter::Codex) => Some(Adapter::Codex),
+        Some(pilsner_catalog::Adapter::Claude) => Some(Adapter::Claude),
+        Some(pilsner_catalog::Adapter::Opencode) => Some(Adapter::Opencode),
+        _ => None,
+    }
 }
 
 pub(super) fn validate(options: &Options, available: &CodexControls) -> Result<()> {
@@ -143,6 +157,19 @@ impl Host {
             pilsner_providers::MockFixture::parse(options)?;
             return Ok(());
         }
+        let catalog = self.config.read().await.catalog.clone();
+        if let Some((family, _)) = pilsner_domain::native_approval::select(options)
+            .map_err(|message| anyhow::anyhow!("{message}"))?
+        {
+            ensure!(
+                actor.origin == Origin::Local
+                    && approval_adapter(catalog.enabled_adapter(provider)) == Some(family),
+                "native approval settings require an exact local provider adapter"
+            );
+            if !options.contains_key("plan_mode") && !options.contains_key("service_tier") {
+                return Ok(());
+            }
+        }
         let ctx = if location["workspaceId"].is_string() {
             self.provider_context(location).await?
         } else {
@@ -153,7 +180,6 @@ impl Host {
             );
             discovery_context(path)
         };
-        let catalog = self.config.read().await.catalog.clone();
         ensure!(
             catalog.is_codex(provider),
             "provider does not support these options"

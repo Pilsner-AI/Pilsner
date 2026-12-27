@@ -18,6 +18,7 @@ mod attachments;
 mod execution_mcp;
 mod launch_catalog;
 mod launch_contract;
+mod native_approval;
 
 #[derive(Parser)]
 #[command(
@@ -60,6 +61,12 @@ struct Options {
     /// Allow triggers to create a managed worktree from their exact granted directory.
     #[arg(long, requires = "report_target_paths")]
     allow_trigger_worktrees: bool,
+    /// Permit exact native approval settings from a local JSON grant file.
+    #[arg(long)]
+    native_approval_grants: Option<PathBuf>,
+    /// Permit in-turn guidance for an exact locally allowed Pi or OMP provider.
+    #[arg(long = "allow-busy-steering", value_name = "PROVIDER")]
+    allow_busy_steering: Vec<String>,
     /// Supply the default conversation reply tool on providers configured for Hub MCP.
     #[arg(long)]
     implicit_replies: bool,
@@ -186,6 +193,8 @@ struct Agent {
     thinking_option_id: Option<String>,
     #[serde(default)]
     provider_options: serde_json::Map<String, Value>,
+    #[serde(default)]
+    busy_steering: bool,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -200,6 +209,8 @@ struct Event {
 struct SendReceipt {
     message_id: String,
     accepted: bool,
+    delivery_error: Option<String>,
+    delivery_status: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -229,6 +240,8 @@ struct Connector {
     thinking: AllowedSettings,
     plan_mode: BTreeSet<String>,
     service_tier: AllowedSettings,
+    busy_steering: BTreeSet<String>,
+    native_approval: native_approval::Grants,
     launch_contract: Option<launch_contract::Contract>,
     launch_catalog: launch_catalog::Catalog,
 }
@@ -412,6 +425,17 @@ impl Connector {
             "planning controls require an allowed provider"
         );
         let service_tier = AllowedSettings::parse(&options.allow_service_tier, &providers)?;
+        let busy_steering: BTreeSet<_> = options.allow_busy_steering.iter().cloned().collect();
+        ensure!(
+            busy_steering.is_subset(&providers),
+            "busy steering requires an allowed provider"
+        );
+        let native_approval = options
+            .native_approval_grants
+            .as_deref()
+            .map(|path| native_approval::Grants::read(path, &providers))
+            .transpose()?
+            .unwrap_or_default();
         let http = Client::builder()
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(8))
@@ -430,6 +454,8 @@ impl Connector {
             thinking,
             plan_mode,
             service_tier,
+            busy_steering,
+            native_approval,
             launch_contract,
             launch_catalog: Default::default(),
             options,
@@ -515,8 +541,8 @@ impl Connector {
         if !self.execute_jobs {
             return Ok(false);
         }
-        if job.agent.provider == "codex"
-            && job.trigger_mcp.is_some()
+        if ((job.agent.provider == "codex" && job.trigger_mcp.is_some())
+            || (job.trigger_mcp.is_none() && self.busy_steering.contains(&job.agent.provider)))
             && !job.steering
             && job.worktree.is_none()
         {
@@ -629,7 +655,11 @@ impl Connector {
             let Ok(agent) = self.check_agent(id, parent).await else {
                 continue;
             };
-            if agent.status != "running" || agent.session_id.is_none() {
+            let allow_plain = parent.trigger_mcp.is_none();
+            if agent.status != "running"
+                || agent.session_id.is_none()
+                || (allow_plain && !agent.busy_steering)
+            {
                 continue;
             }
             if parent.expected_cwd.is_some() {
@@ -643,7 +673,11 @@ impl Connector {
                 .http
                 .post(self.url(&format!("/runs/{}/steer", parent.run_id))?)
                 .bearer_auth(&self.bearer)
-                .json(&json!({"lease_token":parent.lease_token}))
+                .json(&if allow_plain {
+                    json!({"lease_token":parent.lease_token,"allow_plain":true})
+                } else {
+                    json!({"lease_token":parent.lease_token})
+                })
                 .send()
                 .await?;
             // Older Hubs have no active-claim endpoint; ordinary idle continuation remains intact.
@@ -661,13 +695,13 @@ impl Connector {
                     && job.agent == parent.agent
                     && job.agent_id.as_deref() == Some(id)
                     && job.deadline_ms <= parent.deadline_ms
-                    && job
-                        .trigger_mcp
-                        .as_ref()
-                        .zip(parent.trigger_mcp.as_ref())
-                        .is_some_and(|(child, parent)| {
+                    && match (&job.trigger_mcp, &parent.trigger_mcp) {
+                        (Some(child), Some(parent)) => {
                             child.path == parent.path && child.token == parent.token
-                        }),
+                        }
+                        (None, None) => allow_plain,
+                        _ => false,
+                    },
                 "invalid scoped steering lease",
             )?;
             self.run_job(&job).await?;
@@ -703,6 +737,14 @@ impl Connector {
             self.providers.contains(&job.agent.provider),
             "provider is not enabled locally",
         )?;
+        let approval = pilsner_domain::native_approval::select(&job.agent.options)
+            .map_err(|message| anyhow::anyhow!("{message}"))?;
+        require(
+            approval.as_ref().is_none_or(|(_, options)| {
+                self.native_approval.permits(&job.agent.provider, options)
+            }),
+            "requested native approval settings are not enabled locally",
+        )?;
         require(
             job.agent
                 .options
@@ -712,7 +754,7 @@ impl Connector {
                     "service_tier" => val.as_str().is_some_and(|tier| {
                         self.service_tier.permits(&job.agent.provider, Some(tier))
                     }),
-                    _ => false,
+                    _ => pilsner_domain::native_approval::adapter(key).is_some(),
                 }),
             "requested provider option is not enabled locally",
         )?;
@@ -799,11 +841,12 @@ impl Connector {
                 self.check_workspace(job).await?;
             }
             let sent: SendReceipt = if job.steering {
-                self.cli(
-                    Some(job.run_id),
-                    &["send", agent, "--behavior", "steer", "--", &prompt],
-                )
-                .await?
+                let mut args = vec!["send", agent, "--behavior", "steer"];
+                if job.trigger_mcp.is_none() {
+                    args.push("--hub-steer-only");
+                }
+                args.extend(["--", &prompt]);
+                self.cli(Some(job.run_id), &args).await?
             } else if attachment_context.is_some() {
                 self.cli_with_prompt(
                     Some(job.run_id),
@@ -819,6 +862,13 @@ impl Connector {
                 sent.accepted && daemon_id(&sent.message_id, "msg_"),
                 "invalid local send receipt"
             );
+            if job.steering && job.trigger_mcp.is_none() {
+                require(
+                    sent.delivery_error.is_none()
+                        && sent.delivery_status.as_deref() != Some("queued"),
+                    "active turn did not accept the Hub follow-up",
+                )?;
+            }
             saved.message_id = Some(sent.message_id);
             self.save(&entry_path, &saved).await?;
         } else if saved.agent_id.is_none() {
@@ -852,6 +902,13 @@ impl Connector {
             }
             if let Some(schema) = schema_json.as_deref() {
                 args.extend(["--hub-output-schema-json", schema]);
+            }
+            let approval_json = approval
+                .as_ref()
+                .map(|(_, set)| serde_json::to_string(set))
+                .transpose()?;
+            if let Some(approval_json) = approval_json.as_deref() {
+                args.extend(["--hub-native-approval-json", approval_json]);
             }
             let trigger_launch = if let Some(offer) = &job.trigger_mcp {
                 let expected = format!("/trigger-sessions/{}/mcp", job.run_id);
@@ -966,7 +1023,11 @@ impl Connector {
                 }
             }
             if !page_full {
-                if job.steering && matched && self.steering_finished(job).await? {
+                if job.steering
+                    && matched
+                    && job.trigger_mcp.is_some()
+                    && self.steering_finished(job).await?
+                {
                     return Ok(("succeeded", agent.into(), true, None));
                 }
                 if job.idle_timeout_ms.is_some() && matched && cursor > 0 {

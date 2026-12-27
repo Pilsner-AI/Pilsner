@@ -189,9 +189,13 @@ impl Host {
             }
             request.mock_fixture = Some(fixture);
         } else if !a.provider_options.is_empty() {
+            request.native_approval = pilsner_domain::native_approval::select(&a.provider_options)
+                .map_err(|message| anyhow::anyhow!("{message}"))?;
             ensure!(
-                request.provider == pilsner_providers::Provider::Codex,
-                "saved options require Codex"
+                request.provider == pilsner_providers::Provider::Codex
+                    || (!a.provider_options.contains_key("plan_mode")
+                        && !a.provider_options.contains_key("service_tier")),
+                "saved collaboration settings require Codex"
             );
             request.codex_plan_mode = a.provider_options.get("plan_mode").and_then(Value::as_bool);
             request.codex_service_tier = a

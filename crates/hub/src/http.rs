@@ -952,15 +952,23 @@ struct BindingRequest {
     lease_token: String,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SteerRequest {
+    lease_token: String,
+    #[serde(default)]
+    allow_plain: bool,
+}
+
 async fn worker_steer(
     State(s): State<AppState>,
     Path((worker, run)): Path<(String, String)>,
     h: HeaderMap,
-    Json(request): Json<BindingRequest>,
+    Json(request): Json<SteerRequest>,
 ) -> Result<impl IntoResponse, Fault> {
     background(move || {
         Ok(Json(json!({"job": s.store.claim_steering(
-        &worker, bearer(&h)?, &run, &request.lease_token, store::now_ms(),
+        &worker, bearer(&h)?, &run, &request.lease_token, store::now_ms(), request.allow_plain,
     )?})))
     })
     .await

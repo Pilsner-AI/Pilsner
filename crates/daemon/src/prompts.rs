@@ -10,6 +10,7 @@ pub(super) enum Receipt {
     Legacy,
     Mcp,
     Scoped,
+    SteerOnly,
 }
 
 enum PromptOrigin {
@@ -143,6 +144,11 @@ impl Host {
             Some(Value::Bool(flag)) => flag,
             _ => anyhow::bail!("invalid receipt mode"),
         };
+        let steer_only = match fields.remove("hubSteerOnly") {
+            None => false,
+            Some(Value::Bool(true)) => true,
+            _ => anyhow::bail!("invalid Hub steering request"),
+        };
         ensure!(
             fields.keys().all(|k| matches!(
                 k.as_str(),
@@ -167,6 +173,18 @@ impl Host {
             ),
             "invalid send behavior"
         );
+        if steer_only {
+            ensure!(
+                actor.origin == access::Origin::Local
+                    && agent.is_none()
+                    && workspace.is_none()
+                    && uuid::Uuid::parse_str(&key).is_ok()
+                    && args["activeTurnBehavior"] == "steer"
+                    && args["images"].as_array().is_none_or(Vec::is_empty)
+                    && args.get("outputSchema").is_none(),
+                "Hub steering requires a keyed local request without delegated authority"
+            );
+        }
         let target = string(&args, "id")?;
         let (id, _) = self
             .resolve_agent_action(actor, "agent.send", target, workspace, agent)
@@ -175,7 +193,9 @@ impl Host {
         if key.starts_with("automation-") {
             actor.check(self.policy.as_ref(), "schedule/run-once", &args)?;
         }
-        let mode = if legacy {
+        let mode = if steer_only {
+            Receipt::SteerOnly
+        } else if legacy {
             Receipt::Legacy
         } else {
             Receipt::Scoped
@@ -254,6 +274,7 @@ impl Host {
                 Some(pilsner_storage::TurnTrigger::Heartbeat { label }),
             ),
         };
+        let steer_only = matches!(mode, Receipt::SteerOnly);
         let detailed = !matches!(mode, Receipt::Legacy);
         let id = string(args, "id")?;
         let mut parts = if action == "agent.send" {
@@ -307,6 +328,21 @@ impl Host {
         };
         let worker = self.lock_worker(&id).await;
         let worker = worker.as_ref().map(|(worker, _)| worker);
+        if steer_only {
+            let id = id.clone();
+            let record = self.db.call(move |db| db.agent(&id)).await?;
+            ensure!(
+                matches!(
+                    self.config
+                        .read()
+                        .await
+                        .catalog
+                        .enabled_adapter(&record.provider),
+                    Some(pilsner_catalog::Adapter::Pi | pilsner_catalog::Adapter::Omp)
+                ),
+                "provider does not support scoped Hub steering"
+            );
+        }
         if let Some(mode) = args.get("sessionMode") {
             ensure!(action == "agent.send", "session mode requires a prompt");
             let mode = agent_config::choice(mode)?.context("invalid session mode")?;
@@ -367,15 +403,20 @@ impl Host {
                 }
                 let running = record.status == "running";
                 // Bind the requested action, not a fallback selected from transient queue state.
-                let bind_intent = matches!(mode, Receipt::Scoped)
+                let bind_intent = matches!(mode, Receipt::Scoped | Receipt::SteerOnly)
                     || (matches!(mode, Receipt::Mcp) && key.starts_with("mcp-v1-"));
                 let intent = bind_intent.then_some(match behavior {
                     SendBehavior::Queue => "queue",
+                    SendBehavior::Steer if steer_only => "steer-only",
                     SendBehavior::Steer => "steer",
                     SendBehavior::Interrupt => "interrupt",
                 });
                 let mut behavior = behavior;
                 let replay = intent.is_some() && db.has_message_receipt(&key)?;
+                ensure!(
+                    !steer_only || replay || running,
+                    "agent no longer has an active turn"
+                );
                 if method == "agent.send"
                     && payload["prompt"] == "/mock handled-command"
                     && parts.is_empty()
@@ -513,7 +554,7 @@ impl Host {
                         if detailed {
                             result["replayed"] = json!(true);
                         }
-                        if matches!(mode, Receipt::Scoped) {
+                        if matches!(mode, Receipt::Scoped | Receipt::SteerOnly) {
                             match db.send_outcome(&id, &message)?.as_deref() {
                                 Some("queued") => {
                                     result["deliveryStatus"] = json!("queued");
@@ -605,10 +646,21 @@ impl Host {
                     && w.policy_authority.is_some()
                     && (delegated || !permissions::supports_policy(self, &principal)))
             {
-                self.active_control(w, &id, &msg, behavior).await?
+                self.active_control(w, &id, &msg, behavior, steer_only)
+                    .await?
             } else {
                 false
             };
+            if !applied && steer_only {
+                let (agent, message) = (id.clone(), msg.clone());
+                self.db
+                    .call(move |db| db.withdraw_strict_steer(&agent, &message))
+                    .await?;
+                self.grants.take(&id, &msg);
+                self.queue_changed(&id);
+                receipt["deliveryError"] = json!("withdrawn");
+                return Ok(receipt);
+            }
             if !applied {
                 receipt["deliveryStatus"] = json!("queued");
                 receipt["activeTurnBehavior"] = json!("queue");
@@ -627,6 +679,7 @@ impl Host {
         id: &str,
         msg: &str,
         behavior: SendBehavior,
+        steer_only: bool,
     ) -> Result<bool> {
         if behavior == SendBehavior::Queue {
             return Ok(false);
@@ -645,7 +698,14 @@ impl Host {
                 if db.pending_has_parts(&a, &m)? {
                     return Ok(None);
                 }
-                let (text, id, sender) = db.begin_attributed_steer(&a, &m)?;
+                let (text, id, sender) = if steer_only {
+                    let Some(prompt) = db.begin_strict_steer(&a, &m)? else {
+                        return Ok(None);
+                    };
+                    prompt
+                } else {
+                    db.begin_attributed_steer(&a, &m)?
+                };
                 Ok(Some(if let Some(sender) = sender {
                     agent_sender::render(&sender, &text, &id)
                 } else {

@@ -90,7 +90,7 @@ fn prompt_receipt_body(
     let mut body = json!([agent, prompt]);
     if let Some(intent) = intent {
         ensure!(
-            matches!(intent, "steer" | "interrupt" | "queue"),
+            matches!(intent, "steer" | "steer-only" | "interrupt" | "queue"),
             "invalid prompt intent"
         );
         body = json!([agent, prompt, {"activeTurnBehavior":intent}]);
@@ -781,6 +781,10 @@ impl Store {
                 "queue full"
             );
             parts.insert(&tx, &id, agent, prompt, client_id)?;
+            if intent == Some("steer-only") {
+                // A lost connector must never turn an undelivered steer into a new turn.
+                tx.execute("UPDATE queue SET held=1 WHERE id=?1", [&id])?;
+            }
             if intent.is_some() {
                 tx.execute(
                     "INSERT INTO send_outcomes(message_id,agent_id,state) VALUES (?1,?2,'queued')",
@@ -1140,7 +1144,7 @@ impl Store {
     /// Reserve the item before crossing the process boundary. Recovery must
     /// never infer a rejection from the absence of an acknowledgement.
     pub fn begin_steer(&mut self, agent: &str, msg: &str) -> Result<String> {
-        self.reserve_steer(agent, msg, false)
+        self.reserve_steer(agent, msg, false, false)
             .map(|(text, _, _)| text)
     }
     pub fn begin_attributed_steer(
@@ -1148,20 +1152,55 @@ impl Store {
         agent: &str,
         msg: &str,
     ) -> Result<(String, String, Option<Value>)> {
-        self.reserve_steer(agent, msg, true)
+        self.reserve_steer(agent, msg, true, false)
     }
+    pub fn begin_strict_steer(
+        &mut self,
+        agent: &str,
+        msg: &str,
+    ) -> Result<Option<(String, String, Option<Value>)>> {
+        match self.reserve_steer(agent, msg, false, true) {
+            Ok(prompt) => Ok(Some(prompt)),
+            Err(error)
+                if error
+                    .downcast_ref::<rusqlite::Error>()
+                    .is_some_and(|cause| matches!(cause, rusqlite::Error::QueryReturnedNoRows)) =>
+            {
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn withdraw_strict_steer(&mut self, agent: &str, msg: &str) -> Result<()> {
+        let tx = self.0.transaction()?;
+        if tx.execute(
+            "DELETE FROM queue WHERE agent_id=?1 AND id=?2 AND dispatch='pending' AND held=1",
+            params![agent, msg],
+        )? == 1
+        {
+            tx.execute(
+                "UPDATE send_outcomes SET state='withdrawn' WHERE message_id=?1",
+                [msg],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     fn reserve_steer(
         &mut self,
         agent: &str,
         msg: &str,
         attributed: bool,
+        strict: bool,
     ) -> Result<(String, String, Option<Value>)> {
         let tx = self.0.transaction()?;
         let (text,client,sender):(String,String,Option<String>)=tx.query_row(
-            "UPDATE queue SET dispatch='steering' WHERE agent_id=?1 AND id=?2 AND dispatch='pending' AND held=0
+            "UPDATE queue SET dispatch='steering' WHERE agent_id=?1 AND id=?2 AND dispatch='pending' AND held=?4
             AND (?3 OR sender IS NULL) AND turn_trigger IS NULL AND provider_switch IS NULL AND output_schema IS NULL AND attachments='[]' AND NOT EXISTS(SELECT 1 FROM queue_images WHERE message_id=?2)
             AND EXISTS(SELECT 1 FROM queue WHERE agent_id=?1 AND dispatch='started') RETURNING prompt,coalesce(client_id,id),sender",
-            params![agent,msg,attributed], |row|Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?;
+            params![agent,msg,attributed,strict], |row|Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?;
         let sender = sender.map(|s| serde_json::from_str(&s)).transpose()?;
         tx.commit()?;
         Ok((text, client, sender))
@@ -1201,7 +1240,7 @@ impl Store {
             }
             SteerResult::Rejected | SteerResult::Unknown => {
                 let unknown = matches!(result, SteerResult::Unknown);
-                ensure!(tx.execute("UPDATE queue SET dispatch='pending',held=?3 WHERE agent_id=?1 AND id=?2 AND dispatch='steering'",params![agent,msg,unknown])?==1,"steer no longer pending");
+                ensure!(tx.execute("UPDATE queue SET dispatch='pending',held=(held OR ?3) WHERE agent_id=?1 AND id=?2 AND dispatch='steering'",params![agent,msg,unknown])?==1,"steer no longer pending");
                 if unknown {
                     Some(append(
                         &tx,

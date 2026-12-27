@@ -19,6 +19,7 @@ mod muse;
 mod muse_permission;
 mod muse_questions;
 pub use muse::MUSE_MSP_FINGERPRINT;
+mod native_approval;
 pub mod opencode;
 pub use images::PromptImage;
 mod permission;
@@ -163,6 +164,10 @@ pub struct LaunchRequest {
     pub mock_fixture: Option<MockFixture>,
     pub codex_plan_mode: Option<bool>,
     pub codex_service_tier: Option<String>,
+    pub native_approval: Option<(
+        pilsner_domain::native_approval::Adapter,
+        serde_json::Map<String, Value>,
+    )>,
     /// A catalog profile may explicitly authorize a static model absent from discovery.
     pub acp_allow_unadvertised_model: bool,
     pub session_id: Option<String>,
@@ -197,6 +202,7 @@ impl LaunchRequest {
             mock_fixture: None,
             codex_plan_mode: None,
             codex_service_tier: None,
+            native_approval: None,
             acp_allow_unadvertised_model: false,
             session_id: None,
             command: None,
