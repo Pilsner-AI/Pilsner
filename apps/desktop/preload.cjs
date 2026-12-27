@@ -19,6 +19,7 @@ if (process.isMainFrame && process.argv.includes("--pilsner-navigation")) {
     "browser-focus-guard": "paseo:event:browser-focus-guard",
     "browser-proxy-ticket-request": "paseo:event:browser-proxy-ticket-request",
     "browser-proxy-status": "paseo:event:browser-proxy-status",
+    "local-daemon-transport-event": "paseo:event:local-daemon-transport-event",
   };
   desktop.events = {
     on(name, handler) {

@@ -16,6 +16,7 @@ files:
   - cli-install.cjs
   - login-path.cjs
   - native-entry.cjs
+  - ssh-transport.cjs
   - launch.cjs
   - app-log.cjs
   - browser.cjs
