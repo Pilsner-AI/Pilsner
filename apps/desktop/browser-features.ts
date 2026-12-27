@@ -25,3 +25,4 @@ export {
   installAppSessionPermissions,
   installBrowserWebviewSessionPermissions,
 } from "../workspace/packages/desktop/src/features/session-permissions.js";
+export { createScopedBrowserClick } from "../workspace/packages/desktop/src/features/browser-automation/scoped-click.js";

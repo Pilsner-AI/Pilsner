@@ -29,7 +29,7 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
     PaseoBrowserWebviewRegistry, PendingBrowserWindowOpenRequests,
     buildBrowserPopupWebPreferences, clearPaseoBrowserProfile, createBrowserProfileCatalog,
     createBrowserCaptureService, decideBrowserWindowOpenRequest, installBrowserWebviewSessionPermissions,
-    executeAutomationCommand, getPaseoBrowserProfileSessions, guardHostPointerFocus,
+    createScopedBrowserClick, executeAutomationCommand, getPaseoBrowserProfileSessions, guardHostPointerFocus,
     listBrowserPartitionDirectories, parseBrowserPartition,
     pruneOrphanedBrowserProfilePartitions,
   } = require("./dist/browser-features.cjs");
@@ -445,9 +445,9 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
         }
         state.clickInFlight = true;
       }
-      let attachedHere = false;
       const current = () => selected() === guest && (command !== "click" ||
         (activeWindow() && state.clickSnapshot === clickSnapshot));
+      const click = command === "click" ? createScopedBrowserClick(guest, current) : null;
       const scope = { serverId, workspaceId };
       const selectedRegistry = {
         getBrowserScope: target => target === id ? scope : null,
@@ -463,23 +463,13 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
             const bounded = command === "wait" ? "document.body?.innerText.slice(0, 1048576) ?? ''" : code;
             return guest.executeJavaScriptInIsolatedWorld(1041, [{ code: bounded }]);
           },
-          ...(command === "click" ? {
+          ...(click ? {
             guardPointerFocus: () => guardHostPointerFocus({
               hostContents: event.sender, browserId: id,
               authorize: acknowledged => current() && stateFor(acknowledged) === state,
             }),
-            async sendDebugCommand(method, params) {
-              if (!current() || !["Emulation.setFocusEmulationEnabled", "Input.dispatchMouseEvent"].includes(method)) {
-                throw new Error("The browser selection changed.");
-              }
-              if (!guest.debugger.isAttached()) {
-                guest.debugger.attach("1.3");
-                attachedHere = true;
-              } else if (!attachedHere) {
-                throw new Error("The browser debugger is busy.");
-              }
-              return guest.debugger.sendCommand(method, params);
-            },
+            sendDebugCommand: click.sendDebugCommand,
+            captureDialogs: click.captureDialogs,
           } : {}),
         } : null,
       };
@@ -494,12 +484,10 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
         state.snapshots.clearBrowser(id);
         if (selected() === guest) return failure("browser_unknown_error", "The browser tab did not answer.");
       } finally {
-        if (command === "click") {
+        if (click) {
           state.clickInFlight = false;
           state.clickSnapshot = null;
-          if (attachedHere && !guest.isDestroyed() && guest.debugger.isAttached()) {
-            guest.debugger.detach();
-          }
+          click.close();
         }
       }
       state.snapshots.clearBrowser(id);

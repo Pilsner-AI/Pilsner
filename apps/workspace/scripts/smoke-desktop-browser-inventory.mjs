@@ -45,10 +45,20 @@ const guest = createServer((request, response) => {
     return;
   }
   response.end(`<!doctype html><title>Disposable browser inventory fixture</title>
-    <style>html{background:#159652}</style><h1>Local page</h1><button>Fixture control</button><input type=password value=fixture-password><p></p>
+    <style>html{background:#159652}</style><h1>Local page</h1><button>Fixture control</button>
+    <button id="alert">Show fixture alert</button><button id="confirm">Show fixture confirm</button><input type=password value=fixture-password><p></p>
     <script>document.querySelector("button").addEventListener("click", event => {
       document.querySelector("p").textContent = event.isTrusted ? "Trusted click received" : "Untrusted click received";
-    });</script>`);
+    });
+    document.querySelector("#alert").onclick = () => {
+      alert("Local alert");
+      document.querySelector("p").textContent = "Alert returned";
+    };
+    document.querySelector("#confirm").onclick = () => {
+      const accepted = confirm("Local confirm");
+      document.querySelector("p").textContent = "Confirm returned " + accepted;
+    };
+    </script>`);
 });
 let app;
 let socket;
@@ -69,24 +79,33 @@ try {
   page.setDefaultTimeout(30000);
   const { listen, serverId } = JSON.parse(readFileSync(join(home, "runtime/endpoint.json"), "utf8"));
   const [target, other] = paths.map(path => cli("workspace", "create", path));
-  const targetRow = page.locator('[data-testid^="sidebar-workspace-row-"]').filter({ hasText: "Orchard", visible: true }).first();
+  const workspaceRow = name => page.locator('[data-testid^="sidebar-workspace-row-"]')
+    .filter({ hasText: name, visible: true }).first();
+  const targetRow = workspaceRow("Orchard");
+  const address = page.getByRole("textbox", { name: "Browser URL" });
+  async function inspectRenderer() {
+    console.error("Renderer URL", page.url());
+    console.error("Electron browser state", await page.evaluate(() => [...document.querySelectorAll("webview")]
+      .map(guest => ({ partition: guest.getAttribute("partition"), src: guest.getAttribute("src"),
+        registered: guest.dataset.registeredPartition, url: (() => { try { return guest.getURL(); } catch { return null; } })() }))));
+    console.error((await page.locator("body").ariaSnapshot()).slice(-5000));
+  }
   try {
     await targetRow.click();
     await page.getByTestId("workspace-new-tab-button").filter({ visible: true }).first().click();
     await page.getByRole("menuitem", { name: /Browser/i }).first().click();
+    await page.locator("webview[data-registered-partition]").first().waitFor({ state: "attached" });
+    await page.waitForFunction(() => {
+      const view = document.querySelector("webview[data-registered-partition]");
+      try { return view?.getURL() === "about:blank" && !view.isLoading(); }
+      catch { return false; }
+    });
+    await address.fill(localUrl);
+    await address.press("Enter");
   } catch (error) {
-    console.error((await page.locator("body").ariaSnapshot()).slice(0, 3500));
+    await inspectRenderer();
     throw error;
   }
-  const address = page.getByRole("textbox", { name: "Browser URL" });
-  await page.locator("webview[data-registered-partition]").first().waitFor({ state: "attached" });
-  await page.waitForFunction(() => {
-    const view = document.querySelector("webview[data-registered-partition]");
-    try { return view?.getURL() === "about:blank" && !view.isLoading(); }
-    catch { return false; }
-  });
-  await address.fill(localUrl);
-  await address.press("Enter");
   const credential = readFileSync(join(home, "runtime/local-credential"), "utf8").trim();
   socket = new WebSocket(`ws://${listen}/ws`);
   await once(socket, "open");
@@ -117,10 +136,7 @@ try {
     await delay(100);
   }
   if (tabs.length !== 1 || tabs[0]?.url !== localUrl) {
-    console.error("Electron browser state", await page.evaluate(() => [...document.querySelectorAll("webview")]
-      .map(guest => ({ partition: guest.getAttribute("partition"), src: guest.getAttribute("src"),
-        registered: guest.dataset.registeredPartition, url: (() => { try { return guest.getURL(); } catch { return null; } })() }))));
-    console.error((await page.locator("body").ariaSnapshot()).slice(-3500));
+    await inspectRenderer();
   }
   assert.equal(tabs.length, 1);
   assert.equal(tabs[0].url, localUrl);
@@ -192,6 +208,32 @@ try {
       assert.equal((await observe("click", { ref })).payload.code, "browser_denied");
       await address.dispatchEvent("compositionend", { bubbles: true, data: "" });
       console.log("PASS: a composing workspace input rejects the browser click.");
+      const dialogCases = [
+        { label: "alert", message: "Local alert", action: "accepted", text: "Alert returned" },
+        { label: "confirm", message: "Local confirm", action: "dismissed", text: "Confirm returned false" },
+      ];
+      for (const { label, message, action, text } of dialogCases) {
+        const fresh = await observe("snapshot");
+        const dialogRef = fresh.payload.result?.snapshot.split("\n")
+          .find(line => line.includes(`button "Show fixture ${label}"`))?.match(/@e\d+/)?.[0];
+        assert.ok(dialogRef, JSON.stringify(fresh.payload));
+        await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].focus());
+        await page.waitForFunction(() => document.hasFocus());
+        const [clicked, concurrent] = await page.evaluate(({ workspaceId, browserId, serverId, ref }) => {
+          const send = requestId => window.paseoDesktop.browser.executeAutomationCommand({
+            type: "browser.automation.execute.request", requestId, workspaceId,
+            command: { command: "click", args: { browserId, ref } },
+          }, { serverId, uploadRoot: null });
+          return Promise.all([send("dialog"), send("concurrent")]);
+        }, { workspaceId: target.id, browserId, serverId, ref: dialogRef });
+        assert.equal(concurrent.error?.code, "browser_denied", JSON.stringify(concurrent));
+        assert.equal(clicked.ok, true, JSON.stringify(clicked));
+        const observed = clicked.dialogs?.map(({ type, message, action }) => ({ type, message, action }));
+        assert.deepEqual(observed, [{ type: label, message, action }]);
+        assert.equal((await observe("wait", { text, timeoutMs: 1000 })).payload.result?.matched, "text");
+      }
+      console.log("PASS: native guest alerts are accepted and confirms dismissed; concurrent scoped clicks are refused");
+
     } else {
       assert.equal((await observe("click", { ref })).payload.code, "browser_no_host");
     }
@@ -210,10 +252,33 @@ try {
     const ready = await observe("wait", { text: "Noise frame is ready", timeoutMs: 2500 });
     assert.equal(ready.payload.result?.matched, "text");
     assert.equal((await observe("screenshot")).payload.code, "screenshot_no_frame");
-    await page.locator('[data-testid^="sidebar-workspace-row-"]').filter({ hasText: "Garden", visible: true }).first().click();
+    const reached = await page.evaluate(({ workspaceId, browserId, serverId }) => {
+      const send = (requestId, args) => window.paseoDesktop.browser.executeAutomationCommand({
+        type: "browser.automation.execute.request", requestId, workspaceId,
+        command: { command: "wait", args: { browserId, ...args } },
+      }, { serverId, uploadRoot: null });
+      window.pendingBrowserFixtureWait = send("pending-wait", { text: "Never reached", timeoutMs: 5000 });
+      return send("wait-admitted", { url: "/noise", timeoutMs: 1000 });
+    }, { workspaceId: target.id, browserId, serverId });
+    assert.equal(reached.result?.matched, "url", JSON.stringify(reached));
+    await workspaceRow("Garden").click();
     await address.waitFor({ state: "hidden" });
+    const canceled = await page.evaluate(() => window.pendingBrowserFixtureWait);
+    assert.equal(canceled.error?.code, "browser_tab_not_found", JSON.stringify(canceled));
+    assert.match(canceled.error.message, /selection changed/i);
+    if (mode === "--click") assert.equal((await observe("click", { ref })).payload.code, "browser_tab_not_found");
     assert.equal((await observe("snapshot")).payload.code, "browser_tab_not_found");
     assert.equal((await observe("screenshot")).payload.code, "browser_tab_not_found");
+    await targetRow.click();
+    await address.waitFor({ state: "visible" });
+    // Exercise explicit reselection through the scoped desktop bridge. The
+    // frozen renderer need not emit a new selection when restoring a workspace.
+    await page.evaluate(selection => window.paseoDesktop.browser.setWorkspaceActiveBrowser(selection),
+      { workspaceId: target.id, browserId, serverId });
+    const recovered = await observe("wait", { text: "Noise frame is ready", timeoutMs: 2500 });
+    if (!recovered.payload.result) await inspectRenderer();
+    assert.equal(recovered.payload.result?.matched, "text", JSON.stringify(recovered.payload));
+    console.log("PASS: changing workspace cancels an admitted wait; explicitly reselecting the guest restores automation");
     console.log("PASS: other workspaces, other hosts, hidden tabs, oversized frames, full-page capture and arbitrary script requests are refused");
   }
 } finally {
