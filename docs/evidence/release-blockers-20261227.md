@@ -1,0 +1,46 @@
+# Current release blockers
+
+Generated from `docs/parity.json` on 2026-12-27 at commit `628a98a1`.
+
+## Parity rows
+
+These rows remain `inventoried` and therefore keep `scripts/parity.py --release`
+closed:
+
+- `MOBILE-12F92BA2FD89` — iOS composer keyboard scenario. Requires an actual
+  iOS simulator/device run of `composer-keyboard/ios.mjs`.
+- `MOBILE-D60085C29D98` — Android pairing scenario. Existing Android runs cover
+  owner guidance and clipboard pairing, but not a current-source QR generation
+  and camera decode qualification.
+- `WEB-31C214469EF0` — provider task list. Requires the complete browser file,
+  including its real-provider Plan-mode scenario.
+- `WEB-7791C8129C9E` — auto-archive after merge. Requires the complete real
+  forge fixture and restore latch scenario.
+- `WEB-9097678D8DAB` — Changes pane. The Rust suite has 66 passes and three
+  intentional subfolder skips; a complete parity record needs an accepted
+  full-file result or a scoped inventory split.
+- `WEB-9726ADAFC9C7` — Codex tool-call details. Requires the complete real
+  provider browser scenario.
+- `WEB-B52A45611EFB` — Codex out-of-band command. Requires the complete real
+  provider browser scenario.
+- `WEB-B5D48DC9BC9F` — Codex permission steer. Requires the complete real
+  provider browser scenario.
+- `DEPLOY-8BFFF76BB1B3` — upstream completion checklist. Pilsner's local
+  rehearsal is verified, but the checklist includes native packaging and
+  publication operations that have not run for this commit.
+
+## Qualification categories
+
+`release_candidate.py --production` also requires current-commit records for:
+
+- Native: Linux x64 is locally exercised; Windows, macOS, iOS and Android
+  release qualification records are not complete.
+- External integration: Hub and identity fixtures pass locally, but a current
+  external provider/webhook qualification record is missing.
+- Commercial: sandbox billing and issuer journeys exist, but current-commit
+  public endpoint, unattended collection and fulfillment qualification is
+  missing.
+
+No stable release tag or production artifact is published while these records
+remain absent. The beta candidate archive is still reproducible and stored on
+the Meshify volume.
