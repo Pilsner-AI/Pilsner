@@ -268,3 +268,89 @@ fn postgres_scoped_trigger_continuation() {
     let dsn = std::env::var("PILSNER_TEST_POSTGRES_URL").unwrap();
     exercise(|| Store::open_postgres(&dsn, BOOT).unwrap());
 }
+
+fn reassignment(store: Store) {
+    let org = "reassignment";
+    store.create_org(org, "Trigger test").unwrap();
+    let old = store.enroll(org, "old", ["fixture".into()].into()).unwrap();
+    let next = store
+        .enroll(org, "next", ["fixture".into()].into())
+        .unwrap();
+    store
+        .save_trigger(org, "checks", &format!("{TRIGGER}{KEY}"), Some(0))
+        .unwrap();
+    let arrive = |delivery, ticket| {
+        store
+            .ingest(
+                org,
+                Some("checks"),
+                delivery,
+                Event::manual(
+                    None,
+                    String::new(),
+                    [("ticket".into(), json!(ticket))].into(),
+                ),
+            )
+            .unwrap()
+            .run_ids
+            .remove(0)
+    };
+    let claim = |worker: &NewCredential| store.claim(&worker.id, &worker.token, now_ms()).unwrap();
+
+    let first = arrive("first", "alpha");
+    let job = claim(&old).unwrap();
+    assert_eq!(job.run_id, first);
+    complete(&store, &old, &job);
+    let queued = arrive("queued", "alpha");
+    assert!(claim(&next).is_none());
+    store
+        .set_worker_permissions(&old.id, &old.token, 0, BTreeSet::new(), None)
+        .unwrap();
+    assert!(claim(&old).is_none());
+    let job = claim(&next).unwrap();
+    assert_eq!(job.run_id, queued);
+    assert!(job.agent_id.is_none());
+    complete(&store, &next, &job);
+
+    let queued = arrive("queued-again", "alpha");
+    let active = arrive("active", "beta");
+    let interrupted = claim(&next).unwrap();
+    assert_eq!(interrupted.run_id, queued);
+    let other = claim(&next).unwrap();
+    assert_eq!(other.run_id, active);
+    store.revoke_worker(org, &next.id).unwrap();
+    assert!(matches!(
+        store.claim(&next.id, &next.token, now_ms()),
+        Err(Fault::Unauthorized)
+    ));
+    let replacement = store
+        .enroll(org, "replacement", ["fixture".into()].into())
+        .unwrap();
+    assert!(
+        claim(&replacement).is_none(),
+        "a possibly executed lease must never move"
+    );
+    let fresh = arrive("fresh", "alpha");
+    let job = claim(&replacement).unwrap();
+    assert_eq!(job.run_id, fresh);
+    assert!(job.agent_id.is_none());
+    let runs = store
+        .activity(org, 20, 0, Some("interrupted"))
+        .unwrap()
+        .runs;
+    assert!(runs.iter().any(|run| run["run_id"] == interrupted.run_id));
+    assert!(runs.iter().any(|run| run["run_id"] == other.run_id));
+}
+
+#[test]
+fn sqlite_trigger_worker_reassignment() {
+    let dir = tempfile::tempdir().unwrap();
+    reassignment(Store::open(&dir.path().join("reassignment.sqlite"), BOOT).unwrap());
+}
+
+#[test]
+#[ignore = "requires an isolated PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
+fn postgres_trigger_worker_reassignment() {
+    let dsn = std::env::var("PILSNER_TEST_POSTGRES_URL").unwrap();
+    reassignment(Store::open_postgres(&dsn, BOOT).unwrap());
+}

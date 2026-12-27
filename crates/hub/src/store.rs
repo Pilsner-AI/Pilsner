@@ -1244,8 +1244,8 @@ impl Store {
                AND q.run_order<r.run_order ORDER BY q.run_order DESC LIMIT 1
              )
              LEFT JOIN trigger_outputs po ON po.run_id=p.id
-             LEFT JOIN workers pw ON pw.id=p.worker AND pw.revoked_ms IS NULL
-               AND (r.conversation_key IS NULL OR r.workspace IN (SELECT value FROM json_each(pw.workspaces)))
+             LEFT JOIN workers pw ON pw.id=p.worker AND pw.org=r.org AND pw.revoked_ms IS NULL
+               AND r.workspace IN (SELECT value FROM json_each(pw.workspaces))
              WHERE r.org=?1 AND r.workspace IN (SELECT value FROM json_each(?2))
                AND (i.run_id IS NULL OR ?6)
                AND (o.run_id IS NULL OR ?8)

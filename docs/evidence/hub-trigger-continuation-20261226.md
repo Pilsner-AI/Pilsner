@@ -15,6 +15,12 @@ key is rejected, and organizations and triggers have separate key spaces.
 Previously compiled definitions store `new` or `same_revision` as a scalar; Hub
 preserves those values and their scope when it opens an existing database.
 
+Removing the source worker's workspace grant or revoking the worker invalidates
+its saved continuation affinity. A queued, unclaimed follow-up can then start
+fresh on another eligible worker. Hub interrupts an already claimed execution
+instead of reassigning it after an ambiguous local launch. The focused
+`trigger_worker_reassignment` fixtures exercise this on both storage engines.
+
 `ingress::chat_tests` sends signed synthetic Slack and Discord payloads. It
 checks worker and reply affinity, duplicate delivery, thread and account
 separation, and both the new default and the old `same_revision` mode.

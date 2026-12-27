@@ -65,6 +65,12 @@ impl Store {
                 "DELETE FROM project_worker_presence WHERE worker=?1",
                 params![id],
             )?;
+            // A renewed grant does not revive sessions from the withdrawn workspace.
+            tx.execute(
+                "UPDATE runs SET session_available=FALSE WHERE worker=?1 AND session_available=TRUE
+                 AND workspace NOT IN (SELECT value FROM json_each(?2))",
+                params![id, encoded],
+            )?;
             tx.execute(
                 "UPDATE runs SET state='interrupted',status_changed_ms=?3,details='workspace grant removed',
                    lease_verifier=NULL,lease_until_ms=NULL
@@ -153,6 +159,10 @@ pub(super) fn revoke(tx: &Transaction<'_>, org: &str, worker: &str, now: i64) ->
         return Ok(false);
     }
     // An in-flight job may already have taken effect, so keep it off other workers.
+    tx.execute(
+        "UPDATE runs SET session_available=FALSE WHERE org=?1 AND worker=?2 AND session_available=TRUE",
+        params![org, worker],
+    )?;
     tx.execute(
         "UPDATE runs SET state='interrupted',status_changed_ms=?2,details='worker revoked'
          WHERE (worker=?1 OR id IN (SELECT run_id FROM project_run_steps
