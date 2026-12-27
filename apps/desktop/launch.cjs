@@ -7,12 +7,29 @@ const { installMenu } = require("./menu.cjs");
 const { installNavigation, linkFromArgv, parseInternalLink } = require("./navigation.cjs");
 const { startDesktopBridge } = require("./stdio-bridge.cjs");
 const { commands: cliInstallCommands } = require("./cli-install.cjs");
+const nativeEntry = require("./native-entry.cjs");
 const { desktopRoute, assets, local, matchesRenderer, scheme } = require("./renderer.cjs");
 const { appId, createWindowState, minimum, profilePath, showWhenReady } = require("./window-state.cjs");
 const { join, resolve } = require("node:path");
 const { existsSync } = require("node:fs");
 
 app.setName("Pilsner");
+const nativeBinary = () => nativeEntry.executable({
+  packaged: app.isPackaged, resources: process.resourcesPath, override: process.env.PILSNER_DESKTOP_CLI,
+});
+const cliArgs = nativeEntry.argumentsForCli(process.argv, process.defaultApp);
+if (cliArgs !== null) {
+  try {
+    void nativeEntry.runCli(nativeBinary(), cliArgs).then(code => app.exit(code), error => {
+      console.error("Pilsner CLI could not start:", error.message);
+      app.exit(1);
+    });
+  } catch (error) {
+    console.error(error.message);
+    app.exit(1);
+  }
+  return;
+}
 const defaultHome = join(app.getPath("home"), ".pilsner");
 const selectedHome = resolve(process.env.PILSNER_HOME || defaultHome);
 const profile = profilePath(app.getPath("appData"), selectedHome, defaultHome);
@@ -168,9 +185,8 @@ async function connectLocal() {
   if (!app.isPackaged && !process.env.PILSNER_HOME) {
     throw new Error("Desktop development requires an isolated PILSNER_HOME.");
   }
-  const executable = process.platform === "win32" ? "pilsner.exe" : "pilsner";
   bridge = await startDesktopBridge({
-    binary: app.isPackaged ? join(process.resourcesPath, "bin", executable) : process.env.PILSNER_DESKTOP_CLI,
+    binary: nativeBinary(),
     home: process.env.PILSNER_HOME,
     listen: app.isPackaged ? undefined : "127.0.0.1:0",
     onEndpoint(change) {

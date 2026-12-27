@@ -14,6 +14,7 @@ directories:
   output: release
 files:
   - cli-install.cjs
+  - native-entry.cjs
   - launch.cjs
   - app-log.cjs
   - browser.cjs
