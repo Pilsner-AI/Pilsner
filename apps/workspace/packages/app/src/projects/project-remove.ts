@@ -1,4 +1,5 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { ProjectRemovalPlan } from "@getpaseo/protocol/messages";
 import { useSessionStore } from "@/stores/session-store";
 import { selectHostFeature } from "@/runtime/host-features";
 
@@ -14,6 +15,7 @@ export interface ProjectRemoveProject {
 export interface ProjectRemoveTarget {
   serverId: string;
   projectId: string;
+  plan?: ProjectRemovalPlan;
 }
 
 export type ProjectRemoveReadiness =
@@ -66,7 +68,7 @@ export async function removeProjectFromHosts(input: {
   targets: readonly ProjectRemoveTarget[];
   getClient: (serverId: string) => ProjectRemoveClient | null;
 }): Promise<ProjectRemoveOutcome> {
-  const clients: Array<{ serverId: string; projectId: string; client: ProjectRemoveClient }> = [];
+  const clients: Array<ProjectRemoveTarget & { client: ProjectRemoveClient }> = [];
   const disconnectedServerIds: string[] = [];
 
   for (const target of input.targets) {
@@ -75,7 +77,7 @@ export async function removeProjectFromHosts(input: {
       disconnectedServerIds.push(target.serverId);
       continue;
     }
-    clients.push({ serverId: target.serverId, projectId: target.projectId, client });
+    clients.push({ ...target, client });
   }
 
   if (disconnectedServerIds.length > 0) {
@@ -83,8 +85,9 @@ export async function removeProjectFromHosts(input: {
   }
 
   const results = await Promise.allSettled(
-    clients.map(async ({ client, projectId }) => {
-      await client.removeProject(projectId);
+    clients.map(async ({ client, projectId, plan }) => {
+      if (plan) await client.removeProject(projectId, undefined, plan);
+      else await client.removeProject(projectId);
     }),
   );
   const failedServerIds: string[] = [];

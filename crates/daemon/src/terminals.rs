@@ -133,6 +133,11 @@ impl Host {
             object.keys().all(|field| allowed.contains(&field.as_str())),
             "unknown terminal argument"
         );
+        let _admission = if action == "create" {
+            Some(self.script_ports.lock().await)
+        } else {
+            None
+        };
         let (launch, workspaces) = self
             .db
             .call(move |db| {

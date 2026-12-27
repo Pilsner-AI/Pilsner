@@ -911,6 +911,16 @@ impl Host {
                         .events
                         .send(json!({"workspaceChanged":indexed,"archiveChanged":"agents"}));
                 }
+                if !archive {
+                    let workspace = indexed.clone();
+                    let project = self
+                        .db
+                        .call(move |db| Ok(db.workspace(&workspace)?.project_id))
+                        .await?;
+                    let _ = self
+                        .events
+                        .send(json!({"projectChanged":project,"registered":true}));
+                }
                 Ok(json!({"archived":archive,"archivedAt":archived_at}))
             }
             "workspace.create" | "project.create" => {

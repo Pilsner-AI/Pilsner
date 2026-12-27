@@ -1253,10 +1253,26 @@ export const ProjectIconSetRequestSchema = z.object({
   requestId: z.string(),
 });
 
+const ProjectRemovalIDSchema = z.string().min(1).max(256);
+export const ProjectRemovalPlanSchema = z.object({
+  workspaces: z.array(ProjectRemovalIDSchema).max(64),
+  agents: z.array(ProjectRemovalIDSchema).max(256),
+  running: z.array(z.tuple([ProjectRemovalIDSchema, ProjectRemovalIDSchema])).max(256),
+  terminals: z.array(ProjectRemovalIDSchema).max(256),
+});
+export type ProjectRemovalPlan = z.infer<typeof ProjectRemovalPlanSchema>;
+
+export const ProjectRemovePreviewRequestSchema = z.object({
+  type: z.literal("project.remove.preview.request"),
+  projectId: ProjectRemovalIDSchema,
+  requestId: z.string(),
+});
+
 export const ProjectRemoveRequestSchema = z.object({
   type: z.literal("project.remove.request"),
   projectId: z.string(),
   requestId: z.string(),
+  plan: ProjectRemovalPlanSchema.optional(),
 });
 
 export const WorkspaceTitleSetRequestSchema = z.object({
@@ -2667,6 +2683,16 @@ export const ProjectRemoveResponseSchema = z.object({
   payload: ProjectRemoveResponsePayloadSchema,
 });
 
+export const ProjectRemovePreviewResponseSchema = z.object({
+  type: z.literal("project.remove.preview.response"),
+  payload: z.object({
+    requestId: z.string(),
+    projectId: ProjectRemovalIDSchema,
+    plan: ProjectRemovalPlanSchema.nullable(),
+    error: z.string().nullable(),
+  }),
+});
+
 export const WorkspaceTitleSetResponsePayloadSchema = z.object({
   requestId: z.string(),
   workspaceId: z.string(),
@@ -4066,6 +4092,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ProjectRenameRequestSchema,
   ProjectIconSetRequestSchema,
   ProjectRemoveRequestSchema,
+  ProjectRemovePreviewRequestSchema,
   WorkspaceTitleSetRequestSchema,
   AgentMetadataUpdateRequestSchema,
   WorkspaceMetadataUpdateRequestSchema,
@@ -4640,6 +4667,7 @@ export const ServerInfoStatusPayloadSchema = z
         workspaceMultiplicity: z.boolean().optional(),
         // COMPAT(projectRemove): added in v0.1.97, drop the gate when floor >= v0.1.97.
         projectRemove: z.boolean().optional(),
+        projectArchiveRemoval: z.boolean().optional(),
         // COMPAT(projectAdd): added in v0.1.97, drop the gate when floor >= v0.1.97.
         projectAdd: z.boolean().optional(),
         // COMPAT(worktreeRestore): added in v0.1.97, drop the gate when floor >= v0.1.97
@@ -8727,6 +8755,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   ProjectRenameResponseSchema,
   ProjectIconSetResponseSchema,
   ProjectRemoveResponseSchema,
+  ProjectRemovePreviewResponseSchema,
   WorkspaceTitleSetResponseSchema,
   AgentMetadataUpdateResponseSchema,
   WorkspaceMetadataUpdateResponseSchema,

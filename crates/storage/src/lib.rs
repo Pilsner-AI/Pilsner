@@ -31,6 +31,7 @@ pub use provider_switch::switch_target;
 mod history;
 mod paired_prompt;
 mod project_registration;
+pub use project_registration::ProjectRemovalPlan;
 mod prompt_parts;
 pub use history::{HistoryPage, HistoryRow};
 pub use prompt_parts::{ClaimedPrompt, PromptParts, TurnTrigger};
@@ -61,7 +62,7 @@ use serde_json::Value;
 pub use wal_checkpoint::{CheckpointOutcome, WalCheckpoint};
 
 const HOST_SYNCHRONOUS: &str = "NORMAL";
-const SCHEMA_VERSION: i64 = 31;
+const SCHEMA_VERSION: i64 = 32;
 use sha2::{Digest, Sha256};
 use std::{path::Path, time::Duration};
 pub use turns::{DispatchHead, LaunchSettings, SteerResult, TimelineHead, TurnWriteTiming, Window};
@@ -374,6 +375,9 @@ impl Store {
             if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 30 {
                 tx.execute_batch(include_str!("031-turn-trigger.sql"))?;
             }
+            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 31 {
+                tx.execute_batch(include_str!("032-recoverable-project-removal.sql"))?;
+            }
             ensure!(
                 tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?
                     == SCHEMA_VERSION,
@@ -400,7 +404,7 @@ impl Store {
     pub fn projects(&self) -> Result<Vec<Project>> {
         let mut q = self
             .0
-            .prepare("SELECT * FROM projects ORDER BY coalesce(custom_name,name),id")?;
+            .prepare("SELECT * FROM projects WHERE archived_registration=0 ORDER BY coalesce(custom_name,name),id")?;
         Ok(q.query_map([], records::project)?
             .collect::<rusqlite::Result<_>>()?)
     }
@@ -430,7 +434,7 @@ impl Store {
         Ok(self
             .0
             .query_row(
-                "SELECT p.id FROM projects p WHERE p.root=?1 AND (
+                "SELECT p.id FROM projects p WHERE p.root=?1 AND p.archived_registration=0 AND (
                 NOT EXISTS(SELECT 1 FROM workspaces w WHERE w.project_id=p.id)
                 OR EXISTS(SELECT 1 FROM workspaces w WHERE w.project_id=p.id AND w.archived=0)
              )",
@@ -501,6 +505,11 @@ impl Store {
         ensure!(!tx.prepare("SELECT 1 FROM agents WHERE workspace_id=?1 AND status IN ('running','initializing')")?.exists([id])?,"workspace has active agents");
         if !archived {
             workspace_actions::restore_agents(&tx, id)?;
+            tx.execute(
+                "UPDATE projects SET archived_registration=0 WHERE archived_registration=1
+                 AND id=(SELECT project_id FROM workspaces WHERE id=?1)",
+                [id],
+            )?;
         }
         let at = tx
             .query_row(
@@ -531,7 +540,11 @@ fn register_project(db: &Connection, root: &str, name: &str, git: bool) -> Resul
         [root],
         records::project,
     )?;
-    Ok((project, inserted == 1))
+    let restored = db.execute(
+        "UPDATE projects SET archived_registration=0 WHERE id=?1 AND archived_registration=1",
+        [&project.id],
+    )?;
+    Ok((project, inserted == 1 || restored == 1))
 }
 
 // Generate directory times only after the operation key has been bound to
@@ -575,6 +588,11 @@ fn write_workspace(
     }
     let (id, new) = creation_receipt(tx, "workspace", identity, &record, "ws")?;
     if new {
+        ensure!(
+            tx.prepare("SELECT 1 FROM projects WHERE id=?1 AND archived_registration=0")?
+                .exists([&ws.project_id])?,
+            "restore or add the project before opening a new workspace"
+        );
         tx.execute(
             INSERT_WORKSPACE,
             params![

@@ -98,6 +98,59 @@ pub(super) async fn commit_project_deletion(
     .await
 }
 
+pub(super) async fn commit_project_retirement(
+    h: &Host,
+    actor: &access::Principal,
+    id: &str,
+    key: &str,
+    plan: &pilsner_storage::ProjectRemovalPlan,
+) -> Result<()> {
+    let scope = directory_sync::Scope::Projects;
+    let mut index = scope.lock(h).await;
+    let (id, key, plan) = (id.to_owned(), key.to_owned(), plan.clone());
+    let policy = h.policy.clone();
+    let actor = actor.clone();
+    let events = h.events.clone();
+    let completion = h.completion.clone();
+    h.db.call(move |db| {
+        project_delete::authorize(&actor, policy.as_ref(), &json!({"projectId":id}), true)?;
+        if db.project_removal_receipt(&key, &id, &plan)? {
+            return Ok(());
+        }
+        let mut paths = std::collections::HashMap::new();
+        for workspace in &plan.workspaces {
+            let row = db.workspace(workspace)?;
+            paths.insert(workspace.clone(), row.cwd);
+        }
+        let archived = db.retire_project(&key, &id, &plan, |workspace, agent| {
+            let mut target = json!({"id":workspace,"workspaceId":workspace,
+                "projectId":id,"cwd":paths.get(workspace)});
+            let method = if let Some(agent) = agent {
+                target["id"] = json!(agent);
+                target["agentId"] = json!(agent);
+                "agent.archive"
+            } else {
+                "workspace.archive"
+            };
+            actor.check(policy.as_ref(), method, &target)
+        })?;
+        for (workspace, agents) in archived {
+            completion.archive_workspace(&workspace);
+            let _ =
+                events.send(json!({"workspaceChanged":workspace,"archiveChanged":"workspaces"}));
+            for agent in agents {
+                let _ = events.send(json!({"agentId":agent,"kind":"agent_archived"}));
+            }
+            let _ = events.send(json!({"workspaceChanged":workspace,"archiveChanged":"agents"}));
+        }
+        if let Some(seq) = index.replace(&id, None) {
+            let _ = events.send(json!({"projectRemoved":id,"seq":seq}));
+        }
+        Ok(())
+    })
+    .await
+}
+
 const CATALOG_GET: &str = "get_providers_snapshot_request";
 const CATALOG_REFRESH: &str = "refresh_providers_snapshot_request";
 
@@ -494,6 +547,8 @@ async fn authenticate(
         features["projectSuggestions"] = Value::Bool(true);
     }
     if origin == Origin::Local && !host.remote_listener {
+        features["projectRemove"] = Value::Bool(true);
+        features["projectArchiveRemoval"] = Value::Bool(true);
         features["importSessionWorkspaceTarget"] = Value::Bool(true);
         features["importSessionWorkspaceScope"] = Value::Bool(true);
         features["pilsnerAgentDelete"] = Value::Bool(true);
@@ -1226,6 +1281,21 @@ async fn handle(
             }
             Ok(frame("send_agent_message_response", reply))
         }
+        "project.remove.preview.request" => {
+            let id = super::dispatch::string(m, "projectId")?;
+            ensure!(
+                project_delete::valid_wire_id(&json!(id)),
+                "invalid project ID"
+            );
+            let result = h.preview_project_retirement(principal, &id).await;
+            Ok(frame(
+                "project.remove.preview.response",
+                json!({
+                    "projectId":id, "plan":result.as_ref().ok(),
+                    "error":result.err().map(|error| error.to_string()),
+                }),
+            ))
+        }
         "project.remove.request" => {
             let id = &m["projectId"];
             let result = if project_delete::valid_wire_id(id)
@@ -1233,8 +1303,24 @@ async fn handle(
                 && m.get("idempotencyKey")
                     .is_none_or(project_delete::valid_wire_id)
             {
-                h.delete_project(principal, &json!({"projectId":id}), &key, true)
-                    .await
+                if let Some(input) = m.get("plan") {
+                    let plan = serde_json::from_value::<pilsner_storage::ProjectRemovalPlan>(
+                        input.clone(),
+                    )?;
+                    ensure!(
+                        plan.workspaces.len() <= 64
+                            && plan.agents.len() <= 256
+                            && plan.running.len() <= 256
+                            && plan.terminals.len() <= 256,
+                        "invalid project removal plan"
+                    );
+                    h.retire_project(principal, id.as_str().unwrap(), &key, plan)
+                        .await
+                        .map(|ids| json!({"removedWorkspaceIds":ids}))
+                } else {
+                    h.delete_project(principal, &json!({"projectId":id}), &key, true)
+                        .await
+                }
             } else {
                 return Ok(protocol_error(
                     &Value::Null,
@@ -1244,7 +1330,9 @@ async fn handle(
             Ok(frame(
                 "project.remove.response",
                 json!({
-                    "projectId":id,"accepted":result.is_ok(),"removedWorkspaceIds":[],
+                    "projectId":id,"accepted":result.is_ok(),
+                    "removedWorkspaceIds":result.as_ref().ok()
+                        .map(|result| result["removedWorkspaceIds"].clone()).unwrap_or_else(||json!([])),
                     "error":result.err().map(|error|error.to_string()),
                 }),
             ))
@@ -2338,7 +2426,7 @@ pub(super) async fn session(
                             || workspace_actions::handles(method) || schedules::mcp_resolves_resource(method));
                         // MCP schedule aliases use the same checks as graphical requests.
                         let policy_method = if rpc { schedules::mcp_kind(method).unwrap_or(method) } else { method };
-                        let resolved_on_wire = !rpc && matches!(method, "agent.detach.request" | "workspace.setup.run.request" | "refresh_agent_request" | "resume_agent_request" | "cancel_agent_request" | "import_agent_request" | "fetch_recent_provider_sessions_request" | "delete_agent_request" | "project.remove.request");
+                        let resolved_on_wire = !rpc && matches!(method, "agent.detach.request" | "workspace.setup.run.request" | "refresh_agent_request" | "resume_agent_request" | "cancel_agent_request" | "import_agent_request" | "fetch_recent_provider_sessions_request" | "delete_agent_request" | "project.remove.request" | "project.remove.preview.request");
                         if !resolves_resource && !resolved_on_wire && let Err(e)=authorized(policy_method,input){
                             let frame=if !rpc && matches!(policy_method, CATALOG_GET | CATALOG_REFRESH) {
                                 catalog_error(policy_method,&m["requestId"],"forbidden","Provider catalog access is not allowed.")
@@ -2694,6 +2782,13 @@ async fn terminal_request(
     m: &Value,
     chunked: bool,
 ) -> Result<Vec<Frame>> {
+    // Hold admission from the workspace lookup through creation so retirement
+    // cannot miss a terminal that is being bound to an active workspace.
+    let _admission = if m["type"] == "create_terminal_request" && m["workspaceId"].is_string() {
+        Some(host.script_ports.lock().await)
+    } else {
+        None
+    };
     let cwd = if let Some(w) = m["workspaceId"].as_str() {
         let id = w.to_owned();
         let ws = host.db.call(move |db| db.workspace(&id)).await?;

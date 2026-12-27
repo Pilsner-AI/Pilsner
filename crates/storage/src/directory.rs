@@ -654,7 +654,7 @@ impl Store {
             }
         }
         let empty_projects = if cursor.is_none() {
-            let mut stmt = tx.prepare("SELECT p.* FROM projects p WHERE (?1 IS NULL OR p.id=?1)
+            let mut stmt = tx.prepare("SELECT p.* FROM projects p WHERE p.archived_registration=0 AND (?1 IS NULL OR p.id=?1)
                 AND NOT EXISTS(SELECT 1 FROM workspaces w WHERE w.project_id=p.id AND w.archived=0 AND (?2 OR w.background=0))
                 ORDER BY coalesce(p.custom_name,p.name),p.id")?;
             stmt.query_map(
@@ -679,7 +679,9 @@ impl Store {
 
     /// Complete project directory for a caller holding a read snapshot.
     pub fn project_sync_rows(&self) -> Result<Vec<Project>> {
-        let mut stmt = self.0.prepare_cached("SELECT * FROM projects LIMIT ?1")?;
+        let mut stmt = self
+            .0
+            .prepare_cached("SELECT * FROM projects WHERE archived_registration=0 LIMIT ?1")?;
         let mut rows = stmt.query([(SYNC_ROW_LIMIT + 1) as i64])?;
         let mut entries = Vec::new();
         let mut bytes = 0;

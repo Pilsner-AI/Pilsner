@@ -839,6 +839,15 @@ export class DirectorySync {
     this.checkpoints?.commitDirectoryMutations(this.serverId, mutations);
   }
 
+  removeProject(projectId: string, workspaceIds: readonly string[]): void {
+    this.flushPendingWorkspaceDeltas();
+    const mutations = this.workspaces.applyDeltas([
+      { kind: "remove", projectId },
+      ...workspaceIds.map((id) => ({ kind: "remove" as const, id })),
+    ]);
+    this.checkpoints?.commitDirectoryMutations(this.serverId, mutations);
+  }
+
   markWorkspacesHydrated(hydrated: boolean): void {
     useSessionStore.getState().setHasHydratedWorkspaces(this.serverId, hydrated);
   }

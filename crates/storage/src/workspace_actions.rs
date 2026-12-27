@@ -166,7 +166,7 @@ impl Store {
     }
 }
 
-fn archive_workspace_agents(
+pub(super) fn archive_workspace_agents(
     tx: &Transaction<'_>,
     workspace: &str,
     agents: &[String],
@@ -189,7 +189,7 @@ fn archive_workspace_agents(
     Ok(at)
 }
 
-fn archive_candidates(db: &Connection, workspace: &str) -> Result<Vec<String>> {
+pub(super) fn archive_candidates(db: &Connection, workspace: &str) -> Result<Vec<String>> {
     ensure!(
         !db.prepare(
             "SELECT 1 FROM agents WHERE workspace_id=?1 AND status IN ('running','initializing')",

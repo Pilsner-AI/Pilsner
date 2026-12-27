@@ -8,6 +8,8 @@ import {
   type ProjectRemoveTarget,
 } from "@/projects/project-remove";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
+import { selectHostFeature } from "@/runtime/host-features";
+import { useSessionStore } from "@/stores/session-store";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import {
   getCurrentProjectRemoveImpact,
@@ -104,7 +106,24 @@ export function useRemoveProject(input: {
           return "failed";
         }
 
-        const impact = getCurrentProjectRemoveImpact(hosts);
+        const runtime = getHostRuntimeStore();
+        const supported = useSessionStore.getState();
+        const targets = await Promise.all(
+          hosts.map(async (host) => {
+            if (!selectHostFeature(supported, host.serverId, "projectArchiveRemoval")) return host;
+            const client = runtime.getClient(host.serverId);
+            if (!client) throw new Error(t("sidebar.project.toasts.hostDisconnected"));
+            return { ...host, plan: await client.previewProjectRemoval(host.projectId) };
+          }),
+        );
+        const impact = getCurrentProjectRemoveImpact(targets.filter((target) => !target.plan));
+        for (const { plan } of targets) {
+          if (!plan) continue;
+          impact.workspaceCount += plan.workspaces.length;
+          impact.activeAgentCount += plan.agents.length;
+          impact.runningAgentCount += plan.running.length;
+        }
+        if (!mountedRef.current || activeTargetKeyRef.current !== startedKey) return "canceled";
         const confirmed = await confirmDialog({
           title: t("sidebar.project.confirmations.removeTitle"),
           message: formatProjectRemoveConfirmationMessage(t, { projectName: displayName, impact }),
@@ -123,9 +142,17 @@ export function useRemoveProject(input: {
         }
         setIsRemoving(true);
         const outcome = await removeProjectFromHosts({
-          targets: readiness.targets,
+          targets,
           getClient: (serverId) => getHostRuntimeStore().getClient(serverId),
         });
+        if (outcome.kind !== "host_disconnected") {
+          const failed = outcome.kind === "failed" ? new Set(outcome.serverIds) : new Set<string>();
+          for (const target of targets) {
+            if (target.plan && !failed.has(target.serverId)) {
+              runtime.removeProjectSnapshot(target.serverId, target.projectId, target.plan.workspaces);
+            }
+          }
+        }
         if (outcome.kind === "host_disconnected") {
           if (mountedRef.current) {
             toast.error(t("sidebar.project.toasts.hostDisconnected"));

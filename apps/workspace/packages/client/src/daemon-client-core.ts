@@ -4488,18 +4488,30 @@ export class DaemonClientCore {
   async removeProject(
     projectId: string,
     requestId?: string,
+    plan?: import("@getpaseo/protocol/messages").ProjectRemovalPlan,
   ): Promise<{ removedWorkspaceIds: string[] }> {
     const payload = await this.sendNamespacedCorrelatedSessionRequest<"project.remove.response">({
       requestId,
       message: {
         type: "project.remove.request",
         projectId,
+        ...(plan ? { plan } : {}),
       },
     });
     if (!payload.accepted) {
       throw new Error(payload.error ?? "removeProject rejected");
     }
     return { removedWorkspaceIds: payload.removedWorkspaceIds };
+  }
+
+  async previewProjectRemoval(projectId: string): Promise<
+    import("@getpaseo/protocol/messages").ProjectRemovalPlan
+  > {
+    const payload = await this.sendNamespacedCorrelatedSessionRequest<"project.remove.preview.response">({
+      message: { type: "project.remove.preview.request", projectId },
+    });
+    if (!payload.plan) throw new Error(payload.error ?? "Project removal preview unavailable");
+    return payload.plan;
   }
 
   /** Top-level keys replace; `null` removes the key. Resolves to the agent's metadata afterwards. */

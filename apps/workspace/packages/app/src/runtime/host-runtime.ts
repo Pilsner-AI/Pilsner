@@ -3146,6 +3146,10 @@ export class HostRuntimeStore {
     this.requireDirectory(serverId).removeWorkspace(workspaceId);
   }
 
+  removeProjectSnapshot(serverId: string, projectId: string, workspaceIds: readonly string[]): void {
+    this.directorySyncByServer.get(serverId)?.removeProject(projectId, workspaceIds);
+  }
+
   private requireDirectory(serverId: string): DirectorySync {
     const directory = this.directorySyncByServer.get(serverId);
     if (!directory) throw new Error(`Unknown host runtime for serverId ${serverId}`);

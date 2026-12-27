@@ -10,8 +10,106 @@ use sha2::{Digest, Sha256};
 
 const ADD: &str = "project_add";
 const OPEN: &str = "project_open";
+const RETIRE: &str = "project_retire";
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectRemovalPlan {
+    pub workspaces: Vec<String>,
+    pub agents: Vec<String>,
+    pub running: Vec<(String, String)>,
+    pub terminals: Vec<String>,
+}
 
 impl Store {
+    pub fn project_removal_plan(&self, id: &str) -> Result<ProjectRemovalPlan> {
+        project_removal_plan(&self.0, id)
+    }
+
+    pub fn project_removal_receipt(
+        &self,
+        key: &str,
+        id: &str,
+        plan: &ProjectRemovalPlan,
+    ) -> Result<bool> {
+        let existing = self
+            .0
+            .query_row(
+                "SELECT resource_id,digest,phase FROM operations WHERE kind=?1 AND key=?2",
+                params![RETIRE, key],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Vec<u8>>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((resource, digest, phase)) = existing else {
+            return Ok(false);
+        };
+        ensure!(
+            resource == id
+                && phase == "removed"
+                && digest == Sha256::digest(serde_json::to_vec(&json!([id, plan]))?).as_slice(),
+            "operation key already used for different input"
+        );
+        Ok(true)
+    }
+
+    pub fn retire_project(
+        &mut self,
+        key: &str,
+        id: &str,
+        plan: &ProjectRemovalPlan,
+        mut authorize: impl FnMut(&str, Option<&str>) -> Result<()>,
+    ) -> Result<Vec<(String, Vec<String>)>> {
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (_, fresh) = receipt(&tx, RETIRE, key, &json!([id, plan]), "prj")?;
+        if !fresh {
+            return Ok(Vec::new());
+        }
+        let current = project_removal_plan(&tx, id)?;
+        ensure!(
+            current.workspaces == plan.workspaces
+                && current.agents == plan.agents
+                && current.running.is_empty(),
+            "project contents changed; review them before removing"
+        );
+        ensure!(
+            !tx.prepare(
+                "SELECT 1 FROM operations WHERE
+                 (kind IN ('project_clone','project_directory') AND phase='accepted')
+                 OR (kind IN ('workspace','scheduled_workspace') AND phase='reserved')",
+            )?
+            .exists([])?,
+            "project creation or checkout setup is unsettled"
+        );
+        let mut archived = Vec::new();
+        for workspace in current.workspaces {
+            authorize(&workspace, None)?;
+            let agents = super::workspace_actions::archive_candidates(&tx, &workspace)?;
+            for agent in &agents {
+                authorize(&workspace, Some(agent))?;
+            }
+            super::workspace_actions::archive_workspace_agents(&tx, &workspace, &agents)?;
+            archived.push((workspace, agents));
+        }
+        tx.execute(
+            "UPDATE projects SET archived_registration=1 WHERE id=?1",
+            [id],
+        )?;
+        tx.execute(
+            "UPDATE operations SET resource_id=?3,phase='removed' WHERE kind=?1 AND key=?2",
+            params![RETIRE, key, id],
+        )?;
+        tx.commit()?;
+        Ok(archived)
+    }
+
     /// Register the project without opening or creating a workspace.
     pub fn add_project(
         &mut self,
@@ -84,11 +182,73 @@ impl Store {
     }
 }
 
+fn project_removal_plan(db: &rusqlite::Connection, id: &str) -> Result<ProjectRemovalPlan> {
+    ensure!(
+        db.prepare("SELECT 1 FROM projects WHERE id=?1 AND archived_registration=0")?
+            .exists([id])?,
+        "project not found"
+    );
+    let workspaces = db
+        .prepare(
+            "SELECT id FROM workspaces WHERE project_id=?1 AND archived=0 ORDER BY id LIMIT 65",
+        )?
+        .query_map([id], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    ensure!(
+        workspaces.len() <= 64,
+        "project contains too many workspaces"
+    );
+    let mut query = db.prepare(
+        "SELECT a.id,a.status,a.internal,(SELECT q.id FROM queue q
+           WHERE q.agent_id=a.id AND q.dispatch='started')
+         FROM agents a JOIN workspaces w ON w.id=a.workspace_id
+         WHERE w.project_id=?1 AND w.archived=0 AND a.archived=0 ORDER BY a.id LIMIT 257",
+    )?;
+    let mut rows = query.query([id])?;
+    let mut agents = Vec::new();
+    let mut running = Vec::new();
+    let mut scanned = 0;
+    while let Some(row) = rows.next()? {
+        // Internal agents count toward the query limit even when not shown in the preview.
+        scanned += 1;
+        ensure!(scanned <= 256, "project contains too many agents");
+        let status: String = row.get(1)?;
+        let internal: bool = row.get(2)?;
+        ensure!(
+            status != "initializing",
+            "project contains a starting agent"
+        );
+        if internal {
+            ensure!(
+                status != "running",
+                "project contains active background work"
+            );
+            continue;
+        }
+        let agent: String = row.get(0)?;
+        if status == "running" {
+            let turn: Option<String> = row.get(3)?;
+            running.push((agent.clone(), turn.context("active turn has not started")?));
+        }
+        agents.push(agent);
+    }
+    Ok(ProjectRemovalPlan {
+        workspaces,
+        agents,
+        running,
+        terminals: Vec::new(),
+    })
+}
+
 impl Store {
     pub fn registered_project(&self, id: &str) -> Result<Option<Project>> {
         Ok(self
             .0
-            .query_row("SELECT * FROM projects WHERE id=?1", [id], records::project)
+            .query_row(
+                "SELECT * FROM projects WHERE id=?1 AND archived_registration=0",
+                [id],
+                records::project,
+            )
             .optional()?)
     }
 

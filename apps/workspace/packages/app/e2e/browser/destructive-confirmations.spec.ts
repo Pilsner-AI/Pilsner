@@ -1,4 +1,5 @@
 import path from "node:path";
+import { readFile, writeFile } from "node:fs/promises";
 import { expect, type Dialog, type Page } from "@playwright/test";
 import { test } from "../support/fixtures";
 import { openAgentRoute, seedRunningMockAgentWorkspace } from "../support/helpers/mock-agent";
@@ -74,6 +75,9 @@ test.describe("Destructive confirmations for running work", () => {
     try {
       await openAgentRoute(page, workspace);
       const projectName = path.basename(workspace.cwd);
+      const retainedPath = path.join(workspace.cwd, "project-removal-fixture.txt");
+      const retainedBytes = "This file stays after the project is removed.\n";
+      await writeFile(retainedPath, retainedBytes);
       const projectRow = page
         .locator('[data-testid^="sidebar-project-row-"]')
         .filter({ hasText: projectName })
@@ -101,13 +105,28 @@ test.describe("Destructive confirmations for running work", () => {
       const fetchedAfterCancel = await workspace.client.fetchAgent({ agentId: workspace.agentId });
       expect(fetchedAfterCancel?.agent.status).toBe("running");
 
-      const readConfirmMessage = captureNextDialog(page, "accept");
+      const confirmed = new Promise<void>((resolve, reject) => {
+        page.once("dialog", async (dialog) => {
+          try {
+            expect(dialog.message()).toBe(cancelMessage);
+            await dialog.accept();
+            resolve();
+          } catch (error) {
+            await dialog.dismiss().catch(() => undefined);
+            reject(error);
+          }
+        });
+      });
       await openProjectContextMenu(page, projectViewKey);
       await page.getByTestId(`sidebar-project-menu-remove-${projectViewKey}`).click();
-      await expect.poll(readConfirmMessage).not.toBeNull();
+      await confirmed;
 
       await expectWorkspaceAbsentFromSidebar(page, workspace.workspaceId);
       await expect(projectRow).toHaveCount(0, { timeout: 30_000 });
+      const archived = await workspace.client.fetchAgent({ agentId: workspace.agentId });
+      expect(archived?.agent.archivedAt).toBeTruthy();
+      expect(archived?.agent.status).not.toBe("running");
+      expect(await readFile(retainedPath, "utf8")).toBe(retainedBytes);
     } finally {
       await workspace.cleanup();
     }
