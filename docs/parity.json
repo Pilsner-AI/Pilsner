@@ -3166,18 +3166,22 @@
     "capability": "Mobile builds (EAS)",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Isolated release rehearsal",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/upstream-deployment-exclusions-20261227.md"
+    ]
   },
   {
     "id": "DEPLOY-70A9EA71FFBD",
     "capability": "npm Trusted Publishing setup",
     "source": "paseo/docs/release.md",
     "target": "distribution",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Isolated release rehearsal",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/upstream-deployment-exclusions-20261227.md"
+    ]
   },
   {
     "id": "DEPLOY-75C8208B87A6",
