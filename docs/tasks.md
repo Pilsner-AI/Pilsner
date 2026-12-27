@@ -7,6 +7,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
+| M0.08/M9 CI beta 3 regression repair | Pushed; runner validating | Coordinator | Aligned the web package version and generated notes with `0.2.0-beta.3`; extended the indexer rename watcher test's bounded timeout for loaded runners. `bundle-release-notes.mjs --check` and all six indexer tests pass locally. Commit `b01ec7ad`; Actions run `52124727167`. |
 | M9 release signing | Verified in rehearsal | Coordinator | [Offline signer](signed-updates.md), digest refusal, key separation, monotonic refresh and real beta CLI check. See signer-tests-229.log and signer-rehearsal-228.log. |
 | M3 Codex rewind continuity | Verified locally | Wire worker | [Native rewind](evidence/codex-loopback-222.md) kept the real tool-written bytes. Three runs passed same-socket continuation and delayed cold unarchive. The exact ff7814fa pair restored the worktree. |
 | M2/M3 native provider state | Verified locally | Wire and browser workers | [OpenCode](evidence/web-227-opencode.md), [Pi rewind](evidence/web-231-pi-rewind.md), [Claude plans and reports](evidence/claude-loopback-231.md), and [Kimi and Hoplite](evidence/web-234-acp-vendors.md) passed with isolated profiles and local model endpoints. |

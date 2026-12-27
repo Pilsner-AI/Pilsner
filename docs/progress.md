@@ -1,5 +1,18 @@
 # Integration evidence
 
+## 2026-12-27 UTC: beta 3 CI regression repairs
+
+- The web workflow's release-notes check now passes with the workspace package
+  version aligned to the current `0.2.0-beta.3` changelog. Bundled English and
+  Chinese notes were regenerated and verified with `--check`.
+- The Community indexer rename test now keeps a bounded 10-second timeout for
+  notification and Git metadata refresh under runner load. The full six-test
+  indexer suite passes locally in the SSD slot.
+- Changes are pushed to `b01ec7ad`; the new GitHub Actions run is
+  `52124727167`. Candidate packaging from this commit produced
+  `pilsner-linux-x86_64-0.2.0-beta.3-b01ec7ad.tar.gz` with SHA-256
+  `a955a22e5736bf81ad64dc09ed6f3af44b0cca72f1dea995e4234d4bbf43b1ab`.
+
 ## 2026-12-27 UTC: configured Git executable and local transfer safety
 
 - Rust branch transfers now carry the validated Forge Git executable through
