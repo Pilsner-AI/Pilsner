@@ -64,7 +64,10 @@ test.describe("New workspace live pin", () => {
   test("keeps a pin made before the creation response arrives", async ({ page }) => {
     test.setTimeout(120_000);
     const creation = await delayBrowserAgentCreatedStatus(page);
-    const seeded = await seedWorkspace({ repoPrefix: "new-workspace-live-pin-" });
+    const seeded = await seedWorkspace({
+      repoPrefix: "new-workspace-live-pin-",
+      cleanupProjectWorkspaces: true,
+    });
 
     try {
       await gotoAppShell(page);
