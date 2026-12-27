@@ -1,3 +1,5 @@
+#[path = "support/historical.rs"]
+mod historical;
 use anyhow::Result;
 use pilsner_domain::tool_policy::{Decision, ToolPolicy, ToolRef};
 use pilsner_storage::{Agent, LaunchSettings, PromptParts, Store, Workspace};
@@ -118,23 +120,12 @@ fn child_inherits_parent_denial_without_inheriting_approvals() -> Result<()> {
 fn version_27_agent_and_receipt_survive_tool_policy_upgrade() -> Result<()> {
     let root = tempfile::tempdir()?;
     let path = root.path().join("host.db");
-    let mut db = Store::open(&path)?;
+    let seed = path.with_file_name("seed.db");
+    let mut db = Store::open(&seed)?;
     let draft = draft(&mut db)?;
     let (existing, _) = db.create_agent("pre-policy", draft.clone(), Some("Initial prompt"))?;
     drop(db);
-
-    // Recreate the previous table layout while retaining a real agent, queue
-    // row and operation receipt produced by the no-policy creation path.
-    let raw = Connection::open(&path)?;
-    raw.execute_batch(
-        "DROP TABLE mobile_push_registrations; DROP TABLE agent_mcp_servers; DROP TABLE agent_tool_policy;
-         ALTER TABLE projects DROP COLUMN archived_registration;
-         ALTER TABLE queue DROP COLUMN turn_trigger;
-         UPDATE host SET min_reader=27;
-         PRAGMA user_version=27;",
-    )?;
-    drop(raw);
-
+    historical::seeded(&seed, &path, 27)?;
     let mut db = Store::open(&path)?;
     assert_eq!(db.agent(&existing.id)?.title, existing.title);
     assert_eq!(db.pending(&existing.id)?.len(), 1);
@@ -143,15 +134,7 @@ fn version_27_agent_and_receipt_survive_tool_policy_upgrade() -> Result<()> {
     assert_eq!(replayed.id, existing.id);
     assert!(!fresh);
     let raw = Connection::open(&path)?;
-    assert_eq!(
-        raw.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?,
-        32
-    );
-    assert_eq!(
-        raw.query_row("SELECT min_reader FROM host", [], |row| row
-            .get::<_, i64>(0))?,
-        32
-    );
+    historical::assert_current(&raw)?;
     assert_eq!(
         raw.query_row("SELECT count(*) FROM agent_tool_policy", [], |row| row
             .get::<_, i64>(0))?,

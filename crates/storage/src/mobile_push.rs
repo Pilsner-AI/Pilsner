@@ -134,7 +134,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let database = dir.path().join("host.db");
         let backups = dir.path().join("history");
-        crate::host_at_version(&database, 29)?;
+        crate::schema::host_at_version(&database, 29)?;
         let mut store = Store::open_with_backups(&database, &backups)?;
         let previous = std::fs::read_dir(&backups)?.next().unwrap()?.path();
         let old = Connection::open(previous)?;

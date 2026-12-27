@@ -1,3 +1,5 @@
+#[path = "support/historical.rs"]
+mod historical;
 use pilsner_storage::*;
 use serde_json::json;
 fn prepare(db: &mut Store) -> anyhow::Result<Agent> {
@@ -359,25 +361,13 @@ fn launch_environment_is_bound_to_one_provider_and_one_receipt() -> anyhow::Resu
 fn schema_upgrade_keeps_queued_work_and_limits_new_schemas_to_their_turn() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("host.db");
-    let mut db = Store::open(&path)?;
+    let seed = path.with_file_name("seed.db");
+    let mut db = Store::open(&seed)?;
     let first = prepare(&mut db)?;
     drop(db);
-    let conn = rusqlite::Connection::open(&path)?;
-    conn.execute_batch(
-        "DROP TRIGGER wire_creation_retire_agent; DROP TRIGGER wire_creation_retire_workspace;
-         DROP TABLE agent_tool_policy;
-         DROP TABLE wire_creations; DROP INDEX operations_by_resource;
-         DROP INDEX agent_live_session; DROP TABLE provider_child_turns;
-         DROP TABLE provider_child_tools; DROP TABLE provider_child_items; DROP TABLE provider_children;
-         DROP TABLE forge_operations; DROP INDEX historical_session_ids;
-         DROP TABLE mobile_push_registrations; DROP TABLE agent_mcp_servers;
-         DROP TABLE agent_environment; DROP TABLE run_output_turn; ALTER TABLE queue DROP COLUMN output_schema;
-         ALTER TABLE projects DROP COLUMN archived_registration;
-         ALTER TABLE queue DROP COLUMN turn_trigger;
-         UPDATE host SET min_reader=21; PRAGMA user_version=21;",
-    )?;
-    drop(conn);
+    historical::seeded(&seed, &path, 21)?;
     let mut db = Store::open(&path)?;
+    historical::assert_current(&rusqlite::Connection::open(&path)?)?;
     let existing = db.claim_with_parts(&first.id)?.unwrap();
     assert_eq!(existing.text, "review");
     assert!(existing.parts.output_schema.is_none());
