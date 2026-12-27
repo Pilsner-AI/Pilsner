@@ -4,6 +4,7 @@ from pathlib import Path
 import argparse
 import json
 import re
+from urllib.error import HTTPError
 import urllib.request
 
 from release_rehearsal import Refusal, Version
@@ -63,21 +64,36 @@ def catalog(get=fetch):
     repo = get("")
     if repo.get("private") is not False or repo.get("full_name") != REPO:
         raise Refusal("expected the public Community repository")
-    latest = get("/releases/latest")
-    stable = release_version(latest, beta=False)
-    output = rows(latest, stable)
+    try:
+        latest = get("/releases/latest")
+    except HTTPError as error:
+        # GitHub returns 404 before the first stable release, even with public betas.
+        if error.code != 404 or error.url != API + "/releases/latest":
+            raise
+        error.close()
+        stable = None
+        output = []
+    else:
+        stable = release_version(latest, beta=False)
+        output = rows(latest, stable)
     betas = {}
     for release in get("/releases?per_page=100"):
-        if release.get("draft") or not release.get("prerelease"):
+        if release.get("draft"):
+            continue
+        if release.get("prerelease") is not True:
+            if stable is None:
+                raise Refusal("stable release and latest endpoint disagree")
             continue
         if not re.fullmatch(r"v\d+\.\d+\.\d+-beta\.\d+", release.get("tag_name", "")):
             continue
         candidate = release_version(release, beta=True)
-        if candidate.core > stable.core:
+        if stable is None or candidate.core > stable.core:
             betas[candidate] = release
     if betas:
         selected = max(betas, key=Version.rank)
         output.extend(rows(betas[selected], selected))
+    if not output:
+        raise Refusal("no published Community builds")
     return "".join(output)
 
 

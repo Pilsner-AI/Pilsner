@@ -37,6 +37,14 @@ async function run() {
       await check("Beta", "1.3.0-beta.11");
       await releases.getByRole("link", { name: "Stable", exact: true }).click();
       await check("Stable", "1.2.3");
+      const first = pathToFileURL(resolve(process.argv[2], "..") + "-beta-only/public/download.html");
+      await page.goto(first.href);
+      await releases.getByText("The first stable release is still in development.").waitFor();
+      assert.equal(await releases.locator(".release:visible").count(), 0);
+      await releases.getByRole("link", { name: "Beta", exact: true }).click();
+      await check("Beta", "1.3.0-beta.11");
+      await page.reload();
+      await check("Beta", "1.3.0-beta.11");
       assert.deepEqual(errors, []);
       await page.close();
       console.log("PASS: public channels, checksums, reload and return to stable at " + width + "px");

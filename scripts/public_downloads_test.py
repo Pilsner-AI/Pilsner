@@ -4,8 +4,9 @@ from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from urllib.error import HTTPError
 
-from public_downloads import REPO, RELEASES, Refusal, catalog
+from public_downloads import API, REPO, RELEASES, Refusal, catalog
 from release_rehearsal import CHANGELOGS, entries, validate_pair
 
 
@@ -23,6 +24,15 @@ def gather(stable, others, *, private=False):
                     "/releases/latest": stable, "/releases?per_page=100": others}.__getitem__)
 
 
+def first_beta(releases, status=404):
+    def get(path):
+        if path == "/releases/latest":
+            raise HTTPError(API + path, status, "no latest release", {}, None)
+        return {"": {"private": False, "full_name": REPO},
+                "/releases?per_page=100": releases}[path]
+    return catalog(get)
+
+
 def main(exporter, output):
     english, translated = (Path(name).read_text() for name in CHANGELOGS)
     planned = [item.version for item in entries(english)]
@@ -32,6 +42,20 @@ def main(exporter, output):
     future = [release("1.3.0-beta.3"), release("1.3.0-beta.11"),
               release("2.0.0-beta.1", draft=True), release("1.0.0-beta.2")]
     stable = release("1.2.3")
+    beta_only = first_beta(future)
+    assert len(beta_only.splitlines()) == 1 and beta_only.startswith("beta\t1.3.0-beta.11\t")
+    for inconsistent in ([], [stable, *future], [future[2]]):
+        try:
+            first_beta(inconsistent)
+        except Refusal:
+            continue
+        raise AssertionError("missing or inconsistent latest release")
+    try:
+        first_beta(future, status=403)
+    except HTTPError as error:
+        assert error.code == 403
+    else:
+        raise AssertionError("authorization failure mistaken for a beta-only repository")
     fixture = gather(stable, future)
     assert len(fixture.splitlines()) == 2 and "1.3.0-beta.11" in fixture
     promoted = gather(release("1.3.0"), future)
@@ -71,6 +95,11 @@ def main(exporter, output):
         group = f"release-{current.core[0]}.{current.core[1]}"
         assert f'href="changelog.html#{group}"' in (public / "download.html").read_text()
         assert (public / "changelog.html").read_text().count(f'id="{group}"') == 1
+        preview = output.with_name(output.name + "-beta-only")
+        render(beta_only, preview).check_returncode()
+        html = (preview / "public/download.html").read_text()
+        assert 'The first stable release is still in development.' in html
+        assert '<section data-release="beta" aria-label="Beta releases" hidden>' in html
         render(fixture, output).check_returncode()
     print("PASS: latest stable, newest eligible beta, promotion, private/draft refusal and strict assets")
 
