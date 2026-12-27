@@ -398,9 +398,12 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
             hub_cli("run", "standalone", "-i", "stage=test", "-i", "counnt=5",
                     "--delivery-key", "typed", expected_success=False)
             accepted = hub_cli(*typed)
+            # Restart deliberately discards the provider probe cache. A standalone
+            # validated trigger cannot use the project grant as a substitute.
+            cli("provider", "refresh", "--workspace", workspace)
             poll()
             completed = hub_cli(*typed)
-            assert completed == {**accepted, "workflowStatus": "succeeded"}
+            assert completed == {**accepted, "workflowStatus": "succeeded"}, completed
             second_journal = root / "connector" / (accepted["triggerRunId"] + ".json")
             second_agent = json.loads(second_journal.read_text())["agent_id"]
             events = cli("logs", second_agent, "--after", "0")
@@ -432,22 +435,20 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
             initial_trace = provider_trace.read_bytes()
             allow_mode = ("--allow-mode", "codex=review")
             allow_thinking = ("--allow-thinking", "codex=high")
-            for delivery, allows in [
-                ("neither-control", ()),
-                ("only-mode", allow_mode),
-                ("only-thinking", allow_thinking),
-            ]:
-                denied = (*review, "--delivery-key", delivery)
-                receipt = hub_cli(*denied)
-                assert receipt["workflowStatus"] == "running"
-                poll(*allows)
-                assert hub_cli(*denied) == {**receipt, "workflowStatus": "failed"}
-                assert agent_ids() == initial_agents, f"{delivery} created an agent"
-                assert provider_trace.read_bytes() == initial_trace, f"{delivery} started the provider"
-
             allowed = (*review, "--delivery-key", "both-controls")
             receipt = hub_cli(*allowed)
             assert receipt["workflowStatus"] == "running"
+            # A worker lacking either setting cannot take a lease, including on
+            # retries. The same delivery is still available to an eligible worker.
+            for delivery, allows in [
+                ("neither-control", ()), ("only-mode", allow_mode), ("only-thinking", allow_thinking),
+            ]:
+                poll(*allows)
+                assert hub_cli(*allowed) == receipt
+                assert not (root / "connector" / (receipt["triggerRunId"] + ".json")).exists()
+                assert agent_ids() == initial_agents, f"{delivery} created an agent"
+                assert provider_trace.read_bytes() == initial_trace, f"{delivery} started the provider"
+
             poll(*allow_mode, *allow_thinking)
             host.restart()
             assert hub_cli(*allowed) == {**receipt, "workflowStatus": "succeeded"}
