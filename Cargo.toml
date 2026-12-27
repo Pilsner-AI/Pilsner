@@ -4,7 +4,7 @@ members = ["crates/*"]
 exclude = ["enterprise", "enterprise-host", "commercial", "crates/terminal/vendor/vt100"]
 
 [workspace.package]
-version = "0.2.0-beta.2"
+version = "0.2.0-beta.3"
 edition = "2024"
 rust-version = "1.97"
 license-file = "LICENSE"
