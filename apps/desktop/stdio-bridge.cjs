@@ -25,7 +25,7 @@ function fields(message, ...names) {
     names.every((name) => Object.hasOwn(message, name));
 }
 
-async function startDesktopBridge({ binary, home, listen, onEndpoint }) {
+async function startDesktopBridge({ binary, home, listen, onEndpoint, env }) {
   if (!absolutePath(binary) || (home !== undefined && !absolutePath(home))) {
     throw new Error("Desktop bridge requires absolute executable and home paths.");
   }
@@ -40,7 +40,7 @@ async function startDesktopBridge({ binary, home, listen, onEndpoint }) {
   let child;
   try {
     child = spawn(binary, args, {
-      shell: false, stdio: ["pipe", "pipe", "ignore"], windowsHide: true,
+      shell: false, stdio: ["pipe", "pipe", "ignore"], windowsHide: true, env,
     });
   } catch {
     throw new Error("Desktop bridge could not start.");
