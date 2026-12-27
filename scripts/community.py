@@ -118,6 +118,7 @@ ALLOW = [
     "tests/workspace_cli_journey.py", "tests/agent_lifecycle_cli_journey.py",
     "tests/agent_reload_cli_journey.py", "tests/agent_reload_history_journey.py",
     "tests/agent_import_cli_journey.py", "tests/agent_import_journey.py",
+    "tests/opencode_import_journey.py",
     "tests/agent_run_cli_journey.py",
     "tests/agent_run_isolation_journey.py",
     "tests/agent_run_schema_journey.py",

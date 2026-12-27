@@ -87,7 +87,7 @@ def exercise(binary, root):
         return [json.loads(line) for line in calls.read_text(encoding="utf-8").splitlines()]
 
     inventory = ["fixture-inventory", "models", "--verbose"]
-    run = ["--agent", "build", "run", "--format", "json"]
+    run = ["--agent", "build", "run", "--format", "json", "--dir", str(workspace)]
     resume = ["--session", SESSION]
     first_model = ["--model", "fixture/first"]
     deep = ["--variant=deep"]

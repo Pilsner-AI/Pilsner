@@ -88,6 +88,7 @@ JOURNEYS = (
     "workspace_cli_journey", "agent_lifecycle_cli_journey",
     "agent_reload_cli_journey", "agent_reload_history_journey",
     "agent_import_cli_journey", "agent_import_journey",
+    "opencode_import_journey",
     "agent_run_cli_journey", "agent_run_isolation_journey",
     "agent_run_schema_journey",
     "agent_run_env_journey",

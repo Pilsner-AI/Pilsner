@@ -150,6 +150,20 @@ the existing files and does not create a Git worktree. When workspaces
 share a checkout, open **Import session** from the workspace that should
 receive the history. The host-wide list omits ambiguous directories.
 
+To resume a saved OpenCode conversation, run these commands from the
+exact registered checkout as its local owner:
+
+```sh
+pilsner agent sessions --provider opencode
+pilsner --key import-open-01 agent import SESSION_ID --provider opencode
+```
+
+OpenCode import accepts complete text exchanges. It refuses unfinished,
+reverted, mixed-session and unsupported histories before creating an
+agent. Use `--workspace-id ID` if the checkout has multiple workspaces.
+Reuse the same key and arguments after an interrupted import. Listing
+and attaching an existing session do not submit a prompt.
+
 Use `pilsner project delete PROJECT_ID` to forget an empty registration.
 The host refuses projects that still have active or archived workspaces.
 It leaves files and Git history in place.

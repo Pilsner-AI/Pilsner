@@ -15,6 +15,9 @@ use std::{
 
 #[derive(Args)]
 pub(super) struct Sessions {
+    /// Provider whose native history to search. OpenCode requires one registered checkout.
+    #[arg(long, default_value = "codex", value_parser = ["codex", "opencode"])]
+    provider: String,
     /// Search eligible registered checkouts instead of the current directory.
     #[arg(long, conflicts_with_all = ["cwd", "workspace_id"])]
     all: bool,
@@ -41,7 +44,7 @@ pub(super) struct Options {
     #[arg(value_name = "SESSION")]
     session: String,
     /// Provider that owns the session.
-    #[arg(long, value_parser = ["codex"])]
+    #[arg(long, value_parser = ["codex", "opencode"])]
     provider: String,
     /// Directory for the imported agent. Defaults to the current directory.
     #[arg(long)]
@@ -63,7 +66,7 @@ pub(super) struct TopLevel {
     #[arg(value_name = "SESSION-OR-PASEO")]
     target: String,
     /// Provider that owns the session (required for a provider session).
-    #[arg(long, value_parser = ["codex"], conflicts_with_all = ["source", "dry_run", "report", "configuration", "rollback"])]
+    #[arg(long, value_parser = ["codex", "opencode"], conflicts_with_all = ["source", "dry_run", "report", "configuration", "rollback"])]
     provider: Option<String>,
     /// Directory for the imported agent. Defaults to the current directory.
     #[arg(long, requires = "provider")]
@@ -125,7 +128,7 @@ impl TopLevel {
             (_, None) => Err(failure(
                 output,
                 "MISSING_PROVIDER",
-                "Specify --provider codex for a provider session, or use 'pilsner import paseo'.",
+                "Specify --provider codex or --provider opencode for a session, or use 'pilsner import paseo'.",
             )),
         }
     }
@@ -154,6 +157,13 @@ pub(super) async fn execute(home: &Path, options: Options, cli: &Cli) -> Result<
     require_owner(cli).map_err(|_| failure(output, "AGENT_IMPORT_LOCAL_OWNER_REQUIRED",
         "Agent import requires a direct local owner; run outside an agent launch context without --host."))?;
     let session = options.session.trim();
+    if options.new_workspace && options.provider == "opencode" {
+        return Err(failure(
+            output,
+            "INVALID_WORKSPACE",
+            "Register the OpenCode checkout first, then import without --new-workspace.",
+        ));
+    }
     if session == "-" || !valid_id(session, 256) || options.session.chars().any(char::is_control) {
         return Err(failure(
             output,
@@ -279,6 +289,13 @@ pub(super) async fn list(home: &Path, options: Sessions, cli: &Cli) -> Result<()
             "Run agent sessions directly as the local owner without --host.",
         )
     })?;
+    if options.all && options.provider == "opencode" {
+        return Err(failure(
+            output,
+            "INVALID_CWD",
+            "Select one registered OpenCode checkout with --cwd instead of --all.",
+        ));
+    }
     let cwd = (!options.all)
         .then(|| path_arg(options.cwd, false))
         .transpose()
@@ -290,7 +307,7 @@ pub(super) async fn list(home: &Path, options: Sessions, cli: &Cli) -> Result<()
             )
         })?;
     let args = json!({
-        "cwd":cwd, "providers":["codex"], "limit":options.limit, "query":options.query,
+        "cwd":cwd, "providers":[options.provider], "limit":options.limit, "query":options.query,
         "workspaceId":options.workspace_id,"since":options.since.map(|date| date.to_rfc3339()),
     });
     let mut client = connect(home, None).await.map_err(|_| {
@@ -304,7 +321,7 @@ pub(super) async fn list(home: &Path, options: Sessions, cli: &Cli) -> Result<()
         failure(
             output,
             "SESSION_LIST_FAILED",
-            "Could not list sessions. Check the registered workspace and Codex configuration.",
+            "Could not list sessions. Check the registered workspace and provider configuration.",
         )
     })?;
     if result["providerErrors"]
@@ -314,7 +331,7 @@ pub(super) async fn list(home: &Path, options: Sessions, cli: &Cli) -> Result<()
         return Err(failure(
             output,
             "PROVIDER_UNAVAILABLE",
-            "Codex could not list saved sessions.",
+            "The provider could not list saved sessions.",
         ));
     }
     let invalid = || {
@@ -338,7 +355,9 @@ pub(super) async fn list(home: &Path, options: Sessions, cli: &Cli) -> Result<()
             .as_str()
             .filter(|at| chrono::DateTime::parse_from_rfc3339(at).is_ok())
             .ok_or_else(invalid)?;
-        if row["providerId"] != "codex" || !(row["title"].is_null() || row["title"].is_string()) {
+        if row["providerId"] != options.provider
+            || !(row["title"].is_null() || row["title"].is_string())
+        {
             return Err(invalid());
         }
         let path = row["cwd"]
@@ -353,7 +372,7 @@ pub(super) async fn list(home: &Path, options: Sessions, cli: &Cli) -> Result<()
         }
     } else if matches!(output, Output::Table) {
         if items.is_empty() {
-            println!("No matching saved Codex sessions.");
+            println!("No matching saved sessions.");
         } else {
             let directory = if options.all { "CWD  " } else { "" };
             println!("SESSION ID  LAST ACTIVITY  {directory}TITLE");

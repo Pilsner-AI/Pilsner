@@ -337,7 +337,7 @@ enum Agent {
     Run(Box<Run>),
     /// Import an existing provider session as a Pilsner agent.
     Import(agent_import::Options),
-    /// Find saved Codex sessions for the current or selected workspace.
+    /// Find saved Codex or OpenCode sessions in a registered checkout.
     Sessions(agent_import::Sessions),
     /// List or change an agent's mode.
     Mode(agent_mode::Mode),

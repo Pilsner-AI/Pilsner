@@ -124,13 +124,13 @@ pub async fn read_import(
     let title = payload["info"]["title"]
         .as_str()
         .ok_or_else(invalid_session)?;
-    let mut messages = payload["messages"]
+    let (messages, remainder) = payload["messages"]
         .as_array()
         .ok_or_else(invalid_session)?
-        .chunks_exact(2);
+        .as_chunks::<2>();
     let mut turns = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
-    for pair in &mut messages {
+    for pair in messages {
         let user = &pair[0]["info"];
         let assistant = &pair[1]["info"];
         let user_id = user["id"].as_str().ok_or_else(invalid_session)?;
@@ -158,7 +158,7 @@ pub async fn read_import(
             response: saved_text(&pair[1], id, assistant_id, true)?,
         });
     }
-    if !messages.remainder().is_empty() || turns.is_empty() {
+    if !remainder.is_empty() || turns.is_empty() {
         return Err(invalid_session());
     }
     Ok((
