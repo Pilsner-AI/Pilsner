@@ -492,7 +492,7 @@ fn migration(open: impl Fn() -> anyhow::Result<Store>) {
     assert_eq!(old_ids[0], first.run_id);
     let set_version = |db: &Connection, version: i64| match (db.is_sqlite(), version) {
         (true, 14) => db.batch("PRAGMA user_version = 14").unwrap(),
-        (true, 23) => db.batch("PRAGMA user_version = 23").unwrap(),
+        (true, 25) => db.batch("PRAGMA user_version = 25").unwrap(),
         (true, 24) => db.batch("PRAGMA user_version = 24").unwrap(),
         (false, version) => {
             db.execute(
@@ -539,7 +539,7 @@ fn migration(open: impl Fn() -> anyhow::Result<Store>) {
     drop(single_fixture.store);
     drop(fixture.store);
     fixture.store = open().unwrap();
-    assert_eq!(read_version(&fixture.store.lock().unwrap()), 23);
+    assert_eq!(read_version(&fixture.store.lock().unwrap()), 24);
     assert_eq!(ids(&fixture.store, &run), old_ids);
     assert_eq!(ids(&fixture.store, &queued_run), queued_ids);
     assert_eq!(fixture.install("old-multi", "5m", "3m", None, true), multi);
@@ -605,17 +605,17 @@ fn migration(open: impl Fn() -> anyhow::Result<Store>) {
     assert!(fixture.claim(leased_at + 6).is_none());
 
     let db = fixture.store.lock().unwrap();
-    set_version(&db, 24);
+    set_version(&db, 25);
     let result = open();
     assert!(
         result
             .err()
             .unwrap()
             .to_string()
-            .contains("database version 24")
+            .contains("database version 25")
     );
-    assert_eq!(read_version(&db), 24);
-    set_version(&db, 23);
+    assert_eq!(read_version(&db), 25);
+    set_version(&db, 24);
 }
 
 #[test]

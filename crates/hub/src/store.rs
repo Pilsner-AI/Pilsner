@@ -29,6 +29,7 @@ pub(crate) mod launch_contract;
 pub(crate) mod projects;
 pub(crate) mod public_manual;
 pub(crate) mod trigger_outputs;
+pub(crate) mod trigger_steering;
 pub(crate) mod worker_control;
 pub(crate) use events::provider_source;
 
@@ -44,7 +45,7 @@ type ExistingLease = (
     bool,
 );
 pub const LEASE_MS: i64 = 30_000;
-pub(crate) const VERSION: i64 = 23;
+pub(crate) const VERSION: i64 = 24;
 const WEBHOOK_LIMIT: i64 = 60;
 const SCOPES: &[&str] = &[
     "configure",
@@ -223,6 +224,8 @@ pub struct Job {
     pub session_mcp: Option<ExecutionMcp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trigger_mcp: Option<ExecutionMcp>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub steering: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<crate::attachments::AttachmentLink>,
     pub attempt: i64,
@@ -440,6 +443,10 @@ impl Store {
                 migration.batch(include_str!("trigger_outputs.sql"))?;
                 migration.batch("PRAGMA user_version = 23")?;
             }
+            if version < 24 {
+                migration.batch(include_str!("trigger_steering.sql"))?;
+                migration.batch("PRAGMA user_version = 24")?;
+            }
         } else {
             // Schema installation can flush many new relations. Keep the
             // regular query and lock budgets for all subsequent requests.
@@ -523,6 +530,9 @@ impl Store {
             }
             if version < 23 {
                 migration.batch(include_str!("trigger_outputs.sql"))?;
+            }
+            if version < 24 {
+                migration.batch(include_str!("trigger_steering.sql"))?;
                 migration.execute(
                     "UPDATE pilsner_hub_schema_version SET version=?1 WHERE singleton=TRUE",
                     params![VERSION],
@@ -1279,9 +1289,10 @@ impl Store {
                  CASE WHEN r.state='queued' AND p.state='succeeded' AND pw.id IS NOT NULL
                       AND (o.run_id IS NULL OR po.capability_root IS NOT NULL)
                       AND p.session_available=TRUE THEN p.local_agent_id ELSE r.resume_agent_id END,
-                 r.trigger_name LIKE 'project:%', i.timeout_ms, po.capability_root
+                 r.trigger_name LIKE 'project:%', i.timeout_ms, po.capability_root, steer.run_id IS NOT NULL
              FROM runs r
              LEFT JOIN run_idle i ON i.run_id=r.id
+             LEFT JOIN trigger_steers steer ON steer.run_id=r.id
              LEFT JOIN trigger_outputs o ON o.run_id=r.id
              LEFT JOIN runs p ON r.continue_session=TRUE AND p.run_order=(
                SELECT q.run_order FROM runs q WHERE q.org=r.org AND q.trigger_name=r.trigger_name
@@ -1307,10 +1318,10 @@ impl Store {
                  OR (r.state IN ('leased','running') AND r.worker=?3 AND r.lease_until_ms<=?4))
              ORDER BY CASE WHEN r.state='queued' THEN 1 ELSE 0 END,r.run_order LIMIT 1",
             params![org,workspaces,worker,now,grants.is_some(),features.idle,features.output,features.trigger_mcp], |r| Ok((
-              r.get::<String>(0)?,r.get::<String>(1)?,r.get::<String>(2)?,r.get::<String>(3)?,r.get::<i64>(4)?,r.get::<i64>(5)?,r.get::<Option<String>>(6)?,r.get::<bool>(7)?,r.get::<Option<i64>>(8)?,r.get::<Option<String>>(9)?
+              r.get::<String>(0)?,r.get::<String>(1)?,r.get::<String>(2)?,r.get::<String>(3)?,r.get::<i64>(4)?,r.get::<i64>(5)?,r.get::<Option<String>>(6)?,r.get::<bool>(7)?,r.get::<Option<i64>>(8)?,r.get::<Option<String>>(9)?,r.get::<bool>(10)?
             ))
-        ).optional()?.map(|(run_id,workspace,agent,prompt,deadline_ms,attempts,agent_id,project,idle_timeout_ms,root)| -> Result<_> {
-            Ok((Job{run_id,expected_cwd:None,output_schema:None,execution_mcp:None,session_mcp:None,trigger_mcp:None,attachments:Vec::new(),workspace,agent:serde_json::from_str(&agent)?,prompt,deadline_ms,idle_timeout_ms,
+        ).optional()?.map(|(run_id,workspace,agent,prompt,deadline_ms,attempts,agent_id,project,idle_timeout_ms,root,steering)| -> Result<_> {
+            Ok((Job{run_id,expected_cwd:None,output_schema:None,execution_mcp:None,session_mcp:None,trigger_mcp:None,steering,attachments:Vec::new(),workspace,agent:serde_json::from_str(&agent)?,prompt,deadline_ms,idle_timeout_ms,
                 lease_token:token(),attempt:attempts+1,agent_id},project,root))
         }).transpose()?;
         if let Some((job, project, root)) = result.as_mut() {

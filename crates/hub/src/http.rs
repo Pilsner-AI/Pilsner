@@ -193,6 +193,11 @@ pub fn router_with_catalog(
             post(launch_contract).layer(DefaultBodyLimit::max(64 * 1024)),
         )
         .route("/v1/workers/{id}/runs/{run}", post(worker_report))
+        .route("/v1/workers/{id}/runs/{run}/steer", post(worker_steer))
+        .route(
+            "/v1/workers/{id}/runs/{run}/steering-finished",
+            post(worker_steering_finished),
+        )
         .route(
             "/v1/workers/{id}/runs/{run}/binding",
             post(worker_execution_binding),
@@ -919,6 +924,34 @@ async fn worker_report(
 #[serde(deny_unknown_fields)]
 struct BindingRequest {
     lease_token: String,
+}
+
+async fn worker_steer(
+    State(s): State<AppState>,
+    Path((worker, run)): Path<(String, String)>,
+    h: HeaderMap,
+    Json(request): Json<BindingRequest>,
+) -> Result<impl IntoResponse, Fault> {
+    background(move || {
+        Ok(Json(json!({"job": s.store.claim_steering(
+        &worker, bearer(&h)?, &run, &request.lease_token, store::now_ms(),
+    )?})))
+    })
+    .await
+}
+
+async fn worker_steering_finished(
+    State(s): State<AppState>,
+    Path((worker, run)): Path<(String, String)>,
+    h: HeaderMap,
+    Json(request): Json<BindingRequest>,
+) -> Result<impl IntoResponse, Fault> {
+    background(move || {
+        Ok(Json(json!({"finished":s.store.steering_finished(
+        &worker,bearer(&h)?,&run,&request.lease_token,store::now_ms(),
+    )?})))
+    })
+    .await
 }
 
 async fn worker_execution_binding(

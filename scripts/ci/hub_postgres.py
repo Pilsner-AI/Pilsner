@@ -42,6 +42,7 @@ CASES = {
     "trigger_continuation": ("pilsner_hub", "store::continuation_tests::postgres_scoped_trigger_continuation"),
     "trigger_replies": ("pilsner_hub", "replies::tests::postgres_trigger_reply_outputs"),
     "trigger_reassignment": ("pilsner_hub", "store::continuation_tests::postgres_trigger_worker_reassignment"),
+    "trigger_steering": ("pilsner_hub", "store::trigger_steering::tests::postgres_steering_uses_distinct_leases_and_recovers"),
     "schema_references": ("project_install", "postgres_local_output_schema_refs_preserve_workflow_authority"),
     "sequence_upgrade": ("pilsner_hub", "store::projects::sequence::tests::postgres_sequence_v14_upgrade_preserves_jobs_and_receipts"),
     "sequence_grants": ("project_install", "postgres_manual_sequence_grant_loss_cannot_advance_or_replace_a_successor"),

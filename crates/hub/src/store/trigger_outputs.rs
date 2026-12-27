@@ -156,7 +156,6 @@ pub(super) fn claim_reply(
 
 #[derive(Debug)]
 pub(crate) struct Capability {
-    pub(crate) run: String,
     service: Option<String>,
     maximum: Option<i64>,
     required: bool,
@@ -172,7 +171,7 @@ impl Capability {
 fn lookup(db: &Connection, root: &str, execution: Option<&str>, now: i64) -> Result<Capability> {
     // Only a single live run on the bound worker and agent can use this session.
     db.query_row(
-        "SELECT r.id,o.service,o.maximum,o.required,o.finished
+        "SELECT o.service,o.maximum,o.required,o.finished
          FROM trigger_outputs o JOIN runs r ON r.id=o.run_id
          JOIN runs anchor ON anchor.id=o.capability_root AND anchor.org=r.org
            AND anchor.workspace=r.workspace AND anchor.worker=r.worker
@@ -183,15 +182,15 @@ fn lookup(db: &Connection, root: &str, execution: Option<&str>, now: i64) -> Res
            AND r.state IN ('leased','running') AND r.lease_until_ms>?2 AND r.deadline_ms>?2
            AND (idle.idle_until_ms IS NULL OR idle.idle_until_ms>?2)
            AND r.workspace IN (SELECT value FROM json_each(pw.workspaces))
-         ORDER BY r.run_order LIMIT 1",
+         ORDER BY CASE WHEN o.service IS NOT NULL AND COALESCE(o.maximum,1)>0 AND o.finished=FALSE
+                     THEN 0 ELSE 1 END,r.run_order LIMIT 1",
         params![root, now, execution],
         |row| {
             Ok(Capability {
-                run: row.get(0)?,
-                service: row.get(1)?,
-                maximum: row.get(2)?,
-                required: row.get(3)?,
-                finished: row.get(4)?,
+                service: row.get(0)?,
+                maximum: row.get(1)?,
+                required: row.get(2)?,
+                finished: row.get(3)?,
             })
         },
     )

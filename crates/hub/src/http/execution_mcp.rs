@@ -290,7 +290,10 @@ pub(super) async fn handle_trigger(
         }
         "tools/call" if fields(&params, &["name", "arguments"]) => {
             let args = &params["arguments"];
-            let Some(execution) = args["executionId"].as_str().filter(|id| *id == cap.run) else {
+            let Some(execution) = args["executionId"]
+                .as_str()
+                .filter(|id| uuid::Uuid::parse_str(id).is_ok())
+            else {
                 return reply(
                     id,
                     tool_result("Execution is not live in this agent session.", true),

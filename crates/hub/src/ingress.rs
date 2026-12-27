@@ -703,6 +703,15 @@ mod tests {
             .unwrap()
             .token;
         let auth = format!("Bearer {key}");
+        let worker = store
+            .enroll("demo", "catalog", ["synthetic".into()].into())
+            .unwrap();
+        let catalog = serde_json::from_value(json!([{"workspace":"synthetic",
+            "providers":[{"id":"fixture","modes":[],"models":{}}]}]))
+        .unwrap();
+        store
+            .publish_launch_catalog(&worker.id, &worker.token, catalog, now_ms())
+            .unwrap();
         let explicit = trigger
             .replace("slack.mention: {", "slack.mention: { connection: slack,")
             .replace(
