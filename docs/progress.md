@@ -1,5 +1,14 @@
 # Integration evidence
 
+## 2026-12-27 UTC: release-mode workspace verification
+
+- `cargo test --locked --release -p pilsner-workspaces` passed 29 library
+  tests, 50 integration tests and doc tests with zero failures.
+- The run used `/srv/meshify-work/build/pilsner/target` with incremental
+  compilation disabled after reclaiming disposable debug artifacts from the
+  Meshify volume.
+- Evidence: [workspace release tests](evidence/workspaces-release-tests-20261227.md).
+
 ## 2026-12-27 UTC: current beta candidate rebuild
 
 - Rebuilt the Linux candidate from `c813727e`; the seven-executable archive
