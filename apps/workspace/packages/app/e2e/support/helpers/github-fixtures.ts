@@ -285,7 +285,7 @@ export async function cloneGithubRepoDefaultBranchOnly(
 ): Promise<GhDefaultBranchClone> {
   const token = gh(["auth", "token"]);
   const authedUrl = `https://x-access-token:${token}@github.com/${repo.fullName}.git`;
-  const clonePath = await mkdtemp(path.join("/tmp", `${repo.name}-${repo.defaultBranch}-only-`));
+  const clonePath = await mkdtemp(path.join(tmpdir(), `${repo.name}-${repo.defaultBranch}-only-`));
 
   execFileSync(
     "git",
@@ -305,7 +305,7 @@ export async function cloneGithubRepoDefaultBranchOnly(
 }
 
 export async function createLocalGithubPrFixture(): Promise<LocalGhPrFixture> {
-  const fixtureRoot = await mkdtemp(path.join("/tmp", "paseo-e2e-local-github-pr-"));
+  const fixtureRoot = await mkdtemp(path.join(tmpdir(), "paseo-e2e-local-github-pr-"));
   const basePath = path.join(fixtureRoot, "base");
   const remotePath = path.join(fixtureRoot, "remote.git");
   const checkoutPath = path.join(fixtureRoot, "main-only");
