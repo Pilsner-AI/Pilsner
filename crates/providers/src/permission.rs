@@ -260,6 +260,7 @@ enum Options {
     Codex,
     MockPlan,
     CodexQuestion(Vec<Question>),
+    AcpQuestion(PublicQuestion),
     CodexProtectedQuestion,
     Claude(claude::ClaudePermission),
     Acp {
@@ -271,6 +272,46 @@ enum Options {
 struct Question {
     id: String,
     public: PublicQuestion,
+}
+
+fn acp_question(params: &Value) -> Option<PublicQuestion> {
+    let tool = &params["toolCall"];
+    let tool_id = string(tool, "toolCallId").filter(|id| valid_text(id, 256))?;
+    if tool_id.is_empty() || !tool["kind"].is_null() && tool["kind"] != "other" {
+        return None;
+    }
+    let content = tool["content"]
+        .as_array()
+        .filter(|items| items.len() == 1)?;
+    let text = &content[0]["content"];
+    let question = string(text, "text").filter(|s| valid_text(s, 1024))?;
+    if content[0]["type"] != "content" || text["type"] != "text" {
+        return None;
+    }
+    let options = params["options"]
+        .as_array()
+        .filter(|list| (3..=5).contains(&list.len()))?;
+    let (skip, choices) = options.split_last()?;
+    if skip["optionId"] != "q0_skip" || skip["kind"] != "reject_once" {
+        return None;
+    }
+    let mut labels = Vec::new();
+    for (index, option) in choices.iter().enumerate() {
+        let label = string(option, "name").filter(|label| valid_text(label, 128))?;
+        if option["kind"] != "allow_once"
+            || option["optionId"] != format!("q0_opt_{index}")
+            || labels.contains(&label.to_owned())
+        {
+            return None;
+        }
+        labels.push(label.to_owned());
+    }
+    Some(PublicQuestion {
+        header: "Choice".into(),
+        question: question.into(),
+        choices: labels,
+        multiple: false,
+    })
 }
 
 fn codex_questions(params: &Value) -> Option<Vec<Question>> {
@@ -343,8 +384,10 @@ fn codex_answers(questions: &[Question], input: Option<&Value>) -> Result<Value,
 
 impl Options {
     fn accepts_input(&self) -> bool {
-        matches!(self, Self::CodexQuestion(_) | Self::MuseQuestion(_))
-            || matches!(self, Self::Claude(stage) if stage.accepts_input())
+        matches!(
+            self,
+            Self::CodexQuestion(_) | Self::MuseQuestion(_) | Self::AcpQuestion(_)
+        ) || matches!(self, Self::Claude(stage) if stage.accepts_input())
     }
 
     fn accepts_message(&self) -> bool {
@@ -363,6 +406,9 @@ impl Options {
             Self::CodexQuestion(questions) => Some(PermissionQuestions::Public(
                 questions.iter().map(|q| q.public.clone()).collect(),
             )),
+            Self::AcpQuestion(question) => {
+                Some(PermissionQuestions::Public(vec![question.clone()]))
+            }
             Self::CodexProtectedQuestion => Some(PermissionQuestions::Protected),
             Self::Claude(stage) => stage.questions(),
             Self::MuseQuestion(stage) => {
@@ -392,6 +438,7 @@ impl Options {
                 | Self::MockPlan
                 | Self::MuseQuestion(_)
                 | Self::CodexQuestion(_)
+                | Self::AcpQuestion(_)
                 | Self::Acp {
                     allow_once: Some(_),
                     ..
@@ -414,6 +461,7 @@ impl Options {
                 PermissionChoice::Cancel => "cancel",
             }}),
             Self::CodexQuestion(_) | Self::CodexProtectedQuestion => json!({"answers":{}}),
+            Self::AcpQuestion(_) => json!({"outcome":{"outcome":"cancelled"}}),
             Self::Acp {
                 allow_once,
                 reject_once,
@@ -602,6 +650,23 @@ impl Permissions {
                     "Answer a provider question".into(),
                     None,
                     options,
+                    None,
+                )
+            }
+            // Kimi encodes one interactive question as a permission callback.
+            (Provider::Acp, "session/request_permission")
+                if params["toolCall"]["title"] == "AskUserQuestion" =>
+            {
+                let Some(question) = acp_question(params) else {
+                    return Some(
+                        json!({"jsonrpc":"2.0","id":id,"result":{"outcome":{"outcome":"cancelled"}}}),
+                    );
+                };
+                (
+                    PermissionKind::Tool,
+                    "Answer a provider question".into(),
+                    None,
+                    Options::AcpQuestion(question),
                     None,
                 )
             }
@@ -797,6 +862,28 @@ impl Permissions {
             _ => None,
         };
         let native_frame = match (&item.options, choice) {
+            (Options::AcpQuestion(question), PermissionChoice::AllowOnce) => {
+                let answer = decision
+                    .input
+                    .as_ref()
+                    .and_then(Value::as_object)
+                    .filter(|value| value.len() == 1)
+                    .and_then(|value| value.get("answers"))
+                    .and_then(Value::as_object)
+                    .filter(|value| value.len() == 1)
+                    .and_then(|value| value.get(&question.header))
+                    .and_then(Value::as_str)
+                    .ok_or(ProviderError::InvalidPermissionAnswers)?;
+                let index = question
+                    .choices
+                    .iter()
+                    .position(|choice| choice == answer)
+                    .ok_or(ProviderError::InvalidPermissionAnswers)?;
+                Some(json!({"jsonrpc":"2.0","id":item.native_id,"result":{
+                    "outcome":{"outcome":"selected","optionId":format!("q0_opt_{index}")}
+                }}))
+            }
+
             (Options::MuseQuestion(stage), PermissionChoice::AllowOnce) => {
                 Some(stage.answer(decision.input.as_ref())?)
             }
