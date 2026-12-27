@@ -101,7 +101,12 @@ export function androidEmulator(serial, appId = "app.pilsner.mobile.debug") {
     },
     screenshot(path) {
       focused();
-      writeFileSync(path, adb("exec-out", "screencap", "-p"));
+      const displays = text("shell", "dumpsys", "SurfaceFlinger", "--display-id");
+      const display = displays.match(/^Display (\d+) \(HWC display 0\):/m)?.[1];
+      assert(display, "No primary emulator display found");
+      const png = adb("exec-out", "screencap", "-d", display, "-p");
+      assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a", "Expected a PNG screenshot");
+      writeFileSync(path, png);
     },
   };
 }
