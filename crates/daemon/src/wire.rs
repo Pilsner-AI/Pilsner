@@ -766,16 +766,10 @@ async fn handle(
         "set_agent_model_request"
         | "set_agent_thinking_request"
         | "set_agent_feature_request"
-        | "agent.config.apply.request" => {
-            let result = h.configure_agent(principal, m).await;
-            Ok(frame(
-                &kind.replace("request", "response"),
-                json!({
-                    "agentId":m["agentId"], "accepted":result.is_ok(),
-                    "error":result.err().map(|e|e.to_string())
-                }),
-            ))
-        }
+        | "agent.config.apply.request" => Ok(frame(
+            &kind.replace("request", "response"),
+            h.configure_agent_wire(principal, m).await,
+        )),
         "pilsner.request" => {
             let action = m["action"].as_str().context("missing action")?;
             if action == "agent.delete" {

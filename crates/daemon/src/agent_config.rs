@@ -3,6 +3,23 @@ use super::*;
 use crate::access::Principal;
 use std::sync::atomic::Ordering;
 
+#[derive(Debug)]
+struct TurnInProgress;
+
+impl std::fmt::Display for TurnInProgress {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Wait for the current provider turn to end before changing its settings.")
+    }
+}
+
+impl std::error::Error for TurnInProgress {}
+
+struct AppliedConfiguration {
+    updated: Value,
+    next_turn: bool,
+    changed: bool,
+}
+
 pub(super) fn choice(value: &Value) -> Result<Option<String>> {
     if value.is_null() {
         return Ok(None);
@@ -22,7 +39,7 @@ impl Host {
     pub(super) async fn configure_agent(&self, actor: &Principal, args: &Value) -> Result<Value> {
         self.apply_configuration(actor, args, None, false)
             .await
-            .map(|(updated, _)| updated)
+            .map(|result| result.updated)
     }
 
     pub(super) async fn configure_agent_mode(
@@ -32,7 +49,30 @@ impl Host {
     ) -> Result<bool> {
         self.apply_configuration(actor, args, None, true)
             .await
-            .map(|(_, next_turn)| next_turn)
+            .map(|result| result.next_turn)
+    }
+
+    pub(super) async fn configure_agent_wire(&self, actor: &Principal, args: &Value) -> Value {
+        let (accepted, error, notice) =
+            match self.apply_configuration(actor, args, None, false).await {
+                Ok(result) => (
+                    true,
+                    None,
+                    result.changed.then(|| {
+                        json!({
+                            "type":"info",
+                            "message":"Provider settings saved and will apply to the next turn."
+                        })
+                    }),
+                ),
+                Err(error) => {
+                    let notice = error
+                        .downcast_ref::<TurnInProgress>()
+                        .map(|error| json!({"type":"warning","message":error.to_string()}));
+                    (false, Some(error.to_string()), notice)
+                }
+            };
+        json!({"agentId":args["agentId"],"accepted":accepted,"error":error,"notice":notice})
     }
 
     pub(super) async fn configure_automation_agent(
@@ -67,7 +107,7 @@ impl Host {
         args: &Value,
         automation: Option<Value>,
         allow_running_mode: bool,
-    ) -> Result<(Value, bool)> {
+    ) -> Result<AppliedConfiguration> {
         let id = dispatch::string(args, "agentId")?;
         let patch = match args["type"].as_str() {
             Some("set_agent_mode_request") => json!({"modeId":args["modeId"]}),
@@ -190,6 +230,14 @@ impl Host {
         };
         let scope = agent_switch::scope(&next, &launch);
         actor.check(self.policy.as_ref(), "agent.configure.effective", &scope)?;
+        ensure!(!original.archived, "agent is archived");
+        if !next_turn && matches!(original.status.as_str(), "running" | "initializing") {
+            return Err(TurnInProgress.into());
+        }
+        let changed = original.mode_id != next.mode_id
+            || original.model != next.model
+            || original.thinking_option_id != next.thinking_option_id
+            || original.provider_options != next.provider_options;
         let annotations = automation.filter(|a| {
             a.get("name").is_some()
                 || a.get("labels")
@@ -227,6 +275,10 @@ impl Host {
         let _ = self
             .events
             .send(json!({"agentId":id, "kind":"agent_configured"}));
-        Ok((json!(updated), next_turn))
+        Ok(AppliedConfiguration {
+            updated: json!(updated),
+            next_turn,
+            changed,
+        })
     }
 }
