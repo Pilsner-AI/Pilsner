@@ -79,6 +79,12 @@ def reply(document, root, number, tools):
                 "file_path": str(project / "README.md"), "content": README + "Hello\n"}), results
         else:
             answer = "PLAN_IMPLEMENTED" if not results[-1][1] else "PLAN_WRITE_FAILED"
+    elif marker == "CLAUDE_FIXTURE_REWIND_WRITE":
+        if "Write" not in names:
+            return marker, tool_call(number, "Write", {
+                "file_path": str(project / "qa.txt"), "content": "CLAUDE_NATIVE_CHECKPOINT\n"}), results
+        assert not results[-1][1], results[-1]
+        answer = marker
     elif marker == "CLAUDE_FIXTURE_INSPECT":
         if "Workflow" not in names:
             return marker, tool_call(number, "Workflow", {
@@ -104,7 +110,7 @@ def reply(document, root, number, tools):
             assert not error and all(line in content for line in expected.splitlines() if line)
         answer = REPORT
     else:
-        answer = "CLAUDE_FIXTURE_READY"
+        answer = marker
     return marker, {"type": "text", "text": answer}, results
 
 
@@ -136,10 +142,13 @@ def serve(root):
             tools = {tool["name"]: tool.get("input_schema") for tool in document.get("tools", [])
                      if "name" in tool}
             marker, block, results = reply(document, root, number, tools)
+            turns = [match for message in document["messages"] if message["role"] == "user"
+                     for content in message["content"] if isinstance(content, dict) and content["type"] == "text"
+                     for match in re.findall(r"\bCLAUDE_FIXTURE_REWIND_[A-Z_]+\b", content["text"])]
             with (root / "requests.jsonl").open("a") as journal:
                 print(json.dumps({"case": marker, "tool": block.get("name"), "text": block.get("text"),
                                   "results": [[name, error] for name, error, _ in results],
-                                  "available": sorted(tools)}), file=journal)
+                                  "available": sorted(tools), "turns": turns}), file=journal)
             tool = block["type"] == "tool_use"
             initial = {**block, "input": {}} if tool else {**block, "text": ""}
             delta = ({"type": "input_json_delta", "partial_json": json.dumps(block["input"])}

@@ -19,6 +19,7 @@ pub enum RewindOutcome<'a> {
         after: u32,
     },
     ConfirmedEmptyPi,
+    ConfirmedEmptyClaude,
     Rejected,
     Unknown,
     KeepSource,
@@ -83,6 +84,19 @@ impl Store {
         target: i64,
     ) -> Result<Option<Rewind>> {
         self.reserve_provider_rewind(agent, key, target, "pi")
+    }
+
+    pub fn reserve_claude_rewind(
+        &mut self,
+        agent: &str,
+        key: &str,
+        target: i64,
+    ) -> Result<Option<Rewind>> {
+        self.reserve_provider_rewind(agent, key, target, "claude")
+    }
+
+    pub fn claude_rewind_prompts(&self, op: &Rewind) -> Result<Vec<String>> {
+        self.provider_rewind_prompts(op, "claude", true)
     }
 
     fn reserve_provider_rewind(
@@ -329,7 +343,9 @@ impl Store {
         let mut marker = None;
         let mut replacement = None;
         let status = match outcome {
-            RewindOutcome::Confirmed { .. } | RewindOutcome::ConfirmedEmptyPi => {
+            RewindOutcome::Confirmed { .. }
+            | RewindOutcome::ConfirmedEmptyPi
+            | RewindOutcome::ConfirmedEmptyClaude => {
                 let session = match outcome {
                     RewindOutcome::Confirmed {
                         session,
@@ -345,15 +361,21 @@ impl Store {
                         );
                         Some(session)
                     }
-                    RewindOutcome::ConfirmedEmptyPi => {
+                    RewindOutcome::ConfirmedEmptyPi | RewindOutcome::ConfirmedEmptyClaude => {
                         let provider: String = tx.query_row(
                             "SELECT provider FROM agents WHERE id=?1",
                             [&op.agent],
                             |row| row.get(0),
                         )?;
                         ensure!(
-                            provider == "pi" && op.before == op.remove,
-                            "invalid empty Pi fork"
+                            provider
+                                == if matches!(outcome, RewindOutcome::ConfirmedEmptyPi) {
+                                    "pi"
+                                } else {
+                                    "claude"
+                                }
+                                && op.before == op.remove,
+                            "invalid empty provider fork"
                         );
                         None
                     }

@@ -335,6 +335,10 @@ impl Host {
                 && !self.remote_listener
                 && !snapshot["archivedAt"].is_string()
                 && catalog.enabled_adapter(provider) == Some(pilsner_catalog::Adapter::Pi);
+            let claude_rewind = provider == "claude"
+                && !self.remote_listener
+                && !snapshot["archivedAt"].is_string()
+                && catalog.enabled_adapter(provider) == Some(pilsner_catalog::Adapter::Claude);
             let mut projected = provider_options::fields(&controls, &snapshot["options"]);
             snapshot["controls"] = projected["controls"].take();
             snapshot["features"] = projected["features"].take();
@@ -349,6 +353,10 @@ impl Host {
             }
             if pi_rewind {
                 snapshot["capabilities"]["supportsRewindConversation"] = json!(true);
+            }
+            if claude_rewind {
+                snapshot["capabilities"]["supportsRewindConversation"] = json!(true);
+                snapshot["capabilities"]["supportsRewindBoth"] = json!(true);
             }
             snapshot["availableModes"] = json!(modes);
         }

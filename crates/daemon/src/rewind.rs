@@ -8,6 +8,7 @@ use pilsner_providers::{CodexRewindOutcome, Provider};
 use pilsner_storage::RewindOutcome;
 use std::sync::atomic::Ordering;
 
+mod claude;
 mod opencode;
 mod pi;
 
@@ -38,6 +39,20 @@ impl Host {
         }
         let revision = self.config.read().await.launch_revision.clone();
         let launch = self.launch_spec(&agent).await?;
+        if launch.provider == Provider::Claude {
+            return self
+                .rewind_claude(
+                    actor,
+                    method,
+                    args,
+                    key,
+                    &agent,
+                    launch,
+                    worker.as_ref(),
+                    revision,
+                )
+                .await;
+        }
         if launch.provider == Provider::Pi {
             return self
                 .rewind_pi(

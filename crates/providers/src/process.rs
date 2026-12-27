@@ -112,6 +112,7 @@ fn spawn_with_permissions(
                 }
                 cmd.arg("--strict-mcp-config");
             }
+            cmd.env("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING", "true");
             cmd.args([
                 "-p",
                 "--input-format",

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -20,6 +20,8 @@ assert.ok(existsSync(join(web, "index.html")), "Build the workspace web app firs
 const require = createRequire(process.env.PILSNER_WORKSPACE_DEPS
   ? resolve(process.env.PILSNER_WORKSPACE_DEPS, "package.json") : import.meta.url);
 const { chromium, expect } = require("@playwright/test");
+const interrupt = process.argv[4] === "--rewind-interrupt-only";
+const rewindOnly = process.argv[4] === "--rewind-only" || interrupt;
 const fixtures = fileURLToPath(new URL("../../../tests/", import.meta.url));
 const root = mkdtempSync(join(tmpdir(), "pilsner-real-claude-"));
 const home = join(root, "host");
@@ -56,19 +58,25 @@ try {
   const lines = createInterface({ input: model.stdout });
   const [port] = await once(lines, "line", { signal: AbortSignal.timeout(10_000) }).finally(() => lines.close());
   assert.match(port, /^[1-9][0-9]{0,4}$/);
+  const fixtureCommand = interrupt ? join(root, "claude-lost-reply") : claude;
+  if (interrupt) {
+    copyFileSync(join(fixtures, "claude_rewind_lost_reply.py"), fixtureCommand);
+    chmodSync(fixtureCommand, 0o700);
+  }
   writeFileSync(join(home, "config.json"), JSON.stringify({
     listen: "127.0.0.1:0", relayEnabled: false,
     providers: {
       ...Object.fromEntries(["codex", "copilot", "omp", "opencode", "pi"].map(
         name => [name, { disabled: true, probe: false }])),
       claude: {
-        command: claude, probe: false,
+        command: fixtureCommand, probe: false,
         models: [{ id: "haiku", label: "Claude Haiku", isDefault: true }],
         defaultModel: "haiku",
         env: {
           CLAUDE_CONFIG_DIR: config, ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`,
           ANTHROPIC_API_KEY: "fixture-only", DISABLE_TELEMETRY: "1",
           DISABLE_NON_ESSENTIAL_MODEL_CALLS: "1", CLAUDE_CODE_WORKFLOWS: "1",
+          ...(interrupt ? { PILSNER_FIXTURE_CLAUDE: claude } : {}),
         },
       },
     },
@@ -102,7 +110,97 @@ try {
     hasText: "Orchard", visible: true,
   }).click({ timeout: 30_000 });
 
-  if (process.argv[4] !== "--inspect-only") {
+  if (rewindOnly) {
+    const { id } = rpc("agent.create", { workspaceId, provider: "claude", model: "haiku",
+      modeId: "acceptEdits", title: "Native rewind" });
+    const qa = join(project, "qa.txt");
+    const nativeBytes = "CLAUDE_NATIVE_CHECKPOINT\n";
+    const user = marker => page.getByTestId("user-message").filter({ hasText: marker });
+    const boundaryIds = new Map();
+    page.on("websocket", socket => socket.on("framereceived", ({ payload }) => {
+      if (typeof payload !== "string") return;
+      const item = JSON.parse(payload).message?.payload?.event?.item;
+      if (item?.type === "user_message" && item.messageId) boundaryIds.set(item.text, item.messageId);
+    }));
+    await open(id);
+    const keep = "CLAUDE_FIXTURE_REWIND_KEEP";
+    const first = "CLAUDE_FIXTURE_REWIND_FIRST";
+    const write = "CLAUDE_FIXTURE_REWIND_WRITE";
+    const follow = "CLAUDE_FIXTURE_REWIND_FOLLOW";
+    const resumed = "CLAUDE_FIXTURE_REWIND_RESUMED";
+    const submit = async (marker, turns) => {
+      const composer = page.getByRole("textbox", { name: "Message agent..." }).first();
+      await expect(composer).toBeEditable();
+      await composer.fill(marker);
+      await composer.press("Enter");
+      await expect(message(page, marker)).toBeVisible({ timeout: 35_000 });
+      await expect.poll(() => info(id).status).toBe("idle");
+      assert.deepEqual(requests().findLast(row => row.text === marker)?.turns, turns);
+    };
+    const rewind = async (marker, mode) => {
+      await user(marker).locator('[data-message-text="true"]').hover();
+      await user(marker).getByTestId("rewind-menu-trigger").click();
+      await expect(page.getByTestId("rewind-menu-files")).toHaveCount(0);
+      await page.getByTestId(`rewind-menu-${mode}`).click();
+      await expect(user(marker)).toHaveCount(0, { timeout: 30_000 });
+    };
+    await submit(first, [first]);
+    const original = info(id).sessionId;
+    await rewind(first, "conversation");
+    assert.ok(!info(id).sessionId);
+    await submit(keep, [keep]);
+    const source = info(id).sessionId;
+    assert.notEqual(source, original);
+    await submit(write, [keep, write]);
+    assert.equal(readFileSync(qa, "utf8"), nativeBytes);
+    await expect.poll(() => boundaryIds.get(write)).toMatch(/^prompt:\d+$/);
+    const target = boundaryIds.get(write);
+    if (interrupt) {
+      assert.throws(() => rpc("agent.rewind", { id, messageId: target, mode: "both" }), /unresolved/i);
+      assert.equal(existsSync(qa), false);
+      assert.equal(info(id).sessionId, source);
+      cli("daemon", "restart", "--listen", endpoint.listen, "--web", web, "--timeout", "30");
+      const status = rpc("agent.rewind.status", { id });
+      assert.equal(status.needsReview, true);
+      assert.throws(() => rpc("agent.rewind", { id, messageId: target, mode: "both" }), /unresolved rewind/i);
+      assert.throws(() => rpc("agent.rewind.keep-original", { id, requestId: status.requestId }), /No such file/i);
+      await page.reload();
+      await expect(message(page, write)).toBeVisible({ timeout: 35_000 });
+      console.log("PASS: lost native restore reply leaves the original session and an unresolved receipt across restart");
+    } else {
+      assert.throws(() => rpc("agent.rewind", { id, messageId: "prompt:0", mode: "both" }), /invalid/i);
+      writeFileSync(qa, "manual edit\n");
+      assert.throws(() => rpc("agent.rewind", { id, messageId: target, mode: "both" }), /changed after/i);
+      assert.equal(readFileSync(qa, "utf8"), "manual edit\n");
+      assert.equal(info(id).sessionId, source);
+      const outside = join(root, "outside-checkout.txt");
+      writeFileSync(outside, nativeBytes);
+      rmSync(qa);
+      symlinkSync(outside, qa);
+      assert.throws(() => rpc("agent.rewind", { id, messageId: target, mode: "both" }), /outside its supported bounds/i);
+      assert.equal(readFileSync(outside, "utf8"), nativeBytes);
+      rmSync(qa);
+      writeFileSync(qa, nativeBytes);
+      await rewind(write, "both");
+      await expect(message(page, write)).toHaveCount(0);
+      await expect(message(page, keep)).toBeVisible();
+      const branch = info(id).sessionId;
+      assert.ok(branch && branch !== source);
+      assert.equal(existsSync(qa), false);
+      assert.throws(() => rpc("agent.rewind", { id, messageId: target, mode: "both" }), /active turn/i);
+      await submit(follow, [keep, follow]);
+      assert.equal(info(id).sessionId, branch);
+      cli("daemon", "restart", "--listen", endpoint.listen, "--web", web, "--timeout", "30");
+      await page.reload();
+      await expect(message(page, follow)).toBeVisible({ timeout: 35_000 });
+      await expect(message(page, write)).toHaveCount(0);
+      await submit(resumed, [keep, follow, resumed]);
+      assert.equal(info(id).sessionId, branch);
+      console.log("PASS: native Claude empty rewind and combined rewind, manual-edit and stale-target refusal, and branch continuation after daemon restart");
+    }
+  }
+
+  if (process.argv[4] !== "--inspect-only" && !rewindOnly) {
     const { id } = rpc("agent.create", { workspaceId, provider: "claude", model: "haiku",
       modeId: "plan", title: "Native plan review" });
     await open(id);
@@ -155,7 +253,7 @@ try {
     console.log("PASS: Chromium rejected and approved native plans, edited README only after approval, and reopened both resolved plans after daemon restart");
   }
 
-  if (process.argv[4] !== "--plan-only") {
+  if (process.argv[4] !== "--plan-only" && !rewindOnly) {
     const { id } = rpc("agent.create", { workspaceId, provider: "claude", model: "haiku",
       title: "Native project inspection" });
     await open(id);

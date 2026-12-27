@@ -4,6 +4,7 @@ mod acp_selection;
 mod acp_tools;
 mod background_jobs;
 pub use acp_selection::{acp_model_selector, acp_thinking_selector};
+pub mod claude_rewind;
 mod claude_workflows;
 mod codex_children;
 mod codex_controls;
