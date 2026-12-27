@@ -40,9 +40,10 @@ The Linux signed-update test installed, upgraded and rolled back using a
 test key. The installed CLI and terminal worker authenticated at each step.
 Rebuild before publication; the candidate predates the archive restore fix.
 
-The current ledger has 1,405 verified, 159 inventoried and 105 excluded rows.
-At `1eb339a1`, GitHub exercised all 156 offline Community journeys and found
-no discrepancies in the 7,261 exported files. See [progress](progress.md)
+The current ledger has 1,422 verified, 139 inventoried and 108 excluded rows.
+The independent export at `f1cefa34` passed 160 offline Community journeys
+and verified all 7,289 files before and after the build. A separate schema
+31 to 32 upgrade and rollback preserved the host ID and original operation receipt. See [progress](progress.md)
 for the later changes and integrated verification.
 The production verifier still blocks native platform, external integration and
 commercial qualification records for the current commit.

@@ -16,6 +16,12 @@ The two `agent.timeline.append` messages are plugin-only: both pinned
 only a plugin item. This exclusion does not apply to ordinary timeline reads,
 streaming, history or rewinds.
 
+The three bare wire literals `agent`, `workspace` and `screen` occur only as
+open targets inside the excluded `plugin.notification` envelope. The
+[codec audit](evidence/wire-remaining-188.md) checked both pinned session
+unions. Ordinary workspace, agent, notification and navigation flows retain
+their own acceptance tests.
+
 The upstream `speech` CLI entry is an empty Commander grouping with no
 subcommands or behavior. It is excluded as an empty compatibility shell;
 Pilsner's actual voice and dictation surfaces are tracked and tested through

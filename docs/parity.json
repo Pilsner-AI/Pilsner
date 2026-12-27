@@ -7453,9 +7453,12 @@
     "capability": "tool-call-sheet/assert-bottom-clear.mjs",
     "source": "paseo/packages/app/e2e/mobile/tool-call-sheet/assert-bottom-clear.mjs",
     "target": "mobile",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Android and iOS scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/mobile/tool-call-sheet/assert-bottom-clear.mjs",
+      "docs/evidence/mobile-187.md"
+    ]
   },
   {
     "id": "MOBILE-23964DFE15EF",
@@ -7531,9 +7534,12 @@
     "capability": "clipboard-image.mjs",
     "source": "paseo/packages/app/e2e/mobile/clipboard-image.mjs",
     "target": "mobile",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Android and iOS scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/mobile/clipboard-image.mjs",
+      "docs/evidence/mobile-187.md"
+    ]
   },
   {
     "id": "MOBILE-8602F3ADC437",
@@ -7552,9 +7558,12 @@
     "capability": "sidebar-system-insets/toast-dismissal.mjs",
     "source": "paseo/packages/app/e2e/mobile/sidebar-system-insets/toast-dismissal.mjs",
     "target": "mobile",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Android and iOS scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/mobile/sidebar-system-insets/toast-dismissal.mjs",
+      "docs/evidence/mobile-187.md"
+    ]
   },
   {
     "id": "MOBILE-9B8CC3271DD1",
@@ -7681,9 +7690,12 @@
     "capability": "usage-drag/android.mjs",
     "source": "paseo/packages/app/e2e/mobile/usage-drag/android.mjs",
     "target": "mobile",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Android and iOS scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/mobile/usage-drag/android.mjs",
+      "docs/evidence/mobile-189.md"
+    ]
   },
   {
     "id": "PROVIDER-043A2CCA17DF",
@@ -10651,9 +10663,13 @@
     "capability": "workspace-setup-streaming.spec.ts",
     "source": "paseo/packages/app/e2e/browser/workspace-setup-streaming.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/workspace-setup-streaming.spec.ts",
+      "crates/daemon/tests/workspace_setup_policy.rs",
+      "docs/evidence/workspace-setup-streaming-rust.md"
+    ]
   },
   {
     "id": "WEB-1BBBD1DD95A3",
@@ -12117,9 +12133,12 @@
     "capability": "diff-performance.spec.ts",
     "source": "paseo/packages/app/e2e/browser/diff-performance.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/diff-performance.spec.ts",
+      "docs/evidence/diff-scroll-199.md"
+    ]
   },
   {
     "id": "WEB-8D66D565C81A",
@@ -12285,9 +12304,12 @@
     "capability": "worktree-restore.spec.ts",
     "source": "paseo/packages/app/e2e/browser/worktree-restore.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/worktree-restore.spec.ts",
+      "docs/evidence/retained-worktree-browser-recovery.md"
+    ]
   },
   {
     "id": "WEB-9789784BDA80",
@@ -12479,9 +12501,12 @@
     "capability": "worktree-restore-after-restart.spec.ts",
     "source": "paseo/packages/app/e2e/browser/worktree-restore-after-restart.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/worktree-restore-after-restart.spec.ts",
+      "docs/evidence/retained-worktree-browser-recovery.md"
+    ]
   },
   {
     "id": "WEB-A6D6AEA0ACD3",
@@ -12860,9 +12885,12 @@
     "capability": "workspace-setup-runtime.spec.ts",
     "source": "paseo/packages/app/e2e/browser/workspace-setup-runtime.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/workspace-setup-runtime.spec.ts",
+      "docs/evidence/workspace-setup-streaming-rust.md"
+    ]
   },
   {
     "id": "WEB-C34F74B93B9E",
@@ -13556,9 +13584,12 @@
     "capability": "destructive-confirmations.spec.ts",
     "source": "paseo/packages/app/e2e/browser/destructive-confirmations.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/destructive-confirmations.spec.ts",
+      "docs/evidence/project-confirmed-removal.md"
+    ]
   },
   {
     "id": "WEB-FF390940E73C",
@@ -14108,9 +14139,13 @@
     "capability": "artifact",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/agent_resume_codec.mjs",
+      "tests/agent_resume_journey.py",
+      "docs/evidence/wire-remaining-188.md"
+    ]
   },
   {
     "id": "WIRE-16C50AFA2BA5",
@@ -14325,9 +14360,13 @@
     "capability": "send_agent_message",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/agent_resume_codec.mjs",
+      "tests/agent_resume_journey.py",
+      "docs/evidence/wire-remaining-188.md"
+    ]
   },
   {
     "id": "WIRE-21CD9CCFF182",
@@ -14875,9 +14914,12 @@
     "capability": "screen",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/wire_remaining_codec.mjs",
+      "docs/evidence/wire-remaining-188.md"
+    ]
   },
   {
     "id": "WIRE-3AF58804EA44",
@@ -16133,9 +16175,13 @@
     "capability": "assistant_chunk",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/agent_resume_codec.mjs",
+      "tests/agent_resume_journey.py",
+      "docs/evidence/wire-remaining-188.md"
+    ]
   },
   {
     "id": "WIRE-65DB36740058",
@@ -18226,9 +18272,13 @@
     "capability": "warning",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/tests/provider_action_notices.rs",
+      "tests/wire_remaining_codec.mjs",
+      "docs/evidence/wire-remaining-188.md"
+    ]
   },
   {
     "id": "WIRE-AF5E2222E3E6",
@@ -18273,9 +18323,12 @@
     "capability": "agent",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/wire_remaining_codec.mjs",
+      "docs/evidence/wire-remaining-188.md"
+    ]
   },
   {
     "id": "WIRE-B0460AE864DE",
@@ -18395,9 +18448,13 @@
     "capability": "agent_list",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/agent_resume_codec.mjs",
+      "tests/agent_resume_journey.py",
+      "docs/evidence/wire-remaining-188.md"
+    ]
   },
   {
     "id": "WIRE-B30B62D8DA9D",
@@ -18499,9 +18556,13 @@
     "capability": "info",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "crates/daemon/tests/provider_action_notices.rs",
+      "tests/wire_remaining_codec.mjs",
+      "docs/evidence/wire-remaining-188.md"
+    ]
   },
   {
     "id": "WIRE-B61A88722A28",
@@ -19362,9 +19423,13 @@
     "capability": "agent_status",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/agent_resume_codec.mjs",
+      "tests/agent_resume_journey.py",
+      "docs/evidence/wire-remaining-188.md"
+    ]
   },
   {
     "id": "WIRE-D5574DB2E5E1",
@@ -19614,9 +19679,12 @@
     "capability": "workspace",
     "source": "paseo/packages/protocol/src/messages.ts",
     "target": "protocol",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Cross-version codec roundtrip",
-    "evidence": []
+    "evidence": [
+      "tests/wire_remaining_codec.mjs",
+      "docs/evidence/wire-remaining-188.md"
+    ]
   },
   {
     "id": "WIRE-DC74E9986FE0",

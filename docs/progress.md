@@ -1,5 +1,30 @@
 # Integration evidence
 
+## 2026-12-27 UTC: recovery, diff scrolling and provider compatibility
+
+- Independent export `f1cefa34` passed 29 manifests, the locked Rust suite and
+  160 offline journeys. Its 7,289 source files matched before and after
+  (`community-196.log`). The schema 31 to 32 rehearsal then upgraded a live
+  fixture and restored its pre-upgrade backup with the previous binary.
+  Both paths retained the original host and operation receipt. See
+  `upgrade-31-32-199.log` and `retire-integrated-198b.log`.
+- [Recoverable project removal](evidence/project-confirmed-removal.md),
+  [retained worktrees](evidence/retained-worktree-browser-recovery.md)
+  and [setup streaming](evidence/workspace-setup-streaming-rust.md) have
+  focused browser and Rust coverage. Restart log rotation now finishes its
+  final record under the home lock. Five 256-byte rotation runs and the
+  replacement journey passed (`log-restart-199.log`).
+- All four [diff performance cases](evidence/diff-scroll-199.md) passed.
+  [Android UI and PNG persistence](evidence/mobile-187.md), [composer](evidence/mobile-188.md)
+  and [Usage](evidence/mobile-189.md) record which emulator checks ran.
+  The protocol and SDK suites passed 1,212 and 486 cases in `client-full-200.log`.
+  [Wire evidence](evidence/wire-remaining-188.md) distinguishes live provider
+  notices from decode-only compatibility and detached declarations.
+- [Hub links](evidence/hub-trigger-reply-links-188.md), [options](evidence/hub-trigger-native-options-188.md)
+  and [named directory targets](evidence/hub-trigger-named-target-188.md)
+  passed integrated connector, Hub and browser checks (`hub-full-200.log`).
+  The ledger now records 1,422 verified, 139 inventoried and 108 excluded.
+
 ## 2026-12-27 UTC: compatibility, setup and local recovery
 
 - [Browser and host](evidence/browser-host-194.md): 19/19 Chromium cases passed on the new production export with four historical server packages. Reconnect preserved the chat and terminal. Both client suites passed 157 tests. Replica persistence passed 144 tests and the original browser budget. Burst terminal latency and throttled diff scrolling remain open.

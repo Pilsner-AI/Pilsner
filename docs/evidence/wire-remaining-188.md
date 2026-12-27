@@ -41,3 +41,19 @@ node tests/wire_remaining_codec.mjs "$deps" "$base/upstream/paseo-0.20.1" \
 
 Logs: `wire-188-provider-action-rust.log`,
 `wire-188-provider-action-codecs.log`, and `wire-188-membership.log`.
+
+## Integrated compatibility checks
+
+`tests/agent_resume_codec.mjs` additionally takes a real resumed agent snapshot
+from the Rust daemon through both pins. Each frozen codec parsed the four
+artifact variants, a multiline assistant chunk and the agent status. Both
+Pilsner client decoders (strict and lean) read each fixture and the original
+codec recovered the complete message after JSON serialization. The two
+detached declarations roundtripped via their standalone schemas, including
+the resumed snapshot in the agent list. Both frozen and current session
+validators rejected them as envelopes. This is codec compatibility only.
+
+Run `python3 -B tests/agent_resume_journey.py BINARY --sdk apps/workspace OLD CURRENT`
+with the compiled SDK and frozen checkouts. Both revisions passed in
+`wire-compatibility-198.log`. The integrated Rust notice and active-mode
+authority suites and both pinned notice decoders passed in `actions-198.log`.

@@ -17,8 +17,12 @@ PINS = {
 ROOT = Path(__file__).resolve().parents[1]
 LEDGER = ROOT / "docs/parity.json"
 STATES = {"inventoried", "designed", "implemented", "verified", "blocked", "excluded"}
-# Both pinned servers require a plugin session and accept only plugin timeline items.
-PLUGIN_ONLY_WIRE = {"agent.timeline.append.request", "agent.timeline.append.response"}
+# The first two require a plugin session. The remaining literals appear only
+# inside plugin.notification.payload.open, not as standalone session messages.
+PLUGIN_ONLY_WIRE = {
+    "agent.timeline.append.request", "agent.timeline.append.response",
+    "agent", "workspace", "screen",
+}
 
 
 def discover(base, previous):
@@ -35,7 +39,7 @@ def discover(base, previous):
         prior = previous.get(key, {})
         rows[key] = dict(id=key, capability=name, source=ref, target=target,
                          status="excluded" if exclude else prior.get("status", "inventoried"),
-                         test=test, evidence=prior.get("evidence", []))
+                         test=prior.get("test", test), evidence=prior.get("evidence", []))
 
     p = base / "paseo"
     h = base / "hub"
