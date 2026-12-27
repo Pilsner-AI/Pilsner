@@ -3,8 +3,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { PNG } from "pngjs";
 
 // Generate resolution-chart.png in an Android test workspace with the "fixture" command.
-// Open it from Files on a 1080 x 2400 emulator, pinch out by 4x at (540, 1250),
-// then pass the zoomed screenshot from adb exec-out screencap -p to the "check" command.
+// Open it from Files on a 1080 x 2400 emulator, use the viewer's Zoom in controls
+// or pinch out at (540, 1250), then pass the zoomed screenshot to "check".
 // Generate a 6,000 x 5,000 PNG with "fixture-large" to exercise Android's bitmap size
 // limit. Open it from Files at fit and pass the screenshot to the same "check" command.
 // Pass the width and height from Expo Image's onLoad event to "check-decode" on an
@@ -56,4 +56,5 @@ if (command === "check-decode") {
     dark >= 80 && light >= 80,
     `Fine stripes lost contrast (${dark} dark, ${light} light pixels)`,
   );
+  console.log(`Android image contrast: ${dark} dark and ${light} light pixels in the sampled row`);
 }

@@ -1,6 +1,5 @@
 import fs from "node:fs/promises";
 import process from "node:process";
-import sharp from "sharp";
 import { resolveAutocompletePlacement } from "./autocomplete-placement.mjs";
 
 const [, , command, ...args] = process.argv;
@@ -24,6 +23,7 @@ const xmlEditTextBounds = (snapshot) => xmlBounds(snapshot, 'class="android.widg
 const boundsHeight = (bounds) => bounds.bottom - bounds.top;
 
 if (command === "stream-moved") {
+  const { default: sharp } = await import("sharp");
   const [beforePath, afterPath, topArgument = "330", heightArgument = "1000"] = args;
   const { width } = await sharp(beforePath).metadata();
   const region = {
@@ -161,6 +161,7 @@ if (command === "stream-moved") {
     throw new Error(`${contentDescription} extends below the keyboard: ${upperBottom} > ${lowerY}`);
   }
 } else if (command === "same-header") {
+  const { default: sharp } = await import("sharp");
   const [baselinePath, keyboardPath, headerBottomArgument] = args;
   const headerBottom = Number(headerBottomArgument);
   const crop = { left: 0, top: 64, width: 1080, height: headerBottom - 64 };
@@ -258,6 +259,7 @@ if (command === "stream-moved") {
     throw new Error(`Composer text ${JSON.stringify(text)}, expected ${JSON.stringify(expected)}`);
   }
 } else if (command === "same-region") {
+  const { default: sharp } = await import("sharp");
   const [firstPath, secondPath, topArgument, heightArgument, failureMessage] = args;
   const crop = {
     left: 0,
