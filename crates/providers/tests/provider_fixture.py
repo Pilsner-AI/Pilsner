@@ -21,6 +21,23 @@ def notice(method, params):
 
 provider, *argv = sys.argv[1:]
 if provider == "codex":
+    if argv == ["catalog", "app-server"]:
+        os.environ.pop("CODEX_CONTROLS_LOG", None)
+        req = read()
+        assert req["method"] == "initialize"
+        response(req, {"userAgent": "fixture"})
+        assert read()["method"] == "initialized"
+        req = read()
+        assert req["method"] == "model/list"
+        response(req, {"data": [
+            {"id": model, "isDefault": model == "fixture-model",
+             "supportedReasoningEfforts": [{"reasoningEffort": "high"}]}
+            for model in ("fixture-model", "fixture-review-model")
+        ]})
+        req = read()
+        assert req["method"] == "collaborationMode/list"
+        response(req, {"data": []})
+        sys.exit(0)
     assert argv == ["app-server"]
     req = read()
     assert req["method"] == "initialize"

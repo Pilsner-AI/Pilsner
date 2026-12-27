@@ -17,7 +17,7 @@ from hub_connection_journey import redirect_server
 from hub_init_journey import terminal
 from hub_login_journey import (
     ORGANIZATION, NoRedirect, await_hub_address, check_no_secrets, child,
-    json_payload, remaining, request,
+    json_payload, publish_fixture_catalog, remaining, request,
 )
 
 TRIGGER = b"Trigger: "
@@ -53,6 +53,7 @@ def main(binary, root):
             return token
 
         combined = issue(["configure", "runs:dispatch"])
+        credentials.append(publish_fixture_catalog(origin, org, bootstrap, deadline))
         dispatch = issue(["runs:dispatch"])
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
 

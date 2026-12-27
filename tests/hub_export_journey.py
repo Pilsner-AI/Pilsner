@@ -10,8 +10,11 @@ import selectors
 import subprocess
 import sys
 import tempfile
+import time
 from threading import Thread
 import urllib.request
+
+from hub_login_journey import publish_fixture_catalog
 
 
 @contextmanager
@@ -56,6 +59,7 @@ def main(binary, root):
             prefix = "/v1/organizations/demo"
             request(origin, "/v1/organizations", bootstrap, {"id": "demo", "title": "Demo"})
             key = request(origin, prefix + "/keys", bootstrap, {"scopes": ["configure"]})["token"]
+            worker = publish_fixture_catalog(origin, prefix, bootstrap, time.monotonic() + 30)
 
             def export(*args, url=origin, success=True, explicit=False):
                 options = ["--hub", url, "--api-key", key] if explicit else []
@@ -65,7 +69,7 @@ def main(binary, root):
                     cwd=root, env={**env, **settings},
                     timeout=45, capture_output=True, text=True,
                 )
-                for credential in (key, bootstrap):
+                for credential in (key, bootstrap, worker):
                     assert credential not in result.stdout and credential not in result.stderr, "Credential exposed"
                 assert (result.returncode == 0) == success, result.stderr
                 assert not (home / "runtime/endpoint.json").exists()

@@ -47,6 +47,7 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
         "providers": {name: {
             "adapter": "codex",
             "command": sys.executable, "args": ["-B", str(provider), "codex"],
+            "probe": True, "probeArgs": ["catalog"],
             "modes": [{"id": "review", "label": "Review", "args": []}],
             "env": {"CODEX_CONTROLS_LOG": str(provider_trace)},
         } for name in ("codex", "review-codex")},
@@ -258,6 +259,12 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
                 "  idle_timeout: 1m\n",
                 encoding="utf-8",
             )
+            hub_cli("deploy", "--hub", origin, "--api-key", key, settings={},
+                    expected_success=False, expected_error="HUB_VALIDATION_FAILED")
+            host.start()
+            cli("provider", "refresh", "--workspace", workspace)
+            poll()
+            host.stop()
             legacy = hub_cli("deploy", "--hub", origin, "--api-key", key, settings={})
             assert isinstance(legacy, list) and len(legacy) == 1
             assert legacy[0]["origin"] == origin
@@ -410,6 +417,8 @@ with tempfile.TemporaryDirectory(prefix="pilsner-hub-binding-") as temp:
                 "  max_runtime: 2m\n",
                 encoding="utf-8",
             )
+            cli("provider", "refresh", "--workspace", workspace)
+            poll(*project_allows)
             deployed_rules = {row["name"]: row for row in hub_cli("deploy")}
             assert deployed_rules["standalone"] == legacy[0]
             rule = deployed_rules["review-controls"]

@@ -65,6 +65,17 @@ def check_no_secrets(output, credentials):
         assert secret.encode() not in output, "Credential exposed in subprocess output"
 
 
+def publish_fixture_catalog(origin, org, bootstrap, deadline):
+    """An isolated worker for CLI fixtures which install, but never execute, triggers."""
+    worker = request(origin, org + "/workers", bootstrap, {
+        "name": "catalog-fixture", "workspaces": ["fixture"],
+    }, deadline, expected=201)
+    request(origin, "/v1/workers/" + worker["id"] + "/launch-catalog", worker["token"], [
+        {"workspace": "fixture", "providers": [{"id": "fixture", "models": {}, "modes": []}]},
+    ], deadline, expected=204)
+    return worker["token"]
+
+
 def await_stderr_line(process, deadline, *, stdout_must_be_empty=False, timeout=12):
     with selectors.DefaultSelector() as selector:
         selector.register(process.stderr, selectors.EVENT_READ)
