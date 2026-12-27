@@ -36,6 +36,11 @@ enum Update<'a> {
         name: &'a str,
         prompt: &'a str,
     },
+    ClaudeBackground {
+        task: &'a str,
+        summary: &'a str,
+        output: &'a str,
+    },
     TurnStarted {
         turn_id: &'a str,
     },
@@ -476,6 +481,32 @@ fn apply(
                 text = rest;
             }
             append_rows(tx, child, rows, updates)?;
+        }
+        Update::ClaudeBackground {
+            task,
+            summary,
+            output,
+        } => {
+            ensure!(
+                child.provider == "claude"
+                    && token(task)
+                    && !summary.trim().is_empty()
+                    && summary.len() <= 256
+                    && !summary.chars().any(char::is_control)
+                    && output.len() <= MAX_TEXT
+                    && !output.contains('\0'),
+                "Invalid Claude background result"
+            );
+            append_rows(
+                tx,
+                child,
+                vec![json!({
+                    "type":"tool_call","callId":format!("claude_task_{task}"),"name":"Task notification",
+                    "status":"completed","error":null,
+                    "detail":{"type":"plain_text","label":summary,"text":output},
+                })],
+                updates,
+            )?;
         }
         Update::Tool {
             item_id,

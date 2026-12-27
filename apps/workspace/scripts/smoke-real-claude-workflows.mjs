@@ -23,6 +23,7 @@ const { chromium, expect } = require("@playwright/test");
 const interrupt = process.argv[4] === "--rewind-interrupt-only";
 const rewindOnly = process.argv[4] === "--rewind-only" || interrupt;
 const subagentsOnly = process.argv[4] === "--subagents-only";
+const nestedOnly = process.argv[4] === "--nested-only";
 const fixtures = fileURLToPath(new URL("../../../tests/", import.meta.url));
 const root = mkdtempSync(join(tmpdir(), "pilsner-real-claude-"));
 const home = join(root, "host");
@@ -48,6 +49,11 @@ const planRows = [];
 try {
   mkdirSync(home, { mode: 0o700 });
   mkdirSync(config, { mode: 0o700 });
+  if (nestedOnly) {
+    writeFileSync(join(config, "settings.json"), JSON.stringify({
+      permissions: { allow: ["Bash(sleep 1)", "Bash(sleep 4)", "Bash(printf *)"] },
+    }), { mode: 0o600 });
+  }
   mkdirSync(join(project, "docs"), { recursive: true });
   writeFileSync(join(project, "README.md"), readme);
   writeFileSync(join(project, "docs/product.md"), "Community gardeners track shared plots.\n");
@@ -293,7 +299,59 @@ try {
     console.log("PASS: native workflow lifecycle and structured report, native Agent child history, scope checks and restart");
   }
 
-  if (process.argv[4] !== "--inspect-only" && !rewindOnly && !subagentsOnly) {
+  if (nestedOnly) {
+    const { id } = rpc("agent.create", { workspaceId, provider: "claude", model: "haiku",
+      modeId: "default", title: "Native nested Claude ownership" });
+    const compose = async (pane, title) => {
+      await pane.getByTestId("subagents-track-header").filter({ visible: true }).click({ timeout: 30_000 });
+      const menu = page.getByTestId("subagents-track-header-panel").filter({ visible: true });
+      const rows = menu.getByTestId(/^subagents-track-row-(?!meta-|facts-)/);
+      await expect(rows).toHaveCount(1);
+      await expect(rows).toContainText(title);
+      await rows.filter({ has: page.getByText(title, { exact: true }) }).click();
+    };
+    const panel = reply => page.getByTestId("provider-subagent-panel").filter({
+      has: page.getByTestId("assistant-message").filter({ hasText: reply }),
+      visible: true,
+    });
+    const verify = async () => {
+      await expect(message(page, "ORCHARD_ROOT_DONE")).toBeVisible({ timeout: 50_000 });
+      await expect(message(page, "ORCHARD_NESTED_DONE")).toHaveCount(0);
+      await expect(page.getByText("Task notification", { exact: true })).toHaveCount(0);
+      await compose(page, "direct_owner");
+      const direct = panel("ORCHARD_DIRECT_DONE");
+      await expect(direct).toBeVisible();
+      await expect(direct).not.toContainText("ORCHARD_NESTED_DONE");
+      await expect(direct.getByText("Task notification", { exact: true })).toHaveCount(0);
+      await compose(direct, "nested_owner");
+      const nested = panel("ORCHARD_NESTED_DONE");
+      await expect(nested).toBeVisible();
+      const summary = nested.getByTestId("turn-summary");
+      for (const item of await summary.all()) {
+        if (await item.getAttribute("aria-expanded") !== "true") await item.click();
+      }
+      await expect(nested.getByTestId("tool-call-badge").filter({ hasText: /Background command|Orchard background fixture/i }))
+        .toHaveCount(1).catch(async error => { console.error(await nested.ariaSnapshot()); throw error; });
+    };
+    await open(id);
+    rpc("agent.send", { id, prompt: "CLAUDE_FIXTURE_TREE_ROOT" });
+    await expect.poll(() => requests().length, { timeout: 12_000 }).toBeGreaterThan(0)
+      .catch(error => { console.error("Nested launch activity:", rpc("agent.logs", { id })); throw error; });
+    await verify();
+    cli("daemon", "restart", "--listen", endpoint.listen, "--web", web, "--timeout", "30");
+    await context.close();
+    context = await browser.newContext({ viewport: { width: 1440, height: 900 },
+      locale: "en-US", serviceWorkers: "block" });
+    ({ page } = await desktopOwner(context, endpoint, snapshot, cli));
+    await page.goto(base);
+    await page.getByTestId(`sidebar-workspace-row-${endpoint.serverId}:${workspaceId}`)
+      .filter({ visible: true }).click({ timeout: 30_000 });
+    await open(id);
+    await verify();
+    console.log("PASS: Claude grandchild owns its reply and background notification before and after restart");
+  }
+
+  if (process.argv[4] !== "--inspect-only" && !rewindOnly && !subagentsOnly && !nestedOnly) {
     const { id } = rpc("agent.create", { workspaceId, provider: "claude", model: "haiku",
       modeId: "plan", title: "Native plan review" });
     await open(id);
@@ -346,7 +404,7 @@ try {
     console.log("PASS: Chromium rejected and approved native plans, edited README only after approval, and reopened both resolved plans after daemon restart");
   }
 
-  if (process.argv[4] !== "--plan-only" && !rewindOnly && !subagentsOnly) {
+  if (process.argv[4] !== "--plan-only" && !rewindOnly && !subagentsOnly && !nestedOnly) {
     const { id } = rpc("agent.create", { workspaceId, provider: "claude", model: "haiku",
       title: "Native project inspection" });
     await open(id);

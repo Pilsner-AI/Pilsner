@@ -106,6 +106,48 @@ def reply(document, root, number, tools):
         if "StructuredOutput" in tools and "StructuredOutput" not in names:
             return marker, tool_call(number, "StructuredOutput", {"marker": "ORCHARD_WORKFLOW_ROW_OK"}), results
         answer = '{"marker":"ORCHARD_WORKFLOW_ROW_OK"}'
+    elif marker in ("CLAUDE_FIXTURE_TREE_ROOT", "CLAUDE_FIXTURE_TREE_DIRECT"):
+        root_turn = marker.endswith("_ROOT")
+        if "Agent" not in names and "Task" not in names:
+            tool = "Agent" if "Agent" in tools else "Task"
+            return marker, tool_call(number, tool, {
+                "description": "Orchard direct owner" if root_turn else "Orchard nested owner",
+                "name": "direct_owner" if root_turn else "nested_owner",
+                "subagent_type": "general-purpose",
+                "prompt": "CLAUDE_FIXTURE_TREE_DIRECT" if root_turn else "CLAUDE_FIXTURE_TREE_NESTED",
+            }), results
+        expected = "ORCHARD_DIRECT_DONE" if root_turn else "ORCHARD_NESTED_DONE"
+        deadline = time.monotonic() + 27
+        while not results[-1][1] and time.monotonic() < deadline:
+            files = (root / "config" / "projects").glob("*/*/subagents/agent-*.jsonl")
+            if any(expected in path.read_text() for path in files):
+                break
+            time.sleep(0.1)
+        else:
+            return marker, {"type": "text", "text": "ORCHARD_TREE_FAILED"}, results
+        answer = "ORCHARD_ROOT_DONE" if root_turn else "ORCHARD_DIRECT_DONE"
+    elif marker == "CLAUDE_FIXTURE_TREE_NESTED":
+        if "Bash" not in names:
+            return marker, tool_call(number, "Bash", {
+                "command": "sleep 1; printf 'ORCHARD_NESTED_BACKGROUND_SENTINEL\\n'",
+                "description": "Run the Orchard background fixture",
+                "run_in_background": True,
+            }), results
+        if names.count("Bash") == 1:
+            return marker, tool_call(number, "Bash", {
+                "command": "sleep 4", "description": "Wait while the Orchard background task settles",
+                "run_in_background": False,
+            }), results
+        deadline = time.monotonic() + 12
+        while not results[-1][1] and time.monotonic() < deadline:
+            outputs = root.glob("claude-*/*/*/tasks/*.output")
+            if any("ORCHARD_NESTED_BACKGROUND_SENTINEL" in path.read_text() for path in outputs):
+                time.sleep(0.4)
+                break
+            time.sleep(0.1)
+        else:
+            return marker, {"type": "text", "text": "ORCHARD_BACKGROUND_FAILED"}, results
+        answer = "ORCHARD_NESTED_DONE"
     elif marker == "CLAUDE_FIXTURE_AGENT_PARENT":
         if "Agent" not in names and "Task" not in names:
             tool = "Agent" if "Agent" in tools else "Task"

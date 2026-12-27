@@ -498,6 +498,7 @@ async fn authenticate(
         "agentForkContextCursor",
         "providerSwitching",
         "providerSubagents",
+        "providerSubagentNesting",
         "projectedSubagentTimeline",
         "pilsnerFinishRecord",
         "agentActiveTurnBehaviors",

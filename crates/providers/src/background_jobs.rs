@@ -124,6 +124,9 @@ impl Jobs {
 
     pub(crate) fn claude_roster(&mut self, frame: &Value) -> Option<Vec<ProviderJob>> {
         let items = parse_rows(&frame["tasks"], "task_id", "task_type", |row, kind| {
+            if !row["parent_task_id"].is_null() || row["owned_by_subagent"] == true {
+                return None;
+            }
             let kind = match kind {
                 "local_agent" | "local_workflow" => return None,
                 "local_bash" => "shell",

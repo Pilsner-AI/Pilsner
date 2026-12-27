@@ -1383,7 +1383,9 @@ impl Session {
             .session_id
             .as_deref()
             .or(self.request.session_id.as_deref())
-            && self.claude_subagents.route(root, frame, &mut next.events)
+            && self
+                .claude_subagents
+                .route(root, frame, &self.request, &mut next.events)
         {
             if matched && kind == "assistant" && frame["parent_tool_use_id"].is_null() {
                 self.claude_assistant_text(frame, next);

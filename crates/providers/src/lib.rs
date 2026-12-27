@@ -302,6 +302,11 @@ pub enum ProviderChildUpdate {
         name: String,
         prompt: String,
     },
+    ClaudeBackground {
+        task: String,
+        summary: String,
+        output: String,
+    },
     TurnStarted {
         turn_id: String,
     },
