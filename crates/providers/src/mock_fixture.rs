@@ -249,6 +249,26 @@ const STREAM_PARAGRAPH: &str = concat!(
 
 pub(crate) const OVERVIEW_STREAM: &str = "tool-overview-stream";
 
+pub(crate) fn large_diff(prompt: &str) -> Option<crate::ProviderEvent> {
+    let bytes = prompt
+        .strip_prefix("emit ")?
+        .strip_suffix(" byte large diff agent stream update")?
+        .parse::<usize>()
+        .ok()
+        .filter(|n| (1..=1_048_576).contains(n))?;
+    let line = "+A synthetic line of a changed file.\n";
+    let mut diff = line.repeat(bytes.div_ceil(line.len()));
+    diff.truncate(bytes);
+    Some(crate::ProviderEvent::Native {
+        kind: "mock_diff".to_owned(),
+        payload: serde_json::json!({
+            "callId": format!("mock-diff:{}", uuid::Uuid::new_v4()),
+            "status": "completed",
+            "unifiedDiff": format!("diff --git a/src/large-diff.ts b/src/large-diff.ts\n{diff}"),
+        }),
+    })
+}
+
 pub(crate) fn overview_stream() -> Vec<crate::ProviderEvent> {
     use crate::ProviderEvent;
     use serde_json::json;

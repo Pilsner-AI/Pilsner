@@ -6,6 +6,7 @@ import {
   installTerminalKeystrokeStressProbe,
   readTerminalKeystrokeStressReport,
   resetTerminalKeystrokeStressProbe,
+  subscribeTerminalLoad,
   type LatencyStats,
 } from "../support/helpers/terminal-probes";
 import { waitForTerminalContent } from "../support/helpers/terminal-perf";
@@ -168,6 +169,9 @@ async function measureAppBurstEcho(input: {
     const terminal = input.harness.terminalSurface(input.page);
     await terminal.press("Control+c");
     await input.page.waitForTimeout(200);
+    // A terminal-only layout has no visible agent timeline. Subscribe on its
+    // own transport so both workloads actually share the measured connection.
+    if (agent) await subscribeTerminalLoad(input.page, agent.id);
     await resetTerminalKeystrokeStressProbe(input.page);
 
     const activeAgentLoadPromise = startAgentLoad === null ? Promise.resolve() : startAgentLoad();

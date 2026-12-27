@@ -378,7 +378,9 @@ fn launch_mock(
             if timed_model.as_deref() == Some(crate::mock_fixture::OVERVIEW_STREAM) {
                 crate::mock_fixture::overview_stream().into()
             } else {
-                VecDeque::new()
+                crate::mock_fixture::large_diff(&request.prompt)
+                    .into_iter()
+                    .collect()
             };
         let mut tasks = fixture
             .todo_stress(&request.prompt)

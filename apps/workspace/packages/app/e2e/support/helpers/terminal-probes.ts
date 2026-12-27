@@ -318,6 +318,7 @@ export async function installTerminalKeystrokeStressProbe(page: Page): Promise<v
       xtermWrites: XtermWriteEvent[];
       appEvents: AppProbeEvent[];
       reset: () => void;
+      subscribe: (agentId: string) => Promise<void>;
       report: (inputText: string) => TerminalKeystrokeStressReport;
     }
 
@@ -347,14 +348,15 @@ export async function installTerminalKeystrokeStressProbe(page: Page): Promise<v
       return decoder.decode(bytes.slice(2));
     }
 
-    function eventDataText(data: unknown): Promise<string | null> {
-      if (typeof data === "string") {
-        return Promise.resolve(data);
-      }
-      if (typeof Blob !== "undefined" && data instanceof Blob) {
-        return data.text();
-      }
-      return Promise.resolve(null);
+    async function eventDataText(data: unknown): Promise<string | null> {
+      if (typeof data === "string") return data;
+      const bytes = await eventDataBytes(data);
+      // This fixture's 256 kB diff fits in one negotiated 512 KiB envelope.
+      if (!bytes || bytes[0] !== 0x31 || bytes[1] !== 1 || bytes[2] !== 0) return null;
+      if (bytes[3] === 3) return decoder.decode(bytes.subarray(4));
+      if (bytes[3] !== 7) return null;
+      const source = new Blob([bytes.slice(4)]).stream();
+      return new Response(source.pipeThrough(new DecompressionStream("deflate-raw"))).text();
     }
 
     function textMessageKind(text: string): string | null {
@@ -428,7 +430,38 @@ export async function installTerminalKeystrokeStressProbe(page: Page): Promise<v
       return values;
     }
 
+    let terminalSocket: WebSocket | undefined;
     const probe: StressProbeState = {
+      async subscribe(agentId) {
+        const socket = terminalSocket;
+        if (!socket || socket.readyState !== WebSocket.OPEN) throw new Error("No active terminal transport");
+        const requestId = crypto.randomUUID();
+        await new Promise<void>((resolve, reject) => {
+          const finish = (error?: Error) => {
+            clearTimeout(timer);
+            socket.removeEventListener("message", onMessage);
+            if (error) reject(error);
+            else resolve();
+          };
+          const onMessage = async (event: MessageEvent) => {
+            const text = await eventDataText(event.data);
+            if (!text?.includes(requestId)) return;
+            const { message } = JSON.parse(text);
+            if (message?.payload?.requestId !== requestId) return;
+            if (message.type !== "agent.timeline.set_subscription.response" ||
+                !message.payload.agentIds?.includes(agentId)) {
+              finish(new Error("Terminal stress timeline was not acknowledged"));
+              return;
+            }
+            finish();
+          };
+          const timer = setTimeout(() => finish(new Error("No timeline acknowledgement")), 10_000);
+          socket.addEventListener("message", onMessage);
+          socket.send(JSON.stringify({type: "session", message: {
+            type: "agent.timeline.set_subscription.request", requestId, agentIds: [agentId],
+          }}));
+        });
+      },
       keydowns: [],
       inputFrames: [],
       outputFrames: [],
@@ -602,6 +635,7 @@ export async function installTerminalKeystrokeStressProbe(page: Page): Promise<v
             if (!bytes || bytes.byteLength < 2 || bytes[0] !== OUTPUT_OPCODE) {
               return;
             }
+            terminalSocket = this;
             probe.outputFrames.push({
               at: performance.now(),
               text: frameText(bytes),
@@ -625,7 +659,19 @@ export async function installTerminalKeystrokeStressProbe(page: Page): Promise<v
 
       send(data: Parameters<WebSocket["send"]>[0]): void {
         const bytes = bytesFrom(data);
-        if (bytes && bytes.byteLength >= 2 && bytes[0] === INPUT_OPCODE) {
+        if (typeof data === "string" && data.includes('"terminal_input"')) {
+          const frame = JSON.parse(data);
+          const message = frame.message;
+          const input = message?.message;
+          if (frame.type === "session" && message?.type === "terminal_input" &&
+              input?.type === "input" && typeof input.data === "string") {
+            probe.inputFrames.push({
+              at: performance.now(),
+              text: input.data,
+              bytes: new TextEncoder().encode(input.data).byteLength,
+            });
+          }
+        } else if (bytes && bytes.byteLength >= 2 && bytes[0] === INPUT_OPCODE) {
           probe.inputFrames.push({
             at: performance.now(),
             text: frameText(bytes),
@@ -684,9 +730,17 @@ export async function installTerminalKeystrokeStressProbe(page: Page): Promise<v
 
 interface TerminalKeystrokeStressProbeWindow {
   __terminalKeystrokeStressProbe: {
+    subscribe: (agentId: string) => Promise<void>;
     reset: () => void;
     report: (text: string) => TerminalKeystrokeStressReport;
   };
+}
+
+export async function subscribeTerminalLoad(page: Page, agentId: string): Promise<void> {
+  await page.evaluate((id) =>
+    (window as unknown as TerminalKeystrokeStressProbeWindow).__terminalKeystrokeStressProbe.subscribe(id),
+    agentId,
+  );
 }
 
 export async function resetTerminalKeystrokeStressProbe(page: Page): Promise<void> {

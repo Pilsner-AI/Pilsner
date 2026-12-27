@@ -75,6 +75,17 @@ pub(super) fn bundled_tool(data: &Value, provider: &str, show_detail: bool) -> O
     let id = payload["callId"].as_str()?;
     let status = payload["status"].as_str()?;
     match data["kind"].as_str()? {
+        "mock_diff"
+            if provider == "mock" && id.starts_with("mock-diff:") && status == "completed" =>
+        {
+            let mut row = tool(provider, id, "edit", status)?;
+            if show_detail {
+                let diff = payload["unifiedDiff"].as_str()?;
+                row["detail"] =
+                    json!({"type":"edit","filePath":"src/large-diff.ts","unifiedDiff":diff});
+            }
+            Some(row)
+        }
         "mock_tool_call"
             if provider == "mock" && id.starts_with("mock-command:") && status == "completed" =>
         {
