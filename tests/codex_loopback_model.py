@@ -65,7 +65,7 @@ def serve(root):
                 item = {"id": f"fc_{serial}", "type": "function_call", "status": "completed",
                         "name": tool_name, "call_id": call_id, "arguments": json.dumps(arguments)}
             with (root / "requests.jsonl").open("a") as journal:
-                print(json.dumps({"marker": marker, "turns": turn_ids,
+                print(json.dumps({"marker": marker, "turns": turn_ids, "model": document.get("model"),
                                   "tool": tool_name, "toolOutput": tool_output}), file=journal)
             response = {"id": f"resp_{serial}", "object": "response",
                         "model": document.get("model"), "created_at": 1,
