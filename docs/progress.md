@@ -32,6 +32,9 @@
   same host and delivered its completion notice to the parent. The synthetic
   journey checked scope denial, credential redaction, revocation, detach and
   archive. See [configuration and verification](evidence/delegation-220.md).
+  A follow-up gated queued notices before claim, verified refusal after
+  revocation or workspace archive, and checked that restart and receipt replay
+  did not revive them. The same fixture exercised launch proof expiration.
 
 ## 2026-12-27 UTC: session recovery, host routing and native controls
 

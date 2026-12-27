@@ -426,8 +426,11 @@ impl Delivery {
             }),
             ..Default::default()
         };
-        let (id, fresh) =
-            db.enqueue_with_parts(&request.caller, &key, &text, Some(&key), &parts)?;
+        let (id, fresh) = if request.delegation.is_some() {
+            db.enqueue_delegated_completion(&request.caller, &key, &text, &parts)?
+        } else {
+            db.enqueue_with_parts(&request.caller, &key, &text, Some(&key), &parts)?
+        };
         if fresh {
             let caller = db.agent(&request.caller)?;
             self.grants.assign_scoped(

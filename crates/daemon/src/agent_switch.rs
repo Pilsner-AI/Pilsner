@@ -304,7 +304,7 @@ impl Host {
                     child_delegations.with_grant(&grant, || {
                         grant.scope.check_child(db, &child)?;
                         grant.scope.check_policy(&principal, policy.as_ref())?;
-                        db.claim_authorized(&aid, &head.id)
+                        db.claim_delegated(&aid, &head.id)
                     })
                 } else {
                     db.claim_authorized(&aid, &head.id)

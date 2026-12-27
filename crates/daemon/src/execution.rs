@@ -182,19 +182,7 @@ impl Host {
                 .providers
                 .get(&a.provider)
                 .and_then(|provider| provider.tools.as_ref());
-            if let Some(token) = token
-                && config.tools.enabled
-                && matches!(
-                    request.provider,
-                    pilsner_providers::Provider::Codex | pilsner_providers::Provider::Acp
-                )
-            {
-                request
-                    .env
-                    .insert(child_delegation::TOKEN_ENV.into(), token.into());
-            }
-            config.tools.inject(&mut request, tools)?;
-            request.env.remove(child_delegation::TOKEN_ENV);
+            config.tools.inject(&mut request, tools, token)?;
         }
         if !a.provider_options.is_empty() && request.provider == pilsner_providers::Provider::Mock {
             let mut fixture = pilsner_providers::MockFixture::parse(&a.provider_options)?;
@@ -496,7 +484,7 @@ impl Host {
                     continue;
                 }
             };
-            let Some((claim, actor, _delegation_launch)) = ready else {
+            let Some((claim, actor, mut delegation_launch)) = ready else {
                 drop(dispatch);
                 let deadline = Instant::now() + IDLE_RUNTIME_TIMEOUT;
                 loop {
@@ -734,6 +722,7 @@ impl Host {
                     continue;
                 }
                 if event.is_terminal() {
+                    drop(delegation_launch.take());
                     jobs.take();
                     // A failed launch emits a terminal event without TurnStarted.
                     self.creation_starts.report(&claim.id, false);

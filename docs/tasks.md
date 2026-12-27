@@ -7,7 +7,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
-| Local cross-workspace child delegation | Active | Wire worker and coordinator | [Delegation](evidence/delegation-220.md) passed scoped creation and finish notices. Verify pending revocation, promotion, restore and browser authority. |
+| Local cross-workspace child delegation | Integration checks | Wire worker and coordinator | The [synthetic Codex journey](evidence/delegation-220.md) covers exact grants, notice delivery, stale proofs, revocation and archive before notice claim, detach, restart and receipt replay. Verify with the integrated host. |
 | M0.08/M0.10 runner and graph | Verified on main | Coordinator | Core run 52017579340 verified the source cache. Run 52020479941 resolved all five Cargo graphs and submitted the snapshot for 0b9e4b15. |
 | M9.10 Community requalification | Active | Coordinator | Verified 7,317 files and 169 journeys at 940cd6c0. Export 280423f0 starts with 7,329 exact files and 29 independent manifests. Recheck after the schema fixture corrections. |
 | M2/M3 child agents | Active | Browser and wire workers | Cross-project UI, same-host completion counts and local tab cases passed. Verify native parent grants, background jobs and model recovery. |

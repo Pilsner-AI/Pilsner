@@ -140,6 +140,7 @@ impl Scope {
 struct Launch {
     digest: [u8; 32],
     scopes: Vec<Grant>,
+    valid: bool,
 }
 
 #[derive(Clone, Default)]
@@ -164,6 +165,12 @@ impl Drop for ActiveLaunch {
 }
 
 impl Launches {
+    pub fn invalidate(&self) {
+        for launch in self.0.lock().unwrap().values_mut() {
+            launch.valid = false;
+        }
+    }
+
     pub fn active(&self, agent: &str) -> bool {
         self.0.lock().unwrap().contains_key(agent)
     }
@@ -179,10 +186,14 @@ impl Launches {
             uuid::Uuid::new_v4().simple()
         ));
         let digest = Sha256::digest(value.as_bytes()).into();
-        self.0
-            .lock()
-            .unwrap()
-            .insert(a.id.clone(), Launch { digest, scopes });
+        self.0.lock().unwrap().insert(
+            a.id.clone(),
+            Launch {
+                digest,
+                scopes,
+                valid: true,
+            },
+        );
         (
             value,
             ActiveLaunch {
@@ -202,7 +213,7 @@ impl Launches {
         let launches = self.0.lock().unwrap();
         let grant = launches
             .get(&scope.parent_agent_id)
-            .filter(|launch| bool::from(launch.digest.ct_eq(&digest)))
+            .filter(|launch| launch.valid && bool::from(launch.digest.ct_eq(&digest)))
             .and_then(|launch| launch.scopes.iter().find(|grant| &grant.scope == scope))
             .cloned()
             .context("active launch proof required")?;
@@ -217,9 +228,9 @@ impl Launches {
     ) -> Result<T> {
         let launches = self.0.lock().unwrap();
         ensure!(
-            launches
-                .get(&grant.scope.parent_agent_id)
-                .is_some_and(|launch| bool::from(launch.digest.ct_eq(&proof.digest))),
+            launches.get(&grant.scope.parent_agent_id).is_some_and(
+                |launch| launch.valid && bool::from(launch.digest.ct_eq(&proof.digest))
+            ),
             "active launch proof required"
         );
         action()

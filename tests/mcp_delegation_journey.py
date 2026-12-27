@@ -15,14 +15,14 @@ SCRIPT = Path(__file__).resolve()
 TOKEN = "PILSNER_CHILD_DELEGATION_TOKEN"
 
 
-def invoke(server, arguments):
+def invoke(server, arguments, *, name="create_agent"):
     rows = [
         {"id": 1, "method": "initialize", "params": {
             "protocolVersion": "2025-06-18", "capabilities": {},
             "clientInfo": {"name": "delegation-fixture", "version": "1"},
         }},
         {"id": 2, "method": "tools/call", "params": {
-            "name": "create_agent", "arguments": arguments,
+            "name": name, "arguments": arguments,
         }},
     ]
     output = subprocess.run(
@@ -56,7 +56,9 @@ def provider(root):
         if method == "initialize":
             response = {"userAgent": "codex/0.159.0"}
         elif method in ("thread/start", "thread/resume"):
-            server = params.get("config", {}).get("mcp_servers", {}).get("pilsner")
+            servers = params.get("config", {}).get("mcp_servers", {})
+            server = servers.get("pilsner")
+            assert all(TOKEN not in cfg.get("env", {}) for name, cfg in servers.items() if name != "pilsner")
             thread = params.get("threadId", thread)
             response = {"thread": {"id": thread}}
         elif method == "turn/start":
@@ -79,6 +81,20 @@ def provider(root):
                         "initialPrompt": command["childPrompt"], "idempotencyKey": name,
                     })
                     (root / f"{name}.json").write_text(json.dumps(result))
+            if prompt.startswith("capture "):
+                name = prompt.removeprefix("capture ")
+                assert server is not None and TOKEN in server["env"]
+                with (root / f"{name}.private").open("x") as capture:
+                    os.fchmod(capture.fileno(), 0o600)
+                    json.dump(server, capture)
+                wait_for(lambda: (root / f"release-{name}").exists(), "launch capture was not released")
+                if name == "failed-launch":
+                    sys.exit(13)
+            if prompt.startswith("gate "):
+                name = prompt.removeprefix("gate ")
+                wait_for(lambda: (root / f"release-{name}").exists(), "turn gate was not released")
+            if prompt.startswith("Agent completion notice:") or "require-unprivileged-turn" in prompt:
+                assert server is not None and TOKEN not in server["env"]
             if not prompt.startswith("hold"):
                 finish("completed")
             continue
@@ -121,6 +137,7 @@ def exercise(binary, root):
         "HOME": str(root), "PATH": os.defpath, "LANG": "C.UTF-8",
         "TMPDIR": tempfile.gettempdir(), "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": os.devnull, "TOKIO_WORKER_THREADS": "2",
+        TOKEN: "ambient-synthetic-value",
     }
 
     def cli(*args, accepted=True):
@@ -156,7 +173,10 @@ def exercise(binary, root):
     with FixtureHost(binary, home, env) as host:
         host.start()
         source, target, other = [cli("workspace", "create", cwd)["id"] for cwd in directories]
-        parent = rpc("agent.create", workspaceId=source, provider="codex", title="Parent")["id"]
+        parent = rpc(
+            "agent.create", workspaceId=source, provider="codex", title="Parent",
+            mcpServers={"separate": {"type": "stdio", "command": "/bin/false", "env": {"FIXTURE": "1"}}},
+        )["id"]
 
         def grant(enabled, trusted=None):
             config["trustedWorkspaces"] = [source, target, other] if trusted is None else trusted
@@ -171,6 +191,15 @@ def exercise(binary, root):
                 "targets": targets, "childPrompt": child_prompt,
             }))
             idle(parent)
+
+        def start_capture(name):
+            rpc("agent.send", id=parent, prompt=f"capture {name}")
+            path = root / f"{name}.private"
+            return wait_for(lambda: json.loads(path.read_text()) if path.exists() and path.stat().st_size else None,
+                            "no bundled MCP configuration captured")
+
+        def release(name):
+            (root / f"release-{name}").touch()
 
         delegate("Remote denied", **{"Default-denied": target})
         assert result("Default-denied")["isError"]
@@ -195,6 +224,41 @@ def exercise(binary, root):
         wait_for(lambda: any(p.startswith(notice) for p in prompts(parent)), "missing cross-workspace notice")
         logs = rpc("agent.logs", id=parent)
         assert any(row["data"].get("text") == "credential:[redacted]" for row in logs), logs
+        idle(parent)
+
+        sibling = rpc("agent.create", workspaceId=source, provider="codex", title="Sibling")["id"]
+        old_server = start_capture("old-launch")
+        probe = {
+            "workspaceId": target, "provider": "codex/fixture", "title": "Proof control",
+            "initialPrompt": "proof control", "notifyOnFinish": False,
+        }
+        control_child = invoke(old_server, probe)["structuredContent"]["agentId"]
+        idle(control_child)
+        copied = {**old_server, "env": {**old_server["env"], "PILSNER_AGENT_ID": sibling}}
+        assert invoke(copied, {**probe, "title": "Wrong parent"})["isError"]
+        release("old-launch")
+        idle(parent)
+        assert invoke(old_server, {**probe, "title": "Completed launch"})["isError"]
+        failed_server = start_capture("failed-launch")
+        release("failed-launch")
+        wait_for(lambda: rpc("agent.get", id=parent)["status"] == "error", "provider exit was not recorded")
+        assert invoke(failed_server, {**probe, "title": "Exited launch"})["isError"]
+        active_server = start_capture("changed-launch")
+        assert invoke(old_server, {**probe, "title": "New launch, old proof"})["isError"]
+        config["tools"]["enabled"] = False
+        assert "tools" in grant(True)["appliedPaths"]
+        assert invoke(active_server, {**probe, "title": "Disabled issuer"})["isError"]
+        config["tools"]["enabled"] = True
+        assert "tools" in grant(True)["appliedPaths"]
+        assert invoke(active_server, {**probe, "title": "Re-enabled issuer"})["isError"]
+        release("changed-launch")
+        idle(parent)
+
+        rpc("mcp.agent.send", workspace=source, agent=sibling, args={
+            "agentId": parent, "prompt": "require-unprivileged-turn", "notifyOnFinish": False,
+        })
+        wait_for(lambda: any("require-unprivileged-turn" in p for p in prompts(parent)),
+                 "attributed turn did not start")
         idle(parent)
 
         delegate("hold: wait for revocation", **{"Revoked-child": target})
@@ -228,12 +292,58 @@ def exercise(binary, root):
         assert result("Archived-target")["isError"]
         assert rpc("workspace.restore", id=target)["archived"] is False
 
+        def queued_notice(tag):
+            child_gate, parent_gate = f"child-{tag}", f"parent-{tag}"
+            title = f"Queued-{tag}"
+            delegate(f"gate {child_gate}", **{title: target})
+            queued_child = result(title)["structuredContent"]["agentId"]
+            wait_for(lambda: f"gate {child_gate}" in prompts(queued_child), "child gate did not start")
+            rpc("agent.send", id=parent, prompt=f"gate {parent_gate}")
+            wait_for(lambda: f"gate {parent_gate}" in prompts(parent), "parent gate did not start")
+            release(child_gate)
+            pending = wait_for(lambda: next((
+                row for row in rpc("queue.list", id=parent) if queued_child in row["prompt"]
+            ), None), "finish notice was not admitted into the busy parent's queue")
+            assert not pending["held"]
+            return title, child_gate, parent_gate, queued_child, pending["id"]
+
+        def assert_immutable(message):
+            rpc("queue.edit", accepted=False, id=parent, messageId=message, prompt="Do not dispatch")
+            rpc("queue.promote", accepted=False, id=parent, messageId=message)
+
+        title, child_gate, parent_gate, queued_revoked, message = queued_notice("revocation")
+        assert_immutable(message)
+        grant(False)
+        grant(True)
+        release(parent_gate)
+        wait_for(lambda: any(row["id"] == message and row["held"] for row in rpc("queue.list", id=parent)),
+                 "revoked queued notice was not held")
+        assert_immutable(message)
+        host.restart()
+        assert_immutable(message)
+        (root / f"{title}.json").unlink()
+        delegate(f"gate {child_gate}", **{title: target})
+        assert result(title)["structuredContent"]["agentId"] == queued_revoked
+        assert prompts(queued_revoked) == [f"gate {child_gate}"], "receipt recovery repeated the child turn"
+        assert [row["id"] for row in rpc("queue.list", id=parent) if queued_revoked in row["prompt"]] == [message]
+        rpc("queue.remove", id=parent, messageId=message)
+
+        _, _, parent_gate, queued_archived, message = queued_notice("archive")
+        assert rpc("workspace.archive", id=target)["archived"] is True
+        release(parent_gate)
+        wait_for(lambda: any(row["id"] == message and row["held"] for row in rpc("queue.list", id=parent)),
+                 "archived child's queued notice was not held")
+        assert rpc("workspace.restore", id=target)["archived"] is False
+        assert_immutable(message)
+        rpc("queue.remove", id=parent, messageId=message)
+
         delegate("control child", **{"Control-child": target})
         control = result("Control-child")["structuredContent"]["agentId"]
         wait_for(lambda: any(control in p for p in prompts(parent)), "missing control notice")
         notices = [p for p in prompts(parent) if p.startswith("Agent completion notice:")]
-        assert all(agent not in notice for agent in (revoked, detached, survivor) for notice in notices)
-        print("PASS: scoped MCP child creation and notices, token redaction, revocation, detach and archive")
+        assert all(agent not in notice for agent in (revoked, detached, survivor, queued_revoked, queued_archived)
+                   for notice in notices)
+        print("PASS: scoped MCP child creation, private launch proof expiry, revocation and archive before notice dispatch, and receipt recovery")
 
 
 if __name__ == "__main__":

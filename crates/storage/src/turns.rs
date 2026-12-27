@@ -5,6 +5,21 @@ use serde_json::json;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+const DELEGATED_MESSAGE_KIND: &str = "msg_delegated";
+
+fn message_kind(delegated: bool) -> &'static str {
+    if delegated {
+        DELEGATED_MESSAGE_KIND
+    } else {
+        "msg"
+    }
+}
+
+fn delegated_message(id: &str) -> bool {
+    id.strip_prefix(DELEGATED_MESSAGE_KIND)
+        .is_some_and(|rest| rest.starts_with('_'))
+}
+
 /// Elapsed work inside the transaction, split at the commit boundary.
 #[derive(Default)]
 pub struct TurnWriteTiming {
@@ -693,7 +708,8 @@ impl Store {
                 )?;
             }
             if let Some(text) = initial {
-                let message = pilsner_domain::id("msg");
+                let message =
+                    pilsner_domain::id(message_kind(delegated_source_workspace.is_some()));
                 parts.insert(&tx, &message, &id, text, client_id)?;
                 if key.starts_with("automation-") {
                     tx.execute(
@@ -742,6 +758,23 @@ impl Store {
         self.enqueue_with_intent(agent, key, prompt, client_id, parts, None)
     }
 
+    pub fn enqueue_delegated_completion(
+        &mut self,
+        agent: &str,
+        key: &str,
+        prompt: &str,
+        parts: &PromptParts,
+    ) -> Result<(String, bool)> {
+        ensure!(
+            matches!(
+                parts.turn_trigger,
+                Some(TurnTrigger::AgentCompletion { .. })
+            ),
+            "missing delegated completion trigger"
+        );
+        self.enqueue_inner(agent, key, prompt, Some(key), (parts, None, true), None)
+    }
+
     pub fn enqueue_with_intent(
         &mut self,
         agent: &str,
@@ -751,7 +784,7 @@ impl Store {
         parts: &PromptParts,
         intent: Option<&str>,
     ) -> Result<(String, bool)> {
-        self.enqueue_inner(agent, key, prompt, client_id, (parts, intent), None)
+        self.enqueue_inner(agent, key, prompt, client_id, (parts, intent, false), None)
     }
 
     pub fn enqueue_with_intent_timed(
@@ -769,7 +802,7 @@ impl Store {
             key,
             prompt,
             client_id,
-            (parts, intent),
+            (parts, intent, false),
             Some(&mut timing),
         )?;
         Ok((result, timing))
@@ -781,13 +814,13 @@ impl Store {
         key: &str,
         prompt: &str,
         client_id: Option<&str>,
-        (parts, intent): (&PromptParts, Option<&str>),
+        (parts, intent, delegated): (&PromptParts, Option<&str>, bool),
         timing: Option<&mut TurnWriteTiming>,
     ) -> Result<(String, bool)> {
         let body = prompt_receipt_body(agent, prompt, client_id, parts, intent)?;
         let started = timing.is_some().then(Instant::now);
         let tx = self.0.transaction()?;
-        let (id, new) = receipt(&tx, "message", key, &body, "msg")?;
+        let (id, new) = receipt(&tx, "message", key, &body, message_kind(delegated))?;
         if new {
             if let Some(client) = client_id {
                 ensure!(!tx.prepare("SELECT 1 FROM queue WHERE agent_id=?1 AND coalesce(client_id,id)=?2 AND dispatch!='imported'")?.exists(params![agent,client])?,"client message already queued");
@@ -938,6 +971,12 @@ impl Store {
         text: Option<&str>,
     ) -> Result<bool> {
         self.queue_revision(agent)?;
+        // An owner can discard the entry or write a new prompt. Editing or
+        // promoting this entry cannot stand in for the original delegation.
+        ensure!(
+            change == "remove" || !delegated_message(msg),
+            "delegated prompts can only be discarded"
+        );
         let tx = self.0.transaction()?;
         ensure!(
             tx.prepare("SELECT 1 FROM queue WHERE agent_id=?1 AND id=?2 AND dispatch='pending'")?
@@ -1029,24 +1068,32 @@ impl Store {
     }
     pub fn claim(&mut self, agent: &str) -> Result<Option<(String, Event)>> {
         Ok(self
-            .claim_inner(agent, false, None)?
+            .claim_inner(agent, false, None, false)?
             .map(|p| (p.text, p.event)))
     }
     pub fn claim_with_parts(&mut self, agent: &str) -> Result<Option<ClaimedPrompt>> {
-        self.claim_inner(agent, true, None)
+        self.claim_inner(agent, true, None, false)
     }
     pub fn claim_authorized(
         &mut self,
         agent: &str,
         expected: &str,
     ) -> Result<Option<ClaimedPrompt>> {
-        self.claim_inner(agent, true, Some(expected))
+        self.claim_inner(agent, true, Some(expected), false)
+    }
+    pub fn claim_delegated(
+        &mut self,
+        agent: &str,
+        expected: &str,
+    ) -> Result<Option<ClaimedPrompt>> {
+        self.claim_inner(agent, true, Some(expected), true)
     }
     fn claim_inner(
         &mut self,
         agent: &str,
         accept_parts: bool,
         expected: Option<&str>,
+        delegated: bool,
     ) -> Result<Option<ClaimedPrompt>> {
         let tx = self.0.transaction()?;
         if tx
@@ -1082,6 +1129,10 @@ impl Store {
         ensure!(
             expected.is_none_or(|id| id == msg),
             "queue head changed during authorization"
+        );
+        ensure!(
+            delegated_message(&msg) == delegated,
+            "queued prompt requires its original delegation"
         );
         let parts = PromptParts {
             attachments: serde_json::from_str(&attachments)?,
@@ -1217,6 +1268,10 @@ impl Store {
         attributed: bool,
         strict: bool,
     ) -> Result<(String, String, Option<Value>)> {
+        ensure!(
+            !delegated_message(msg),
+            "delegated prompts cannot steer another turn"
+        );
         let tx = self.0.transaction()?;
         let (text,client,sender):(String,String,Option<String>)=tx.query_row(
             "UPDATE queue SET dispatch='steering' WHERE agent_id=?1 AND id=?2 AND dispatch='pending' AND held=?4

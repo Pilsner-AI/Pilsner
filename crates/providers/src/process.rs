@@ -69,7 +69,10 @@ pub(crate) fn provider_command(
         }
     });
     let mut cmd = Command::new(resolved);
-    cmd.current_dir(&cwd).envs(&request.env).kill_on_drop(true);
+    cmd.current_dir(&cwd)
+        .envs(&request.env)
+        .env_remove("PILSNER_CHILD_DELEGATION_TOKEN")
+        .kill_on_drop(true);
     Ok((cmd, program))
 }
 

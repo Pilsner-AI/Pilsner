@@ -191,6 +191,9 @@ impl Host {
         if current.usage != next.usage {
             self.replace_usage_service(next.usage.enabled);
         }
+        if current.tools != next.tools || current.providers != next.providers {
+            self.child_launches.invalidate();
+        }
         self.child_delegations.update(&next);
         *current = next;
         self.publish_idle_runtime_cleanup(current.idle_runtime_cleanup);

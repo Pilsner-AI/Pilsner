@@ -129,6 +129,7 @@ impl Tools {
         &self,
         request: &mut pilsner_providers::LaunchRequest,
         provider_tools: Option<&ProviderTools>,
+        delegation_token: Option<&str>,
     ) -> Result<()> {
         use pilsner_providers::Provider;
 
@@ -176,7 +177,7 @@ impl Tools {
             }
         }
         let mut scope = serde_json::Map::new();
-        if let Some(token) = request.env.remove(crate::child_delegation::TOKEN_ENV)
+        if let Some(token) = delegation_token
             && !args.iter().any(|arg| {
                 arg == "--disable-orchestration"
                     || arg == "--disable-provider-catalog"

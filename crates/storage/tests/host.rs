@@ -153,6 +153,7 @@ fn private_mcp_servers_survive_backup_restart_and_never_project() -> anyhow::Res
         instructions: None,
         mcp_servers: Some(&servers),
         environment: None,
+        ..Default::default()
     };
     let (agent, created) = db.create_agent_with_launch(
         "mcp-private",
@@ -332,6 +333,7 @@ fn launch_environment_is_bound_to_one_provider_and_one_receipt() -> anyhow::Resu
             mcp_servers: None,
             environment: Some(&values),
             tool_policy: None,
+            ..Default::default()
         },
     )?;
     assert!(new);
@@ -1165,6 +1167,59 @@ fn queue_revision_survives_restart_and_every_visible_mutation() -> anyhow::Resul
 }
 
 #[test]
+fn delegated_initial_prompt_needs_scoped_claim_and_cannot_be_revived_on_recovery()
+-> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("host.db");
+    let mut db = Store::open(&path)?;
+    let parent = prepare(&mut db)?;
+    let mut target = db.workspace(&parent.workspace_id)?;
+    target.id.clear();
+    target.cwd = dir.path().display().to_string();
+    let target = db.create_workspace("delegated-target", target)?;
+    let mut draft = parent.clone();
+    draft.id.clear();
+    draft.workspace_id = target.id;
+    draft.parent_id = Some(parent.id);
+    let create = |db: &mut Store| {
+        db.create_agent_with_launch(
+            "delegated-child",
+            draft.clone(),
+            Some("initial delegated prompt"),
+            None,
+            &PromptParts::default(),
+            LaunchSettings {
+                delegated_source_workspace: Some(&parent.workspace_id),
+                ..Default::default()
+            },
+        )
+    };
+    let (child, fresh) = create(&mut db)?;
+    assert!(fresh);
+    let message = db.pending(&child.id)?.remove(0).id;
+    assert!(db.claim_authorized(&child.id, &message).is_err());
+    drop(db);
+    let mut db = Store::open(&path)?;
+    db.recover()?;
+    let (replayed, fresh) = create(&mut db)?;
+    assert!(!fresh);
+    assert_eq!(replayed.id, child.id);
+    assert!(db.pending(&child.id)?[0].held);
+    assert!(db.claim_delegated(&child.id, &message)?.is_none());
+    assert!(
+        db.update_pending(&child.id, &message, "promote", None)
+            .is_err()
+    );
+    assert!(
+        db.update_pending(&child.id, &message, "edit", Some("changed"))
+            .is_err()
+    );
+    db.update_pending(&child.id, &message, "remove", None)?;
+    assert!(db.pending(&child.id)?.is_empty());
+    Ok(())
+}
+
+#[test]
 fn rejected_steer_can_dispatch_but_ambiguous_steer_stays_held() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let mut db = Store::open(&dir.path().join("host.db"))?;
@@ -1361,6 +1416,7 @@ fn selected_agent_identity_survives_replay_removal_and_legacy_aliases() -> anyho
                 mcp_servers: None,
                 environment: None,
                 tool_policy: None,
+                ..Default::default()
             },
         )
     };
