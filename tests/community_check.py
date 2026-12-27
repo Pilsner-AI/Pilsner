@@ -18,6 +18,7 @@ JOURNEYS = (
     "hub_trigger_outputs_journey --options", "hub_trigger_outputs_journey --named-target",
     "hub_trigger_outputs_journey --implicit-replies",
     "hub_trigger_outputs_journey --mapped-steering",
+    "hub_trigger_outputs_journey --worktree",
     "hub_sequence_journey --finish-execution-mcp",
     "daemon_status_cli_journey", "daemon_config_cli_journey", "daemon_settings_journey",
     "host_logging_journey", "host_deployment_journey",
