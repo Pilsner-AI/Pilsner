@@ -63,7 +63,6 @@ test.describe("Waiting on background work", () => {
   });
 
   test("the agent's tab shows waiting, not running, once its turn has ended", async ({ page }) => {
-    test.skip(rustHost, "The Rust mock provider does not start background shell commands");
     // The app opens after the agent exists, so the command must outlast a slow startup.
     const subject = await seedBackgroundShellAgent("Tab subject", 90_000);
     seeded.push(subject);
@@ -79,7 +78,6 @@ test.describe("Waiting on background work", () => {
   test("the row shows the waiting mark at a steady height, then the unread dot when the command ends", async ({
     page,
   }) => {
-    test.skip(rustHost, "The Rust mock provider does not start background shell commands");
     const other = await seedMockAgentWorkspace({
       repoPrefix: "waiting-status-other-",
       title: "Other agent",
@@ -109,7 +107,6 @@ test.describe("Waiting on background work", () => {
   test("status grouping files the row under Waiting, then under Ready to review", async ({
     page,
   }) => {
-    test.skip(rustHost, "The Rust mock provider does not start background shell commands");
     const other = await seedMockAgentWorkspace({
       repoPrefix: "waiting-status-other-",
       title: "Other agent",
@@ -139,7 +136,6 @@ test.describe("Waiting on background work", () => {
   test("the row counts the background work, never changes height, and follows the Waiting count toggle", async ({
     page,
   }) => {
-    test.skip(rustHost, "The Rust mock provider does not start background shell commands");
     const other = await seedMockAgentWorkspace({
       repoPrefix: "waiting-status-other-",
       title: "Other agent",
@@ -204,7 +200,6 @@ test.describe("Waiting on background work", () => {
   test("the subagent pill counts a child that only waits on background work as waiting", async ({
     page,
   }) => {
-    test.skip(rustHost, "The Rust mock provider does not start background shell commands");
     const workspace = await seedWorkspace({ repoPrefix: "waiting-status-pill-" });
     try {
       const agents = await seedParentWithSubagent(workspace, {
