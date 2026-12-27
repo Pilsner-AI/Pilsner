@@ -732,10 +732,14 @@ async fn serve_inner(
         diagnostics.report();
     }
     final_checkpoint?;
+    // The replacement initializes its rotation counter from the active log's
+    // length. Finish the old writer before advertising that the home is free.
+    if result.is_ok() {
+        operational_log::stopped();
+    }
     let _ = fs::remove_file(runtime.join("endpoint.json"));
     drop(lock);
     result?;
-    operational_log::stopped();
     let restart = host
         .restart
         .lock()

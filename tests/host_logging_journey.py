@@ -92,7 +92,8 @@ def exercise(binary, root):
         events = []
         for entry in reversed(expected):
             assert stat.S_IMODE(entry.stat().st_mode) == 0o600
-            assert entry.stat().st_size <= 256
+            size = entry.stat().st_size
+            assert size <= 256, (entry.name, size)
             data = entry.read_text()
             assert not any(value in data for value in (secret, str(home), started["listen"]))
             for line in data.splitlines():
