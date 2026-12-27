@@ -18,3 +18,10 @@ because the previously running Pilsner243 emulator had exited before the
 retry (`adb: device emulator-5700 not found`). Therefore this repair
 qualifies the dependency blocker only; it does not claim pairing or device
 behavior. No source workaround was added and no package was published.
+
+A guarded AVD relaunch was attempted from the SSD SDK with
+`emulator -avd Pilsner243 -port 5700`. The SDK refused the launch because
+the existing Pilsner243 emulator process still owned that AVD:
+`FATAL: Running multiple emulators with the same AVD is an experimental
+feature. Please use -read-only`. The launcher-isolated ADB namespace then
+reported no `emulator-5700` device. Pair-device was therefore not run.
