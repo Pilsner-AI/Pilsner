@@ -1,5 +1,5 @@
 use anyhow::Result;
-use pilsner_storage::Store;
+use pilsner_storage::{MergedHead, Store};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -56,6 +56,70 @@ struct Visibility<'a> {
 
 fn project(db: &Connection) -> Result<()> {
     db.execute("INSERT INTO projects(id,name,root,kind) VALUES ('project','Project fixture','/synthetic','directory')", [])?;
+    Ok(())
+}
+
+#[test]
+fn merge_archive_latches_after_restore_and_reopen_but_later_merge_can_archive() -> Result<()> {
+    let mut f = Fixture::new()?;
+    f.workspace("managed", "Managed fixture", false)?;
+    f.agent(
+        "managed",
+        "agent",
+        "Archive candidate",
+        Visibility::default(),
+    )?;
+    f.sql.execute_batch(
+        "UPDATE workspaces SET kind='worktree',archived=0,archived_at=NULL;
+         UPDATE agents SET archived=0,archived_at=NULL;",
+    )?;
+    let workspace = f.store.workspace("managed")?;
+    let merge = MergedHead {
+        repository: "Github:github.com/fixture/repo".into(),
+        change_number: 26,
+        head_sha: "a".repeat(40),
+    };
+    let (prompt, _) = f
+        .store
+        .enqueue("agent", "paused-queue", "Keep queued work")?;
+    assert!(
+        f.store
+            .archive_merged_workspace(&workspace, &merge, |_| Ok(()))?
+            .is_none()
+    );
+    f.sql.execute("DELETE FROM queue WHERE id=?1", [prompt])?;
+    f.sql
+        .execute("UPDATE agents SET status='idle' WHERE id='agent'", [])?;
+    assert!(
+        f.store
+            .archive_merged_workspace(&workspace, &merge, |_| anyhow::bail!("denied"))
+            .is_err()
+    );
+    assert!(!f.store.workspace("managed")?.archived);
+    assert_eq!(
+        f.store
+            .archive_merged_workspace(&workspace, &merge, |_| Ok(()))?,
+        Some(vec!["agent".into()]),
+    );
+    assert!(f.store.agent("agent")?.archived);
+    f.store.archive_workspace("managed", false)?;
+    drop(f.store);
+    f.store = Store::open(&f.path)?;
+    assert!(!f.store.agent("agent")?.archived);
+    assert!(
+        f.store
+            .archive_merged_workspace(&workspace, &merge, |_| Ok(()))?
+            .is_none()
+    );
+    let later = MergedHead {
+        head_sha: "b".repeat(40),
+        ..merge
+    };
+    assert!(
+        f.store
+            .archive_merged_workspace(&workspace, &later, |_| Ok(()))?
+            .is_some()
+    );
     Ok(())
 }
 

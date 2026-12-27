@@ -664,6 +664,7 @@ async fn serve_inner(
     let completion_monitor = tokio::spawn(host.clone().wake_completion_callers(completion_calls));
     let service_monitor = tokio::spawn(host.clone().watch_scripts());
     let forge_monitor = tokio::spawn(host.clone().poll_watches());
+    let merge_archive_monitor = tokio::spawn(wire::forge::poll_auto_archive(host.clone()));
     let background_monitor = tokio::spawn(host.clone().poll_background_work());
     let tailscale_monitor = tokio::spawn(tailscale::Controller::monitor(host.clone()));
     operational_log::ready();
@@ -717,6 +718,7 @@ async fn serve_inner(
     completion_monitor.await?;
     service_monitor.await?;
     forge_monitor.await?;
+    merge_archive_monitor.await?;
     background_monitor.await?;
     tailscale_monitor.await?;
     relay.await??;

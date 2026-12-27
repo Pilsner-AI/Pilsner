@@ -96,6 +96,164 @@ fn summary(w: &Workspace, fields: &Value) -> Value {
 }
 
 impl Host {
+    pub(crate) async fn archive_after_merge(
+        self: &Arc<Self>,
+        principal: &Principal,
+        workspace: Workspace,
+        revision: &str,
+        status: &Value,
+    ) -> Result<()> {
+        if principal.origin != Origin::Local
+            || principal.session.is_some()
+            || self.remote_listener
+            || workspace.archived
+            || !wire::managed::is_managed(&self.home, &workspace)
+            || status["isMerged"] != true
+        {
+            return Ok(());
+        }
+        let config = self.config.read().await;
+        if !config.auto_archive_after_merge || config.forge_revision != revision {
+            return Ok(());
+        }
+        drop(config);
+
+        let binding = json!({"id":workspace.id,"workspaceId":workspace.id,
+            "projectId":workspace.project_id,"cwd":workspace.cwd});
+        principal.check(self.policy.as_ref(), "workspace.archive", &binding)?;
+        // Prevent terminal admission, worktree lifecycle, and script setup from
+        // starting against the original path while we commit the archive.
+        let _terminal_gate = self.terminal_admission.write().await;
+        let mut ports = self.script_ports.lock().await;
+        self.setup_runs.ensure_idle(&workspace.id).await?;
+        if let Some(terminal) = self.existing_worker().await? {
+            ensure!(
+                !terminal
+                    .list_scripts(&workspace.id)
+                    .await?
+                    .iter()
+                    .any(|run| run.running),
+                "workspace has active scripts"
+            );
+            ensure!(
+                !terminal
+                    .list()
+                    .await?
+                    .iter()
+                    .any(|item| item.exit_code.is_none()
+                        && (self.terminals.bound_workspace(item).as_deref()
+                            == Some(&workspace.id)
+                            || item.cwd.starts_with(&workspace.cwd))),
+                "workspace has live terminals"
+            );
+        }
+        let checkout = retirement::Checkout::prepare(self, &workspace).await?;
+        let scope = crate::checkout_scope::Scope::resolve(
+            self,
+            workspace.cwd.clone(),
+            Some(workspace.id.clone()),
+        )
+        .await?;
+        let head_sha = status["headSha"].as_str().context("missing merged head")?;
+        let branch = status["headRefName"]
+            .as_str()
+            .context("missing merged branch")?;
+        let forge = self.config.read().await.forge.clone();
+        let repository = forge.watch_repository(Path::new(&workspace.cwd)).await?;
+        if status["repositoryHost"] != repository.host()
+            || status["projectPath"] != repository.project_path()
+            || status["forge"] != json!(repository.forge())
+        {
+            return Ok(());
+        }
+        let head = pilsner_storage::MergedHead {
+            repository: format!(
+                "{:?}:{}/{}",
+                repository.forge(),
+                repository.host(),
+                repository.project_path()
+            ),
+            change_number: status["number"]
+                .as_i64()
+                .context("invalid change request number")?,
+            head_sha: head_sha.to_owned(),
+        };
+        if !pilsner_workspace_bridge::history::matches_clean_head(
+            &scope.root,
+            &scope.blocked,
+            branch,
+            head_sha,
+        )
+        .await?
+        {
+            return Ok(());
+        }
+        let config = self.config.read().await;
+        if !config.auto_archive_after_merge
+            || config.forge_revision != revision
+            || *self.stop.borrow()
+        {
+            return Ok(());
+        }
+        let stored = workspace.clone();
+        let principal = principal.clone();
+        let policy = self.policy.clone();
+        let host = self.clone();
+        let presence = self.presence.clone();
+        let completion = self.completion.clone();
+        let archived = self
+            .db
+            .call(move |db| {
+                let ids = db.archive_merged_workspace(&stored, &head, |agent| {
+                    ensure!(
+                        !presence.agent_is_focused(agent)
+                            && host.background.summary(agent).is_none(),
+                        "workspace has an agent in use"
+                    );
+                    let mut scope = binding.clone();
+                    scope["id"] = json!(agent);
+                    scope["agentId"] = json!(agent);
+                    principal.check(policy.as_ref(), "agent.archive", &scope)
+                })?;
+                if ids.is_some() {
+                    completion.archive_workspace(&stored.id);
+                }
+                Ok(ids)
+            })
+            .await?;
+        drop(config);
+        let Some(agents) = archived else {
+            return Ok(());
+        };
+        ports.clear(&workspace.id);
+        self.config
+            .write()
+            .await
+            .tunnels
+            .close_workspace(&workspace.id)
+            .await;
+        // Everything in the checkout is retained intact. A move error still
+        // leaves a recoverable archived workspace at its original location.
+        let relocation = checkout.relocate().await;
+        let _ = self
+            .events
+            .send(json!({"workspaceChanged":workspace.id,"archiveChanged":"workspaces"}));
+        for agent in &agents {
+            let _ = self
+                .events
+                .send(json!({"agentId":agent,"kind":"agent_archived"}));
+        }
+        if !agents.is_empty() {
+            let _ = self
+                .events
+                .send(json!({"workspaceChanged":workspace.id,"archiveChanged":"agents"}));
+        }
+        let evicted = self.index.evict(&workspace.id).await;
+        relocation?;
+        evicted?;
+        Ok(())
+    }
+
     pub(super) async fn workspace_action(
         self: &Arc<Self>,
         principal: &Principal,

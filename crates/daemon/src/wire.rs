@@ -21,7 +21,7 @@ mod directory_versions;
 mod editors;
 mod file_stream;
 mod finish;
-mod forge;
+pub(super) mod forge;
 mod forge_write;
 mod hello;
 #[cfg(unix)]

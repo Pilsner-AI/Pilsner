@@ -6,8 +6,74 @@ use anyhow::{Context, Result, ensure};
 use pilsner_forge::ForgeBridge;
 use serde_json::{Value, json};
 use std::sync::Arc;
+use std::time::Duration;
 
 const PR: &str = "checkout_pr_status_request";
+
+pub(crate) async fn poll_auto_archive(host: Arc<Host>) {
+    if host.remote_listener {
+        return;
+    }
+    let actor = Principal {
+        origin: crate::access::Origin::Local,
+        session: None,
+    };
+    let mut stop = host.stop.subscribe();
+    let mut ticks = tokio::time::interval(Duration::from_secs(30));
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut after = String::new();
+    loop {
+        tokio::select! {
+            biased;
+            _ = stop.wait_for(|stopped| *stopped) => return,
+            _ = ticks.tick() => {}
+        }
+        let config = host.config.read().await;
+        if !config.auto_archive_after_merge || !config.forge.watch_enabled() {
+            after.clear();
+            continue;
+        }
+        drop(config);
+        let cursor = after.clone();
+        let Ok(rows) = host.db.call(move |db| db.merge_archive_scan(&cursor)).await else {
+            continue;
+        };
+        if rows.is_empty() {
+            after.clear();
+        }
+        for workspace in rows {
+            after = workspace.id.clone();
+            if !managed_for_archive(&host, &workspace).await {
+                continue;
+            }
+            let request = status_request(&json!(workspace.cwd), &Value::Null, &json!(workspace.id));
+            let inspect = async {
+                let read = run(&host, &actor, None, request).await?;
+                let revision = read.current(&host, &actor, None).await?;
+                Ok::<_, anyhow::Error>((read, revision))
+            };
+            let result = tokio::select! {
+                biased;
+                _ = stop.wait_for(|stopped| *stopped) => return,
+                result = inspect => result,
+            };
+            if let Ok((read, revision)) = result {
+                let status = &read.frame["message"]["payload"]["status"];
+                if let Err(error) = host
+                    .archive_after_merge(&actor, workspace, &revision, status)
+                    .await
+                {
+                    tracing::debug!(%error, "merged workspace archive check skipped");
+                }
+            }
+        }
+    }
+}
+
+async fn managed_for_archive(host: &Host, workspace: &pilsner_storage::Workspace) -> bool {
+    host.config.read().await.auto_archive_after_merge
+        && super::managed::is_managed(&host.home, workspace)
+}
 
 pub(super) struct Read {
     request: Value,
@@ -178,7 +244,7 @@ impl Read {
 }
 
 pub(super) async fn attach(
-    host: &Host,
+    host: &Arc<Host>,
     actor: &Principal,
     lease: Option<&password::Lease>,
     event: &mut Value,
@@ -198,6 +264,17 @@ pub(super) async fn attach(
     {
         event["forgeRevision"] = json!(revision);
         event["checkoutChanged"]["prStatus"] = read.frame["message"]["payload"].clone();
+        let status = &read.frame["message"]["payload"]["status"];
+        if status["isMerged"] == true && host.config.read().await.auto_archive_after_merge {
+            let id = read.scope.id.clone();
+            if let Ok(workspace) = host.db.call(move |db| db.workspace(&id)).await
+                && let Err(error) = host
+                    .archive_after_merge(actor, workspace, &revision, status)
+                    .await
+            {
+                tracing::debug!(%error, "merged workspace was not automatically archived");
+            }
+        }
     }
 }
 

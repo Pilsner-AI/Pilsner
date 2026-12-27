@@ -52,6 +52,7 @@ mod upload_references;
 mod wal_checkpoint;
 mod whole_turns;
 mod workspace_actions;
+pub use workspace_actions::MergedHead;
 mod workspace_labels;
 mod worktree;
 use anyhow::{Context, Result, ensure};
@@ -62,7 +63,7 @@ use serde_json::Value;
 pub use wal_checkpoint::{CheckpointOutcome, WalCheckpoint};
 
 const HOST_SYNCHRONOUS: &str = "NORMAL";
-const SCHEMA_VERSION: i64 = 32;
+const SCHEMA_VERSION: i64 = 33;
 use sha2::{Digest, Sha256};
 use std::{path::Path, time::Duration};
 pub use turns::{DispatchHead, LaunchSettings, SteerResult, TimelineHead, TurnWriteTiming, Window};
@@ -377,6 +378,9 @@ impl Store {
             }
             if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 31 {
                 tx.execute_batch(include_str!("032-recoverable-project-removal.sql"))?;
+            }
+            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 32 {
+                tx.execute_batch(include_str!("033-merge-archive.sql"))?;
             }
             ensure!(
                 tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?

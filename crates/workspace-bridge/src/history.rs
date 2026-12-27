@@ -7,7 +7,7 @@ use crate::{
     permit, relative,
 };
 use anyhow::{Context, Result, bail, ensure};
-pub use checkout_facts::{checkout_facts, checkout_snapshot};
+pub use checkout_facts::{checkout_facts, checkout_snapshot, matches_clean_head};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{

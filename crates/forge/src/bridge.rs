@@ -539,6 +539,7 @@ fn checkout_error(code: &str, message: &str) -> Value {
 
 fn status_value(status: crate::ChangeRequest, repo: &Repository) -> Value {
     let mut value = json!(status);
+    value["repositoryHost"] = json!(repo.host());
     if let Some((owner, name)) = repo.project_path().rsplit_once('/') {
         value["repoOwner"] = json!(owner);
         value["repoName"] = json!(name);

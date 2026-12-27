@@ -369,10 +369,16 @@ impl ForgeClient {
         ensure!(parse::valid_sha(sha), "invalid local HEAD");
         // A matching branch alone could refer to a fork's change request.
         for state in [State::Open, State::All] {
-            let mut matching = self.list(repo, cwd, state, 100).await?.into_iter().filter(|v| {
-                v.head_ref_name == branch && v.head_sha.as_deref() == Some(sha)
-                    && (state == State::Open || matches!(v.state, State::Closed | State::Merged))
-            });
+            let mut matching = self
+                .list(repo, cwd, state, 100)
+                .await?
+                .into_iter()
+                .filter(|v| {
+                    v.head_ref_name == branch
+                        && v.head_sha.as_deref() == Some(sha)
+                        && (state == State::Open
+                            || matches!(v.state, State::Closed | State::Merged))
+                });
             let Some(entry) = matching.next() else {
                 continue;
             };
@@ -382,7 +388,8 @@ impl ForgeClient {
             );
             let inspected = self.inspect(repo, cwd, entry.number).await?;
             ensure!(
-                inspected.head_ref_name == branch && inspected.head_sha.as_deref() == Some(sha)
+                inspected.head_ref_name == branch
+                    && inspected.head_sha.as_deref() == Some(sha)
                     && self.discover(cwd).await?.as_ref() == Some(repo),
                 "change request head changed during status read"
             );

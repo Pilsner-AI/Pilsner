@@ -83,7 +83,7 @@ async fn view(h: &Host, actor: &Principal, local: bool) -> Edit<Value> {
     }
     let mut result = json!({"mcp":{"injectIntoAgents":false}, "browserTools":{"enabled":false},
         // Older SDKs apply these defaults to correlated replies, but pass status events through.
-        "appendSystemPrompt":"", "autoArchiveAfterMerge":false, "enableTerminalAgentHooks":false,
+        "appendSystemPrompt":"", "autoArchiveAfterMerge":settings.auto_archive_after_merge, "enableTerminalAgentHooks":false,
         "metadataGeneration":{"providers":[]}, "pluginsEnabled":false, "providers":{},
         "idleRuntimeCleanup": settings.idle_runtime_cleanup});
     if owner(h, actor, local) {
@@ -213,6 +213,7 @@ impl Edits {
                                 | "providers"
                                 | "removeProviders"
                                 | "idleRuntimeCleanup"
+                                | "autoArchiveAfterMerge"
                                 | "features"
                                 | "tools"
                                 | "mcp"
@@ -341,6 +342,9 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
     if let Some(cleanup) = patch.get("idleRuntimeCleanup") {
         document["idleRuntimeCleanup"] = cleanup.clone();
     }
+    if let Some(archive) = patch.get("autoArchiveAfterMerge") {
+        document["autoArchiveAfterMerge"] = archive.clone();
+    }
     if let Some(usage) = patch.get("usage") {
         document["usage"] = usage.clone();
     }
@@ -378,6 +382,7 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
         || disk.metadata_generation != live.metadata_generation
         || disk.terminal_profiles != live.terminal_profiles
         || disk.idle_runtime_cleanup != live.idle_runtime_cleanup
+        || disk.auto_archive_after_merge != live.auto_archive_after_merge
         || disk.usage != live.usage
         || disk.features != live.features
         || disk.tools != live.tools
@@ -408,6 +413,7 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
         && next.metadata_generation == disk.metadata_generation
         && next.terminal_profiles == disk.terminal_profiles
         && next.idle_runtime_cleanup == disk.idle_runtime_cleanup
+        && next.auto_archive_after_merge == disk.auto_archive_after_merge
         && next.usage == disk.usage
         && next.features == disk.features
         && next.tools == disk.tools
@@ -436,6 +442,7 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
     live.config.metadata_generation = next.metadata_generation;
     live.config.terminal_profiles = next.terminal_profiles;
     live.config.idle_runtime_cleanup = next.idle_runtime_cleanup;
+    live.config.auto_archive_after_merge = next.auto_archive_after_merge;
     if live.usage != next.usage {
         h.replace_usage_service(next.usage.enabled);
         live.config.usage = next.usage;

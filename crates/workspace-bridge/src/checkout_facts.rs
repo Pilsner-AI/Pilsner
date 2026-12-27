@@ -21,6 +21,33 @@ pub async fn checkout_facts(
     Ok(checkout_snapshot(root, blocked, stored).await?.0)
 }
 
+/// Confirm the named branch and exact head still have no local modifications.
+pub async fn matches_clean_head(
+    root: &Path,
+    blocked: &[PathBuf],
+    branch: &str,
+    head: &str,
+) -> Result<bool> {
+    let snapshot = checkout_snapshot(root, blocked, None).await?.0;
+    if snapshot["currentBranch"] != branch || snapshot["isDirty"] != false {
+        return Ok(false);
+    }
+    let (actual, dirty) = tokio::try_join!(
+        git(root, &["rev-parse", "--verify", "HEAD"]),
+        git(
+            root,
+            &[
+                "status",
+                "--porcelain=v1",
+                "--untracked-files=all",
+                "--ignore-submodules=none",
+                "--no-renames"
+            ]
+        )
+    )?;
+    Ok(actual.trim_end() == head && dirty.is_empty())
+}
+
 /// The optional validated origin is for local forge resolution only. It is
 /// kept separate so a transport cannot serialize a configured SSH username.
 pub async fn checkout_snapshot(
