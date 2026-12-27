@@ -14,12 +14,18 @@ native thread storage, rollback, or session resume.
 
 Pilsner retains the managed checkout during archive. This fixture does not
 assert the pinned legacy remove-and-recreate behavior or its MCP creation
-surface. The rewind follow-up is checked after reload because two runs
-completed it on the host without showing its live reply in Chromium.
+surface.
+
+The live rewind failure reproduced on the previous renderer. After a rewind
+through event 54, Chromium still held cursor 49. Forward pages correctly began
+at rewind marker 55, but the reducer treated the retired events as missing
+and repeatedly requested them. The reducer now accepts a forward page that
+starts at a rewind marker covering the entire gap. The browser regression
+requires exactly one visible follow-up reply on the same document and socket.
+
 The model supplied deterministic text only; this run does not qualify
 hosted OpenAI responses, account authentication, subscriptions, or model
-quality. It reused the local `ddb7a247` Chromium export from the relay
-qualification; that renderer has the same archive and rewind UI.
+quality.
 
 To reproduce inside the offline launcher, pass the Rust executable and a
 disposable copy of the vendor CLI:
@@ -30,4 +36,6 @@ python3 -B tests/codex_loopback_journey.py "$TEST_CODEX" "$CARGO_TARGET_DIR/debu
 ```
 
 Workstation logs: `codex-live-222-build.log`, `codex-live-222-cli-final.log`,
-and `codex-live-222-browser-qualified.log`.
+and `codex-live-222-browser-qualified.log`. The live rewind reproduction is
+`codex-live-222-wire-1.log`; the fixed export, reducer tests and browser
+checks use the `codex-live-222-rewind-` prefix.

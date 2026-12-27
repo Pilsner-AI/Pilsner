@@ -4994,6 +4994,41 @@ describe("conversation rewind", () => {
     ]);
   });
 
+  it("catches up a sparse forward page whose first row retires the missing suffix", () => {
+    const loaded = loadAB();
+    const marker = { seq: 9, retireFromSeq: 3 };
+    const page = {
+      ...baseTimelineInput.payload,
+      direction: "after" as const,
+      window: { minSeq: 1, maxSeq: 11, nextSeq: 12 },
+      startCursor: { seq: 9 },
+      endCursor: { seq: 11 },
+      entries: [makeTimelineEntry(10, "C", "user_message"), makeTimelineEntry(11, "reply C")],
+      retirements: [marker],
+    };
+    const current = {
+      ...baseTimelineInput,
+      currentTail: loaded.tail,
+      currentHead: loaded.head,
+      currentCursor: loaded.cursor,
+    };
+    const recovered = processTimelineResponse({ ...current, payload: page });
+    expect(conversation(recovered)).toEqual(["A", "reply A", "C", "reply C"]);
+    expect(recovered.cursor?.endSeq).toBe(11);
+    expect(recovered.sideEffects).not.toContainEqual(expect.objectContaining({ type: "catch_up" }));
+
+    for (const retirement of [{ ...marker, retireFromSeq: 6 }, { ...marker, seq: 10 }]) {
+      const uncovered = processTimelineResponse({
+        ...current,
+        payload: { ...page, retirements: [retirement] },
+      });
+      expect(uncovered.cursor?.endSeq).toBe(4);
+      expect(uncovered.sideEffects).toContainEqual({
+        type: "catch_up", cursor: { epoch: "epoch-1", endSeq: 4 },
+      });
+    }
+  });
+
   it("keeps an A row whose late update carries a seq inside B's range", () => {
     const loaded = loadAB();
     const [promptA, replyA, ...rest] = loaded.tail;

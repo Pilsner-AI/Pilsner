@@ -698,7 +698,18 @@ function acceptIncrementalTimelineUnits(args: {
     return { acceptedUnits: [], cursor: currentCursor, gapCursor: null };
   }
 
-  if (responseStartSeq > currentCursor.endSeq + 1) {
+  const nextSeq = currentCursor.endSeq + 1;
+  // A rewind can retire the unseen suffix before its own marker. The page
+  // certifies the gap only when it starts at that marker and covers the whole gap.
+  const startsAtRetirement =
+    payload.direction === "after" &&
+    payload.startCursor?.seq === responseStartSeq &&
+    payload.endCursor?.seq === responseEndSeq &&
+    payload.retirements?.some(
+      ({ seq, retireFromSeq }) =>
+        seq === responseStartSeq && seq <= responseEndSeq && retireFromSeq <= nextSeq,
+    );
+  if (responseStartSeq > nextSeq && !startsAtRetirement) {
     return {
       acceptedUnits: [],
       cursor: currentCursor,

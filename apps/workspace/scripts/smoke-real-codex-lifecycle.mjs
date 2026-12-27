@@ -92,12 +92,11 @@ try {
   const url = (workspaceId, agentId) => `http://${endpoint.listen}/h/${endpoint.serverId}/workspace/${workspaceId}?open=${encodeURIComponent("agent:" + agentId)}`;
   const message = (page, marker) => page.getByTestId("assistant-message").getByText(marker, { exact: true });
   const composer = (page) => page.getByRole("textbox", { name: "Message agent..." }).filter({ visible: true }).first();
-  async function submit(page, id, marker, { reload = false } = {}) {
+  async function submit(page, id, marker) {
     await composer(page).fill(prompt(marker));
     await composer(page).press("Enter");
     await expect.poll(() => Boolean(submitted(marker)), { timeout: 60_000 }).toBe(true);
     wait(id);
-    if (reload) await page.reload();
     await expect(message(page, marker)).toBeVisible({ timeout: 30_000 });
   }
 
@@ -117,7 +116,18 @@ try {
   await expect(message(page, stale)).toHaveCount(0);
   await expect(message(page, keep)).toHaveCount(1);
   assert.equal(readFileSync(join(checkout, "tracked.txt"), "utf8"), "local change survives conversation rewind\n");
-  await submit(page, seeded.id, follow, { reload: true });
+  let reopenedSockets = 0;
+  let documentNavigations = 0;
+  const socketOpened = () => reopenedSockets++;
+  const navigated = (frame) => { if (frame === page.mainFrame()) documentNavigations++; };
+  page.on("websocket", socketOpened);
+  page.on("framenavigated", navigated);
+  await submit(page, seeded.id, follow);
+  page.off("websocket", socketOpened);
+  page.off("framenavigated", navigated);
+  assert.equal(reopenedSockets, 0, "Follow-up did not render on the live socket");
+  assert.equal(documentNavigations, 0, "Follow-up did not render in the same page");
+  await expect(message(page, follow)).toHaveCount(1);
   assert.deepEqual(submitted(follow)?.turns, [keep, follow]);
   const nativeThread = info(seeded.id).sessionId;
   assert.ok(nativeThread);
