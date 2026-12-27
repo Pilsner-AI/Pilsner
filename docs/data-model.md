@@ -42,6 +42,7 @@ The host and migration crates share the following numbered schema transitions:
 | 29 | Per-agent MCP server settings live outside public directory records and are deleted with their agent. Minimum reader 29. |
 | 30 | Mobile push registrations store owner and token digests, encrypted tokens, notification preferences and a 48-hour lease. Minimum reader 30. |
 | 31 | Optional queue `turn_trigger` records host-assigned heartbeat and delegated completion context. Existing prompts retain a null trigger. Minimum reader 31. |
+| 32 | `projects.archived_registration` hides a retired project without deleting its workspaces, history or checkout files. Prior registrations remain visible. Minimum reader 32. |
 
 The trigger is stored with the queued message and follows it through a
 restart. The host preserves the prompt for provider input and uses the

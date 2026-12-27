@@ -138,7 +138,8 @@ mod tests {
         {
             let old = Connection::open(&database)?;
             old.execute_batch(
-                "ALTER TABLE queue DROP COLUMN turn_trigger;
+                "ALTER TABLE projects DROP COLUMN archived_registration;
+                 ALTER TABLE queue DROP COLUMN turn_trigger;
                  DROP TABLE mobile_push_registrations;
                  UPDATE host SET min_reader=29; PRAGMA user_version=29;",
             )?;

@@ -128,6 +128,7 @@ fn version_27_agent_and_receipt_survive_tool_policy_upgrade() -> Result<()> {
     let raw = Connection::open(&path)?;
     raw.execute_batch(
         "DROP TABLE mobile_push_registrations; DROP TABLE agent_mcp_servers; DROP TABLE agent_tool_policy;
+         ALTER TABLE projects DROP COLUMN archived_registration;
          ALTER TABLE queue DROP COLUMN turn_trigger;
          UPDATE host SET min_reader=27;
          PRAGMA user_version=27;",
@@ -144,12 +145,12 @@ fn version_27_agent_and_receipt_survive_tool_policy_upgrade() -> Result<()> {
     let raw = Connection::open(&path)?;
     assert_eq!(
         raw.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?,
-        31
+        32
     );
     assert_eq!(
         raw.query_row("SELECT min_reader FROM host", [], |row| row
             .get::<_, i64>(0))?,
-        31
+        32
     );
     assert_eq!(
         raw.query_row("SELECT count(*) FROM agent_tool_policy", [], |row| row

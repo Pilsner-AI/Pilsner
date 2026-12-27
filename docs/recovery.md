@@ -59,6 +59,11 @@ Rehearse the two versions with
 `python3 -B tests/host_upgrade.py PREVIOUS_PILSNER CURRENT_PILSNER`.
 This uses disposable homes, random loopback ports and no provider.
 
+Schema 32 preserves removed project registrations for recovery. Reopen an
+archived workspace to restore the project and its previously active agents.
+Its files stay on disk. A version 31 host needs the pre-upgrade backup, not
+the upgraded database. Recheck any removals made after that snapshot.
+
 For a database-only recovery, stop the original, then run
 `pilsner --home NEW_HOME daemon restore SNAPSHOT.db`. This is local-only,
 requires an empty data directory and never overwrites existing files. Use a
