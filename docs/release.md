@@ -3,7 +3,7 @@
 The host, desktop, Expo app, management service, commercial tools and
 Helm chart use the Pilsner release version. Keep upstream client and
 protocol package versions independent for wire compatibility. The current
-candidate line is `0.2.0-beta.2`; a version bump does not publish a build.
+candidate line is `0.2.0-beta.3`; a version bump does not publish a build.
 
 Native builds reserve slots 1 through 998 for numbered betas and 999
 for stable. Android encodes the major, two-digit minor and patch,

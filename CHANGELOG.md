@@ -2,6 +2,11 @@
 
 Beta downloads are prereleases until the Community qualification record is complete.
 
+## 0.2.0-beta.3 - 2026-12-27
+
+- Keep pairing QR tiles inside narrow mobile sheets.
+- Make Metro lazy-chunk warmup tolerate optional source-only routes.
+
 ## 0.2.0-beta.2 - 2026-12-27
 
 - Publish the corrected Linux beta archive from the Rust release build.

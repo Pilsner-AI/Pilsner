@@ -1,5 +1,14 @@
 # Integration evidence
 
+## 2026-12-27 UTC: beta 3 pairing and Metro hardening
+
+- The pairing QR tile now uses the available sheet width with a 224px cap;
+  the focused Rust-host browser journey passed at 320px by 568px.
+- Metro warmup skips only 404s from optional lazy chunks while keeping the
+  entry bundle strict; its four readiness tests and app typecheck passed.
+- Published private prerelease `v0.2.0-beta.3` from `85399452` with archive
+  SHA-256 `aeb0bb60d45942f4fed66b503c64a4284afe5df0ed48a2c1203939aa62d5bc25`.
+
 ## 2026-12-27 UTC: beta publication and burst-contract repair
 
 - Corrected `stream_burst_journey.py` to treat Codex `turn/completed` as the

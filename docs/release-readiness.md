@@ -36,14 +36,15 @@ local archive nor a green path-filtered workflow is the production release.
 
 ## 2026-12-27 beta publication
 
-The Rust release build from `5d649dca7b3e0931a5abcc17158b5b91edb6829b` passed
+The Rust release build from `853994523808818de4292aa191846b13e91a33be` passed
 the package executable and legal-file smoke checks. The prerelease
-`v0.2.0-beta.2` is published in the private repository with archive SHA-256
-`96d657ebad88ce79167e1d7020367e3dd69d2041f6232da5d4700375928d6d66`.
-The CLI worker-stack fix passed ten repeated isolation journeys and the stream
-burst journey passed 768 exact deltas. This publication is explicitly a beta:
-26 parity rows remain inventoried and native-platform, external-integration and
-commercial qualification records are not complete for this commit.
+`v0.2.0-beta.3` is published in the private repository with archive SHA-256
+`aeb0bb60d45942f4fed66b503c64a4284afe5df0ed48a2c1203939aa62d5bc25`.
+The responsive pairing QR fix passed its focused browser journey, while the
+CLI worker-stack and stream burst checks remain green. This publication is
+explicitly a beta: 15 parity rows remain inventoried and native-platform,
+external-integration and commercial qualification records are not complete
+for this commit.
 
 Candidate package `pilsner-linux-x86_64-0.2.0-beta.1-8c51abd3.tar.gz` was built from
 the Meshify release profile. SHA-256:
