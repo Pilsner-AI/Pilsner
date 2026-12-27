@@ -131,9 +131,13 @@ def exercise(binary: Path, root: Path) -> None:
         return snapshot
 
     def stored_projection(snapshot):
-        # These capabilities are populated by directory-scoped discovery and
-        # start cold after a restart. The agent's selected options are durable.
-        return {k: v for k, v in snapshot.items() if k not in {"features", "controls"}}
+        # Discovery starts cold, and usage cards belong only to a single runtime.
+        return {k: v for k, v in snapshot.items() if k not in {"features", "controls", "usageScopeKey"}}
+
+    def check_restarted(previous, current):
+        assert stored_projection(current) == stored_projection(previous)
+        assert current["usageScopeKey"].startswith("usage_")
+        assert current["usageScopeKey"] != previous["usageScopeKey"]
 
     with FixtureHost(binary, home, env) as daemon:
         host = daemon.start()
@@ -260,7 +264,7 @@ def exercise(binary: Path, root: Path) -> None:
         assert daemon.restart()["serverId"] == host["serverId"]
         assert inspect(first)["metadata"]["summary"] == "Orchardmarker work"
         assert inspect(first)["title"] == "Delivery notes"
-        assert stored_projection(agent_status(first_agent, first)) == stored_projection(updated)
+        check_restarted(updated, agent_status(first_agent, first))
         assert tool("update_agent", agentId=first_agent, settings={
             "model": None, "thinkingOptionId": None,
             "features": {"plan_mode": None, "service_tier": None},
@@ -286,7 +290,7 @@ def exercise(binary: Path, root: Path) -> None:
         assert inspect(second) == untouched
 
         daemon.restart()
-        assert agent_status(first_agent, first) == cleared
+        check_restarted(cleared, agent_status(first_agent, first))
         assert inspect(first)["metadata"]["notes"] == {"replace": 2}
         assert inspect(first)["title"] is None
         assert "removeMe" not in inspect(first)["metadata"]

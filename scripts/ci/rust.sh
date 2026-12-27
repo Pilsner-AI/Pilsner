@@ -122,6 +122,7 @@ case "$mode" in
         python3 -B tests/schedule_cli_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/mcp_terminal_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/mcp_create_journey.py "$PWD/target/debug/pilsner"
+        python3 -B tests/mcp_delegation_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/mcp_actions_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/mcp_workspace_actions_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/mcp_heartbeats_journey.py "$PWD/target/debug/pilsner"
