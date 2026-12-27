@@ -232,10 +232,10 @@ impl Sequence {
                 (prompt, None)
             };
             let spec = model::RunSpec {
-                target: model::Target {
+                target: model::Target::Workspace {
                     workspace: binding.workspace.clone(),
                 },
-                agent: step.routing.agents[agent].clone(),
+                agent: model::RunAgent::Static(step.routing.agents[agent].clone()),
                 prompt,
                 max_runtime: step.max_runtime,
                 idle_timeout: step.idle_timeout,
@@ -590,8 +590,10 @@ fn advance(
                     params![run, position, env, binding.workspace],
                     |r| r.get(0),
                 )?;
-                spec.target.workspace = binding.workspace.clone();
-                spec.agent = routing.agents[agent].clone();
+                spec.target = model::Target::Workspace {
+                    workspace: binding.workspace.clone(),
+                };
+                spec.agent = model::RunAgent::Static(routing.agents[agent].clone());
                 Selected {
                     worker,
                     binding,
@@ -611,8 +613,12 @@ fn advance(
         {
             return interrupt_project(tx, org, run, now);
         }
-        if step.spec.target.workspace != binding.workspace
-            || step.spec.agent.provider != binding.provider
+        if step.spec.target.workspace() != Some(binding.workspace.as_str())
+            || step
+                .spec
+                .agent
+                .static_agent()
+                .is_none_or(|agent| agent.provider != binding.provider)
         {
             return Err(Fault::Internal);
         }

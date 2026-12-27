@@ -54,6 +54,9 @@ struct Options {
     /// Permit an advertised speed tier for an allowed provider.
     #[arg(long = "allow-service-tier", value_name = "PROVIDER=TIER")]
     allow_service_tier: Vec<String>,
+    /// Discover exact directory targets for the workspaces in this grant.
+    #[arg(long)]
+    report_target_paths: bool,
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..=10))]
     poll_seconds: u64,
     #[arg(long)]

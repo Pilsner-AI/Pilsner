@@ -16,9 +16,11 @@ pub(super) async fn edit(
     background(move || {
         s.store.require(&org, bearer(&headers)?, "configure")?;
         let original = Trigger::parse_document(&draft.yaml, None).map_err(Fault::Invalid)?;
-        let workspace = &original.run.target.workspace;
+        let authored = original.run.agent.static_agent().ok_or_else(|| {
+            Fault::Invalid("Edit named agent choices in YAML.".into())
+        })?;
         if let Some(mut selection) = draft.selection {
-            selection.options = original.run.agent.options.clone();
+            selection.options = authored.options.clone();
             let updated = patch_agent(&draft.yaml, &selection)?;
             let changed = Trigger::parse_document(&updated, None).map_err(Fault::Invalid)?;
             if let Some(issue) = s.store.trigger_launch_validation(&org, &changed)? {
@@ -26,8 +28,8 @@ pub(super) async fn edit(
             }
             Ok(Json(json!({"yaml":updated})))
         } else {
-            let choices = s.store.trigger_launch_selection(&org, workspace)?;
-            let agent = original.run.agent;
+            let (workspace, choices) = s.store.trigger_draft_choices(&org, &original.run.target)?;
+            let agent = authored;
             Ok(Json(json!({"workspace":workspace,"choices":choices,"agent":{
                 "provider":agent.provider,"model":agent.model,"mode":agent.mode,"thinkingOptionId":agent.thinking_option_id,
             }})))

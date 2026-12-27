@@ -778,7 +778,7 @@ impl Store {
         expected: Option<i64>,
         online: bool,
     ) -> Result<TriggerRevision> {
-        let trigger = Trigger::parse(name, yaml).map_err(Fault::Invalid)?;
+        let mut trigger = Trigger::parse(name, yaml).map_err(Fault::Invalid)?;
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
         require_org(&tx, org)?;
@@ -786,15 +786,17 @@ impl Store {
         if expected.is_some_and(|expected| expected != head.as_ref().map_or(0, |row| row.version)) {
             return Err(Fault::Conflict("trigger revision changed".into()));
         }
-        if online {
-            let prior: Option<Trigger> = head
-                .as_ref()
-                .map(|row| serde_json::from_str(&row.compiled))
-                .transpose()?;
-            if prior.as_ref().is_none_or(|prior| {
-                prior.run.target.workspace != trigger.run.target.workspace
-                    || prior.run.agent != trigger.run.agent
-            }) && let Some(issue) = self.validate_launch_catalog(&tx, org, &trigger, now_ms())?
+        let prior: Option<Trigger> = head
+            .as_ref()
+            .map(|row| serde_json::from_str(&row.compiled))
+            .transpose()?;
+        let changed = prior.as_ref().is_none_or(|prior| {
+            !prior.run.target.same_authored_target(&trigger.run.target)
+                || prior.run.agent != trigger.run.agent
+        });
+        if changed {
+            if (online || matches!(trigger.run.target, model::Target::Directory { .. }))
+                && let Some(issue) = self.validate_launch_catalog(&tx, org, &trigger, now_ms())?
             {
                 return Err(Fault::Invalid(format!(
                     "run.{}: {}",
@@ -802,6 +804,9 @@ impl Store {
                     issue.message
                 )));
             }
+            self.bind_trigger_directory(&tx, org, &mut trigger, now_ms())?;
+        } else if let Some(prior) = prior {
+            trigger.run.target = prior.run.target;
         }
         let (version, _) = Self::save_trigger_revision(&tx, org, &trigger, yaml, head)?;
         tx.commit()?;
@@ -817,7 +822,7 @@ impl Store {
         &self,
         org: &str,
         auth: &str,
-        trigger: Trigger,
+        mut trigger: Trigger,
         yaml: &str,
         expected: Option<i64>,
     ) -> Result<InstalledTrigger> {
@@ -833,6 +838,7 @@ impl Store {
                 issue.message
             )));
         }
+        self.bind_trigger_directory(&tx, org, &mut trigger, now_ms())?;
         let name = &trigger.name;
         let head = Self::trigger_head(&tx, org, name, yaml)?;
         if let Some(row) = head.as_ref()
@@ -1245,6 +1251,17 @@ impl Store {
         if lease.len() != 64 || !verify(&verifier, lease) {
             return Err(Fault::Unauthorized);
         }
+        let compiled: String = conn.query_row(
+            "SELECT t.compiled FROM trigger_revisions t JOIN runs r
+               ON r.org=t.org AND r.trigger_name=t.name AND r.trigger_revision=t.version
+             WHERE r.id=?1",
+            params![run],
+            |row| row.get(0),
+        )?;
+        let trigger: Trigger = serde_json::from_str(&compiled)?;
+        if matches!(trigger.run.target, model::Target::Directory { .. }) {
+            return Err(Fault::NotFound);
+        }
         Ok(ExecutionBinding {
             run_id: run.to_owned(),
             workspace,
@@ -1311,7 +1328,7 @@ impl Store {
                AND (?7 OR NOT EXISTS (SELECT 1 FROM project_run_steps s WHERE s.run_id=r.id
                     AND s.state='active' AND s.output_schema IS NOT NULL))
                AND (r.trigger_name NOT LIKE 'project:%' OR (?5 AND r.worker=?3))
-               AND ((r.state='queued'
+               AND ((r.state='queued' AND (r.worker IS NULL OR r.worker=?3)
                  AND (p.state IS NULL OR p.state NOT IN ('queued','leased','running'))
                  AND (p.state IS DISTINCT FROM 'succeeded' OR p.session_available=FALSE OR pw.id IS NULL OR pw.id=?3
                       OR (o.run_id IS NOT NULL AND po.capability_root IS NULL)))
@@ -1336,21 +1353,57 @@ impl Store {
             steering,
         ) in candidates
         {
-            let agent = serde_json::from_str(&agent)?;
-            if !self.worker_can_apply_native_options(
-                &tx,
-                worker,
-                &workspaces,
-                &workspace,
-                &agent,
-                now,
-            )? {
+            let agent: Agent = serde_json::from_str(&agent)?;
+            let mut scoped = !agent.options.is_empty();
+            let mut expected_cwd = None;
+            if !project {
+                let compiled: String = tx.query_row(
+                    "SELECT t.compiled FROM trigger_revisions t JOIN runs r
+                       ON r.org=t.org AND r.trigger_name=t.name AND r.trigger_revision=t.version
+                     WHERE r.id=?1",
+                    params![run_id],
+                    |row| row.get(0),
+                )?;
+                let trigger: Trigger = serde_json::from_str(&compiled)?;
+                scoped |= matches!(trigger.run.agent, model::RunAgent::Selected(_));
+                if let model::Target::Directory {
+                    daemon,
+                    cwd,
+                    binding,
+                } = trigger.run.target
+                {
+                    scoped = true;
+                    let Some(binding) = binding else {
+                        continue;
+                    };
+                    if binding.worker != worker
+                        || binding.workspace != workspace
+                        || self
+                            .directory_binding(&tx, &org, &daemon, &cwd, now)?
+                            .as_ref()
+                            != Some(&binding)
+                    {
+                        continue;
+                    }
+                    expected_cwd = Some(cwd);
+                }
+            }
+            if scoped
+                && !self.worker_advertises_agent(
+                    &tx,
+                    worker,
+                    &workspaces,
+                    &workspace,
+                    &agent,
+                    now,
+                )?
+            {
                 continue;
             }
             result = Some((
                 Job {
                     run_id,
-                    expected_cwd: None,
+                    expected_cwd,
                     output_schema: None,
                     execution_mcp: None,
                     session_mcp: None,
@@ -2022,25 +2075,39 @@ fn admit_with_reply(
         }
         let run_id = id();
         let deadline = now + model::runtime_ms(&trigger.run.max_runtime).map_err(Fault::Invalid)?;
-        let workspace = &trigger.run.target.workspace;
-        let agent = serde_json::to_string(&trigger.run.agent)?;
+        let workspace = trigger.run.target.workspace().ok_or(Fault::Internal)?;
+        let worker = match &trigger.run.target {
+            model::Target::Directory {
+                binding: Some(binding),
+                ..
+            } => Some(binding.worker.as_str()),
+            _ => None,
+        };
         let outputs = trigger_outputs::prepare(&trigger, target);
-        let mut prepared = trigger.render(event).and_then(|prompt| {
+        let mut selected = None;
+        let mut prepared = trigger.resolve_inputs(event).and_then(|inputs| {
+            selected = Some(trigger.run.agent.select(&inputs)?);
             outputs.as_ref().map_err(Clone::clone)?;
+            let prompt = trigger.render_with_inputs(event, &inputs)?;
             Ok((prompt, trigger.continuation(event, target, &run_id)?))
         });
+        let agent = serde_json::to_string(
+            &selected.or_else(|| trigger.run.agent.all().next().map(|(_, agent)| agent)),
+        )?;
         if let Ok((_, binding)) = &prepared
             && binding.scoped
             && let Some(key) = &binding.key
         {
-            let prior: Option<(String, String)> = tx.query_row(
-                "SELECT workspace,agent FROM runs WHERE org=?1 AND trigger_name=?2 AND conversation_key=?3
+            let prior: Option<(String, String, Option<String>)> = tx.query_row(
+                "SELECT workspace,agent,worker FROM runs WHERE org=?1 AND trigger_name=?2 AND conversation_key=?3
                  ORDER BY run_order DESC LIMIT 1",
                 params![org, trigger.name, key],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             ).optional()?;
-            if prior.is_some_and(|(prior_workspace, prior_agent)| {
-                prior_workspace != *workspace || prior_agent != agent
+            if prior.is_some_and(|(prior_workspace, prior_agent, prior_worker)| {
+                prior_workspace != workspace
+                    || prior_agent != agent
+                    || worker.is_some_and(|worker| prior_worker.as_deref() != Some(worker))
             }) {
                 prepared = Err("run.continuation cannot change the workspace or agent configuration for an existing key".into());
             }
@@ -2063,10 +2130,10 @@ fn admit_with_reply(
             Err(message) => rejected_binding(message)?,
         };
         tx.execute("INSERT INTO runs(id,org,receipt,trigger_name,trigger_revision,workspace,agent,prompt,state,
-            created_ms,deadline_ms,status_changed_ms,details,continue_session,run_order,conversation_key) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?10,?12,?13,
-             (SELECT COALESCE(MAX(run_order), 0) + 1 FROM runs),?14)",
+            created_ms,deadline_ms,status_changed_ms,details,continue_session,run_order,conversation_key,worker) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?10,?12,?13,
+             (SELECT COALESCE(MAX(run_order), 0) + 1 FROM runs),?14,?15)",
             params![run_id,org,receipt_id,trigger.name,revision,workspace,
-              agent,prompt,state,now,deadline,details,continuation,conversation])?;
+              agent,prompt,state,now,deadline,details,continuation,conversation,worker])?;
         if state == "queued" {
             idle::register(tx, &run_id, &trigger.run)?;
             if let Ok(Some(outputs)) = outputs {

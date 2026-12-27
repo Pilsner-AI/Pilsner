@@ -412,8 +412,9 @@ impl Store {
             return Ok(Outcome::ConfigurationChanged);
         }
         let trigger: Trigger = serde_json::from_str(&compiled)?;
-        if trigger.run.target.workspace != bound.workspace
-            || trigger.run.agent.provider != bound.provider
+        let base_agent = trigger.run.agent.static_agent().ok_or(Fault::Internal)?;
+        if trigger.run.target.workspace() != Some(bound.workspace.as_str())
+            || base_agent.provider != bound.provider
             || trigger.name != name
             || !trigger.matches(&input.event)
         {
@@ -424,7 +425,7 @@ impl Store {
         }
         let mut selected = None;
         let mut routed_inputs = None;
-        let mut agent = &trigger.run.agent;
+        let mut agent = base_agent;
         if let Some(routing) = &routing {
             let Ok(inputs) = trigger.resolve_inputs(&input.event) else {
                 return Ok(Outcome::InvalidInput);
@@ -533,10 +534,10 @@ impl Store {
                 on: BTreeMap::from([("manual.run".into(), model::EventRule::default())]),
                 inputs: flow.source.inputs.clone(),
                 run: model::RunSpec {
-                    target: model::Target {
+                    target: model::Target::Workspace {
                         workspace: flow.representative.workspace.clone(),
                     },
-                    agent: flow.agent.clone(),
+                    agent: model::RunAgent::Static(flow.agent.clone()),
                     prompt: flow.source.prompt.clone(),
                     max_runtime: flow.source.max_runtime.clone(),
                     idle_timeout: flow.source.idle_timeout.clone(),

@@ -9,6 +9,8 @@ pub(crate) type Catalogs = Arc<Mutex<BTreeMap<String, Reported>>>;
 #[serde(deny_unknown_fields)]
 pub(crate) struct WorkspaceCatalog {
     pub(crate) workspace: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cwd: Option<String>,
     pub(crate) providers: Vec<Provider>,
 }
 
@@ -64,20 +66,88 @@ fn choice(value: &str) -> bool {
 pub(crate) struct Validation {
     pub(crate) field: &'static str,
     pub(crate) message: &'static str,
+    choice: Option<String>,
 }
 
 impl Validation {
     pub(crate) fn path(&self) -> String {
         if self.field == "target" {
             "target.workspace".into()
+        } else if self.field == "target.cwd" {
+            "target.cwd".into()
         } else {
-            format!("agent.{}", self.field)
+            self.choice.as_ref().map_or_else(
+                || format!("agent.{}", self.field),
+                |choice| format!("agent.choices.{}.{}", choice, self.field),
+            )
         }
     }
 }
 
 impl Store {
-    pub(super) fn worker_can_apply_native_options(
+    pub(super) fn directory_binding(
+        &self,
+        conn: &Connection,
+        org: &str,
+        daemon: &str,
+        cwd: &str,
+        now: i64,
+    ) -> Result<Option<model::DirectoryBinding>> {
+        let Some((worker, grant, revision)): Option<(String, String, i64)> = conn
+            .query_row(
+                "SELECT w.id,w.workspaces,COALESCE(g.revision,0) FROM workers w
+             LEFT JOIN worker_grant_revisions g ON g.worker=w.id
+             WHERE w.org=?1 AND w.name=?2 AND w.revoked_ms IS NULL",
+                params![org, daemon],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let reports = self.launch_catalogs.lock().map_err(|_| Fault::Internal)?;
+        let Some(report) = reports.get(&worker).filter(|report| {
+            report.until > now && report.spaces == grant && report.grant_revision == revision
+        }) else {
+            return Ok(None);
+        };
+        let mut matches = report
+            .catalogs
+            .iter()
+            .filter(|catalog| catalog.cwd.as_deref() == Some(cwd));
+        let Some(target) = matches.next().filter(|_| matches.next().is_none()) else {
+            return Ok(None);
+        };
+        Ok(Some(model::DirectoryBinding {
+            worker,
+            workspace: target.workspace.clone(),
+        }))
+    }
+
+    pub(super) fn bind_trigger_directory(
+        &self,
+        conn: &Connection,
+        org: &str,
+        trigger: &mut Trigger,
+        now: i64,
+    ) -> Result<()> {
+        if let model::Target::Directory {
+            daemon,
+            cwd,
+            binding,
+        } = &mut trigger.run.target
+        {
+            *binding = self.directory_binding(conn, org, daemon, cwd, now)?;
+            if binding.is_none() {
+                return Err(Fault::Invalid(
+                    "run.target.cwd: No fresh, unique directory grant for this daemon".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn worker_advertises_agent(
         &self,
         conn: &Connection,
         worker: &str,
@@ -86,9 +156,6 @@ impl Store {
         agent: &Agent,
         now: i64,
     ) -> Result<bool> {
-        if agent.options.is_empty() {
-            return Ok(true);
-        }
         let revision: i64 = conn.query_row(
             "SELECT COALESCE(g.revision,0) FROM workers w LEFT JOIN worker_grant_revisions g ON g.worker=w.id WHERE w.id=?1",
             params![worker], |row| row.get(0),
@@ -148,6 +215,9 @@ impl Store {
             || catalogs.iter().any(|catalog| {
                 !workspaces.insert(&catalog.workspace)
                     || !granted.contains(&catalog.workspace)
+                    || catalog.cwd.as_ref().is_some_and(|cwd| {
+                        !cwd.starts_with('/') || !crate::project_grants::valid_cwd(cwd)
+                    })
                     || catalog.providers.len() > 32
                     || {
                         let mut providers = BTreeSet::new();
@@ -241,83 +311,123 @@ impl Store {
         trigger: &Trigger,
         now: i64,
     ) -> Result<Option<Validation>> {
-        self.with_launch_choices(conn, org, &trigger.run.target.workspace, now, |catalogs| {
-            let agent = &trigger.run.agent;
-            let invalid = |field, message| Some(Validation { field, message });
-            if catalogs.is_empty() {
-                return invalid(
-                    "target",
-                    "No connected worker reports choices for this workspace",
-                );
-            }
-            let mut providers = catalogs
+        if let model::Target::Directory { daemon, cwd, .. } = &trigger.run.target {
+            let Some(binding) = self.directory_binding(conn, org, daemon, cwd, now)? else {
+                return Ok(Some(Validation {
+                    field: "target.cwd",
+                    message: "No fresh, unique directory grant for this daemon",
+                    choice: None,
+                }));
+            };
+            let reports = self.launch_catalogs.lock().map_err(|_| Fault::Internal)?;
+            let catalog = reports
+                .get(&binding.worker)
                 .into_iter()
-                .flat_map(|catalog| &catalog.providers)
-                .filter(|provider| provider.id == agent.provider)
-                .peekable();
-            if providers.peek().is_none() {
-                return invalid(
-                    "provider",
-                    "Provider is unavailable on the target workspace",
-                );
+                .flat_map(|report| &report.catalogs)
+                .find(|catalog| {
+                    catalog.workspace == binding.workspace && catalog.cwd.as_deref() == Some(cwd)
+                });
+            return Ok(trigger.run.agent.all().find_map(|(choice, agent)| {
+                let choices: Vec<_> = catalog.into_iter().collect();
+                Self::validate_agent_choices(&choices, choice, agent)
+            }));
+        }
+        let workspace = trigger.run.target.workspace().ok_or(Fault::Internal)?;
+        self.with_launch_choices(conn, org, workspace, now, |catalogs| {
+            if catalogs.is_empty() {
+                return Some(Validation {
+                    field: "target",
+                    message: "No connected worker reports choices for this workspace",
+                    choice: None,
+                });
             }
-            let mut models = providers
-                .filter(|provider| {
+            trigger
+                .run
+                .agent
+                .all()
+                .find_map(|(choice, agent)| Self::validate_agent_choices(&catalogs, choice, agent))
+        })
+    }
+
+    fn validate_agent_choices(
+        catalogs: &[&WorkspaceCatalog],
+        choice: Option<&str>,
+        agent: &Agent,
+    ) -> Option<Validation> {
+        let invalid = |field, message| {
+            Some(Validation {
+                field,
+                message,
+                choice: choice.map(str::to_owned),
+            })
+        };
+        let mut providers = catalogs
+            .iter()
+            .flat_map(|catalog| &catalog.providers)
+            .filter(|provider| provider.id == agent.provider)
+            .peekable();
+        if providers.peek().is_none() {
+            return invalid(
+                "provider",
+                "Provider is unavailable on the target workspace",
+            );
+        }
+        let mut models = providers
+            .filter(|provider| {
+                agent
+                    .model
+                    .as_ref()
+                    .is_none_or(|model| provider.models.contains_key(model))
+            })
+            .peekable();
+        if models.peek().is_none() {
+            return invalid("model", "Model is unavailable for this provider");
+        }
+        let mut modes = models
+            .filter(|provider| {
+                agent
+                    .mode
+                    .as_ref()
+                    .is_none_or(|mode| provider.modes.contains(mode))
+            })
+            .peekable();
+        if modes.peek().is_none() {
+            return invalid("mode", "Mode is unavailable for this provider");
+        }
+        let mut thinking = modes
+            .filter(|provider| {
+                agent.thinking_option_id.as_ref().is_none_or(|thinking| {
                     agent
                         .model
                         .as_ref()
-                        .is_none_or(|model| provider.models.contains_key(model))
+                        .or(provider.default_model.as_ref())
+                        .and_then(|model| provider.models.get(model))
+                        .is_some_and(|options| options.contains(thinking))
                 })
-                .peekable();
-            if models.peek().is_none() {
-                return invalid("model", "Model is unavailable for this provider");
-            }
-            let mut modes = models
-                .filter(|provider| {
-                    agent
-                        .mode
-                        .as_ref()
-                        .is_none_or(|mode| provider.modes.contains(mode))
-                })
-                .peekable();
-            if modes.peek().is_none() {
-                return invalid("mode", "Mode is unavailable for this provider");
-            }
-            let mut thinking = modes
-                .filter(|provider| {
-                    agent.thinking_option_id.as_ref().is_none_or(|thinking| {
-                        agent
-                            .model
-                            .as_ref()
-                            .or(provider.default_model.as_ref())
-                            .and_then(|model| provider.models.get(model))
-                            .is_some_and(|options| options.contains(thinking))
-                    })
-                })
-                .peekable();
-            if thinking.peek().is_none() {
+            })
+            .peekable();
+        if thinking.peek().is_none() {
+            return invalid(
+                "thinkingOptionId",
+                "Thinking option is unavailable for this model",
+            );
+        }
+        let mut eligible: Vec<_> = thinking.collect();
+        for (key, value) in &agent.options {
+            eligible.retain(|provider| provider.supports_option(agent, key, value));
+            if eligible.is_empty() {
+                let field = match key.as_str() {
+                    "plan_mode" => "options.plan_mode",
+                    "service_tier" => "options.service_tier",
+                    _ => "options",
+                };
                 return invalid(
-                    "thinkingOptionId",
-                    "Thinking option is unavailable for this model",
+                    field,
+                    "Provider option is unavailable on the selected model or connector",
                 );
             }
-            let mut eligible: Vec<_> = thinking.collect();
-            for (key, value) in &agent.options {
-                eligible.retain(|provider| provider.supports_option(agent, key, value));
-                if eligible.is_empty() {
-                    let field = match key.as_str() {
-                        "plan_mode" => "options.plan_mode",
-                        "service_tier" => "options.service_tier",
-                        _ => "options",
-                    };
-                    return invalid(
-                        field,
-                        "Provider option is unavailable on the selected model or connector",
-                    );
-                }
-            }
-            None
-        })
+        }
+        None
     }
 
     pub(crate) fn trigger_launch_validation(
@@ -338,6 +448,40 @@ impl Store {
             now_ms(),
             |catalogs| serde_json::json!({"online":!catalogs.is_empty(),"catalogs":catalogs}),
         )
+    }
+
+    pub(crate) fn trigger_draft_choices(
+        &self,
+        org: &str,
+        target: &model::Target,
+    ) -> Result<(String, Value)> {
+        if let model::Target::Directory { daemon, cwd, .. } = target {
+            let conn = self.lock()?;
+            let Some(binding) = self.directory_binding(&conn, org, daemon, cwd, now_ms())? else {
+                return Ok((
+                    cwd.clone(),
+                    serde_json::json!({"online":false,"catalogs":[]}),
+                ));
+            };
+            let reports = self.launch_catalogs.lock().map_err(|_| Fault::Internal)?;
+            let catalogs: Vec<_> = reports
+                .get(&binding.worker)
+                .into_iter()
+                .flat_map(|report| &report.catalogs)
+                .filter(|catalog| {
+                    catalog.workspace == binding.workspace && catalog.cwd.as_deref() == Some(cwd)
+                })
+                .collect();
+            return Ok((
+                binding.workspace,
+                serde_json::json!({"online":!catalogs.is_empty(),"catalogs":catalogs}),
+            ));
+        }
+        let workspace = target.workspace().ok_or(Fault::Internal)?;
+        Ok((
+            workspace.into(),
+            self.trigger_launch_selection(org, workspace)?,
+        ))
     }
 }
 
@@ -427,5 +571,151 @@ mod tests {
     fn postgres_scoped_trigger_native_options() {
         let dsn = std::env::var("PILSNER_TEST_POSTGRES_URL").unwrap();
         scoped_options(Store::open_postgres(&dsn, BOOTSTRAP).unwrap());
+    }
+
+    fn named_directory(store: Store) {
+        let yaml = "name: choose\non:\n  manual.run: {}\ninputs:\n  agent: {type: string, required: true, choices: [read, work]}\nrun:\n  target: {daemon: mine, cwd: /fixture/repo}\n  agent:\n    select: ${{ paseo.inputs.agent }}\n    choices:\n      read: {provider: codex, model: alpha}\n      work: {provider: codex, model: beta}\n  prompt: fixture\n";
+        for org in ["demo", "other"] {
+            store.create_org(org, org).unwrap();
+        }
+        let enroll = |org, name| store.enroll(org, name, ["fixture".into()].into()).unwrap();
+        let mine = enroll("demo", "mine");
+        let peer = enroll("demo", "peer");
+        let foreign = enroll("other", "mine");
+        let publish = |worker: &NewCredential, cwd, models| {
+            store
+                .publish_launch_catalog(
+                    &worker.id,
+                    &worker.token,
+                    serde_json::from_value(serde_json::json!([{"workspace":"fixture","cwd":cwd,
+                    "providers":[{"id":"codex","models":models,"modes":[]}]}]))
+                    .unwrap(),
+                    now_ms(),
+                )
+                .unwrap();
+        };
+        publish(
+            &peer,
+            "/fixture/repo",
+            serde_json::json!({"alpha":[],"beta":[]}),
+        );
+        publish(
+            &foreign,
+            "/fixture/repo",
+            serde_json::json!({"alpha":[],"beta":[]}),
+        );
+        publish(&mine, "/fixture/repo", serde_json::json!({"alpha":[]}));
+        let trigger = Trigger::parse("choose", yaml).unwrap();
+        assert_eq!(
+            store
+                .trigger_launch_validation("demo", &trigger)
+                .unwrap()
+                .unwrap()
+                .path(),
+            "agent.choices.work.model"
+        );
+        assert!(
+            store
+                .save_dashboard_trigger("demo", "choose", yaml, Some(0))
+                .is_err()
+        );
+        publish(
+            &mine,
+            "/fixture/repo",
+            serde_json::json!({"alpha":[],"beta":[]}),
+        );
+        assert!(
+            store
+                .save_dashboard_trigger(
+                    "demo",
+                    "choose",
+                    &yaml.replace("/fixture/repo", "/fixture/ungranted"),
+                    Some(0)
+                )
+                .is_err()
+        );
+        assert!(
+            Trigger::parse(
+                "choose",
+                &yaml.replace("[read, work]", "[read, work, unknown]")
+            )
+            .is_err()
+        );
+        store
+            .save_dashboard_trigger("demo", "choose", yaml, Some(0))
+            .unwrap();
+        let admit = |input: &str| {
+            store
+                .ingest(
+                    "demo",
+                    Some("choose"),
+                    input,
+                    serde_json::from_value(
+                        serde_json::json!({"source":"manual.run","inputs":{"agent": input}}),
+                    )
+                    .unwrap(),
+                )
+                .unwrap()
+                .run_ids
+                .remove(0)
+        };
+        let good = admit("work");
+        let bad = admit("invalid");
+        assert_eq!(
+            store
+                .activity("demo", 10, 0, Some("rejected"))
+                .unwrap()
+                .runs[0]["run_id"],
+            bad
+        );
+        assert!(
+            store
+                .claim(&peer.id, &peer.token, now_ms())
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            store
+                .claim(&foreign.id, &foreign.token, now_ms())
+                .unwrap()
+                .is_none()
+        );
+        publish(
+            &mine,
+            "/fixture/moved",
+            serde_json::json!({"alpha":[],"beta":[]}),
+        );
+        assert!(
+            store
+                .claim(&mine.id, &mine.token, now_ms())
+                .unwrap()
+                .is_none()
+        );
+        publish(
+            &mine,
+            "/fixture/repo",
+            serde_json::json!({"alpha":[],"beta":[]}),
+        );
+        let job = store
+            .claim(&mine.id, &mine.token, now_ms())
+            .unwrap()
+            .unwrap();
+        assert_eq!(job.run_id, good);
+        assert_eq!(job.agent.model.as_deref(), Some("beta"));
+        assert_eq!(job.workspace, "fixture");
+        assert_eq!(job.expected_cwd.as_deref(), Some("/fixture/repo"));
+    }
+
+    #[test]
+    fn sqlite_named_trigger_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        named_directory(Store::open(&dir.path().join("named.sqlite"), BOOTSTRAP).unwrap());
+    }
+
+    #[test]
+    #[ignore = "requires an isolated PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
+    fn postgres_named_trigger_directory() {
+        let dsn = std::env::var("PILSNER_TEST_POSTGRES_URL").unwrap();
+        named_directory(Store::open_postgres(&dsn, BOOTSTRAP).unwrap());
     }
 }

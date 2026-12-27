@@ -100,7 +100,22 @@ impl Catalog {
                 })
                 .take(32)
                 .collect();
-            report.push(json!({"workspace":workspace,"providers":providers}));
+            let mut catalog = json!({"workspace":workspace,"providers":providers});
+            if connector.options.report_target_paths {
+                let checked: super::Workspace = connector
+                    .cli(None, &["workspace", "inspect", "--", workspace])
+                    .await?;
+                if let Some(cwd) = checked.cwd.filter(|cwd| {
+                    cwd.starts_with('/') && cwd.len() <= 4096 && !cwd.chars().any(char::is_control)
+                }) {
+                    ensure!(
+                        checked.id == *workspace && !checked.archived,
+                        "Workspace is outside the active directory grant"
+                    );
+                    catalog["cwd"] = json!(cwd);
+                }
+            }
+            report.push(catalog);
         }
         connector.check_registration().await?;
         let response = connector

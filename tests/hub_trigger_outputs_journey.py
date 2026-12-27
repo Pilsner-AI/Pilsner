@@ -165,7 +165,7 @@ def wait_for(predicate, reason):
     raise AssertionError(reason)
 
 
-def exercise(binary, root, steering=False, recover=False, options=False):
+def exercise(binary, root, steering=False, recover=False, options=False, mapped=False):
     home, cwd, state = (root / name for name in ("host", "workspace", "connector"))
     for path in (home, cwd, state):
         path.mkdir(mode=0o700)
@@ -229,6 +229,8 @@ def exercise(binary, root, steering=False, recover=False, options=False):
                     "--allow-provider",provider_id]
                 if options:
                     command += ["--allow-plan-mode","codex","--allow-service-tier","codex=priority"]
+                if mapped:
+                    command += ["--report-target-paths"]
                 return command
 
             def poll():
@@ -258,6 +260,19 @@ run:
                     assert error.code == 422 and "agent.options.service_tier" in error.read().decode()
                 else:
                     raise AssertionError("Unpermitted speed tier was accepted")
+            if mapped:
+                yaml = yaml.replace("run:\n", "inputs:\n  route: {type: string, default: preferred, choices: [preferred, other]}\nrun:\n")
+                yaml = yaml.replace(f"target: {{workspace: {workspace}}}", f"target: {{daemon: worker, cwd: {json.dumps(str(cwd))}}}")
+                yaml = yaml.replace("agent: {provider: codex, model: fixture-option-model, options: {plan_mode: true, service_tier: priority}}",
+                    "agent:\n    select: ${{ paseo.inputs.route }}\n    choices:\n"
+                    "      preferred: {provider: codex, model: fixture-option-model, options: {plan_mode: true, service_tier: priority}}\n"
+                    "      other: {provider: codex, model: fixture-option-model}")
+                try:
+                    request(origin,trigger_url,key,yaml.replace(str(cwd), str(root / "ungranted")).encode(),method="PUT")
+                except urllib.error.HTTPError as error:
+                    assert error.code == 422 and "run.target.cwd" in error.read().decode()
+                else:
+                    raise AssertionError("Ungranted path was accepted")
             request(origin,trigger_url,key,yaml.encode(),method="PUT")
             def admit(index):
                 payload = json.dumps({"action":"created","repository":{"full_name":"demo/fixture"},
@@ -368,9 +383,11 @@ if __name__ == "__main__":
     else:
         recover = sys.argv[2:] == ["--steering-recovery"]
         steering = recover or sys.argv[2:] == ["--steering"]
-        options = sys.argv[2:] == ["--options"]
+        mapped = sys.argv[2:] == ["--named-target"]
+        options = mapped or sys.argv[2:] == ["--options"]
         with tempfile.TemporaryDirectory(prefix="hub-reply-outputs-") as temporary:
-            exercise(Path(sys.argv[1]).resolve(strict=True), Path(temporary), steering, recover, options)
-        print("PASS: scoped options validate and reach the native Codex turn" if options else
+            exercise(Path(sys.argv[1]).resolve(strict=True), Path(temporary), steering, recover, options, mapped)
+        print("PASS: exact mapped target and named choice reach the native Codex turn" if mapped else
+              "PASS: scoped options validate and reach the native Codex turn" if options else
               "PASS: live scoped steering and independent completion" if steering else
               "PASS: provider reply limits, required delivery, scoped archive recovery, and execution affinity")

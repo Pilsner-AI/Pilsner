@@ -144,7 +144,7 @@ pub enum InputKind {
 #[serde(deny_unknown_fields)]
 pub struct RunSpec {
     pub target: Target,
-    pub agent: Agent,
+    pub agent: RunAgent,
     pub prompt: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reply: bool,
@@ -239,10 +239,50 @@ fn default_runtime() -> String {
     "2h".into()
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum Target {
+    Workspace {
+        workspace: String,
+    },
+    Directory {
+        daemon: String,
+        cwd: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        binding: Option<DirectoryBinding>,
+    },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct Target {
-    pub workspace: String,
+pub struct DirectoryBinding {
+    pub(crate) worker: String,
+    pub(crate) workspace: String,
+}
+
+impl Target {
+    pub(crate) fn workspace(&self) -> Option<&str> {
+        match self {
+            Self::Workspace { workspace } => Some(workspace),
+            Self::Directory { binding, .. } => {
+                binding.as_ref().map(|bound| bound.workspace.as_str())
+            }
+        }
+    }
+
+    pub(crate) fn same_authored_target(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Directory {
+                    daemon: a, cwd: x, ..
+                },
+                Self::Directory {
+                    daemon: b, cwd: y, ..
+                },
+            ) => a == b && x == y,
+            _ => self == other,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -255,6 +295,103 @@ pub struct Agent {
     pub thinking_option_id: Option<String>,
     #[serde(default)]
     pub options: Map<String, Value>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(untagged)]
+pub enum RunAgent {
+    Static(Agent),
+    Selected(AgentChoices),
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AgentChoices {
+    select: String,
+    choices: BTreeMap<String, Agent>,
+}
+
+impl RunAgent {
+    pub(crate) fn static_agent(&self) -> Option<&Agent> {
+        match self {
+            Self::Static(agent) => Some(agent),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn all(&self) -> Box<dyn Iterator<Item = (Option<&str>, &Agent)> + '_> {
+        match self {
+            Self::Static(agent) => Box::new(std::iter::once((None, agent))),
+            Self::Selected(selection) => Box::new(
+                selection
+                    .choices
+                    .iter()
+                    .map(|(key, agent)| (Some(key.as_str()), agent)),
+            ),
+        }
+    }
+
+    fn validate(&self, inputs: &BTreeMap<String, InputRule>) -> Result<(), String> {
+        if let Self::Selected(selection) = self {
+            let key = selection
+                .input()
+                .ok_or("run.agent.select must name one invocation input")?;
+            let rule = inputs
+                .get(key)
+                .ok_or("run.agent.select references an unknown input")?;
+            let names = rule
+                .choices
+                .as_ref()
+                .filter(|names| !names.is_empty() && names.len() <= 32)
+                .ok_or("run.agent.select requires an input with at most 32 named choices")?;
+            if !matches!(rule.kind, InputKind::String)
+                || (!rule.required && rule.default.is_none())
+                || selection.choices.len() != names.len()
+                || !names.iter().all(|name| {
+                    name.as_str().is_some_and(|name| {
+                        valid_slug(name) && selection.choices.contains_key(name)
+                    })
+                })
+            {
+                return Err("run.agent.choices must match all values of the required or defaulted string input".into());
+            }
+        }
+        if !self.all().all(|(_, agent)| {
+            valid_slug(&agent.provider)
+                && [&agent.model, &agent.mode, &agent.thinking_option_id]
+                    .into_iter()
+                    .flatten()
+                    .all(|value| !value.contains("${{"))
+        }) {
+            return Err("invalid or dynamic agent provider settings".into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn select(&self, inputs: &BTreeMap<&str, Value>) -> Result<&Agent, String> {
+        match self {
+            Self::Static(agent) => Ok(agent),
+            Self::Selected(selection) => selection
+                .input()
+                .and_then(|key| inputs.get(key))
+                .and_then(Value::as_str)
+                .and_then(|name| selection.choices.get(name))
+                .ok_or_else(|| {
+                    "run.agent.select has no authorized choice for this invocation".into()
+                }),
+        }
+    }
+}
+
+impl AgentChoices {
+    fn input(&self) -> Option<&str> {
+        self.select
+            .strip_prefix("${{")?
+            .strip_suffix("}}")?
+            .trim()
+            .strip_prefix("paseo.inputs.")
+            .filter(|key| valid_slug(key))
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -333,11 +470,20 @@ impl Trigger {
         if t.on.is_empty() {
             return Err("on must declare at least one event".into());
         }
-        if !valid_workspace(&t.run.target.workspace) {
+        if !match &t.run.target {
+            Target::Workspace { workspace } => valid_workspace(workspace),
+            Target::Directory {
+                daemon,
+                cwd,
+                binding,
+            } => {
+                valid_slug(daemon)
+                    && cwd.starts_with('/')
+                    && crate::project_grants::valid_cwd(cwd)
+                    && binding.is_none()
+            }
+        } {
             return Err("invalid workspace target".into());
-        }
-        if !valid_slug(&t.run.agent.provider) {
-            return Err("invalid agent provider".into());
         }
         if t.run.prompt.is_empty() || t.run.prompt.len() > MAX_PROMPT_BYTES {
             return Err("run.prompt is required and limited to 64 KiB".into());
@@ -412,6 +558,7 @@ impl Trigger {
             }
         }
         validate_inputs(&t.inputs, false)?;
+        t.run.agent.validate(&t.inputs)?;
         t.validate_continuation()?;
         Ok(t)
     }
