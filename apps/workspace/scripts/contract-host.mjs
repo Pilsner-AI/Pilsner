@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import {execFileSync} from "node:child_process";
 import {mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync} from "node:fs";
 import {tmpdir} from "node:os";
-import {join,resolve} from "node:path";
+import {delimiter,join,resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import assert from "node:assert/strict";
 import {WebSocket} from "ws";
@@ -17,10 +17,16 @@ import {directoryContract} from "./test-support/directory-contract.mjs";
 import {checkTerminalInput, checkTerminalReplay, checkTerminalLifecycle} from "./test-support/terminal-contract.mjs";
 
 const home=mkdtempSync(join(tmpdir(),"pilsner-contract-"));
+// Do not probe a workstation's active tailnet during the isolated contract.
+const tools=join(home,"fixture-tools");
+mkdirSync(tools,{mode:0o700});
+if(process.platform!=="win32") {
+  writeFileSync(join(tools,"tailscale"),'#!/bin/sh\necho \'{"BackendState":"Stopped"}\'\n',{mode:0o700});
+}
 const cli=(...args)=>JSON.parse(execFileSync(resolve(process.argv[2]),["--json","--home",home,...args],{
   // Let the CLI enforce its own 30-second readiness deadline before killing it.
   timeout:args[0]==="daemon" && args[1]==="start" ? 45000 : 15000,
-  env:{PATH:process.env.PATH,HOME:home},
+  env:{PATH:tools+delimiter+process.env.PATH,HOME:home},
 }));
 const fixture=fileURLToPath(new URL("../../../crates/providers/tests/provider_fixture.py",import.meta.url));
 const cwd=mkdtempSync(join(tmpdir(),"pilsner-orchard-"));
@@ -129,9 +135,15 @@ try{
   }
   // A supervised Unix owner gets a definitive cleanup state even without provider discovery.
   for(const status of [statusWithoutProviders,daemonStatus]){
-    if(process.platform==="win32") assert.ok(!("terminalCleanupUnconfirmed" in status));
-    else assert.deepEqual(status.terminalCleanupUnconfirmed,[]);
-    for(const field of ["relay","tailscale","extraListeners","terminalsUnavailable"]){
+    if(process.platform==="win32"){
+      for(const field of ["terminalCleanupUnconfirmed","tailscale","extraListeners"]) assert.ok(!(field in status),field);
+    } else {
+      assert.deepEqual(status.terminalCleanupUnconfirmed,[]);
+      assert.equal(serverInfo.features.tailscale,true);
+      assert.deepEqual(status.tailscale,{state:"unavailable",ip:null,address:null,disconnectsCurrentConnection:false});
+      assert.deepEqual(status.extraListeners,[]);
+    }
+    for(const field of ["relay","terminalsUnavailable"]){
       assert.ok(!(field in status),field);
     }
   }

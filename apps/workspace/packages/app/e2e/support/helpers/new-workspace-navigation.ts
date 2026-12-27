@@ -204,7 +204,7 @@ export async function verifyDelayedWorkspaceCreation(
       const { terminals } = await client.listTerminals(undefined, undefined, { workspaceId: createdWorkspaceId });
       for (const terminal of terminals) {
         const result = await client.killTerminal(terminal.id);
-        if (result.error) throw new Error(result.error);
+        if (!result.success) throw new Error("The fixture terminal did not close.");
       }
       await archiveLocalWorkspaceFromDaemon(client, createdWorkspaceId);
     }

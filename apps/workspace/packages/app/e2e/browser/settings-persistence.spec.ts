@@ -95,7 +95,7 @@ test("saves the Agent Tools switch and keeps individual group choices across rel
   await expect(schedules).toHaveAttribute("aria-checked", "false");
   const client = await connectNewWorkspaceDaemonClient({ ownProjects: false });
   try {
-    await expect.poll(async () => (await client.getDaemonConfig()).config.tools?.groups.schedules)
+    await expect.poll(async () => (await client.getDaemonConfig()).config.tools?.groups?.schedules)
       .toBe(false);
   } finally {
     await client.close();
