@@ -53,7 +53,7 @@ export interface IsolatedHostDaemon {
     programs: OwnedProcess[];
   }>;
   stop(): Promise<void>;
-  restart(): Promise<void>;
+  restart(options?: { preserveTerminalWorker?: boolean }): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -479,7 +479,7 @@ export async function startIsolatedHostDaemon(
       programs: terminal ? await terminalPrograms(terminal) : [],
     };
   };
-  const stopDaemon = async (): Promise<void> => {
+  const stopDaemon = async (preserveTerminalWorker = false): Promise<void> => {
     // Ask the real CLI to shut down before escalating fixture-owned writers.
     if (version) {
       await killProcessTree(child);
@@ -497,6 +497,11 @@ export async function startIsolatedHostDaemon(
         // whose frozen worker cannot acknowledge the normal shutdown RPC.
         if (!owned.host) throw error;
         await signalOwnedProcess(owned.host, "KILL");
+      }
+      if (preserveTerminalWorker) {
+        // A host restart leaves the independently authenticated terminal worker alive.
+        await killProcessTree(child);
+        return;
       }
       const programs = new Map(
         owned.programs.map((target) => [`${target.pid}:${target.start}`, target]),
@@ -638,9 +643,12 @@ export async function startIsolatedHostDaemon(
     getPid: () => child?.pid,
     rustProcesses,
     stop,
-    restart: async () => {
+    restart: async ({ preserveTerminalWorker = false } = {}) => {
       if (closed) throw new Error(`Cannot restart closed isolated daemon ${serverId}`);
-      await stop();
+      if (child) {
+        await stopDaemon(preserveTerminalWorker);
+        child = null;
+      }
       await spawnDaemon();
     },
     close: async () => {

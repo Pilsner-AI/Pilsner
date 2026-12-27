@@ -9,7 +9,7 @@ import { buildHostWorkspaceRoute, decodeWorkspaceIdFromPathSegment } from "@/uti
 import type { FormPreferences } from "@/create-agent-preferences/preferences";
 import { metroTest as test } from "../support/fixtures";
 import { buildSeededHost } from "../support/helpers/daemon-registry";
-import { loadDaemonClientConstructor } from "../support/helpers/daemon-client-loader";
+import { connectDaemonClient, loadDaemonClientConstructor } from "../support/helpers/daemon-client-loader";
 import {
   createNodeWebSocketFactory,
   type NodeWebSocketFactory,
@@ -19,6 +19,7 @@ import {
   expectNewWorkspaceProjectSelected,
   openGlobalNewWorkspaceComposer,
   selectNewWorkspaceProject,
+  selectWorkspaceIsolation,
   submitNewWorkspaceEmpty,
 } from "../support/helpers/new-workspace";
 import { selectSidebarStatusGrouping } from "../support/helpers/sidebar";
@@ -26,8 +27,9 @@ import { killProcessTree, spawnTsx } from "../support/helpers/spawn-node";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 import { getVisibleWorkspaceAgentTabIds } from "../support/helpers/workspace-tabs";
 import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
-import { connectSeedClient } from "../support/helpers/seed-client";
+import { connectSeedClient, type SeedDaemonClient } from "../support/helpers/seed-client";
 import { createTempGitRepo } from "../support/helpers/workspace";
+import { createWsTextFrameDecoder } from "../support/helpers/ws-frames";
 
 const rustHost = Boolean(process.env.PILSNER_E2E_BINARY);
 
@@ -366,13 +368,13 @@ function parseWorkspaceIdFromPageUrl(page: Page, serverId: string): string | nul
 
 async function expectWorkspaceRowDoesNotShowIndicator(
   page: Page,
-  input: { serverId: string; workspaceId: string; indicator: string },
+  input: { serverId: string; workspaceId: string; indicator: string; timeout?: number },
 ) {
   const row = page.getByTestId(`sidebar-workspace-row-${input.serverId}:${input.workspaceId}`);
   await expect(row).toBeVisible({ timeout: 30_000 });
   await expect(
     row.locator(`[data-testid="workspace-status-indicator-${input.indicator}"]`),
-  ).toHaveCount(0, { timeout: 5_000 });
+  ).toHaveCount(0, { timeout: input.timeout ?? 5_000 });
 }
 
 async function expectWorkspaceRowInStatusBucket(
@@ -530,7 +532,11 @@ test.describe("Workspace model restart regressions", () => {
     const password = "fixture-workspace-restart";
     const daemon = await startIsolatedHostDaemon("workspace-restart", { password });
     const repo = await createTempGitRepo("workspace-restart-");
-    const client = await connectSeedClient({ port: daemon.port });
+    // The fixture owns the entire host home across restart, including its projects.
+    const client = await connectDaemonClient<SeedDaemonClient>({
+      port: daemon.port,
+      clientIdPrefix: "workspace-restart",
+    });
     try {
       const first = await client.createWorkspace({
         source: { kind: "directory", path: repo.path },
@@ -553,7 +559,39 @@ test.describe("Workspace model restart regressions", () => {
         initialPrompt: "Hold a running shell tool call for 90000ms.",
       });
       await client.waitForAgentUpsert(agent.id, (value) => value.status === "running", 15_000);
-      await daemon.restart();
+      const serverId = daemon.serverId;
+      let repairedDirectoryStatus: string | undefined;
+      page.on("websocket", (ws) => {
+        if (Number(new URL(ws.url()).port) !== daemon.port) return;
+        const receive = createWsTextFrameDecoder();
+        ws.on("framereceived", ({ payload }) => {
+          const text = receive(payload);
+          if (!text?.startsWith("{")) return;
+          const frame = JSON.parse(text);
+          const msg = frame.message;
+          if (
+            msg?.type === "fetch_workspaces_response" &&
+            msg.payload.sync?.reason === "generation_changed"
+          ) {
+            const row = msg.payload.entries.find((entry: { id: string }) => entry.id === workspace.id);
+            repairedDirectoryStatus = row?.status;
+          }
+        });
+      });
+      await seedBrowserForDaemon(page, { serverId, port: daemon.port, password });
+      await page.goto(buildHostWorkspaceRoute(serverId, workspace.id));
+      await waitForSidebarHydration(page);
+      await expect(
+        page
+          .getByTestId(`sidebar-workspace-row-${serverId}:${workspace.id}`)
+          .getByTestId("workspace-status-indicator-running"),
+      ).toBeVisible({ timeout: 30_000 });
+      await expectWorkspaceRowDoesNotShowIndicator(page, {
+        serverId,
+        workspaceId: sibling.id,
+        indicator: "running",
+      });
+      await daemon.restart({ preserveTerminalWorker: true });
       const restarted = await connectSeedClient({ port: daemon.port });
       try {
         await expect.poll(async () => {
@@ -565,21 +603,38 @@ test.describe("Workspace model restart regressions", () => {
         await restarted.close();
       }
 
-      const serverId = daemon.serverId;
-      await seedBrowserForDaemon(page, { serverId, port: daemon.port, password });
-      await page.goto(buildHostWorkspaceRoute(serverId, workspace.id));
-      await waitForSidebarHydration(page);
+      // A cached row can still show its last state while the socket reconnects.
+      await expect.poll(() => repairedDirectoryStatus, { timeout: 30_000 }).toBe("attention");
       await expect.poll(() => getVisibleWorkspaceAgentTabIds(page)).toContain(`workspace-tab-agent_${agent.id}`);
       for (const id of [workspace.id, sibling.id]) {
-        await expectWorkspaceRowDoesNotShowIndicator(page, { serverId, workspaceId: id, indicator: "running" });
+        await expectWorkspaceRowDoesNotShowIndicator(page, {
+          serverId,
+          workspaceId: id,
+          indicator: "running",
+          timeout: 30_000,
+        });
       }
       await openGlobalNewWorkspaceComposer(page);
       await expectNewWorkspaceProjectSelected(page, workspace.projectDisplayName);
+      await selectWorkspaceIsolation(page, "local");
       await submitNewWorkspaceEmpty(page);
-      await expect.poll(() => parseWorkspaceIdFromPageUrl(page, serverId)).not.toBeNull();
+      await expect
+        .poll(() => {
+          const id = parseWorkspaceIdFromPageUrl(page, serverId);
+          return id && id !== workspace.id && id !== sibling.id ? id : null;
+        })
+        .not.toBeNull();
       const created = parseWorkspaceIdFromPageUrl(page, serverId);
-      expect(created).not.toBe(workspace.id);
-      expect(created).not.toBe(sibling.id);
+      if (!created) throw new Error("Expected a new local workspace");
+      const browserWorkspace = await connectSeedClient({ port: daemon.port });
+      try {
+        await expect.poll(async () => {
+          const { entries } = await browserWorkspace.fetchWorkspaces();
+          return entries.find((item) => item.id === created);
+        }).toMatchObject({ status: "done", workspaceDirectory: workspace.workspaceDirectory });
+      } finally {
+        await browserWorkspace.close();
+      }
       await expect.poll(() => getVisibleWorkspaceAgentTabIds(page)).toEqual([]);
       await page.goto(buildHostWorkspaceRoute(serverId, workspace.id));
       await expect.poll(() => getVisibleWorkspaceAgentTabIds(page)).toContain(`workspace-tab-agent_${agent.id}`);

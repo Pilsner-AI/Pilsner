@@ -22,11 +22,13 @@ temporary Git fixtures, and the deterministic Mock provider.
 - `workspace-model-restart.spec.ts` (WEB-F2C871002A17): the live Chromium
   session saw a running badge before the Rust daemon restarted and a fresh
   `generation_changed` directory snapshot with recovered attention status
-  afterward. In one run the badge cleared without a reload, the agent
-  stayed in its original workspace, and the new sibling inherited no agent.
-  Another run still showed Working five seconds after receiving the
-  corrected snapshot. Live sidebar recovery remains open. The legacy JSON
-  migration case was skipped for the Rust project and is not qualified here.
+  afterward. Early runs could keep Working because the old test helper
+  killed the independent terminal worker and left its record behind. The
+  resulting terminal subscription failure closed each replacement socket.
+  After preserving the worker during host restart, both final runs cleared
+  the badge without a reload. The agent stayed in its original workspace
+  and the new sibling inherited no agent. The legacy JSON migration case
+  was skipped for the Rust project and is not qualified here.
 
 Artifacts are under `/srv/meshify/.meshify-work/build/pilsner/evidence/web-209`.
 `baseline-built.json` records the preliminary waiting pass and failing title
@@ -34,7 +36,8 @@ and cross-workspace cases. `qualified.json` records the fresh-build pass for
 the five background-shell checks and the generated title. `model-fixed.json`
 records five model passes after the fixture corrections; its one failed
 test timed out in worker startup before any browser assertions.
-`final-targets.json` contains the focused ownership and waiting lead passes
-and the intermittent live restart failure. `restart-diag-two.log` records the stale and repaired
-states on the original page. `title-tests.log` records the Rust title
+`final-targets.json` contains the focused ownership and waiting lead passes.
+`restart-subscription-diag.log` records the terminal connection failure.
+`restart-preserved-worker.json` records both final live restart passes.
+`title-tests.log` records the Rust title
 test for bounded input and explicit title preservation.
