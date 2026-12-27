@@ -3,6 +3,7 @@
 
 import json
 import re
+import shlex
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from itertools import count
 from pathlib import Path
@@ -34,14 +35,38 @@ def serve(root):
                 "CODEX_FIXTURE_UNEXPECTED",
             )
             serial = next(requests)
-            with (root / "requests.jsonl").open("a") as journal:
-                print(json.dumps({"marker": marker, "turns": [
-                    m.group() for text in users
-                    for m in re.finditer(r"CODEX_FIXTURE_[A-Z_]+", text)
-                ]}), file=journal)
+            turn_ids = [
+                m.group() for text in users
+                for m in re.finditer(r"CODEX_FIXTURE_[A-Z_]+", text)
+            ]
             answer = {"type": "output_text", "text": marker, "annotations": []}
             item = {"id": f"msg_{serial}", "type": "message", "role": "assistant",
                     "status": "completed", "content": [answer]}
+            tool_name = None
+            call_id = "call_fixture_local_write"
+            tool_output = any(
+                entry.get("call_id") == call_id
+                and entry.get("type") in ("function_call_output", "custom_tool_call_output")
+                for entry in document["input"]
+            )
+            if marker == "CODEX_FIXTURE_DISCARD" and not tool_output:
+                tools = {tool.get("name"): tool.get("type") for tool in document.get("tools", [])}
+                path = root / "Codex lifecycle fixture" / "tracked.txt"
+                command = f"printf '%s\\n' 'native Codex file write' > {shlex.quote(str(path))}"
+                if tools.get("exec_command") == "function":
+                    tool_name = "exec_command"
+                    arguments = {"cmd": command}
+                elif tools.get("shell_command") == "function":
+                    tool_name = "shell_command"
+                    arguments = {"command": command}
+                else:
+                    self.send_error(400, "Fixture requires a native shell tool")
+                    return
+                item = {"id": f"fc_{serial}", "type": "function_call", "status": "completed",
+                        "name": tool_name, "call_id": call_id, "arguments": json.dumps(arguments)}
+            with (root / "requests.jsonl").open("a") as journal:
+                print(json.dumps({"marker": marker, "turns": turn_ids,
+                                  "tool": tool_name, "toolOutput": tool_output}), file=journal)
             response = {"id": f"resp_{serial}", "object": "response",
                         "model": document.get("model"), "created_at": 1,
                         "status": "completed", "output": [item],
@@ -51,12 +76,20 @@ def serve(root):
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
+            initial_item = {**item, "status": "in_progress"}
+            if tool_name:
+                initial_item["arguments"] = ""
+                delta = ("response.function_call_arguments.delta", {"output_index": 0,
+                    "item_id": item["id"], "delta": item["arguments"]})
+            else:
+                initial_item["content"] = []
+                delta = ("response.output_text.delta", {"output_index": 0, "content_index": 0,
+                    "item_id": item["id"], "delta": marker})
             events = [
                 ("response.created", {"response": {**response, "output": [], "status": "in_progress"}}),
                 ("response.output_item.added", {"output_index": 0,
-                    "item": {**item, "content": [], "status": "in_progress"}}),
-                ("response.output_text.delta", {"output_index": 0, "content_index": 0,
-                    "item_id": item["id"], "delta": marker}),
+                    "item": initial_item}),
+                delta,
                 ("response.output_item.done", {"output_index": 0, "item": item}),
                 ("response.completed", {"response": response}),
             ]

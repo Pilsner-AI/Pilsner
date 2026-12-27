@@ -11,12 +11,15 @@ import tempfile
 from mcp_fixture import FixtureHost
 
 
-def prepare_model(binary, root, url):
+def prepare_model(binary, root, url, native_write=False):
     codex = root / "codex"
     codex.mkdir(mode=0o700)
+    # The offline launcher provides isolation for the browser's fixed tool call.
+    sandbox = 'sandbox_mode = "danger-full-access"\n' if native_write else ""
     (codex / "config.toml").write_text(
         'model = "fixture-model"\nmodel_provider = "fixture"\n'
         'approval_policy = "never"\ncheck_for_update_on_startup = false\n'
+        f'{sandbox}'
         '[model_providers.fixture]\nname = "Loopback model fixture"\n'
         f'base_url = "{url}/v1"\nwire_api = "responses"\n'
         'requires_openai_auth = false\n'
@@ -87,7 +90,11 @@ def exercise(codex_binary, host_binary, root):
 
 if __name__ == "__main__":
     if sys.argv[1] == "--config":
-        print(json.dumps(prepare_model(Path(sys.argv[2]).resolve(), Path(sys.argv[3]), sys.argv[4])))
+        native_write = sys.argv[5:] == ["--native-write"]
+        if native_write and os.environ.get("PILSNER_OFFLINE") != "1":
+            raise SystemExit("Run the native-write fixture in the offline launcher")
+        print(json.dumps(prepare_model(Path(sys.argv[2]).resolve(), Path(sys.argv[3]),
+                                       sys.argv[4], native_write=native_write)))
     else:
         with tempfile.TemporaryDirectory(prefix="pilsner-codex-loopback-") as tmp:
             exercise(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(tmp))

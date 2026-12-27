@@ -29,7 +29,10 @@ const env = { HOME: root, TMPDIR: root, PATH: "/usr/bin:/bin", LANG: "C.UTF-8",
 const options = { cwd: root, encoding: "utf8", env, timeout: 65_000 };
 const cli = (...args) => JSON.parse(execFileSync(binary, ["--home", home, "--json", ...args], options));
 const rpc = (method, args) => cli("rpc", method, JSON.stringify(args));
-const prompt = (marker) => `Reply with exactly ${marker} and nothing else.`;
+const nativeFile = "native Codex file write\n";
+const prompt = (marker) => marker === "CODEX_FIXTURE_DISCARD"
+  ? `Write "native Codex file write" plus a newline to tracked.txt, then reply with exactly ${marker}.`
+  : `Reply with exactly ${marker} and nothing else.`;
 const keep = "CODEX_FIXTURE_KEEP";
 const discard = "CODEX_FIXTURE_DISCARD";
 const stale = "CODEX_FIXTURE_STALE";
@@ -53,7 +56,8 @@ try {
   assert.match(port, /^[1-9][0-9]{0,4}$/);
   const provider = JSON.parse(execFileSync("/usr/bin/python3", [
     "-B", join(fixtures, "codex_loopback_journey.py"), "--config", codex, root, `http://127.0.0.1:${port}`,
-  ], options));
+    "--native-write",
+  ], { ...options, env: { ...env, PILSNER_OFFLINE: process.env.PILSNER_OFFLINE ?? "" } }));
   writeFileSync(join(home, "config.json"), JSON.stringify({
     listen: "127.0.0.1:0", relayEnabled: false,
     providers: { codex: provider, ...Object.fromEntries(
@@ -78,16 +82,18 @@ try {
   const modelRequests = () => readFileSync(join(root, "requests.jsonl"), "utf8")
     .trim().split("\n").map(JSON.parse);
   const submitted = (marker) => modelRequests().filter(row => row.marker === marker).at(-1);
-  async function fresh() {
+  async function fresh({ openWorkspace = true } = {}) {
     const context = await browser.newContext({
       viewport: { width: 1440, height: 900 }, locale: "en-US", serviceWorkers: "block",
     });
     const { page } = await desktopOwner(context, endpoint, snapshot, cli);
     await page.goto("http://" + endpoint.listen);
-    const sidebar = page.getByTestId(`sidebar-workspace-row-${endpoint.serverId}:${workspace.id}`)
-      .filter({ visible: true });
-    await sidebar.click({ timeout: 30_000 });
-    await page.waitForURL(address => address.pathname.includes(workspace.id));
+    if (openWorkspace) {
+      const sidebar = page.getByTestId(`sidebar-workspace-row-${endpoint.serverId}:${workspace.id}`)
+        .filter({ visible: true });
+      await sidebar.click({ timeout: 30_000 });
+      await page.waitForURL(address => address.pathname.includes(workspace.id));
+    }
     return { page, context };
   }
   const url = (workspaceId, agentId) => `http://${endpoint.listen}/h/${endpoint.serverId}/workspace/${workspaceId}?open=${encodeURIComponent("agent:" + agentId)}`;
@@ -105,9 +111,12 @@ try {
   let { page, context } = await fresh();
   await page.goto(url(workspace.id, seeded.id));
   await expect(message(page, keep)).toBeVisible({ timeout: 30_000 });
+  assert.equal(readFileSync(join(checkout, "tracked.txt"), "utf8"), "original fixture bytes\n");
   await submit(page, seeded.id, discard);
+  assert.ok(modelRequests().some(row => row.marker === discard && row.tool));
+  assert.equal(submitted(discard)?.toolOutput, true);
+  assert.equal(readFileSync(join(checkout, "tracked.txt"), "utf8"), nativeFile);
   await submit(page, seeded.id, stale);
-  writeFileSync(join(checkout, "tracked.txt"), "local change survives conversation rewind\n");
   const retired = page.getByTestId("user-message").filter({ hasText: prompt(discard) });
   await retired.locator('[data-message-text="true"]').hover();
   await retired.getByTestId("rewind-menu-trigger").click();
@@ -116,7 +125,7 @@ try {
   await expect(message(page, discard)).toHaveCount(0, { timeout: 30_000 });
   await expect(message(page, stale)).toHaveCount(0);
   await expect(message(page, keep)).toHaveCount(1);
-  assert.equal(readFileSync(join(checkout, "tracked.txt"), "utf8"), "local change survives conversation rewind\n");
+  assert.equal(readFileSync(join(checkout, "tracked.txt"), "utf8"), nativeFile);
   let reopenedSockets = 0;
   let documentNavigations = 0;
   const socketOpened = () => reopenedSockets++;
@@ -132,7 +141,7 @@ try {
   assert.deepEqual(submitted(follow)?.turns, [keep, follow]);
   const nativeThread = info(seeded.id).sessionId;
   assert.ok(nativeThread);
-  console.log("PASS: Chromium conversation rewind retired the native Codex suffix and kept local files");
+  console.log("PASS: Chromium conversation rewind retired the native Codex suffix and kept the bytes written by its tool");
 
   phase = "agent archive";
   await composer(page).fill("/exit");
@@ -232,12 +241,13 @@ try {
   assert.ok(tree.workspaceId && tree.cwd !== checkout);
   const branch = start(tree.workspaceId, worktreeInitial, "Archived Codex worktree");
   assert.ok(branch.sessionId);
+  wait(branch.id);
   cli("workspace", "archive", tree.workspaceId);
   assert.ok(cli("workspace", "inspect", tree.workspaceId).archived);
   assert.ok(info(branch.id).archived && existsSync(tree.cwd));
-  ({ page, context } = await fresh());
-  await page.goto(url(workspace.id, seeded.id));
-  await page.getByTestId("sidebar-archived").filter({ visible: true }).click();
+  // Open the archive directly; the source workspace row can be grouped away.
+  ({ page, context } = await fresh({ openWorkspace: false }));
+  await page.getByTestId("sidebar-archived").filter({ visible: true }).click({ timeout: 30_000 });
   const key = endpoint.serverId + ":" + tree.workspaceId;
   const panel = page.getByTestId("command-center-panel");
   await expect(panel.getByTestId("command-center-workspace-" + key)).toBeVisible({ timeout: 30_000 });
