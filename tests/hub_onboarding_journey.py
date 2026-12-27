@@ -11,7 +11,9 @@ import tempfile
 import time
 import urllib.request
 
-from hub_init_journey import AGENT, AUTHORIZED_USER, CONNECTION, DEPLOY, WORKSPACE, terminal
+from hub_init_journey import (
+    AGENT, AUTHORIZED_USER, CONNECTION, DEPLOY, RETRY, WORKSPACE, report_choices, terminal,
+)
 from hub_login_journey import (
     DECISION_PATH,
     ORGANIZATION,
@@ -133,6 +135,10 @@ def journey(binary, root, *, resume):
             assert status == 0, "Hub init did not finish successfully"
             assert not marker.exists(), "Hub init launched the fixture provider"
 
+        def publish():
+            assert not authored.exists(), "Wrote a trigger without a fresh connector report"
+            return report_choices(binary, root, home, env, credentials, deadline)
+
         def worker(workspaces, revision, previous=None):
             row = saved()
             assert row["origin"] == origin
@@ -206,7 +212,8 @@ def journey(binary, root, *, resume):
             unrelated = root / "unrelated"
             unrelated.mkdir()
             other_workspace = cli("workspace", "create", str(unrelated))["id"]
-            wizard((ACCESS, b"y"), (WORKSPACE, b"1"), (ALLOW, b"y"), *TRIGGER, (DEPLOY, b""))
+            wizard((ACCESS, b"y"), (WORKSPACE, b"1"), (ALLOW, b"y"), *TRIGGER,
+                   (RETRY, publish), (DEPLOY, b""))
             assert current_workspace(other_workspace) == workspace
             worker([workspace], 1, presence)
         else:
@@ -219,7 +226,7 @@ def journey(binary, root, *, resume):
                 return b"y"
 
             wizard((REGISTER, b"y"), (ACCESS, b"y"), (CREATE, b"y"), (ALLOW, approve_workspace),
-                   *TRIGGER, (DEPLOY, b"y"))
+                   *TRIGGER, (RETRY, publish), (DEPLOY, b"y"))
             assert current_workspace() == workspace
             worker([workspace], 1, presence)
 

@@ -145,6 +145,14 @@ options, select one or keep the provider default. Explicit settings are
 included in the trigger and require separate permission on the connector.
 Setup never sends an agent prompt or starts a connector.
 
+If Hub has no recent report for the selected workspace and settings,
+setup keeps the choices and offers to retry. In another terminal, run
+the [worker command](#worker-enrollment) with the saved workspace grants
+and the provider, mode and thinking permissions you intend to allow.
+Add `--catalog-only` to publish choices once without claiming queued work.
+Return to the wizard and retry validation. Reports expire after one minute.
+For normal operation, run the connector continuously without that flag.
+
 For GitHub, the checkout's local origin must match a repository in the
 integration catalog. Only a comment by the selected username containing
 `@pilsner` matches. Slack uses a member ID and Discord a user ID. The wizard

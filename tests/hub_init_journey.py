@@ -31,7 +31,23 @@ MODE = b"Mode: "
 AUTHORIZED_USER = b"Authorized user: "
 REPLACE = b"Replace existing file? [y/N]: "
 DEPLOY = b"Deploy now? [y/N]: "
+RETRY = b"Retry validation? [y/N]: "
 MENU = ((WORKSPACE, b"1"), (CONNECTION, b"1"), (AGENT, b"1"), (MODE, b"2"), (AUTHORIZED_USER, b"octocat"))
+
+
+def report_choices(binary, root, home, env, credentials, deadline, *permissions):
+    registration = json_payload((home / "hub-worker.json").read_bytes())
+    result = subprocess.run(
+        [binary.with_name("pilsner-hub-connector"), "--saved", "--catalog-only",
+         "--pilsner", binary, "--pilsner-home", home, "--state", root / "connector",
+         "--allow-workspace", *registration["workspaces"], "--allow-provider", "codex",
+         *permissions],
+        cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+        timeout=remaining(deadline, 12),
+    )
+    check_no_secrets(result.stdout + result.stderr, [*credentials, registration["token"]])
+    assert result.returncode == 0, "Connector did not report permitted launch choices"
+    return b"y"
 
 
 def terminal(argv, cwd, env, credentials, deadline, choices, *, allow_early_exit=False, observe=None):
@@ -211,7 +227,16 @@ def main(binary, root):
                 authored.write_text("# modified while waiting\n", encoding="ascii")
                 return b"y"
 
-            wizard(settings, (*MENU, (DEPLOY, change_before_deploy)), success=False)
+            cancelled = wizard(settings, (*MENU, (RETRY, b"")))
+            assert b"--catalog-only" in cancelled and not authored.exists()
+            report_choices(binary, root, home, env, credentials, deadline)
+            # A connected worker without review permission cannot validate this mode.
+            def permit_review():
+                assert not authored.exists()
+                return report_choices(binary, root, home, env, credentials, deadline,
+                                      "--allow-mode", "codex=review")
+
+            wizard(settings, (*MENU, (RETRY, permit_review), (DEPLOY, change_before_deploy)), success=False)
             assert authored.read_text() == "# modified while waiting\n"
             empty = run("--json", "hub", "export", str(root / "before-install"), settings=settings)
             assert json_payload(empty.stdout)["exported"] == 0
@@ -304,6 +329,9 @@ def main(binary, root):
                             f"{chat} trigger did not reject the other actor"
                         )
 
+            # A catalog refresh must not claim the pending Slack or Discord work.
+            report_choices(binary, root, home, env, credentials, deadline,
+                           "--allow-mode", "codex=review")
             assert export_files(settings, root / "export-chat", *expected_exports) == expected_exports, (
                 "Hub export differs from the authored GitHub, Slack or Discord YAML"
             )

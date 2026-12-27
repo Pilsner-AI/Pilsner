@@ -22,6 +22,7 @@ impl std::error::Error for NetworkFailure {}
 pub(super) struct Problem {
     pub status: StatusCode,
     pub code: String,
+    pub launch_choices: bool,
     reason: &'static str,
 }
 
@@ -308,6 +309,19 @@ impl Hub {
                     code.len() <= 64 && code.bytes().all(|c| c.is_ascii_lowercase() || c == b'_')
                 })
                 .unwrap_or_default();
+            let launch_choices = status == StatusCode::UNPROCESSABLE_ENTITY
+                && code == "invalid_trigger"
+                && problem.as_ref().is_some_and(|p| {
+                    p["issues"].as_array().is_some_and(|issues| {
+                        !issues.is_empty()
+                            && issues.iter().all(|issue| {
+                                let path = &issue["path"];
+                                path[0] == "run"
+                                    && ((path[1] == "target" && path[2] == "workspace")
+                                        || path[1] == "agent")
+                            })
+                    })
+                });
             let reason = match code {
                 "unauthorized" => "check the Hub API key",
                 "insufficient_scope" if status == StatusCode::FORBIDDEN => {
@@ -325,6 +339,9 @@ impl Hub {
                 "invalid_configuration" | "invalid_bundle" | "invalid_configuration_bundle" => {
                     "invalid workflow bundle or grant"
                 }
+                "invalid_trigger" if launch_choices => {
+                    "no connector reports the requested workspace and agent settings"
+                }
                 "invalid_trigger" | "trigger_invalid" => "invalid trigger",
                 "configuration_conflict" | "trigger_conflict" => {
                     "the configuration conflicts with an existing revision"
@@ -334,6 +351,7 @@ impl Hub {
             return Err(Problem {
                 status,
                 code: code.to_owned(),
+                launch_choices,
                 reason,
             }
             .into());

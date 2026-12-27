@@ -205,9 +205,38 @@ async fn setup(home: &Path, origin: Option<String>, key: Option<String>) -> Resu
         &ask("Authorized user")?,
     )?;
     let body = json!({"yaml":yaml});
-    let valid: Value = hub
-        .post("/api/v1/triggers/validate", &body, StatusCode::OK)
-        .await?;
+    let valid: Value = loop {
+        match hub
+            .post("/api/v1/triggers/validate", &body, StatusCode::OK)
+            .await
+        {
+            Ok(result) => break result,
+            Err(error)
+                if error
+                    .downcast_ref::<super::http::Problem>()
+                    .is_some_and(|problem| problem.launch_choices) =>
+            {
+                println!("Hub has no current connector report for these choices.");
+                println!(
+                    "In another terminal, start pilsner-hub-connector for workspace {} with --allow-provider {} and the settings above.",
+                    workspace.escape_default(),
+                    agent.provider
+                );
+                println!("Add --catalog-only to report choices without taking jobs.");
+                if !confirm("Retry validation? [y/N]")? {
+                    return Ok(());
+                }
+                verify(home, &worker).await?;
+                ensure!(
+                    runtime::runtimes(home, &cwd, workspace)
+                        .await?
+                        .contains(agent),
+                    "The selected provider or workspace changed; restart setup"
+                );
+            }
+            Err(error) => return Err(error),
+        }
+    };
     ensure!(
         valid["valid"] == true && valid["name"] == name,
         "Hub did not validate this trigger"

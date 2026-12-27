@@ -52,6 +52,9 @@ struct Options {
     poll_seconds: u64,
     #[arg(long)]
     once: bool,
+    /// Report permitted launch choices and exit without claiming work.
+    #[arg(long, conflicts_with_all = ["once", "launch_contract"])]
+    catalog_only: bool,
     /// Complete opted-in Hub jobs through the execution MCP endpoint.
     #[arg(long)]
     finish_execution_mcp: bool,
@@ -423,7 +426,8 @@ impl Connector {
 
     async fn poll(&self) -> Result<bool> {
         if self.execute_jobs {
-            self.launch_catalog.publish(self).await;
+            // Older Hubs can still dispatch jobs without the choices endpoint.
+            let _ = self.launch_catalog.publish(self).await;
         }
         if let Some(contract) = &self.launch_contract {
             contract.publish(self).await?;
@@ -1305,6 +1309,14 @@ async fn main() -> Result<()> {
             .context("connector state is locked by another process")?;
         lock
     };
+    if connector.options.catalog_only {
+        ensure!(
+            connector.execute_jobs,
+            "Reporting launch choices requires a workspace execution grant"
+        );
+        connector.check_registration().await?;
+        return connector.launch_catalog.publish(&connector).await;
+    }
     if connector.options.once {
         let _ = connector.once().await?;
         return Ok(());

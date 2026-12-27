@@ -1,4 +1,5 @@
 use super::Connector;
+use anyhow::{Result, ensure};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -9,10 +10,10 @@ use std::{
 pub(super) struct Catalog(tokio::sync::Mutex<Option<Instant>>);
 
 impl Catalog {
-    pub(super) async fn publish(&self, connector: &Connector) {
+    pub(super) async fn publish(&self, connector: &Connector) -> Result<()> {
         let mut previous = self.0.lock().await;
         if previous.is_some_and(|last| last.elapsed() < Duration::from_secs(20)) {
-            return;
+            return Ok(());
         }
         *previous = Some(Instant::now());
         let mut report = Vec::new();
@@ -21,6 +22,10 @@ impl Catalog {
                 .cli::<Value>(None, &["provider", "list", "--workspace", workspace])
                 .await
             else {
+                ensure!(
+                    !connector.options.catalog_only,
+                    "Cannot read a granted workspace's provider choices; check the local daemon"
+                );
                 continue;
             };
             let providers: Vec<_> = snapshot["providers"]
@@ -74,17 +79,20 @@ impl Catalog {
                 .collect();
             report.push(json!({"workspace":workspace,"providers":providers}));
         }
-        if connector.check_registration().await.is_err() {
-            return;
-        }
-        if let Ok(url) = connector.url("/launch-catalog") {
-            let _ = connector
-                .http
-                .post(url)
-                .bearer_auth(&connector.bearer)
-                .json(&report)
-                .send()
-                .await;
-        }
+        connector.check_registration().await?;
+        let response = connector
+            .http
+            .post(connector.url("/launch-catalog")?)
+            .bearer_auth(&connector.bearer)
+            .json(&report)
+            .send()
+            .await
+            .map_err(|_| anyhow::anyhow!("Cannot reach Hub to report launch choices"))?;
+        ensure!(
+            response.status() == reqwest::StatusCode::NO_CONTENT,
+            "Hub did not accept launch choices (HTTP {})",
+            response.status().as_u16()
+        );
+        Ok(())
     }
 }
