@@ -954,17 +954,25 @@ impl Host {
                 Ok(json!({"archived":archive,"archivedAt":archived_at}))
             }
             "workspace.create" | "project.create" => {
-                let cwd = string(&args, "cwd")?;
-                let p = Path::new(&cwd);
+                let requested_cwd = string(&args, "cwd")?;
+                let p = Path::new(&requested_cwd);
                 ensure!(
                     p.is_absolute() && p.is_dir(),
                     "directory must exist on the host"
                 );
+                let canonical = p.canonicalize()?;
+                let cwd = canonical
+                    .to_str()
+                    .context("Directory path is not UTF-8")?
+                    .to_owned();
+                if cwd != requested_cwd {
+                    let mut resolved = args.clone();
+                    resolved["cwd"] = json!(cwd);
+                    principal.check(self.policy.as_ref(), action, &resolved)?;
+                }
+                let p = canonical.as_path();
                 ensure!(
-                    !crate::workspace_actions::retirement::is_retained_path(
-                        &self.home,
-                        &p.canonicalize()?
-                    ),
+                    !crate::workspace_actions::retirement::is_retained_path(&self.home, p),
                     "retained checkout paths are reserved for the original workspace"
                 );
                 let git = p.join(".git").exists();

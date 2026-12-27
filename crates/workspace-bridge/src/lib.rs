@@ -32,6 +32,10 @@ pub struct Session {
 }
 
 impl Session {
+    pub fn diff_checkouts(&self) -> impl Iterator<Item = &str> {
+        self.diffs.values().map(|watch| watch.cwd.as_str())
+    }
+
     pub fn is_idle(&self) -> bool {
         self.files.is_empty() && self.diffs.is_empty()
     }

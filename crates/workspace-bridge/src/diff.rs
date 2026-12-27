@@ -12,7 +12,7 @@ use std::{
 use tokio::{io::AsyncReadExt, process::Command};
 
 const MAX_PATCH: usize = 4 * 1024 * 1024;
-const MAX_FILES: usize = 1000;
+const MAX_FILES: usize = 2048;
 
 #[derive(Clone)]
 enum Compare {
@@ -39,7 +39,7 @@ enum Endpoint {
 }
 
 pub(crate) struct Watch {
-    cwd: String,
+    pub(crate) cwd: String,
     compare: Compare,
     slot: Option<u8>,
     revision: usize,
@@ -173,7 +173,7 @@ pub(crate) async fn handle(
             })
             .unwrap();
         let mut output = vec![modern_result(request, &identifier, slot, None)];
-        output.extend(snapshot.binary(slot, 1));
+        output.extend(snapshot.binary(slot, 1, None));
         session.diffs.insert(
             identifier,
             Watch {
@@ -233,7 +233,8 @@ pub(crate) async fn refresh(
         }
         watch.revision += 1;
         if let Some(slot) = watch.slot {
-            updates.extend(next.binary(slot, watch.revision));
+            let previous = watch.last.error.is_none().then_some(&watch.last);
+            updates.extend(next.binary(slot, watch.revision, previous));
         } else {
             let mut payload = next.json(&watch.cwd);
             payload["subscriptionId"] = json!(id);
@@ -260,9 +261,20 @@ impl Snapshot {
         }))})
     }
 
-    fn binary(&self, slot: u8, revision: usize) -> Vec<Frame> {
+    fn binary(&self, slot: u8, revision: usize, previous: Option<&Self>) -> Vec<Frame> {
+        let last: std::collections::HashMap<_, _> = previous
+            .into_iter()
+            .flat_map(|snapshot| &snapshot.files)
+            .map(|file| (file.path.as_str(), file))
+            .collect();
+        let sends_body = |file: &File| {
+            file.sends_body()
+                && last
+                    .get(file.path.as_str())
+                    .is_none_or(|old| !old.sends_body() || old.hunks != file.hunks)
+        };
         let mut begin = Writer::new(0x40, slot, revision);
-        begin.uint(0);
+        begin.uint(if previous.is_some() { revision - 1 } else { 0 });
         for sha in [&self.base, &self.head, &self.merge] {
             begin.string(sha);
         }
@@ -282,10 +294,10 @@ impl Snapshot {
             begin.byte(u8::from(f.status == Some("binary")));
             begin.uint(f.additions);
             begin.uint(f.deletions);
-            begin.byte(u8::from(f.sends_body()));
+            begin.byte(u8::from(sends_body(f)));
         }
         let mut frames = vec![Frame::Binary(begin.0)];
-        for f in self.files.iter().filter(|f| f.sends_body()) {
+        for f in self.files.iter().filter(|f| sends_body(f)) {
             let mut body = Writer::new(0x41, slot, revision);
             body.uint(1);
             body.string(&f.path);

@@ -649,15 +649,26 @@ async fn plan(
         let local = reference.strip_prefix("refs/heads/").unwrap_or(reference);
         git::check_branch(repo, local).await?;
         if exists(local) {
+            let origin = format!("refs/remotes/origin/{local}");
+            // A short checkout name can use the matching origin as its default
+            // comparison. An exact local ref always keeps its local comparison.
+            let base = if reference == local
+                && matches!(local, "main" | "master")
+                && names.lines().any(|name| name == origin)
+            {
+                origin
+            } else {
+                local.to_owned()
+            };
             if occupied(local) {
                 (
                     local.to_owned(),
-                    local.to_owned(),
+                    base,
                     resolve(repo, &format!("refs/heads/{local}")).await?,
                     true,
                 )
             } else {
-                (local.to_owned(), local.to_owned(), local.to_owned(), false)
+                (local.to_owned(), base, local.to_owned(), false)
             }
         } else {
             let remote = reference.strip_prefix("refs/remotes/").unwrap_or(reference);

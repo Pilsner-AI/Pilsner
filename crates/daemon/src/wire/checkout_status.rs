@@ -8,6 +8,51 @@ use std::{path::PathBuf, sync::Arc};
 
 pub(super) const REQUEST: &str = "checkout_status_request";
 
+#[derive(Default)]
+pub(super) struct Watches {
+    previous: HashMap<String, Value>,
+    offset: usize,
+}
+
+impl Watches {
+    pub(super) async fn poll<'a>(
+        &mut self,
+        host: &Host,
+        actor: &Principal,
+        lease: Option<&password::Lease>,
+        checkouts: impl Iterator<Item = &'a str>,
+    ) {
+        let checkouts: Vec<_> = checkouts
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        self.previous
+            .retain(|path, _| checkouts.contains(&path.as_str()));
+        if checkouts.is_empty()
+            || lease.is_some_and(|lease| !matches!(lease.has_changed(), Ok(false)))
+        {
+            return;
+        }
+        let cwd = checkouts[self.offset % checkouts.len()];
+        self.offset = self.offset.wrapping_add(1);
+        let Ok(_permit) = host.history_reads.try_acquire() else {
+            return;
+        };
+        if let Ok(event) = edit_event(
+            host,
+            actor,
+            &json!({"cwd":cwd,"requestId":"checkout-watch"}),
+        )
+        .await
+            && self.previous.get(cwd) != Some(&event)
+            && lease.is_none_or(|lease| matches!(lease.has_changed(), Ok(false)))
+        {
+            self.previous.insert(cwd.to_owned(), event.clone());
+            let _ = host.events.send(event);
+        }
+    }
+}
+
 // Directory reads must never start a Git process per workspace. Reuse only
 // observations from a checked, active registration in this daemon lifetime.
 #[derive(Default)]

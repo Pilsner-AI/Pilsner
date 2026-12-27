@@ -1,0 +1,29 @@
+#!/usr/bin/python3
+"""Redirect only the guarded browser fixture's approved HTTPS transfer."""
+import os
+import pathlib
+import sys
+
+GIT = "/usr/bin/git"
+URL = "https://github.com/paseo-e2e-fixture/changes-transfer.git"
+args = sys.argv[1:]
+index = 0
+while index < len(args) and args[index] in ("-c", "--no-pager"):
+    index += 2 if args[index] == "-c" else 1
+if index < len(args) and args[index] in ("push", "fetch", "ls-remote") and URL in args:
+    cwd = pathlib.Path.cwd()
+    remote = cwd / "remote.git"
+    if (
+        args[-3:-1] != ["--", URL]
+        or not cwd.name.startswith("changes-push-")
+        or not (cwd / ".git" / "pilsner-e2e-transfer").is_file()
+        or remote.resolve() != remote
+        or not (remote / "objects").is_dir()
+        or os.environ.get("GIT_ALLOW_PROTOCOL") != "https"
+        or os.environ.get("GIT_TERMINAL_PROMPT") != "0"
+        or any(flag in args for flag in ("--force", "--mirror"))
+    ):
+        sys.exit("Unsafe Changes transfer fixture invocation")
+    args[-2] = str(remote)
+    os.environ["GIT_ALLOW_PROTOCOL"] = "file"
+os.execv(GIT, [GIT, *args])

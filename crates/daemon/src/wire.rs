@@ -1426,6 +1426,7 @@ pub(super) async fn session(
     let mut browser_host = browser_hosts::Socket::default();
     let mut browser_requests = tokio::task::JoinSet::new();
     let mut refresh = tokio::time::interval(Duration::from_secs(2));
+    let mut watched_checkout_status = checkout_status::Watches::default();
     refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut revalidate = tokio::time::interval(Duration::from_secs(5));
     let authorized = |method: &str, input: &Value| {
@@ -1707,6 +1708,10 @@ pub(super) async fn session(
                 let mut reports=h.files.refresh(&mut files,&roots,std::slice::from_ref(&h.home)).await;
                 reports.extend(h.files.refresh(&mut managed_files,&managed,&[]).await);
                 if file_frames(&mut ws,reports).await.is_err(){break}
+                if subs.listeners("checkout_status_update").next().is_some() {
+                    watched_checkout_status.poll(&h,&principal,password_lease.as_ref(),
+                        files.diff_checkouts().chain(managed_files.diff_checkouts())).await;
+                }
             },
             next=async {terminals.as_mut().expect("guarded").recv().await}, if terminals.is_some()=>{
                 let Some(frame)=next else{break};

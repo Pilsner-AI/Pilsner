@@ -225,9 +225,12 @@ async fn collect(root: &Path, blocked: &[PathBuf], stored: Option<&str>) -> Resu
         (Some((_, base)), Some(head), None) => counts(root, head, base).await,
         _ => None,
     };
-    let has_remote = has_usable_origin(&configs);
-    let (push_remote, pull_remote) = transfer_remotes(&configs, branch, has_remote, &upstream);
-    let origin = has_remote.then(|| config_values(&configs, "remote.origin.url")[0].to_owned());
+    let origins = config_values(&configs, "remote.origin.url");
+    let usable_origin = matches!(origins.as_slice(), [url] if usable_url(url));
+    let has_remote =
+        usable_origin || matches!(origins.as_slice(), [url] if Path::new(url).is_absolute());
+    let (push_remote, pull_remote) = transfer_remotes(&configs, branch, usable_origin, &upstream);
+    let origin = usable_origin.then(|| origins[0].to_owned());
     let diff_comparison = branch.zip(head).and_then(|(branch, head)| {
         let base = diff_comparison(&refs, branch, display, comparison.as_ref())?;
         Some((head.to_owned(), base.to_owned()))
@@ -490,11 +493,6 @@ fn config_values<'a>(config: &[(&'a str, &'a str)], key: &str) -> Vec<&'a str> {
         .filter(|(name, _)| *name == key)
         .map(|(_, value)| *value)
         .collect()
-}
-
-fn has_usable_origin(config: &[(&str, &str)]) -> bool {
-    let origins = config_values(config, "remote.origin.url");
-    matches!(origins.as_slice(), [url] if usable_url(url))
 }
 
 fn usable_url(url: &str) -> bool {

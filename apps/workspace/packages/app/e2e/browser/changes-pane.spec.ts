@@ -1,11 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { type Locator, type Page } from "@playwright/test";
 import { buildHostWorkspaceRoute, buildSettingsSectionRoute } from "../../src/utils/host-routes";
 import { test, expect } from "../support/fixtures";
-import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
+import { daemonWsRoutePattern, getE2EDaemonPort } from "../support/helpers/daemon-port";
+import { rustHostTicket } from "../support/helpers/rust-host";
+import { syntheticProviderHostConfig } from "../support/helpers/synthetic-provider-host";
 import {
   createWsFrameAssembler,
   parseWsJsonFrame,
@@ -47,6 +49,20 @@ interface CleanupTask {
 
 const cleanupTasks: CleanupTask[] = [];
 const APP_SETTINGS_KEY = "@pilsner:app-settings";
+const rust = Boolean(process.env.PILSNER_E2E_BINARY);
+const transferUrl = "https://github.com/paseo-e2e-fixture/changes-transfer.git";
+
+if (rust) {
+  test.use({
+    e2eDaemonConfig: {
+      ...syntheticProviderHostConfig(),
+      forge: { git: "/usr/bin/git", allowNetwork: true, allowWrites: true },
+    },
+    e2eDaemonEnvironment: {
+      PATH: `${path.resolve("e2e/fixtures/checkout-transfer")}:${process.env.PATH ?? ""}`,
+    },
+  });
+}
 
 function changesTree(page: Page) {
   return page.getByTestId("changes-file-tree").filter({ visible: true });
@@ -489,7 +505,7 @@ test("Changes offers Push for a branch that was never pushed and the push sets i
 }) => {
   const workspace = await createWorkspaceWithRemote((repoPath) => {
     execFileSync("git", ["checkout", "-b", "feature"], { cwd: repoPath });
-  });
+  }, { rustTransfer: rust });
   await openWorkspaceChangesSurface(page, workspace);
   const primary = page.getByTestId("changes-primary-cta");
 
@@ -514,6 +530,7 @@ test("Changes offers Push for a branch that was never pushed and the push sets i
 test("Changes pushes and pulls a branch whose only remote is not named origin", async ({
   page,
 }) => {
+  test.skip(rust, "Rust only transfers to a single explicitly trusted origin.");
   const workspace = await createWorkspaceWithRemote((repoPath) => {
     execFileSync("git", ["remote", "rename", "origin", "doras-mono"], { cwd: repoPath });
     // git pull stops on a branch that is both ahead and behind until it is told how to combine them.
@@ -2574,6 +2591,7 @@ interface RemoteWorkspace extends DirtyWorkspace {
 // A regular checkout with a local bare remote and one uncommitted edit.
 async function createWorkspaceWithRemote(
   prepare: (repoPath: string) => void,
+  options: { rustTransfer?: boolean } = {},
 ): Promise<RemoteWorkspace> {
   const repo = await createTempGitRepo("changes-push-", {
     withRemote: true,
@@ -2593,6 +2611,28 @@ async function createWorkspaceWithRemote(
   const created = await client.createWorkspace({ source: { kind: "directory", path: repo.path } });
   if (!created.workspace) {
     throw new Error(created.error ?? `Failed to create workspace ${repo.path}`);
+  }
+  if (options.rustTransfer) {
+    const home = process.env.E2E_PASEO_HOME;
+    if (!home || !rustHostTicket(Number(getE2EDaemonPort()))) {
+      throw new Error("Expected a registered local Rust fixture");
+    }
+    execFileSync("/usr/bin/git", ["remote", "set-url", "origin", transferUrl], { cwd: repo.path });
+    await writeFile(path.join(repo.path, ".git", "pilsner-e2e-transfer"), "");
+    const configPath = path.join(home, "config.json");
+    const original = await readFile(configPath, "utf8");
+    const temporary = `${configPath}.changes-transfer`;
+    const replaceConfig = async (contents: string) => {
+      await writeFile(temporary, contents, { mode: 0o600, flag: "wx" });
+      await rename(temporary, configPath);
+      await client.reloadDaemonConfig();
+    };
+    cleanupTasks.unshift({ run: () => replaceConfig(original) });
+    const config = JSON.parse(original);
+    await replaceConfig(JSON.stringify({
+      ...config,
+      trustedWorkspaces: [...(config.trustedWorkspaces ?? []), created.workspace.id],
+    }));
   }
   return {
     id: created.workspace.id,
