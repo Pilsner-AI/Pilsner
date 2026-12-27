@@ -49,7 +49,7 @@ export function resolveVisibleFileSections(input: {
   return { files, sticky };
 }
 
-function firstFileWhoseEndExceeds(files: readonly DiffFileSection[], offset: number): number {
+export function firstFileWhoseEndExceeds(files: readonly DiffFileSection[], offset: number): number {
   let low = 0;
   let high = files.length;
   while (low < high) {

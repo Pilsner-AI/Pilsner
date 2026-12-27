@@ -1,8 +1,8 @@
 import { selectionRectangles } from "./hit-testing";
+import { firstFileWhoseEndExceeds } from "./header-layout";
 import {
   DIFF_BODY_BORDER_HEIGHT,
   expandedBodyBorderTop,
-  fragmentWidthForRange,
   visibleRowRange,
 } from "./model";
 import { codeLineNumberTone, codeTextColor } from "./palette";
@@ -89,7 +89,11 @@ export function paintWebViewport(input: PaintWebViewportInput): void {
   context.fillStyle = input.palette.border;
   const paintDocumentTop = input.scrollTop + paintTop;
   const paintDocumentBottom = paintDocumentTop + paintHeight;
-  for (const file of input.model.files) {
+  const files = input.model.files;
+  const first = firstFileWhoseEndExceeds(files, paintDocumentTop);
+  let end = first;
+  while (end < files.length && files[end]!.top < paintDocumentBottom) {
+    const file = files[end++]!;
     const borderTop = expandedBodyBorderTop(file);
     const isVisible =
       borderTop !== null &&
@@ -99,7 +103,8 @@ export function paintWebViewport(input: PaintWebViewportInput): void {
     context.fillRect(0, borderTop - input.scrollTop, input.viewportWidth, DIFF_BODY_BORDER_HEIGHT);
   }
 
-  for (const file of input.model.files) {
+  for (let index = first; index < end; index++) {
+    const file = files[index]!;
     if (
       file.headerHeight <= 0 ||
       file.top + file.headerHeight <= paintDocumentTop ||
@@ -346,24 +351,27 @@ function fragmentColorBands(
   fragment: DiffCell["fragments"][number],
   palette: DiffPalette,
 ): Array<{ x: number; width: number; color: string }> {
-  const ranges: Array<{ start: number; end: number; color: string }> = [];
+  const ranges: Array<{ x: number; width: number; color: string }> = [];
+  const fallback = cellForeground(cell, palette);
+  let x = 0;
+  let tokenIndex = 0;
   for (const grapheme of fragment.graphemes) {
-    const syntaxRun = cell.tokens.find(
-      (run) => run.start <= grapheme.start && grapheme.start < run.end,
-    );
-    const color = syntaxRun?.color ?? cellForeground(cell, palette);
+    // Tokens and shaped graphemes are ordered. Advance each once, keeping the
+    // color at the cluster's first code unit even when a token ends inside it.
+    while (tokenIndex < cell.tokens.length && cell.tokens[tokenIndex]!.end <= grapheme.start) {
+      tokenIndex++;
+    }
+    const token = cell.tokens[tokenIndex];
+    const color = token && token.start <= grapheme.start ? token.color : fallback;
     const previous = ranges.at(-1);
-    if (previous?.color === color) previous.end = grapheme.end;
-    else ranges.push({ start: grapheme.start, end: grapheme.end, color });
+    if (previous?.color === color) previous.width += grapheme.width;
+    else ranges.push({ x, width: grapheme.width, color });
+    x += grapheme.width;
   }
   if (ranges.length === 0) {
-    return [{ x: 0, width: Math.max(1, fragment.width), color: cellForeground(cell, palette) }];
+    return [{ x: 0, width: Math.max(1, fragment.width), color: fallback }];
   }
-  return ranges.map((range) => ({
-    x: fragmentWidthForRange(fragment, fragment.start, range.start),
-    width: fragmentWidthForRange(fragment, range.start, range.end),
-    color: range.color,
-  }));
+  return ranges;
 }
 
 function paintSelection(input: PaintWebViewportInput, selection: DiffSelection): void {

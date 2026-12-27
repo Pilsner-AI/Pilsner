@@ -18,6 +18,7 @@ import { DocumentFileHeader } from "./document-file-header";
 import {
   diffInteractionWindowTop,
   diffMaterializationWindow,
+  firstFileWhoseEndExceeds,
   resolveVisibleFileSections,
 } from "./header-layout";
 import {
@@ -33,6 +34,7 @@ import {
   captureScrollAnchor,
   FILE_HEADER_HEIGHT,
   resolveRelayoutScrollTop,
+  visibleRowRange,
 } from "./model";
 import { paintWebFileHeader, paintWebViewport } from "./paint.web";
 import {
@@ -65,6 +67,7 @@ import { useDiffDocumentWorkspaceCache } from "./workspace-cache";
 
 const DEFAULT_MONO_STACK = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
 const RESIZE_SETTLE_DELAY_MS = 120;
+const RESIDENT_HEADER_LIMIT = 8;
 
 interface StickyHeaderCanvasSlot {
   section: HTMLDivElement | null;
@@ -100,7 +103,6 @@ export function DiffSurface(props: DiffSurfaceProps) {
     emptyStickyHeaderCanvasSlot(),
     emptyStickyHeaderCanvasSlot(),
   ]);
-  const canvasScratchRef = useRef<HTMLCanvasElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const modelRef = useRef<ReturnType<typeof buildDiffDocumentModel> | null>(null);
   const previousModelRef = useRef<ReturnType<typeof buildDiffDocumentModel> | null>(null);
@@ -134,9 +136,6 @@ export function DiffSurface(props: DiffSurfaceProps) {
   const canvasWindowRef = useRef({ top: 0, height: 0 });
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const [fileWindowTop, setFileWindowTop] = useState(0);
-  const [interactionFiles, setInteractionFiles] = useState<
-    ReturnType<typeof buildDiffDocumentModel>["files"]
-  >([]);
   const [hasSelection, setHasSelection] = useState(false);
   const [contextHit, setContextHit] = useState<Extract<DiffHit, { kind: "cell" }> | null>(null);
   const [hoveredAffordance, setHoveredAffordance] = useState<{
@@ -197,6 +196,9 @@ export function DiffSurface(props: DiffSurfaceProps) {
         lineHeight: desiredTypography.lineHeight,
       });
     }
+    const materializationWindow = diffMaterializationWindow(fileWindowTop, viewport.height);
+    // Amortize long single-file scrolls without mounting more header controls.
+    if (props.files.length <= RESIDENT_HEADER_LIMIT) materializationWindow.height += viewport.height * 6;
     const next = workspaceCache.buildModel({
       files: props.files,
       collapsedFilePaths: props.collapsedFilePaths,
@@ -211,7 +213,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
         binary: t("workspace.git.diff.binaryFile"),
         tooLarge: t("workspace.git.diff.tooLarge"),
       },
-      materializationWindow: diffMaterializationWindow(fileWindowTop, viewport.height),
+      materializationWindow,
       materializationAnchor: previousModelRef.current
         ? captureScrollAnchor(previousModelRef.current, scrollTopRef.current)
         : null,
@@ -234,24 +236,26 @@ export function DiffSurface(props: DiffSurfaceProps) {
     workspaceCache,
   ]);
   modelRef.current = model;
+  const interactionFiles = useMemo(
+    () => model.files.length <= RESIDENT_HEADER_LIMIT ? model.files : resolveVisibleFileSections({
+      files: model.files,
+      scrollTop: fileWindowTop,
+      viewportHeight: viewport.height,
+      overscan: viewport.height * 2,
+    }).files,
+    [fileWindowTop, model.files, viewport.height],
+  );
 
   const paintStickyHeaderPool = useCallback(
     (currentModel: ReturnType<typeof buildDiffDocumentModel>, scrollTop: number) => {
-      const stickyFile = resolveVisibleFileSections({
-        files: currentModel.files,
-        scrollTop,
-        viewportHeight: Math.max(1, viewport.height),
-        overscan: 0,
-      }).sticky?.file;
-      const pooledFiles = stickyFile
-        ? [stickyFile, currentModel.files[stickyFile.fileIndex + 1]].filter(
-            (file): file is DiffFileSection => file !== undefined,
-          )
-        : [];
+      const first = firstFileWhoseEndExceeds(currentModel.files, scrollTop);
+      const stickyFile = currentModel.files[first];
       const ratio = window.devicePixelRatio || 1;
 
       for (const [slotIndex, slot] of stickyHeaderSlotsRef.current.entries()) {
-        const file = pooledFiles.find((candidate) => candidate.fileIndex % 2 === slotIndex) ?? null;
+        const file = stickyFile?.fileIndex !== undefined && stickyFile.fileIndex % 2 === slotIndex
+          ? stickyFile
+          : currentModel.files[first + 1];
         const { section, canvas } = slot;
         if (!section || !canvas) continue;
         if (!file) {
@@ -260,10 +264,6 @@ export function DiffSurface(props: DiffSurfaceProps) {
           continue;
         }
 
-        section.style.display = "block";
-        section.style.top = `${file.top}px`;
-        section.style.height = `${file.bottom - file.top}px`;
-        section.dataset.diffStickyHeaderPath = file.path;
         const active = activeHeaderPathRef.current === file.path;
         const canReusePaint =
           slot.file === file &&
@@ -273,6 +273,12 @@ export function DiffSurface(props: DiffSurfaceProps) {
           slot.palette === props.palette &&
           slot.typography === props.headerTypography;
         if (canReusePaint) continue;
+        if (slot.file !== file) {
+          section.style.display = "block";
+          section.style.top = `${file.top}px`;
+          section.style.height = `${file.bottom - file.top}px`;
+          section.dataset.diffStickyHeaderPath = file.path;
+        }
 
         const pixelWidth = Math.ceil(viewport.width * ratio);
         const pixelHeight = Math.ceil(FILE_HEADER_HEIGHT * ratio);
@@ -301,7 +307,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
         slot.typography = props.headerTypography;
       }
     },
-    [props.headerTypography, props.palette, viewport.height, viewport.width],
+    [props.headerTypography, props.palette, viewport.width],
   );
 
   const paint = useCallback(() => {
@@ -347,8 +353,6 @@ export function DiffSurface(props: DiffSurfaceProps) {
     if (!measurement || !loadedTypography) return;
     const { paintTop, paintHeight } = shiftCanvasPixels({
       canvas,
-      scratch:
-        canvasScratchRef.current ?? (canvasScratchRef.current = document.createElement("canvas")),
       context,
       currentTop: currentWindow.top,
       nextTop: canvasTop,
@@ -487,23 +491,45 @@ export function DiffSurface(props: DiffSurfaceProps) {
       );
     }
   }, [externalScrollStateRef, props.files]);
+  const interactionWindow = useRef<{
+    files: readonly DiffFileSection[];
+    top: number;
+    height: number;
+  } | null>(null);
   const updateInteractionFiles = useCallback(
     (scrollTop: number) => {
       const windowTop = diffInteractionWindowTop(scrollTop, viewport.height);
-      setFileWindowTop((current) => (current === windowTop ? current : windowTop));
-      const next = resolveVisibleFileSections({
+      const previous = interactionWindow.current;
+      if (previous?.files === model.files && previous.top === windowTop && previous.height === viewport.height) {
+        return;
+      }
+      interactionWindow.current = { files: model.files, top: windowTop, height: viewport.height };
+      if (windowTop === fileWindowTop) return;
+      const next = model.files.length <= RESIDENT_HEADER_LIMIT ? model.files : resolveVisibleFileSections({
         files: model.files,
         scrollTop: windowTop,
         viewportHeight: viewport.height,
         overscan: viewport.height * 2,
       }).files;
-      setInteractionFiles((current) =>
-        current.length === next.length && current[0] === next[0] && current.at(-1) === next.at(-1)
-          ? current
-          : next,
-      );
+      if (interactionFiles.length === next.length &&
+          interactionFiles[0] === next[0] && interactionFiles.at(-1) === next.at(-1)) {
+        // Previously visited rows retain their shaped text. The canvas can scroll
+        // those directly; rebuilding the whole model would also invalidate its paint.
+        const window = diffMaterializationWindow(windowTop, viewport.height);
+        const { start, end } = visibleRowRange(model.rows, window.top, window.height);
+        let ready = true;
+        for (let i = start; i < end; i++) {
+          const row = model.rows[i];
+          if (row?.kind === "line" && row.cells.some((cell) => cell && !cell.fragments.length)) {
+            ready = false;
+            break;
+          }
+        }
+        if (ready) return;
+      }
+      setFileWindowTop(windowTop);
     },
-    [model.files, viewport.height],
+    [fileWindowTop, interactionFiles, model.files, model.rows, viewport.height],
   );
   useLayoutEffect(() => {
     schedulePaint();
@@ -1105,7 +1131,6 @@ function StickyHeaderCanvasSlotView({
 
 function shiftCanvasPixels(input: {
   canvas: HTMLCanvasElement;
-  scratch: HTMLCanvasElement;
   context: CanvasRenderingContext2D;
   currentTop: number;
   nextTop: number;
@@ -1121,17 +1146,12 @@ function shiftCanvasPixels(input: {
   }
   const deltaPixels = Math.round(Math.abs(delta) * input.ratio);
   const overlapPixels = input.pixelHeight - deltaPixels;
-  if (input.scratch.width !== input.pixelWidth) input.scratch.width = input.pixelWidth;
-  if (input.scratch.height !== input.pixelHeight) input.scratch.height = input.pixelHeight;
-  const scratchContext = input.scratch.getContext("2d");
-  if (!scratchContext) return { paintTop: 0, paintHeight: input.canvasHeight };
-  scratchContext.setTransform(1, 0, 0, 1, 0, 0);
-  scratchContext.globalCompositeOperation = "copy";
-  scratchContext.drawImage(input.canvas, 0, 0);
+  // Canvas 2D snapshots overlapping source pixels before drawing onto itself.
+  // Move only the retained strip, without copying the whole three-screen surface.
   input.context.setTransform(1, 0, 0, 1, 0, 0);
   if (delta > 0) {
     input.context.drawImage(
-      input.scratch,
+      input.canvas,
       0,
       deltaPixels,
       input.pixelWidth,
@@ -1144,7 +1164,7 @@ function shiftCanvasPixels(input: {
     return { paintTop: input.canvasHeight - Math.abs(delta), paintHeight: Math.abs(delta) };
   }
   input.context.drawImage(
-    input.scratch,
+    input.canvas,
     0,
     0,
     input.pixelWidth,
