@@ -300,12 +300,14 @@ impl Operation {
                     "forge":repository.forge(),"projectPath":repository.project_path()});
                 let binding = json!({"cwd":anchor.root,"workspaceId":anchor.id,"projectId":project.id,"source":source});
                 self.check("git.fetch", &binding)?;
-                let checked = pilsner_workspaces::remote_sync::prepare(
+                let checked = pilsner_workspaces::remote_sync::prepare_remote_with_git(
                     &anchor.root,
                     &anchor.blocked,
+                    "origin",
                     &url,
                     repository.host(),
                     repository.project_path(),
+                    bridge.git_executable(),
                     pilsner_workspaces::remote_sync::Direction::Push,
                 )
                 .await?;

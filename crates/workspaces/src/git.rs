@@ -758,11 +758,22 @@ pub async fn move_worktree(root: &Path, source: &Path, destination: &Path) -> Re
 }
 
 pub(crate) async fn git_transport(root: &Path, args: &[&str], protocol: &str) -> Result<Output> {
+    git_transport_with(root, args, protocol, None).await
+}
+
+/// Run a restricted transport with an explicitly selected Git executable.
+/// Forge configuration validates this path before it reaches the workspace layer.
+pub(crate) async fn git_transport_with(
+    root: &Path,
+    args: &[&str],
+    protocol: &str,
+    executable: Option<&Path>,
+) -> Result<Output> {
     ensure!(
         matches!(protocol, "https" | "ssh") || (cfg!(test) && protocol == "file"),
         "Unsupported Git transport"
     );
-    run_git_mode(root, args, None, Some(protocol), true).await
+    run_git_mode(root, args, None, Some(protocol), true, executable).await
 }
 
 async fn run_git(
@@ -771,7 +782,7 @@ async fn run_git(
     stdin: Option<Vec<u8>>,
     protocols: Option<&str>,
 ) -> Result<Output> {
-    run_git_mode(root, args, stdin, protocols, false).await
+    run_git_mode(root, args, stdin, protocols, false, None).await
 }
 
 async fn run_git_mode(
@@ -780,8 +791,9 @@ async fn run_git_mode(
     stdin: Option<Vec<u8>>,
     protocols: Option<&str>,
     restricted_transport: bool,
+    executable: Option<&Path>,
 ) -> Result<Output> {
-    let mut command = Command::new("git");
+    let mut command = executable.map_or_else(|| Command::new("git"), Command::new);
     if let Some(protocols) = protocols {
         for (name, _) in std::env::vars_os() {
             if name.to_string_lossy().starts_with("GIT_") {

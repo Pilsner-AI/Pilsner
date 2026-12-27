@@ -147,6 +147,12 @@ impl ForgeBridge {
         self.client.parse_remote(origin).ok()
     }
 
+    /// Return the validated Git executable so workspace transfers use the
+    /// same tool that was used to inspect the checkout.
+    pub fn git_executable(&self) -> Option<&Path> {
+        self.client.tools.git.as_deref()
+    }
+
     pub fn repository_search_enabled(&self) -> bool {
         self.network && self.client.tools.gh.is_some()
     }

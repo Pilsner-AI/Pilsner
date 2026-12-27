@@ -39,6 +39,7 @@ struct Facts {
 pub struct PreparedTransfer {
     root: PathBuf,
     blocked: Vec<PathBuf>,
+    git: Option<PathBuf>,
     url: String,
     remote: String,
     protocol: &'static str,
@@ -108,13 +109,41 @@ pub async fn prepare_remote(
     expected_repository: &str,
     direction: Direction,
 ) -> Result<PreparedTransfer> {
+    prepare_remote_with_git(
+        root,
+        blocked,
+        remote,
+        expected_url,
+        expected_host,
+        expected_repository,
+        None,
+        direction,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn prepare_remote_with_git(
+    root: &Path,
+    blocked: &[PathBuf],
+    remote: &str,
+    expected_url: &str,
+    expected_host: &str,
+    expected_repository: &str,
+    git: Option<&Path>,
+    direction: Direction,
+) -> Result<PreparedTransfer> {
     ensure!(valid_remote_name(remote), "Invalid Git remote name");
+    if let Some(git) = git {
+        ensure!(git.is_absolute(), "Git executable must be an absolute path");
+    }
     let protocol = validate_url(expected_url, expected_host, expected_repository)?;
     let blocked: Vec<_> = blocked.iter().map(|path| root.join(path)).collect();
     let facts = inspect(root, &blocked, remote, expected_url, direction).await?;
     Ok(PreparedTransfer {
         root: root.to_owned(),
         blocked,
+        git: git.map(Path::to_owned),
         url: expected_url.into(),
         remote: remote.into(),
         protocol,
@@ -173,7 +202,7 @@ impl Transport<'_> {
         } else {
             transfer.protocol
         };
-        git::git_transport(&transfer.root, &args, protocol).await
+        git::git_transport_with(&transfer.root, &args, protocol, transfer.git.as_deref()).await
     }
 }
 
@@ -389,7 +418,9 @@ async fn inspect(
     git::check_checkout(root, blocked)
         .await
         .map_err(|_| anyhow::anyhow!("Checkout or Git metadata is restricted or unavailable"))?;
-    let entries = fact(root, &["config", "--null", "--list"]).await?;
+    // Only checkout-local settings can alter this transfer's target. Global and
+    // system Git config are discarded by the restricted transport itself.
+    let entries = fact(root, &["config", "--local", "--null", "--list"]).await?;
     let configs = entries
         .split('\0')
         .filter(|entry| !entry.is_empty())

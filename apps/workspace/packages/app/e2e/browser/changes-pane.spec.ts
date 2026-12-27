@@ -56,7 +56,13 @@ if (rust) {
   test.use({
     e2eDaemonConfig: {
       ...syntheticProviderHostConfig(),
-      forge: { git: "/usr/bin/git", allowNetwork: true, allowWrites: true },
+      // Route the Rust transfer fixture through its guarded local transport.
+      // Production hosts still resolve Git from their configured absolute path.
+      forge: {
+        git: path.resolve("e2e/fixtures/checkout-transfer/git"),
+        allowNetwork: true,
+        allowWrites: true,
+      },
     },
     e2eDaemonEnvironment: {
       PATH: `${path.resolve("e2e/fixtures/checkout-transfer")}:${process.env.PATH ?? ""}`,

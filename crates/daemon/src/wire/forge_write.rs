@@ -149,13 +149,14 @@ impl Write<'_> {
         };
         let (remote, url, repository) =
             self.bridge.branch_transfer_remote(&self.scope.root).await?;
-        let Ok(prepared) = remote_sync::prepare_remote(
+        let Ok(prepared) = remote_sync::prepare_remote_with_git(
             &self.scope.root,
             &self.scope.blocked,
             &remote,
             &url,
             repository.host(),
             repository.project_path(),
+            self.bridge.git_executable(),
             direction,
         )
         .await

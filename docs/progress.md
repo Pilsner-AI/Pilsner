@@ -1,5 +1,15 @@
 # Integration evidence
 
+## 2026-12-27 UTC: configured Git executable and local transfer safety
+
+- Rust branch transfers now carry the validated Forge Git executable through
+  push and pull instead of falling back to an unrelated `PATH` binary.
+- Transfer safety inspection is scoped to checkout-local Git configuration;
+  restricted transports already discard global and system configuration.
+- The remote-sync unit suite (6 tests), strict Clippy for the affected crates,
+  and the two focused Rust-host Changes browser cases passed. See
+  [Changes Git transfer qualification](evidence/changes-pane-git-transfer-20261227.md).
+
 ## 2026-12-27 UTC: beta 3 pairing and Metro hardening
 
 - The pairing QR tile now uses the available sheet width with a 224px cap;
