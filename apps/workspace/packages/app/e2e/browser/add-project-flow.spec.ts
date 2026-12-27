@@ -153,9 +153,12 @@ test.describe("Add project sheet", () => {
 
   test.describe("with two connected hosts", () => {
     let secondaryHost: IsolatedHostDaemon;
+    const secondaryPassword = randomUUID();
 
     test.beforeAll(async () => {
-      secondaryHost = await startIsolatedHostDaemon(SECONDARY_HOST_ID);
+      secondaryHost = await startIsolatedHostDaemon(SECONDARY_HOST_ID, {
+        password: secondaryPassword,
+      });
     });
 
     test.afterAll(async () => {
@@ -173,16 +176,17 @@ test.describe("Add project sheet", () => {
           serverId: secondaryHost.serverId,
           label: SECONDARY_HOST_LABEL,
           port: secondaryHost.port,
+          password: secondaryPassword,
         });
         await waitForConnectedHost(page, {
-          serverId: SECONDARY_HOST_ID,
+          serverId: secondaryHost.serverId,
           endpoint: `localhost:${secondaryHost.port}`,
         });
         await openAddProjectFlow(page);
         await chooseAddProjectTab(page, "new-folder");
         await addProjectFlowInput(page).fill(directoryName);
 
-        await chooseAddProjectHost(page, SECONDARY_HOST_ID);
+        await chooseAddProjectHost(page, secondaryHost.serverId);
         await expect(addProjectFlowHostTrigger(page)).toContainText(SECONDARY_HOST_LABEL);
         await expect(addProjectFlowInput(page)).toHaveValue(directoryName);
         await chooseAddProjectLocation(page, parentDirectory);
@@ -191,7 +195,7 @@ test.describe("Add project sheet", () => {
 
         const projectId = await expectOpenedProject(page, directoryName);
         await expectNewWorkspaceForAddedProject(page, {
-          serverId: SECONDARY_HOST_ID,
+          serverId: secondaryHost.serverId,
           projectId,
           projectName: directoryName,
           projectPath: directoryPath,
@@ -207,13 +211,15 @@ test.describe("Add project sheet", () => {
   test("a host that disconnects keeps its draft and blocks submit instead of moving it", async ({
     page,
   }) => {
-    const droppingHost = await startIsolatedHostDaemon("add-project-flow-dropping");
+    const password = randomUUID();
+    const droppingHost = await startIsolatedHostDaemon("add-project-flow-dropping", { password });
     try {
       await gotoAppShell(page);
       await addConnectedHostAndReload(page, {
         serverId: droppingHost.serverId,
         label: "Dropping Host",
         port: droppingHost.port,
+        password,
       });
       await waitForConnectedHost(page, {
         serverId: droppingHost.serverId,
