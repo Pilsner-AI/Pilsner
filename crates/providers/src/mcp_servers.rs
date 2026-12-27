@@ -77,9 +77,9 @@ fn translate(
     if servers.len() > 32 || serde_json::to_vec(&raw).map_or(true, |v| v.len() > 256 * 1024) {
         return Err(invalid("server configuration exceeds its size limit"));
     }
-    if !matches!(provider, Provider::Codex | Provider::Acp) {
+    if !matches!(provider, Provider::Codex | Provider::Acp | Provider::Claude) {
         return Err(ProviderError::Unsupported(
-            "custom MCP servers; choose Codex or an ACP provider supporting the requested transport",
+            "custom MCP servers; choose Codex, Claude Code or an ACP provider supporting the requested transport",
         ));
     }
     let mut private = PrivateMcp {
@@ -95,7 +95,7 @@ fn translate(
         let cfg = config
             .as_object()
             .ok_or_else(|| invalid("expected a server definition"))?;
-        // The shared schema allows this Claude-only hint. These adapters do not honor it.
+        // Only Claude Code receives the optional alwaysLoad hint.
         if cfg
             .get("alwaysLoad")
             .is_some_and(|value| !value.is_boolean())
@@ -135,7 +135,7 @@ fn translate(
                         name.clone(),
                         json!({"command":command,"args":args,"env":env}),
                     );
-                } else {
+                } else if provider == Provider::Acp {
                     acp.push(json!({"name":name,"command":command,"args":args,"env":pairs(&env)}));
                 }
             }
@@ -157,7 +157,7 @@ fn translate(
                 let headers = string_map(cfg.get("headers"), true, &mut private)?;
                 if provider == Provider::Codex {
                     codex.insert(name.clone(), json!({"url":url,"http_headers":headers}));
-                } else {
+                } else if provider == Provider::Acp {
                     acp.push(json!({"type":kind,"name":name,"url":url,"headers":pairs(&headers)}));
                 }
             }
@@ -168,10 +168,10 @@ fn translate(
             }
         }
     }
-    let native = if provider == Provider::Codex {
-        Value::Object(codex)
-    } else {
-        Value::Array(acp)
+    let native = match provider {
+        Provider::Codex => Value::Object(codex),
+        Provider::Claude => raw.clone(),
+        _ => Value::Array(acp),
     };
     Ok((Some(native), private))
 }

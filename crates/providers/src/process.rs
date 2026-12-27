@@ -99,6 +99,19 @@ fn spawn_with_permissions(
             cmd.arg("app-server");
         }
         Provider::Claude => {
+            if request.mcp_servers.is_some() {
+                if request.args.iter().any(|arg| {
+                    matches!(
+                        arg.split('=').next().unwrap_or_default(),
+                        "--mcp-config" | "--sdk-url" | "--remote"
+                    )
+                }) {
+                    return Err(ProviderError::Unsupported(
+                        "Claude session MCP with conflicting startup arguments",
+                    ));
+                }
+                cmd.arg("--strict-mcp-config");
+            }
             cmd.args([
                 "-p",
                 "--input-format",

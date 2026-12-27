@@ -23,6 +23,7 @@ const MAX_CODEX_WARNINGS: usize = 64;
 const MAX_CODEX_WARNING_BYTES: usize = 4 * 1024;
 const MAX_CODEX_COMPACTIONS: usize = 64;
 const CLAUDE_INIT_ID: &str = "pilsner-init";
+const CLAUDE_MCP_ID: &str = "pilsner-mcp";
 const CLAUDE_INIT_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CLAUDE_PRIVATE_TOOLS: usize = 256;
 
@@ -64,7 +65,7 @@ pub struct Session {
     codex_compactions: Compactions,
     codex_warnings: HashSet<String>,
     claude_interactive: bool,
-    claude_init: Option<Instant>,
+    claude_init: Option<(&'static str, Instant)>,
     claude_private_tools: HashSet<String>,
     claude_question_snapshots: HashSet<String>,
     claude_workflows: crate::claude_workflows::Workflows,
@@ -201,7 +202,8 @@ impl Session {
         let muse = (request.provider == Provider::Muse).then(crate::muse::State::new);
         let codex_setup = codex_instructions::custom(&request).map(|_| CodexSetup::Initializing);
         let permissions = Permissions::new(listener);
-        let claude_interactive = request.provider == Provider::Claude && permissions.interactive();
+        let claude_interactive = request.provider == Provider::Claude
+            && (permissions.interactive() || request.mcp_servers.is_some());
         Self {
             request,
             private_mcp: Default::default(),
@@ -259,7 +261,7 @@ impl Session {
                 }),
             )],
             Provider::Claude if self.claude_interactive => {
-                self.claude_init = Some(Instant::now() + CLAUDE_INIT_TIMEOUT);
+                self.claude_init = Some((CLAUDE_INIT_ID, Instant::now() + CLAUDE_INIT_TIMEOUT));
                 vec![json!({
                     "type": "control_request",
                     "request_id": CLAUDE_INIT_ID,
@@ -286,7 +288,7 @@ impl Session {
     }
 
     pub(crate) fn claude_init_deadline(&self) -> Option<Instant> {
-        self.claude_init
+        self.claude_init.map(|(_, until)| until)
     }
 
     pub fn one_shot_input(&self) -> bool {
@@ -1193,11 +1195,42 @@ impl Session {
         let kind = str_at(frame, &["/type"]).unwrap_or("unknown");
         match kind {
             "control_response" => {
-                if self.claude_init.is_some() && frame["response"]["request_id"] == CLAUDE_INIT_ID {
+                if let Some((id, _)) = self.claude_init
+                    && frame["response"]["request_id"] == id
+                {
                     if frame["response"]["subtype"] != "success" {
                         return Err(ProviderError::Protocol(
                             "Claude Code refused stream initialization".into(),
                         ));
+                    }
+                    if let Some(servers) = &self.request.mcp_servers {
+                        if id == CLAUDE_INIT_ID {
+                            self.claude_init =
+                                Some((CLAUDE_MCP_ID, Instant::now() + Duration::from_secs(30)));
+                            next.writes.push(json!({
+                                "type":"control_request","request_id":CLAUDE_MCP_ID,
+                                "request":{"subtype":"mcp_set_servers","servers":servers}
+                            }));
+                            return Ok(None);
+                        }
+                        // Claude can report success and still include per-server connection errors.
+                        let result = &frame["response"]["response"];
+                        let added = result["added"].as_array();
+                        if !result["errors"]
+                            .as_object()
+                            .is_some_and(|errors| errors.is_empty())
+                            || !result["removed"].as_array().is_some_and(Vec::is_empty)
+                            || !servers.as_object().is_some_and(|wanted| {
+                                added.is_some_and(|names| {
+                                    names.len() == wanted.len()
+                                        && wanted.keys().all(|key| names.iter().any(|v| v == key))
+                                })
+                            })
+                        {
+                            return Err(ProviderError::Protocol(
+                                "Claude Code could not activate all MCP servers; check the MCP server settings and endpoint".into(),
+                            ));
+                        }
                     }
                     self.claude_init = None;
                     next.writes.push(self.claude_user_frame());

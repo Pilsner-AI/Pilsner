@@ -61,10 +61,13 @@ async fn events(request: LaunchRequest) -> Vec<ProviderEvent> {
 
 #[tokio::test]
 async fn native_mcp_wire_preserves_stdio_and_sends_http_headers_in_private_requests() {
-    use Provider::{Acp, Codex};
+    use Provider::{Acp, Claude, Codex};
     for (provider, scenario, method) in [
         (Codex, "new", "thread/start"),
         (Codex, "resume", "thread/resume"),
+        (Claude, "new", "mcp_set_servers"),
+        (Claude, "resume", "mcp_set_servers"),
+        (Claude, "sse", "mcp_set_servers"),
         (Acp, "new", "session/new"),
         (Acp, "load", "session/load"),
         (Acp, "resume", "session/resume"),
@@ -128,7 +131,11 @@ async fn invalid_http_settings_and_unsupported_adapters_fail_before_spawn() {
         request
     };
     for (provider, hub, error) in [
-        (Provider::Claude, None, "choose Codex or an ACP provider"),
+        (
+            Provider::Pi,
+            None,
+            "choose Codex, Claude Code or an ACP provider",
+        ),
         (
             Provider::Codex,
             Some(json!({"type":"sse","url":URL})),
@@ -180,4 +187,33 @@ async fn invalid_http_settings_and_unsupported_adapters_fail_before_spawn() {
         );
         assert!(!home.path().join("spawned").exists());
     }
+}
+
+#[tokio::test]
+async fn claude_withholds_prompt_on_failed_incomplete_or_unconfirmed_server_setup() {
+    for scenario in ["reject", "missing", "duplicate", "partial", "unconfirmed"] {
+        let home = TempDir::new().unwrap();
+        let result = events(fixture(Provider::Claude, home.path(), scenario)).await;
+        assert!(
+            matches!(result.last(), Some(ProviderEvent::Failed { message })
+            if message.contains("Claude Code")),
+            "{scenario}: {result:?}"
+        );
+        assert!(home.path().join("received").exists());
+        assert!(!home.path().join("unexpected-prompt").exists());
+    }
+    let home = TempDir::new().unwrap();
+    for conflict in ["--mcp-config=overlap.json", "--sdk-url", "--remote"] {
+        let mut request = fixture(Provider::Claude, home.path(), "new");
+        request.args.push(conflict.into());
+        assert!(
+            launch(request)
+                .await
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("conflicting startup")
+        );
+    }
+    assert!(!home.path().join("spawned").exists());
 }
