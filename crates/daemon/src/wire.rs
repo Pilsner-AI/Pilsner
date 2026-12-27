@@ -2659,7 +2659,10 @@ pub(super) async fn session(
                         }
                         if TerminalBridge::json_access(m).is_some() && (m["type"]!="subscription.release.request" ||
                            terminals.as_ref().is_some_and(|t|t.owns_subscription(m["subscriptionId"].as_str().unwrap_or("")))){
-                            let frames=terminal_request(&h,&mut terminals,m,capabilities["terminal_chunked_replay"]==true).await
+                            let burst = if kind == "terminal_input" && local_owner && origin == Origin::Local {
+                                ws.input_burst(m, |next| authorized("terminal_input",next).is_ok())
+                            } else { None };
+                            let frames=terminal_request(&h,&mut terminals,burst.as_ref().unwrap_or(m),capabilities["terminal_chunked_replay"]==true).await
                                 .unwrap_or_else(|e|vec![Frame::Json(protocol_error(&m["requestId"],&e.to_string()))]);
                             for frame in frames{if output(&mut ws,frame).await.is_err(){return;}}
                             continue;

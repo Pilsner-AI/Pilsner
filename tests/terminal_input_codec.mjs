@@ -91,6 +91,16 @@ await withPinnedClients(deps, old, current, async (label, {
     send({ type: "resize", rows: 22, cols: 100 });
     await read(22, 100, "raw-json");
 
+    // More than one read-ahead window, with control, resize and binary barriers.
+    const burst = "abcdefghij0123456789".repeat(30);
+    for (const key of burst) input(key);
+    input("\x1b");
+    send({ type: "resize", rows: 24, cols: 104 });
+    socket.send(Buffer.concat([Buffer.from([2, attached.slot]), Buffer.from("split")]));
+    for (const key of "after") input(key);
+    await read(24, 104, burst + "\x1bsplitafter");
+    send({ type: "resize", rows: 22, cols: 100 });
+
     input("\x02");
     await untilOutput("SGR\r\n");
     mouse("down", 0, 2, 4);
