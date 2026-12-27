@@ -12,6 +12,7 @@ import {
 } from "../support/helpers/agent-profiles";
 import { expectWorkspaceAgentConfiguration } from "../support/helpers/command-center-agent-controls";
 import {
+  composerLocator,
   expectComposerVisible,
   expectQueuedMessageButton,
   submitMessage,
@@ -21,35 +22,57 @@ import { connectDaemonClient } from "../support/helpers/daemon-client-loader";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import { approveClientPluginsInUi } from "../support/helpers/plugin-execution-approval";
 import { copyPluginExample } from "../support/helpers/plugin-fixture";
+import { syntheticProviderHostConfig } from "../support/helpers/synthetic-provider-host";
+import { rustMockProvider } from "../support/helpers/isolated-host-daemon";
 import { userScrollsTimelineToHistoryStart } from "../support/helpers/timeline-pagination";
 
+const rust = Boolean(process.env.PILSNER_E2E_BINARY);
 const DIRECT_PROVIDER = {
   id: "direct-example",
   label: "Direct provider example",
   pluginId: "provider-direct-example",
-  modelId: "example-1",
-  modelLabel: "Example 1",
+  modelId: rust ? "gpt-6.1-sol" : "example-1",
+  modelLabel: rust ? "GPT-6.1 Sol" : "Example 1",
   modeLabel: "Build",
 } as const;
 
-// Disable external CLIs so the E2E host deterministically exposes only Mock +
-// the installed Direct provider plugin on both developer machines and CI.
+// Limit both hosts to Mock and a synthetic switch target.
 test.use({
-  e2eDaemonConfig: {
-    version: 1,
-    agents: {
-      providers: {
-        claude: { enabled: false },
-        codex: { enabled: false },
-        copilot: { enabled: false },
-        opencode: { enabled: false },
-        pi: { enabled: false },
-        omp: { enabled: false },
-        antigravity: { enabled: false },
-        hoplite: { enabled: false },
+  e2eDaemonConfig: rust
+    ? syntheticProviderHostConfig({
+        mock: {
+          ...rustMockProvider,
+          models: [
+            ...rustMockProvider.models,
+            { id: "ten-second-stream", label: "Ten second stream" },
+          ],
+        },
+        [DIRECT_PROVIDER.id]: {
+          adapter: "codex",
+          label: DIRECT_PROVIDER.label,
+          command: process.execPath,
+          args: [path.resolve("e2e/fixtures/catalog-codex.mjs")],
+          env: { FIXTURE_CODEX_ECHO: "1" },
+          probe: true,
+          modes: [{ id: "build", label: DIRECT_PROVIDER.modeLabel }],
+          defaultModeId: "build",
+        },
+      })
+    : {
+        version: 1,
+        agents: {
+          providers: {
+            claude: { enabled: false },
+            codex: { enabled: false },
+            copilot: { enabled: false },
+            opencode: { enabled: false },
+            pi: { enabled: false },
+            omp: { enabled: false },
+            antigravity: { enabled: false },
+            hoplite: { enabled: false },
+          },
+        },
       },
-    },
-  },
 });
 
 interface PluginInstallDaemonClient {
@@ -229,6 +252,7 @@ test.describe.serial("Provider switching in chat", () => {
   let previousPluginsEnabled: boolean | undefined;
 
   test.beforeAll(async () => {
+    if (rust) return;
     pluginClient = await connectDaemonClient<PluginInstallDaemonClient>({
       clientIdPrefix: "provider-switching-e2e",
     });
@@ -267,7 +291,7 @@ test.describe.serial("Provider switching in chat", () => {
 
     try {
       await openAgentRoute(page, workspace);
-      await approveClientPluginsInUi(page, [DIRECT_PROVIDER.pluginId]);
+      if (!rust) await approveClientPluginsInUi(page, [DIRECT_PROVIDER.pluginId]);
       await expectComposerVisible(page);
       await expectComposerMode(page, "Load test");
 
@@ -288,13 +312,13 @@ test.describe.serial("Provider switching in chat", () => {
           modeId: "load-test",
         });
         // Editing a staged provider option must keep all staged option controls visible.
-        const conciseToggle = page.getByRole("button", { name: /Concise responses/i }).first();
-        const voiceSelect = page.getByRole("button", { name: /Voice/i }).first();
-        await expect(conciseToggle).toBeVisible();
-        await expect(voiceSelect).toBeVisible();
-        await conciseToggle.click();
-        await expect(conciseToggle).toBeVisible();
-        await expect(voiceSelect).toBeVisible();
+        const toggle = page.getByRole("button", { name: rust ? /Plan/ : /Concise responses/i }).first();
+        const select = page.getByRole("button", { name: rust ? /Normal/ : /Voice/i }).first();
+        await expect(toggle).toBeVisible();
+        await expect(select).toBeVisible();
+        await toggle.click();
+        await expect(toggle).toBeVisible();
+        await expect(select).toBeVisible();
         await expectNoHorizontalOverflow(page);
         await captureQaScreenshot(page, "desktop-staged-switch.png");
 
@@ -463,7 +487,7 @@ test.describe.serial("Provider switching in chat", () => {
 
     try {
       await openAgentRoute(page, workspace);
-      await approveClientPluginsInUi(page, [DIRECT_PROVIDER.pluginId]);
+      if (!rust) await approveClientPluginsInUi(page, [DIRECT_PROVIDER.pluginId]);
       await expectComposerVisible(page);
 
       await submitMessage(page, runningPrompt);
@@ -505,6 +529,13 @@ test.describe.serial("Provider switching in chat", () => {
   test("edits a queued switch and sends it now, cutting the running turn", async ({ page }) => {
     test.setTimeout(150_000);
     await page.setViewportSize({ width: 1280, height: 800 });
+    await page.addInitScript(() => {
+      localStorage.setItem("@pilsner:app-settings", JSON.stringify({ sendBehavior: "interrupt" }));
+      localStorage.setItem(
+        "@pilsner:settings-migrations",
+        JSON.stringify({ applied: ["steer-default"] }),
+      );
+    });
 
     const queuedPrompt = "Take over now on the Direct provider.";
     const workspace = await seedMockAgentWorkspace({
@@ -516,7 +547,7 @@ test.describe.serial("Provider switching in chat", () => {
 
     try {
       await openAgentRoute(page, workspace);
-      await approveClientPluginsInUi(page, [DIRECT_PROVIDER.pluginId]);
+      if (!rust) await approveClientPluginsInUi(page, [DIRECT_PROVIDER.pluginId]);
       await expectComposerVisible(page);
       await submitMessage(page, "Run a one-minute mock turn first.");
       await expectAgentReadyToInterrupt(page);
@@ -524,7 +555,12 @@ test.describe.serial("Provider switching in chat", () => {
 
       const banner = page.getByTestId("staged-provider-switch-banner");
       const queuedRow = page.getByRole("listitem").filter({ hasText: queuedPrompt });
-      await submitMessage(page, queuedPrompt);
+      const queueSwitch = async () => {
+        const input = composerLocator(page);
+        await input.fill(queuedPrompt);
+        await input.press("ControlOrMeta+Enter");
+      };
+      await queueSwitch();
       await expect(queuedRow).toContainText(`Switches to ${DIRECT_PROVIDER.label}`);
       await expect(banner).toHaveCount(0);
       await captureQaScreenshot(page, "queued-provider-switch.png");
@@ -533,7 +569,7 @@ test.describe.serial("Provider switching in chat", () => {
       await expect(queuedRow).toHaveCount(0);
       await expect(banner).toBeVisible();
 
-      await submitMessage(page, queuedPrompt);
+      await queueSwitch();
       await expect(queuedRow).toContainText(`Switches to ${DIRECT_PROVIDER.label}`);
       await queuedRow.getByRole("button", { name: "Send queued message now" }).click();
 
@@ -571,7 +607,7 @@ test.describe.serial("Provider switching in chat", () => {
 
     try {
       await openAgentRoute(page, workspace);
-      await approveClientPluginsInUi(page, [DIRECT_PROVIDER.pluginId]);
+      if (!rust) await approveClientPluginsInUi(page, [DIRECT_PROVIDER.pluginId]);
       await expectComposerVisible(page);
 
       await submitMessageWithButton(page, preSwitchPrompt);

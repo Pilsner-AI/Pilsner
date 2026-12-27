@@ -59,6 +59,7 @@ async function fixtureQuestion(params, turnId) {
 
 async function fixtureReply(params) {
   const input = params.input?.find((item) => item.type === "text")?.text;
+  if (process.env.FIXTURE_CODEX_ECHO === "1") return `Echo: ${input ?? ""}`;
   if (input?.startsWith(fixtureDelegatePrefix)) {
     return fixtureDelegate(params.threadId, JSON.parse(input.slice(fixtureDelegatePrefix.length)));
   }
@@ -117,7 +118,7 @@ function respond(method, params) {
     case "config/read":
       return { config: { model: models[0].id, model_reasoning_effort: "medium" } };
     case "collaborationMode/list":
-      return { data: [] };
+      return { data: process.env.FIXTURE_CODEX_ECHO === "1" ? [{ mode: "default" }, { mode: "plan" }] : [] };
     case "skills/list":
       return { data: [] };
     case "thread/list":
