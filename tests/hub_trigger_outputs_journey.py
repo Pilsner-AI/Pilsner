@@ -292,7 +292,7 @@ run:
             def activity(run):
                 return request(origin,f"/v1/organizations/demo/activity/runs/{run}",key)
 
-            if options:
+            if options and not steering:
                 run = admit(1)
                 (root / "release-turn").touch()
                 poll()
@@ -389,13 +389,14 @@ if __name__ == "__main__":
         steering_provider(Path(sys.argv[2]))
     else:
         recover = sys.argv[2:] == ["--steering-recovery"]
-        steering = recover or sys.argv[2:] == ["--steering"]
-        mapped = sys.argv[2:] == ["--named-target"]
+        steering = recover or sys.argv[2:] in (["--steering"], ["--mapped-steering"])
+        mapped = sys.argv[2:] in (["--named-target"], ["--mapped-steering"])
         options = mapped or sys.argv[2:] == ["--options"]
         implicit = sys.argv[2:] == ["--implicit-replies"]
         with tempfile.TemporaryDirectory(prefix="hub-reply-outputs-") as temporary:
             exercise(Path(sys.argv[1]).resolve(strict=True), Path(temporary), steering, recover, options, mapped, implicit)
         print("PASS: default scoped conversation replies deliver without finish_execution" if implicit else
+              "PASS: exact mapped target and named choice steer the same native Codex turn" if mapped and steering else
               "PASS: exact mapped target and named choice reach the native Codex turn" if mapped else
               "PASS: scoped options validate and reach the native Codex turn" if options else
               "PASS: live scoped steering and independent completion" if steering else

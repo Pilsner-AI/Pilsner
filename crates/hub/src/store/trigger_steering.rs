@@ -72,13 +72,16 @@ impl Store {
         }
         let candidate = tx.query_row(
             "SELECT r.id,r.workspace,r.agent,r.prompt,
-                    CASE WHEN p.deadline_ms<r.deadline_ms THEN p.deadline_ms ELSE r.deadline_ms END
+                    CASE WHEN p.deadline_ms<r.deadline_ms THEN p.deadline_ms ELSE r.deadline_ms END,
+                    pr.compiled, rr.compiled
              FROM runs p JOIN runs r ON r.org=p.org AND r.trigger_name=p.trigger_name
                AND r.workspace=p.workspace AND r.agent=p.agent AND r.conversation_key=p.conversation_key
+             JOIN trigger_revisions pr ON pr.org=p.org AND pr.name=p.trigger_name AND pr.version=p.trigger_revision
+             JOIN trigger_revisions rr ON rr.org=r.org AND rr.name=r.trigger_name AND rr.version=r.trigger_revision
              JOIN trigger_outputs o ON o.run_id=r.id
              LEFT JOIN trigger_implicit_replies child_implicit ON child_implicit.run_id=r.id
              LEFT JOIN trigger_implicit_replies parent_implicit ON parent_implicit.run_id=p.id
-             WHERE p.id=?1 AND r.state='queued' AND r.worker IS NULL AND r.run_order>p.run_order
+             WHERE p.id=?1 AND r.state='queued' AND (r.worker IS NULL OR r.worker=?2) AND r.run_order>p.run_order
                AND (child_implicit.run_id IS NULL OR parent_implicit.run_id IS NOT NULL)
                AND NOT EXISTS (SELECT 1 FROM execution_attachments a WHERE a.receipt=r.receipt)
                AND NOT EXISTS (SELECT 1 FROM run_idle i WHERE i.run_id=r.id)
@@ -86,19 +89,67 @@ impl Store {
                  AND q.workspace=r.workspace AND q.conversation_key=r.conversation_key
                  AND q.run_order>=p.run_order AND q.run_order<r.run_order AND q.state='queued')
              ORDER BY r.run_order LIMIT 1",
-            params![parent], |row| Ok((row.get::<String>(0)?, row.get::<String>(1)?,
-                row.get::<String>(2)?, row.get::<String>(3)?, row.get::<i64>(4)?)),
+            params![parent, worker], |row| Ok((row.get::<String>(0)?, row.get::<String>(1)?,
+                row.get::<String>(2)?, row.get::<String>(3)?, row.get::<i64>(4)?,
+                row.get::<String>(5)?, row.get::<String>(6)?)),
         ).optional()?;
-        let Some((run_id, workspace, settings, mut prompt, deadline_ms)) = candidate else {
+        let Some((run_id, workspace, settings, mut prompt, deadline_ms, parent_spec, child_spec)) =
+            candidate
+        else {
             tx.commit()?;
             return Ok(None);
         };
+        let parent_spec: Trigger = serde_json::from_str(&parent_spec)?;
+        let child_spec: Trigger = serde_json::from_str(&child_spec)?;
+        let settings: Agent = serde_json::from_str(&settings)?;
+        if parent_spec.run.target != child_spec.run.target {
+            tx.commit()?;
+            return Ok(None);
+        }
+        let expected_cwd = match child_spec.run.target {
+            model::Target::Workspace { .. } => None,
+            model::Target::Directory {
+                daemon,
+                cwd,
+                binding,
+            } => {
+                let Some(binding) = binding else {
+                    return Ok(None);
+                };
+                if binding.worker != worker
+                    || binding.workspace != workspace
+                    || self
+                        .directory_binding(&tx, &org, &daemon, &cwd, now)?
+                        .as_ref()
+                        != Some(&binding)
+                    || !self
+                        .worker_advertises_agent(&tx, worker, &grants, &workspace, &settings, now)?
+                {
+                    tx.commit()?;
+                    return Ok(None);
+                }
+                Some(cwd)
+            }
+        };
         let lease_token = token();
-        tx.execute(
+        if tx.execute(
             "UPDATE runs SET state='leased',worker=?2,lease_verifier=?3,lease_until_ms=?4,
-             attempts=1,status_changed_ms=?5,resume_agent_id=?6,local_agent_id=?6,deadline_ms=?7 WHERE id=?1",
-            params![run_id,worker,digest(&lease_token).as_slice(),(now+LEASE_MS).min(deadline_ms),now,agent,deadline_ms],
-        )?;
+             attempts=1,status_changed_ms=?5,resume_agent_id=?6,local_agent_id=?6,deadline_ms=?7
+             WHERE id=?1 AND state='queued' AND (worker IS NULL OR worker=?2)",
+            params![
+                run_id,
+                worker,
+                digest(&lease_token).as_slice(),
+                (now + LEASE_MS).min(deadline_ms),
+                now,
+                agent,
+                deadline_ms
+            ],
+        )? != 1
+        {
+            tx.commit()?;
+            return Ok(None);
+        }
         tx.execute(
             "INSERT INTO trigger_steers(run_id,parent) VALUES (?1,?2)",
             params![run_id, parent],
@@ -107,7 +158,7 @@ impl Store {
         let mut job = Job {
             run_id,
             workspace,
-            agent: serde_json::from_str(&settings)?,
+            agent: settings,
             agent_id: Some(agent),
             prompt,
             deadline_ms,
@@ -115,7 +166,7 @@ impl Store {
             attempt: 1,
             steering: true,
             idle_timeout_ms: None,
-            expected_cwd: None,
+            expected_cwd,
             output_schema: None,
             execution_mcp: None,
             session_mcp: None,
@@ -301,5 +352,121 @@ run:
     fn postgres_steering_uses_distinct_leases_and_recovers() {
         let dsn = std::env::var("PILSNER_TEST_POSTGRES_URL").unwrap();
         exercise(|| Store::open_postgres(&dsn, BOOT).unwrap());
+    }
+
+    fn mapped_steering(store: Store) {
+        let org = "mapped-steering";
+        store.create_org(org, "Fixture").unwrap();
+        let worker = store
+            .enroll(org, "worker", ["fixture".into()].into())
+            .unwrap();
+        let peer = store
+            .enroll(org, "peer", ["fixture".into()].into())
+            .unwrap();
+        let time = now_ms();
+        let publish = |cwd| {
+            store
+                .publish_launch_catalog(
+                    &worker.id,
+                    &worker.token,
+                    serde_json::from_value(json!([{"workspace":"fixture","cwd":cwd,"providers":[
+                        {"id":"codex","models":{},"modes":[]}
+                    ]}]))
+                    .unwrap(),
+                    time,
+                )
+                .unwrap()
+        };
+        publish("/fixture/checkout");
+        let yaml = r#"name: inbox
+on: {manual.run: {}}
+inputs: {thread: {type: string, required: true}}
+run:
+  target: {daemon: worker, cwd: /fixture/checkout}
+  agent: {provider: codex}
+  prompt: fixture
+  continuation: {mode: key, key: '${{ paseo.inputs.thread }}'}
+  outputs: {slack.reply: {max: 1}}
+"#;
+        store
+            .save_dashboard_trigger(org, "inbox", yaml, Some(0))
+            .unwrap();
+        let admit = |id| {
+            store
+                .ingest(
+                    org,
+                    Some("inbox"),
+                    id,
+                    Event::manual(
+                        None,
+                        String::new(),
+                        [("thread".into(), json!("same"))].into(),
+                    ),
+                )
+                .unwrap()
+                .run_ids
+                .remove(0)
+        };
+        let parent = admit("parent");
+        let follow = admit("follow");
+        let parent_job = store
+            .claim_job(
+                &worker.id,
+                &worker.token,
+                time,
+                None,
+                ClaimFeatures {
+                    trigger_mcp: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(parent_job.run_id, parent);
+        store
+            .report(
+                &worker.id,
+                &parent,
+                &worker.token,
+                Report {
+                    lease_token: parent_job.lease_token.clone(),
+                    status: "running".into(),
+                    output: None,
+                    agent_id: Some(AGENT.into()),
+                    session_available: false,
+                },
+                time,
+            )
+            .unwrap();
+        let steer = |who: &NewCredential| {
+            store.claim_steering(&who.id, &who.token, &parent, &parent_job.lease_token, time)
+        };
+        assert!(steer(&peer).unwrap().is_none());
+        publish("/fixture/moved");
+        assert!(steer(&worker).unwrap().is_none());
+        publish("/fixture/checkout");
+        let child = steer(&worker).unwrap().unwrap();
+        assert_eq!(child.run_id, follow);
+        assert_eq!(child.expected_cwd.as_deref(), Some("/fixture/checkout"));
+        assert_eq!(child.agent_id.as_deref(), Some(AGENT));
+        assert_eq!(child.deadline_ms, parent_job.deadline_ms);
+        assert_ne!(child.lease_token, parent_job.lease_token);
+        assert_eq!(
+            child.trigger_mcp.unwrap().path,
+            parent_job.trigger_mcp.unwrap().path
+        );
+    }
+
+    #[test]
+    fn sqlite_mapped_trigger_steering() {
+        let folder = tempfile::tempdir().unwrap();
+        mapped_steering(Store::open(&folder.path().join("mapped-steering.sqlite"), BOOT).unwrap());
+    }
+
+    #[test]
+    #[ignore = "requires an isolated PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
+    fn postgres_mapped_trigger_steering() {
+        let dsn = std::env::var("PILSNER_TEST_POSTGRES_URL").unwrap();
+        mapped_steering(Store::open_postgres(&dsn, BOOT).unwrap());
     }
 }

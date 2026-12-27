@@ -603,6 +603,12 @@ impl Connector {
             if agent.status != "running" || agent.session_id.is_none() {
                 continue;
             }
+            if parent.expected_cwd.is_some() {
+                if self.check_workspace(parent).await.is_err() {
+                    continue;
+                }
+                let _ = self.launch_catalog.publish(self).await;
+            }
             self.check_registration().await?;
             let response = self
                 .http
@@ -622,6 +628,7 @@ impl Connector {
                 job.steering
                     && job.run_id != parent.run_id
                     && job.workspace == parent.workspace
+                    && job.expected_cwd == parent.expected_cwd
                     && job.agent == parent.agent
                     && job.agent_id.as_deref() == Some(id)
                     && job.deadline_ms <= parent.deadline_ms
