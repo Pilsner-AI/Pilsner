@@ -7,6 +7,7 @@ pub use acp_selection::{acp_model_selector, acp_thinking_selector};
 mod claude_workflows;
 mod codex_children;
 mod codex_controls;
+pub mod codex_goal;
 pub use codex_controls::codex_server_version;
 mod codex_instructions;
 mod codex_rewind;

@@ -61,7 +61,7 @@ export async function startAcpVendorHost(
       }, record);
     }
     return {
-      cwd: repo.path, client: seed, workspace, serverId: host.serverId, close, seedBrowser,
+      cwd: repo.path, home: host.paseoHome, client: seed, workspace, serverId: host.serverId, close, seedBrowser,
       async openAgent(page: Page, id: string) {
         await seedBrowser(page);
         await page.goto(buildAgentRoute(workspace.id, id, host.serverId));

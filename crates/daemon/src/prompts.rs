@@ -328,6 +328,77 @@ impl Host {
         };
         let worker = self.lock_worker(&id).await;
         let worker = worker.as_ref().map(|(worker, _)| worker);
+        if action == "agent.send"
+            && args["prompt"] == "/goal clear"
+            && !steer_only
+            && parts.is_empty()
+            && source.is_none()
+            && parts.output_schema.is_none()
+            && parts.turn_trigger.is_none()
+            && args.get("sessionMode").is_none()
+            && notify.is_none()
+            && principal.origin == access::Origin::Local
+            && !self.remote_listener
+        {
+            let aid = id.clone();
+            let current = self.db.call(move |db| db.agent(&aid)).await?;
+            if current.provider == "codex" {
+                let launch = self.launch_spec(&current).await?;
+                let scope = json!({"id":id,"workspaceId":current.workspace_id,"provider":"codex","model":launch.model});
+                principal.check(self.policy.as_ref(), "agent.turn", &scope)?;
+                ensure!(
+                    launch.provider == pilsner_providers::Provider::Codex,
+                    "Native goal commands require Codex"
+                );
+                let client_id = args["clientMessageId"].as_str().map(str::to_owned);
+                ensure!(!key.is_empty() && key.len() <= 256, "invalid operation key");
+                ensure!(
+                    client_id
+                        .as_ref()
+                        .is_none_or(|id| !id.is_empty() && id.len() <= 512),
+                    "invalid client message id"
+                );
+                let intent = matches!(mode, Receipt::Scoped).then_some(match behavior {
+                    SendBehavior::Queue => "queue",
+                    SendBehavior::Steer => "steer",
+                    SendBehavior::Interrupt => "interrupt",
+                });
+                let aid = id.clone();
+                let replay_key = key.clone();
+                let replay = self
+                    .db
+                    .call(move |db| {
+                        if db.has_message_receipt(&replay_key)? {
+                            return Ok(true);
+                        }
+                        let agent = db.agent(&aid)?;
+                        ensure!(
+                            !agent.archived && !db.workspace(&agent.workspace_id)?.archived,
+                            "inactive agent or workspace"
+                        );
+                        ensure!(
+                            agent.status == "idle" && db.pending(&aid)?.is_empty(),
+                            "Finish the active Codex work before clearing its goal"
+                        );
+                        Ok(false)
+                    })
+                    .await?;
+                if !replay {
+                    pilsner_providers::codex_goal::clear(launch).await?;
+                }
+                principal.check(self.policy.as_ref(), "agent.turn", &scope)?;
+                let expected = current.session_id;
+                let events = self.events.clone();
+                return self.db.call(move |db| {
+                    ensure!(db.agent(&id)?.session_id == expected, "Codex session changed");
+                    let (message, rows) = db.record_handled_prompt(
+                        &id, &key, ("/goal clear", "Codex goal cleared."), client_id.as_deref(), intent,
+                    )?;
+                    for row in rows { let _ = events.send(serde_json::to_value(row)?); }
+                    Ok(json!({"ok":true,"accepted":true,"messageId":message,"disposition":"out_of_band"}))
+                }).await;
+            }
+        }
         if steer_only {
             let id = id.clone();
             let record = self.db.call(move |db| db.agent(&id)).await?;
