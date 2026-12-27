@@ -234,6 +234,7 @@ pub(crate) struct Permissions {
     pending: HashMap<PermissionId, Pending>,
     seen: HashSet<String>,
     codex_file_items: HashMap<String, bool>,
+    claude_servers: HashSet<String>,
     stopping: bool,
 }
 
@@ -528,6 +529,7 @@ impl Permissions {
             pending: HashMap::new(),
             seen: HashSet::new(),
             codex_file_items: HashMap::new(),
+            claude_servers: HashSet::new(),
             stopping: false,
         }
     }

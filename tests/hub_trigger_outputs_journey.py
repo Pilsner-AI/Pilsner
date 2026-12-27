@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Deliver agent replies through the real connector and a synthetic ACP provider."""
 import hashlib
+from contextlib import closing
 import hmac
 import http.server
 import json
@@ -167,7 +168,8 @@ def wait_for(predicate, reason):
     raise AssertionError(reason)
 
 
-def exercise(binary, root, steering=False, recover=False, options=False, mapped=False, implicit=False, worktree=None):
+def exercise(binary, root, steering=False, recover=False, options=False, mapped=False, implicit=False, worktree=None,
+             *, claude=None):
     home, cwd, state = (root / name for name in ("host", "workspace", "connector"))
     for path in (home, cwd, state):
         path.mkdir(mode=0o700)
@@ -179,6 +181,10 @@ def exercise(binary, root, steering=False, recover=False, options=False, mapped=
         (root / "native-options").touch()
     providers[provider_id] = {"adapter":"codex" if codex else "acp","probe":options,"command":sys.executable,
         "args":["-B", str(Path(__file__).resolve()), *provider_args]}
+    if claude is not None:
+        del providers[provider_id]
+        provider_id = "claude"
+        providers[provider_id] = claude
     configuration = {"listen":"127.0.0.1:0","providers":providers}
     env = {"HOME":str(root),"TMPDIR":str(root),"PATH":os.defpath,"LANG":"C.UTF-8",
         "GIT_CONFIG_NOSYSTEM":"1","GIT_CONFIG_GLOBAL":os.devnull,"TOKIO_WORKER_THREADS":"2"}
@@ -269,7 +275,8 @@ def exercise(binary, root, steering=False, recover=False, options=False, mapped=
                 return command
 
             def poll(allow_worktree=True):
-                subprocess.run(poll_command(allow_worktree=allow_worktree),env=env,cwd=root,check=True,timeout=40)
+                subprocess.run(poll_command(allow_worktree=allow_worktree),env=env,cwd=root,check=True,
+                               timeout=90 if claude else 40)
 
             if options:
                 cli("provider","refresh","--workspace",workspace,"codex")
@@ -447,20 +454,37 @@ run:
                 assert not cli("workspace", "inspect", workspace)["archived"]
             first, follow = [json.loads((state / f"{run}.json").read_text()) for run in executions]
             assert follow["reuse"] and first["agent_id"] == follow["agent_id"]
+            with closing(sqlite3.connect((home / "data/pilsner.db").as_uri() + "?mode=ro", uri=True)) as db:
+                settings, = db.execute("SELECT settings FROM agent_mcp_servers WHERE agent_id=?",
+                                       (first["agent_id"],)).fetchone()
+                authorization = json.loads(settings)["pilsner_hub_trigger"]["headers"]["Authorization"]
+                credential = authorization.removeprefix("Bearer ")
+                assert authorization.startswith("Bearer ") and len(credential) == 64
             for data in (first, follow, cli("agent", "inspect", first["agent_id"]),
                          cli("logs", first["agent_id"], "--after", "0")):
                 encoded = json.dumps(data)
-                assert "/trigger-sessions/" not in encoded and "pilsner_hub_trigger" not in encoded
+                assert credential not in encoded, "private trigger credential escaped"
+                assert "/trigger-sessions/" not in encoded, "private trigger endpoint escaped"
+                assert "pilsner_hub_trigger" not in encoded, "private trigger server escaped"
             wait_for(lambda: len(replies) == 2, "conversation replies were not delivered")
             assert replies[0][1] != replies[1][1]
             for (path, _, body), execution in zip(replies, executions):
                 assert path == "/repos/demo/fixture/issues/42/comments" and body == "fixture reply " + execution
         finally:
+            primary = sys.exception()
             hub.terminate()
-            hub.wait(timeout=15)
-            hub.stderr.close()
-            receiver.shutdown()
-            thread.join(timeout=5)
+            try:
+                hub.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                hub.kill()
+                hub.wait(timeout=10)
+                if primary is None:
+                    raise
+                primary.add_note("Fixture Hub did not stop within 15 seconds")
+            finally:
+                hub.stderr.close()
+                receiver.shutdown()
+                thread.join(timeout=5)
 
 
 if __name__ == "__main__":

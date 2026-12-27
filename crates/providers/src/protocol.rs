@@ -1103,10 +1103,16 @@ impl Session {
         next: &mut Step,
     ) -> Result<bool, ProviderError> {
         let plans = crate::claude_workflows::config_dir(&self.request).map(|dir| dir.join("plans"));
+        let trigger = self
+            .request
+            .mcp_servers
+            .as_ref()
+            .is_some_and(|servers| servers.get("pilsner_hub_trigger").is_some());
         let private = |item: &Value| {
             item["type"] == "tool_use"
                 && match item["name"].as_str() {
                     Some("AskUserQuestion" | "ExitPlanMode") => true,
+                    Some(name) if trigger && name.starts_with("mcp__pilsner_hub_trigger__") => true,
                     Some("Write" | "Edit" | "Read") => plans.as_ref().is_some_and(|plans| {
                         item["input"]["file_path"]
                             .as_str()
@@ -1231,6 +1237,7 @@ impl Session {
                                 "Claude Code could not activate all MCP servers; check the MCP server settings and endpoint".into(),
                             ));
                         }
+                        self.permissions.claude_servers_ready(servers);
                     }
                     self.claude_init = None;
                     next.writes.push(self.claude_user_frame());
@@ -1355,6 +1362,10 @@ impl Session {
         // Monitor bindings and task IDs are private to the current process.
         // Assistant text above still belongs to the conversation.
         // A result may include raw permission denials and echoed tool input.
+        if kind == "system" && frame["subtype"] == "init" && self.private_mcp.configured() {
+            // Includes dynamic MCP server names, the full tool list and connection state.
+            return Ok(None);
+        }
         Ok((!job_metadata && !(self.claude_interactive && kind == "result")).then(|| kind.into()))
     }
 

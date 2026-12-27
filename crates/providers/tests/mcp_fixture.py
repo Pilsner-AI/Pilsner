@@ -60,7 +60,8 @@ if provider == "claude":
             Path("unexpected-prompt").touch()
         sys.exit(0)
     assert read()["message"]["content"] == [{"type": "text", "text": "fixture prompt"}]
-    send(type="system", subtype="init", session_id="native-session", detail=f"credential {token}", url=address)
+    send(type="system", subtype="init", session_id="native-session", mcp_servers=[{"name":"local"}])
+    send(type="system", subtype="status", session_id="native-session", detail=f"credential {token}", url=address)
     send(type="result", subtype="success", session_id="native-session", is_error=False, result="ok")
     sys.exit(0)
 assert args == (["app-server"] if provider == "codex" else [])

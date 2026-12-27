@@ -110,3 +110,10 @@ Hub can deliver a follow-up within the active provider turn. The follow-up
 keeps the parent deadline and its own lease. A provider rejection does not
 queue a new turn. These adapters do not provide Hub execution MCP in this
 mode, so triggers that require MCP tools cannot use this path.
+
+Claude Code uses a private startup exchange for trigger tools. Configure a
+Claude version supporting dynamic MCP servers over stream JSON; a missing
+or failed server stops the launch before the prompt. A local connector
+can use only the job's named tools. Every call is subject to the current
+host policy and to the grants on the selected Hub execution. An explicit
+manual approval rule is never converted into a persistent grant.

@@ -139,7 +139,9 @@ impl Boundary {
                             blocks[0]["text"].as_str()
                         }
                         _ => {
-                            return Err(invalid("Claude rewind does not support this user content"));
+                            return Err(invalid(
+                                "Claude rewind does not support this user content",
+                            ));
                         }
                     };
                     if let Some(text) = user {

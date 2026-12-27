@@ -486,6 +486,26 @@ impl Host {
         if let Some(servers) = mcp_servers {
             args["mcpServers"] = servers;
         }
+        if args.get("triggerMcp").is_some()
+            && launch.provider == pilsner_providers::Provider::Claude
+        {
+            // Only the validated local connector path can request this policy.
+            // The Hub checks the individual arrival's grants on every tool call.
+            let allowed = [
+                "reply",
+                "finish_execution",
+                "slack_list_channels",
+                "slack_read",
+                "slack_post",
+                "discord_list_channels",
+                "discord_read",
+                "discord_post",
+                "discord_latest",
+            ];
+            args["toolPolicy"] = json!({"preapproved":allowed.map(|tool|
+                json!({"kind":"mcp","server":"pilsner_hub_trigger","tool":tool})
+            )});
+        }
         args.as_object_mut()
             .expect("validated run options")
             .remove("triggerMcp");

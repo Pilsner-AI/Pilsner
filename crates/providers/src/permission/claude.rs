@@ -104,6 +104,51 @@ impl ClaudePermission {
 }
 
 impl Permissions {
+    pub(crate) fn claude_servers_ready(&mut self, servers: &Value) {
+        if let Some(servers) = servers.as_object() {
+            self.claude_servers = servers.keys().cloned().collect();
+        }
+    }
+
+    fn claude_tool(&self, request: &Value) -> Option<super::PermissionTool> {
+        // Claude asks the host per call for dynamic servers. A one-shot host
+        // decision never writes an allow rule back into Claude's settings.
+        let origin = &request["mcp_server"];
+        let server = identity(&origin["name"])?;
+        if origin["source"] != "dynamic"
+            || !self.claude_servers.contains(server)
+            || server.contains("__")
+            || request
+                .get("server_policy_ask_only")
+                .is_some_and(|v| !v.is_boolean())
+            || request.get("classifier_approvable").is_some()
+            || request.get("matched_ask_rule").is_some()
+            || request.get("decision_reason_type").is_some()
+            || request.get("agent_id").is_some()
+            || request.get("default_to_no").is_some_and(|v| v != false)
+            || request
+                .get("requires_user_interaction")
+                .is_some_and(|v| v != false)
+            || !request["blocked_path"].is_null()
+        {
+            return None;
+        }
+        let tool = identity(&request["tool_name"])?.strip_prefix(&format!("mcp__{server}__"))?;
+        if tool.is_empty()
+            || tool.contains("__")
+            || ![server, tool].iter().all(|part| {
+                part.bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
+            })
+        {
+            return None;
+        }
+        Some(super::PermissionTool::Mcp {
+            server: server.into(),
+            tool: tool.into(),
+        })
+    }
+
     pub(crate) fn claude_control(&mut self, frame: &Value) -> Result<Option<Value>, ProviderError> {
         let native_id = &frame["request_id"];
         let id = identity(native_id)
@@ -187,7 +232,7 @@ impl Permissions {
                 detail,
                 native_id: native_id.clone(),
                 options: Options::Claude(stage),
-                tool: None,
+                tool: self.claude_tool(request),
             })
             .is_none()
             .then_some(fallback))
@@ -347,6 +392,41 @@ mod tests {
             Permissions::new(Some(PermissionListener::new(tx, duration))),
             rx,
         )
+    }
+
+    #[test]
+    fn mcp_preapproval_requires_the_exact_activated_server_and_native_provenance() {
+        let (mut state, _) = setup(Duration::from_secs(5));
+        let mut req = json!({"tool_name":"mcp__pilsner_hub_trigger__reply","server_policy_ask_only":true,
+            "mcp_server":{"name":"pilsner_hub_trigger","source":"dynamic"}});
+        assert!(state.claude_tool(&req).is_none());
+        state.claude_servers_ready(&json!({"pilsner_hub_trigger":{}}));
+        assert!(
+            matches!(state.claude_tool(&req), Some(super::super::PermissionTool::Mcp {server, tool})
+            if server == "pilsner_hub_trigger" && tool == "reply")
+        );
+        for patch in [
+            json!({"mcp_server":{"name":"pilsner_hub_trigger","source":"project"}}),
+            json!({"mcp_server":{"name":"other","source":"dynamic"}}),
+            json!({"tool_name":"mcp__pilsner_hub_trigger__other__reply"}),
+            json!({"tool_name":"mcp__other__reply"}),
+            json!({"server_policy_ask_only":"true"}),
+            json!({"matched_ask_rule":{"source":"project"}}),
+            json!({"classifier_approvable":false}),
+            json!({"decision_reason_type":"classifier"}),
+            json!({"agent_id":"child"}),
+            json!({"requires_user_interaction":true}),
+            json!({"blocked_path":"/tmp"}),
+        ] {
+            let mut changed = req.clone();
+            changed
+                .as_object_mut()
+                .unwrap()
+                .extend(patch.as_object().unwrap().clone());
+            assert!(state.claude_tool(&changed).is_none());
+        }
+        req.as_object_mut().unwrap().remove("mcp_server");
+        assert!(state.claude_tool(&req).is_none());
     }
 
     fn requested(rx: &mut mpsc::Receiver<PermissionEvent>) -> crate::PermissionRequest {

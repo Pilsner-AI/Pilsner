@@ -17,7 +17,8 @@ requirement in the compiled revision. Existing saved revisions remain
 compatible and are not rewritten. There is no schema migration.
 
 The upstream claim of automatic Hub MCP preapproval across every provider
-remains open. The local MCP path supports Codex and capable ACP adapters;
+remains open. The local MCP path supports Codex, [Claude Code](hub-claude-243.md)
+and capable ACP adapters;
 Pi and OMP steering runs without Hub MCP, and implicit replies require
 the connector opt-in. Multi-event triggers and advanced fields remain in
 YAML. No real provider accounts or cross-binary hosted deployment were used.
