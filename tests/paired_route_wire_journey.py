@@ -98,6 +98,9 @@ def pause(child):
     # Pause only the fixture process to make a pending operation deterministic.
     child.send_signal(signal.SIGSTOP)
     try:
+        # Sending SIGSTOP alone does not guarantee the peer has stopped reading.
+        pid, status = os.waitpid(child.pid, os.WUNTRACED)
+        assert pid == child.pid and os.WIFSTOPPED(status) and os.WSTOPSIG(status) == signal.SIGSTOP
         yield
     finally:
         child.send_signal(signal.SIGCONT)
@@ -263,11 +266,13 @@ def exercise(binary_path, root):
 
         saturated = ready(first, remote_id, opening(first, remote_id, "queue"))
         with pause(remote.child):
-            text(first, saturated, {"type": "session", "message": {
-                "type": "fetch_agents_request", "requestId": "paused-peer", "page": {"limit": 1},
-            }})
-            for _ in range(6):
-                text(first, saturated, {"type": "ping"})
+            # Every request requires a read on the stopped peer. Ping can be
+            # answered locally and cannot establish backpressure on this route.
+            for index in range(7):
+                text(first, saturated, {"type": "session", "message": {
+                    "type": "fetch_workspace_request", "requestId": f"paused-peer-{index}",
+                    "workspaceId": workspace,
+                }})
             closed(first, saturated, "resource_limit")
         abandoned = ready(first, remote_id, opening(first, remote_id, "socket-cleanup"))
         routed_ping(first, abandoned)
