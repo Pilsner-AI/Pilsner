@@ -14,6 +14,7 @@ JOURNEYS = (
     "hub_connection_journey", "hub_status_journey", "hub_permissions_journey", "hub_help_journey",
     "hub_enrollment_journey", "hub_workspace_grant_journey", "hub_init_journey", "hub_run_journey",
     "hub_onboarding_journey", "hub_execution_mcp_journey", "hub_trigger_outputs_journey",
+    "hub_trigger_outputs_journey --steering", "hub_trigger_outputs_journey --steering-recovery",
     "hub_sequence_journey --finish-execution-mcp",
     "daemon_status_cli_journey", "daemon_config_cli_journey", "daemon_settings_journey",
     "host_logging_journey", "host_deployment_journey",

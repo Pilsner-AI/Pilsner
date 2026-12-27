@@ -486,7 +486,7 @@ impl Connector {
         let renewal = async {
             loop {
                 tokio::time::sleep(Duration::from_secs(8)).await;
-                self.report(&job, "running", None, false, None).await?;
+                self.report(job, "running", None, false, None).await?;
             }
             #[allow(unreachable_code)]
             Ok::<(), anyhow::Error>(())
@@ -497,30 +497,24 @@ impl Connector {
         };
         match outcome {
             Ok(("succeeded", agent, _, output)) if capability.is_some() => {
-                match execution_mcp::finish(
-                    self,
-                    &job,
-                    &agent,
-                    capability.as_ref().unwrap(),
-                    output,
-                )
-                .await?
+                match execution_mcp::finish(self, job, &agent, capability.as_ref().unwrap(), output)
+                    .await?
                 {
                     execution_mcp::Completion::Finished => {}
                     execution_mcp::Completion::InvalidOutput => {
-                        self.report(&job, "failed", Some(&agent), false, None)
+                        self.report(job, "failed", Some(&agent), false, None)
                             .await?;
                     }
                 }
             }
             Ok((status, agent, session, output)) => {
                 match self
-                    .report(&job, status, Some(&agent), session, output)
+                    .report(job, status, Some(&agent), session, output)
                     .await
                 {
                     Err(error) if error.is::<MissingTriggerFinish>() => {
                         self.report(
-                            &job,
+                            job,
                             "failed",
                             Some(&agent),
                             false,
@@ -533,7 +527,7 @@ impl Connector {
             }
             Err(error) if error.is::<Refused>() => {
                 self.report(
-                    &job,
+                    job,
                     "interrupted",
                     None,
                     false,
