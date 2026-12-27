@@ -127,6 +127,8 @@ struct Hello {
     palette_capability: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     mouse_capability: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    input_stream_capability: bool,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -230,6 +232,8 @@ struct Capabilities {
     palette: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     mouse: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    input_stream: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -333,6 +337,13 @@ pub struct TerminalClient {
     grapheme_widths: bool,
     palette: bool,
     mouse: bool,
+    input_stream: Option<Arc<tokio::sync::Mutex<Option<IdleInput>>>>,
+}
+
+#[derive(Debug)]
+struct IdleInput {
+    stream: Stream,
+    sent: tokio::time::Instant,
 }
 
 /// A frozen roster on one authenticated socket. Dropping it aborts the reservation.
@@ -419,8 +430,8 @@ impl TerminalClient {
         .map_err(|_| protocol("terminal worker did not publish a ready record"))?
     }
 
-    /// Verify the local worker immediately. Subsequent requests establish
-    /// independent authenticated connections so observation cannot starve input.
+    /// Observation, mutations and input never share a connection. Only a
+    /// negotiated input stream can be reused across consecutive keystrokes.
     pub async fn connect(descriptor: WorkerDescriptor) -> Result<Self, TerminalError> {
         let mut client = Self {
             descriptor,
@@ -433,6 +444,7 @@ impl TerminalClient {
             grapheme_widths: false,
             palette: false,
             mouse: false,
+            input_stream: None,
         };
         let (_, capabilities) = client.authenticate(true, true).await?;
         client.terminal_tools = capabilities.terminal_tools;
@@ -444,6 +456,9 @@ impl TerminalClient {
         client.grapheme_widths = capabilities.grapheme_widths;
         client.palette = capabilities.palette;
         client.mouse = capabilities.mouse;
+        if capabilities.input_stream {
+            client.input_stream = Some(Default::default());
+        }
         Ok(client)
     }
 
@@ -484,6 +499,7 @@ impl TerminalClient {
                 grapheme_widths_capability: script_capability,
                 palette_capability: script_capability,
                 mouse_capability: script_capability,
+                input_stream_capability: script_capability,
             },
         )
         .await?;
@@ -788,11 +804,39 @@ impl TerminalClient {
     }
 
     pub async fn input(&self, id: &str, bytes: Vec<u8>) -> Result<(), TerminalError> {
-        self.mutation(Request::Input {
+        let request = Request::Input {
             id: id.into(),
             bytes,
-        })
-        .await
+        };
+        let Some(channel) = &self.input_stream else {
+            return self.mutation(request).await;
+        };
+        // Take ownership across the await: cancellation or a lost acknowledgement
+        // discards the connection. Never replay input that might have reached a PTY.
+        let mut idle = channel.lock().await;
+        let mut stream = match idle.take() {
+            Some(last) if last.sent.elapsed() < NETWORK_DEADLINE / 2 => last.stream,
+            _ => {
+                let (stream, caps) = self.authenticate(true, false).await?;
+                if !caps.input_stream {
+                    return Err(protocol("terminal input capability changed"));
+                }
+                stream
+            }
+        };
+        let sent = tokio::time::Instant::now();
+        send_frame(&mut stream, &request).await?;
+        match timeout(NETWORK_DEADLINE, read_frame(&mut stream))
+            .await
+            .map_err(protocol)??
+        {
+            Response::Ok => {
+                *idle = Some(IdleInput { stream, sent });
+                Ok(())
+            }
+            Response::Error { message } => Err(protocol(message)),
+            _ => Err(protocol("invalid terminal input acknowledgement")),
+        }
     }
 
     pub async fn resize(&self, id: &str, rows: u16, cols: u16) -> Result<(), TerminalError> {
@@ -948,6 +992,7 @@ async fn handle(
                 grapheme_widths: hello.grapheme_widths_capability,
                 palette: hello.palette_capability,
                 mouse: hello.mouse_capability,
+                input_stream: hello.input_stream_capability,
             },
         },
     )
@@ -1072,6 +1117,22 @@ async fn handle(
         Request::List => Ok(Response::Listed {
             terminals: terminals.list().await,
         }),
+        Request::Input { id, bytes } if hello.input_stream_capability => {
+            let mut input = (id, bytes);
+            loop {
+                if let Err(error) = terminals.input(&input.0, input.1).await {
+                    break Err(error);
+                }
+                send_frame(&mut stream, &Response::Ok).await?;
+                let next = timeout(NETWORK_DEADLINE, read_frame(&mut stream))
+                    .await
+                    .map_err(protocol)??;
+                let Request::Input { id, bytes } = next else {
+                    return Err(protocol("expected terminal input on this connection"));
+                };
+                input = (id, bytes);
+            }
+        }
         Request::Input { id, bytes } => terminals.input(&id, bytes).await.map(|()| Response::Ok),
         Request::Resize { id, rows, cols } => terminals
             .resize(&id, rows, cols)
@@ -1417,6 +1478,50 @@ mod tests {
         ));
         cleanup.replied.await.unwrap();
         task.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn input_reuses_acknowledged_channel_but_never_replays_uncertain_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let endpoint = dir.path().join("input-worker.sock");
+        let listener = Listener::bind(&endpoint).unwrap();
+        let worker = tokio::spawn(async move {
+            for expected in [b"".as_slice(), b"ab", b"c"] {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let hello: Hello = read_frame(&mut stream).await.unwrap();
+                assert!(hello.input_stream_capability);
+                send_frame(
+                    &mut stream,
+                    &json!({"type":"authenticated","input_stream":true}),
+                )
+                .await
+                .unwrap();
+                for &byte in expected {
+                    let Request::Input { id, bytes } = read_frame(&mut stream).await.unwrap()
+                    else {
+                        panic!("expected input");
+                    };
+                    assert_eq!(id, "t");
+                    assert_eq!(bytes, [byte]);
+                    if byte != b'b' {
+                        send_frame(&mut stream, &Response::Ok).await.unwrap();
+                    }
+                }
+                // The worker consumed 'b', but lost its acknowledgement.
+            }
+        });
+        let client = TerminalClient::connect(WorkerDescriptor {
+            version: VERSION,
+            endpoint: endpoint.to_str().unwrap().to_owned(),
+            pid: 1,
+            token: "fixture".into(),
+        })
+        .await
+        .unwrap();
+        client.input("t", vec![b'a']).await.unwrap();
+        assert!(client.input("t", vec![b'b']).await.is_err());
+        client.input("t", vec![b'c']).await.unwrap();
+        worker.await.unwrap();
     }
 
     #[tokio::test]
