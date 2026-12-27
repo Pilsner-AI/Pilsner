@@ -139,6 +139,10 @@ async function exercise(base) {
     return data ? JSON.parse(data) : null;
   }
   await post("/v1/organizations", { id: "browser", title: "Browser fixture" });
+  const catalog = await post(prefix + "/workers", { name: "calendar-worker", workspaces: ["fixture"] });
+  const report = (worker, workspace) => post("/v1/workers/" + worker.id + "/launch-catalog", [
+    { workspace, providers: [{ id: "fixture", modes: [], models: {} }] },
+  ], worker.token);
   const approver = await post(prefix + "/keys", { scopes: ["cli:authorize", "projects:read", "daemons:enroll"] });
   const reviewer = (await post(prefix + "/keys", { scopes: ["activity"] })).token;
   const operator = (await post(prefix + "/keys", { scopes: ["activity", "dispatch"] })).token;
@@ -149,7 +153,10 @@ async function exercise(base) {
 
   const browser = await chromium.launch({ executablePath, args: ["--no-sandbox", "--disable-crash-reporter"] });
   try {
-    for (const width of [1100, 390]) await customSchedule(browser, base, width);
+    for (const width of [1100, 390]) {
+      await report(catalog, "fixture");
+      await customSchedule(browser, base, width);
+    }
     const page = await browser.newPage({ viewport: { width: 420, height: 900 } });
     page.setDefaultTimeout(5000);
     await page.goto(base);
@@ -202,6 +209,7 @@ async function exercise(base) {
     await review.click();
     await dispatch.click();
     await page.getByText("No current trigger can queue this event.", { exact: false }).waitFor();
+    await report(catalog, "fixture");
     await post(prefix + "/triggers/route", `name: route
 on:
   github.issue_created:
@@ -221,6 +229,8 @@ run:
     await page.getByRole("button", { name: "Close", exact: true }).click();
     assert.equal(await reviewed.evaluate(el => el === document.activeElement), true);
 
+    const worker = await post(prefix + "/workers", { name: "synthetic-worker", workspaces: ["reply-fixture"] });
+    await report(worker, "reply-fixture");
     await post(prefix + "/triggers/reply", `name: reply
 on:
   github.issue_created:
@@ -252,7 +262,6 @@ run:
     await replyStatus.press("Enter");
     await replyRow.getByText("Send attempts: 0", { exact: true }).waitFor();
     await page.locator("#runs").getByText("No reply queued", { exact: true }).first().waitFor();
-    const worker = await post(prefix + "/workers", { name: "synthetic-worker", workspaces: ["reply-fixture"] });
     const { job } = await post("/v1/workers/" + worker.id + "/claim", {}, worker.token);
     assert.equal(job.prompt, "PRIVATE-REPLY-PROMPT");
     await post("/v1/workers/" + worker.id + "/runs/" + job.run_id, {
@@ -505,6 +514,10 @@ run:
     await insert.click();
     const inserted = await editor.inputValue();
     assert.equal(inserted.replace(fragment, ""), draft);
+    const example = await post(prefix + "/workers", { name: "review-worker", workspaces: ["my-workspace"] });
+    await post("/v1/workers/" + example.id + "/launch-catalog", [
+      {workspace: "my-workspace", providers: [{id: "codex", modes: [], models: {}}]},
+    ], example.token);
     await page.getByRole("button", { name: "Validate", exact: true }).click();
     await page.getByText("The trigger is valid.", { exact: true }).waitFor();
     await page.getByRole("button", { name: "Save trigger" }).click();

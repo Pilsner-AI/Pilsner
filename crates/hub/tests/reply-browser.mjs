@@ -71,8 +71,11 @@ try {
   const reader = (await setup(prefix + "/keys", { scopes: ["activity"] })).token;
   const operator = (await setup(prefix + "/keys", { scopes: ["activity", "dispatch"] })).token;
   const trigger = "name: reply\non:\n  github.issue_created: { filters: { from_users: [alice] } }\nrun:\n  target: {workspace: fixture}\n  agent: {provider: fixture}\n  prompt: Private fixture\n  reply: true\n";
-  await setup(prefix + "/triggers/reply", trigger, admin, "PUT");
   const worker = await setup(prefix + "/workers", { name: "synthetic", workspaces: ["fixture"] });
+  await setup("/v1/workers/" + worker.id + "/launch-catalog", [
+    { workspace: "fixture", providers: [{ id: "fixture", modes: [], models: {} }] },
+  ], worker.token);
+  await setup(prefix + "/triggers/reply", trigger, admin, "PUT");
   const details = (id) => prefix + "/activity/runs/" + id;
   const wait = async check => {
     for (let i = 0; i < 100; i++) {
