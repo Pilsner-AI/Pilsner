@@ -7,6 +7,15 @@ use std::path::Path;
 
 pub(super) type ProviderRefresh = (pilsner_catalog::DiscoveryContext, Option<Vec<String>>);
 
+fn explicit_refresh(context: &mut pilsner_catalog::DiscoveryContext, providers: Option<&[String]>) {
+    context.max_age = Duration::ZERO;
+    // OpenCode runs a verbose inventory and a plain compatibility fallback
+    // under one deadline. A cold start can use most of the default budget.
+    if matches!(providers, Some([provider]) if provider == "opencode") {
+        context.timeout = Duration::from_secs(15);
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Discovery {
     Cached,
@@ -221,13 +230,13 @@ impl Host {
                 "provider directory unavailable"
             );
         }
-        context.max_age = Duration::ZERO;
         let selected = args
             .get("providers")
             .cloned()
             .map(serde_json::from_value::<Vec<String>>)
             .transpose()?
             .filter(|providers| !providers.is_empty());
+        explicit_refresh(&mut context, selected.as_deref());
         Ok((context, selected))
     }
 
@@ -255,13 +264,13 @@ impl Host {
                 .await);
         }
         if discovery == Discovery::Refresh {
-            ctx.max_age = Duration::ZERO;
             let selected: Option<Vec<String>> = args
                 .get("providers")
                 .filter(|v| !v.is_null())
                 .cloned()
                 .map(serde_json::from_value)
                 .transpose()?;
+            explicit_refresh(&mut ctx, selected.as_deref());
             Ok(catalog
                 .refresh_selected(&ctx, request, selected.as_deref())
                 .await)

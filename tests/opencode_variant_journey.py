@@ -24,6 +24,10 @@ assert Path.cwd() == Path(os.environ["FIXTURE_WORKSPACE"])
 with Path(os.environ["FIXTURE_CALLS"]).open("a") as out:
     print(json.dumps(args), file=out)
 if args == ["fixture-inventory", "models", "--verbose"]:
+    assert os.environ["PWD"] == os.getcwd()
+    if os.environ.get("PILSNER_SLOW_OPENCODE_PROBE") == "1":
+        import time
+        time.sleep(3)
     for model, variants in (
         ("first", {"default": {}, "deep": {}}),
         ("second", {"other-only": {}}),
@@ -58,6 +62,8 @@ def exercise(binary, root):
         "defaultModeId": "build",
         "env": {"FIXTURE_CALLS": str(calls), "FIXTURE_WORKSPACE": str(workspace)},
     }
+    if os.environ.get("PILSNER_SLOW_OPENCODE_PROBE") == "1":
+        settings["opencode"]["env"]["PILSNER_SLOW_OPENCODE_PROBE"] = "1"
     (home / "config.json").write_text(json.dumps({
         "listen": "127.0.0.1:0", "providers": settings,
     }), encoding="utf-8")

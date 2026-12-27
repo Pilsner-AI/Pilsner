@@ -171,7 +171,10 @@ async fn spawn(
             command.args(["--no-session", "--no-title"]);
         }
         Adapter::Opencode => {
-            command.arg("models").stdin(Stdio::null());
+            command
+                .env("PWD", &context.cwd)
+                .arg("models")
+                .stdin(Stdio::null());
             if kind == ProbeKind::Models {
                 command.arg("--verbose");
             }

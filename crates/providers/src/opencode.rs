@@ -8,7 +8,7 @@ use tokio::{io::AsyncReadExt, process::Child, time::timeout};
 const MAX_BYTES: usize = 1024 * 1024;
 const MAX_MODELS: usize = 512;
 const MAX_VARIANTS: usize = 64;
-const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 const SESSION_BYTES: usize = 2 * 1024 * 1024;
 
 #[derive(Clone)]
@@ -330,6 +330,7 @@ pub(crate) async fn verify_variant(request: &LaunchRequest) -> Result<(), Provid
     };
     let (mut command, program) = provider_command(request)?;
     let child = command
+        .env("PWD", &request.cwd)
         .args(
             request
                 .opencode_model_probe_args
