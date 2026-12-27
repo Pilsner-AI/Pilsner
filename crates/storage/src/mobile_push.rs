@@ -134,16 +134,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let database = dir.path().join("host.db");
         let backups = dir.path().join("history");
-        drop(Store::open(&database)?);
-        {
-            let old = Connection::open(&database)?;
-            old.execute_batch(
-                "ALTER TABLE projects DROP COLUMN archived_registration;
-                 ALTER TABLE queue DROP COLUMN turn_trigger;
-                 DROP TABLE mobile_push_registrations;
-                 UPDATE host SET min_reader=29; PRAGMA user_version=29;",
-            )?;
-        }
+        crate::host_at_version(&database, 29)?;
         let mut store = Store::open_with_backups(&database, &backups)?;
         let previous = std::fs::read_dir(&backups)?.next().unwrap()?.path();
         let old = Connection::open(previous)?;

@@ -68,6 +68,70 @@ use sha2::{Digest, Sha256};
 use std::{path::Path, time::Duration};
 pub use turns::{DispatchHead, LaunchSettings, SteerResult, TimelineHead, TurnWriteTiming, Window};
 
+// The first schema also creates a host identity; subsequent steps are SQL only.
+const UPGRADES: [&str; SCHEMA_VERSION as usize - 1] = [
+    include_str!("002-provider-mode.sql"),
+    include_str!("003-message-identity.sql"),
+    include_str!("004-queue-sync.sql"),
+    include_str!("005-rewind.sql"),
+    include_str!("006-agent-usage.sql"),
+    include_str!("007-thinking.sql"),
+    include_str!("008-archive.sql"),
+    include_str!("009-archive-heads.sql"),
+    include_str!("010-agent-options.sql"),
+    include_str!("011-prompt-parts.sql"),
+    include_str!("012-queue-sender.sql"),
+    include_str!("013-provider-switch.sql"),
+    include_str!("014-annotations.sql"),
+    include_str!("015-project-names.sql"),
+    include_str!("016-agent-instructions.sql"),
+    include_str!("017-scheduled-workspaces.sql"),
+    include_str!("018-send-outcomes.sql"),
+    include_str!("019-project-icons.sql"),
+    include_str!("020-agent-attention.sql"),
+    include_str!("021-deferred-attention.sql"),
+    include_str!("022-turn-output.sql"),
+    include_str!("023-agent-environment.sql"),
+    include_str!("024-session-attachments.sql"),
+    include_str!("025-forge-operations.sql"),
+    include_str!("026-provider-children.sql"),
+    include_str!("027-wire-creations.sql"),
+    include_str!("028-agent-tool-policy.sql"),
+    include_str!("029-agent-mcp-servers.sql"),
+    include_str!("030-mobile-push.sql"),
+    include_str!("031-turn-trigger.sql"),
+    include_str!("032-recoverable-project-removal.sql"),
+    include_str!("033-merge-archive.sql"),
+];
+
+fn migrate_host(tx: &Transaction<'_>, current: i64, target: i64) -> Result<()> {
+    ensure!(
+        (1..=SCHEMA_VERSION).contains(&current) && (current..=SCHEMA_VERSION).contains(&target),
+        "invalid host migration range"
+    );
+    for version in current + 1..=target {
+        tx.execute_batch(UPGRADES[(version - 2) as usize])
+            .with_context(|| format!("upgrading host to schema {version}"))?;
+        ensure!(
+            tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == version,
+            "incomplete host schema migration to {version}"
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+fn host_at_version(path: &Path, version: i64) -> Result<()> {
+    let mut db = Connection::open(path)?;
+    db.pragma_update(None, "foreign_keys", true)?;
+    let tx = db.transaction()?;
+    tx.execute_batch(include_str!("001-host.sql"))?;
+    tx.execute("INSERT INTO host VALUES(?1,1)", [id("srv")])?;
+    migrate_host(&tx, 1, version)?;
+    tx.commit()?;
+    Ok(())
+}
+
 /// Add the JSON bytes to a SHA-256 digest without buffering the whole value.
 pub fn update_json_digest(
     digest: &mut Sha256,
@@ -286,107 +350,7 @@ impl Store {
                 backup::before_upgrade(path, backups, current)
                     .context("could not back up host before schema upgrade")?;
             }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 1 {
-                tx.execute_batch(include_str!("002-provider-mode.sql"))?;
-            }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 2 {
-                tx.execute_batch(include_str!("003-message-identity.sql"))?;
-            }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 3 {
-                tx.execute_batch(include_str!("004-queue-sync.sql"))?;
-            }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 4 {
-                tx.execute_batch(include_str!("005-rewind.sql"))?;
-            }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 5 {
-                tx.execute_batch(include_str!("006-agent-usage.sql"))?;
-            }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 6 {
-                tx.execute_batch(include_str!("007-thinking.sql"))?;
-            }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 7 {
-                tx.execute_batch(include_str!("008-archive.sql"))?;
-            }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 8 {
-                tx.execute_batch(include_str!("009-archive-heads.sql"))?;
-            }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 9 {
-                tx.execute_batch(include_str!("010-agent-options.sql"))?;
-            }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 10 {
-                tx.execute_batch(include_str!("011-prompt-parts.sql"))?;
-            }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 11 {
-                tx.execute_batch(include_str!("012-queue-sender.sql"))?;
-            }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 12 {
-                tx.execute_batch(include_str!("013-provider-switch.sql"))?;
-            }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 13 {
-                tx.execute_batch(include_str!("014-annotations.sql"))?;
-            }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 14 {
-                tx.execute_batch(include_str!("015-project-names.sql"))?;
-            }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 15 {
-                tx.execute_batch(include_str!("016-agent-instructions.sql"))?;
-            }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 16 {
-                tx.execute_batch(include_str!("017-scheduled-workspaces.sql"))?;
-            }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 17 {
-                tx.execute_batch(include_str!("018-send-outcomes.sql"))?;
-            }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 18 {
-                tx.execute_batch(include_str!("019-project-icons.sql"))?;
-            }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 19 {
-                tx.execute_batch(include_str!("020-agent-attention.sql"))?;
-            }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 20 {
-                tx.execute_batch(include_str!("021-deferred-attention.sql"))?;
-            }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 21 {
-                tx.execute_batch(include_str!("022-turn-output.sql"))?;
-            }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 22 {
-                tx.execute_batch(include_str!("023-agent-environment.sql"))?;
-            }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 23 {
-                tx.execute_batch(include_str!("024-session-attachments.sql"))?;
-            }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 24 {
-                tx.execute_batch(include_str!("025-forge-operations.sql"))?;
-            }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 25 {
-                tx.execute_batch(include_str!("026-provider-children.sql"))?;
-            }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 26 {
-                tx.execute_batch(include_str!("027-wire-creations.sql"))?;
-            }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 27 {
-                tx.execute_batch(include_str!("028-agent-tool-policy.sql"))?;
-            }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 28 {
-                tx.execute_batch(include_str!("029-agent-mcp-servers.sql"))?;
-            }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 29 {
-                tx.execute_batch(include_str!("030-mobile-push.sql"))?;
-            }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 30 {
-                tx.execute_batch(include_str!("031-turn-trigger.sql"))?;
-            }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 31 {
-                tx.execute_batch(include_str!("032-recoverable-project-removal.sql"))?;
-            }
-            if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 32 {
-                tx.execute_batch(include_str!("033-merge-archive.sql"))?;
-            }
-            ensure!(
-                tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?
-                    == SCHEMA_VERSION,
-                "incomplete host schema migration"
-            );
+            migrate_host(&tx, current, SCHEMA_VERSION)?;
             tx.commit()?;
         }
         db.pragma_update(None, "journal_mode", "WAL")?;
