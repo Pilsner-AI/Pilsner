@@ -34,6 +34,18 @@ Use Python 3.11+, Git and the Node and Rust versions pinned by
 Run browser journeys separately against those binaries. Use a clean public
 history, never the private branch history.
 
+For the first Community commit, run
+`python3 -B scripts/community_repository.py EXPORT NEW_BARE_REPOSITORY --ref COMMIT`.
+Use the exact exported directory and the immutable revision that passed
+verification. The tool recomputes the manifest, checks every Git blob and
+executable bit against the allowlisted source, and creates one root commit
+in a fresh repository. It uses no private history, remote or credentials.
+Inspect the one parentless commit and run `git fsck --strict` before
+transferring it. Rehearse a fresh checkout with `git archive` into an empty
+directory for the independent source check; the check excludes `.git`.
+Publish subsequent snapshots as ordinary descendants of that public root,
+without importing private commits or rewriting published history.
+
 Keep management and managed-host artifacts separate. Do not ship commercial
 billing, issuance, signing keys or operational records in any customer artifact.
 Verify license notices and third-party attribution for each installer and image.

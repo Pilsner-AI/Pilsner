@@ -121,6 +121,7 @@ ALLOW = [
     "tests/opencode_import_journey.py",
     "tests/codex_loopback_model.py", "tests/codex_loopback_journey.py",
     "tests/claude_loopback_model.py", "tests/claude_loopback_inspect.js", "tests/claude_rewind_lost_reply.py",
+    "tests/claude_child_scope_probe.py", "tests/claude_loopback_workflow_row.js",
     "tests/agent_run_cli_journey.py",
     "tests/agent_run_isolation_journey.py",
     "tests/agent_run_schema_journey.py",
