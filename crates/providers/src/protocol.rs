@@ -67,6 +67,7 @@ pub struct Session {
     claude_init: Option<Instant>,
     claude_private_tools: HashSet<String>,
     claude_question_snapshots: HashSet<String>,
+    claude_workflows: crate::claude_workflows::Workflows,
 }
 
 enum CodexSetup {
@@ -235,6 +236,7 @@ impl Session {
             claude_init: None,
             claude_private_tools: HashSet::new(),
             claude_question_snapshots: HashSet::new(),
+            claude_workflows: Default::default(),
         }
     }
 
@@ -1098,8 +1100,19 @@ impl Session {
         kind: &str,
         next: &mut Step,
     ) -> Result<bool, ProviderError> {
-        let private =
-            |item: &Value| item["type"] == "tool_use" && item["name"] == "AskUserQuestion";
+        let plans = crate::claude_workflows::config_dir(&self.request).map(|dir| dir.join("plans"));
+        let private = |item: &Value| {
+            item["type"] == "tool_use"
+                && match item["name"].as_str() {
+                    Some("AskUserQuestion" | "ExitPlanMode") => true,
+                    Some("Write" | "Edit" | "Read") => plans.as_ref().is_some_and(|plans| {
+                        item["input"]["file_path"]
+                            .as_str()
+                            .is_some_and(|path| std::path::Path::new(path).starts_with(plans))
+                    }),
+                    _ => false,
+                }
+        };
         let block = &frame["event"]["content_block"];
         let content = frame.pointer("/message/content").and_then(Value::as_array);
         let mut saw_private = false;
@@ -1227,6 +1240,19 @@ impl Session {
                 .as_deref()
                 .or(self.request.session_id.as_deref()),
         );
+        if let Some(root) = self
+            .session_id
+            .as_deref()
+            .or(self.request.session_id.as_deref())
+            && self
+                .claude_workflows
+                .route(root, frame, &self.request, &mut next.events)
+        {
+            if matched && kind == "assistant" && frame["parent_tool_use_id"].is_null() {
+                self.claude_assistant_text(frame, next);
+            }
+            return Ok(None);
+        }
         if frame["subtype"] == CLAUDE_ROSTER {
             if kind == "system"
                 && matched

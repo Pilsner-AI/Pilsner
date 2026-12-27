@@ -468,3 +468,42 @@ fn only_a_proven_new_turn_reopens_a_completed_child() -> Result<()> {
     assert!(store.observe_child(OWNER, &new_turn)?.is_empty());
     Ok(())
 }
+
+#[test]
+fn claude_history_upgrade_preserves_codex_children_and_cascades_private_plans() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("host.db");
+    crate::schema::host_at_version(&path, 33)?;
+    let db = Connection::open(&path)?;
+    db.execute_batch(
+        "INSERT INTO projects(id,name,root,kind) VALUES('p','Fixture','/synthetic','directory');
+         INSERT INTO workspaces(id,project_id,name,cwd,kind)
+           VALUES('w','p','Fixture','/synthetic','directory');
+         INSERT INTO agents(id,workspace_id,provider,title,status,background)
+           VALUES('a','w','codex','Fixture','idle',0);
+         INSERT INTO provider_children(id,parent_agent_id,position,thread_key,root_key,call_id,epoch,status,depth)
+           VALUES('old-child','a',1,zeroblob(32),zeroblob(32),'call','epoch','completed',1);",
+    )?;
+    drop(db);
+    let store = Store::open(&path)?;
+    let db = &store.0;
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?,
+        34
+    );
+    let (reader, provider, description): (i64, String, Option<String>) = db.query_row(
+        "SELECT h.min_reader,c.provider,c.description FROM host h,provider_children c WHERE c.id='old-child'",
+        [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    assert_eq!(
+        (reader, provider.as_str(), description),
+        (34, "codex", None)
+    );
+    db.execute_batch(
+        "INSERT INTO timeline(agent_id,seq,kind,data) VALUES('a',1,'permission_resolved','{}');
+         INSERT INTO claude_plan_history(agent_id,seq,markdown) VALUES('a',1,'synthetic private plan');
+         DELETE FROM timeline WHERE agent_id='a' AND seq=1;",
+    )?;
+    assert!(store.claude_plan_markdown("a", 1)?.is_none());
+    Ok(())
+}

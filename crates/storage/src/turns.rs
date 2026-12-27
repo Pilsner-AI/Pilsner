@@ -1338,6 +1338,51 @@ impl Store {
         self.record_turn(agent, kind, data, false)
     }
 
+    pub fn record_claude_plan(
+        &mut self,
+        agent: &str,
+        mut data: Value,
+        markdown: &str,
+    ) -> Result<Event> {
+        ensure!(
+            !markdown.trim().is_empty()
+                && markdown.len() <= 32 * 1024
+                && !markdown.contains('\0')
+                && data["reason"] == "explicit"
+                && matches!(data["choice"].as_str(), Some("allow_once" | "deny")),
+            "invalid resolved Claude plan"
+        );
+        let tx = self.0.transaction()?;
+        let turn: Option<String> = tx
+            .query_row(
+                "SELECT id FROM queue WHERE agent_id=?1 AND dispatch='started'",
+                [agent],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if let Some(turn) = turn {
+            data["turnId"] = json!(turn);
+        }
+        let event = append(&tx, agent, "permission_resolved", &data)?;
+        tx.execute(
+            "INSERT INTO claude_plan_history(agent_id,seq,markdown) VALUES(?1,?2,?3)",
+            params![agent, event.seq, markdown],
+        )?;
+        tx.commit()?;
+        Ok(event)
+    }
+
+    pub fn claude_plan_markdown(&self, agent: &str, seq: i64) -> Result<Option<String>> {
+        Ok(self
+            .0
+            .query_row(
+                "SELECT markdown FROM claude_plan_history WHERE agent_id=?1 AND seq=?2",
+                params![agent, seq],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     /// Append one ordered batch of streamed text to the same timeline as individual events.
     pub fn record_deltas(
         &mut self,

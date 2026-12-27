@@ -29,6 +29,9 @@ struct Observation<'a> {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum Update<'a> {
     Started,
+    WorkflowStarted {
+        description: &'a str,
+    },
     TurnStarted {
         turn_id: &'a str,
     },
@@ -100,9 +103,11 @@ struct Child {
     created: String,
     updated: String,
     position: i64,
+    provider: String,
+    description: Option<String>,
 }
 
-const FIELDS: &str = "id,parent_agent_id,parent_subagent_id,root_key,call_id,epoch,status,depth,next_seq,created_at,updated_at,position";
+const FIELDS: &str = "id,parent_agent_id,parent_subagent_id,root_key,call_id,epoch,status,depth,next_seq,created_at,updated_at,position,provider,description";
 
 impl Child {
     fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
@@ -119,13 +124,16 @@ impl Child {
             created: row.get(9)?,
             updated: row.get(10)?,
             position: row.get(11)?,
+            provider: row.get(12)?,
+            description: row.get(13)?,
         })
     }
 
     fn descriptor(&self) -> Value {
         json!({
             "id":self.id,"parentAgentId":self.owner,"parentSubagentId":self.parent,
-            "provider":"codex","title":format!("Codex subagent {}",self.position),"description":null,"status":self.status,
+            "provider":self.provider,"title":if self.provider == "claude" { "Workflow".into() } else { format!("Codex subagent {}",self.position) },
+            "description":self.description,"status":self.status,
             "createdAt":self.created,"updatedAt":self.updated,"toolCallId":self.call,
         })
     }
@@ -139,6 +147,15 @@ impl Store {
         parent_agent_id: &str,
         observation: &Value,
     ) -> Result<Vec<Value>> {
+        self.observe_provider_child(parent_agent_id, "codex", observation)
+    }
+
+    pub fn observe_provider_child(
+        &mut self,
+        parent_agent_id: &str,
+        provider: &str,
+        observation: &Value,
+    ) -> Result<Vec<Value>> {
         let event: Observation<'_> = Observation::deserialize(observation)
             .map_err(|_| anyhow::anyhow!("Invalid provider child observation"))?;
         ensure!(
@@ -146,7 +163,8 @@ impl Store {
                 && token(event.thread_id)
                 && token(event.parent_thread_id)
                 && token(event.call_id)
-                && event.thread_id != event.parent_thread_id,
+                && event.thread_id != event.parent_thread_id
+                && matches!(provider, "codex" | "claude"),
             "Invalid provider child identity"
         );
         let tx = self
@@ -155,20 +173,24 @@ impl Store {
         let session: String = tx
             .query_row(
                 "SELECT a.session_id FROM agents a JOIN workspaces w ON w.id=a.workspace_id
-             WHERE a.id=?1 AND a.provider='codex' AND a.session_id IS NOT NULL
+             WHERE a.id=?1 AND a.provider=?2 AND a.session_id IS NOT NULL
                AND a.internal=0 AND a.archived=0 AND w.archived=0",
-                [parent_agent_id],
+                params![parent_agent_id, provider],
                 |row| row.get(0),
             )
             .optional()?
             .context("Provider child parent is unavailable")?;
         ensure!(token(&session), "Invalid parent provider session");
         ensure!(
-            !tx.prepare("SELECT 1 FROM agents WHERE provider='codex' AND session_id=?1 LIMIT 1")?
-                .exists([event.thread_id])?,
+            !tx.prepare("SELECT 1 FROM agents WHERE provider=?1 AND session_id=?2 LIMIT 1")?
+                .exists(params![provider, event.thread_id])?,
             "Provider child conflicts with a managed session"
         );
         let root = thread_key(&session);
+        ensure!(
+            provider != "claude" || event.parent_thread_id == session,
+            "Invalid workflow parent"
+        );
         let (parent_child, depth) = if event.parent_thread_id == session {
             (None, 1)
         } else {
@@ -183,6 +205,7 @@ impl Store {
             Some(child) => {
                 ensure!(
                     child.owner == parent_agent_id
+                        && child.provider == provider
                         && child.root.as_slice() == root
                         && child.parent == parent_child
                         && child.call == event.call_id,
@@ -191,10 +214,17 @@ impl Store {
                 apply(&tx, &child, event.update, &mut updates)?;
             }
             None => {
-                ensure!(
-                    matches!(event.update, Update::Started),
-                    "Provider child has not started"
-                );
+                let description = match (provider, event.update) {
+                    ("codex", Update::Started) => None,
+                    ("claude", Update::WorkflowStarted { description })
+                        if !description.trim().is_empty()
+                            && description.len() <= 256
+                            && !description.chars().any(char::is_control) =>
+                    {
+                        Some(description)
+                    }
+                    _ => anyhow::bail!("Provider child has not started"),
+                };
                 ensure!(depth <= 16, "Provider child nesting exceeds the limit");
                 let count: i64 = tx.query_row(
                     "SELECT count(*) FROM provider_children WHERE parent_agent_id=?1",
@@ -206,9 +236,9 @@ impl Store {
                     "Provider child count exceeds the limit"
                 );
                 tx.execute(
-                    "INSERT INTO provider_children(id,parent_agent_id,parent_subagent_id,thread_key,root_key,call_id,epoch,status,depth,position)
-                     VALUES(?1,?2,?3,?4,?5,?6,?7,'running',?8,?9)",
-                    params![id("child"), parent_agent_id, parent_child, &thread[..], &root[..], event.call_id, id("child_epoch"), depth, count+1],
+                    "INSERT INTO provider_children(id,parent_agent_id,parent_subagent_id,thread_key,root_key,call_id,epoch,status,depth,position,provider,description)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,'running',?8,?9,?10,?11)",
+                    params![id("child"), parent_agent_id, parent_child, &thread[..], &root[..], event.call_id, id("child_epoch"), depth, count+1, provider, description],
                 )?;
                 let child = by_thread(&tx, &thread)?.context("Provider child was not stored")?;
                 updates.push(json!({"kind":"upsert","subagent":child.descriptor()}));
@@ -388,7 +418,7 @@ fn apply(
             }
         }
         _ if child.status != "running" => {}
-        Update::Started | Update::TurnStarted { .. } => {}
+        Update::Started | Update::WorkflowStarted { .. } | Update::TurnStarted { .. } => {}
         Update::Status { status } => {
             if status.wire() != child.status {
                 update_status(tx, child, status.wire(), updates)?;
@@ -464,7 +494,7 @@ fn append_rows(
         ])?;
         updates.push(json!({
             "kind":"timeline","parentAgentId":child.owner,"subagentId":child.id,
-            "provider":"codex","item":item,"timestamp":timestamp,"seq":seq,"epoch":child.epoch,
+            "provider":child.provider,"item":item,"timestamp":timestamp,"seq":seq,"epoch":child.epoch,
         }));
     }
     if end > RETAINED + 1 {
@@ -571,7 +601,7 @@ fn page(tx: &Transaction<'_>, child: &Child, args: Page<'_>) -> Result<Value> {
     }).collect::<Result<Vec<_>>>()?;
     Ok(json!({
         "requestId":args.request_id,"parentAgentId":child.owner,"subagentId":child.id,
-        "provider":"codex","direction":requested.wire(),"epoch":child.epoch,"projection":"projected",
+        "provider":child.provider,"direction":requested.wire(),"epoch":child.epoch,"projection":"projected",
         "startCursor":cursor(first),"endCursor":cursor(last),"reset":reset,"staleCursor":stale,"gap":gap,
         "window":{"minSeq":min,"maxSeq":max,"nextSeq":child.next},"hasOlder":has_older,
         "hasNewer":has_newer,"rows":rows,"error":null,

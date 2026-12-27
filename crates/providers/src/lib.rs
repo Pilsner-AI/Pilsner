@@ -4,6 +4,7 @@ mod acp_selection;
 mod acp_tools;
 mod background_jobs;
 pub use acp_selection::{acp_model_selector, acp_thinking_selector};
+mod claude_workflows;
 mod codex_children;
 mod codex_controls;
 pub use codex_controls::codex_server_version;
@@ -289,6 +290,9 @@ pub struct ProviderChildObservation {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ProviderChildUpdate {
     Started,
+    WorkflowStarted {
+        description: String,
+    },
     TurnStarted {
         turn_id: String,
     },

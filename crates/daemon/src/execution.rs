@@ -330,6 +330,7 @@ impl Host {
         let policy_host = Arc::downgrade(self);
         tokio::spawn(async move {
             let mut automated = std::collections::HashSet::new();
+            let mut claude_plans = HashMap::new();
             while let Some(event) = permissions.recv().await {
                 if let Some((authority, policy)) = &automatic {
                     match &event {
@@ -367,14 +368,35 @@ impl Host {
                     }
                 }
                 let (kind, data) = permissions::log_activity(&event);
+                let plan = match &event {
+                    pilsner_runtime::PermissionEvent::Requested { request }
+                        if request.provider == pilsner_providers::Provider::Claude =>
+                    {
+                        if let Some(text) = request.plan_text() {
+                            claude_plans.insert(request.id, text.to_owned());
+                        }
+                        None
+                    }
+                    pilsner_runtime::PermissionEvent::Resolved { resolution } => {
+                        claude_plans.remove(&resolution.id).filter(|_| {
+                            data["reason"] == "explicit"
+                                && matches!(data["choice"].as_str(), Some("allow_once" | "deny"))
+                        })
+                    }
+                    _ => None,
+                };
                 let agent = aid.clone();
                 let alerts = permission_alerts.clone();
                 pending.update(&event);
                 let clear_permission_attention =
                     kind == "permission_resolved" && pending.count() == 0;
-                if permission_db
+                let recorded = permission_db
                     .call(move |db| {
-                        let row = db.record(&agent, kind, data)?;
+                        let private_plan = plan.is_some();
+                        let row = match plan {
+                            Some(text) => db.record_claude_plan(&agent, data, &text)?,
+                            None => db.record(&agent, kind, data)?,
+                        };
                         if kind == "permission_requested" {
                             alerts.permission(db, &agent, &row.at);
                         } else if clear_permission_attention {
@@ -392,12 +414,15 @@ impl Host {
                             // already cleared by a concurrent completion transition.
                             alerts.settled(db, &agent);
                         }
-                        Ok(())
+                        Ok(private_plan.then_some(row))
                     })
-                    .await
-                    .is_err()
-                {
-                    tracing::warn!(agent_id=%aid, "could not record permission activity");
+                    .await;
+                match recorded {
+                    Ok(Some(row)) => {
+                        let _ = permission_events.send(json!(row));
+                    }
+                    Ok(None) => {}
+                    Err(_) => tracing::warn!(agent_id=%aid, "could not record permission activity"),
                 }
                 let _ = permission_events.send(permissions::broadcast_event(&aid, &event));
                 let _ = permission_events.send(json!({"workspaceChanged":workspace}));
@@ -748,10 +773,13 @@ impl Host {
                     }
                     ProviderEvent::ChildObserved { observation } => {
                         let agent = id.to_owned();
+                        let child_provider = provider.to_owned();
                         let observation = serde_json::to_value(observation)?;
                         let changes = self
                             .db
-                            .call(move |db| db.observe_child(&agent, &observation))
+                            .call(move |db| {
+                                db.observe_provider_child(&agent, &child_provider, &observation)
+                            })
                             .await;
                         match changes {
                             Ok(changes) => {

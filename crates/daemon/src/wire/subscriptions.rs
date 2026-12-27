@@ -577,7 +577,21 @@ impl Subscriptions {
                 } else {
                     provider
                 };
-                if let Some(frame) = timeline::as_frame(ev, provider, epoch, self.timeline_items)? {
+                let private_plan = if ev["kind"] == "permission_resolved"
+                    && self.timeline_items.claude_plans
+                    && h.plan_visible_to(principal, id)
+                {
+                    let agent = id.to_owned();
+                    h.db.call(move |db| db.claude_plan_markdown(&agent, seq))
+                        .await?
+                } else {
+                    None
+                };
+                let frame = match private_plan {
+                    Some(text) => timeline::claude_plan_frame(ev, epoch, &text)?,
+                    None => timeline::as_frame(ev, provider, epoch, self.timeline_items)?,
+                };
+                if let Some(frame) = frame {
                     deliver(ws, frame, sub).await?;
                 }
             }

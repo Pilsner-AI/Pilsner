@@ -139,8 +139,13 @@ def exercise(binary, root, capture=None):
     home, checkout = root / "home", root / "checkout"
     home.mkdir(mode=0o700)
     checkout.mkdir()
+    password = "synthetic-observer-password"
+    password_file = home / "observer-password"
+    password_file.write_text(password + "\n")
+    password_file.chmod(0o600)
     (home / "config.json").write_text(json.dumps({
         "listen": "127.0.0.1:0",
+        "passwordFile": str(password_file),
         "providers": {
             "claude": {
                 "command": sys.executable, "probe": False, "models": [{"id": "fixture"}],
@@ -253,6 +258,19 @@ def exercise(binary, root, capture=None):
                              reject_unexpected=("agent_permission_resolved", "agent_stream"))
         done(plan_agent, "plan")
         redacted(cli("logs", plan_agent))
+        with Wire(endpoint["listen"], token, "configured-plan-reader",
+                  extra_capabilities={"claude_plan_history": True}) as reader, \
+                Wire(endpoint["listen"], token, "plan-password-observer",
+                     extra_capabilities={"claude_plan_history": True},
+                     auth={"kind": "password", "password": password}) as observer, \
+                Wire(endpoint["listen"], token, "plain-plan-reader") as generic:
+            for wire in (reader, observer, generic):
+                wire.send("fetch_agent_timeline_request", requestId="resolved-plan", agentId=plan_agent)
+            entries = reader.receive("fetch_agent_timeline_response", "resolved-plan")["entries"]
+            assert [entry["item"]["detail"]["text"] for entry in entries
+                    if entry["item"].get("detail", {}).get("type") == "plan"] == [PLAN_TEXT]
+            for wire in (observer, generic):
+                redacted(wire.receive("fetch_agent_timeline_response", "resolved-plan"))
 
         with Wire(endpoint["listen"], token, "claude-question-fixture") as wire:
             wire.send("agent.timeline.set_subscription.request", requestId="subscribe", agentIds=[agent])

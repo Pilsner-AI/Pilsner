@@ -937,8 +937,11 @@ async fn handle(
             ))
         }
         "fetch_agent_timeline_request" => {
-            let mut history =
-                timeline::history(h, m, capabilities.timeline_items, capabilities.rewind).await;
+            let mut items = capabilities.timeline_items;
+            items.claude_plans &= m["agentId"]
+                .as_str()
+                .is_some_and(|id| h.plan_visible_to(principal, id));
+            let mut history = timeline::history(h, m, items, capabilities.rewind).await;
             // The embedded agent replaces the live permission view on reconnect.
             if m["logActivity"] != true {
                 h.reveal_pending_plans(principal, &mut history["agent"])

@@ -41,6 +41,7 @@ const message = (page, text) => page.getByTestId("assistant-message").filter({ h
 let model;
 let browser;
 const planFrames = [];
+const planRows = [];
 try {
   mkdirSync(home, { mode: 0o700 });
   mkdirSync(config, { mode: 0o700 });
@@ -80,9 +81,13 @@ try {
     locale: "en-US", serviceWorkers: "block" });
   const { page } = await desktopOwner(context, endpoint, snapshot, cli);
   page.on("websocket", socket => socket.on("framereceived", ({ payload }) => {
-    if (typeof payload !== "string" || !payload.includes("pendingPermissions") &&
-        !payload.includes("agent_permission_request")) return;
+    if (typeof payload !== "string") return;
     const frame = JSON.parse(payload).message;
+    if (frame?.type === "fetch_agent_timeline_response" || frame?.type === "agent_stream") {
+      const items = frame.payload.entries?.map(entry => entry.item) ?? [frame.payload.event?.item];
+      const plans = items.filter(item => item?.detail?.type === "plan");
+      if (plans.length) planRows.push([frame.type, plans.map(item => item.metadata?.approved)]);
+    }
     const permissions = frame?.payload?.request ? [frame.payload.request] :
       [frame?.payload?.agent, frame?.payload?.delta?.agent]
         .flatMap(agent => agent?.pendingPermissions ?? []);
@@ -101,6 +106,8 @@ try {
     const { id } = rpc("agent.create", { workspaceId, provider: "claude", model: "haiku",
       modeId: "plan", title: "Native plan review" });
     await open(id);
+    const recorded = label => page.getByTestId("timeline-plan-card")
+      .filter({ has: page.getByRole("button", { name: label, exact: true }) });
     for (const [marker, decision, answer] of [
       ["REJECT", "deny", "PLAN_REJECTED"],
       ["APPROVE", "accept", "PLAN_IMPLEMENTED"],
@@ -125,7 +132,27 @@ try {
     }
     assert.deepEqual(requests().find(row => row.text === "PLAN_REJECTED").results.at(-1), ["ExitPlanMode", true]);
     assert.deepEqual(requests().find(row => row.text === "PLAN_IMPLEMENTED").results.at(-1), ["Write", false]);
-    console.log("PASS: Chromium reloaded pending native plans, rejected one, and edited README only after approval");
+    const verifyPlans = async () => {
+      await expect(message(page, "PLAN_IMPLEMENTED")).toBeVisible({ timeout: 30_000 });
+      const summaries = page.getByTestId("turn-summary");
+      for (const summary of await summaries.all()) {
+        if (await summary.getAttribute("aria-expanded") !== "true") await summary.click();
+      }
+      await expect(page.getByTestId("timeline-plan-card")).toHaveCount(2, { timeout: 30_000 });
+      const rejected = recorded("Rejected plan");
+      const button = rejected.getByRole("button", { name: "Rejected plan", exact: true });
+      await expect(button).toHaveAttribute("aria-expanded", "false");
+      await expect(recorded("Approved plan")).toContainText("README.md");
+      await button.click();
+      await expect(rejected).toContainText("README.md");
+      await button.click();
+    };
+    await page.reload();
+    await verifyPlans();
+    cli("daemon", "restart", "--listen", endpoint.listen, "--web", web, "--timeout", "30");
+    await page.reload();
+    await verifyPlans();
+    console.log("PASS: Chromium rejected and approved native plans, edited README only after approval, and reopened both resolved plans after daemon restart");
   }
 
   if (process.argv[4] !== "--plan-only") {
@@ -138,10 +165,33 @@ try {
     const child = requests().find(row => row.case === "CLAUDE_FIXTURE_INSPECT_CHILD" && row.text);
     assert.deepEqual(child?.results, Array.from({ length: 4 }, () => ["Read", false]));
     assert.equal(requests().filter(row => row.case === "CLAUDE_FIXTURE_INSPECT" && row.tool === "Workflow").length, 1);
-    console.log("PASS: native Claude Workflow read four fixture files and returned its report");
+    await expect(message(page, "What Orchard is")).toHaveCount(0);
+    const verifyReport = async () => {
+      const track = page.getByTestId("subagents-track-header");
+      await expect(track).toBeVisible({ timeout: 30_000 });
+      if (await track.getAttribute("aria-expanded") !== "true") await track.click();
+      const row = page.getByTestId(/^subagents-track-row-/).filter({
+        has: page.getByText("Inspect the Orchard fixture project", { exact: true }),
+      });
+      await expect(row).toBeVisible();
+      await expect(row.getByRole("progressbar")).toHaveCount(0);
+      await row.click();
+      const panel = page.getByTestId("provider-subagent-panel");
+      await expect(panel).toBeVisible();
+      for (const heading of ["What Orchard is", "Who it is for", "How it works", "Repository structure"]) {
+        await expect(panel.getByText(heading, { exact: false })).toBeVisible();
+      }
+      await expect(panel.getByText("export const meta", { exact: false })).toHaveCount(0);
+      await expect(panel.getByText("CLAUDE_FIXTURE_INSPECT_CHILD", { exact: false })).toHaveCount(0);
+    };
+    await verifyReport();
+    cli("daemon", "restart", "--listen", endpoint.listen, "--web", web, "--timeout", "30");
+    await open(id);
+    await verifyReport();
+    console.log("PASS: native Claude Workflow read four fixture files and showed its report in the generic child pane");
   }
 } catch (error) {
-  console.error("Loopback requests:", JSON.stringify(requests()), "Plan frames:", planFrames);
+  console.error("Loopback requests:", JSON.stringify(requests()), "Plan frames:", planFrames, "Resolved:", planRows);
   throw error;
 } finally {
   try {

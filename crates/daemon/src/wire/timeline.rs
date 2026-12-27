@@ -43,6 +43,7 @@ pub(super) async fn fork(
 pub(super) struct ItemCapabilities {
     switches: bool,
     notifications: bool,
+    pub(super) claude_plans: bool,
 }
 
 impl ItemCapabilities {
@@ -50,6 +51,7 @@ impl ItemCapabilities {
         Self {
             switches: caps["timeline_provider_switches"] == true,
             notifications: caps["timeline_notifications"] == true,
+            claude_plans: caps["claude_plan_history"] == true,
         }
     }
 
@@ -229,7 +231,7 @@ async fn page(
         .context("timeline readers busy; retry shortly")??;
     let (a, w, window, segment, entries) = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        let (a, w, window, segment, provider) = Store::read_snapshot(&path, |db| {
+        let (a, w, window, segment, provider, plans) = Store::read_snapshot(&path, |db| {
             let agent = db.agent(&agent_id)?;
             let workspace = db.workspace(&agent.workspace_id)?;
             // Validate the wire cursor and load its rows from the same WAL
@@ -256,9 +258,28 @@ async fn page(
                 }
                 _ => agent.provider.clone(),
             };
-            Ok((agent, workspace, window, segment, provider))
+            let mut plans = std::collections::HashMap::new();
+            if features.claude_plans && !log_activity {
+                for event in window
+                    .events
+                    .iter()
+                    .filter(|event| event.kind == "permission_resolved")
+                {
+                    if let Some(text) = db.claude_plan_markdown(&agent_id, event.seq)? {
+                        plans.insert(event.seq, text);
+                    }
+                }
+            }
+            Ok((agent, workspace, window, segment, provider, plans))
         })?;
-        let entries = history_entries(&window.events, &provider, features, log_activity, live_logs);
+        let entries = history_entries(
+            &window.events,
+            &provider,
+            features,
+            log_activity,
+            live_logs,
+            &plans,
+        );
         let entries = if canonical {
             entries
         } else {
@@ -267,7 +288,9 @@ async fn page(
         let entries = if hide_pending_tools {
             entries
                 .into_iter()
-                .filter(|row| row["item"]["type"] != "tool_call")
+                .filter(|row| {
+                    row["item"]["type"] != "tool_call" || row["item"]["detail"]["type"] == "plan"
+                })
                 .collect()
         } else {
             entries
@@ -323,6 +346,7 @@ fn history_entries(
     features: ItemCapabilities,
     log_activity: bool,
     live_logs: bool,
+    plans: &std::collections::HashMap<i64, String>,
 ) -> Vec<Value> {
     let mut provider = initial_provider;
     events
@@ -337,7 +361,8 @@ fn history_entries(
                     json!({"type":"user_message","text":event.data["text"]}),
                     Vec::new(),
                 )
-            } else if let Some(it) = item(event, features, provider, log_activity) {
+            } else if let Some(it) = plans.get(&event.seq).and_then(|text| claude_plan(event, text))
+                .or_else(|| item(event, features, provider, log_activity)) {
                 (it, Vec::new())
             } else if log_activity {
                 log_activity::item(event, provider)?
@@ -345,7 +370,7 @@ fn history_entries(
                 return None;
             };
             let mut row = json!({
-                "provider":provider,"item":it,"timestamp":event.at,
+                "provider":if plans.contains_key(&event.seq) { "claude" } else { provider },"item":it,"timestamp":event.at,
                 "seqStart":event.seq,"seqEnd":event.seq,
                 "sourceSeqRanges":[{"startSeq":event.seq,"endSeq":event.seq}],"collapsed":[]
             });
@@ -363,6 +388,37 @@ fn history_entries(
             Some(row)
         })
         .collect()
+}
+
+fn claude_plan(event: &Event, text: &str) -> Option<Value> {
+    let approve = match event.data["choice"].as_str()? {
+        "allow_once" => true,
+        "deny" => false,
+        _ => return None,
+    };
+    let request = event.data["requestId"].as_str()?;
+    Some(
+        json!({"type":"tool_call","name":"plan_approval","callId":request,
+        "status":"completed","error":null,"detail":{"type":"plan","text":text},"metadata":{"approved":approve}}),
+    )
+}
+
+pub(super) fn claude_plan_frame(raw: &Value, epoch: &str, text: &str) -> Result<Option<Value>> {
+    let event: Event = serde_json::from_value(raw.clone())?;
+    let Some(item) = claude_plan(&event, text) else {
+        return Ok(None);
+    };
+    let mut projected = json!({"type":"timeline","provider":"claude","item":item});
+    if let Some(turn) = event.data["turnId"].as_str() {
+        projected["turnId"] = json!(turn);
+    }
+    Ok(Some(session_frame(
+        "agent_stream",
+        json!({
+            "agentId":event.agent_id,"timestamp":event.at,"seq":event.seq,"epoch":epoch,
+            "event":projected
+        }),
+    )))
 }
 
 pub(super) fn switched_to<'a>(kind: &str, data: &'a Value) -> Option<&'a str> {
@@ -461,12 +517,26 @@ mod tests {
             ),
             ev(5, "text_delta", json!({"text":"after"})),
         ];
-        let legacy = history_entries(&events, "codex", Default::default(), false, false);
+        let legacy = history_entries(
+            &events,
+            "codex",
+            Default::default(),
+            false,
+            false,
+            &Default::default(),
+        );
         assert_eq!(legacy.len(), 2);
         assert_eq!(legacy[0]["provider"], "codex");
         assert_eq!(legacy[1]["provider"], "pi");
         let switches = ItemCapabilities::from_client(&json!({"timeline_provider_switches":true}));
-        let modern = history_entries(&events, "codex", switches, false, false);
+        let modern = history_entries(
+            &events,
+            "codex",
+            switches,
+            false,
+            false,
+            &Default::default(),
+        );
         assert_eq!(modern.len(), 3);
         assert_eq!(modern[1]["provider"], "pi");
         assert_eq!(modern[1]["item"]["type"], "provider_switch");

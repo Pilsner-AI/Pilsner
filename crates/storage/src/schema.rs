@@ -3,7 +3,7 @@ use rusqlite::Transaction;
 #[cfg(test)]
 use {pilsner_domain::id, rusqlite::Connection, std::path::Path};
 
-pub(crate) const SCHEMA_VERSION: i64 = 33;
+pub(crate) const SCHEMA_VERSION: i64 = 34;
 
 // The first schema also creates a host identity; subsequent steps are SQL only.
 const UPGRADES: [&str; SCHEMA_VERSION as usize - 1] = [
@@ -39,6 +39,7 @@ const UPGRADES: [&str; SCHEMA_VERSION as usize - 1] = [
     include_str!("031-turn-trigger.sql"),
     include_str!("032-recoverable-project-removal.sql"),
     include_str!("033-merge-archive.sql"),
+    include_str!("034-claude-history.sql"),
 ];
 
 pub(crate) fn migrate_host(tx: &Transaction<'_>, current: i64, target: i64) -> Result<()> {
