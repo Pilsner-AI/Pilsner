@@ -20,6 +20,7 @@ JOURNEYS = (
     "host_logging_journey", "host_deployment_journey",
     "project_checkout_journey",
     "daemon_catalog_race_journey", "event_subscription_journey", "project_events_journey",
+    "project_retirement_journey",
     "daemon_password_journey", "password_management_journey", "editor_bridge_journey", "hooks_cli_journey",
     "creation_journey", "creation_disconnect_journey",
     "pairing_offer_journey", "host_connection_rotation_journey",
