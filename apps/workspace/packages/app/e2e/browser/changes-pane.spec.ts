@@ -530,12 +530,11 @@ test("Changes offers Push for a branch that was never pushed and the push sets i
 test("Changes pushes and pulls a branch whose only remote is not named origin", async ({
   page,
 }) => {
-  test.skip(rust, "Rust only transfers to a single explicitly trusted origin.");
   const workspace = await createWorkspaceWithRemote((repoPath) => {
     execFileSync("git", ["remote", "rename", "origin", "doras-mono"], { cwd: repoPath });
     // git pull stops on a branch that is both ahead and behind until it is told how to combine them.
     execFileSync("git", ["config", "pull.rebase", "false"], { cwd: repoPath });
-  });
+  }, { rustTransfer: rust, remoteName: "doras-mono" });
   await openWorkspaceChangesSurface(page, workspace);
   const primary = page.getByTestId("changes-primary-cta");
 
@@ -561,6 +560,7 @@ test("Changes pushes and pulls a branch whose only remote is not named origin", 
     );
     await expectNoGitActionLeft(page);
   });
+  if (rust) return; // The Rust transfer only permits fast-forward pulls.
   await test.step("a branch that is ahead and behind pulls and then pushes", async () => {
     await writeFile(path.join(workspace.repoPath, "tracked.ts"), "export const tracked = 3;\n");
     commitAllWithGit(workspace.repoPath, "More local work");
@@ -2594,7 +2594,7 @@ interface RemoteWorkspace extends DirtyWorkspace {
 // A regular checkout with a local bare remote and one uncommitted edit.
 async function createWorkspaceWithRemote(
   prepare: (repoPath: string) => void,
-  options: { rustTransfer?: boolean } = {},
+  options: { rustTransfer?: boolean; remoteName?: string } = {},
 ): Promise<RemoteWorkspace> {
   const repo = await createTempGitRepo("changes-push-", {
     withRemote: true,
@@ -2620,7 +2620,7 @@ async function createWorkspaceWithRemote(
     if (!home || !rustHostTicket(Number(getE2EDaemonPort()))) {
       throw new Error("Expected a registered local Rust fixture");
     }
-    execFileSync("/usr/bin/git", ["remote", "set-url", "origin", transferUrl], { cwd: repo.path });
+    execFileSync("/usr/bin/git", ["remote", "set-url", options.remoteName ?? "origin", transferUrl], { cwd: repo.path });
     await writeFile(path.join(repo.path, ".git", "pilsner-e2e-transfer"), "");
     const configPath = path.join(home, "config.json");
     const original = await readFile(configPath, "utf8");
@@ -2724,7 +2724,16 @@ function commitSubjects(repoPath: string, revision: string): string[] {
 // Paseo fetches only origin in the background, so the checkout learns about another remote's
 // commits when the user fetches it.
 function fetchRemote(workspace: RemoteWorkspace, remoteName: string): void {
-  execFileSync("git", ["fetch", "--quiet", remoteName], { cwd: workspace.repoPath });
+  if (rust) {
+    execFileSync("/usr/bin/git", ["fetch", "--quiet", "--", workspace.remotePath,
+      `+refs/heads/main:refs/remotes/${remoteName}/main`], {
+      cwd: workspace.repoPath,
+      env: { PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_ALLOW_PROTOCOL: "file", GIT_TERMINAL_PROMPT: "0" },
+    });
+  } else {
+    execFileSync("git", ["fetch", "--quiet", remoteName], { cwd: workspace.repoPath });
+  }
 }
 
 // Lands commits on the remote's main from a second clone, as a teammate's push does.

@@ -166,6 +166,53 @@ impl ForgeBridge {
     /// Only the host's configured Git may choose a transfer endpoint. The
     /// workspace layer independently checks this against the effective URL.
     pub async fn transfer_origin(&self, cwd: &Path) -> Result<(String, Repository)> {
+        self.transfer_remote_url(cwd, "origin").await
+    }
+
+    /// Preserve origin as the default. A different name is eligible only when
+    /// it is the sole configured remote, and its URL passes the same forge policy.
+    pub async fn branch_transfer_remote(&self, cwd: &Path) -> Result<(String, String, Repository)> {
+        if let Ok((url, repo)) = self.transfer_origin(cwd).await {
+            return Ok(("origin".into(), url, repo));
+        }
+        ensure!(
+            self.network && cwd.is_absolute(),
+            "Forge networking is unavailable"
+        );
+        let git = self
+            .client
+            .tools
+            .git
+            .as_deref()
+            .context("No configured Git")?;
+        let remotes = self
+            .client
+            .command(git, cwd, crate::strings(["remote"]), None)
+            .await?;
+        ensure!(remotes.status.success(), "Git remotes are unavailable");
+        let names = std::str::from_utf8(&remotes.stdout)?
+            .lines()
+            .collect::<Vec<_>>();
+        let [name] = names.as_slice() else {
+            anyhow::bail!("Expected one configured remote");
+        };
+        ensure!(
+            name.len() <= 64
+                && name
+                    .as_bytes()
+                    .first()
+                    .is_some_and(u8::is_ascii_alphanumeric)
+                && name
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_".contains(&b)),
+            "Invalid Git remote name"
+        );
+        let name = *name;
+        let (url, repo) = self.transfer_remote_url(cwd, name).await?;
+        Ok((name.into(), url, repo))
+    }
+
+    async fn transfer_remote_url(&self, cwd: &Path, name: &str) -> Result<(String, Repository)> {
         ensure!(
             self.network && cwd.is_absolute(),
             "Forge networking is unavailable"
@@ -181,7 +228,12 @@ impl ForgeBridge {
             .command(
                 git,
                 cwd,
-                crate::strings(["config", "--local", "--get-all", "remote.origin.url"]),
+                crate::strings([
+                    "config",
+                    "--local",
+                    "--get-all",
+                    &format!("remote.{name}.url"),
+                ]),
                 None,
             )
             .await?;

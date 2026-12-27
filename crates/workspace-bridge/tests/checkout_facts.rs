@@ -426,3 +426,42 @@ async fn keeps_the_snapshot_when_counting_exceeds_the_read_budget() {
         Some("https://github.com/example/example.git")
     );
 }
+
+#[tokio::test]
+async fn sole_named_remote_is_reported_only_with_safe_transfer_settings() {
+    let fixture = repo();
+    let root = fixture.path();
+    origin(root);
+    git(root, &["remote", "rename", "origin", "doras-mono"]);
+    git(
+        root,
+        &["update-ref", "refs/remotes/doras-mono/main", "HEAD"],
+    );
+    git(root, &["branch", "--set-upstream-to=doras-mono/main"]);
+    let facts = checkout_facts(root, &[], None).await.unwrap();
+    assert_eq!(facts["pullRemote"], "doras-mono");
+    assert_eq!(facts["pushRemote"], "doras-mono");
+
+    git(
+        root,
+        &[
+            "remote",
+            "add",
+            "other",
+            "https://github.com/owner/other.git",
+        ],
+    );
+    let ambiguous = checkout_facts(root, &[], None).await.unwrap();
+    assert!(ambiguous["pullRemote"].is_null() && ambiguous["pushRemote"].is_null());
+    git(root, &["remote", "remove", "other"]);
+    git(
+        root,
+        &[
+            "config",
+            "remote.doras-mono.pushurl",
+            "https://github.com/owner/other.git",
+        ],
+    );
+    let redirected = checkout_facts(root, &[], None).await.unwrap();
+    assert!(redirected["pullRemote"].is_null() && redirected["pushRemote"].is_null());
+}

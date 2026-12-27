@@ -147,10 +147,12 @@ impl Write<'_> {
         let Ok(edit) = self.host.files.try_edit() else {
             return Ok(ForgeOutcome::Failed);
         };
-        let (url, repository) = self.bridge.transfer_origin(&self.scope.root).await?;
-        let Ok(prepared) = remote_sync::prepare(
+        let (remote, url, repository) =
+            self.bridge.branch_transfer_remote(&self.scope.root).await?;
+        let Ok(prepared) = remote_sync::prepare_remote(
             &self.scope.root,
             &self.scope.blocked,
+            &remote,
             &url,
             repository.host(),
             repository.project_path(),

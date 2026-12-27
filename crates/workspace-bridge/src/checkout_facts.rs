@@ -57,7 +57,7 @@ pub async fn matches_clean_head(
     Ok(actual.trim_end() == head && dirty.is_empty())
 }
 
-/// The optional validated origin is for local forge resolution only. It is
+/// The optional validated remote is for local forge resolution only. It is
 /// kept separate so a transport cannot serialize a configured SSH username.
 pub async fn checkout_snapshot(
     root: &Path,
@@ -88,12 +88,12 @@ pub async fn checkout_snapshot(
         None
     };
     snapshot.facts["diffStat"] = json!(stat);
-    Ok((snapshot.facts, snapshot.origin))
+    Ok((snapshot.facts, snapshot.remote))
 }
 
 struct Snapshot {
     facts: Value,
-    origin: Option<String>,
+    remote: Option<String>,
     diff_comparison: Option<(String, String)>,
 }
 
@@ -235,11 +235,36 @@ async fn collect(root: &Path, blocked: &[PathBuf], stored: Option<&str>) -> Resu
         _ => None,
     };
     let origins = config_values(&configs, "remote.origin.url");
-    let usable_origin = matches!(origins.as_slice(), [url] if usable_url(url));
+    let candidate = if !origins.is_empty() {
+        Some("origin")
+    } else {
+        let names = configs
+            .iter()
+            .filter_map(|(key, _)| {
+                key.strip_prefix("remote.")?
+                    .rsplit_once('.')
+                    .map(|(name, _)| name)
+            })
+            .collect::<BTreeSet<_>>();
+        names
+            .first()
+            .filter(|_| names.len() == 1)
+            .copied()
+            .filter(|name| pilsner_workspaces::remote_sync::valid_remote_name(name))
+    };
+    let urls = candidate
+        .map(|remote| config_values(&configs, &format!("remote.{remote}.url")))
+        .unwrap_or_default();
+    let usable_remote = matches!(urls.as_slice(), [url] if usable_url(url));
     let has_remote =
-        usable_origin || matches!(origins.as_slice(), [url] if Path::new(url).is_absolute());
-    let (push_remote, pull_remote) = transfer_remotes(&configs, branch, usable_origin, &upstream);
-    let origin = usable_origin.then(|| origins[0].to_owned());
+        usable_remote || matches!(urls.as_slice(), [url] if Path::new(url).is_absolute());
+    let (push_remote, pull_remote) = transfer_remotes(
+        &configs,
+        branch,
+        candidate.filter(|_| usable_remote),
+        &upstream,
+    );
+    let remote = usable_remote.then(|| urls[0].to_owned());
     let diff_comparison = branch.zip(head).and_then(|(branch, head)| {
         let base = diff_comparison(&refs, branch, display, comparison.as_ref())?;
         Some((head.to_owned(), base.to_owned()))
@@ -264,7 +289,7 @@ async fn collect(root: &Path, blocked: &[PathBuf], stored: Option<&str>) -> Resu
             "firstPushRemote": push_remote,
             "pullRemote": pull_remote,
         }),
-        origin,
+        remote,
         diff_comparison,
     })
 }
@@ -557,38 +582,39 @@ fn safe_piece(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
 }
 
-fn transfer_remotes(
+fn transfer_remotes<'a>(
     configs: &[(&str, &str)],
     branch: Option<&str>,
-    usable_origin: bool,
+    remote: Option<&'a str>,
     upstream: &Upstream<'_>,
-) -> (Option<&'static str>, Option<&'static str>) {
-    let Some(branch) = branch else {
+) -> (Option<&'a str>, Option<&'a str>) {
+    let (Some(branch), Some(remote)) = (branch, remote) else {
         return (None, None);
     };
-    let fetch = config_values(configs, "remote.origin.fetch");
-    if !usable_origin
-        || configs.iter().any(|(key, _)| {
-            key.starts_with("url.")
-                || key.starts_with("http.")
-                || key.starts_with("credential.")
-                || (key.starts_with("remote.origin.")
-                    && !matches!(*key, "remote.origin.url" | "remote.origin.fetch"))
-                || matches!(*key, "remote.pushdefault" | "push.pushoption")
-                || *key == format!("branch.{branch}.pushremote")
-        })
-        || !(fetch.is_empty()
-            || fetch == ["+refs/heads/*:refs/remotes/origin/*"]
-            || fetch == ["refs/heads/*:refs/remotes/origin/*"])
+    let prefix = format!("remote.{remote}.");
+    let fetch_key = format!("{prefix}fetch");
+    let url_key = format!("{prefix}url");
+    let fetch = config_values(configs, &fetch_key);
+    let refspec = format!("refs/heads/*:refs/remotes/{remote}/*");
+    if configs.iter().any(|(key, _)| {
+        key.starts_with("url.")
+            || key.starts_with("http.")
+            || key.starts_with("credential.")
+            || (key.to_ascii_lowercase().starts_with(&prefix)
+                && *key != url_key
+                && *key != fetch_key)
+            || matches!(*key, "remote.pushdefault" | "push.pushoption")
+            || *key == format!("branch.{branch}.pushremote")
+    }) || !(fetch.is_empty() || fetch == [format!("+{refspec}")] || fetch == [refspec])
     {
         return (None, None);
     }
     let remotes = config_values(configs, &format!("branch.{branch}.remote"));
     let merges = config_values(configs, &format!("branch.{branch}.merge"));
     let first = remotes.is_empty() && merges.is_empty();
-    let same = remotes == ["origin"] && merges == [format!("{HEADS}{branch}")];
+    let same = remotes == [remote] && merges == [format!("{HEADS}{branch}")];
     (
-        (first || same).then_some("origin"),
-        (same && upstream.state == "tracked").then_some("origin"),
+        (first || same).then_some(remote),
+        (same && upstream.state == "tracked").then_some(remote),
     )
 }

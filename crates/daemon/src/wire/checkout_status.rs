@@ -238,7 +238,7 @@ impl Registration {
             }
             return Ok(status);
         }
-        let (facts, origin) = pilsner_workspace_bridge::history::checkout_snapshot(
+        let (facts, remote) = pilsner_workspace_bridge::history::checkout_snapshot(
             &self.root,
             &self.blocked,
             self.base.as_deref(),
@@ -256,8 +256,8 @@ impl Registration {
                 status["baseRef"] = json!(self.base);
             }
         }
-        if let Some(origin) = origin
-            && let Some(repo) = host.config.read().await.forge.web_repository(&origin)
+        if let Some(remote) = remote
+            && let Some(repo) = host.config.read().await.forge.web_repository(&remote)
         {
             status["remoteUrl"] = json!(format!("https://{}/{}", repo.host(), repo.project_path()));
             status["forgeWeb"] = json!({"host":repo.host()});

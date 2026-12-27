@@ -1,4 +1,4 @@
-//! Guarded branch transfers for an explicitly trusted, registered origin.
+//! Guarded branch transfers for an explicitly trusted, registered remote.
 
 use crate::git;
 use anyhow::{Context, Result, bail, ensure};
@@ -40,6 +40,7 @@ pub struct PreparedTransfer {
     root: PathBuf,
     blocked: Vec<PathBuf>,
     url: String,
+    remote: String,
     protocol: &'static str,
     host: String,
     repository: String,
@@ -57,6 +58,9 @@ impl PreparedTransfer {
             "branch":self.facts.branch,
             "headSha":self.facts.head,
         });
+        if self.remote != "origin" {
+            target["remote"] = json!(self.remote);
+        }
         if let Some(cached) = &self.facts.cached {
             target["trackingSha"] = json!(cached);
         }
@@ -74,13 +78,45 @@ pub async fn prepare(
     expected_repository: &str,
     direction: Direction,
 ) -> Result<PreparedTransfer> {
+    prepare_remote(
+        root,
+        blocked,
+        "origin",
+        expected_url,
+        expected_host,
+        expected_repository,
+        direction,
+    )
+    .await
+}
+
+pub fn valid_remote_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name.as_bytes()[0].is_ascii_alphanumeric()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_".contains(&b))
+}
+
+pub async fn prepare_remote(
+    root: &Path,
+    blocked: &[PathBuf],
+    remote: &str,
+    expected_url: &str,
+    expected_host: &str,
+    expected_repository: &str,
+    direction: Direction,
+) -> Result<PreparedTransfer> {
+    ensure!(valid_remote_name(remote), "Invalid Git remote name");
     let protocol = validate_url(expected_url, expected_host, expected_repository)?;
     let blocked: Vec<_> = blocked.iter().map(|path| root.join(path)).collect();
-    let facts = inspect(root, &blocked, expected_url, direction).await?;
+    let facts = inspect(root, &blocked, remote, expected_url, direction).await?;
     Ok(PreparedTransfer {
         root: root.to_owned(),
         blocked,
         url: expected_url.into(),
+        remote: remote.into(),
         protocol,
         host: expected_host.into(),
         repository: expected_repository.into(),
@@ -103,6 +139,7 @@ async fn verify_facts(transfer: &PreparedTransfer) -> Result<()> {
     let current = inspect(
         &transfer.root,
         &transfer.blocked,
+        &transfer.remote,
         &transfer.url,
         transfer.direction,
     )
@@ -320,7 +357,7 @@ async fn pull(
 }
 
 async fn record_tracking(transfer: &PreparedTransfer, target: &str) -> Result<()> {
-    let tracking = format!("refs/remotes/origin/{}", transfer.facts.branch);
+    let tracking = format!("refs/remotes/{}/{}", transfer.remote, transfer.facts.branch);
     let zero = "0".repeat(target.len());
     let old = transfer.facts.cached.as_deref().unwrap_or(&zero);
     fact(
@@ -329,7 +366,10 @@ async fn record_tracking(transfer: &PreparedTransfer, target: &str) -> Result<()
     )
     .await?;
     if transfer.facts.set_upstream {
-        let upstream = format!("--set-upstream-to=origin/{}", transfer.facts.branch);
+        let upstream = format!(
+            "--set-upstream-to={}/{}",
+            transfer.remote, transfer.facts.branch
+        );
         fact(
             &transfer.root,
             &["branch", &upstream, "--", &transfer.facts.branch],
@@ -342,6 +382,7 @@ async fn record_tracking(transfer: &PreparedTransfer, target: &str) -> Result<()
 async fn inspect(
     root: &Path,
     blocked: &[PathBuf],
+    remote: &str,
     url: &str,
     direction: Direction,
 ) -> Result<Facts> {
@@ -354,14 +395,31 @@ async fn inspect(
         .filter(|entry| !entry.is_empty())
         .map(|entry| entry.split_once('\n').unwrap_or((entry, "")))
         .collect::<Vec<_>>();
+    if remote != "origin" {
+        ensure!(
+            fact(root, &["remote"])
+                .await?
+                .trim_end_matches(['\r', '\n'])
+                == remote,
+            "A named transfer requires exactly one configured Git remote"
+        );
+    }
+    let remote_prefix = format!("remote.{remote}.");
+    let url_key = format!("{remote_prefix}url");
+    let fetch_key = format!("{remote_prefix}fetch");
     ensure!(
-        !configs.iter().any(|(key, _)| unsafe_key(key)),
+        !configs.iter().any(|(key, _)| unsafe_transfer_key(
+            key,
+            &remote_prefix,
+            &url_key,
+            &fetch_key
+        )),
         "Git transfer is unavailable with unsafe Git configuration"
     );
     for args in [
-        &["config", "--local", "--get-all", "remote.origin.url"][..],
-        &["remote", "get-url", "--all", "origin"][..],
-        &["remote", "get-url", "--push", "--all", "origin"][..],
+        &["config", "--local", "--get-all", &url_key][..],
+        &["remote", "get-url", "--all", remote][..],
+        &["remote", "get-url", "--push", "--all", remote][..],
     ] {
         let read = fact(root, args).await?;
         ensure!(
@@ -386,19 +444,19 @@ async fn inspect(
     let branch_merges = config_values(&configs, &format!("branch.{branch}.merge"));
     let no_upstream = branch_remotes.is_empty() && branch_merges.is_empty();
     ensure!(
-        no_upstream || (branch_remotes == ["origin"] && branch_merges == [head_ref]),
+        no_upstream || (branch_remotes == [remote] && branch_merges == [head_ref]),
         "Current branch tracks a different or ambiguous origin branch"
     );
-    let fetch = config_values(&configs, "remote.origin.fetch");
-    let default_fetch = fetch == ["+refs/heads/*:refs/remotes/origin/*"]
-        || fetch == ["refs/heads/*:refs/remotes/origin/*"];
+    let fetch = config_values(&configs, &fetch_key);
+    let refspec = format!("refs/heads/*:refs/remotes/{remote}/*");
+    let default_fetch = fetch == [format!("+{refspec}")] || fetch == [refspec];
     ensure!(
         fetch.is_empty() || default_fetch,
         "Origin uses a nonstandard fetch refspec"
     );
-    let tracking = format!("refs/remotes/origin/{branch}");
+    let tracking = format!("refs/remotes/{remote}/{branch}");
     let cached = exact_tracking(root, &tracking).await?;
-    check_git_state(root, branch).await?;
+    check_git_state(root, remote, branch).await?;
     if direction == Direction::Pull {
         let index = fact(root, &["ls-files", "-v", "--stage", "-z"]).await?;
         ensure!(
@@ -444,13 +502,12 @@ fn config_values<'a>(configs: &[(&'a str, &'a str)], requested: &str) -> Vec<&'a
         .collect()
 }
 
-fn unsafe_key(key: &str) -> bool {
+fn unsafe_transfer_key(key: &str, remote_prefix: &str, url_key: &str, fetch_key: &str) -> bool {
     let key = key.to_ascii_lowercase();
     key.starts_with("url.")
         || key.starts_with("http.")
         || key.starts_with("credential.")
-        || (key.starts_with("remote.origin.")
-            && !matches!(key.as_str(), "remote.origin.url" | "remote.origin.fetch"))
+        || (key.starts_with(remote_prefix) && key != url_key && key != fetch_key)
         || (key.starts_with("branch.")
             && (key.ends_with(".mergeoptions") || key.ends_with(".pushremote")))
         || (key.starts_with("merge.") && key.ends_with(".driver"))
@@ -495,7 +552,7 @@ async fn exact_tracking(root: &Path, name: &str) -> Result<Option<String>> {
     Ok(exact)
 }
 
-async fn check_git_state(root: &Path, branch: &str) -> Result<()> {
+async fn check_git_state(root: &Path, remote: &str, branch: &str) -> Result<()> {
     let dir = fact(root, &["rev-parse", "--absolute-git-dir"]).await?;
     let dir = Path::new(dir.trim_end_matches(['\r', '\n']));
     let common = fact(
@@ -511,9 +568,9 @@ async fn check_git_state(root: &Path, branch: &str) -> Result<()> {
         "packed-refs".into(),
         "config".into(),
         format!("refs/heads/{branch}"),
-        format!("refs/remotes/origin/{branch}"),
+        format!("refs/remotes/{remote}/{branch}"),
         format!("logs/refs/heads/{branch}"),
-        format!("logs/refs/remotes/origin/{branch}"),
+        format!("logs/refs/remotes/{remote}/{branch}"),
     ] {
         no_symlink_metadata(common, &path).await?;
     }

@@ -283,3 +283,57 @@ async fn prepare_and_recheck_reject_redirects_changed_refs_and_protected_roots()
     git(root, &["switch", "-c", "changed"]);
     assert!(recheck(&prepared).await.is_err());
 }
+
+#[tokio::test]
+async fn sole_named_remote_uses_its_tracking_ref_and_rechecks_remote_config() {
+    let fixture = Fixture::new();
+    let root = &fixture.local;
+    let name = "doras-mono";
+    git(root, &["remote", "rename", "origin", name]);
+    let prepare = |direction| prepare_remote(root, &[], name, URL, HOST, REPO, direction);
+    let incoming = fixture.publish("named-upstream", "incoming");
+    let pull = prepare(Direction::Pull).await.unwrap();
+    assert_eq!(pull.identity()["remote"], name);
+    git(
+        root,
+        &[
+            "remote",
+            "add",
+            "other",
+            "https://github.com/owner/other.git",
+        ],
+    );
+    assert!(recheck(&pull).await.is_err());
+    assert!(prepare(Direction::Pull).await.is_err());
+    git(root, &["remote", "remove", "other"]);
+    git(root, &["config", "remote.doras-mono.pushurl", URL]);
+    assert!(recheck(&pull).await.is_err());
+    assert!(prepare(Direction::Pull).await.is_err());
+    git(root, &["config", "--unset", "remote.doras-mono.pushurl"]);
+    recheck(&pull).await.unwrap();
+    fixture.execute(&pull).await.unwrap();
+    assert_eq!(
+        git(root, &["rev-parse", "refs/remotes/doras-mono/main"]),
+        incoming
+    );
+    let local = commit(root, "named-local", "outgoing");
+    let push = prepare(Direction::Push).await.unwrap();
+    fixture.execute(&push).await.unwrap();
+    assert_eq!(
+        git(&fixture.remote, &["rev-parse", "refs/heads/main"]),
+        local
+    );
+    assert_eq!(
+        git(root, &["rev-parse", "refs/remotes/doras-mono/main"]),
+        local
+    );
+
+    git(&fixture.clone, &["fetch", "origin"]);
+    git(&fixture.clone, &["merge", "--ff-only", "origin/main"]);
+    let local = commit(root, "local-diverged", "keep");
+    let diverged = fixture.publish("named-diverged", "refuse");
+    let pending = prepare(Direction::Pull).await.unwrap();
+    assert!(fixture.execute(&pending).await.is_err());
+    assert_eq!(git(root, &["rev-parse", "HEAD"]), local);
+    assert_eq!(git(&fixture.remote, &["rev-parse", "HEAD"]), diverged);
+}
