@@ -36,6 +36,7 @@ export interface ReplicaCacheRecord {
 }
 
 interface ReplicaCacheWriteObserverState {
+  changes: string[];
   lastValues: Record<string, string>;
   redundantWrites: number;
   serializedChars: number;
@@ -44,6 +45,7 @@ interface ReplicaCacheWriteObserverState {
 }
 
 interface ReplicaCacheWriteObserverReport {
+  changes: string[];
   redundantWrites: number;
   serializedChars: number;
   storageDurationMs: number;
@@ -221,6 +223,7 @@ export async function observeReplicaCacheStorageWrites(page: Page): Promise<void
   await page.addInitScript(
     ({ databaseName, storeName }) => {
       window.__replicaCacheWriteObserver = {
+        changes: [],
         lastValues: {},
         redundantWrites: 0,
         serializedChars: 0,
@@ -257,6 +260,14 @@ export async function observeReplicaCacheStorageWrites(page: Page): Promise<void
           const state = window.__replicaCacheWriteObserver;
           if (!state) return;
           if (state.lastValues[rowKey] === payload) state.redundantWrites += 1;
+          if (state.changes.length < 32) {
+            const before = JSON.parse(state.lastValues[rowKey] ?? "{}");
+            const after = JSON.parse(payload);
+            const changed = Object.keys(after).filter(
+              (name) => JSON.stringify(before[name]) !== JSON.stringify(after[name]),
+            );
+            state.changes.push(kind + ":" + (state.lastValues[rowKey] ? changed.join(",") : "new"));
+          }
           state.lastValues[rowKey] = payload;
           state.writes += 1;
           state.serializedChars += payload.length;
@@ -279,6 +290,7 @@ export async function resetReplicaCacheStorageWriteObserver(page: Page): Promise
   );
   await page.evaluate((values) => {
     window.__replicaCacheWriteObserver = {
+      changes: [],
       lastValues: values,
       redundantWrites: 0,
       serializedChars: 0,
@@ -295,6 +307,7 @@ export async function readReplicaCacheStorageWriteObserver(
     const state = window.__replicaCacheWriteObserver;
     if (!state) throw new Error("Replica cache write observer is not installed");
     return {
+      changes: state.changes,
       redundantWrites: state.redundantWrites,
       serializedChars: state.serializedChars,
       storageDurationMs: state.storageDurationMs,

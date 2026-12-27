@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { WorkspaceDescriptorPayload } from "@getpaseo/protocol/messages";
 import {
   normalizeProjectDescriptor,
@@ -1350,6 +1350,31 @@ describe("ReplicaCache", () => {
     const restored = await createCache(storage).readDirectory(SERVER_ID);
     expect(restored.checkpoint).toEqual({ agents: { generation: "g", afterSeq: 14 } });
     expect(restored.agents.get(renamed.id)?.title).toBe("Renamed agent");
+  });
+
+  it("checkpoints continuous output and brings the final reply forward without losing it", async () => {
+    vi.useFakeTimers();
+    try {
+      const storage = new MemoryStorage();
+      const cache = createCache(storage);
+      const unsettledTurn = { startedAt: new Date(), turnId: "turn-1" };
+      for (let chunk = 1; chunk <= 6; chunk += 1) {
+        cache.commitTimeline(SERVER_ID, "agent-1", { ...timeline("chunk " + chunk), unsettledTurn });
+        await vi.advanceTimersByTimeAsync(500);
+      }
+      expect(storage.writes).toBe(1);
+      expect((await createCache(storage).readTimeline(SERVER_ID, "agent-1"))?.items)
+        .toEqual([timelineItem("chunk 6")]);
+      cache.commitTimeline(SERVER_ID, "agent-1", { ...timeline("more"), unsettledTurn });
+      await vi.advanceTimersByTimeAsync(100);
+      cache.commitTimeline(SERVER_ID, "agent-1", timeline("complete"));
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(await createCache(storage).readTimeline(SERVER_ID, "agent-1")).toEqual(timeline("complete"));
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(storage.writes).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("runs legacy cleanup once when storage is first used", async () => {

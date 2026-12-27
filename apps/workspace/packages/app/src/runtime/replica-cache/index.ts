@@ -80,6 +80,7 @@ export interface CachedTimeline {
 }
 
 const PERSIST_DELAY_MS = 1_000;
+const OPEN_TURN_CHECKPOINT_MS = 3_000;
 const MAX_TIMELINE_ITEMS = 50;
 const MAX_CACHE_BYTES = 32 * 1024 * 1024;
 const IsoDateSchema = z.iso.datetime();
@@ -1123,6 +1124,7 @@ export class ReplicaCache {
   private readonly maxBytes: number;
   private totalBytes = 0;
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
+  private persistDueAt = 0;
   private writeQueue: Promise<void> = Promise.resolve();
   private preparePromise: Promise<void> | null = null;
   private storedIndexPromise: Promise<void> | null = null;
@@ -1392,7 +1394,9 @@ export class ReplicaCache {
     if (!this.activeServerIds.has(serverId)) return;
     if (timeline.agentId !== agentId) throw new Error("Timeline cache key does not match payload");
     this.queueUpsert({ serverId, kind: "timeline", id: agentId, value: timeline });
-    this.schedulePersist();
+    // In-flight replies repeatedly replace a growing row. Keep bounded checkpoints,
+    // but let a directory mutation or settled reply bring the write forward.
+    this.schedulePersist(timeline.unsettledTurn ? OPEN_TURN_CHECKPOINT_MS : PERSIST_DELAY_MS);
   }
 
   setHosts(serverIds: Iterable<string>): void {
@@ -1819,11 +1823,16 @@ export class ReplicaCache {
     return this.writeQueue;
   }
 
-  private schedulePersist(): void {
-    if (this.persistTimer) return;
+  private schedulePersist(delay = PERSIST_DELAY_MS): void {
+    const dueAt = performance.now() + delay;
+    if (this.persistTimer) {
+      if (this.persistDueAt <= dueAt) return;
+      clearTimeout(this.persistTimer);
+    }
+    this.persistDueAt = dueAt;
     this.persistTimer = setTimeout(() => {
       this.persistTimer = null;
       void this.flushPending();
-    }, PERSIST_DELAY_MS);
+    }, delay);
   }
 }
