@@ -1,5 +1,17 @@
 # Integration evidence
 
+## 2026-12-27 UTC: beta publication and burst-contract repair
+
+- Corrected `stream_burst_journey.py` to treat Codex `turn/completed` as the
+  normalized durable `completed` row. The focused journey now passes with 768
+  exact deltas, native boundaries, live order and cold resume.
+- Built the seven Linux release executables from `3ddea464` under the SSD
+  target, verified the archive, and published private prerelease
+  `v0.2.0-beta.1`. Archive SHA-256 is
+  `109bfbb2e7410f75c157704857f0cc66abf5a050a61c8d0812a4315234a0fd1d`.
+- The beta is explicitly non-stable while 26 parity rows and native,
+  external-integration and commercial qualification records remain open.
+
 ## 2026-12-27 UTC: scoped Claude history and provider recovery
 
 - Schema 34 upgraded the frozen 3f8d02bf host and restored the preceding

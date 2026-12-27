@@ -34,6 +34,16 @@ local archive nor a green path-filtered workflow is the production release.
 
 ## 2026-12-27 candidate review
 
+## 2026-12-27 beta publication
+
+The Rust release build from `3ddea4649460a99052851d5a9d23093ee7d2bfb7` passed
+the package executable and legal-file smoke checks. The prerelease
+`v0.2.0-beta.1` is published in the private repository with archive SHA-256
+`109bfbb2e7410f75c157704857f0cc66abf5a050a61c8d0812a4315234a0fd1d`.
+This publication is explicitly a beta: 26 parity rows remain inventoried and
+native-platform, external-integration and commercial qualification records are
+not complete for this commit.
+
 Candidate package `pilsner-linux-x86_64-0.2.0-beta.1-8c51abd3.tar.gz` was built from
 the Meshify release profile. SHA-256:
 `d46c5ff50fa93f5c22faad8650c926b4fe784967988036bc5f53e59c2e4805f6`.
