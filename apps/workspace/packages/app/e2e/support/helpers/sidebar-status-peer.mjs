@@ -38,6 +38,17 @@ for await (const line of input) {
     continue;
   }
   const failed = prompt === "Emit a synthetic turn failure.";
+  if (failed && process.env.PILSNER_FIXTURE_FORK_PARTIAL_REPLY === "1") {
+    write({
+      type: "stream_event",
+      session_id: session,
+      event: {
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "text_delta", text: "Partial synthetic reply before failure" },
+      },
+    });
+  }
   write({
     type: "result",
     subtype: failed ? "error_during_execution" : "success",

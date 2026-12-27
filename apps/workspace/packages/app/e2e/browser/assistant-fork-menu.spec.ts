@@ -1,3 +1,4 @@
+import path from "node:path";
 import { expect, test as base } from "../support/fixtures";
 import { awaitAssistantMessage } from "../support/helpers/agent-stream";
 import {
@@ -25,6 +26,10 @@ import {
   submitNewWorkspaceEmpty,
 } from "../support/helpers/new-workspace";
 import { checkoutBranch } from "../support/helpers/workspace";
+import { rustMockProvider } from "../support/helpers/isolated-host-daemon";
+import { seedWorkspace } from "../support/helpers/seed-client";
+
+const rustHost = Boolean(process.env.PILSNER_E2E_BINARY);
 
 const test = base.extend<{
   seedForkWorkspace: (options: MockAgentOptions) => Promise<MockAgentWorkspace>;
@@ -40,6 +45,23 @@ const test = base.extend<{
   },
 });
 
+if (rustHost) {
+  test.use({
+    e2eDaemonConfig: {
+      providers: {
+        mock: rustMockProvider,
+        claude: {
+          command: process.execPath,
+          args: [path.join(__dirname, "../support/helpers/sidebar-status-peer.mjs")],
+          env: { PILSNER_FIXTURE_FORK_PARTIAL_REPLY: "1" },
+          probe: false,
+          models: [{ id: "fixture" }],
+        },
+      },
+    },
+  });
+}
+
 test.describe("Assistant fork menu", () => {
   test.describe.configure({ timeout: 180_000 });
 
@@ -47,6 +69,30 @@ test.describe("Assistant fork menu", () => {
     page,
     seedForkWorkspace,
   }) => {
+    if (rustHost) {
+      const workspace = await seedWorkspace({ repoPrefix: "assistant-fork-failed-turn-" });
+      try {
+        const agent = await workspace.client.createAgent({
+          provider: "claude",
+          model: "fixture",
+          workspaceId: workspace.workspaceId,
+          cwd: workspace.repoPath,
+          title: "Assistant fork failed turn",
+        });
+        await openAgentRoute(page, { workspaceId: workspace.workspaceId, agentId: agent.id });
+        await expectComposerVisible(page);
+        await submitMessage(page, "Emit a synthetic turn failure.");
+        await expect(page.getByText(/Claude Code failed/)).toBeVisible({ timeout: 30_000 });
+        await expect(page.getByTestId("assistant-message").last()).toContainText(
+          "Partial synthetic reply before failure",
+        );
+        await forkMostRecentAssistantTurnToNewTab(page);
+        await expectChatHistoryAttachment(page);
+      } finally {
+        await workspace.cleanup();
+      }
+      return;
+    }
     const session = await seedForkWorkspace({
       repoPrefix: "assistant-fork-failed-turn-",
       title: "Assistant fork failed turn",
@@ -76,7 +122,18 @@ test.describe("Assistant fork menu", () => {
     const session = await seedForkWorkspace({
       repoPrefix: "assistant-fork-in-flight-",
       title: sourceAgentTitle,
-      model: "thirty-minute-stream",
+      model: rustHost ? "one-minute-stream" : "thirty-minute-stream",
+      featureValues: rustHost
+        ? {
+            mockStreamingAssistantChunks: [
+              `We can trace ${visibleBeforeFork}. `,
+              ...Array.from({ length: 19 }, () => "The synthetic turn continues. "),
+              `Now ${visibleAfterFork}. `,
+              "The synthetic turn is nearly complete. ",
+            ],
+            mockStreamingAssistantIntervalMs: 1000,
+          }
+        : undefined,
     });
 
     await openAgentRoute(page, session);
