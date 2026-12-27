@@ -24,7 +24,13 @@ env.PILSNER_DESKTOP_BROWSER_AUTOMATION = observeEnabled ? "1" : "0";
 env.PILSNER_DESKTOP_BROWSER_ACTIONS = mode === "--click" ? "1" : "0";
 const cli = (...args) => JSON.parse(execFileSync(binary, ["--home", home, "--json", ...args],
   { env, timeout: 20000, encoding: "utf8" }));
+let unloadRequested = false;
 const guest = createServer((request, response) => {
+  if (request.url === "/unload-requested") {
+    unloadRequested = true;
+    response.writeHead(204).end();
+    return;
+  }
   response.setHeader("Content-Type", "text/html");
   if (request.url === "/noise") {
     response.end(`<!doctype html><title>Oversize screenshot fixture</title>
@@ -46,7 +52,8 @@ const guest = createServer((request, response) => {
   }
   response.end(`<!doctype html><title>Disposable browser inventory fixture</title>
     <style>html{background:#159652}</style><h1>Local page</h1><button>Fixture control</button>
-    <button id="alert">Show fixture alert</button><button id="confirm">Show fixture confirm</button><input type=password value=fixture-password><p></p>
+    <button id="alert">Show fixture alert</button><button id="confirm">Show fixture confirm</button>
+    <button id="prompt">Show fixture prompt</button><button id="beforeunload">Show fixture beforeunload</button><input type=password value=fixture-password><p></p>
     <script>document.querySelector("button").addEventListener("click", event => {
       document.querySelector("p").textContent = event.isTrusted ? "Trusted click received" : "Untrusted click received";
     });
@@ -57,6 +64,23 @@ const guest = createServer((request, response) => {
     document.querySelector("#confirm").onclick = () => {
       const accepted = confirm("Local confirm");
       document.querySelector("p").textContent = "Confirm returned " + accepted;
+    };
+    document.querySelector("#prompt").onclick = () => {
+      try {
+        const value = prompt("Local prompt", "Fixture default");
+        document.querySelector("p").textContent = "Prompt returned " + value;
+      } catch (error) {
+        document.querySelector("p").textContent = "Prompt threw " + error.message;
+      }
+    };
+    document.querySelector("#beforeunload").onclick = () => {
+      window.addEventListener("beforeunload", event => {
+        if (navigator.userActivation.hasBeenActive) navigator.sendBeacon("/unload-requested");
+        event.preventDefault();
+        event.returnValue = true;
+      }, { once: true });
+      document.querySelector("p").textContent = "Unload attempted";
+      location.href = "/left-fixture";
     };
     </script>`);
 });
@@ -75,7 +99,7 @@ try {
   await once(guest, "listening");
   const localUrl = `http://127.0.0.1:${guest.address().port}/fixture`;
   app = await _electron.launch({ executablePath: desktop, args: ["--ozone-platform=x11"], env, timeout: 45000 });
-  const page = await app.firstWindow();
+  const page = await app.firstWindow({ timeout: 90000 });
   page.setDefaultTimeout(30000);
   const { listen, serverId } = JSON.parse(readFileSync(join(home, "runtime/endpoint.json"), "utf8"));
   const [target, other] = paths.map(path => cli("workspace", "create", path));
@@ -211,6 +235,8 @@ try {
       const dialogCases = [
         { label: "alert", message: "Local alert", action: "accepted", text: "Alert returned" },
         { label: "confirm", message: "Local confirm", action: "dismissed", text: "Confirm returned false" },
+        { label: "prompt", text: "Prompt threw prompt() is not supported." },
+        { label: "beforeunload" },
       ];
       for (const { label, message, action, text } of dialogCases) {
         const fresh = await observe("snapshot");
@@ -228,11 +254,20 @@ try {
         }, { workspaceId: target.id, browserId, serverId, ref: dialogRef });
         assert.equal(concurrent.error?.code, "browser_denied", JSON.stringify(concurrent));
         assert.equal(clicked.ok, true, JSON.stringify(clicked));
-        const observed = clicked.dialogs?.map(({ type, message, action }) => ({ type, message, action }));
-        assert.deepEqual(observed, [{ type: label, message, action }]);
-        assert.equal((await observe("wait", { text, timeoutMs: 1000 })).payload.result?.matched, "text");
+        if (label === "beforeunload") {
+          assert.equal(clicked.dialogs, undefined);
+          const departure = await observe("wait", { url: "/left-fixture", timeoutMs: 2000 });
+          assert.equal(departure.payload.result?.matched, "url", JSON.stringify(departure.payload));
+          for (let attempt = 0; !unloadRequested && attempt < 30; attempt++) await delay(50);
+          assert.ok(unloadRequested, "Activated guest ran its beforeunload handler");
+        } else {
+          const observed = clicked.dialogs?.map(({ type, message, action }) => ({ type, message, action }));
+          assert.deepEqual(observed, action ? [{ type: label, message, action }] : undefined);
+          assert.equal((await observe("wait", { text, timeoutMs: 1000 })).payload.result?.matched, "text");
+        }
       }
       console.log("PASS: native guest alerts are accepted and confirms dismissed; concurrent scoped clicks are refused");
+      console.log("PASS: Electron 44 guest throws on prompt and navigates after beforeunload without opening a dialog");
 
     } else {
       assert.equal((await observe("click", { ref })).payload.code, "browser_no_host");
@@ -271,14 +306,15 @@ try {
     assert.equal((await observe("screenshot")).payload.code, "browser_tab_not_found");
     await targetRow.click();
     await address.waitFor({ state: "visible" });
-    // Exercise explicit reselection through the scoped desktop bridge. The
-    // frozen renderer need not emit a new selection when restoring a workspace.
-    await page.evaluate(selection => window.paseoDesktop.browser.setWorkspaceActiveBrowser(selection),
-      { workspaceId: target.id, browserId, serverId });
-    const recovered = await observe("wait", { text: "Noise frame is ready", timeoutMs: 2500 });
+    let recovered;
+    for (let attempt = 0; attempt < 40; attempt++) {
+      recovered = await observe("wait", { text: "Noise frame is ready", timeoutMs: 1000 });
+      if (recovered.payload.code !== "browser_tab_not_found") break;
+      await delay(100);
+    }
     if (!recovered.payload.result) await inspectRenderer();
     assert.equal(recovered.payload.result?.matched, "text", JSON.stringify(recovered.payload));
-    console.log("PASS: changing workspace cancels an admitted wait; explicitly reselecting the guest restores automation");
+    console.log("PASS: changing workspace cancels an admitted wait; returning to the workspace restores its active browser automatically");
     console.log("PASS: other workspaces, other hosts, hidden tabs, oversized frames, full-page capture and arbitrary script requests are refused");
   }
 } finally {

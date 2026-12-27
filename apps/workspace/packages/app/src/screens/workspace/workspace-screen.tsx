@@ -314,7 +314,7 @@ function useSyncWorkspaceActiveBrowser(input: {
   );
 
   useEffect(() => {
-    if (!getIsElectron() || !input.serverId || !input.workspaceId) {
+    if (!getIsElectron() || !input.isRouteFocused || !input.serverId || !input.workspaceId) {
       return;
     }
     void getDesktopHost()?.browser?.setWorkspaceActiveBrowser?.({
@@ -322,7 +322,7 @@ function useSyncWorkspaceActiveBrowser(input: {
       workspaceId: input.workspaceId,
       browserId: focusedBrowserId,
     });
-  }, [focusedBrowserId, input.serverId, input.workspaceId]);
+  }, [focusedBrowserId, input.isRouteFocused, input.serverId, input.workspaceId]);
 }
 
 function WorkspaceDocumentTitleEffect({
