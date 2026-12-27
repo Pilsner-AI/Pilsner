@@ -6,12 +6,14 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { androidEmulator } from "../android-emulator.mjs";
 
 const serial = process.env.ANDROID_SERIAL;
 assert(serial, "Set ANDROID_SERIAL to a booted Android foldable emulator");
 const appId = process.env.PILSNER_MOBILE_APP_ID ?? "app.pilsner.mobile.debug";
+const device = androidEmulator(serial, appId);
 const session = "android-fold";
-const artifacts = resolve(".dev/agent-device-artifacts/android-fold");
+const artifacts = resolve(process.env.PILSNER_MOBILE_ARTIFACTS ?? ".dev/agent-device-artifacts/android-fold");
 const env = {
   ...process.env,
   AGENT_DEVICE_STATE_DIR: resolve(".dev/agent-device-android-fold"),
@@ -31,7 +33,12 @@ function pid() {
   return adb("shell", "pidof", appId).trim();
 }
 function open() {
-  ad("open", appId, "--platform", "android", "--serial", serial, "--no-test-ime");
+  if (device) {
+    // A force-stop would hide the process-preservation regression.
+    adb("shell", "am", "start", "-n", appId + "/.MainActivity");
+  } else {
+    ad("open", appId, "--platform", "android", "--serial", serial, "--no-test-ime");
+  }
 }
 function stateId(name) {
   const states = adb("shell", "cmd", "device_state", "print-states");
@@ -49,14 +56,17 @@ async function expectLayout(posture) {
   do {
     let data;
     try {
-      ({ data } = JSON.parse(ad("snapshot", "-i", "--json")));
+      data = device ? device.snapshot() : JSON.parse(ad("snapshot", "-i", "--json")).data;
     } catch (error) {
       // During display handoff Android briefly has no capturable app window.
-      if (!error.stdout?.includes("insufficient foreground app content")) throw error;
+      const transient = device
+        ? /Pilsner must be focused|UI Automator did not return a hierarchy|No Pilsner controls found/.test(error.message)
+        : error.stdout?.includes("insufficient foreground app content");
+      if (!transient) throw error;
       await delay(200);
       continue;
     }
-    assert.equal(data.appBundleId, appId, "Snapshot must belong to Paseo");
+    assert.equal(data.appBundleId, appId, "Snapshot must belong to Pilsner");
     nodes = data.nodes;
     if (
       nodes.some((node) => node.identifier === expectedId) &&
@@ -96,10 +106,16 @@ try {
     adb("shell", "cmd", "device_state", "state", id);
     // Resume immediately: waiting for configuration delivery hides the regression.
     open();
+    if (device) {
+      // The emulator may switch off the previous display while folding.
+      // Resume the existing task first, then wake the new display.
+      adb("shell", "input", "keyevent", "KEYCODE_WAKEUP");
+      adb("shell", "wm", "dismiss-keyguard");
+    }
     await expectLayout(posture);
     assert.equal(pid(), initialPid, "Fold/resume must preserve the app process");
   }
 } finally {
   adb("shell", "cmd", "device_state", "state", initialState);
-  ad("close");
+  if (!device) ad("close");
 }
