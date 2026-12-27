@@ -6,7 +6,7 @@ import { seedWorkspace } from "./seed-client";
 import { getE2EDaemonPort, getE2EMcpRequestInit } from "./daemon-port";
 import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 import { expect, type Locator, type Page } from "@playwright/test";
-import { daemonWsRoutePattern } from "./daemon-port";
+import { daemonWsRoutePattern, wsRoutePatternForPort } from "./daemon-port";
 import { createWsFrameAssembler, parseWsJsonFrame, sendWsFrames } from "./ws-frames";
 import type { SeededWorkspace } from "./seed-client";
 
@@ -606,21 +606,23 @@ export async function watchProvidersSnapshot(
   page: Page,
   cwd: string,
   link?: ProjectedSubagent,
+  hostPort?: number,
 ): Promise<ProvidersSnapshotWatch> {
-  return observeSubagentSocket(page, process.env.PILSNER_E2E_BINARY ? link : undefined, cwd);
+  return observeSubagentSocket(page, process.env.PILSNER_E2E_BINARY ? link : undefined, cwd, hostPort);
 }
 
 async function observeSubagentSocket(
   page: Page,
   link?: ProjectedSubagent,
   cwd?: string,
+  hostPort?: number,
 ): Promise<ProvidersSnapshotWatch> {
   const QUIET_MS = 300;
   const pending = new Set<string>();
   let requested = 0;
   let lastActivity = 0;
 
-  await page.routeWebSocket(daemonWsRoutePattern(), (ws) => {
+  await page.routeWebSocket(hostPort ? wsRoutePatternForPort(String(hostPort)) : daemonWsRoutePattern(), (ws) => {
     const server = ws.connectToServer();
     const assembleClient = createWsFrameAssembler();
     const assembleServer = createWsFrameAssembler();
