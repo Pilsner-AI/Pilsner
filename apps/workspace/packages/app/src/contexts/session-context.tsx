@@ -380,6 +380,11 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       },
     });
     const archiveSubscriptions = new Map<string, ReturnType<typeof client.observeAgentArchive>>();
+    const pendingArchiveReads = new Map<string, object>();
+    const currentAgent = (agentId: string) => {
+      const session = useSessionStore.getState().sessions[serverId];
+      return session?.agents.get(agentId) ?? session?.agentDetails.get(agentId);
+    };
     const pruneArchivedAgentTab = (workspaceId: string | undefined, agentId: string) => {
       if (!workspaceId) return;
       const session = useSessionStore.getState().sessions[serverId];
@@ -416,12 +421,47 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
         hasActivePendingDraftCreate: false,
       });
     };
+    const reconcileArchivedAgent = (agentId: string, expectedArchivedAt?: string) => {
+      if (pendingArchiveReads.has(agentId)) return;
+      const original = currentAgent(agentId);
+      const read = {};
+      pendingArchiveReads.set(agentId, read);
+      void client
+        .fetchAgent({ agentId })
+        .then((result) => {
+          const snapshot = result?.agent;
+          // A directory update or an archive-head removal can overtake this read.
+          if (
+            pendingArchiveReads.get(agentId) !== read ||
+            currentAgent(agentId) !== original ||
+            !snapshot?.archivedAt ||
+            !snapshot.workspaceId ||
+            (expectedArchivedAt !== undefined && snapshot.archivedAt !== expectedArchivedAt)
+          ) return;
+          const runtime = getHostRuntimeStore();
+          if (!original || expectedArchivedAt !== undefined) {
+            const agent = normalizeAgentSnapshot(snapshot, serverId);
+            if (!runtime.acceptAgentSnapshot(serverId, agent).archivedAt) return;
+          }
+          runtime.archiveAgentSnapshot(serverId, agentId, snapshot.archivedAt);
+          pruneArchivedAgentTab(snapshot.workspaceId, agentId);
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (pendingArchiveReads.get(agentId) === read) pendingArchiveReads.delete(agentId);
+        });
+    };
     const applyArchiveSnapshot = (payload: {
       workspaceId?: string;
       snapshot?: { items: Array<{ value: { id: string; archivedAt: string } }> };
-      delta?: { upserts: Array<{ value: { id: string; archivedAt: string } }> };
+      delta?: {
+        upserts: Array<{ value: { id: string; archivedAt: string } }>;
+        removals: Array<{ id: string }>;
+      };
     }) => {
+      for (const { id } of payload.delta?.removals ?? []) pendingArchiveReads.delete(id);
       for (const entry of [...(payload.snapshot?.items ?? []), ...(payload.delta?.upserts ?? [])]) {
+        pendingArchiveReads.delete(entry.value.id);
         getHostRuntimeStore().archiveAgentSnapshot(
           serverId,
           entry.value.id,
@@ -431,20 +471,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
         // Directory subscriptions may remove an archived agent before the archive-head update
         // arrives. Rehydrate the authoritative snapshot so tab visibility can reconcile it.
         if (!useSessionStore.getState().sessions[serverId]?.agents.has(entry.value.id)) {
-          void client
-            .fetchAgent({ agentId: entry.value.id })
-            .then((result) => {
-              if (!result) return;
-              const agent = normalizeAgentSnapshot(result.agent, serverId);
-              getHostRuntimeStore().acceptAgentSnapshot(serverId, agent);
-              getHostRuntimeStore().archiveAgentSnapshot(
-                serverId,
-                entry.value.id,
-                entry.value.archivedAt,
-              );
-              pruneArchivedAgentTab(payload.workspaceId, entry.value.id);
-            })
-            .catch(() => undefined);
+          reconcileArchivedAgent(entry.value.id, entry.value.archivedAt);
         }
       }
     };
@@ -499,16 +526,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     // to currently open tabs and only mutates local layout state when the host reports an archive.
     const archiveRepairTimer = setInterval(() => {
       for (const agentId of openAgentIds) {
-        void client
-          .fetchAgent({ agentId })
-          .then((result) => {
-            const snapshot = result?.agent;
-            if (!snapshot?.archivedAt || !snapshot.workspaceId) return;
-            const archivedAt = snapshot.archivedAt;
-            getHostRuntimeStore().archiveAgentSnapshot(serverId, agentId, archivedAt);
-            pruneArchivedAgentTab(snapshot.workspaceId, agentId);
-          })
-          .catch(() => undefined);
+        reconcileArchivedAgent(agentId);
       }
     }, 2000);
     // Layout restoration often precedes directory hydration. Re-run the subscription lookup when
@@ -530,6 +548,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       stopObservingOpenChats();
       stopWatchingDirectoryHydration();
       clearInterval(archiveRepairTimer);
+      pendingArchiveReads.clear();
       for (const subscription of archiveSubscriptions.values()) void subscription.release();
       archiveSubscriptions.clear();
       if (viewedTimelineSyncRef.current === sync) {

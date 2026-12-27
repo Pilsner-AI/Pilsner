@@ -23,6 +23,16 @@ and repeatedly requested them. The reducer now accepts a forward page that
 starts at a rewind marker covering the entire gap. The browser regression
 requires exactly one visible follow-up reply on the same document and socket.
 
+The cold unarchive timeout was reproduced by delaying a real archived-agent
+read until after the host committed unarchive. The older response closed the
+restored tab. Archive repair now discards reads superseded by a directory
+update or archive-head removal. The browser checks the pinned cold agent link,
+an empty transcript before its first history response, no load or sync
+errors, and same-thread continuation with no extra model request during
+unarchive. The fixture holds the first archived history response for the
+empty-state check: Pilsner can otherwise show saved history read-only before
+unarchive, unlike the pinned cold case.
+
 The model supplied deterministic text only; this run does not qualify
 hosted OpenAI responses, account authentication, subscriptions, or model
 quality.
@@ -39,3 +49,5 @@ Workstation logs: `codex-live-222-build.log`, `codex-live-222-cli-final.log`,
 and `codex-live-222-browser-qualified.log`. The live rewind reproduction is
 `codex-live-222-wire-1.log`; the fixed export, reducer tests and browser
 checks use the `codex-live-222-rewind-` prefix.
+The delayed archive reproduction and qualification use the
+`codex-live-222-unarchive-` prefix.

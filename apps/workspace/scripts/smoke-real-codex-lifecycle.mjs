@@ -41,6 +41,7 @@ let model;
 let browser;
 let phase = "setup";
 
+async function exercise() {
 try {
   mkdirSync(home, { mode: 0o700 });
   mkdirSync(checkout);
@@ -140,17 +141,89 @@ try {
   const requestsAtArchive = modelRequests().length;
   await context.close();
   ({ page, context } = await fresh());
-  await page.goto(url(workspace.id, seeded.id));
+  let holdColdHistory = true;
+  const coldHistory = [];
+  let holdArchivedRead = false;
+  let releaseArchivedRead;
+  // Delay one real archived-agent read across unarchive to reproduce the lost tab.
+  await page.routeWebSocket("ws://" + endpoint.listen + "/ws", socket => {
+    const host = socket.connectToServer();
+    host.onMessage(data => {
+      if (typeof data === "string" && data.startsWith("{")) {
+        const { message } = JSON.parse(data);
+        if (holdColdHistory && message?.type === "fetch_agent_timeline_response" &&
+            message.payload.agentId === seeded.id && message.payload.agent?.archivedAt) {
+          coldHistory.push(() => socket.send(data));
+          return;
+        }
+        if (holdArchivedRead && !releaseArchivedRead &&
+            message?.type === "fetch_agent_response" && message.payload.agent?.id === seeded.id &&
+            message.payload.agent.archivedAt) {
+          releaseArchivedRead = () => socket.send(data);
+          return;
+        }
+      }
+      socket.send(data);
+    });
+  });
+  const archiveWire = [];
+  page.on("websocket", socket => {
+    for (const direction of ["framesent", "framereceived"]) {
+      socket.on(direction, ({ payload }) => {
+        if (typeof payload !== "string" || !payload.startsWith("{")) return;
+        const { message } = JSON.parse(payload);
+        if (!message || !/archive|refresh_agent|fetch_agent|^status$/.test(message.type)) return;
+        const data = message.payload ?? message;
+        archiveWire.push({
+          type: message.type, requestId: data.requestId, status: data.status,
+          archivedAt: data.agent?.archivedAt, direction: data.direction,
+          count: data.entries?.length,
+          upserts: data.event?.upserts?.length, removals: data.event?.removals?.length,
+        });
+      });
+    }
+  });
+  await page.goto(`http://${endpoint.listen}/h/${endpoint.serverId}/agent/${seeded.id}`);
   const callout = page.getByTestId("agent-archived-callout");
+  const tab = page.getByTestId(`workspace-tab-agent_${seeded.id}`).filter({ visible: true });
   await expect(callout).toBeVisible({ timeout: 30_000 });
+  await expect(tab).toBeVisible();
   await expect(composer(page)).toHaveCount(0);
+  await expect(page.getByTestId("agent-load-error")).toHaveCount(0);
+  await expect(page.getByTestId("agent-timeline-sync-error")).toHaveCount(0);
+  await expect(page.getByTestId("user-message")).toHaveCount(0);
+  await expect(page.getByTestId("assistant-message")).toHaveCount(0);
+  holdColdHistory = false;
+  for (const release of coldHistory) release();
+  holdArchivedRead = true;
+  await expect.poll(() => Boolean(releaseArchivedRead), { timeout: 10_000 }).toBe(true);
   await callout.getByRole("button", { name: "Unarchive", exact: true }).click();
-  await expect(message(page, follow)).toBeVisible({ timeout: 30_000 });
-  assert.equal(modelRequests().length, requestsAtArchive);
-  await submit(page, seeded.id, after);
+  try {
+    await expect(message(page, follow)).toBeVisible({ timeout: 30_000 });
+    await expect(callout).toHaveCount(0);
+    await expect(composer(page)).toBeEditable();
+    assert.equal(info(seeded.id).archived, false);
+    assert.equal(modelRequests().length, requestsAtArchive);
+    releaseArchivedRead();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await expect(tab).toBeVisible();
+    await expect(message(page, keep)).toBeVisible();
+    await expect(message(page, follow)).toBeVisible();
+    await submit(page, seeded.id, after);
+    await expect(tab).toBeVisible();
+    await expect(callout).toHaveCount(0);
+    await expect(page.getByTestId("agent-load-error")).toHaveCount(0);
+    await expect(page.getByTestId("agent-timeline-sync-error")).toHaveCount(0);
+  } catch (error) {
+    console.error("Archive trace:", JSON.stringify({ url: page.url(), hostArchived: info(seeded.id).archived,
+      tab: await tab.count(), wire: archiveWire.slice(-60) }));
+    throw error;
+  }
+  assert.equal(modelRequests().length, requestsAtArchive + 1);
   assert.equal(info(seeded.id).sessionId, nativeThread);
   assert.deepEqual(submitted(after)?.turns, [keep, follow, after]);
   console.log("PASS: a cold Chromium profile unarchived and resumed the same native Codex thread");
+  if (process.argv[4] === "--agent-archive-only") return;
 
   phase = "workspace archive";
   await context.close();
@@ -202,3 +275,6 @@ try {
     }
   }
 }
+}
+
+await exercise();
