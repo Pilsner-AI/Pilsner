@@ -87,10 +87,11 @@ export function upgrade(source, templates, pins, versions) {
     }
     const argument = name + (registry === "npm" ? "@" : "==") + next;
     updated.find(row => row.id === id).command[position] = argument;
-    edits.push([label, next], [spec, argument]);
+    edits.push([label.getStart(), label.end, JSON.stringify(next)],
+      [spec.getStart(), spec.end, JSON.stringify(argument)]);
   }
-  for (const [node, value] of edits.sort(([a], [b]) => b.pos - a.pos)) {
-    source = source.slice(0, node.getStart()) + JSON.stringify(value) + source.slice(node.end);
+  for (const [start, end, value] of edits.sort(([a], [b]) => b - a)) {
+    source = source.slice(0, start) + value + source.slice(end);
   }
   inspect(source, updated);
   return { source, templates: updated };

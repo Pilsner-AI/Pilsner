@@ -28,4 +28,4 @@ providers before distributing changes. Existing provider profiles and
 native executable paths are outside these templates.
 
 Workstation evidence: acp-report-244.log, acp-update-244.log,
-acp-check-245.log and catalog-build-245.log.
+acp-check-245.log, acp-regression-245.log and catalog-build-245.log.
