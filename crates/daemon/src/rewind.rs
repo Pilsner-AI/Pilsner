@@ -9,6 +9,7 @@ use pilsner_storage::RewindOutcome;
 use std::sync::atomic::Ordering;
 
 mod opencode;
+mod pi;
 
 impl Host {
     pub(super) async fn rewind(
@@ -37,6 +38,20 @@ impl Host {
         }
         let revision = self.config.read().await.launch_revision.clone();
         let launch = self.launch_spec(&agent).await?;
+        if launch.provider == Provider::Pi {
+            return self
+                .rewind_pi(
+                    actor,
+                    method,
+                    args,
+                    key,
+                    &agent,
+                    launch,
+                    worker.as_ref(),
+                    revision,
+                )
+                .await;
+        }
         if launch.provider == Provider::OpenCode {
             return self
                 .rewind_opencode(

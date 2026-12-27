@@ -18,6 +18,7 @@ pub enum RewindOutcome<'a> {
         before: u32,
         after: u32,
     },
+    ConfirmedEmptyPi,
     Rejected,
     Unknown,
     KeepSource,
@@ -75,6 +76,15 @@ impl Store {
         self.reserve_provider_rewind(agent, key, target, "opencode")
     }
 
+    pub fn reserve_pi_rewind(
+        &mut self,
+        agent: &str,
+        key: &str,
+        target: i64,
+    ) -> Result<Option<Rewind>> {
+        self.reserve_provider_rewind(agent, key, target, "pi")
+    }
+
     fn reserve_provider_rewind(
         &mut self,
         agent: &str,
@@ -91,24 +101,37 @@ impl Store {
     }
 
     pub fn opencode_rewind_prompts(&self, op: &Rewind) -> Result<Vec<String>> {
+        self.provider_rewind_prompts(op, "opencode", true)
+    }
+
+    pub fn pi_rewind_prompts(&self, op: &Rewind) -> Result<Vec<String>> {
+        self.provider_rewind_prompts(op, "pi", false)
+    }
+
+    fn provider_rewind_prompts(
+        &self,
+        op: &Rewind,
+        provider: &str,
+        exclusive_checkout: bool,
+    ) -> Result<Vec<String>> {
         ensure!(
             op.before <= 256,
-            "OpenCode rewind history exceeds the verification limit"
+            "Provider rewind history exceeds the verification limit"
         );
         let head: i64 = self.0.query_row(
             "SELECT r.head FROM rewinds r JOIN agents a ON a.id=r.agent_id
              JOIN workspaces w ON w.id=a.workspace_id
              WHERE r.agent_id=?1 AND r.request_key=?2 AND r.target=?3 AND r.status IN ('pending','unknown')
-               AND a.provider='opencode' AND a.session_id=r.original_session AND r.original_session=?4
-               AND NOT EXISTS (
+               AND a.provider=?5 AND a.session_id=r.original_session AND r.original_session=?4
+               AND (NOT ?6 OR NOT EXISTS (
                    SELECT 1 FROM agents other JOIN workspaces ow ON ow.id=other.workspace_id
                    WHERE other.id<>a.id AND ow.cwd=w.cwd AND (other.status IN ('running','initializing')
                      OR EXISTS(SELECT 1 FROM rewinds pending WHERE pending.agent_id=other.id
                                AND pending.status IN ('pending','unknown')))
-               )
+               ))
                AND r.head=(SELECT max(seq) FROM timeline WHERE agent_id=a.id)",
-            params![op.agent,op.key,op.target,op.source], |row| row.get(0),
-        ).context("OpenCode rewind needs an unchanged timeline and no other active agent in the checkout")?;
+            params![op.agent,op.key,op.target,op.source,provider,exclusive_checkout], |row| row.get(0),
+        ).context("Provider rewind needs an unchanged timeline and no other active agent in the checkout")?;
         let segment = crate::provider_switch::active_segment(&self.0, &op.agent)?;
         let mut query = self.0.prepare_cached(
             "SELECT seq, json_extract(data,'$.text') FROM timeline
@@ -125,20 +148,20 @@ impl Store {
             bytes = bytes.saturating_add(prompt.len());
             ensure!(
                 bytes <= 2 * 1024 * 1024 && prompts.len() < op.before as usize,
-                "OpenCode rewind history exceeds the verification limit"
+                "Provider rewind history exceeds the verification limit"
             );
             if seq == op.target {
                 found = true;
                 ensure!(
                     prompts.len() == (op.before - op.remove) as usize,
-                    "OpenCode prompt boundary changed"
+                    "Provider prompt boundary changed"
                 );
             }
             prompts.push(prompt);
         }
         ensure!(
             found && prompts.len() == op.before as usize,
-            "OpenCode prompt history changed"
+            "Provider prompt history changed"
         );
         Ok(prompts)
     }
@@ -306,18 +329,36 @@ impl Store {
         let mut marker = None;
         let mut replacement = None;
         let status = match outcome {
-            RewindOutcome::Confirmed {
-                session,
-                before,
-                after,
-            } => {
-                ensure!(
-                    !session.is_empty()
-                        && session != op.source
-                        && before == op.before
-                        && before.checked_sub(op.remove) == Some(after),
-                    "unexpected provider rewind evidence"
-                );
+            RewindOutcome::Confirmed { .. } | RewindOutcome::ConfirmedEmptyPi => {
+                let session = match outcome {
+                    RewindOutcome::Confirmed {
+                        session,
+                        before,
+                        after,
+                    } => {
+                        ensure!(
+                            !session.is_empty()
+                                && session != op.source
+                                && before == op.before
+                                && before.checked_sub(op.remove) == Some(after),
+                            "unexpected provider rewind evidence"
+                        );
+                        Some(session)
+                    }
+                    RewindOutcome::ConfirmedEmptyPi => {
+                        let provider: String = tx.query_row(
+                            "SELECT provider FROM agents WHERE id=?1",
+                            [&op.agent],
+                            |row| row.get(0),
+                        )?;
+                        ensure!(
+                            provider == "pi" && op.before == op.remove,
+                            "invalid empty Pi fork"
+                        );
+                        None
+                    }
+                    _ => unreachable!(),
+                };
                 let segment = crate::provider_switch::active_segment(tx, &op.agent)?;
                 ensure!(
                     op.target > segment,
@@ -336,7 +377,7 @@ impl Store {
                     params![session, op.agent, segment],
                 )?;
                 marker = Some(event);
-                replacement = Some(session);
+                replacement = session;
                 "confirmed"
             }
             RewindOutcome::Rejected => "rejected",

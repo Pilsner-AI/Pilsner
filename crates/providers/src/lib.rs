@@ -24,6 +24,7 @@ mod native_approval;
 pub mod opencode;
 pub use images::PromptImage;
 mod permission;
+pub mod pi_rewind;
 mod process;
 mod protocol;
 mod thinking;

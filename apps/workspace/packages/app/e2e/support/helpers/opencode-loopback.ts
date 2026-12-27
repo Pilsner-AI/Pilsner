@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -17,17 +17,26 @@ import { createTempGitRepo } from "./workspace";
 
 export const reasoningModel = "fixture/reasoning";
 export const plainModel = "fixture/plain";
-export const rewindFilePrompt = "Create the OpenCode fixture rewind file.";
+export const rewindFilePrompt = "Create the fixture rewind file.";
 export const rewindFileName = "qa.txt";
-export const rewindFileContents = "OpenCode fixture write.\n";
+export const rewindFileContents = "Native fixture write.\n";
 export const replyText = (model: string) => `Loopback reply from ${model}`;
 
-export async function startOpenCodeLoopback({ warmCatalog = true } = {}) {
-  if (process.env.PILSNER_OFFLINE !== "1") throw new Error("Run OpenCode fixtures in the offline launcher");
-  const command = process.env.OPENCODE_TEST_BINARY;
-  if (!command || !path.isAbsolute(command)) throw new Error("Set OPENCODE_TEST_BINARY to an isolated vendor binary");
-  const root = await mkdtemp(path.join(tmpdir(), "browser-opencode-"));
-  const repo = await createTempGitRepo("browser-opencode-checkout-");
+export function startOpenCodeLoopback({ warmCatalog = true } = {}) {
+  return startNativeLoopback("opencode", warmCatalog);
+}
+
+export function startPiLoopback() {
+  return startNativeLoopback("pi", false);
+}
+
+async function startNativeLoopback(provider: "opencode" | "pi", warmCatalog: boolean) {
+  if (process.env.PILSNER_OFFLINE !== "1") throw new Error("Run native fixtures in the offline launcher");
+  const binaryEnv = provider === "opencode" ? "OPENCODE_TEST_BINARY" : "PI_TEST_BINARY";
+  const command = process.env[binaryEnv];
+  if (!command || !path.isAbsolute(command)) throw new Error(`Set ${binaryEnv} to an isolated vendor binary`);
+  const root = await mkdtemp(path.join(tmpdir(), `browser-${provider}-`));
+  const repo = await createTempGitRepo(`browser-${provider}-checkout-`);
   const requests: Array<{ model: string; reasoning: unknown; prompts: string[] }> = [];
   const backend = createServer(async (request, response) => {
     if (request.method !== "POST" || request.url !== "/v1/chat/completions") {
@@ -68,7 +77,8 @@ export async function startOpenCodeLoopback({ warmCatalog = true } = {}) {
           chunk({ role: "assistant", tool_calls: [{
             index: 0, id: "fixture_write", type: "function", function: {
               name: "write", arguments: JSON.stringify({
-                filePath: path.join(repo.path, rewindFileName), content: rewindFileContents,
+                [provider === "opencode" ? "filePath" : "path"]: path.join(repo.path, rewindFileName),
+                content: rewindFileContents,
               }),
             },
           }] }, null);
@@ -120,9 +130,16 @@ export async function startOpenCodeLoopback({ warmCatalog = true } = {}) {
       },
     }),
   };
+  const piDir = path.join(root, "pi-agent");
+  const nativeEnvironment = provider === "opencode" ? environment : {
+    NODE_ENV: "development" as const,
+    PI_OFFLINE: "1",
+    PI_TELEMETRY: "0",
+    PI_CODING_AGENT_DIR: piDir,
+  };
   const runVendor = (...args: string[]) => {
     const childRun = promisify(execFile)(command, args, {
-      cwd: repo.path, timeout: 30_000, env: { ...process.env, ...environment, PWD: repo.path },
+      cwd: repo.path, timeout: 30_000, env: { ...process.env, ...nativeEnvironment, PWD: repo.path },
     });
     childRun.child.stdin?.end();
     return childRun;
@@ -142,33 +159,54 @@ export async function startOpenCodeLoopback({ warmCatalog = true } = {}) {
     }
   };
   try {
-    expect((await runVendor("models", "--verbose")).stdout).toContain(reasoningModel);
+    if (provider === "opencode") {
+      expect((await runVendor("models", "--verbose")).stdout).toContain(reasoningModel);
+    } else {
+      await mkdir(piDir);
+      await writeFile(path.join(piDir, "models.json"), JSON.stringify({
+        providers: {
+          fixture: {
+            baseUrl: `http://127.0.0.1:${address.port}/v1`,
+            api: "openai-completions",
+            apiKey: "fixture",
+            models: [{ id: "plain", name: "Plain fixture", contextWindow: 32000, maxTokens: 4096 }],
+          },
+        },
+      }), { mode: 0o600 });
+      const version = await runVendor("--version");
+      expect(`${version.stdout}\n${version.stderr}`).toMatch(/^\d+\.\d+\.\d+$/m);
+    }
     const password = randomUUID();
-    const hostDaemon = await startIsolatedHostDaemon("opencode-loopback", {
-      password, environment,
+    const hostDaemon = await startIsolatedHostDaemon(`${provider}-loopback`, {
+      password, environment: nativeEnvironment,
       config: {
         providers: {
-          opencode: { command, defaultModel: reasoningModel, defaultModeId: "build", probe: true, env: environment },
           ...Object.fromEntries(
-            ["claude", "codex", "copilot", "pi", "omp"].map((id) => [id, { disabled: true }]),
+            ["claude", "codex", "copilot", "opencode", "pi", "omp"]
+              .filter((id) => id !== provider).map((id) => [id, { disabled: true }]),
           ),
+          [provider]: provider === "opencode"
+            ? { command, defaultModel: reasoningModel, defaultModeId: "build", probe: true, env: environment }
+            : { command, defaultModel: plainModel, env: nativeEnvironment,
+                args: ["--offline", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes"],
+                models: [{ id: plainModel, label: "Plain fixture", isDefault: true }] },
         },
       },
     });
     daemon = hostDaemon;
-    type OpenCodeClient = Omit<SeedDaemonClient, "fetchAgent"> & {
+    type NativeClient = Omit<SeedDaemonClient, "fetchAgent"> & {
       fetchAgent(options: { agentId: string }): Promise<{ agent: {
         model: string | null;
         thinkingOptionId: string | null;
       } } | null>;
     };
-    const seed = await connectDaemonClient<OpenCodeClient>({
-      port: daemon.port, clientIdPrefix: "opencode-loopback",
+    const seed = await connectDaemonClient<NativeClient>({
+      port: daemon.port, clientIdPrefix: `${provider}-loopback`,
     });
     client = seed;
     const result = await seed.createWorkspace({ source: { kind: "directory", path: repo.path } });
     const workspace = result.workspace;
-    if (!workspace) throw new Error(result.error ?? "No OpenCode workspace");
+    if (!workspace) throw new Error(result.error ?? "No native provider workspace");
     if (warmCatalog) {
       const hostBinary = process.env.PILSNER_E2E_BINARY!;
       await expect.poll(async () => {

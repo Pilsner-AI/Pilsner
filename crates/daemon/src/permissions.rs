@@ -331,6 +331,10 @@ impl Host {
                 && !self.remote_listener
                 && !snapshot["archivedAt"].is_string()
                 && catalog.enabled_adapter(provider) == Some(pilsner_catalog::Adapter::Opencode);
+            let pi_rewind = provider == "pi"
+                && !self.remote_listener
+                && !snapshot["archivedAt"].is_string()
+                && catalog.enabled_adapter(provider) == Some(pilsner_catalog::Adapter::Pi);
             let mut projected = provider_options::fields(&controls, &snapshot["options"]);
             snapshot["controls"] = projected["controls"].take();
             snapshot["features"] = projected["features"].take();
@@ -342,6 +346,9 @@ impl Host {
             }
             if opencode_rewind {
                 snapshot["capabilities"]["supportsRewindBoth"] = json!(true);
+            }
+            if pi_rewind {
+                snapshot["capabilities"]["supportsRewindConversation"] = json!(true);
             }
             snapshot["availableModes"] = json!(modes);
         }

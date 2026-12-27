@@ -3,6 +3,10 @@ mod historical;
 use pilsner_storage::*;
 use serde_json::json;
 fn prepare(db: &mut Store) -> anyhow::Result<Agent> {
+    prepare_provider(db, "codex")
+}
+
+fn prepare_provider(db: &mut Store, provider: &str) -> anyhow::Result<Agent> {
     let root = std::env::current_dir()?.display().to_string();
     let p = db.register(&root, "orchard", false)?;
     let ws = Workspace {
@@ -22,7 +26,7 @@ fn prepare(db: &mut Store) -> anyhow::Result<Agent> {
         title: "Review".into(),
         status: "idle".into(),
         next_turn_pending: false,
-        provider: "codex".into(),
+        provider: provider.into(),
         model: None,
         mode_id: None,
         thinking_option_id: None,
@@ -972,6 +976,45 @@ fn interrupted_rewind_never_redispatches_and_cannot_race_new_work() -> anyhow::R
     db.finish_rewind(&rejected, RewindOutcome::Rejected)?;
     assert_eq!(db.retirement_count(id, None)?, 0);
     assert!(db.enqueue(id, "later", "more")?.1);
+    Ok(())
+}
+
+#[test]
+fn pi_rewind_clears_the_binding_only_for_a_confirmed_empty_branch() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("host.db");
+    let mut db = Store::open(&path)?;
+    let agent = prepare_provider(&mut db, "pi")?;
+    let id = &agent.id;
+    let (_, first) = db.claim(id)?.unwrap();
+    db.record(id, "session_started", json!({"session_id":"pi-source"}))?;
+    db.record(id, "completed", json!({}))?;
+    db.enqueue(id, "next", "second prompt")?;
+    let (_, second) = db.claim(id)?.unwrap();
+    db.record(id, "completed", json!({}))?;
+
+    let partial = db.reserve_pi_rewind(id, "partial", second.seq)?.unwrap();
+    assert!(
+        db.finish_rewind(&partial, RewindOutcome::ConfirmedEmptyPi)
+            .is_err()
+    );
+    assert_eq!(db.agent(id)?.session_id.as_deref(), Some("pi-source"));
+    db.finish_rewind(&partial, RewindOutcome::Rejected)?;
+
+    let empty = db.reserve_pi_rewind(id, "empty", first.seq)?.unwrap();
+    assert_eq!(db.pi_rewind_prompts(&empty)?, ["review", "second prompt"]);
+    assert!(
+        db.finish_rewind(&empty, RewindOutcome::ConfirmedEmptyPi)?
+            .is_some()
+    );
+    drop(db);
+
+    let mut db = Store::open(&path)?;
+    assert!(db.agent(id)?.session_id.is_none());
+    assert_eq!(db.retirement_count(id, None)?, 1);
+    assert!(db.reserve_pi_rewind(id, "empty", first.seq)?.is_none());
+    assert!(db.enqueue(id, "after-rewind", "fresh prompt")?.1);
+    assert_eq!(db.claim(id)?.unwrap().0, "fresh prompt");
     Ok(())
 }
 
