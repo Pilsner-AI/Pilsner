@@ -13,7 +13,8 @@ impl Host {
         // A slower read from an earlier request must not replace a newer reload.
         let mut overridden_listen = self.reload_lock.lock().await;
         let home = self.home.clone();
-        let mut next = tokio::task::spawn_blocking(move || Settings::read(&home))
+        let password = self.config.read().await.launch_password.clone();
+        let mut next = tokio::task::spawn_blocking(move || Settings::read(&home, password))
             .await?
             .map_err(|error| {
                 // Keep provider names, configuration values and file paths off the wire.
@@ -30,6 +31,23 @@ impl Host {
         let mut current = self.config.write().await;
         let mut restart = Vec::new();
         let mut overrides = Vec::new();
+        if current.launch_password.is_some() {
+            for (name, changed) in [
+                ("passwordFile", next.password_file != current.password_file),
+                (
+                    "passwordVerifier",
+                    next.password_verifier != current.password_verifier,
+                ),
+            ] {
+                if changed {
+                    overrides.push(name);
+                }
+            }
+            next.config.password_file.clone_from(&current.password_file);
+            next.config
+                .password_verifier
+                .clone_from(&current.password_verifier);
+        }
         if let Some(previous) = overridden_listen.as_ref() {
             if next.listen != *previous {
                 overrides.push("listen");

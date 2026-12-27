@@ -268,6 +268,87 @@ def exercise(binary, root):
     cli("daemon", "config", "set", "passwordVerifier", "invalid", expected=False)
     assert verifier() == saved
     saved_config = json.loads(config.read_bytes())
+    # The standalone host accepts an explicit launch secret, never the client's
+    # outbound password or a password inherited from a Paseo installation.
+    override = "fixture-launch-" + uuid4().hex
+    values.append(override)
+    deployment = {"PILSNER_DAEMON_PASSWORD": override, "PILSNER_PASSWORD": wrong,
+                  "PASEO_PASSWORD": second}
+
+    def assert_launch(endpoint, expected):
+        address = endpoint["listen"]
+        token = (home / "runtime/local-credential").read_text().strip()
+        values.append(token)
+        with Wire(address, token, str(uuid4())) as owner, PasswordWire(address, expected) as visitor:
+            assert owner.server_info["passwordManagedByEnv"] is True
+            assert owner.server_info["passwordConfigured"] is True
+            assert owner.server_info["features"]["daemonPasswordManagement"] is False
+            req = str(uuid4())
+            owner.send("daemon.get_status.request", requestId=req, includeProviders=False)
+            status = owner.receive("daemon.get_status.response", req)
+            assert status["passwordManagedByEnv"] and status["passwordConfigured"]
+            check_no_secrets(json.dumps(status).encode(), values)
+            req = str(uuid4())
+            owner.send("daemon.auth.password.set.request", requestId=req, password=None)
+            assert owner.receive("rpc_error", req)["code"] == "managed_by_env"
+            cli(*command, "--remove", expected=False)
+            assert json.loads(config.read_bytes()) == saved_config
+            for rejected in (first, wrong, second):
+                with PasswordWire(address, rejected, accepted=False):
+                    pass
+            configure(home, original)
+            report = cli("daemon", "reload", argv=[binary, "--home", home, "--format", "json"])
+            assert report["overrideControlledPaths"] == ["passwordVerifier"], report
+            assert "passwordVerifier" not in report["appliedPaths"]
+            ping(visitor)
+            configure(home, saved_config)
+            cli("daemon", "reload")
+            ping(owner)
+            ping(visitor)
+            cli("--host", f"ws://{address}/ws", "daemon", "status",
+                extra={"PILSNER_PASSWORD": expected})
+            cli("--host", f"ws://{address}/ws", "daemon", "status",
+                extra={"PILSNER_DAEMON_PASSWORD": expected}, expected=False)
+
+    with FixtureHost(binary, home, env | deployment) as foreground:
+        assert_launch(foreground.start(), override)
+    check_no_secrets(foreground.log.read_bytes(), values)
+    for rejected in ("", short, oversize, first + " ", "bad\n" + first):
+        cli("daemon", "start", extra={"PILSNER_DAEMON_PASSWORD": rejected}, expected=False)
+        assert not (home / "runtime/endpoint.json").exists()
+    try:
+        cli("daemon", "start", extra=deployment)
+        endpoint_path = home / "runtime/endpoint.json"
+        started = json.loads(endpoint_path.read_bytes())
+        assert_launch(started, override)
+        cli("daemon", "restart", expected=False)
+        cli("daemon", "restart", extra={"PILSNER_DAEMON_PASSWORD": short}, expected=False)
+        assert json.loads(endpoint_path.read_bytes()) == started
+        cli("daemon", "restart", "--kill-terminals", extra=deployment, expected=False)
+        cli("daemon", "restart", "--kill-terminals")
+        supervised = json.loads(endpoint_path.read_bytes())
+        assert supervised["pid"] != started["pid"] and supervised["listen"] == started["listen"]
+        with PasswordWire(supervised["listen"], override) as visitor:
+            ping(visitor)
+        rotated = "fixture-restarted-" + uuid4().hex
+        values.append(rotated)
+        cli("daemon", "restart", extra={"PILSNER_DAEMON_PASSWORD": rotated})
+        restarted = json.loads(endpoint_path.read_bytes())
+        assert restarted["pid"] != supervised["pid"]
+        assert_launch(restarted, rotated)
+        with PasswordWire(restarted["listen"], override, accepted=False):
+            pass
+    finally:
+        cli("daemon", "stop")
+    assert verifier() == saved
+    configure(home, {**original, "allowRemote": True})
+    cli("daemon", "start", extra={"PILSNER_PASSWORD": wrong, "PASEO_PASSWORD": first}, expected=False)
+    with FixtureHost(binary, home, env | deployment) as remote:
+        with PasswordWire(remote.start()["listen"], override) as visitor:
+            ping(visitor)
+    assert "passwordVerifier" not in json.loads(config.read_bytes())
+    check_no_secrets(remote.log.read_bytes(), values)
+    print("PASS: launch-only verifier, explicit client target, independent rotation and owner continuity")
     configure(home, {**saved_config, "allowRemote": True})
     cli(*command, "--remove", expected=False)
     assert verifier() == saved

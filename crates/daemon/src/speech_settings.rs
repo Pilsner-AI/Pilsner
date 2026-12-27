@@ -871,7 +871,7 @@ mod tests {
                 }
             }))?,
         )?;
-        let config = config::Settings::read(&home)?;
+        let config = config::Settings::read(&home, None)?;
         let env = |name: &str| match name {
             "PILSNER_LOCAL_MODELS_DIR" => Some(environment_root.to_string_lossy().into_owned()),
             "PILSNER_DICTATION_LANGUAGE" => Some(" es ".into()),

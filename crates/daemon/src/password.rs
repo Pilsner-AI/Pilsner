@@ -19,6 +19,49 @@ const RECORD_LEN: usize = SALT_LEN + 32;
 #[serde(try_from = "String")]
 pub(crate) struct Verifier([u8; RECORD_LEN]);
 
+/// A launch-only password never becomes part of the saved configuration.
+#[derive(Clone, Default)]
+pub struct Standalone {
+    pub(crate) password: Option<Verifier>,
+}
+
+impl Standalone {
+    pub fn with_password(input: &str) -> Result<Self> {
+        Ok(Self {
+            password: Some(Verifier::derive(input)?),
+        })
+    }
+
+    pub fn has_password(&self) -> bool {
+        self.password.is_some()
+    }
+
+    // Only the supervising CLI and its replacement worker use this private pipe.
+    pub fn write_password(&self, mut output: impl std::io::Write) -> Result<()> {
+        let Some(password) = &self.password else {
+            anyhow::bail!("missing launch password");
+        };
+        output.write_all(PREFIX.as_bytes())?;
+        output.write_all(&password.0)?;
+        Ok(())
+    }
+
+    pub fn read_password(mut input: impl std::io::Read) -> Result<Self> {
+        let mut prefix = [0; PREFIX.len()];
+        let mut record = [0; RECORD_LEN];
+        input.read_exact(&mut prefix)?;
+        ensure!(
+            prefix == PREFIX.as_bytes(),
+            "invalid launch password record"
+        );
+        input.read_exact(&mut record)?;
+        ensure!(input.read(&mut [0])? == 0, "invalid launch password record");
+        Ok(Self {
+            password: Some(Verifier(record)),
+        })
+    }
+}
+
 impl TryFrom<String> for Verifier {
     type Error = &'static str;
     fn try_from(encoded: String) -> std::result::Result<Self, Self::Error> {
@@ -40,26 +83,31 @@ pub(super) fn valid(password: &str) -> bool {
 }
 
 pub fn create_password_verifier(password: &str) -> Result<String> {
-    ensure!(valid(password), "invalid daemon password");
-    let mut record = [0; RECORD_LEN];
-    let (salt, digest) = record.split_at_mut(SALT_LEN);
-    SystemRandom::new()
-        .fill(salt)
-        .map_err(|_| anyhow::anyhow!("could not create password salt"))?;
-    pbkdf2::derive(
-        pbkdf2::PBKDF2_HMAC_SHA256,
-        ROUNDS,
-        salt,
-        password.as_bytes(),
-        digest,
-    );
+    let verifier = Verifier::derive(password)?;
     Ok(format!(
         "{PREFIX}{}",
-        base16ct::lower::encode_string(&record)
+        base16ct::lower::encode_string(&verifier.0)
     ))
 }
 
 impl Verifier {
+    fn derive(password: &str) -> Result<Self> {
+        ensure!(valid(password), "invalid daemon password");
+        let mut record = [0; RECORD_LEN];
+        let (salt, digest) = record.split_at_mut(SALT_LEN);
+        SystemRandom::new()
+            .fill(salt)
+            .map_err(|_| anyhow::anyhow!("could not create password salt"))?;
+        pbkdf2::derive(
+            pbkdf2::PBKDF2_HMAC_SHA256,
+            ROUNDS,
+            salt,
+            password.as_bytes(),
+            digest,
+        );
+        Ok(Self(record))
+    }
+
     pub(super) fn check(&self, input: &str) -> bool {
         let (salt, digest) = self.0.split_at(SALT_LEN);
         pbkdf2::verify(
@@ -137,7 +185,7 @@ impl Host {
             return None;
         }
         let config = self.config.read().await;
-        let Some(verifier) = config.password_verifier.clone() else {
+        let Some(verifier) = config.effective_verifier().cloned() else {
             let expected = config.password().ok()??;
             if !bool::from(expected.as_bytes().ct_eq(supplied.as_bytes())) {
                 return None;
@@ -157,7 +205,7 @@ impl Host {
         .await
         .ok()??;
         let config = self.config.read().await;
-        (config.password_verifier.as_ref() == Some(&verified))
+        (config.effective_verifier() == Some(&verified))
             .then(|| self.password_sessions.revision.subscribe())
     }
 }

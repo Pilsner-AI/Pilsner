@@ -61,6 +61,20 @@ async fn edit(path: &Path, remove: bool) -> Edit<Value> {
         )
     };
     let home = Home::open(path).ok().flatten().ok_or_else(invalid)?;
+    let editable = || async {
+        if let Some(runtime) = home.runtime().map_err(|_| invalid())?
+            && runtime.is_owned().map_err(|_| invalid())?
+            && crate::daemon_config::launch_password_active(&runtime)
+                .await
+                .map_err(|_| invalid())?
+        {
+            return Err(Failure(
+                "PASSWORD_MANAGED_EXTERNALLY",
+                "The running daemon uses PILSNER_DAEMON_PASSWORD. Change it at launch.",
+            ));
+        }
+        Ok(())
+    };
     let read = || -> Edit<Value> {
         let bytes = home.read().map_err(|_| invalid())?;
         let settings = match bytes {
@@ -94,6 +108,7 @@ async fn edit(path: &Path, remove: bool) -> Edit<Value> {
     };
     let prior = {
         let _guard = lock()?;
+        editable().await?;
         read()?["passwordVerifier"].clone()
     };
     // Do not hold the configuration lock while waiting at the terminal.
@@ -103,6 +118,7 @@ async fn edit(path: &Path, remove: bool) -> Edit<Value> {
         Some(prompt_verifier()?)
     };
     let _guard = lock()?;
+    editable().await?;
     let mut settings = read()?;
     if settings["passwordVerifier"] != prior {
         return Err(Failure(

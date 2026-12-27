@@ -54,7 +54,8 @@ pub(super) async fn update_info(h: &Host, actor: &access::Principal, info: &mut 
     let allowed = authorized(h, actor);
     let config = h.config.read().await;
     info["passwordConfigured"] = json!(config.password_configured());
-    let enabled = allowed && config.password_file.is_none();
+    info["passwordManagedByEnv"] = json!(config.launch_password.is_some());
+    let enabled = allowed && config.password_file.is_none() && config.launch_password.is_none();
     info["features"]["daemonPasswordManagement"] = json!(enabled);
     info["features"]["pilsnerPasswordRules"] = json!(enabled);
 }
@@ -124,7 +125,7 @@ async fn save(
 ) -> Edit<usize> {
     let expected = {
         let config = h.config.read().await;
-        if config.password_file.is_some() {
+        if config.password_file.is_some() || config.launch_password.is_some() {
             return Err(EXTERNAL);
         }
         config.password_verifier.clone()
@@ -174,7 +175,10 @@ fn commit(
     if *h.stop.borrow() || !authorized(h, actor) {
         return Err(FORBIDDEN);
     }
-    if disk.password_file.is_some() || live.password_file.is_some() {
+    if disk.password_file.is_some()
+        || live.password_file.is_some()
+        || live.launch_password.is_some()
+    {
         return Err(EXTERNAL);
     }
     if live.password_verifier.as_ref() != expected || disk.password_verifier.as_ref() != expected {

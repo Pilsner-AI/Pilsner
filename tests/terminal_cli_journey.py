@@ -47,7 +47,10 @@ def exercise(cli, root):
             assert json.loads(result.stderr)["error"]["code"] == code, result.stderr
 
     try:
-        call("daemon", "start")
+        call("daemon", "start", extra_env={
+            "PILSNER_DAEMON_PASSWORD": os.urandom(16).hex(), "PILSNER_PASSWORD": os.urandom(16).hex(),
+            "PASEO_PASSWORD": os.urandom(16).hex(),
+        })
         assert data("terminal", "ls") == []
         assert not worker.exists()
         first = data("--key", "terminal-first", "workspace", "create", str(workspace))["id"]
@@ -81,6 +84,13 @@ def exercise(cli, root):
         fail("terminal", "capture", beta["id"], "--workspace", first, code="TERMINAL_NOT_FOUND")
 
         one = alpha["id"][:12]
+        check = ("test -z \"${PILSNER_DAEMON_PASSWORD+x}${PILSNER_PASSWORD+x}${PASEO_PASSWORD+x}\""
+                 " && printf '\\nPRIVATE-%s\\n' ENVIRONMENT")
+        data("terminal", "send-keys", one, "-l", check, "--workspace", first)
+        data("terminal", "send-keys", one, "Enter", "--workspace", first)
+        eventually("shell receives no host or client password",
+                   lambda: data("terminal", "capture", one, "-S"),
+                   lambda value: "PRIVATE-ENVIRONMENT" in value["lines"])
         text = r"printf '\nCLI-ROW-ONE\nCLI-ROW-TWO\n'"
         assert data("terminal", "send-keys", "shared", "-l", text, "--workspace", first) == {
             "terminalId": alpha["id"], "keysSent": len(text)

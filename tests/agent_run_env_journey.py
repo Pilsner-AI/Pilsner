@@ -20,6 +20,7 @@ KEYS = ("ATLAS_REGION", "ATLAS_FEATURE", "ATLAS_EMPTY")
 
 
 def provider(root):
+    assert not {"PILSNER_DAEMON_PASSWORD", "PILSNER_PASSWORD", "PASEO_PASSWORD"}.intersection(os.environ)
     agent = os.environ["PILSNER_AGENT_ID"]
     thread = f"env-thread-{agent}"
     active = None
@@ -116,7 +117,9 @@ def exercise(binary, root):
         return {"agent": ident, "prompt": prompt,
                 "env": dict(zip(KEYS, (region, feature, empty)))}
 
-    with FixtureHost(binary, home, env) as host:
+    launch = {"PILSNER_DAEMON_PASSWORD": uuid4().hex, "PILSNER_PASSWORD": uuid4().hex,
+              "PASEO_PASSWORD": uuid4().hex}
+    with FixtureHost(binary, home, env | launch) as host:
         endpoint = host.start()
         workspace = raw("workspace", "create", checkout)["id"]
         initial = raw("agent", "list")

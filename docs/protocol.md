@@ -309,7 +309,11 @@ one-use desktop ticket already proves ownership. If the caller supplies
 control characters or leading/trailing whitespace. The success response
 reports the request ID, `passwordConfigured` and the disconnection count.
 Subscribers to `status.server_info` receive their own updated status.
-The RPC refuses externally managed files (`managed_by_env`), stale
+With a launch-only credential, server info and daemon status report
+`passwordManagedByEnv: true` and password management is disabled. Reload
+lists changes to shadowed password sources under `overrideControlledPaths`
+without disconnecting password sessions. The RPC refuses externally managed
+files or launch credentials (`managed_by_env`), stale
 credentials on disk (`config_conflict`), invalid inputs and callers
 without a local owner grant. Reload and inspect status after an uncertain
 save; do not retry a rotation in the background.

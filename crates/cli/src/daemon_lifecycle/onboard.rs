@@ -372,6 +372,7 @@ async fn setup(home: &Path, options: Options, interactive: bool) -> Outcome<(sup
     let launch = Launch {
         listen: (!explicit_listener).then(|| listen.to_owned()),
         web: None,
+        options: Default::default(),
     };
     let result = start_local(home, launch, end, None, Listener::Loopback)
         .await

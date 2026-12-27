@@ -32,6 +32,43 @@ pub(super) struct Launch {
     listen: Option<String>,
     #[arg(long)]
     web: Option<PathBuf>,
+    #[arg(skip)]
+    options: pilsner_daemon::Standalone,
+}
+
+pub(super) fn prepare(cli: &mut crate::Cli, raw: Option<std::ffi::OsString>) -> Result<()> {
+    use crate::{Command::Daemon, Daemon::*};
+    if cli.command.is_none() && raw.is_some() {
+        cli.command = Some(Daemon(Start(self::Start::default())));
+    }
+    let launch = match &mut cli.command {
+        Some(Daemon(Run(launch))) => launch,
+        Some(Daemon(Start(start))) => &mut start.launch,
+        Some(Daemon(Restart(restart))) => &mut restart.start.launch,
+        Some(Daemon(BackgroundWorker {
+            launch,
+            password_from_stdin,
+        })) => {
+            ensure!(raw.is_none(), "unexpected background password source");
+            if *password_from_stdin {
+                launch.options =
+                    pilsner_daemon::Standalone::read_password(std::io::stdin().lock())?;
+            }
+            return Ok(());
+        }
+        Some(Daemon(SetPassword { .. })) if raw.is_some() => {
+            anyhow::bail!("The daemon password is managed by PILSNER_DAEMON_PASSWORD");
+        }
+        _ => return Ok(()),
+    };
+    if let Some(raw) = raw {
+        let value = zeroize::Zeroizing::new(
+            raw.into_string()
+                .map_err(|_| anyhow!("invalid daemon password"))?,
+        );
+        launch.options = pilsner_daemon::Standalone::with_password(&value)?;
+    }
+    Ok(())
 }
 
 #[derive(Args, Default)]
@@ -100,7 +137,7 @@ pub(super) async fn worker(
         "The selected Pilsner home and its runtime directories must be private and must not use symlinks."
     ))?;
     if !background || !cfg!(unix) {
-        return pilsner_daemon::serve_standalone(home, launch.listen, launch.web)
+        return pilsner_daemon::serve_standalone(home, launch.listen, launch.web, launch.options)
             .await
             .map_err(pilsner_daemon::operational_failure);
     }
@@ -122,6 +159,7 @@ pub(super) async fn worker(
         home.clone(),
         launch.listen,
         launch.web.clone(),
+        launch.options.clone(),
         reserve,
         updater,
     )
@@ -133,6 +171,7 @@ pub(super) async fn worker(
         let next = Launch {
             listen: Some(old.listen.clone()),
             web: launch.web,
+            options: launch.options,
         };
         ensure!(
             check_home(&home).is_ok_and(|present| present),
@@ -298,11 +337,12 @@ pub(super) async fn execute(
             ))
         } else if key.is_some()
             || matches!(&op, Operation::Restart(restart)
-            if restart.start.launch.listen.is_some() || restart.start.launch.web.is_some())
+            if restart.start.launch.listen.is_some() || restart.start.launch.web.is_some()
+                || restart.start.launch.options.has_password())
         {
             Err(Failure(
                 "DAEMON_INVALID_OPTIONS",
-                "Explicit terminal options cannot be combined with --key, --listen or --web.",
+                "Explicit terminal options cannot be combined with --key, --listen, --web or a new launch password.",
             ))
         } else {
             let timeout = match op {
@@ -399,6 +439,7 @@ pub(super) async fn desktop_start(
         let launch = Launch {
             listen: listen.map(|addr| addr.to_string()),
             web: None,
+            options: Default::default(),
         };
         start_local(
             home,
@@ -546,6 +587,14 @@ async fn local(home: &Path, key: Option<&str>, op: Operation) -> Outcome<Report>
             let ready = wait_ready(home, end, Listener::Local)
                 .await?
                 .ok_or(REPLACED)?;
+            if ready.client.info["passwordManagedByEnv"] == true
+                && !start.launch.options.has_password()
+            {
+                return Err(Failure(
+                    "DAEMON_PASSWORD_REQUIRED",
+                    "Set PILSNER_DAEMON_PASSWORD before restarting this daemon.",
+                ));
+            }
             check_launch(home, &start.launch)?;
             let (old, acknowledged) = stop_local(home, ready, key, end).await?;
             let (ready, _) =
@@ -634,12 +683,19 @@ async fn start_local_with_replacement(
         .arg("--home")
         .arg(home)
         .args(["daemon", "background-worker"]);
+    if launch.options.has_password() {
+        command.arg("--password-from-stdin").stdin(Stdio::piped());
+    } else {
+        command.stdin(Stdio::null());
+    }
     for name in [
         "PILSNER_HOST",
         "PILSNER_AGENT_ID",
         "PILSNER_WORKSPACE_ID",
         "PILSNER_AGENT_SERVER_ID",
         "PILSNER_PASSWORD",
+        "PILSNER_DAEMON_PASSWORD",
+        "PASEO_PASSWORD",
     ] {
         command.env_remove(name);
     }
@@ -660,11 +716,17 @@ async fn start_local_with_replacement(
         command.creation_flags(0x00000008 | 0x00000200);
     }
     let mut child = command
-        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| START_FAILED)?;
+    if launch.options.has_password() {
+        let pipe = child.stdin.take().ok_or(START_FAILED)?;
+        launch
+            .options
+            .write_password(pipe)
+            .map_err(|_| START_FAILED)?;
+    }
     let pid = child.id();
     while Instant::now() < end {
         if child.try_wait().map_err(|_| START_FAILED)?.is_some() {
@@ -923,6 +985,7 @@ fn check_launch_listener(home: &Path, start: &Launch, listener: Listener) -> Out
         home,
         start.listen.as_deref(),
         start.web.as_deref(),
+        &start.options,
     )
     .map_err(|_| START_FAILED)?;
     if matches!(listener, Listener::Loopback) && !addr.ip().is_loopback() {

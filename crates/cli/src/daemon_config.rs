@@ -310,6 +310,21 @@ pub(super) async fn reload(
     runtime: &pilsner_daemon::config_home::Runtime,
     details: bool,
 ) -> anyhow::Result<Value> {
+    verified_config_request(runtime, Some(details)).await
+}
+
+#[cfg(unix)]
+pub(super) async fn launch_password_active(
+    runtime: &pilsner_daemon::config_home::Runtime,
+) -> anyhow::Result<bool> {
+    Ok(verified_config_request(runtime, None).await? == true)
+}
+
+#[cfg(unix)]
+async fn verified_config_request(
+    runtime: &pilsner_daemon::config_home::Runtime,
+    reload_details: Option<bool>,
+) -> anyhow::Result<Value> {
     use anyhow::{Context, ensure};
     use pilsner_client::{Auth, Client};
     use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -352,6 +367,9 @@ pub(super) async fn reload(
                     && status["serverId"] == endpoint.server_id,
                 "unexpected daemon status"
             );
+            let Some(details) = reload_details else {
+                return Ok(json!(client.info["passwordManagedByEnv"] == true));
+            };
             let args = if details {
                 json!({"details":true})
             } else {

@@ -308,6 +308,15 @@ the active relay against the saved endpoint and refuses mismatches. Pilsner
 reads its own `PILSNER_HOME`, `PILSNER_HOST` and `PILSNER_PASSWORD`; it never
 uses ambient Paseo settings to select a home, destination or password.
 
+Use `pilsner daemon set-password` for a saved password. For a standalone
+deployment, a service manager can inject `PILSNER_DAEMON_PASSWORD` into
+`pilsner daemon run` or `pilsner daemon start`. The launch password takes
+precedence over the saved credential until the daemon stops. Supply it again
+to `pilsner daemon restart` to keep or rotate it. An ordinary local client
+continues to use the local owner credential. For a direct remote connection,
+set `PILSNER_HOST` or `--host` and supply `PILSNER_PASSWORD` on the client.
+The two password variables are deliberately separate.
+
 Use `--voice enable` with both local `voice` and `dictation` commands configured.
 `--voice disable` retains those commands for later use. `--voice ask` respects a
 saved choice and only prompts interactively. Use `--hostnames dev.example.org,.team.example.org`

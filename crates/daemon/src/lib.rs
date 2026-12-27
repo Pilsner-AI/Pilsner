@@ -46,7 +46,7 @@ mod orchestration_tools;
 pub use log_settings::DEFAULT_LOG_PATH;
 pub use operational_log::{install_operational_tracing, operational_failure};
 mod password;
-pub use password::create_password_verifier;
+pub use password::{Standalone, create_password_verifier};
 mod permissions;
 mod profiles;
 mod project_clone;
@@ -321,7 +321,7 @@ pub async fn serve_with_policy(
     web: Option<PathBuf>,
     policy: Arc<dyn access::AccessPolicy>,
 ) -> Result<()> {
-    serve_inner(home, listen, web, policy, None, None, false)
+    serve_inner(home, listen, web, policy, None, None, None)
         .await
         .map(|_| ())
 }
@@ -331,6 +331,7 @@ pub async fn serve_standalone(
     home: PathBuf,
     listen: Option<String>,
     web: Option<PathBuf>,
+    options: Standalone,
 ) -> Result<()> {
     serve_inner(
         home,
@@ -339,7 +340,7 @@ pub async fn serve_standalone(
         Arc::new(access::Community),
         None,
         None,
-        true,
+        Some(options),
     )
     .await
     .map(|_| ())
@@ -376,6 +377,7 @@ pub async fn serve_supervised(
     home: PathBuf,
     listen: Option<String>,
     web: Option<PathBuf>,
+    options: Standalone,
     reserve: impl Fn(&Endpoint) -> Option<RestartReservation> + Send + Sync + 'static,
     updater: Option<DaemonUpdater>,
 ) -> Result<Option<(Endpoint, RestartPlan)>> {
@@ -389,7 +391,7 @@ pub async fn serve_supervised(
             updater,
         }),
         None,
-        true,
+        Some(options),
     )
     .await
 }
@@ -401,7 +403,7 @@ async fn serve_inner(
     policy: Arc<dyn access::AccessPolicy>,
     supervisor: Option<RestartSupervisor>,
     tailnet: Option<tailscale::Controller>,
-    standalone: bool,
+    options: Option<Standalone>,
 ) -> Result<Option<(Endpoint, RestartPlan)>> {
     init_home(&home)?;
     let runtime = home.join("runtime");
@@ -412,7 +414,8 @@ async fn serve_inner(
         .open(runtime.join("host.lock"))?;
     lock.try_lock_exclusive()
         .context("another daemon is using this home")?;
-    let config = config::Settings::for_launch(&home)?;
+    let standalone = options.is_some();
+    let config = config::Settings::for_launch(&home, options.and_then(|o| o.password))?;
     let deployment = deployment::Deployment::resolve(
         &home,
         &config.config,

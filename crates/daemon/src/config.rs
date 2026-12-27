@@ -362,6 +362,8 @@ pub struct Config {
     pub password_file: Option<PathBuf>,
     #[serde(default, skip_serializing)]
     pub(crate) password_verifier: Option<super::password::Verifier>,
+    #[serde(skip)]
+    pub(crate) launch_password: Option<super::password::Verifier>,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -393,6 +395,7 @@ impl Default for Config {
             terminal_profiles: None,
             password_file: None,
             password_verifier: None,
+            launch_password: None,
         }
     }
 }
@@ -409,7 +412,7 @@ impl Config {
 
     /// Preflight all operator configuration before stopping a working daemon.
     pub fn for_launch(home: &Path, web: Option<&Path>) -> Result<Self> {
-        let (config, address) = Self::preflight_launch(home, None, web)?;
+        let (config, address) = Self::preflight_launch(home, None, web, &Default::default())?;
         let mut config = config;
         config.listen = address.to_string();
         Ok(config)
@@ -420,8 +423,9 @@ impl Config {
         home: &Path,
         listen: Option<&str>,
         web: Option<&Path>,
+        options: &super::Standalone,
     ) -> Result<(Self, std::net::SocketAddr)> {
-        let config = Settings::for_launch(home)?.config;
+        let config = Settings::for_launch(home, options.password.clone())?.config;
         let address =
             super::deployment::Deployment::resolve(home, &config, listen, web, true, false)?
                 .address;
@@ -445,15 +449,27 @@ impl Config {
     }
 
     pub fn read(home: &Path) -> Result<Self> {
-        Self::read_with_revision(home).map(|(config, _)| config)
+        Self::read_with_revision(home, None).map(|(config, _)| config)
     }
 
-    fn read_with_revision(home: &Path) -> Result<(Self, super::password::FileRevision)> {
+    fn read_with_revision(
+        home: &Path,
+        password: Option<super::password::Verifier>,
+    ) -> Result<(Self, super::password::FileRevision)> {
         let file = home.join("config.json");
         if !file.try_exists()? {
-            return Ok((Self::default(), None));
+            return Ok((
+                Self {
+                    launch_password: password,
+                    ..Self::default()
+                },
+                None,
+            ));
         }
-        let config = Self::parse(&fs::read(&file)?)?;
+        let config = Self::parse(&fs::read(&file)?, password)?;
+        if config.launch_password.is_some() {
+            return Ok((config, None));
+        }
         let revision = config
             .password()?
             .as_deref()
@@ -461,8 +477,10 @@ impl Config {
         Ok((config, revision))
     }
 
-    fn parse(bytes: &[u8]) -> Result<Self> {
-        let config: Self = serde_json::from_slice(bytes).context("invalid Pilsner config.json")?;
+    fn parse(bytes: &[u8], password: Option<super::password::Verifier>) -> Result<Self> {
+        let mut config: Self =
+            serde_json::from_slice(bytes).context("invalid Pilsner config.json")?;
+        config.launch_password = password;
         let _: std::net::SocketAddr = config.listen.parse()?;
         config.log.validate()?;
         config.web_ui.validate()?;
@@ -520,7 +538,12 @@ impl Config {
         Ok(config)
     }
     pub(crate) fn password_configured(&self) -> bool {
-        self.password_file.is_some() || self.password_verifier.is_some()
+        self.password_file.is_some() || self.effective_verifier().is_some()
+    }
+    pub(crate) fn effective_verifier(&self) -> Option<&super::password::Verifier> {
+        self.launch_password
+            .as_ref()
+            .or(self.password_verifier.as_ref())
     }
     pub(crate) fn password(&self) -> Result<Option<zeroize::Zeroizing<String>>> {
         if let Some(path) = &self.password_file {
@@ -648,16 +671,19 @@ impl std::ops::Deref for Settings {
     }
 }
 impl Settings {
-    pub(super) fn for_launch(home: &Path) -> Result<Self> {
-        let settings = Self::read(home)?;
+    pub(super) fn for_launch(
+        home: &Path,
+        password: Option<super::password::Verifier>,
+    ) -> Result<Self> {
+        let settings = Self::read(home, password)?;
         if let Some(url) = &settings.relay_url {
             pilsner_host_links::RelayEndpoint::parse(url)?;
         }
         Ok(settings)
     }
 
-    pub fn read(home: &Path) -> Result<Self> {
-        let (mut config, file_revision) = Config::read_with_revision(home)?;
+    pub fn read(home: &Path, password: Option<super::password::Verifier>) -> Result<Self> {
+        let (mut config, file_revision) = Config::read_with_revision(home, password)?;
         config.default_speech_models_dir = Some(home.join("models/local-speech"));
         if !config.speech_enabled {
             config.voice = None;
@@ -742,7 +768,7 @@ impl Config {
 /// Validate a proposed document without starting providers, opening the database, or contacting a relay.
 #[cfg(unix)]
 pub(crate) fn validate_edit(bytes: &[u8]) -> Result<()> {
-    let config = Config::parse(bytes)?;
+    let config = Config::parse(bytes, None)?;
     let listen: std::net::SocketAddr = config.listen.parse()?;
     ensure!(
         listen.ip().is_loopback() || config.allow_remote,

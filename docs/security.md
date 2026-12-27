@@ -37,6 +37,24 @@ creation and agent execution. Only grant it to users trusted with that host.
 Direct production connections need TLS at a reverse proxy or a private network.
 Do not expose the loopback endpoint directly to the Internet.
 
+For standalone deployments, inject `PILSNER_DAEMON_PASSWORD` at launch with
+the service manager. It follows the interactive password rules. The CLI
+removes it before starting the runtime and passes only the derived verifier
+to a background worker through a private pipe. Neither the launch password
+nor its verifier is saved. The launch credential takes precedence over a
+saved verifier or password file and cannot be edited through the app or CLI.
+The saved sources remain mutually exclusive. A remote listener still needs
+`allowRemote`. The CLI client uses `PILSNER_PASSWORD` only with a selected
+remote target.
+
+Reload preserves the active override. For rotation, give the new password
+to an ordinary `daemon restart`; omission or invalid input leaves the
+current worker running. A supervisor restart, including `--kill-terminals`,
+retains the existing verifier and accepts no replacement password. To return
+to the saved credential, stop the host then start without the override.
+Use `passwordFile` instead when deployment secrets must not enter the service
+manager's environment.
+
 When the daemon serves the browser app, the launch hint uses the page's
 own hostname and port. HTTPS pages always use a secure WebSocket.
 A single `X-Forwarded-Proto: https` from a trusted immediate peer also

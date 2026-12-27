@@ -99,7 +99,13 @@ pub(super) async fn reply(
             .collect();
     }
 
-    let password_configured = host.config.read().await.password_configured();
+    let (password_configured, managed_by_env) = {
+        let config = host.config.read().await;
+        (
+            config.password_configured(),
+            config.launch_password.is_some(),
+        )
+    };
     if !readable(host, principal, request) {
         return error(request, "access_denied", "Daemon status denied");
     }
@@ -111,7 +117,7 @@ pub(super) async fn reply(
             "startedAt":host.started_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             // Required by both pinned codecs; this native daemon has no Node executable.
             "nodePath":"",
-            "passwordConfigured":password_configured,"passwordManagedByEnv":false,
+            "passwordConfigured":password_configured,"passwordManagedByEnv":managed_by_env,
             "providers":providers,
         }),
     );

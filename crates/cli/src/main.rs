@@ -210,7 +210,12 @@ enum Daemon {
     #[command(alias = "foreground")]
     Run(daemon_lifecycle::Launch),
     #[command(hide = true)]
-    BackgroundWorker(daemon_lifecycle::Launch),
+    BackgroundWorker {
+        #[command(flatten)]
+        launch: daemon_lifecycle::Launch,
+        #[arg(long)]
+        password_from_stdin: bool,
+    },
     #[command(hide = true)]
     DesktopBridge(desktop_bridge::Options),
     /// Start the local daemon and wait until it is ready.
@@ -878,7 +883,7 @@ async fn execute(mut cli: Cli) -> Result<()> {
         Command::Daemon(Daemon::Run(launch)) => {
             return daemon_lifecycle::worker(home, cli.host.as_deref(), launch, false).await;
         }
-        Command::Daemon(Daemon::BackgroundWorker(launch)) => {
+        Command::Daemon(Daemon::BackgroundWorker { launch, .. }) => {
             return daemon_lifecycle::worker(home, cli.host.as_deref(), launch, true).await;
         }
         Command::Daemon(Daemon::Start(start)) => {
@@ -1286,9 +1291,33 @@ async fn connected(
     print_result(&result, cli.json);
     Ok(())
 }
+fn main() -> Result<std::process::ExitCode> {
+    let mut cli = Cli::parse();
+    let password = std::env::var_os("PILSNER_DAEMON_PASSWORD");
+    // SAFETY: the CLI is still single-threaded. Consume deployment credentials
+    // before constructing Tokio or starting any child processes.
+    unsafe {
+        std::env::remove_var("PILSNER_DAEMON_PASSWORD");
+        std::env::remove_var("PASEO_PASSWORD");
+        if matches!(
+            cli.command,
+            None | Some(Command::Daemon(
+                Daemon::Run(_)
+                    | Daemon::BackgroundWorker { .. }
+                    | Daemon::Start(_)
+                    | Daemon::Restart(_)
+            ))
+        ) {
+            std::env::remove_var("PILSNER_PASSWORD");
+        }
+    }
+    daemon_lifecycle::prepare(&mut cli, password)?;
+    run(cli)
+}
+
 #[tokio::main]
-async fn main() -> Result<std::process::ExitCode> {
-    match execute(Cli::parse()).await {
+async fn run(cli: Cli) -> Result<std::process::ExitCode> {
+    match execute(cli).await {
         Ok(()) => Ok(std::process::ExitCode::SUCCESS),
         Err(error) => match error.downcast::<output::RenderedError>() {
             Ok(error) => {
