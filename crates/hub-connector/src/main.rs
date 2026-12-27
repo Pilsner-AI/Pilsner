@@ -567,7 +567,7 @@ impl Connector {
             "requested mode or thinking option is not enabled locally",
         )?;
         ensure!(now() < job.deadline_ms, "job deadline has passed");
-        self.check_workspace(job).await?;
+        self.prepare_workspace(job).await?;
         let plan = attachments::Plan::new(self, job)?;
         let attachment_context = plan.as_ref().map(|plan| plan.context.clone());
         let prompt = match &attachment_context {
@@ -789,13 +789,13 @@ impl Connector {
         }
     }
 
-    async fn check_workspace(&self, job: &Job) -> Result<()> {
+    async fn inspect_workspace(&self, job: &Job) -> Result<Workspace> {
         let authorized: Workspace = self
             .cli(None, &["workspace", "inspect", "--", &job.workspace])
             .await?;
         require(
-            authorized.id == job.workspace && !authorized.archived,
-            "local workspace is not active",
+            authorized.id == job.workspace,
+            "daemon returned a different workspace",
         )?;
         if let Some(expected) = &job.expected_cwd {
             require(
@@ -805,15 +805,57 @@ impl Connector {
                 "local workspace directory does not match the authorized binding",
             )?;
         }
+        Ok(authorized)
+    }
+
+    async fn check_workspace(&self, job: &Job) -> Result<()> {
+        require(
+            !self.inspect_workspace(job).await?.archived,
+            "local workspace is not active",
+        )
+    }
+
+    async fn prepare_workspace(&self, job: &Job) -> Result<()> {
+        let workspace = self.inspect_workspace(job).await?;
+        let Some(id) = &job.agent_id else {
+            return require(!workspace.archived, "local workspace is not active");
+        };
+        let agent = self.inspect_agent(id, job).await?;
+        if workspace.archived || agent.archived {
+            require(
+                agent.status == "idle" && agent.session_id.is_some(),
+                "archived continuation does not have an idle provider session",
+            )?;
+            // Recheck the active Hub lease before mutating the registered workspace.
+            self.report(job, "running", None, false, None).await?;
+            if workspace.archived {
+                let _: Value = self
+                    .cli(None, &["workspace", "restore", "--", &workspace.id])
+                    .await?;
+            }
+            let agent = self.inspect_agent(id, job).await?;
+            if agent.archived {
+                self.report(job, "running", None, false, None).await?;
+                let _: Value = self.cli(None, &["agent", "restore", "--", id]).await?;
+            }
+            self.check_workspace(job).await?;
+            self.check_agent(id, job).await?;
+        }
         Ok(())
     }
 
-    async fn check_agent(&self, id: &str, job: &Job) -> Result<Agent> {
+    async fn inspect_agent(&self, id: &str, job: &Job) -> Result<Agent> {
         require(daemon_id(id, "agt_"), "invalid local agent ID")?;
         let agent: Agent = self.cli(None, &["agent", "inspect", id]).await?;
         require(agent.id == id, "daemon returned a different agent")?;
-        check_identity(&agent, job)?;
+        check_binding(&agent, job)?;
         self.check_settings(&agent, job)?;
+        Ok(agent)
+    }
+
+    async fn check_agent(&self, id: &str, job: &Job) -> Result<Agent> {
+        let agent = self.inspect_agent(id, job).await?;
+        require(!agent.archived, "local continuation agent is archived")?;
         Ok(agent)
     }
 
@@ -1095,6 +1137,11 @@ fn daemon_id(value: &str, prefix: &str) -> bool {
 }
 
 fn check_identity(agent: &Agent, job: &Job) -> Result<()> {
+    check_binding(agent, job)?;
+    require(!agent.archived, "local continuation agent is archived")
+}
+
+fn check_binding(agent: &Agent, job: &Job) -> Result<()> {
     require(
         daemon_id(&agent.id, "agt_")
             && agent.workspace_id == job.workspace
@@ -1103,8 +1150,7 @@ fn check_identity(agent: &Agent, job: &Job) -> Result<()> {
                 .agent
                 .model
                 .as_ref()
-                .is_none_or(|model| agent.model.as_ref() == Some(model))
-            && !agent.archived,
+                .is_none_or(|model| agent.model.as_ref() == Some(model)),
         "local agent does not match the authorized workspace and provider",
     )
 }

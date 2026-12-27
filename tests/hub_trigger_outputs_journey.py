@@ -140,6 +140,9 @@ run:
             request(origin,"/v1/organizations/demo/triggers/reply",key,yaml.encode(),method="PUT")
             executions = []
             for index in (1, 2):
+                if index == 2:
+                    cli("workspace", "archive", workspace)
+                    assert cli("workspace", "inspect", workspace)["archived"]
                 payload = json.dumps({"action":"created","repository":{"full_name":"demo/fixture"},
                     "issue":{"number":42},"sender":{"login":"alice"},"comment":{"id":index,"body":f"fixture {index}"}}).encode()
                 proof = hmac.new(secret.encode(), payload, hashlib.sha256).hexdigest()
@@ -152,6 +155,7 @@ run:
                     "--allow-provider","fixture-acp"],env=env,cwd=root,check=True,timeout=40)
                 detail = request(origin,f"/v1/organizations/demo/activity/runs/{run}",key)
                 assert detail["status"] == "succeeded", detail
+                assert not cli("workspace", "inspect", workspace)["archived"]
             first, follow = [json.loads((state / f"{run}.json").read_text()) for run in executions]
             assert follow["reuse"] and first["agent_id"] == follow["agent_id"]
             for data in (first, follow, cli("agent", "inspect", first["agent_id"]),
@@ -175,4 +179,4 @@ if __name__ == "__main__":
     else:
         with tempfile.TemporaryDirectory(prefix="hub-reply-outputs-") as temporary:
             exercise(Path(sys.argv[1]).resolve(strict=True), Path(temporary))
-        print("PASS: provider reply limits, required delivery, continuation, and execution affinity")
+        print("PASS: provider reply limits, required delivery, scoped archive recovery, and execution affinity")

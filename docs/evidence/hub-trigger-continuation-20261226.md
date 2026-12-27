@@ -21,6 +21,13 @@ fresh on another eligible worker. Hub interrupts an already claimed execution
 instead of reassigning it after an ambiguous local launch. The focused
 `trigger_worker_reassignment` fixtures exercise this on both storage engines.
 
+The connector can restore a scoped continuation's archived workspace. It
+checks the workspace grant, original agent, provider settings, idle session,
+and active Hub lease before restoring; a fresh launch cannot restore an
+archived workspace. The `hub_trigger_outputs_journey.py` fixture archives the
+workspace between two arrivals and verifies that the second uses the original
+provider session and its own reply budget.
+
 `ingress::chat_tests` sends signed synthetic Slack and Discord payloads. It
 checks worker and reply affinity, duplicate delivery, thread and account
 separation, and both the new default and the old `same_revision` mode.
@@ -32,8 +39,9 @@ uses a private container and a fresh database for each test.
 
 `TRIGGER-2ADBC15466A4` remains open. Hub still queues follow-ups while a run is
 active; the connector requires an idle provider session to resume. This does
-not establish busy steering, automatic unarchiving, the complete online
-provider selection and save policy, or required and maximum reply counts.
+not establish busy steering or the complete online provider selection and
+save policy. See [Hub trigger reply limits](hub-trigger-replies-20261227.md)
+for required and maximum reply counts.
 
 Use the absolute `/srv/meshify/.meshify-work/projects/pilsner/scripts/meshify-run`
 launcher with slot `wire180`, `PILSNER_OFFLINE=1`, `CARGO_PROFILE_DEV_DEBUG=0`,
