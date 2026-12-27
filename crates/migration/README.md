@@ -33,6 +33,11 @@ Leave `.pilsner-rollback-*` directories intact if you need the parked databases.
 The import recognizes both pinned releases in `docs/upstream.md`. It
 preserves host, project, workspace and agent IDs, recorded worktree placement,
 local ancestry, active root timeline rows, and queued prompts in source order.
+For a legacy agent without a workspace ID, import prefers the oldest exact
+directory match, then the deepest enclosing workspace, excluding the user's
+home and the filesystem root as parents. An active agent never inherits an
+archived workspace. This lookup uses only the original registry. A stale
+running or initializing agent without a session handle is imported closed.
 It does not access recorded working directories or worktrees. Missing workspace
 references become archived records. Duplicate project roots stop the import
 because the target requires unique project roots.

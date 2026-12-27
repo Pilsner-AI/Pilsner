@@ -8,7 +8,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs::File,
     io::BufReader,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 #[derive(Deserialize)]
@@ -31,6 +31,7 @@ struct ProjectName {
 #[serde(rename_all = "camelCase")]
 struct Workspace {
     workspace_id: String,
+    created_at: Option<String>,
     project_id: String,
     cwd: String,
     kind: String,
@@ -68,6 +69,7 @@ struct Agent {
     labels: HashMap<String, String>,
     config: Option<Value>,
     last_mode_id: Option<String>,
+    last_status: Option<String>,
     persistence: Option<Session>,
     runtime_info: Option<Session>,
 }
@@ -137,6 +139,56 @@ fn stable_id(prefix: &str, cwd: &str) -> String {
     )
 }
 
+// Only the source registry can own an unstamped legacy agent. In particular,
+// a recovery row created for a different orphan must never become its parent.
+#[derive(Default)]
+struct LegacyOwners {
+    live: HashMap<PathBuf, (String, String)>,
+    all: HashMap<PathBuf, (String, String)>,
+}
+
+impl LegacyOwners {
+    fn register(&mut self, workspace: &Workspace) {
+        let stamp = workspace.created_at.as_deref().unwrap_or("~");
+        let record = |index: &mut HashMap<PathBuf, (String, String)>| {
+            let entry = index
+                .entry(PathBuf::from(&workspace.cwd))
+                .or_insert_with(|| (stamp.to_owned(), workspace.workspace_id.clone()));
+            if stamp < entry.0.as_str() {
+                *entry = (stamp.to_owned(), workspace.workspace_id.clone());
+            }
+        };
+        record(&mut self.all);
+        if workspace.archived_at.is_none() {
+            record(&mut self.live);
+        }
+    }
+
+    fn resolve(&self, agent: &Agent, home: Option<&Path>) -> Option<String> {
+        let index = if agent.archived_at.is_some() {
+            &self.all
+        } else {
+            &self.live
+        };
+        let path = Path::new(&agent.cwd);
+        if let Some((_, id)) = index.get(path) {
+            return Some(id.clone());
+        }
+        // Do not follow links, inspect checkouts, or inherit a whole home or filesystem.
+        if !path.is_absolute()
+            || path
+                .components()
+                .any(|part| part == std::path::Component::ParentDir)
+        {
+            return None;
+        }
+        path.ancestors()
+            .skip(1)
+            .filter(|parent| parent.parent().is_some() && Some(*parent) != home)
+            .find_map(|parent| index.get(parent).map(|(_, id)| id.clone()))
+    }
+}
+
 pub fn import(
     snapshot: &Snapshot,
     tx: &Transaction<'_>,
@@ -171,7 +223,8 @@ pub fn import(
     }
 
     let mut workspaces = HashMap::new();
-    let mut by_cwd: HashMap<String, Vec<(String, bool)>> = HashMap::new();
+    let mut owners = LegacyOwners::default();
+    let home = std::env::home_dir();
     for ws in registry::<Workspace>(snapshot, "projects/workspaces.json")? {
         valid_key(&ws.workspace_id, "workspace ID")?;
         valid_key(&ws.cwd, "workspace directory")?;
@@ -207,10 +260,7 @@ pub fn import(
             ],
         )
         .context("insert Paseo workspace (its project must be present)")?;
-        by_cwd
-            .entry(ws.cwd.clone())
-            .or_default()
-            .push((ws.workspace_id.clone(), archived));
+        owners.register(&ws);
         workspaces.insert(ws.workspace_id, ws.cwd);
         report.workspaces += 1;
         report.worktrees += usize::from(kind == "worktree");
@@ -230,19 +280,10 @@ pub fn import(
 
     let mut recovered_workspace_count = 0usize;
     for agent in agents.values() {
-        let fallback = || {
-            let entries = by_cwd.get(&agent.cwd)?;
-            if let [(id, _)] = entries.as_slice() {
-                return Some(id.clone());
-            }
-            let mut active = entries.iter().filter(|(_, archived)| !archived);
-            let (id, _) = active.next()?;
-            active.next().is_none().then(|| id.clone())
-        };
         let workspace_id = agent
             .workspace_id
             .clone()
-            .or_else(fallback)
+            .or_else(|| owners.resolve(agent, home.as_deref()))
             .unwrap_or_else(|| stable_id("wks_paseo", &agent.cwd));
         valid_key(&workspace_id, "workspace ID")?;
         if let Some(cwd) = workspaces.get(&workspace_id) {
@@ -268,10 +309,6 @@ pub fn import(
                 params![workspace_id, project, agent.cwd],
             )?;
             workspaces.insert(workspace_id.clone(), agent.cwd.clone());
-            by_cwd
-                .entry(agent.cwd.clone())
-                .or_default()
-                .push((workspace_id.clone(), true));
             report.workspaces += 1;
             recovered_workspace_count += 1;
         }
@@ -292,19 +329,24 @@ pub fn import(
             .and_then(|v| v["thinkingOptionId"].as_str())
             .filter(|v| !v.trim().is_empty() && v.len() <= 512 && !v.chars().any(char::is_control));
         let resumable = compatible_session(agent);
-        tx.execute(
-            "INSERT INTO agents(id,workspace_id,provider,model,title,status,background,archived,created,updated,session_id,mode_id,thinking_option_id,archived_at,internal,labels)
-             VALUES (?1,?2,?3,?4,?5,'idle',?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
-            params![agent.id, workspace_id, agent.provider, model, name(agent.title.as_deref(), &agent.id),
-                agent.background || agent.internal, agent.archived_at.is_some() || agent.internal,
-                agent.created_at, agent.updated_at, resumable,mode,thinking,agent.archived_at,agent.internal,
-                serde_json::to_string(&agent.labels)?],
-        )?;
         let session = agent
             .persistence
             .as_ref()
             .and_then(|s| s.session_id.as_deref())
             .or_else(|| agent.runtime_info.as_ref()?.session_id.as_deref());
+        let status = match agent.last_status.as_deref() {
+            Some("closed") => "closed",
+            Some("running" | "initializing") if session.is_none() => "closed",
+            _ => "idle",
+        };
+        tx.execute(
+            "INSERT INTO agents(id,workspace_id,provider,model,title,status,background,archived,created,updated,session_id,mode_id,thinking_option_id,archived_at,internal,labels)
+             VALUES (?1,?2,?3,?4,?5,?16,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
+            params![agent.id, workspace_id, agent.provider, model, name(agent.title.as_deref(), &agent.id),
+                agent.background || agent.internal, agent.archived_at.is_some() || agent.internal,
+                agent.created_at, agent.updated_at, resumable,mode,thinking,agent.archived_at,agent.internal,
+                serde_json::to_string(&agent.labels)?,status],
+        )?;
         if let Some(session) = session.filter(|id| metadata_session_id(id)) {
             tx.execute(
                 "INSERT INTO paseo_import_agent_metadata VALUES (?1,?2,?3)",

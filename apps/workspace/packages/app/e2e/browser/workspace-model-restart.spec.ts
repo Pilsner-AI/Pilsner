@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { ChildProcess } from "node:child_process";
+import { execFileSync, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -414,22 +414,43 @@ async function fetchWorkspaceStatuses(
 }
 
 test.describe("Workspace model restart regressions", () => {
-  (rustHost ? test.skip : test)("browser-created same-cwd workspace preserves repaired restart status and migrated tab ownership", async ({
+  test("browser-created same-cwd workspace preserves repaired restart status and migrated tab ownership", async ({
     page,
     baseURL,
   }) => {
     test.setTimeout(90_000);
     const seeded = await seedRestartHome();
     const origin = new URL(baseURL ?? "http://localhost").origin;
-    const daemon = await startRestartDaemon({ paseoHome: seeded.paseoHome, origin });
-    const serverId = SERVER_ID;
-    const client = await connectRestartDaemonClient(daemon.port);
+    const password = rustHost ? "fixture-workspace-import" : undefined;
+    const importHome = rustHost ? mkdtempSync(path.join(tmpdir(), "paseo-e2e-import-")) : null;
+    let daemon: StartedDaemon | undefined;
+    let client: RestartDaemonClient | undefined;
 
     try {
-      await seedBrowserForDaemon(page, { serverId, port: daemon.port });
+      let serverId = SERVER_ID;
+      if (importHome) {
+        const binary = process.env.PILSNER_E2E_BINARY!;
+        const args = ["--home", importHome, "--json", "import", "paseo", "--source", seeded.paseoHome];
+        const run = () => JSON.parse(execFileSync(binary, args, { encoding: "utf8", timeout: 20_000 }));
+        const report = run();
+        expect(report).toMatchObject({ agents: 1, projects: 1, workspaces: 2 });
+        expect(run().source_snapshot).toEqual(report.source_snapshot);
+        const host = await startIsolatedHostDaemon("import-restart", { paseoHome: importHome, password });
+        daemon = host;
+        serverId = host.serverId;
+        client = await connectDaemonClient<RestartDaemonClient>({
+          port: host.port,
+          clientIdPrefix: "workspace-import",
+        });
+      } else {
+        daemon = await startRestartDaemon({ paseoHome: seeded.paseoHome, origin });
+        client = await connectRestartDaemonClient(daemon.port);
+      }
+      await seedBrowserForDaemon(page, { serverId, port: daemon.port, password });
+      const connected = client;
 
       await expect
-        .poll(() => fetchLegacyAgent(client))
+        .poll(() => fetchLegacyAgent(connected))
         .toMatchObject({
           id: LEGACY_AGENT_ID,
           workspaceId: seeded.workspaceA,
@@ -437,7 +458,7 @@ test.describe("Workspace model restart regressions", () => {
         });
 
       await expect
-        .poll(() => fetchWorkspaceStatuses(client, [seeded.workspaceA, seeded.workspaceB]))
+        .poll(() => fetchWorkspaceStatuses(connected, [seeded.workspaceA, seeded.workspaceB]))
         .toEqual({ [seeded.workspaceA]: "done", [seeded.workspaceB]: "done" });
 
       await page.goto(buildHostWorkspaceRoute(serverId, seeded.workspaceA));
@@ -479,7 +500,7 @@ test.describe("Workspace model restart regressions", () => {
 
       await expect
         .poll(() =>
-          fetchWorkspaceStatuses(client, [
+          fetchWorkspaceStatuses(connected, [
             seeded.workspaceA,
             seeded.workspaceB,
             createdWorkspaceId,
@@ -520,8 +541,9 @@ test.describe("Workspace model restart regressions", () => {
         .poll(() => getVisibleWorkspaceAgentTabIds(page), { timeout: 30_000 })
         .toContain(`workspace-tab-agent_${LEGACY_AGENT_ID}`);
     } finally {
-      await client.close().catch(() => undefined);
-      await daemon.close();
+      await client?.close().catch(() => undefined);
+      await daemon?.close();
+      if (importHome && !daemon) rmSync(importHome, { recursive: true, force: true });
       seeded.cleanup();
     }
   });

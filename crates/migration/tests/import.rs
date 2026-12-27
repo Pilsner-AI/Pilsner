@@ -168,6 +168,70 @@ fn db_fixture(source: &Path, uncheckpointed: bool) -> Connection {
 }
 
 #[test]
+fn backfills_only_unstamped_agents_against_the_original_registry() {
+    let root = TempDir::new().unwrap();
+    let options = fixture(root.path());
+    let source = &options.source_home;
+    let base = root.path().join("unmounted");
+    let nested = base.join("project");
+    let sibling = base.join("project-elsewhere");
+    let home = std::env::home_dir().unwrap();
+    let workspace = |id: &str, cwd: &Path, created: &str, archived: bool| {
+        json!({"workspaceId":id, "projectId":"prj_source", "kind":"directory",
+               "cwd":cwd, "displayName":id, "createdAt":created,
+               "archivedAt": archived.then_some(NOW)})
+    };
+    write(
+        source,
+        "projects/workspaces.json",
+        json!([
+            workspace("newer", &nested, "2026-02-01", false),
+            workspace("archived", &nested, "2025-01-01", true),
+            workspace("oldest_live", &nested, "2026-01-01", false),
+            workspace("parent", &base, "2024-01-01", false),
+            workspace("home", &home, "2023-01-01", false),
+        ]),
+    );
+    for (id, cwd, owner) in [
+        ("exact", nested.clone(), None),
+        ("explicit", nested.clone(), Some("newer")),
+        ("historic", nested.join("src"), None),
+        ("deep", nested.join("src/lib"), None),
+        ("other", sibling, None),
+        ("unowned", home.join("outside-projects"), None),
+    ] {
+        write(
+            source,
+            &format!("agents/{id}.json"),
+            json!({
+                "id":id,"cwd":cwd,"workspaceId":owner,"provider":"codex","createdAt":NOW,
+                "updatedAt":NOW,"lastStatus":"running","archivedAt":(id=="historic").then_some(NOW)
+            }),
+        );
+    }
+    let original = fixture_bytes(source);
+    migrate(&options).unwrap();
+    assert!(migrate(&options).unwrap().already_imported);
+    assert_eq!(original, fixture_bytes(source));
+    assert!(!base.exists());
+    let db = Connection::open(&options.destination).unwrap();
+    let owner = |id: &str| {
+        db.query_row(
+            "SELECT workspace_id FROM agents WHERE id=?1 AND status='closed'",
+            [id],
+            |r| r.get::<_, String>(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(owner("exact"), "oldest_live");
+    assert_eq!(owner("explicit"), "newer");
+    assert_eq!(owner("historic"), "archived");
+    assert_eq!(owner("deep"), "oldest_live");
+    assert_eq!(owner("other"), "parent");
+    assert!(owner("unowned").starts_with("wks_paseo_"));
+}
+
+#[test]
 fn imports_actual_records_and_live_committed_wal_without_source_changes_or_replay() {
     let root = TempDir::new().unwrap();
     let mut opts = fixture(root.path());
