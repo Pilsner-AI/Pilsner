@@ -34,19 +34,20 @@ local archive nor a green path-filtered workflow is the production release.
 
 ## 2026-12-27 candidate review
 
-Candidate package `pilsner-linux-x86_64-0.1.0-191020ff.tar.gz` was built from
+Candidate package `pilsner-linux-x86_64-0.2.0-beta.1-3234b1d9.tar.gz` was built from
 the Meshify release profile. SHA-256:
-`42c469827cedcf70dbceb4316511676f75d70298711eabad0cd44d5acabf5ddc`.
+`fa1f851ab15a163207ea88a762b827798e070638aae12e27f216114c429e3807`.
 All four test-key install, discovery, upgrade and rollback checks and
-the reproducible packaging check passed (`rc-221.log`). This revision
-includes authored triggers and schema 33. It predates the migration
-fixture refactor, picker and startup recovery changes. Use a fresh version
-and production signatures for public distribution.
+the reproducible packaging check passed (`rc-beta-228.log`). The separate
+offline signer hashed all 50,579,310 archive bytes. The release binary
+verified that envelope with a disposable key and reported the same
+installed version (`signer-rehearsal-228.log`). The archive predates
+the OpenCode import changes and has no production signature.
 
-The current ledger has 1,508 verified, 52 inventoried and 109 excluded rows.
-The independent export at `940cd6c0` passed 169 offline Community journeys
-and verified all 7,317 files before and after the build. A separate schema
-31 to 32 upgrade and rollback preserved the host ID and original operation receipt. See [progress](progress.md)
+The current ledger has 1,510 verified, 50 inventoried and 109 excluded rows.
+The independent export at `bcdfe7a7` passed 171 offline Community journeys
+and verified all 7,338 files before and after the build. A separate schema
+32 to 33 upgrade and rollback preserved the host ID and original operation receipt. See [progress](progress.md)
 for the later changes and integrated verification.
 The production verifier still blocks native platform, external integration and
 commercial qualification records for the current commit.

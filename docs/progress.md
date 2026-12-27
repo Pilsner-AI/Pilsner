@@ -1,5 +1,33 @@
 # Integration evidence
 
+## 2026-12-27 UTC: beta assembly and native session recovery
+
+- The beta at 3234b1d9 passed 1,095 Rust tests (50 ignored), formatting
+  and strict workspace Clippy (`host-beta-228.log`). Five locked graphs
+  resolved offline. See [the Linux archive](release-readiness.md).
+  The isolated bcdfe7a7 export passed 171 journeys with an unchanged set
+  of 7,338 checksums and 29 independent manifests (`community-226.log`).
+- The offline signer refused a changed digest, signing identity, clock
+  rollback and an unqualified release. Four private tests and strict
+  Clippy passed (`signer-tests-229.log`). The release CLI accepted the
+  exact candidate envelope. No production release key was used.
+- Chromium passed nine settings and help cases, including switching the
+  already loaded offline notes to Simplified Chinese. The app typecheck
+  and 51 notes and native version tests passed (`beta-notes-228.log`,
+  `web-check-228.log`). A direct Expo export reused the old compiled
+  client; rebuilding the client first restored automatic Observe
+  recovery in 819 ms (`web-relay-229.log`).
+- [Codex rewind](evidence/codex-loopback-222.md) displayed one fresh
+  reply on the same socket in three runs. The third later exposed a
+  separate delayed archive response. [OpenCode](evidence/web-227-opencode.md)
+  passed both real CLI/browser cases. The new CLI journey verified
+  checkout boundaries, no prompt, restart receipts and incomplete or
+  mixed history refusal. Strict Clippy and typechecking passed
+  (`opentest-230.log`, `types-opencode-229.log`).
+- [Android drafts](evidence/mobile-227.md) suggested files before provider
+  selection and retained the keyboard after insertion. [Electron](evidence/desktop-228.md)
+  refused access after guest re-registration without a new selection.
+
 ## 2026-12-27 UTC: delegated execution, reconnect and renewal
 
 - [Same-host delegation](evidence/delegation-220.md) passed three journeys,

@@ -658,6 +658,14 @@ or unsupported history leaves local rows intact. This does not import
 tool-rich transcripts, create missing sessions or recover other providers'
 external activity.
 
+With `provider: "opencode"`, a local owner can list and attach native
+OpenCode sessions at one registered checkout. Discovery filters the most
+recent 200 sessions by the exact directory. Import rechecks that directory
+against the exported session, requires complete paired text messages and
+valid parent handles, and rejects an outstanding revert. Each command is
+bounded to 10 seconds and 2 MiB. Receipt keys are scoped by provider.
+This path does not support host-wide discovery or new-workspace placement.
+
 The local owner can use `agent.import` with `provider: "codex"`, `sessionId`,
 an absolute `cwd`, and optional `labels` or a matching `workspaceId`. The
 graphical `import_agent_request` also accepts `providerId` and

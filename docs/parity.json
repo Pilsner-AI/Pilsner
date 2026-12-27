@@ -10530,9 +10530,13 @@
     "capability": "import-session.opencode.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/import-session.opencode.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/import-session.opencode.real.spec.ts",
+      "docs/evidence/web-227-opencode.md",
+      "tests/opencode_import_journey.py"
+    ]
   },
   {
     "id": "WEB-0AC0B44423EE",
@@ -13348,9 +13352,13 @@
     "capability": "opencode-model-switch.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/opencode-model-switch.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/opencode-model-switch.real.spec.ts",
+      "docs/evidence/web-227-opencode.md",
+      "tests/opencode_variant_journey.py"
+    ]
   },
   {
     "id": "WEB-D34C9777671E",

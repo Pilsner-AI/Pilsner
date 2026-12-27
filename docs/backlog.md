@@ -10,13 +10,13 @@ and desktop interactions, scoped cross-workspace delegation, provider
 qualification and public distribution. The owner-only graceful restart
 setting, usage cache isolation, worker-specific trigger deployment,
 subfolder Changes, and schema 32 to 33 rollback passed targeted checks.
-The independent Community export at 940cd6c0 passed 169 offline journeys
+The independent Community export at bcdfe7a7 passed 171 offline journeys
 after the locked Rust suite. The
 self-hosted runner verified cache population and submitted the dependency
 graph at 0b9e4b15. Refresh the full integrated jobs after the next changes.
 No long soak is scheduled.
 
-The integrated ledger has 1,508 verified, 52 inventoried and 109 excluded
+The integrated ledger has 1,510 verified, 50 inventoried and 109 excluded
 parity rows. The earlier Linux candidate archive is recorded in
 `docs/release-readiness.md`; production publication remains blocked until the
 remaining parity, native-platform, external-integration and commercial
