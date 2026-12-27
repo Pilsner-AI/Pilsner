@@ -57,10 +57,15 @@ pub async fn discard(root: &Path, blocked: &[PathBuf], paths: &[String]) -> Resu
         );
         let exists = file_path(root, path)?;
         ensure!(
-            exists == (status.code != ".D"),
+            exists != matches!(status.code.as_str(), ".D" | "D."),
             "Selected file state changed before discard"
         );
     }
+    let has_staged_deletion = selected.iter().any(|path| before[*path].code == "D.");
+    ensure!(
+        !has_staged_deletion || selected.iter().all(|path| before[*path].code != "??"),
+        "Discard staged deletions and untracked files separately"
+    );
     // Even with a pathspec, stash's index parent includes unrelated staged data.
     let staged = fact(
         root,
@@ -110,10 +115,72 @@ pub async fn discard(root: &Path, blocked: &[PathBuf], paths: &[String]) -> Resu
         "--",
     ];
     args.extend(selected.iter().copied());
-    fact(root, &args, RECOVERY_ERROR).await?;
-    verify(root, head, &selected, before, previous, &message)
+    let saved = fact(root, &args, RECOVERY_ERROR).await;
+    let needs_restore = saved.is_err();
+    if !has_staged_deletion {
+        saved?;
+    }
+    let stash = verify_recovery_stash(root, head, &selected, previous, &message)
         .await
-        .map_err(|_| anyhow::anyhow!(RECOVERY_ERROR))
+        .map_err(|_| anyhow::anyhow!(RECOVERY_ERROR))?;
+    if needs_restore {
+        restore_staged_deletion(root, git_dir, head, &selected, &before, &stash)
+            .await
+            .map_err(|_| anyhow::anyhow!(RECOVERY_ERROR))?;
+    }
+    let mut before = before;
+    before.retain(|path, _| !selected.contains(path.as_str()));
+    ensure!(statuses(root).await? == before, RECOVERY_ERROR);
+    Ok(())
+}
+
+async fn restore_staged_deletion(
+    root: &Path,
+    git_dir: &Path,
+    head: &str,
+    selected: &BTreeSet<&str>,
+    before: &BTreeMap<String, Status>,
+    stash: &str,
+) -> Result<()> {
+    // Some Git versions create the stash but fail to reset a path already
+    // deleted from the index. Restore only while the verified backup still
+    // matches the files and the failed command left the checkout untouched.
+    check_operation(git_dir).await?;
+    ensure!(
+        fact(
+            root,
+            &["rev-parse", "--verify", "HEAD^{commit}"],
+            RECOVERY_ERROR
+        )
+        .await?
+        .trim_end_matches(['\r', '\n'])
+            == head
+            && &statuses(root).await? == before,
+        RECOVERY_ERROR
+    );
+    for path in selected {
+        if file_path(root, path)? {
+            let saved = format!("{stash}:{path}");
+            let blob = fact(root, &["rev-parse", "--verify", &saved], RECOVERY_ERROR).await?;
+            let live = fact(
+                root,
+                &["hash-object", "--no-filters", "--", path],
+                RECOVERY_ERROR,
+            )
+            .await?;
+            ensure!(blob == live, RECOVERY_ERROR);
+        } else {
+            ensure!(
+                matches!(before[*path].code.as_str(), "D." | ".D"),
+                RECOVERY_ERROR
+            );
+        }
+    }
+    let source = format!("--source={head}");
+    let mut args = vec!["restore", &source, "--staged", "--worktree", "--"];
+    args.extend(selected.iter().copied());
+    fact(root, &args, RECOVERY_ERROR).await?;
+    Ok(())
 }
 
 fn selections(paths: &[String]) -> Result<BTreeSet<&str>> {
@@ -424,7 +491,7 @@ fn supported(status: &Status) -> bool {
     status.code == "??"
         || (matches!(
             status.code.as_str(),
-            "M." | ".M" | "MM" | ".D" | "A." | "AM"
+            "M." | ".M" | "MM" | ".D" | "D." | "A." | "AM"
         ) && status.submodule == "N..."
             && [
                 &status.before_mode,
@@ -459,14 +526,13 @@ async fn stash_tip(root: &Path) -> Result<Option<(String, String)>> {
     Ok(Some((oid.into(), subject.into())))
 }
 
-async fn verify(
+async fn verify_recovery_stash(
     root: &Path,
     head: &str,
     selected: &BTreeSet<&str>,
-    mut before: BTreeMap<String, Status>,
     previous: Option<(String, String)>,
     message: &str,
-) -> Result<()> {
+) -> Result<String> {
     let (stash, subject) = stash_tip(root)
         .await?
         .context("Git did not keep a recovery stash")?;
@@ -527,12 +593,7 @@ async fn verify(
             .eq(selected.iter().copied()),
         "Recovery stash does not match the selection"
     );
-    before.retain(|path, _| !selected.contains(path.as_str()));
-    ensure!(
-        statuses(root).await? == before,
-        "Git did not discard exactly the selected changes"
-    );
-    Ok(())
+    Ok(stash)
 }
 
 fn paths_overlap(a: &str, b: &str) -> bool {

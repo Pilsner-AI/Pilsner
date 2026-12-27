@@ -1432,8 +1432,16 @@ test("discarding a staged rename restores its source path", async ({ page }) => 
   expect(toggleTestId).not.toBeNull();
   const rowTestId = toggleTestId!.slice(0, -"-toggle".length);
   await renamedToggle.click({ button: "right" });
-  const confirmation = new Promise<void>((resolve) => {
+  const confirmation = new Promise<void>((resolve, reject) => {
     page.once("dialog", async (dialog) => {
+      try {
+        expect(dialog.message()).toContain("src/zz-renamed.ts");
+        expect(dialog.message()).toContain("src/rename-source.ts");
+      } catch (error) {
+        await dialog.dismiss();
+        reject(error);
+        return;
+      }
       await dialog.accept();
       resolve();
     });
@@ -1447,6 +1455,10 @@ test("discarding a staged rename restores its source path", async ({ page }) => 
   await expect
     .poll(() => readFile(path.join(workspace.repoPath, "src/rename-source.ts"), "utf8"))
     .toBe("export const renamed = true;\n");
+  expect(execFileSync("git", ["status", "--porcelain", "--", "src"], {
+    cwd: workspace.repoPath,
+    encoding: "utf8",
+  })).toBe(" M src/use-mounted-tab-set.ts\n");
 });
 
 test("discarding an untracked file removes it from the working tree", async ({ page }) => {

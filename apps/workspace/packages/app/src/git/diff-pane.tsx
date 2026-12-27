@@ -143,9 +143,12 @@ function useDiscardChangesAction({
   );
   const discardPath = useCallback(
     async (path: string, oldPath?: string) => {
+      const paths = oldPath && oldPath !== path ? [path, oldPath] : [path];
       const confirmed = await confirmDialog({
         title: t("workspace.fileActions.confirmRevert.title"),
-        message: t("workspace.fileActions.confirmRevert.message", { name: path }),
+        message: paths
+          .map((name) => t("workspace.fileActions.confirmRevert.message", { name }))
+          .join("\n"),
         confirmLabel: t("workspace.fileActions.confirmRevert.confirm"),
         cancelLabel: t("workspace.fileActions.confirmRevert.cancel"),
         destructive: true,
@@ -157,7 +160,7 @@ function useDiscardChangesAction({
         await discardChanges({
           serverId,
           cwd,
-          paths: oldPath ? [path, oldPath] : [path],
+          paths,
         });
       } catch (cause) {
         toast.error(

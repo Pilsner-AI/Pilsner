@@ -118,7 +118,27 @@ def exercise(binary, root, sdk):
     with FixtureHost(binary, home, env) as host:
         endpoint = host.start()
         workspace_id = register(repo)
+        rename_repo = root / "rename-checkout"
+        rename_repo.mkdir(mode=0o700)
+        source, destination, unrelated = "source[1].txt", "destination.txt", "unrelated.txt"
+        init(rename_repo, {source: b"original contents\n", unrelated: b"base\n"})
+        register(rename_repo)
+        git("mv", "--", source, destination, cwd=rename_repo)
+        (rename_repo / destination).write_bytes(b"changed after staging the rename\n")
+        (rename_repo / unrelated).write_bytes(b"unrelated unstaged change\n")
+        rename_status = git("status", "--porcelain=v1", "-z", cwd=rename_repo)
         with connect(endpoint) as wire:
+            request(wire, rename_repo, [destination])
+            request(wire, rename_repo, [source])
+            assert git("status", "--porcelain=v1", "-z", cwd=rename_repo) == rename_status
+            assert not git("stash", "list", cwd=rename_repo)
+            request(wire, rename_repo, [source, destination], success=True)
+            assert (rename_repo / source).read_bytes() == b"original contents\n"
+            assert not (rename_repo / destination).exists()
+            assert (rename_repo / unrelated).read_bytes() == b"unrelated unstaged change\n"
+            assert git("status", "--porcelain=v1", "-z", cwd=rename_repo) == b" M unrelated.txt\0"
+            assert git("show", f"stash@{{0}}^2:{destination}", cwd=rename_repo) == b"original contents\n"
+            assert git("show", f"stash@{{0}}:{destination}", cwd=rename_repo) == b"changed after staging the rename\n"
             before = snapshot()
             request(wire, repo, selected)
             assert snapshot() == before, "Refusal with unrelated staged data changed checkout state"
