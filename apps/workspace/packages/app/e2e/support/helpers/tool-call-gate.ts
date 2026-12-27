@@ -50,8 +50,8 @@ function replaceToolCallStatus(message: WebSocketMessage, status: string): strin
   return JSON.stringify(envelope);
 }
 
-export async function gateSecondToolCall(page: Page, agentId: string) {
-  let firstCallId: string | null = null;
+export async function gateSecondToolCall(page: Page, agentId: string, completedBeforePause = 1) {
+  const completed = new Set<string>();
   let secondCallId: string | null = null;
   let secondRunningMessage: WebSocketMessage | null = null;
   let pauseAfterSecondRunning = false;
@@ -86,13 +86,11 @@ export async function gateSecondToolCall(page: Page, agentId: string) {
         return;
       }
 
-      if (!firstCallId) {
-        firstCallId = toolCall.callId;
-      }
-      if (toolCall.callId === firstCallId) {
+      if (completed.size < completedBeforePause || completed.has(toolCall.callId)) {
         ws.send(message);
         if (toolCall.status === "completed") {
-          resolveFirstCompleted();
+          completed.add(toolCall.callId);
+          if (completed.size === completedBeforePause) resolveFirstCompleted();
         }
         return;
       }

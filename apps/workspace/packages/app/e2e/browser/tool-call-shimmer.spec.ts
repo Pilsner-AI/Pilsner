@@ -48,11 +48,11 @@ test("measures an overview heading that becomes loading after its idle mount", a
   const agent = await seedMockAgentWorkspace({
     repoPrefix: "tool-call-shimmer-",
     title: "Tool-call shimmer",
-    model: "ten-second-stream",
+    model: process.env.PILSNER_E2E_BINARY ? "tool-overview-stream" : "ten-second-stream",
   });
 
   try {
-    const gate = await gateSecondToolCall(page, agent.agentId);
+    const gate = await gateSecondToolCall(page, agent.agentId, 2);
     await openAgentRoute(page, {
       workspaceId: agent.workspaceId,
       agentId: agent.agentId,
