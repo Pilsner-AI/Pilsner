@@ -1,14 +1,19 @@
 import { expect, type Locator, type Page } from "@playwright/test";
-import { gotoAppShell, openSettings } from "./app";
+import { gotoAppShell } from "./app";
 import { openSettingsSection } from "./settings";
 
 /** Settings → Shortcuts, opened through the sidebar like a user would. */
 export async function openShortcutSettings(page: Page): Promise<void> {
   await gotoAppShell(page);
-  await expect(page.getByTestId("sidebar-search")).toBeVisible({ timeout: 30_000 });
+  const menu = page.getByRole("button", { name: "Open menu", exact: true });
+  const search = page.getByTestId("sidebar-search");
+  await expect(menu.or(search).filter({ visible: true }).first()).toBeVisible({ timeout: 30_000 });
+  if (await menu.isVisible()) await menu.click();
+  await expect(search).toBeVisible();
   // A hardware keyboard has to be detected before Settings lists shortcuts.
   await page.keyboard.press("Shift");
-  await openSettings(page);
+  await page.getByTestId("sidebar-settings").filter({ visible: true }).first().click();
+  await expect(page).toHaveURL(/\/settings(?:\/general)?$/);
   await openSettingsSection(page, "shortcuts");
 }
 

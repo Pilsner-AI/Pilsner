@@ -20,58 +20,59 @@ function explorerBackquoteRow(page: Page) {
 }
 
 test.describe("Settings → Shortcuts capture", () => {
-  test("refuses a key that can never fire, warns on a collision and lets the user's choice win", async ({
-    page,
-  }) => {
-    await openShortcutSettings(page);
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    test(`captures, warns about and dispatches shortcuts at ${viewport.width}px`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await openShortcutSettings(page);
 
-    await test.step("refuses a plain key for a shortcut that only works while typing", async () => {
-      await startRebinding(page, MODE_CYCLE);
-      await pressCapturedKeys(page, "Shift+M");
+      await test.step("refuses a plain key for a shortcut that only works while typing", async () => {
+        await startRebinding(page, MODE_CYCLE);
+        await pressCapturedKeys(page, "Shift+M");
 
-      const row = shortcutRow(page, MODE_CYCLE);
-      await expect(row.getByRole("alert")).toHaveText(
-        "This shortcut works while typing, so it needs Ctrl, Cmd or Alt.",
-      );
-      await expect(row.getByText("End with a number from 1 to 9.")).toBeHidden();
-      await expect(row.getByRole("button", { name: "Done" })).toBeDisabled();
+        const row = shortcutRow(page, MODE_CYCLE);
+        await expect(row.getByRole("alert")).toHaveText(
+          "This shortcut works while typing, so it needs Ctrl, Cmd or Alt.",
+        );
+        await expect(row.getByText("End with a number from 1 to 9.")).toBeHidden();
+        await expect(row.getByRole("button", { name: "Done" })).toBeDisabled();
 
-      await pressCapturedKeys(page, "Backspace", "Control+M");
-      await expect(row.getByRole("alert")).toBeHidden();
-      await expect(row.getByRole("button", { name: "Done" })).toBeEnabled();
+        await pressCapturedKeys(page, "Backspace", "Control+M");
+        await expect(row.getByRole("alert")).toBeHidden();
+        await expect(row.getByRole("button", { name: "Done" })).toBeEnabled();
 
-      await cancelRebinding(page, MODE_CYCLE);
-      await expect(row.getByText("Press shortcut...")).toBeHidden();
+        await cancelRebinding(page, MODE_CYCLE);
+        await expect(row.getByText("Press shortcut...")).toBeHidden();
+      });
+
+      await test.step("warns on a collision on both rows and still saves", async () => {
+        await startRebinding(page, COMMAND_CENTER);
+        await pressCapturedKeys(page, "Control+Backquote");
+        await expect(shortcutRow(page, COMMAND_CENTER)).toContainText(
+          `Also used by ${EXPLORER_SIDEBAR}`,
+        );
+        await saveRebinding(page, COMMAND_CENTER);
+
+        await expect(shortcutRow(page, COMMAND_CENTER)).toContainText(
+          `Also used by ${EXPLORER_SIDEBAR}`,
+        );
+        await expect(shortcutRow(page, EXPLORER_SIDEBAR)).toHaveCount(2);
+        await expect(
+          page.getByRole("button", { name: `Actions for ${EXPLORER_SIDEBAR} (1/2, Ctrl+E)` }),
+        ).toBeVisible();
+        await expect(
+          page.getByRole("button", { name: `Actions for ${EXPLORER_SIDEBAR} (2/2, Ctrl+\`)` }),
+        ).toBeVisible();
+        await expect(explorerBackquoteRow(page)).toContainText(`Also used by ${COMMAND_CENTER}`);
+        await expect(
+          shortcutRow(page, EXPLORER_SIDEBAR).filter({ hasNotText: "`" }),
+        ).not.toContainText("Also used by");
+      });
+
+      await test.step("runs the user's shortcut, not the default it shares keys with", async () => {
+        await page.keyboard.press("Control+Backquote");
+
+        await expect(page.getByTestId("command-center-panel")).toBeVisible();
+      });
     });
-
-    await test.step("warns on a collision on both rows and still saves", async () => {
-      await startRebinding(page, COMMAND_CENTER);
-      await pressCapturedKeys(page, "Control+Backquote");
-      await expect(shortcutRow(page, COMMAND_CENTER)).toContainText(
-        `Also used by ${EXPLORER_SIDEBAR}`,
-      );
-      await saveRebinding(page, COMMAND_CENTER);
-
-      await expect(shortcutRow(page, COMMAND_CENTER)).toContainText(
-        `Also used by ${EXPLORER_SIDEBAR}`,
-      );
-      await expect(shortcutRow(page, EXPLORER_SIDEBAR)).toHaveCount(2);
-      await expect(
-        page.getByRole("button", { name: `Actions for ${EXPLORER_SIDEBAR} (1/2, Ctrl+E)` }),
-      ).toBeVisible();
-      await expect(
-        page.getByRole("button", { name: `Actions for ${EXPLORER_SIDEBAR} (2/2, Ctrl+\`)` }),
-      ).toBeVisible();
-      await expect(explorerBackquoteRow(page)).toContainText(`Also used by ${COMMAND_CENTER}`);
-      await expect(
-        shortcutRow(page, EXPLORER_SIDEBAR).filter({ hasNotText: "`" }),
-      ).not.toContainText("Also used by");
-    });
-
-    await test.step("runs the user's shortcut, not the default it shares keys with", async () => {
-      await page.keyboard.press("Control+Backquote");
-
-      await expect(page.getByTestId("command-center-panel")).toBeVisible();
-    });
-  });
+  }
 });

@@ -111,7 +111,19 @@ function resolveWithCustomWebOverlay(context, moduleName, platform) {
   return defaultResolveRequest(context, moduleName, platform);
 }
 
+// CodeMirror extensions use class identity. Resolve ESM and CommonJS callers
+// to one copy so Vim and the source editor cannot load different classes.
+const codeMirrorSingletons = Object.fromEntries(
+  ["@codemirror/state", "@codemirror/view"].map((name) => [
+    name,
+    path.join(path.dirname(require.resolve(name)), "index.js"),
+  ]),
+);
+
 config.resolver.resolveRequest = (context, moduleName, platform) => {
+  if (platform === "web" && Object.hasOwn(codeMirrorSingletons, moduleName)) {
+    return defaultResolveRequest(context, codeMirrorSingletons[moduleName], platform);
+  }
   if (
     isWatchdogBuild &&
     platform === "android" &&
