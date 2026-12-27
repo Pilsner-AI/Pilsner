@@ -437,7 +437,7 @@ elif provider == "opencode":
                 print(f"fixture/{model}")
                 print(json.dumps({"id": model, "providerID": "fixture", "variants": variants}))
             sys.exit(0)
-        prefix = ["run-wrapper", "run", "--format", "json"]
+        prefix = ["run-wrapper", "run", "--format", "json", "--dir", os.getcwd()]
         model = ["--model", "fixture/with-variant"]
         prompt = ["--", "--fixture-prompt"]
         resume = ["--session", "oc123"]
@@ -453,7 +453,7 @@ elif provider == "opencode":
         out({"type": "text", "sessionID": "oc123", "part": {"text": "hello"}})
         out({"type": "step_finish", "sessionID": "oc123"})
         sys.exit(0)
-    assert argv == ["run", "--format", "json", "--", "hello"]
+    assert argv == ["run", "--format", "json", "--dir", os.getcwd(), "--", "hello"]
     out({"type": "step_start", "sessionID": "oc123"})
     if os.environ.get("FIXTURE_USAGE"):
         part = {"id": "s1", "cost": 0.01, "tokens": {"input": 20, "output": 3, "reasoning": 2, "cache": {"read": 50, "write": 1}}}

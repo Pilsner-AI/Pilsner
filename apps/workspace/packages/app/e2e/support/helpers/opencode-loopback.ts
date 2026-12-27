@@ -79,7 +79,7 @@ export async function startOpenCodeLoopback({ warmCatalog = true } = {}) {
   const address = backend.address();
   if (!address || typeof address === "string") throw new Error("Missing loopback model port");
   const environment = {
-    NODE_ENV: "development",
+    NODE_ENV: "development" as const,
     XDG_CONFIG_HOME: path.join(root, "config"),
     XDG_CACHE_HOME: path.join(root, "cache"),
     XDG_STATE_HOME: path.join(root, "state"),
