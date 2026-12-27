@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 import type { SeededWorkspace } from "./seed-client";
+import { createRustSubagent } from "./subagents";
 
 /**
  * Starts a background agent the way a plugin helper does: in the workspace, under a parent,
@@ -10,17 +11,23 @@ export async function startBackgroundAgent(
   workspace: Pick<SeededWorkspace, "client" | "repoPath" | "workspaceId">,
   input: { parentId: string; title: string },
 ): Promise<{ id: string }> {
-  const agent = await workspace.client.createAgent({
-    provider: "mock",
-    cwd: workspace.repoPath,
-    workspaceId: workspace.workspaceId,
-    title: input.title,
-    modeId: "load-test",
-    model: "ten-second-stream",
-    initialPrompt: "classify the last turn",
-    labels: { [PARENT_AGENT_ID_LABEL]: input.parentId },
-    background: true,
-  });
+  const agent = process.env.PILSNER_E2E_BINARY
+    ? await createRustSubagent(workspace, {
+        ...input,
+        initialPrompt: "classify the last turn",
+        background: true,
+      })
+    : await workspace.client.createAgent({
+        provider: "mock",
+        cwd: workspace.repoPath,
+        workspaceId: workspace.workspaceId,
+        title: input.title,
+        modeId: "load-test",
+        model: "ten-second-stream",
+        initialPrompt: "classify the last turn",
+        labels: { [PARENT_AGENT_ID_LABEL]: input.parentId },
+        background: true,
+      });
   await workspace.client.waitForAgentUpsert(agent.id, (snapshot) => snapshot.status === "running");
   return { id: agent.id };
 }

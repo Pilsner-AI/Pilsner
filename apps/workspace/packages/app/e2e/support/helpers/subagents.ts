@@ -71,36 +71,16 @@ export async function seedParentWithSubagent(
 /** Seeds an idle Paseo subagent of an existing agent in the same workspace. */
 export async function seedSubagent(
   workspace: Pick<SeededWorkspace, "client" | "repoPath" | "workspaceId">,
-  input: { parentId: string; title: string },
+  input: { parentId: string; title: string; thinkingOptionId?: string },
 ): Promise<{ id: string; title: string }> {
-  const binary = process.env.PILSNER_E2E_BINARY;
-  if (binary) {
-    const home = process.env.E2E_PASEO_HOME;
-    if (!home) throw new Error("Missing isolated host home");
-    // Rust authorizes the relationship at creation and refuses forged labels.
-    const { stdout } = await promisify(execFile)(
-      binary,
-      [
-        "--home", home, "--json", "rpc", "mcp.agent.create",
-        JSON.stringify({
-          workspace: workspace.workspaceId,
-          agent: input.parentId,
-          args: {
-            provider: "mock/ten-second-stream",
-            title: input.title,
-            initialPrompt: "Finish the synthetic child",
-            settings: { modeId: "load-test" },
-            notifyOnFinish: false,
-          },
-        }),
-      ],
-      { cwd: workspace.repoPath, timeout: 15_000 },
-    );
-    const result = JSON.parse(stdout);
-    expect(result).toMatchObject({ agentId: expect.any(String), parentAgentId: input.parentId });
-    const settled = await workspace.client.waitForFinish(result.agentId, 30_000);
+  if (process.env.PILSNER_E2E_BINARY) {
+    const child = await createRustSubagent(workspace, {
+      ...input,
+      initialPrompt: "Finish the synthetic child",
+    });
+    const settled = await workspace.client.waitForFinish(child.id, 30_000);
     expect(settled.status).toBe("idle");
-    return { id: result.agentId, title: input.title };
+    return child;
   }
   const child = await workspace.client.createAgent({
     provider: "mock",
@@ -109,11 +89,53 @@ export async function seedSubagent(
     title: input.title,
     modeId: "load-test",
     model: "ten-second-stream",
+    thinkingOptionId: input.thinkingOptionId,
     labels: {
       [PARENT_AGENT_ID_LABEL]: input.parentId,
     },
   });
   return { id: child.id, title: input.title };
+}
+
+/** Uses the host to authorize parentage, rather than injecting a reserved label. */
+export async function createRustSubagent(
+  workspace: Pick<SeededWorkspace, "repoPath" | "workspaceId">,
+  input: {
+    parentId: string;
+    title: string;
+    initialPrompt: string;
+    model?: string;
+    thinkingOptionId?: string;
+    background?: boolean;
+    notifyOnFinish?: boolean;
+  },
+): Promise<{ id: string; title: string }> {
+  const binary = process.env.PILSNER_E2E_BINARY;
+  const home = process.env.E2E_PASEO_HOME;
+  if (!binary || !home) throw new Error("Missing isolated Rust host");
+  const { stdout } = await promisify(execFile)(
+    binary,
+    [
+      "--home", home, "--json", "rpc", "mcp.agent.create",
+      JSON.stringify({
+        workspace: workspace.workspaceId,
+        agent: input.parentId,
+        args: {
+          workspaceId: workspace.workspaceId,
+          provider: `mock/${input.model ?? "ten-second-stream"}`,
+          title: input.title,
+          initialPrompt: input.initialPrompt,
+          settings: { modeId: "load-test", thinkingOptionId: input.thinkingOptionId },
+          background: input.background,
+          notifyOnFinish: input.notifyOnFinish ?? false,
+        },
+      }),
+    ],
+    { cwd: workspace.repoPath, timeout: 15_000 },
+  );
+  const result = JSON.parse(stdout);
+  expect(result).toMatchObject({ agentId: expect.any(String), parentAgentId: input.parentId });
+  return { id: result.agentId, title: input.title };
 }
 
 export async function seedParentWithCrossWorkspaceSubagent(

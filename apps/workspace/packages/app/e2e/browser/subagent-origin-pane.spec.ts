@@ -14,7 +14,8 @@ import {
   seedParentWithSubagent,
 } from "../support/helpers/subagents";
 
-test.use({ e2eInjectPaseoTools: true });
+const rustHost = Boolean(process.env.PILSNER_E2E_BINARY);
+test.use({ e2eInjectPaseoTools: !rustHost });
 
 const SETTINGS_KEY = "@pilsner:app-settings";
 
@@ -188,6 +189,7 @@ test("a preferred chat file link still opens beside its right-pane agent", async
 test("MCP delegates to self and B and opens both qualified children in ordinary conversations", async ({
   page,
 }) => {
+  test.skip(rustHost, "Rust MCP creation is scoped to the caller workspace");
   const fleet = await delegateFleetThroughMcp();
   let appSockets = 0;
   let routeOpens = 0;
@@ -318,6 +320,7 @@ async function openFleetChild(
 }
 
 test("a directly connected B opens and archives its MCP child from A's track", async ({ page }) => {
+  test.skip(rustHost, "Rust MCP creation is scoped to the caller workspace");
   const fleet = await delegateFleetThroughMcp();
   try {
     await openFleetParentWithDirectB(page, fleet);
@@ -344,6 +347,7 @@ test("a directly connected B opens and archives its MCP child from A's track", a
 test("an unavailable B child opens its cached workspace with existing reconnecting behavior", async ({
   page,
 }) => {
+  test.skip(rustHost, "Rust MCP creation is scoped to the caller workspace");
   const fleet = await delegateFleetThroughMcp();
   try {
     await openFleetParentWithDirectB(page, fleet);
