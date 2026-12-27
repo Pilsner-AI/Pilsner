@@ -1,5 +1,26 @@
 # Integration evidence
 
+## 2026-12-27 UTC: migration ownership, native rewinds and checkout authority
+
+- [Legacy workspace migration](evidence/legacy-ownership-231.md) passed the two
+  Chromium cases including the legacy JSON import, restart and a third
+  same-directory workspace. The original profile remained unchanged.
+- [Codex](evidence/codex-loopback-222.md) wrote a tracked file via its real
+  native tool, kept it across rewind and resumed the expected history.
+  [OpenCode](evidence/web-227-opencode.md) restored both files and history
+  and refused a newer manual edit. The second integrated OpenCode case
+  refused restoring over a nested checkout without changing the session.
+  Both use loopback inference and isolated vendor profiles.
+- [Named remote transfers](evidence/browser-changes-230.md) and the
+  [desktop watchdog](evidence/desktop-229.md) passed focused checks.
+  The integrated workspace passed strict Clippy, the import, rewind and
+  forge journeys, and client typechecking (combined-232.log, rewr-233.log,
+  native-rewind-233.log and types-234.log).
+- GitHub Core 160964301869 and the independent export 51a927e1 reached
+  the same outdated OpenCode argv assertion. The corrected provider-log
+  journey passed on the unchanged exported executable (frozen-233.log).
+  The ff7814fa dependency graph was submitted by run 52057983487.
+
 ## 2026-12-27 UTC: beta assembly and native session recovery
 
 - The beta at 3234b1d9 passed 1,095 Rust tests (50 ignored), formatting

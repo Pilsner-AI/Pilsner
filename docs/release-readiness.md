@@ -44,7 +44,7 @@ verified that envelope with a disposable key and reported the same
 installed version (`signer-rehearsal-228.log`). The archive predates
 the OpenCode import changes and has no production signature.
 
-The current ledger has 1,510 verified, 50 inventoried and 109 excluded rows.
+The current ledger has 1,513 verified, 47 inventoried and 109 excluded rows.
 The independent export at `bcdfe7a7` passed 171 offline Community journeys
 and verified all 7,338 files before and after the build. A separate schema
 32 to 33 upgrade and rollback preserved the host ID and original operation receipt. See [progress](progress.md)

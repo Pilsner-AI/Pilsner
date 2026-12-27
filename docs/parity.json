@@ -10446,9 +10446,13 @@
     "capability": "rewind-flow.codex.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/rewind-flow.codex.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-real-codex-lifecycle.mjs",
+      "tests/codex_loopback_model.py",
+      "docs/evidence/codex-loopback-222.md"
+    ]
   },
   {
     "id": "WEB-04305F184EE4",
@@ -10775,9 +10779,12 @@
     "capability": "rewind-flow.opencode.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/rewind-flow.opencode.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/rewind-flow.opencode.real.spec.ts",
+      "docs/evidence/web-227-opencode.md"
+    ]
   },
   {
     "id": "WEB-14E15FCF399A",
@@ -13702,9 +13709,14 @@
     "capability": "workspace-model-restart.spec.ts",
     "source": "paseo/packages/app/e2e/browser/workspace-model-restart.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/workspace-model-restart.spec.ts",
+      "crates/migration/tests/import.rs",
+      "docs/evidence/legacy-ownership-231.md",
+      "docs/evidence/browser-wait-model-restart-209.md"
+    ]
   },
   {
     "id": "WEB-F2E0DC815F16",
