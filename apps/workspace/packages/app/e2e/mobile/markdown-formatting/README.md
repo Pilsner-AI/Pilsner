@@ -38,6 +38,15 @@ With this fixture open in an Android Agent Device session, run:
 node packages/app/e2e/mobile/markdown-formatting/android.mjs <session>
 ```
 
+On the isolated Pilsner emulator, use the SDK driver instead of Agent Device
+if the fixture is already visible:
+
+```sh
+PILSNER_ANDROID_DRIVER=adb ANDROID_SERIAL=emulator-5582 node packages/app/e2e/mobile/markdown-formatting/android.mjs
+```
+
+The SDK path requires the Pilsner development package to be in front.
+
 The runner switches to paragraphs with long inline code at a fixed 300 dp width.
 It compares the native Markdown host’s bottom with its last TextView’s bottom,
 then repeats in compact mode and after restoring regular text. More than one
