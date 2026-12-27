@@ -395,6 +395,7 @@ async fn authenticate(
         "uploadedImageAttachments":cfg!(unix),
         "diffSubscription":hello["capabilities"]["binary_chunking_v1"]==true,
         "checkoutDiffAll":true,
+        "checkoutDiscardChanges":true,
         "checkoutRefresh":true,
         "forgeSearch":true,
         "githubCheckDetails":true,
