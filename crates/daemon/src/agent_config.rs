@@ -155,6 +155,18 @@ impl Host {
         }
         if let Some(value) = fields.get("thinkingOptionId") {
             next.thinking_option_id = choice(value)?;
+        } else if next.model != original.model
+            && self
+                .config
+                .read()
+                .await
+                .catalog
+                .enabled_adapter(&next.provider)
+                == Some(pilsner_catalog::Adapter::Opencode)
+        {
+            // Native OpenCode variants belong to a single model. A model-only
+            // change selects the new model's default rather than reusing one.
+            next.thinking_option_id = None;
         }
         for key in ["featureValues", "options"] {
             if let Some(value) = fields.get(key) {
