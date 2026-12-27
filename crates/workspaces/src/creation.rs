@@ -18,7 +18,9 @@ use tokio::{fs, io::AsyncWriteExt, sync::Mutex};
 
 static PREPARE: Mutex<()> = Mutex::const_new(());
 static ACTIVE_SETUP: LazyLock<SyncMutex<HashSet<PathBuf>>> = LazyLock::new(Default::default);
-const MAX_RECORD: u64 = 32 * 1024;
+const MAX_RECORD: u64 = 64 * 1024;
+const SETUP_LOG_BYTES: usize = 3072;
+const SETUP_LOG_COMMANDS: usize = 16;
 const TRUST_REQUIRED: &str = "Worktree setup requires a trusted repository";
 const SETUP_INTERRUPTED: &str =
     "Worktree setup was interrupted; inspect the checkout before running setup manually";
@@ -92,6 +94,8 @@ pub struct PreparedWorktree {
     pub branch: String,
     pub base_ref: String,
     pub setup: SetupState,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub setup_commands: Vec<Value>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -189,7 +193,12 @@ pub async fn prepare_worktree(
     save(&file, &record).await?;
     drop(lock);
 
-    let setup = run_setup(&repo, &record.worktree.path, trusted).await;
+    let mut latest = Vec::new();
+    let setup = run_setup(&repo, &record.worktree.path, trusted, |commands| {
+        latest = commands.to_vec();
+    })
+    .await;
+    record.worktree.setup_commands = latest;
     finish_setup(&file, record, active, setup).await
 }
 
@@ -252,12 +261,37 @@ pub struct ReservedSetup {
 
 impl ReservedSetup {
     pub async fn run(self) -> Result<PreparedWorktree> {
+        self.run_observed(|_| {}).await
+    }
+
+    pub async fn run_observed(
+        mut self,
+        mut observe: impl FnMut(&[Value]) + Send,
+    ) -> Result<PreparedWorktree> {
         let setup = async {
             verify_setup_checkout(&self.parent, &self.record).await?;
-            run_setup(&self.record.repo, &self.record.worktree.path, true).await
+            let mut latest = Vec::new();
+            let setup = run_setup(
+                &self.record.repo,
+                &self.record.worktree.path,
+                true,
+                |commands| {
+                    latest = commands.to_vec();
+                    observe(commands);
+                },
+            )
+            .await;
+            Ok::<_, anyhow::Error>((setup, latest))
         }
         .await;
-        finish_setup(&self.file, self.record, self.active, setup).await
+        let result = match setup {
+            Ok((result, latest)) => {
+                self.record.worktree.setup_commands = latest;
+                result
+            }
+            Err(error) => Err(error),
+        };
+        finish_setup(&self.file, self.record, self.active, result).await
     }
 }
 
@@ -493,6 +527,7 @@ async fn plan_change_request(
             setup: SetupState::Blocked {
                 reason: "Automatic setup is disabled for change request checkouts".into(),
             },
+            setup_commands: Vec::new(),
         },
         commit,
         false,
@@ -612,6 +647,7 @@ async fn plan(
             branch,
             base_ref,
             setup: SetupState::Running,
+            setup_commands: Vec::new(),
         },
         target,
         create_branch,
@@ -778,7 +814,12 @@ async fn save(path: &Path, record: &Record) -> Result<()> {
     result
 }
 
-async fn run_setup(repo: &Path, path: &Path, trusted: bool) -> Result<SetupState> {
+async fn run_setup(
+    repo: &Path,
+    path: &Path,
+    trusted: bool,
+    mut observe: impl FnMut(&[Value]) + Send,
+) -> Result<SetupState> {
     let report = config::read(path).await?;
     if !trusted {
         return Ok(
@@ -805,6 +846,8 @@ async fn run_setup(repo: &Path, path: &Path, trusted: bool) -> Result<SetupState
         ("PASEO_SOURCE_CHECKOUT_PATH", repo),
         ("PASEO_WORKTREE_PATH", path),
     ]);
+    let mut summaries = Vec::new();
+    let mut remaining = SETUP_LOG_BYTES;
     let setup = async {
         for (index, command) in commands.iter().enumerate() {
             let (program, args) = if cfg!(windows) {
@@ -812,13 +855,50 @@ async fn run_setup(repo: &Path, path: &Path, trusted: bool) -> Result<SetupState
             } else {
                 ("/bin/sh", vec!["-c", command.as_str()])
             };
-            let result = crate::scripts::execute(
+            let visible = summaries.len() < SETUP_LOG_COMMANDS;
+            let mut log = Vec::new();
+            let mut sent = None;
+            let started = std::time::Instant::now();
+            if visible {
+                summaries.push(
+                    json!({"index":index+1,"command":format!("Setup command {}",index+1),
+                    "log":"","status":"running","exitCode":null}),
+                );
+            }
+            let result = crate::scripts::run_observed(
                 path,
-                "script.run",
                 json!({"program":program,"args":args,"env":env,"trusted":true}),
+                |chunk| {
+                    if !visible || log.len() == remaining {
+                        return;
+                    }
+                    let keep = (remaining - log.len()).min(chunk.len());
+                    log.extend_from_slice(&chunk[..keep]);
+                    if sent.is_none_or(|at: std::time::Instant| at.elapsed().as_millis() >= 100) {
+                        summaries[index]["log"] = json!(String::from_utf8_lossy(&log));
+                        observe(&summaries);
+                        sent = Some(std::time::Instant::now());
+                    }
+                },
             )
-            .await
-            .with_context(|| format!("Worktree setup command {} could not finish", index + 1))?;
+            .await;
+            if visible {
+                remaining -= log.len();
+                let summary = &mut summaries[index];
+                summary["log"] = json!(String::from_utf8_lossy(&log));
+                let code = result.as_ref().ok().and_then(|v| v["exit_code"].as_i64());
+                summary["exitCode"] = json!(code);
+                summary["status"] = json!(if code == Some(0) {
+                    "completed"
+                } else {
+                    "failed"
+                });
+                summary["durationMs"] = json!(started.elapsed().as_millis() as u64);
+                observe(&summaries);
+            }
+            let result = result.with_context(|| {
+                format!("Worktree setup command {} could not finish", index + 1)
+            })?;
             ensure!(
                 result["success"] == true,
                 "Worktree setup command {} failed (exit {})",

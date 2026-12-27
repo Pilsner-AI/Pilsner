@@ -70,44 +70,7 @@ impl Drop for RunningScript {
 
 pub async fn execute(root: &Path, action: &str, args: Value) -> Result<Value> {
     match action {
-        "script.run" => {
-            let script: Script = super::decode(args)?;
-            let lifetime = Duration::from_secs(script.timeout_secs.unwrap_or(60).clamp(1, 900));
-            let mut job = RunningScript(
-                command(root, script)?
-                    .spawn()
-                    .context("start workspace script")?,
-            );
-            let child = &mut job.0;
-            let stdout = Arc::new(Mutex::new(Vec::new()));
-            let stderr = Arc::new(Mutex::new(Vec::new()));
-            let a = child.stdout.take().context("capture script stdout")?;
-            let b = child.stderr.take().context("capture script stderr")?;
-            let run = tokio::time::timeout(lifetime, async {
-                let out = drain(a, |chunk| {
-                    append(&mut stdout.lock().unwrap_or_else(|e| e.into_inner()), chunk)
-                });
-                let err = drain(b, |chunk| {
-                    append(&mut stderr.lock().unwrap_or_else(|e| e.into_inner()), chunk)
-                });
-                let (status, (), ()) = tokio::join!(child.wait(), out, err);
-                status
-            })
-            .await;
-            let status = match run {
-                Ok(status) => status?,
-                Err(_) => {
-                    terminate(child);
-                    let _ = child.wait().await;
-                    bail!("workspace script exceeded its deadline")
-                }
-            };
-            Ok(json!({
-                "success":status.success(), "exit_code":status.code(),
-                "stdout":String::from_utf8_lossy(&stdout.lock().unwrap_or_else(|e| e.into_inner())),
-                "stderr":String::from_utf8_lossy(&stderr.lock().unwrap_or_else(|e| e.into_inner())),
-            }))
-        }
+        "script.run" => run_observed(root, args, |_| {}).await,
         "service.start" => {
             let mut arg: ServiceStart = super::decode(args)?;
             if arg.name.is_empty() || arg.name.len() > 128 {
@@ -229,6 +192,52 @@ pub async fn execute(root: &Path, action: &str, args: Value) -> Result<Value> {
         }
         _ => bail!("unknown workspace action: {action}"),
     }
+}
+
+pub(crate) async fn run_observed(
+    root: &Path,
+    args: Value,
+    progress: impl FnMut(&[u8]) + Send,
+) -> Result<Value> {
+    let script: Script = super::decode(args)?;
+    let lifetime = Duration::from_secs(script.timeout_secs.unwrap_or(60).clamp(1, 900));
+    let mut job = RunningScript(
+        command(root, script)?
+            .spawn()
+            .context("start workspace script")?,
+    );
+    let child = &mut job.0;
+    let stdout = Arc::new(Mutex::new(Vec::new()));
+    let stderr = Arc::new(Mutex::new(Vec::new()));
+    let a = child.stdout.take().context("capture script stdout")?;
+    let b = child.stderr.take().context("capture script stderr")?;
+    let progress = Mutex::new(progress);
+    let run = tokio::time::timeout(lifetime, async {
+        let out = drain(a, |chunk| {
+            append(&mut stdout.lock().unwrap_or_else(|e| e.into_inner()), chunk);
+            progress.lock().unwrap_or_else(|e| e.into_inner())(chunk);
+        });
+        let err = drain(b, |chunk| {
+            append(&mut stderr.lock().unwrap_or_else(|e| e.into_inner()), chunk);
+            progress.lock().unwrap_or_else(|e| e.into_inner())(chunk);
+        });
+        let (status, (), ()) = tokio::join!(child.wait(), out, err);
+        status
+    })
+    .await;
+    let status = match run {
+        Ok(status) => status?,
+        Err(_) => {
+            terminate(child);
+            let _ = child.wait().await;
+            bail!("workspace script exceeded its deadline")
+        }
+    };
+    Ok(json!({
+        "success":status.success(), "exit_code":status.code(),
+        "stdout":String::from_utf8_lossy(&stdout.lock().unwrap_or_else(|e| e.into_inner())),
+        "stderr":String::from_utf8_lossy(&stderr.lock().unwrap_or_else(|e| e.into_inner())),
+    }))
 }
 
 fn command(root: &Path, script: Script) -> Result<Command> {

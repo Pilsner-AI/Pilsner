@@ -146,7 +146,7 @@ async fn blocked_workspace_setup_checks_resolved_source_and_destination_before_e
     fs::write(repo.join(".gitignore"), "included.local\n")?;
     fs::write(repo.join(".worktreeinclude"), "included.local\n")?;
     fs::write(repo.join("included.local"), "fixture include contents\n")?;
-    let command = "test -f included.local || exit 1; echo run >> runs; for tick in $(seq 1 150); do if test -f release; then touch finished; exit; fi; sleep 0.1; done; exit 1";
+    let command = "test -f included.local || exit 1; echo run >> runs; echo fixture-output; for tick in $(seq 1 150); do if test -f release; then echo fixture-stderr >&2; touch finished; exit; fi; sleep 0.1; done; exit 1";
     fs::write(
         repo.join("pilsner.json"),
         serde_json::to_vec(&json!({"worktree":{"setup":command}}))?,
@@ -287,6 +287,19 @@ async fn blocked_workspace_setup_checks_resolved_source_and_destination_before_e
         }
     })
     .await??;
+    let output = wire(
+        &mut client,
+        "workspace_setup_status_request",
+        "workspace_setup_status_response",
+        "finished-output",
+        json!({"workspaceId":id}),
+    )
+    .await?;
+    let command = &output["snapshot"]["detail"]["commands"][0];
+    assert_eq!(command["status"], "completed");
+    assert_eq!(command["exitCode"], 0);
+    let log = command["log"].as_str().context("missing setup output")?;
+    assert!(log.contains("fixture-output") && log.contains("fixture-stderr"));
     assert_eq!(
         setup(&mut client, "retry-completed", id).await?,
         json!({

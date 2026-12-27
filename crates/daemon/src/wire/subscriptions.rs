@@ -62,6 +62,7 @@ pub(super) struct Subscriptions {
 pub(super) struct SetupSubscription {
     workspace: String,
     stage: Option<SetupStage>,
+    revision: u64,
 }
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
@@ -92,8 +93,14 @@ impl Subscriptions {
         let Some(stage) = SetupStage::read(snapshot) else {
             return Vec::new();
         };
-        let current =
-            |sub: &SetupSubscription| sub.workspace == workspace && sub.stage < Some(stage);
+        let revision = snapshot["setupRevision"].as_u64().unwrap_or(0);
+        let current = |sub: &SetupSubscription| {
+            sub.workspace == workspace
+                && (sub.stage < Some(stage)
+                    || stage == SetupStage::Running
+                        && sub.stage == Some(stage)
+                        && sub.revision < revision)
+        };
         let global =
             !self.setup_observation && self.listeners("workspace_setup_progress").next().is_some();
         if !(global || self.setups.values().any(current))
@@ -132,6 +139,7 @@ impl Subscriptions {
                     return None;
                 }
                 setup.stage = Some(stage);
+                setup.revision = revision;
                 Some((sub.to_owned(), frame.clone()))
             })
             .collect()
@@ -657,6 +665,7 @@ impl Subscriptions {
                     SetupSubscription {
                         workspace: workspace.to_owned(),
                         stage: SetupStage::read(&payload["snapshot"]),
+                        revision: 0,
                     },
                 );
                 payload["subscriptionId"] = json!(id);

@@ -59,7 +59,8 @@ pub(super) async fn setup(h: &Host, m: &Value) -> Result<Value> {
             checked.path == Path::new(&w.cwd),
             "worktree identity changed"
         );
-        snapshot = workspace_setup::snapshot(&w, &checked.branch, &checked.setup);
+        snapshot =
+            workspace_setup::snapshot(&w, &checked.branch, &checked.setup, &checked.setup_commands);
     }
     Ok(json!({"workspaceId":w.id,"snapshot":snapshot}))
 }
@@ -234,6 +235,13 @@ pub(crate) async fn create_bound(
         .await?;
     ensure!(!allow_setup || !w.archived, "workspace is archived");
     let _ = h.events.send(json!({"workspaceChanged":w.id}));
+    if !w.archived {
+        let snapshot =
+            workspace_setup::snapshot(&w, &ready.branch, &ready.setup, &ready.setup_commands);
+        let _ = h
+            .events
+            .send(json!({"setupChanged":w.id,"snapshot":snapshot}));
+    }
     let mut reply = json!({"workspace":descriptor(&w,&project,Some(&fields)),"setupTerminalId":null,"error":null});
     match ready.setup {
         SetupState::Blocked { reason } => reply["setupSkippedReason"] = json!(reason),

@@ -230,9 +230,14 @@ export async function createWorkspaceThroughDaemon(
   client: WorkspaceSetupDaemonClient,
   input: { cwd: string; worktreeSlug: string },
 ): Promise<{ id: string; name: string; workspaceDirectory: string }> {
+  const source = process.env.PILSNER_E2E_BINARY ? await openProjectViaDaemon(client, input.cwd) : null;
   const result = await client.createPaseoWorktree(input);
-  if (!result.workspace || result.error) {
+  if (!result.workspace || (!source && result.error)) {
     throw new Error(result.error ?? `Failed to create workspace for ${input.cwd}`);
+  }
+  if (source) {
+    await trustRustFixtureWorkspaces(client, source.id, result.workspace.id);
+    if (result.workspace.setupStatus === "blocked") await client.runWorkspaceSetup(result.workspace.id);
   }
   return {
     id: result.workspace.id,

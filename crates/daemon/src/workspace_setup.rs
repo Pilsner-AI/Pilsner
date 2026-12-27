@@ -34,16 +34,35 @@ impl Runs {
     }
 }
 
-pub(super) fn snapshot(w: &Workspace, branch: &str, setup: &SetupState) -> Value {
+pub(super) fn snapshot(
+    w: &Workspace,
+    branch: &str,
+    setup: &SetupState,
+    commands: &[Value],
+) -> Value {
     let error = match setup {
+        SetupState::Failed { error } if error.starts_with("paseo.json:") => {
+            Some("Failed to parse paseo.json at the workspace root.")
+        }
+        SetupState::Failed { error } if error.starts_with("pilsner.json:") => {
+            Some("Failed to parse pilsner.json at the workspace root.")
+        }
         SetupState::Failed { .. } => {
             Some("Setup failed or was interrupted. Inspect the checkout before proceeding.")
         }
         SetupState::Blocked { reason } => Some(reason.as_str()),
         _ => None,
     };
+    let commands: Vec<_> = commands
+        .iter()
+        .cloned()
+        .map(|mut item| {
+            item["cwd"] = json!(w.cwd);
+            item
+        })
+        .collect();
     json!({"status":json!(setup)["status"],"detail":{"type":"worktree_setup","worktreePath":w.cwd,
-        "branchName":branch,"log":"","commands":[]},"error":error})
+        "branchName":branch,"log":"","commands":commands},"error":error})
 }
 
 pub(super) async fn recover(home: &Path, store: &mut Store) -> Result<()> {
@@ -126,7 +145,7 @@ impl Host {
             return Ok(false);
         };
         let branch = fields["branch"].as_str().unwrap_or_default().to_owned();
-        self.publish_setup(&w, &branch, &SetupState::Running)
+        self.publish_setup(&w, &branch, &SetupState::Running, &[])
             .await?;
         let host = self.clone();
         if authorize().is_err() || *self.stop.borrow() {
@@ -137,21 +156,36 @@ impl Host {
                 &SetupState::Failed {
                     error: "Setup authorization changed".into(),
                 },
+                &[],
             )
             .await?;
             anyhow::bail!("setup authorization changed");
         }
         runs.insert(id.to_owned(), tokio::spawn(async move {
-            let final_state = reserved.run().await.map(|worktree| worktree.setup)
-                .unwrap_or_else(|_| SetupState::Failed {error:"Setup did not finish".into()});
-            if host.publish_setup(&w,&branch,&final_state).await.is_err() {
+            let mut revision = 0;
+            let (state, commands) = match reserved.run_observed(|commands| {
+                revision += 1;
+                let mut current = snapshot(&w,&branch,&SetupState::Running,commands);
+                current["setupRevision"] = json!(revision);
+                let _ = host.events.send(json!({"setupChanged":w.id,"snapshot":current}));
+            }).await {
+                Ok(result) => (result.setup, result.setup_commands),
+                Err(_) => (SetupState::Failed {error:"Setup did not finish".into()}, Vec::new()),
+            };
+            if host.publish_setup(&w,&branch,&state,&commands).await.is_err() {
                 tracing::warn!("Could not publish setup outcome; reconcile from the checkout journal on restart");
             }
         }));
         Ok(true)
     }
 
-    async fn publish_setup(&self, w: &Workspace, branch: &str, setup: &SetupState) -> Result<()> {
+    async fn publish_setup(
+        &self,
+        w: &Workspace,
+        branch: &str,
+        setup: &SetupState,
+        commands: &[Value],
+    ) -> Result<()> {
         let state = match setup {
             SetupState::Running => "running",
             SetupState::Completed => "completed",
@@ -165,7 +199,7 @@ impl Host {
         let _ = self.events.send(json!({"workspaceChanged":w.id}));
         let _ = self
             .events
-            .send(json!({"setupChanged":w.id,"snapshot":snapshot(w,branch,setup)}));
+            .send(json!({"setupChanged":w.id,"snapshot":snapshot(w,branch,setup,commands)}));
         Ok(())
     }
 }

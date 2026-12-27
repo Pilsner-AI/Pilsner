@@ -51,23 +51,31 @@ test.describe("Workspace setup streaming", () => {
       paseoConfig: {
         worktree: {
           setup: [
-            "sh -c 'echo starting setup; for i in $(seq 1 30); do echo tick $i; sleep 1; done; echo setup complete'",
+            "sh -c 'echo starting setup; sleep 8; echo setup complete'",
           ],
         },
       },
     });
 
+    let workspaceId: string | undefined;
     try {
       await seedProjectForWorkspaceSetup(client, repo.path);
       const workspace = await createWorkspaceThroughDaemon(client, {
         cwd: repo.path,
         worktreeSlug: `setup-open-${Date.now()}`,
       });
+      workspaceId = workspace.id;
+      expect((await client.fetchWorkspaceSetupStatus(workspace.id)).snapshot?.status).toBe("running");
       await openHomeWithProject(page, repo.path);
       await navigateToWorkspaceViaSidebar(page, workspace.id);
 
       await expectSetupTabNotSeeded(page, workspace.id);
     } finally {
+      if (workspaceId) {
+        await expect.poll(async () => (await client.fetchWorkspaceSetupStatus(workspaceId!)).snapshot?.status, {
+          timeout: 15_000,
+        }).not.toBe("running");
+      }
       await client.close();
       await repo.cleanup();
     }
@@ -331,6 +339,7 @@ test.describe("Workspace setup streaming", () => {
       },
     });
 
+    let workspaceId: string | undefined;
     try {
       await seedProjectForWorkspaceSetup(client, repo.path);
 
@@ -345,6 +354,7 @@ test.describe("Workspace setup streaming", () => {
         cwd: repo.path,
         worktreeSlug: `setup-svc-${Date.now()}`,
       });
+      workspaceId = workspace.id;
       await completed;
 
       await openHomeWithProject(page, repo.path);
@@ -360,6 +370,7 @@ test.describe("Workspace setup streaming", () => {
       await waitForTerminalAttached(page);
       await expectFirstTerminalTabContains(page, "web");
     } finally {
+      if (workspaceId) await client.stopWorkspaceScript(workspaceId, "web").catch(() => undefined);
       await client.close();
       await repo.cleanup();
     }
@@ -380,6 +391,7 @@ test.describe("Workspace setup streaming", () => {
       },
     });
 
+    let workspaceId: string | undefined;
     try {
       await seedProjectForWorkspaceSetup(client, repo.path);
       const completed = waitForWorkspaceSetupProgress(
@@ -389,15 +401,12 @@ test.describe("Workspace setup streaming", () => {
           setupCommandOutput(payload.detail).includes("setup complete"),
       );
 
-      const result = await client.createPaseoWorktree({
+      const result = await createWorkspaceThroughDaemon(client, {
         cwd: repo.path,
         worktreeSlug: "workspace-setup-scripts",
       });
-      if (!result.workspace) {
-        throw new Error(result.error ?? "Failed to create workspace");
-      }
-      const workspaceDir = result.workspace.workspaceDirectory;
-      const workspaceId = result.workspace.id;
+      const workspaceDir = result.workspaceDirectory;
+      workspaceId = result.id;
 
       await completed;
 
@@ -421,6 +430,7 @@ test.describe("Workspace setup streaming", () => {
           name: "editor",
         });
     } finally {
+      if (workspaceId) await client.stopWorkspaceScript(workspaceId, "editor").catch(() => undefined);
       await client.close();
       await repo.cleanup();
     }
