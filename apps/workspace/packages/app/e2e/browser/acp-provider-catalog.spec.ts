@@ -6,12 +6,17 @@ import {
 import { expectComposerVisible } from "../support/helpers/composer";
 import { clickNewChat, gotoWorkspace } from "../support/helpers/launcher";
 import { seedWorkspace } from "../support/helpers/seed-client";
-import { writeFile } from "node:fs/promises";
-import { expect, test } from "../support/fixtures";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { expect, metroTest, test } from "../support/fixtures";
 import { gotoAppShell, openSettings } from "../support/helpers/app";
 import { connectDaemonClient } from "../support/helpers/daemon-client-loader";
 import { getServerId } from "../support/helpers/server-id";
+import { buildSeededHost } from "../support/helpers/daemon-registry";
+import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
 import { useSyntheticProviderHost } from "../support/helpers/synthetic-provider-host";
+import { buildSettingsHostSectionRoute } from "@/utils/host-routes";
 
 import {
   expectProviderInstalledInSettings,
@@ -21,7 +26,6 @@ import {
   openProviderDetail,
   openSettingsHost,
   openSettingsHostSection,
-  seedSavedSettingsHosts,
 } from "../support/helpers/settings";
 
 useSyntheticProviderHost();
@@ -171,58 +175,73 @@ async function removeHoplite(page: import("@playwright/test").Page): Promise<voi
   await page.getByTestId("provider-remove").click();
 }
 
-test.describe("Legacy installed hosts", () => {
-  test.skip(rust, "Requires the legacy JavaScript daemon fixture");
-  test("unsupported host asks for an update without writing Hoplite config", async ({
-    page,
-    outdatedDaemon,
-  }, testInfo) => {
+metroTest("legacy ACP catalog blocks Hoplite and registers Goose through the old config", async ({
+  page,
+}) => {
+  metroTest.setTimeout(120_000);
+  const bin = await mkdtemp(path.join(tmpdir(), "legacy-acp-catalog-"));
+  const probe = path.resolve(__dirname, "../support/fixtures/catalog-acp.cjs");
+  let daemon: Awaited<ReturnType<typeof startIsolatedHostDaemon>> | undefined;
+  try {
+    // The historical daemon launches the configured ACP command to discover models.
+    await writeFile(path.join(bin, "goose"), `#!/bin/sh
+case "$1" in
+  --version) printf 'goose 1.0.0\\n';;
+  acp) exec node "${probe}" 1;;
+  *) exit 1;;
+esac
+`, { mode: 0o700 });
+    daemon = await startIsolatedHostDaemon("legacy-acp-catalog", {
+      publishedVersion: "0.8.0",
+      environment: {
+        NODE_ENV: "development",
+        PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}`,
+      },
+    });
     const client = await connectDaemonClient<ProviderCatalogDaemonClient>({
-      clientIdPrefix: "hoplite-unsupported",
-      port: Number(new URL(`http://${outdatedDaemon.endpoint}`).port),
+      clientIdPrefix: "legacy-acp-catalog", port: daemon.port,
     });
     try {
-      expect(client.getLastServerInfoMessage()?.features?.plugins).toBe(true);
-      expect(client.getLastServerInfoMessage()?.features?.hopliteProvider).toBe(false);
+      const features = client.getLastServerInfoMessage()?.features;
+      expect(features?.hopliteProvider).not.toBe(true);
+      expect(features?.gooseProvider).not.toBe(true);
       const before = await client.getDaemonConfig();
-      await seedSavedSettingsHosts(page, [outdatedDaemon]);
-      await page.reload();
-      await openSettings(page);
-      await openSettingsHost(page, outdatedDaemon.serverId);
-      await openSettingsHostSection(page, outdatedDaemon.serverId, "providers");
-      await openAddProvider(page);
-      await page.getByRole("button", { name: "Add Hoplite", exact: true }).click();
-      const errorToast = page.getByTestId("app-toast-message");
-      await expect(errorToast).toHaveText("Update the host to add Hoplite.");
-      await expect(errorToast).toBeInViewport();
-      expect((await client.getDaemonConfig()).config).toEqual(before.config);
-      await expect(
-        page.getByRole("button", { name: "Hoplite provider details", exact: true }),
-      ).toHaveCount(0);
-      await page.screenshot({ path: testInfo.outputPath("hoplite-update-host.png") });
-    } finally {
-      await client.close();
-    }
-  });
-
-  test("adds goose through ACP on an older host", async ({ page, outdatedDaemon }) => {
-    const client = await connectDaemonClient<ProviderCatalogDaemonClient>({
-      clientIdPrefix: "goose-catalog-old-host",
-      port: Number(new URL(`http://${outdatedDaemon.endpoint}`).port),
-    });
-    try {
-      expect(client.getLastServerInfoMessage()?.features?.gooseProvider).toBe(false);
-      await seedSavedSettingsHosts(page, [outdatedDaemon]);
-      await page.reload();
-      await addGooseFromSettings(page, outdatedDaemon.serverId);
-      expect((await client.getDaemonConfig()).config.providers?.goose).toMatchObject({
-        extends: "acp",
-        command: ["goose", "acp"],
+      const host = buildSeededHost({
+        serverId: daemon.serverId, endpoint: `127.0.0.1:${daemon.port}`,
+        nowIso: new Date().toISOString(),
       });
+      await page.routeWebSocket(/:(6767)\b/, (socket) => socket.close());
+      await page.addInitScript((seed) => {
+        localStorage.setItem("@pilsner:e2e", "1");
+        localStorage.setItem("@pilsner:daemon-registry", JSON.stringify([seed]));
+        localStorage.setItem("@pilsner:onboarding", JSON.stringify({ completedAt: new Date(0).toISOString() }));
+      }, host);
+      await page.goto(buildSettingsHostSectionRoute(daemon.serverId, "providers"));
+      await openAddProvider(page);
+
+      await findAcpCatalogProvider(page, "Hoplite");
+      await page.getByRole("button", { name: "Add Hoplite", exact: true }).click({ timeout: 10_000 });
+      const toast = page.getByTestId("app-toast-message");
+      await expect(toast).toHaveText("Update the host to add Hoplite.");
+      await expect(toast).toBeInViewport();
+      expect((await client.getDaemonConfig()).config).toEqual(before.config);
+      await expect(page.getByRole("button", { name: "Hoplite provider details", exact: true }))
+        .toHaveCount(0);
+
+      await installAcpCatalogProvider(page, "goose");
+      await expectProviderInstalledInSettings(page, "goose");
+      await expect.poll(async () => (await client.getDaemonConfig()).config.providers?.goose)
+        .toMatchObject({ extends: "acp", command: ["goose", "acp"] });
     } finally {
       await client.close();
     }
-  });
+  } finally {
+    try {
+      await daemon?.close();
+    } finally {
+      await rm(bin, { recursive: true, force: true });
+    }
+  }
 });
 
 test("model selector excludes Hoplite before opt-in", async ({ page }, testInfo) => {
