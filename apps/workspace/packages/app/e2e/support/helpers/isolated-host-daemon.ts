@@ -52,6 +52,7 @@ export interface IsolatedHostDaemon {
     terminal?: OwnedProcess;
     programs: OwnedProcess[];
   }>;
+  stop(): Promise<void>;
   restart(): Promise<void>;
   close(): Promise<void>;
 }
@@ -624,6 +625,11 @@ export async function startIsolatedHostDaemon(
     throw error;
   }
   let closed = false;
+  const stop = async () => {
+    if (!child) return;
+    await stopDaemon();
+    child = null;
+  };
 
   return {
     serverId: resolvedServerId,
@@ -631,14 +637,15 @@ export async function startIsolatedHostDaemon(
     paseoHome,
     getPid: () => child?.pid,
     rustProcesses,
+    stop,
     restart: async () => {
       if (closed) throw new Error(`Cannot restart closed isolated daemon ${serverId}`);
-      await stopDaemon();
+      await stop();
       await spawnDaemon();
     },
     close: async () => {
       if (closed) return;
-      await stopDaemon();
+      await stop();
       if (!options.preserveHome) {
         await rm(paseoHome, { recursive: true, force: true });
       }

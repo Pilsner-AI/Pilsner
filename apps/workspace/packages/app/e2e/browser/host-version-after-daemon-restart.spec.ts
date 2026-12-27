@@ -1,9 +1,12 @@
 import type { Page } from "@playwright/test";
+import { randomUUID } from "node:crypto";
 import { expect, test } from "../support/fixtures";
 import { gotoAppShell, openSettings } from "../support/helpers/app";
 import { addConnectedHostAndReload } from "../support/helpers/hosts";
 import { openHostSection, selectSettingsHost } from "../support/helpers/settings";
 import { getServerId } from "../support/helpers/server-id";
+import { wsRoutePatternForPort } from "../support/helpers/daemon-port";
+import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
 import {
   startRestartableHostDaemon,
   type RestartableHostDaemon,
@@ -20,7 +23,7 @@ interface ReloadMarkerWindow {
 
 test.describe.configure({ timeout: 120_000 });
 
-let hostDaemon: RestartableHostDaemon | null = null;
+let hostDaemon: (RestartableHostDaemon & { password?: string }) | null = null;
 
 test.afterEach(async () => {
   await hostDaemon?.dispose();
@@ -28,7 +31,9 @@ test.afterEach(async () => {
 });
 
 test("host page shows the restarted daemon's version without reloading", async ({ page }) => {
-  const host = await startRestartableHostDaemon(PREVIOUS_VERSION);
+  const host = process.env.PILSNER_E2E_BINARY
+    ? await startRustVersionFixture(page)
+    : await startRestartableHostDaemon(PREVIOUS_VERSION);
   hostDaemon = host;
   const otherHostVersion =
     await test.step("the connected host reports its current daemon version", async () => {
@@ -37,6 +42,7 @@ test("host page shows the restarted daemon's version without reloading", async (
         serverId: host.serverId,
         label: HOST_LABEL,
         port: host.port,
+        password: "password" in host ? host.password : undefined,
       });
       const version = await readHelpHostVersion(page, getServerId());
       await expectHelpHostVersion(page, host.serverId, PREVIOUS_VERSION);
@@ -66,6 +72,46 @@ test("host page shows the restarted daemon's version without reloading", async (
     await expectNoReloadSinceMarker(page);
   });
 });
+
+async function startRustVersionFixture(
+  page: Page,
+): Promise<RestartableHostDaemon & { password: string }> {
+  const password = randomUUID();
+  const daemon = await startIsolatedHostDaemon(`srv_version_${randomUUID()}`, { password });
+  let version = PREVIOUS_VERSION;
+  try {
+    await page.routeWebSocket(wsRoutePatternForPort(String(daemon.port)), (browser) => {
+      const upstream = browser.connectToServer();
+      upstream.onMessage((data) => {
+        if (typeof data === "string") {
+          const frame = JSON.parse(data);
+          const payload = frame.message?.payload;
+          if (frame.message?.type === "status" && payload?.status === "server_info") {
+            // Exercise a real daemon restart using one binary; only the version label is a fixture.
+            payload.version = version;
+            browser.send(JSON.stringify(frame));
+            return;
+          }
+        }
+        browser.send(data);
+      });
+    });
+  } catch (error) {
+    await daemon.close();
+    throw error;
+  }
+  return {
+    serverId: daemon.serverId,
+    port: daemon.port,
+    password,
+    stop: () => daemon.stop(),
+    restartWithVersion: async (next) => {
+      version = next;
+      await daemon.restart();
+    },
+    dispose: () => daemon.close(),
+  };
+}
 
 async function readHelpHostVersion(page: Page, serverId: string): Promise<string> {
   await page.getByTestId("sidebar-help").click();

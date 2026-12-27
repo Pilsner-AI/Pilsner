@@ -26,3 +26,14 @@ Verified in the offline SSD worktree:
 - `tests/paired_route_wire_journey.py`: a split compressed request completed;
   a request over the logical limit closed only its own route, leaving the outer
   session and another route usable.
+
+The rebuilt web export also passed `directory-bootstrap.spec.ts`: opening a
+restored workspace, applying directory pushes, and reconnecting use one owned
+bootstrap per connection. Archive subscriptions use the hydrated workspace
+directory instead of starting a parallel fetch.
+
+`host-version-after-daemon-restart.spec.ts` passed with a real isolated Rust
+daemon stopped and restarted on the same endpoint and identity. Its browser
+fixture substitutes only the version label in server_info. The previous
+badge stays while offline, the new badge and help entry appear after reconnect,
+and the page does not reload. This is not a cross-binary upgrade test.
