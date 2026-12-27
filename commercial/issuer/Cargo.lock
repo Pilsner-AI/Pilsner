@@ -907,15 +907,20 @@ name = "pilsner-issuer"
 version = "0.2.0-beta.1"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "clap",
  "ed25519-dalek",
+ "getrandom 0.4.4",
  "hmac",
+ "libc",
  "pilsner-enterprise",
  "rusqlite",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
+ "url",
  "zeroize",
 ]
 

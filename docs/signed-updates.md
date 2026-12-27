@@ -66,8 +66,49 @@ during the transfer prevents the older archive from being published.
 Staging is repeatable for matching bytes and never overwrites a different
 existing file. This protects a retained checkpoint; it cannot detect a still-current
 older signed release on a first check, a restored checkpoint, or a
-compromised clock or signing key. Production release signing and distribution
-remain separate operational work.
+compromised clock or signing key.
+
+## Offline signing
+
+Build the private `pilsner-update-sign` executable with the issuer
+manifest and `--bin pilsner-update-sign`. This separate binary accepts
+no license or billing inputs. Never ship it in an installer or expose it
+through the billing service. To check a local candidate, run:
+
+```sh
+pilsner-update-sign --manifest "$manifest" --archive "$archive" \
+  --channel beta --output "$new_directory" rehearse
+```
+
+This checks the candidate's name, commit, content list, byte count and
+digest. It uses a fresh disposable key, an in-memory sequence ledger and
+an intentionally unresolvable URL. Use the resulting `beta.json` and
+`update-key.pub` only with an isolated check. A rehearsal accepts
+no provisioned signing key.
+
+For a release, transfer the archive and qualified manifest to a private
+signing workstation. Compare the digest of the manifest with the value
+recorded independently at review. Provision an update-specific raw
+32-byte Ed25519 seed in a mode-0600 file and pin its public hex key through
+an independent channel. Use a dedicated private directory and pre-create
+its empty ledger file exactly once. Preserve the database across releases.
+
+```sh
+pilsner-update-sign --manifest "$manifest" --archive "$archive" \
+  --channel "$channel" --output "$new_directory" sign \
+  --manifest-sha256 "$reviewed_digest" --key-file "$seed_path" \
+  --trust-key "$pinned_key" --ledger "$release_ledger" --archive-url "$https_url"
+```
+
+Verify the returned channel with the independently pinned key before
+distribution. Only publish metadata and archive bytes. The signer records
+the exact envelope in SQLite before writing a new output directory.
+Sequence numbers advance independently per channel and are never reused.
+If output fails, preserve the ledger and retry to a fresh directory. An
+unchanged version can be refreshed with the same bytes; a different digest
+requires a new version. Metadata expires after 14 days. Keep a consistent
+backup of this ledger and reconcile against published sequences before
+resuming after a rollback.
 
 ## Rehearse installation and rollback
 

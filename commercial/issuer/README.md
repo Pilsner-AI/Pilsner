@@ -1,5 +1,9 @@
 # Offline Pilsner issuer
 
+The separate `pilsner-update-sign` binary uses its own release identity
+and sequence ledger. See [offline update signing](../../docs/signed-updates.md).
+The following instructions apply to `pilsner-issuer` only.
+
 Build with `cargo build --locked --manifest-path commercial/issuer/Cargo.toml`. This tool is for a separate issuer environment. It manages a private SQLite ledger and emits signed JSON files for Enterprise management to verify offline. The ledger stores the latest terms and signed artifact for each organization, and allocates ascending revisions transactionally. Keep reliable backups and a single authoritative ledger; issuing from an old backup can create revision conflicts or overallocate seats.
 
 Supply `--ledger PATH --key-id ID --key-file PATH`. The signing key file contains a 32-byte Ed25519 seed encoded as hex. The tool refuses it if group or other Unix users have access; Windows needs an equivalent file ACL. Keep the signer away from CI and management. The tests use synthetic keys only. Key custody, generation, separation by signing purpose, and secure transfer are operator responsibilities.
