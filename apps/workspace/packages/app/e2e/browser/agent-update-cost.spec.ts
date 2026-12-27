@@ -70,12 +70,12 @@ describe("Agent update cost", () => {
         repoPrefix: `update-cost-${index}-`,
         title: `Background ${index + 1}`,
       });
-      const agentIds = await Promise.all(
-        Array.from({ length: AGENTS_PER_WORKSPACE }, (_, agentIndex) =>
-          createIdleAgent(workspace, `Agent ${index + 1}.${agentIndex + 1}`),
-        ),
-      );
+      const agentIds: string[] = [];
       background.push({ workspace, agentIds });
+      // Keep setup below the host admission limit; measure only the populated directory.
+      for (let i = 0; i < AGENTS_PER_WORKSPACE; i += 1) {
+        agentIds.push(await createIdleAgent(workspace, `Agent ${index + 1}.${i + 1}`));
+      }
     }
   });
 

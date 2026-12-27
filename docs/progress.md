@@ -1,5 +1,12 @@
 # Integration evidence
 
+## 2026-12-27 UTC: deployment, trigger execution and rendering
+
+- [Standalone launch passwords](evidence/launch-password-185.md) passed the foreground, background, PTY, synthetic provider, rotation and replacement checks. All 137 integrated daemon unit tests and targeted strict Clippy passed.
+- [Hub replies](evidence/hub-trigger-replies-20261227.md) now enforce per-execution counts and required delivery. The scoped connector restored an archived workspace and resumed the same agent. Six selected PostgreSQL suites plus backup/restore on schema 23 passed. [Connected catalogs](evidence/hub-trigger-catalog-20261227.md) passed 29 targeted SQLite tests, five PostgreSQL suites and backup/restore. The CLI checks for project deployment, export, manual runs and provider controls passed with reported choices (`project-186.log`, `exports-186.log`).
+- [Chromium](evidence/browser-perf-185.md) exercised real timing hooks and measured the 400-agent directory. [Compact Git and tabs](evidence/web-184.md), [Changes](evidence/web-186.md), [Mermaid](evidence/web-187.md), [creation](evidence/web-188.md) and [mode cycling](evidence/web-189.md) have separate reports. The ledger records 1,376 verified, 188 inventoried and 105 excluded.
+- The export at `d2b6855b` reached a paired route fixture failure after the Rust suite. The fixture now verifies SIGSTOP delivery and fills the queue with remote reads instead of locally answered pings. Five consecutive runs passed (`route-queue-185.log`). Requalify with the catalog changes at `8d4480cf`.
+
 ## 2026-12-27 UTC: Android Add project footer
 
 - [Android 16 emulator evidence](evidence/mobile-183.md) confirms the

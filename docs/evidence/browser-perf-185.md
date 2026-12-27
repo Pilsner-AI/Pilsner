@@ -26,3 +26,10 @@ frozen load provider's burst sizes and 90 ms gaps; the long model uses
 50 ms ticks. The test stops the long turn after three six-second samples.
 It does not measure a full 30-minute run. All six Rust daemon mock-stream
 tests and strict provider Clippy passed in `stream-build-185.log`.
+
+The subsequent `update-samples-186.json` run populated 20 background
+workspaces with 20 agents each. Ten agents ran during each of three
+20-second measurement windows. The browser observed updates during all
+three. Median task time was 26.53 ms per incoming update, with 1.64 React
+commits per update. This measures the current synthetic host traffic
+(median 0.7 updates/second), not a vendor's token or usage cadence.

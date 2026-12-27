@@ -5,15 +5,15 @@ scripts/parity.py --release to see whether the evidence gate is open. One
 row can refer to a protocol frame, screen or entire integration; counts
 are not a percent-complete estimate.
 
-Current focus: complete deployment password handling, Hub reply controls,
-waiting indicators, compact Git commands and native Android checks. The
-two-socket archive restore and exact reconnect contract passed. Continue
-shared mobile scenarios and the 157-journey clean export. The
+Current focus: Hub busy-session steering, Android invitation redemption,
+Command Center mode changes and browser load. Deployment password, compact
+Git actions and two-socket archive restore passed. Continue shared mobile
+scenarios and the 158-journey clean export. The
 self-hosted runner verified cache population and submitted the dependency
 graph at 0b9e4b15. Refresh the full integrated jobs after the next changes.
 No long soak is scheduled.
 
-The integrated ledger has 1,356 verified, 208 inventoried and 105 excluded
+The integrated ledger has 1,376 verified, 188 inventoried and 105 excluded
 parity rows. The earlier Linux candidate archive is recorded in
 `docs/release-readiness.md`; production publication remains blocked until the
 remaining parity, native-platform, external-integration and commercial
