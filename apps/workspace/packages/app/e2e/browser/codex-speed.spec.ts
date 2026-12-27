@@ -73,9 +73,9 @@ async function openSpeedSelector(page: Page): Promise<void> {
 async function selectSpeed(page: Page, label: string): Promise<void> {
   const compactSection = page.getByTestId(COMPACT_SPEED_SECTION);
   if (await compactSection.isVisible().catch(() => false)) {
-    const pill = compactSection.getByRole("button", { name: label, exact: true });
-    await pill.click();
-    await expect(pill).toHaveAttribute("aria-selected", "true");
+    const speed = compactSection.getByRole("radio", { name: label, exact: true });
+    await speed.click({ timeout: 10_000 });
+    await expect(speed).toBeChecked();
     return;
   }
   await page.getByRole("option", { name: label, exact: true }).last().click();
