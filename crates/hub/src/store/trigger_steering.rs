@@ -102,7 +102,9 @@ impl Store {
         let parent_spec: Trigger = serde_json::from_str(&parent_spec)?;
         let child_spec: Trigger = serde_json::from_str(&child_spec)?;
         let settings: Agent = serde_json::from_str(&settings)?;
-        if parent_spec.run.target != child_spec.run.target {
+        if parent_spec.run.target != child_spec.run.target
+            || parent_spec.run.tools != child_spec.run.tools
+        {
             tx.commit()?;
             return Ok(None);
         }

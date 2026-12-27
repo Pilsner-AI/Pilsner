@@ -119,6 +119,30 @@
 <label>Idle timeout<input id="form-idle_timeout" placeholder="10m"></label>
 </div>
 <p class="hint" id="form-audience-note" aria-live="polite"></p>
+<fieldset class="trigger-tools">
+<legend>Integration access</legend>
+<p class="hint">Allow this agent to read or post in specific channels. Changing access for a continuing session requires a new agent or continuation key.</p>
+<fieldset>
+<legend>Slack</legend>
+<label><input type="checkbox" id="form-slack-enabled"> Grant Slack access</label>
+<div id="form-slack-settings" class="form-grid" hidden>
+<label>Slack connection<select id="form-slack-connection"></select></label>
+<label>Slack channel IDs<input id="form-slack-channels" autocomplete="off" placeholder="Separate IDs with commas"></label>
+<label><input type="checkbox" id="form-slack-read"> Read Slack messages</label>
+<label><input type="checkbox" id="form-slack-post"> Post Slack messages</label>
+</div>
+</fieldset>
+<fieldset>
+<legend>Discord</legend>
+<label><input type="checkbox" id="form-discord-enabled"> Grant Discord access</label>
+<div id="form-discord-settings" class="form-grid" hidden>
+<label>Discord connection<select id="form-discord-connection"></select></label>
+<label>Discord channel IDs<input id="form-discord-channels" autocomplete="off" placeholder="Separate IDs with commas"></label>
+<label><input type="checkbox" id="form-discord-read"> Read Discord messages</label>
+<label><input type="checkbox" id="form-discord-post"> Post Discord messages</label>
+</div>
+</fieldset>
+</fieldset>
 <label>Agent prompt<textarea id="form-prompt" spellcheck="true"></textarea></label>
 <button type="button" class="quiet" id="trigger-form-apply">Apply form to draft</button>
 </section>

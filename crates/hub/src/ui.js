@@ -725,6 +725,7 @@ handle("refresh-triggers","click",listTriggers,"editor-status");
 const formFields = ["source", "connection", "audience", "users", "resource", "contains", "target_kind",
   "workspace", "daemon", "cwd", "provider", "model", "mode", "thinking", "continuation",
   "continuation_key", "prompt", "max_runtime", "idle_timeout"];
+const formProviders = ["slack", "discord"];
 const formInput = (key) => field("form-" + key);
 let formDraft = null;
 let formDirty = false;
@@ -761,6 +762,9 @@ function renderForm() {
   field("form-daemon-label").hidden = !directory;
   field("form-cwd-label").hidden = !directory;
   field("form-continuation-key-label").hidden = formInput("continuation").value !== "key";
+  for (const provider of formProviders) {
+    formInput(provider + "-settings").hidden = !formInput(provider + "-enabled").checked;
+  }
 }
 
 async function loadForm() {
@@ -770,6 +774,22 @@ async function loadForm() {
   formInput("source").replaceChildren(...result.sources.map(source => new Option(source, source)));
   for (const key of formFields) {
     formInput(key).value = key === "users" ? result.fields.users.join(", ") : result.fields[key];
+  }
+  for (const provider of formProviders) {
+    const grant = result.fields.tools?.[provider];
+    const connection = formInput(provider + "-connection");
+    const available = result.connections?.[provider] ?? [];
+    const choices = available.map(slug => new Option(slug, slug));
+    if (grant?.connection && !available.includes(grant.connection)) {
+      choices.push(new Option(grant.connection + " (unavailable)", grant.connection));
+    }
+    connection.replaceChildren(new Option("Select a connection", ""), ...choices);
+    connection.value = grant?.connection ?? "";
+    formInput(provider + "-enabled").checked = Boolean(grant);
+    formInput(provider + "-channels").value = grant?.channels.join(", ") ?? "";
+    for (const action of ["read", "post"]) {
+      formInput(provider + "-" + action).checked = grant?.actions.includes(action) ?? false;
+    }
   }
   formDraft = yaml;
   formDirty = false;
@@ -783,6 +803,15 @@ async function applyForm() {
   if (formDraft !== yaml) throw new Error("The YAML draft changed. Open Form again.");
   const fields = Object.fromEntries(formFields.map(key => [key, formInput(key).value]));
   fields.users = fields.users.split(",").map(value => value.trim()).filter(Boolean);
+  fields.tools = {};
+  for (const provider of formProviders) {
+    if (!formInput(provider + "-enabled").checked) continue;
+    fields.tools[provider] = {
+      connection: formInput(provider + "-connection").value,
+      channels: formInput(provider + "-channels").value.split(",").map(id => id.trim()).filter(Boolean),
+      actions: ["read", "post"].filter(action => formInput(provider + "-" + action).checked),
+    };
+  }
   const result = await formRequest(yaml, fields);
   if (version !== formVersion || editor.value !== yaml) throw new Error("The draft changed. Review the form again.");
   editor.value = formDraft = result.yaml;

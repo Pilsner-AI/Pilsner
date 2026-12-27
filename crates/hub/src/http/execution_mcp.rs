@@ -1,5 +1,5 @@
 //! Stateless MCP endpoints for execution and session capabilities.
-use super::{AppState, background};
+use super::{AppState, background, execution_mcp_chat as chat};
 use crate::{
     project_grants::ProjectGrants,
     step_output,
@@ -204,6 +204,7 @@ pub(super) async fn handle_session(
 pub(super) async fn handle_trigger(
     State(state): State<AppState>,
     Path(root): Path<String>,
+    outbound: Option<Extension<std::sync::Arc<crate::replies::ReplyWorker>>>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
@@ -256,6 +257,23 @@ pub(super) async fn handle_trigger(
     let Some(id) = request.id else {
         return limited(StatusCode::ACCEPTED.into_response());
     };
+    let link = outbound.as_ref().and_then(|worker| {
+        let has_post = cap.tools.iter().any(|(provider, grant)| {
+            grant
+                .actions
+                .contains(&crate::model::chat_tools::Action::Post)
+                && worker.has_chat_sender(
+                    &crate::store::trigger_chat_posts::Scope {
+                        org: cap.org.clone(),
+                        grant: grant.clone(),
+                    },
+                    *provider,
+                )
+        });
+        (cap.has_agent && has_post)
+            .then(|| worker.chat_run_link(&cap.org, &cap.execution))
+            .flatten()
+    });
     match request.method.as_str() {
         "initialize" if initialize(&params) => {
             let asked = params["protocolVersion"].as_str().unwrap_or_default();
@@ -267,11 +285,12 @@ pub(super) async fn handle_trigger(
             } else {
                 VERSION
             };
-            reply(
-                id,
-                json!({"protocolVersion":version,"capabilities":{"tools":{}},
-                "serverInfo":{"name":"pilsner-hub-trigger","version":"1.0.0"}}),
-            )
+            let mut result = json!({"protocolVersion":version,"capabilities":{"tools":{}},
+                "serverInfo":{"name":"pilsner-hub-trigger","version":"1.0.0"}});
+            if let Some(url) = link {
+                result["instructions"] = json!(format!("Open in Pilsner: {url}"));
+            }
+            reply(id, result)
         }
         "ping" if fields(&params, &[]) => reply(id, json!({})),
         "tools/list" if fields(&params, &[]) => {
@@ -285,6 +304,22 @@ pub(super) async fn handle_trigger(
                 tools.push(json!({"name":"reply","description":"Send text to this arrival's reply destination.",
                     "inputSchema":{"type":"object","properties":{"executionId":execution,
                         "content":{"type":"string","minLength":1}},"required":["executionId","content"],"additionalProperties":false}}));
+            }
+            if let Some(Extension(outbound)) = outbound
+                && !cap.finished
+            {
+                let available = cap
+                    .tools
+                    .into_iter()
+                    .filter(|(provider, grant)| {
+                        let scope = crate::store::trigger_chat_posts::Scope {
+                            org: cap.org.clone(),
+                            grant: grant.clone(),
+                        };
+                        outbound.has_chat_sender(&scope, *provider)
+                    })
+                    .collect();
+                tools.extend(chat::definitions(&available, link.as_deref()));
             }
             reply(id, json!({"tools":tools}))
         }
@@ -331,6 +366,37 @@ pub(super) async fn handle_trigger(
                         }
                         _ => Ok("Reply queued; delivery is pending"),
                     })
+                }
+                Some(name) if let Some(tool) = chat::Tool::from_name(name) => {
+                    let result = chat::call(
+                        tool,
+                        chat::Call {
+                            store,
+                            outbound: outbound.as_ref().map(|extension| extension.0.as_ref()),
+                            root,
+                            token,
+                            execution,
+                            request_id: id.to_string(),
+                            args: args.clone(),
+                        },
+                    )
+                    .await;
+                    return match result {
+                        Ok(value) => reply(
+                            id,
+                            json!({"content":[{"type":"text","text":value.to_string()}],
+                            "structuredContent":value}),
+                        ),
+                        Err(Fault::Conflict(message) | Fault::Invalid(message)) => reply(
+                            id,
+                            json!({
+                            "isError":true,"content":[{"type":"text","text":message}]}),
+                        ),
+                        Err(Fault::Unauthorized) => {
+                            http_error(StatusCode::UNAUTHORIZED, "unauthorized")
+                        }
+                        Err(_) => reply(id, tool_result("Integration tool failed.", true)),
+                    };
                 }
                 _ => return rpc_error(StatusCode::OK, id, -32602, "Invalid tool arguments"),
             };

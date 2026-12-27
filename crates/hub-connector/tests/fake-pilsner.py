@@ -27,6 +27,31 @@ if args == ["workspace", "inspect", "--", ws]:
     output = {"id": ws, "projectId": "synthetic", "name": "fixture", "cwd": cwd,
               "kind": "directory", "archived": (home / "archived").exists(),
               "background": False}
+elif (home / "trigger-chat-tool").exists() and args[0] == "run":
+    from urllib.request import Request, urlopen
+
+    run = (home / "trigger-chat-tool").read_text()
+    cap = json.loads(os.environ["PILSNER_INTERNAL_HUB_TRIGGER_MCP"])
+    assert args == ["run", "--no-wait", "--workspace", ws, "--provider", "fixture",
+                    "--hub-trigger-mcp", "--", f"test\n\nHub execution ID: {run}"]
+
+    def rpc(method, call_id, **params):
+        req = Request(cap["url"], data=json.dumps({
+            "jsonrpc": "2.0", "id": call_id, "method": method, "params": params,
+        }).encode(), headers={"Content-Type": "application/json",
+                              "Authorization": "Bearer " + cap["token"]})
+        with urlopen(req, timeout=5) as response:
+            return json.load(response)["result"]
+
+    names = [tool["name"] for tool in rpc("tools/list", 1)["tools"]]
+    assert names == ["finish_execution", "slack_post"]
+    result = rpc("tools/call", 2, name="slack_post", arguments={
+        "executionId": run, "channel": "C123", "content": "synthetic connector report",
+    })
+    assert result["structuredContent"]["state"] == "ready"
+    assert not rpc("tools/call", 3, name="finish_execution",
+                   arguments={"executionId": run}).get("isError")
+    output = record
 elif step is not None and args[0] == "run":
     if step.get("trackCreate"):
         with (home / "create-attempts").open("a") as log:

@@ -17,13 +17,13 @@ pub(super) fn prepare<'a>(
         required: false,
     };
     if trigger.run.outputs.is_empty() {
-        return Ok(target
-            .filter(|_| !trigger.run.reply)
-            .map(|target| OutputPolicy {
-                rule: unlimited,
-                target: Some(target),
-                implicit: true,
-            }));
+        let target = target.filter(|_| !trigger.run.reply);
+        let has_tools = !trigger.run.tools.is_empty();
+        return Ok((target.is_some() || has_tools).then_some(OutputPolicy {
+            rule: unlimited,
+            target,
+            implicit: !has_tools,
+        }));
     }
     let service = target.map(ReplyTarget::service);
     // Undeclared event-native replies are optional and have no authored limit.
@@ -199,7 +199,11 @@ pub(crate) struct Capability {
     service: Option<String>,
     maximum: Option<i64>,
     required: bool,
-    finished: bool,
+    pub(crate) finished: bool,
+    pub(crate) tools: model::chat_tools::Grants,
+    pub(crate) org: String,
+    pub(crate) execution: String,
+    pub(crate) has_agent: bool,
 }
 
 impl Capability {
@@ -208,11 +212,17 @@ impl Capability {
     }
 }
 
-fn lookup(db: &Connection, root: &str, execution: Option<&str>, now: i64) -> Result<Capability> {
+pub(super) fn lookup(
+    db: &Connection,
+    root: &str,
+    execution: Option<&str>,
+    now: i64,
+) -> Result<Capability> {
     // Only a single live run on the bound worker and agent can use this session.
-    db.query_row(
-        "SELECT o.service,o.maximum,o.required,o.finished
+    let (mut capability, compiled): (Capability, String) = db.query_row(
+        "SELECT o.service,o.maximum,o.required,o.finished,r.org,v.compiled,r.id,r.local_agent_id IS NOT NULL
          FROM trigger_outputs o JOIN runs r ON r.id=o.run_id
+         JOIN trigger_revisions v ON v.org=r.org AND v.name=r.trigger_name AND v.version=r.trigger_revision
          JOIN runs anchor ON anchor.id=o.capability_root AND anchor.org=r.org
            AND anchor.workspace=r.workspace AND anchor.worker=r.worker
            AND (r.id=anchor.id OR r.resume_agent_id=anchor.local_agent_id)
@@ -223,23 +233,29 @@ fn lookup(db: &Connection, root: &str, execution: Option<&str>, now: i64) -> Res
            AND (idle.idle_until_ms IS NULL OR idle.idle_until_ms>?2)
            AND r.workspace IN (SELECT value FROM json_each(pw.workspaces))
          ORDER BY CASE WHEN o.service IS NOT NULL AND COALESCE(o.maximum,1)>0 AND o.finished=FALSE
-                     THEN 0 ELSE 1 END,r.run_order LIMIT 1",
+                     THEN 0 ELSE 1 END,CASE WHEN o.finished=FALSE THEN 0 ELSE 1 END,r.run_order LIMIT 1",
         params![root, now, execution],
         |row| {
-            Ok(Capability {
+            Ok((Capability {
                 service: row.get(0)?,
                 maximum: row.get(1)?,
                 required: row.get(2)?,
                 finished: row.get(3)?,
-            })
+                org: row.get(4)?,
+                execution: row.get(6)?,
+                has_agent: row.get(7)?,
+                tools: Default::default(),
+            }, row.get(5)?))
         },
     )
     .optional()?
-    .ok_or_else(|| Fault::Conflict("Execution is no longer active in this session".into()))
+    .ok_or_else(|| Fault::Conflict("Execution is no longer active in this session".into()))?;
+    capability.tools = serde_json::from_str::<Trigger>(&compiled)?.run.tools;
+    Ok(capability)
 }
 
 impl Store {
-    fn verify_trigger_mcp(&self, root: &str, auth: &str) -> Result<()> {
+    pub(super) fn verify_trigger_mcp(&self, root: &str, auth: &str) -> Result<()> {
         if auth.len() != 64
             || Uuid::parse_str(root).is_err()
             || !bool::from(

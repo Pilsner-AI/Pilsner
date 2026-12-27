@@ -63,6 +63,10 @@ td{font-size:.91rem}
 #trigger-yaml-label[hidden],#trigger-form-fields[hidden]{display:none}
 #trigger-view-form[aria-pressed=true],#trigger-view-yaml[aria-pressed=true]{color:white;background:var(--accent)}
 #form-prompt{min-height:8rem}
+.trigger-tools,.trigger-tools fieldset{min-width:0;border:1px solid var(--line);border-radius:5px;padding:.5rem .8rem;margin:0 0 .6rem}
+.trigger-tools input[type=checkbox]{width:auto;margin:0 .4rem 0 0}
+.trigger-tools .form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:0 .8rem}
+.trigger-tools .form-grid[hidden]{display:none}
 #trigger-agent-fields[hidden]{display:none}
 .schedule-fields fieldset{min-width:0;border:0;padding:0;margin:0 0 .65rem}
 .schedule-fields fieldset label{display:flex;gap:.35rem;align-items:center;margin:.2rem 0}

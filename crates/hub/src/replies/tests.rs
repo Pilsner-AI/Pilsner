@@ -825,3 +825,434 @@ fn postgres_reply_claim_is_durable_and_exclusive() {
     assert_eq!(summary.runs[0]["reply_attempts"], 1);
     assert!(summary.runs[0].get("details").is_none());
 }
+
+async fn trigger_chat_tool_grants(store: Store) {
+    use crate::{
+        http::{AppState, router},
+        store::{ClaimFeatures, ExecutionMcp},
+    };
+    use axum::{
+        Extension,
+        body::{Body, to_bytes},
+        extract::Request,
+        http::Method,
+    };
+    use tower::ServiceExt;
+
+    let org = "chat-tools";
+    store.create_org(org, "Synthetic provider journey").unwrap();
+    let yaml = r#"
+name: notify
+on:
+  webhook.received: {}
+run:
+  target: { workspace: fixture }
+  agent: { provider: fixture }
+  continuation: { mode: key, key: digest }
+  prompt: test
+  tools:
+    slack: { connection: engineering, actions: [post], channels: [C123] }
+    discord: { connection: community, actions: [read, post], channels: ["123"] }
+"#;
+    for invalid in [
+        yaml.replace("[post]", "[]"),
+        yaml.replace("[post]", "[post, post]"),
+        yaml.replace("[C123]", "[C123, C123]"),
+        yaml.replace("[C123]", "[../test]"),
+        yaml.replace("\"123\"", "123"),
+        yaml.replace("connection: engineering", "connection: Invalid"),
+    ] {
+        assert!(
+            store
+                .save_trigger(org, "notify", &invalid, Some(0))
+                .is_err()
+        );
+    }
+    store.save_trigger(org, "notify", yaml, Some(0)).unwrap();
+    let worker = store
+        .enroll(org, "runner", ["fixture".into()].into())
+        .unwrap();
+    let admit = |name| {
+        store
+            .ingest(org, Some("notify"), name, event("webhook.received", "hook"))
+            .unwrap()
+            .run_ids
+            .remove(0)
+    };
+    let claim = |trigger_mcp| {
+        store
+            .claim_job(
+                &worker.id,
+                &worker.token,
+                now_ms(),
+                None,
+                ClaimFeatures {
+                    trigger_mcp,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+    };
+    let first = admit("first");
+    assert!(claim(false).is_none());
+    let job = claim(true).unwrap();
+    assert_eq!(job.run_id, first);
+    let cap = job.trigger_mcp.as_ref().unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let capture = seen.clone();
+    let provider = Router::new().fallback(move |request: Request| {
+        let capture = capture.clone();
+        async move {
+            let (parts, body) = request.into_parts();
+            let path = parts.uri.path();
+            let auth = parts.headers["authorization"].to_str().unwrap();
+            let response = match (parts.method, path, auth) {
+                (Method::GET, "/discord/channels/123", "Bot discord-fixture") =>
+                    json!({"id":"123","guild_id":"42","type":0}),
+                (Method::GET, "/discord/channels/124", "Bot discord-fixture") =>
+                    json!({"id":"124","guild_id":"42","type":11,"parent_id":"123"}),
+                (Method::GET, "/discord/channels/125", "Bot discord-fixture") =>
+                    json!({"id":"125","guild_id":"42","type":11,"parent_id":"999"}),
+                (Method::GET, "/discord/channels/124/messages", "Bot discord-fixture") =>
+                    json!([{"id":"555","channel_id":"124","content":"allowed thread"}, {"id":"556","channel_id":"125","content":"private foreign message"}]),
+                (Method::GET, "/discord/channels/124/messages/555", "Bot discord-fixture") =>
+                    json!({"id":"555","channel_id":"124","content":"allowed thread"}),
+                (Method::GET, "/discord/channels/123/messages", "Bot discord-fixture") =>
+                    json!([{"id":"554","channel_id":"123","content":"base channel"}]),
+                (Method::GET, "/discord/channels/123/messages/777", "Bot discord-fixture") =>
+                    json!({"id":"777","channel_id":"123","content":"thread starter"}),
+                (Method::GET, "/discord/guilds/42/threads/active", "Bot discord-fixture") =>
+                    json!({"threads":[{"id":"124","type":11,"parent_id":"123"},{"id":"125","type":11,"parent_id":"999"}]}),
+                (Method::POST, "/discord/channels/123/messages/777/threads", "Bot discord-fixture") => {
+                    let parsed = serde_json::from_slice::<Value>(&to_bytes(body, 8192).await.unwrap()).unwrap();
+                    assert_eq!(parsed["name"], "Follow-up");
+                    json!({"id":"777","parent_id":"123","type":11})
+                }
+                (Method::POST, "/slack/chat.postMessage", "Bearer slack-fixture") |
+                (Method::POST, "/discord/channels/124/messages", "Bot discord-fixture") |
+                (Method::POST, "/discord/channels/777/messages", "Bot discord-fixture") => {
+                    let parsed = serde_json::from_slice::<Value>(&to_bytes(body, 8192).await.unwrap()).unwrap();
+                    let uncertain = parsed["text"] == "uncertain fixture";
+                    let id = parts.headers["idempotency-key"].to_str().unwrap();
+                    capture.lock().unwrap().push((path.to_owned(), id.to_owned(), parsed));
+                    if uncertain { return StatusCode::INTERNAL_SERVER_ERROR.into_response(); }
+                    json!({"ok":true})
+                }
+                _ => return StatusCode::NOT_FOUND.into_response(),
+            };
+            Json(response).into_response()
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
+    let mut slack = test_conn(
+        Service::Slack,
+        "engineering",
+        format!("{base}/slack/chat.postMessage"),
+    );
+    let mut discord = test_conn(Service::Discord, "community", format!("{base}/discord"));
+    slack.org = org.into();
+    slack.token_env = "SLACK_FIXTURE".into();
+    discord.org = org.into();
+    discord.token_env = "DISCORD_FIXTURE".into();
+    let outbound = Arc::new(
+        ReplyWorker::configure(vec![slack, discord], |name| match name {
+            "SLACK_FIXTURE" => Some("slack-fixture".into()),
+            "DISCORD_FIXTURE" => Some("discord-fixture".into()),
+            _ => None,
+        })
+        .unwrap(),
+    );
+    let app = router(AppState {
+        store: store.clone(),
+        integration: None,
+    })
+    .layer(Extension(outbound.clone()));
+    let rpc = |cap: &ExecutionMcp, id, method: &str, params: Value| {
+        let app = app.clone();
+        let request = Request::post(&cap.path)
+            .header("authorization", format!("Bearer {}", cap.token))
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}).to_string(),
+            ))
+            .unwrap();
+        async move {
+            let response = app.oneshot(request).await.unwrap();
+            let status = response.status();
+            let body = to_bytes(response.into_body(), 16_384).await.unwrap();
+            (status, serde_json::from_slice::<Value>(&body).unwrap())
+        }
+    };
+    let tool = |cap: &ExecutionMcp, id, name: &str, args| {
+        rpc(cap, id, "tools/call", json!({"name":name,"arguments":args}))
+    };
+    let list = rpc(cap, 0, "tools/list", json!({})).await.1;
+    let names = list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names,
+        [
+            "finish_execution",
+            "slack_post",
+            "discord_list_channels",
+            "discord_read",
+            "discord_latest",
+            "discord_post"
+        ]
+    );
+    let channels = tool(
+        cap,
+        1,
+        "discord_list_channels",
+        json!({"executionId":first}),
+    )
+    .await
+    .1;
+    assert_eq!(
+        channels["result"]["structuredContent"],
+        json!({"connection":"community","channels":["123"]})
+    );
+    let arguments = json!({"executionId":first,"channel":"C123","content":"digest fixture"});
+    for (name, args) in [
+        ("slack_read", json!({"executionId":first,"channel":"C123"})),
+        (
+            "slack_post",
+            json!({"executionId":first,"channel":"C999","content":"denied"}),
+        ),
+        (
+            "slack_post",
+            json!({"executionId":first,"channel":"C123","content":"denied","connection":"other"}),
+        ),
+        ("discord_read", json!({"executionId":first,"channel":"125"})),
+        (
+            "discord_post",
+            json!({"executionId":first,"channel":"125","content":"denied"}),
+        ),
+        (
+            "slack_post",
+            json!({"executionId":Uuid::new_v4(),"channel":"C123","content":"denied"}),
+        ),
+        (
+            "reply",
+            json!({"executionId":first,"content":"no signed destination"}),
+        ),
+    ] {
+        assert_eq!(
+            tool(cap, 3, name, args).await.1["result"]["isError"],
+            true,
+            "{name}"
+        );
+    }
+    let thread = tool(
+        cap,
+        4,
+        "discord_read",
+        json!({"executionId":first,"channel":"124"}),
+    )
+    .await
+    .1;
+    assert_eq!(
+        thread["result"]["structuredContent"]["messages"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        thread["result"]["structuredContent"]["messages"][0]["content"],
+        "allowed thread"
+    );
+    let exact = tool(
+        cap,
+        5,
+        "discord_read",
+        json!({"executionId":first,
+        "channel":"https://discord.com/channels/42/124/555"}),
+    )
+    .await
+    .1;
+    assert_eq!(
+        exact["result"]["structuredContent"]["messages"][0]["id"],
+        "555"
+    );
+    assert_eq!(
+        tool(
+            cap,
+            5,
+            "discord_read",
+            json!({"executionId":first,
+        "channel":"https://discord.com/channels/43/124/555"})
+        )
+        .await
+        .1["result"]["isError"],
+        true
+    );
+    let latest = tool(cap, 5, "discord_latest", json!({"executionId":first}))
+        .await
+        .1;
+    assert_eq!(
+        latest["result"]["structuredContent"]["messages"][0]["id"],
+        "555"
+    );
+    assert_eq!(
+        latest["result"]["structuredContent"]["messages"][1]["id"],
+        "554"
+    );
+    assert!(!latest.to_string().contains("private foreign message"));
+    let posted = tool(cap, 6, "slack_post", arguments.clone()).await.1;
+    let pending = &posted["result"]["structuredContent"];
+    assert_eq!(pending["state"], "ready");
+    assert_eq!(
+        tool(cap, 6, "slack_post", arguments.clone()).await.1["result"]["structuredContent"],
+        *pending
+    );
+    let mut changed = arguments.clone();
+    changed["content"] = json!("different");
+    assert_eq!(
+        tool(cap, 6, "slack_post", changed).await.1["result"]["isError"],
+        true
+    );
+    let discord_args = json!({"executionId":first,"channel":"124","content":"thread fixture"});
+    assert_eq!(
+        tool(cap, 7, "discord_post", discord_args.clone()).await.1["result"]["structuredContent"]["state"],
+        "ready"
+    );
+    outbound.tick(&store).await.unwrap();
+    let delivered = tool(cap, 6, "slack_post", arguments).await.1;
+    assert_eq!(delivered["result"]["structuredContent"]["state"], "sent");
+    assert_eq!(
+        delivered["result"]["structuredContent"]["receiptId"],
+        pending["receiptId"]
+    );
+    assert_eq!(
+        tool(cap, 7, "discord_post", discord_args).await.1["result"]["structuredContent"]["state"],
+        "sent"
+    );
+    let contextual = json!({"executionId":first,"channel":"123","content":"context fixture",
+        "thread":{"message":"777","name":"Follow-up"}});
+    assert_eq!(
+        tool(cap, 70, "discord_post", contextual.clone()).await.1["result"]["structuredContent"]["state"],
+        "ready"
+    );
+    outbound.tick(&store).await.unwrap();
+    assert_eq!(
+        tool(cap, 70, "discord_post", contextual).await.1["result"]["structuredContent"]["state"],
+        "sent"
+    );
+    let uncertain = json!({"executionId":first,"channel":"C123","content":"uncertain fixture"});
+    tool(cap, 8, "slack_post", uncertain.clone()).await;
+    outbound.tick(&store).await.unwrap();
+    outbound.tick(&store).await.unwrap();
+    assert_eq!(
+        tool(cap, 8, "slack_post", uncertain).await.1["result"]["structuredContent"]["state"],
+        "uncertain"
+    );
+    let crash = json!({"executionId":first,"channel":"C123","content":"crash fixture"});
+    tool(cap, 9, "slack_post", crash.clone()).await;
+    let clock = now_ms();
+    let claimed = store
+        .claim_chat_post(org, "engineering", Service::Slack, clock)
+        .unwrap()
+        .unwrap();
+    assert!(
+        store
+            .claim_chat_post(org, "engineering", Service::Slack, clock + CLAIM_MS)
+            .unwrap()
+            .is_none()
+    );
+    store
+        .finish_chat_post(&claimed, "sent", clock + CLAIM_MS + 1)
+        .unwrap();
+    assert_eq!(
+        tool(cap, 9, "slack_post", crash).await.1["result"]["structuredContent"]["state"],
+        "uncertain"
+    );
+    {
+        let deliveries = seen.lock().unwrap();
+        assert_eq!(deliveries.len(), 4);
+        assert_eq!(deliveries[2].0, "/discord/channels/777/messages");
+        assert_eq!(deliveries[0].1, pending["receiptId"]);
+        assert_eq!(deliveries[0].2["channel"], "C123");
+        assert_eq!(deliveries[1].0, "/discord/channels/124/messages");
+        assert_eq!(deliveries[1].2["allowed_mentions"]["parse"], json!([]));
+    }
+    assert_eq!(
+        tool(cap, 10, "finish_execution", json!({"executionId":first}))
+            .await
+            .1["result"]["isError"],
+        Value::Null
+    );
+    assert_eq!(
+        tool(
+            cap,
+            11,
+            "slack_post",
+            json!({"executionId":first,"channel":"C123","content":"late"})
+        )
+        .await
+        .1["result"]["isError"],
+        true
+    );
+    store
+        .report(
+            &worker.id,
+            &first,
+            &worker.token,
+            Report {
+                lease_token: job.lease_token,
+                status: "succeeded".into(),
+                output: None,
+                agent_id: Some("agt_11111111111111111111111111111111".into()),
+                session_available: true,
+            },
+            now_ms(),
+        )
+        .unwrap();
+    assert_eq!(
+        rpc(cap, 12, "tools/list", json!({})).await.0,
+        StatusCode::CONFLICT
+    );
+    let changed_yaml = yaml.replace("C123", "C999");
+    store
+        .save_trigger(org, "notify", &changed_yaml, Some(1))
+        .unwrap();
+    let rejected = admit("changed");
+    let activity = store.activity(org, 10, 0, Some("rejected")).unwrap();
+    assert_eq!(activity.runs[0]["run_id"], rejected);
+    assert!(
+        activity.runs[0]["details"]
+            .as_str()
+            .unwrap()
+            .contains("run.tools changed")
+    );
+    assert!(claim(true).is_none());
+    let new_key = changed_yaml.replace("key: digest", "key: second");
+    store
+        .save_trigger(org, "notify", &new_key, Some(2))
+        .unwrap();
+    let second = admit("new-key");
+    let next = claim(true).unwrap();
+    assert_eq!(next.run_id, second);
+    assert_ne!(next.trigger_mcp.unwrap().token, cap.token);
+    server.abort();
+}
+
+#[tokio::test]
+async fn sqlite_trigger_chat_tool_grants() {
+    let dir = tempfile::tempdir().unwrap();
+    trigger_chat_tool_grants(Store::open(&dir.path().join("tools.sqlite"), BOOTSTRAP).unwrap())
+        .await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
+async fn postgres_trigger_chat_tool_grants() {
+    let dsn = std::env::var("PILSNER_TEST_POSTGRES_URL").unwrap();
+    trigger_chat_tool_grants(Store::open_postgres(&dsn, BOOTSTRAP).unwrap()).await;
+}

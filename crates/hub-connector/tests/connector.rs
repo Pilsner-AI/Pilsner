@@ -528,3 +528,90 @@ async fn declared_worker_launch_contract_is_published_and_enforced_before_launch
     assert_eq!(activity.runs[0]["status"], "interrupted");
     server.abort();
 }
+
+#[tokio::test]
+async fn connector_launches_scoped_chat_tools_for_manual_trigger() {
+    use axum::{Extension, Json, Router, http::HeaderMap};
+    use pilsner_hub::replies::ReplyWorker;
+    use serde_json::{Value, json};
+    use std::sync::Mutex;
+
+    let root = tempfile::tempdir().unwrap();
+    install_fixture(root.path());
+    let db = root.path().join("hub.db");
+    let store = Store::open(&db, "synthetic-bootstrap-token-long").unwrap();
+    store.create_org("demo", "Demo").unwrap();
+    let yaml = format!(
+        "{TRIGGER}  tools:\n    slack: {{connection: fixture, actions: [post], channels: [C123]}}\n"
+    );
+    store.save_trigger("demo", "check", &yaml, Some(0)).unwrap();
+    let worker = store.enroll("demo", "fixture", [WS.into()].into()).unwrap();
+    let run = enqueue(&store, "chat-tools");
+    fs::write(root.path().join("trigger-chat-tool"), &run).unwrap();
+
+    let workspace_token = "synthetic-provider-token";
+    let deliveries = Arc::new(Mutex::new(Vec::new()));
+    let seen = deliveries.clone();
+    let provider = Router::new().route(
+        "/api/chat.postMessage",
+        axum::routing::post(move |headers: HeaderMap, Json(body): Json<Value>| {
+            let authorization = format!("Bearer {workspace_token}");
+            assert_eq!(headers["authorization"], authorization);
+            seen.lock().unwrap().push(body);
+            async { Json(json!({"ok":true})) }
+        }),
+    );
+    let provider_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!(
+        "http://{}/api/chat.postMessage",
+        provider_listener.local_addr().unwrap()
+    );
+    let provider_task = tokio::spawn(axum::serve(provider_listener, provider).into_future());
+    let config = root.path().join("outbound.json");
+    fs::write(
+        &config,
+        json!([{
+            "org":"demo","connection":"fixture","service":"slack","endpoint":endpoint,
+            "token_env":"SYNTHETIC_PROVIDER_TOKEN",
+        }])
+        .to_string(),
+    )
+    .unwrap();
+    let outbound = Arc::new(
+        ReplyWorker::open_with_token_source(&config, |name| {
+            (name == "SYNTHETIC_PROVIDER_TOKEN").then(|| workspace_token.to_owned())
+        })
+        .unwrap(),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(
+        axum::serve(
+            listener,
+            router(AppState {
+                store: store.clone(),
+                integration: None,
+            })
+            .layer(Extension(outbound.clone())),
+        )
+        .into_future(),
+    );
+    let out = connector(root.path(), &url, &worker.id, &worker.token).await;
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let activity = store.activity("demo", 10, 0, None).unwrap();
+    assert_eq!(activity.runs[0]["run_id"], run);
+    assert_eq!(activity.runs[0]["status"], "succeeded");
+    // The post is durable even if the connector exits before the worker sends it.
+    outbound.tick(&store).await.unwrap();
+    outbound.tick(&store).await.unwrap();
+    let delivered = deliveries.lock().unwrap();
+    assert_eq!(delivered.len(), 1);
+    assert_eq!(delivered[0]["channel"], "C123");
+    assert_eq!(delivered[0]["text"], "synthetic connector report");
+    provider_task.abort();
+    server.abort();
+}

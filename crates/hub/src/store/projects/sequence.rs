@@ -241,6 +241,7 @@ impl Sequence {
                 idle_timeout: step.idle_timeout,
                 reply: false,
                 outputs: Default::default(),
+                tools: Default::default(),
                 continuation: model::Continuation::Legacy(model::LegacyContinuation::New),
             };
             steps.push(Plan {

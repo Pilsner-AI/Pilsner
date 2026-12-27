@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 use std::{collections::BTreeSet, path::Path, time::Duration};
 use uuid::Uuid;
 
+pub(crate) mod chat_tools;
+
 pub(crate) const CLAIM_MS: i64 = 60_000;
 pub(crate) const ATTEMPTS: i64 = 6;
 const MAX_RESPONSE: usize = 32_768;
@@ -164,6 +166,13 @@ pub struct ReplyWorker {
 
 impl ReplyWorker {
     pub fn open(path: &Path) -> Result<Self> {
+        Self::open_with_token_source(path, |name| std::env::var(name).ok())
+    }
+
+    pub fn open_with_token_source(
+        path: &Path,
+        token: impl Fn(&str) -> Option<String>,
+    ) -> Result<Self> {
         let mut data = std::fs::File::open(path).context("cannot open Hub reply config")?;
         let mut bytes = Vec::new();
         use std::io::Read;
@@ -171,7 +180,7 @@ impl ReplyWorker {
         ensure!(bytes.len() <= 65_536, "Hub reply config exceeds 64 KiB");
         let configs = serde_json::from_slice(&bytes)
             .map_err(|_| anyhow::anyhow!("invalid Hub reply config"))?;
-        Self::configure(configs, |name| std::env::var(name).ok())
+        Self::configure(configs, token)
     }
 
     fn configure(
@@ -274,33 +283,37 @@ impl ReplyWorker {
             let org = sender.org.clone();
             let connection = sender.connection.clone();
             let service = sender.service;
-            let Some(job) = tokio::task::spawn_blocking(move || {
+            if let Some(job) = tokio::task::spawn_blocking(move || {
                 db.claim_reply(&org, &connection, service, clock())
             })
             .await??
-            else {
-                continue;
-            };
-            let outcome = sender
-                .send(&self.client, &job, self.public_origin.as_deref())
-                .await;
-            let retry = match outcome {
-                Outcome::Retry(delay) if job.attempts < ATTEMPTS => {
-                    let backoff = 1_000 * 2_i64.pow(job.attempts.clamp(1, ATTEMPTS) as u32);
-                    (
-                        "ready",
-                        delay.unwrap_or_default().clamp(0, 300_000).max(backoff),
-                    )
-                }
-                Outcome::Retry(_) | Outcome::Failed => ("failed", 0),
-                Outcome::Sent => ("sent", 0),
-                Outcome::Uncertain => ("uncertain", 0),
-            };
+            {
+                let outcome = sender
+                    .send(&self.client, &job, self.public_origin.as_deref())
+                    .await;
+                let (state, delay) = outcome.next(job.attempts);
+                let db = store.clone();
+                tokio::task::spawn_blocking(move || {
+                    db.finish_reply(&job, state, clock().saturating_add(delay))
+                })
+                .await??;
+            }
             let db = store.clone();
-            tokio::task::spawn_blocking(move || {
-                db.finish_reply(&job, retry.0, clock().saturating_add(retry.1))
+            let org = sender.org.clone();
+            let connection = sender.connection.clone();
+            if let Some(job) = tokio::task::spawn_blocking(move || {
+                db.claim_chat_post(&org, &connection, service, clock())
             })
-            .await??;
+            .await??
+            {
+                let outcome = sender.send_chat_post(&self.client, &job).await;
+                let (state, delay) = outcome.next(job.attempts);
+                let db = store.clone();
+                tokio::task::spawn_blocking(move || {
+                    db.finish_chat_post(&job, state, clock().saturating_add(delay))
+                })
+                .await??;
+            }
         }
         Ok(())
     }
@@ -312,6 +325,23 @@ enum Outcome {
     Retry(Option<i64>),
     Failed,
     Uncertain,
+}
+
+impl Outcome {
+    fn next(self, attempts: i64) -> (&'static str, i64) {
+        match self {
+            Self::Retry(delay) if attempts < ATTEMPTS => {
+                let backoff = 1_000 * 2_i64.pow(attempts.clamp(1, ATTEMPTS) as u32);
+                (
+                    "ready",
+                    delay.unwrap_or_default().clamp(0, 300_000).max(backoff),
+                )
+            }
+            Self::Retry(_) | Self::Failed => ("failed", 0),
+            Self::Sent => ("sent", 0),
+            Self::Uncertain => ("uncertain", 0),
+        }
+    }
 }
 
 impl Sender {
@@ -413,6 +443,10 @@ impl Sender {
         let Some(request) = self.request(client, job, origin) else {
             return Outcome::Failed;
         };
+        self.send_request(request).await
+    }
+
+    async fn send_request(&self, request: RequestBuilder) -> Outcome {
         let mut response = match request.send().await {
             Ok(response) => response,
             Err(error) if error.is_connect() => return Outcome::Retry(None),

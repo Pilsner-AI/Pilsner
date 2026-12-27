@@ -543,6 +543,7 @@ impl Store {
                     idle_timeout: flow.source.idle_timeout.clone(),
                     reply: false,
                     outputs: Default::default(),
+                    tools: Default::default(),
                     continuation: model::Continuation::Legacy(model::LegacyContinuation::New),
                 },
             };

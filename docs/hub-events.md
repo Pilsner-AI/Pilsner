@@ -44,3 +44,39 @@ The API uses the same organization bearer key as the browser console:
 Dispatching again is a Pilsner operator action beyond the pinned Hub v0.12.0
 review workflow. See the [Hub API](../crates/hub/README.md) for cursor and
 filter parameters. The browser requests summary pages without worker output.
+
+### Slack and Discord tools
+
+Use **Integration access** in the trigger form or declare the scope in YAML.
+Grants are optional and can be used with any ordinary trigger source.
+The connection must be configured for this organization in Hub's reply
+configuration. Tokens remain on Hub.
+
+```yaml
+run:
+  tools:
+    slack:
+      connection: engineering
+      actions: [post]
+      channels: [C012AB3CD]
+    discord:
+      connection: community
+      actions: [read, post]
+      channels: ["123456789012345678"]
+```
+
+Each grant needs one or both actions and 1 to 50 channel IDs. Use a new
+agent or continuation key when changing grants for a continuing session.
+Edit drafts with YAML anchors or aliases in YAML view.
+
+Read tools list granted IDs and read messages with bounded pagination.
+Discord can also read exact message URLs, list forum threads, and scan
+recent messages. A Discord thread must belong to a granted parent.
+Slack posts can optionally supply a thread starter timestamp; Discord
+posts can target an existing thread or open a thread from a channel message.
+
+A post returns a durable receipt. Repeat the same JSON-RPC request ID and
+arguments during the live execution to check its state. Hub retries definite
+rejections that can safely be retried and records an ambiguous send as
+uncertain. An integration post does not count as a required reply to a
+signed arrival.

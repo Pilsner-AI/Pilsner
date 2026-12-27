@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub mod chat_tools;
 pub(crate) mod condition;
 pub(crate) mod continuation;
 pub(crate) mod linear;
@@ -150,6 +151,8 @@ pub struct RunSpec {
     pub reply: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub outputs: BTreeMap<ReplyCapability, ReplyRule>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tools: chat_tools::Grants,
     #[serde(default)]
     pub continuation: Continuation,
     #[serde(default = "default_runtime")]
@@ -518,7 +521,7 @@ impl Trigger {
         if yaml.len() > 128 * 1024 {
             return Err("trigger YAML exceeds 128 KiB".into());
         }
-        let t: Self =
+        let mut t: Self =
             serde_yaml::from_str(yaml).map_err(|e| format!("invalid trigger YAML: {e}"))?;
         if expected_name.is_some_and(|name| name != t.name) || !valid_slug(&t.name) {
             return Err(if expected_name.is_some() {
@@ -560,6 +563,7 @@ impl Trigger {
         }
         runtime_ms(&t.run.max_runtime)?;
         t.run.idle_ms()?;
+        chat_tools::validate(&mut t.run.tools)?;
         if t.run.reply && !t.run.outputs.is_empty() {
             return Err("run.reply cannot be combined with run.outputs".into());
         }

@@ -48,6 +48,7 @@ CASES = {
     "trigger_steering": ("pilsner_hub", "store::trigger_steering::tests::postgres_steering_uses_distinct_leases_and_recovers"),
     "trigger_mapped_steering": ("pilsner_hub", "store::trigger_steering::tests::postgres_mapped_trigger_steering"),
     "trigger_session_target": ("pilsner_hub", "store::activity::tests::postgres_trigger_session_target_is_activity_scoped"),
+    "trigger_chat_tools": ("pilsner_hub", "replies::tests::postgres_trigger_chat_tool_grants"),
     "schema_references": ("project_install", "postgres_local_output_schema_refs_preserve_workflow_authority"),
     "sequence_upgrade": ("pilsner_hub", "store::projects::sequence::tests::postgres_sequence_v14_upgrade_preserves_jobs_and_receipts"),
     "sequence_grants": ("project_install", "postgres_manual_sequence_grant_loss_cannot_advance_or_replace_a_successor"),

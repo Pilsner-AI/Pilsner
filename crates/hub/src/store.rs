@@ -28,6 +28,7 @@ pub(crate) mod launch_catalog;
 pub(crate) mod launch_contract;
 pub(crate) mod projects;
 pub(crate) mod public_manual;
+pub(crate) mod trigger_chat_posts;
 pub(crate) mod trigger_outputs;
 pub(crate) mod trigger_steering;
 pub(crate) mod worker_control;
@@ -45,7 +46,7 @@ type ExistingLease = (
     bool,
 );
 pub const LEASE_MS: i64 = 30_000;
-pub(crate) const VERSION: i64 = 26;
+pub(crate) const VERSION: i64 = 27;
 const WEBHOOK_LIMIT: i64 = 60;
 const SCOPES: &[&str] = &[
     "configure",
@@ -459,6 +460,10 @@ impl Store {
                 migration.batch(include_str!("trigger_session_targets.sql"))?;
                 migration.batch("PRAGMA user_version = 26")?;
             }
+            if version < 27 {
+                migration.batch(include_str!("trigger_chat_posts.sql"))?;
+                migration.batch("PRAGMA user_version = 27")?;
+            }
         } else {
             // Schema installation can flush many new relations. Keep the
             // regular query and lock budgets for all subsequent requests.
@@ -551,6 +556,9 @@ impl Store {
             }
             if version < 26 {
                 migration.batch(include_str!("trigger_session_targets.sql"))?;
+            }
+            if version < 27 {
+                migration.batch(include_str!("trigger_chat_posts.sql"))?;
                 migration.execute(
                     "UPDATE pilsner_hub_schema_version SET version=?1 WHERE singleton=TRUE",
                     params![VERSION],
@@ -1964,6 +1972,10 @@ fn expire(conn: &Connection, now: i64) -> Result<()> {
         "UPDATE trigger_replies SET state='uncertain',generation=NULL WHERE state='sending' AND due_ms<=?1",
         params![now],
     )?;
+    conn.execute(
+        "UPDATE trigger_chat_posts SET state='uncertain',generation=NULL WHERE state='sending' AND due_ms<=?1",
+        params![now],
+    )?;
     let hard = conn.execute(
         "UPDATE runs SET state='timed_out',status_changed_ms=?1,details='run deadline reached'
         WHERE state IN ('queued','leased','running') AND deadline_ms<=?1",
@@ -2167,18 +2179,25 @@ fn admit_with_reply(
             && binding.scoped
             && let Some(key) = &binding.key
         {
-            let prior: Option<(String, String, Option<String>)> = tx.query_row(
-                "SELECT workspace,agent,worker FROM runs WHERE org=?1 AND trigger_name=?2 AND conversation_key=?3
-                 ORDER BY run_order DESC LIMIT 1",
+            type PriorContract = (String, String, Option<String>, String);
+            let prior: Option<PriorContract> = tx.query_row(
+                "SELECT r.workspace,r.agent,r.worker,v.compiled FROM runs r
+                 JOIN trigger_revisions v ON v.org=r.org AND v.name=r.trigger_name AND v.version=r.trigger_revision
+                 WHERE r.org=?1 AND r.trigger_name=?2 AND r.conversation_key=?3 AND r.state<>'rejected'
+                 ORDER BY r.run_order DESC LIMIT 1",
                 params![org, trigger.name, key],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             ).optional()?;
-            if prior.is_some_and(|(prior_workspace, prior_agent, prior_worker)| {
-                prior_workspace != workspace
+            if let Some((prior_workspace, prior_agent, prior_worker, compiled)) = prior {
+                if prior_workspace != workspace
                     || prior_agent != agent
                     || worker.is_some_and(|worker| prior_worker.as_deref() != Some(worker))
-            }) {
-                prepared = Err("run.continuation cannot change the workspace or agent configuration for an existing key".into());
+                {
+                    prepared = Err("run.continuation cannot change the workspace or agent configuration for an existing key".into());
+                } else if serde_json::from_str::<Trigger>(&compiled)?.run.tools != trigger.run.tools
+                {
+                    prepared = Err("run.tools changed; use a new agent or continuation key".into());
+                }
             }
         }
         let rejected_binding = |message| -> Result<_> {

@@ -1,5 +1,8 @@
 use super::*;
-use crate::model::{Continuation, ContinuationMode, EventRule, LegacyContinuation, Target};
+use crate::model::{
+    Continuation, ContinuationMode, EventRule, LegacyContinuation, Target,
+    chat_tools::{Grants, Provider},
+};
 use serde::Serialize;
 use serde_yaml::Value as Yaml;
 
@@ -32,6 +35,8 @@ struct Fields {
     prompt: String,
     max_runtime: String,
     idle_timeout: String,
+    #[serde(default)]
+    tools: Option<Grants>,
 }
 
 fn invalid(message: &str) -> Fault {
@@ -108,6 +113,7 @@ impl Fields {
             prompt: trigger.run.prompt.clone(),
             max_runtime: trigger.run.max_runtime.clone(),
             idle_timeout: trigger.run.idle_timeout.clone().unwrap_or_default(),
+            tools: Some(trigger.run.tools.clone()),
         })
     }
 
@@ -116,6 +122,11 @@ impl Fields {
         if yaml.lines().any(has_yaml_comment) {
             return Err(invalid(
                 "Use YAML to edit this draft without losing its comments.",
+            ));
+        }
+        if !original.run.tools.is_empty() && yaml.lines().any(has_yaml_reference) {
+            return Err(invalid(
+                "Use YAML to edit this draft without losing its anchors or aliases.",
             ));
         }
         if !crate::model::SOURCES.contains(&self.source.as_str()) {
@@ -231,6 +242,16 @@ impl Fields {
         } else {
             run.remove(Yaml::from("idle_timeout"));
         }
+        if let Some(tools) = self.tools {
+            if tools.is_empty() {
+                run.remove(Yaml::from("tools"));
+            } else if tools != original.run.tools {
+                run.insert(
+                    Yaml::from("tools"),
+                    serde_yaml::to_value(tools).map_err(|_| Fault::Internal)?,
+                );
+            }
+        }
         serde_yaml::to_string(&authored).map_err(|_| Fault::Internal)
     }
 }
@@ -252,10 +273,18 @@ fn has_yaml_comment(line: &str) -> bool {
     line.starts_with('#') || line.contains(" #") || line.trim_start().starts_with('#')
 }
 
+fn has_yaml_reference(line: &str) -> bool {
+    // Conservative, like the comment check: keep authored references in YAML view.
+    line.as_bytes().windows(2).any(|pair| {
+        matches!(pair[0], b'&' | b'*') && (pair[1].is_ascii_alphanumeric() || pair[1] == b'_')
+    })
+}
+
 pub(super) async fn edit(
     State(s): State<AppState>,
     Path(org): Path<String>,
     headers: HeaderMap,
+    outbound: Option<Extension<std::sync::Arc<crate::replies::ReplyWorker>>>,
     Json(draft): Json<Draft>,
 ) -> Result<impl IntoResponse, Fault> {
     background(move || {
@@ -268,7 +297,13 @@ pub(super) async fn edit(
         } else {
             let fields = Fields::read(&original)?;
             Ok(Json(
-                json!({"fields":fields,"sources":crate::model::SOURCES}),
+                json!({
+                    "fields":fields,"sources":crate::model::SOURCES,
+                    "connections": {
+                        "slack":outbound.as_ref().map(|worker| worker.chat_connections(&org, Provider::Slack)).unwrap_or_default(),
+                        "discord":outbound.as_ref().map(|worker| worker.chat_connections(&org, Provider::Discord)).unwrap_or_default(),
+                    },
+                }),
             ))
         }
     })
@@ -280,6 +315,37 @@ mod tests {
     use super::*;
 
     const DRAFT: &str = "name: demo\non: {manual.run: {}}\nrun:\n  target: {workspace: fixture}\n  agent: {provider: codex}\n  prompt: fixture\n";
+
+    #[test]
+    fn form_edits_grants_and_preserves_yaml_references() {
+        let plain = format!(
+            "{DRAFT}  tools:\n    discord: {{connection: chat, actions: [read], channels: [\"123\"]}}\n"
+        );
+        let original = Trigger::parse("demo", &plain).unwrap();
+        let mut fields = Fields::read(&original).unwrap();
+        fields
+            .tools
+            .as_mut()
+            .unwrap()
+            .get_mut(&Provider::Discord)
+            .unwrap()
+            .actions
+            .push(crate::model::chat_tools::Action::Post);
+        let applied = fields.apply(&plain, &original).unwrap();
+        let parsed = Trigger::parse("demo", &applied).unwrap();
+        assert_eq!(parsed.run.tools[&Provider::Discord].actions.len(), 2);
+
+        let anchored = plain.replace("[\"123\"]", "&channels [\"123\"]");
+        let original = Trigger::parse("demo", &anchored).unwrap();
+        assert!(
+            Fields::read(&original)
+                .unwrap()
+                .apply(&anchored, &original)
+                .unwrap_err()
+                .to_string()
+                .contains("anchors or aliases")
+        );
+    }
 
     #[test]
     fn audience_matches_effective_admission() {

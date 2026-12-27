@@ -112,8 +112,8 @@ async fn main() -> anyhow::Result<()> {
         .as_deref()
         .map(ReplyWorker::open)
         .transpose()?
-        .map(|worker| worker.with_public_origin(login.clone().into_url()));
-    let replies = outbound.map(|outbound| {
+        .map(|worker| std::sync::Arc::new(worker.with_public_origin(login.clone().into_url())));
+    let replies = outbound.clone().map(|outbound| {
         let store = store.clone();
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(1));
@@ -142,12 +142,16 @@ async fn main() -> anyhow::Result<()> {
         #[allow(unreachable_code)]
         Ok::<(), tokio::task::JoinError>(())
     });
+    let mut router =
+        http::router_with_catalog(AppState { store, integration }, native, grants, catalog)
+            .layer(axum::Extension(login));
+    if let Some(outbound) = outbound {
+        router = router.layer(axum::Extension(outbound));
+    }
     eprintln!("Pilsner Hub listening on {}", listener.local_addr()?);
     axum::serve(
         listener,
-        http::router_with_catalog(AppState { store, integration }, native, grants, catalog)
-            .layer(axum::Extension(login))
-            .into_make_service_with_connect_info::<SocketAddr>(),
+        router.into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(shutdown())
     .await?;

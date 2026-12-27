@@ -22,6 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod attachments;
 mod cli_login;
 mod execution_mcp;
+mod execution_mcp_chat;
 pub use cli_login::LoginOrigin;
 mod public_configuration;
 mod public_enrollment;

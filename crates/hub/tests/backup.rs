@@ -212,7 +212,7 @@ fn sqlite_cli_snapshots_live_wal_and_restores_before_migration() {
     assert_eq!(version(&snapshot), 21);
     assert_eq!(version(&dest), 21);
     let restored = Store::open(&dest, BOOTSTRAP).unwrap();
-    assert_eq!(version(&dest), 26);
+    assert_eq!(version(&dest), 27);
     assert_eq!(version(&path), 21);
     verify(&restored, state);
 
@@ -274,6 +274,6 @@ fn postgres_backup_restores_leases_receipts_and_migrates() {
     };
     assert_eq!(version(&mut raw), 21);
     let store = Store::open_postgres(&dsn, BOOTSTRAP).unwrap();
-    assert_eq!(version(&mut raw), 26);
+    assert_eq!(version(&mut raw), 27);
     verify(&store, state);
 }
