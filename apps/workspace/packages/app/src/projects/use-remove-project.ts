@@ -97,33 +97,31 @@ export function useRemoveProject(input: {
     const startedKey = activeTargetKeyRef.current;
 
     return (async (): Promise<RemoveProjectOutcome> => {
-      const impact = getCurrentProjectRemoveImpact(hosts);
-      const confirmed = await confirmDialog({
-        title: t("sidebar.project.confirmations.removeTitle"),
-        message: formatProjectRemoveConfirmationMessage(t, { projectName: displayName, impact }),
-        confirmLabel: t("sidebar.project.confirmations.removeConfirm"),
-        cancelLabel: t("sidebar.project.confirmations.cancel"),
-        destructive: true,
-      });
-      if (!confirmed || !mountedRef.current || activeTargetKeyRef.current !== startedKey) {
-        return "canceled";
-      }
-
       isRemovingRef.current = true;
-      setIsRemoving(true);
-      const readiness = getCurrentProjectRemoveReadiness({ hosts });
-      if (readiness.kind === "needs_host_update") {
-        if (mountedRef.current) {
-          toast.error(t("sidebar.project.toasts.updateHostToRemove"));
-        }
-        isRemovingRef.current = false;
-        if (mountedRef.current) {
-          setIsRemoving(false);
-        }
-        return "failed";
-      }
-
       try {
+        if (getCurrentProjectRemoveReadiness({ hosts }).kind === "needs_host_update") {
+          toast.error(t("sidebar.project.toasts.updateHostToRemove"));
+          return "failed";
+        }
+
+        const impact = getCurrentProjectRemoveImpact(hosts);
+        const confirmed = await confirmDialog({
+          title: t("sidebar.project.confirmations.removeTitle"),
+          message: formatProjectRemoveConfirmationMessage(t, { projectName: displayName, impact }),
+          confirmLabel: t("sidebar.project.confirmations.removeConfirm"),
+          cancelLabel: t("sidebar.project.confirmations.cancel"),
+          destructive: true,
+        });
+        if (!confirmed || !mountedRef.current || activeTargetKeyRef.current !== startedKey) {
+          return "canceled";
+        }
+
+        const readiness = getCurrentProjectRemoveReadiness({ hosts });
+        if (readiness.kind === "needs_host_update") {
+          toast.error(t("sidebar.project.toasts.updateHostToRemove"));
+          return "failed";
+        }
+        setIsRemoving(true);
         const outcome = await removeProjectFromHosts({
           targets: readiness.targets,
           getClient: (serverId) => getHostRuntimeStore().getClient(serverId),

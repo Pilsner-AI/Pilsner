@@ -345,7 +345,7 @@ describe("ProjectSettingsScreen remove project", () => {
   });
 
   it("shows an error toast and stays on Project Settings when the host does not support projectRemove", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     const { container, removeProject, onBackToProjects } = await mountProjectSettings({
       projectRemoveSupported: false,
     });
@@ -357,6 +357,7 @@ describe("ProjectSettingsScreen remove project", () => {
       removeButton.click();
     });
 
+    expect(confirm).not.toHaveBeenCalled();
     expect(removeProject).not.toHaveBeenCalled();
     expect(onBackToProjects).not.toHaveBeenCalled();
     await expect
