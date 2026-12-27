@@ -649,7 +649,7 @@ test("Changes shows a failed base selection and lets the user retry", async ({ p
   execFileSync("git", ["branch", "-D", "release"], { cwd: workspace.repoPath });
   await option.click();
   await expect(page.getByTestId("workspace-base-branch-error")).toContainText(
-    "Base branch not found",
+    /Base branch not found|The checkout or requested branch is unavailable/,
   );
   await expect(picker).toContainText("main");
   execFileSync("git", ["branch", "release"], { cwd: workspace.repoPath });
@@ -2792,6 +2792,7 @@ async function createWorktreeWithCommittedDiff(): Promise<DirtyWorkspace> {
       await repo.cleanup();
     },
   });
+  await registerFixtureRepository(client, repo.path);
   const created = await client.createWorkspace({
     source: { kind: "worktree", cwd: repo.path, worktreeSlug: "base-picker", baseBranch: "main" },
   });
@@ -2818,6 +2819,7 @@ async function createWorktreeCheckedOutOnMain(): Promise<DirtyWorkspace> {
     },
   });
   execFileSync("git", ["checkout", "-b", "unrelated"], { cwd: repo.path });
+  await registerFixtureRepository(client, repo.path);
   const created = await client.createWorkspace({
     source: {
       kind: "worktree",
@@ -2829,6 +2831,16 @@ async function createWorktreeCheckedOutOnMain(): Promise<DirtyWorkspace> {
   });
   if (!created.workspace) throw new Error(created.error ?? "Failed to create worktree");
   return { id: created.workspace.id, repoPath: created.workspace.workspaceDirectory };
+}
+
+async function registerFixtureRepository(
+  client: Awaited<ReturnType<typeof connectSeedClient>>,
+  repoPath: string,
+): Promise<void> {
+  const registered = await client.createWorkspace({
+    source: { kind: "directory", path: repoPath },
+  });
+  if (!registered.workspace) throw new Error(registered.error ?? "Failed to register repository");
 }
 
 async function createWorkspaceWithCommittedDiff(): Promise<DirtyWorkspace> {

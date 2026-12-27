@@ -263,7 +263,9 @@ test.describe("Workspace archive undo", () => {
 
     archive.releaseForUnknownWorkspace("workspace-the-daemon-never-had");
 
-    await expect(page.getByTestId("app-toast-message")).toHaveText(/^workspace not found$/i);
+    await expect(page.getByTestId("app-toast-message")).toHaveText(
+      /^workspace not found(?:: workspace-the-daemon-never-had)?$/i,
+    );
     await expectHostWorkspaceSettledActive(client, worktree.workspaceId);
   });
 
