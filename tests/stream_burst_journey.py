@@ -84,6 +84,10 @@ def expected(number, message):
         if method in ("item/agentMessage/delta", "item/reasoning/summaryTextDelta"):
             kind = "text_delta" if method == "item/agentMessage/delta" else "reasoning_delta"
             yield kind, {"type": kind, "text": frame["params"]["delta"], "turnId": message}
+        elif method == "turn/completed":
+            # The provider terminal frame is normalized into the durable
+            # `completed` row below; it is not emitted as a second native row.
+            continue
         else:
             yield "native", {"type": "native", "kind": method, "payload": frame, "turnId": message}
     yield "completed", {"type": "completed", "turnId": message}
