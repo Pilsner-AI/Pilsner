@@ -34,12 +34,16 @@ if (paseoArchitectures.size() == 1) {
     if (paseoAbiVersionCode == null) {
         throw new GradleException("Unsupported Paseo Android ABI: " + paseoAbi)
     }
-    android.defaultConfig.versionCode = android.defaultConfig.versionCode * 10 + paseoAbiVersionCode
+    android.defaultConfig.versionCode = android.defaultConfig.versionCode + paseoAbiVersionCode
 }
 `;
 
 function configureFdroidAppBuildGradle(contents) {
-  let configuredContents = contents;
+  // Modified for Pilsner: upgrade pre-existing Expo projects that used the old code layout.
+  let configuredContents = contents.replace(
+    "android.defaultConfig.versionCode * 10 + paseoAbiVersionCode",
+    "android.defaultConfig.versionCode + paseoAbiVersionCode",
+  );
 
   if (!configuredContents.includes("dependenciesInfo {")) {
     const androidBlock = "android {";

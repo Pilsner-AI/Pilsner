@@ -1,5 +1,6 @@
-const versionPattern = /^(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$/;
-const stableIosBuildSlot = 999;
+// Modified for Pilsner: stable builds must upgrade every beta on every ABI.
+const versionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-beta\.([1-9]\d*))?$/;
+const stableBuildSlot = 999;
 const FDROID_ABI_VERSION_CODE_SUFFIXES = {
   "armeabi-v7a": 1,
   "arm64-v8a": 2,
@@ -19,24 +20,26 @@ function getNativeReleaseVersion(version) {
   const patch = Number(patchText);
   const betaNumber = betaText === undefined ? null : Number(betaText);
 
-  if (minor > 999 || patch > 999) {
+  if (minor > 99 || patch > 99) {
     throw new Error(`Cannot derive collision-free native version from: ${version}`);
   }
-  if (betaNumber !== null && (betaNumber < 1 || betaNumber >= stableIosBuildSlot)) {
-    throw new Error(`iOS beta number must be between 1 and 998: ${version}`);
+  if (betaNumber !== null && betaNumber >= stableBuildSlot) {
+    throw new Error(`Beta number must be between 1 and 998: ${version}`);
   }
 
-  const versionCode = major * 1_000_000 + minor * 1_000 + patch;
+  const slot = betaNumber ?? stableBuildSlot;
+  // Reserve the last digit for ABI splits even on universal builds.
+  const core = major * 10_000 + minor * 100 + patch;
+  const versionCode = (core * 1_000 + slot) * 10;
   if (
     !Number.isSafeInteger(versionCode) ||
-    versionCode <= 0 ||
-    versionCode * 10 + 9 > 2_100_000_000
+    core <= 0 ||
+    versionCode + 9 > 2_100_000_000
   ) {
     throw new Error(`Derived Android versionCode is out of range: ${versionCode}`);
   }
 
-  const iosBuildSlot = betaNumber ?? stableIosBuildSlot;
-  const iosBuildNumber = versionCode * 1_000 + iosBuildSlot;
+  const iosBuildNumber = (major * 1_000_000 + minor * 1_000 + patch) * 1_000 + slot;
   if (!Number.isSafeInteger(iosBuildNumber)) {
     throw new Error(`Derived iOS buildNumber is out of range: ${iosBuildNumber}`);
   }
@@ -52,7 +55,7 @@ function getFdroidVersionCodes(version) {
   const { androidVersionCode } = getNativeReleaseVersion(version);
   return Object.entries(FDROID_ABI_VERSION_CODE_SUFFIXES).map(([abi, suffix]) => ({
     abi,
-    versionCode: androidVersionCode * 10 + suffix,
+    versionCode: androidVersionCode + suffix,
   }));
 }
 

@@ -1,5 +1,17 @@
 # Distribution checks
 
+The host, desktop, Expo app, management service, commercial tools and
+Helm chart use the Pilsner release version. Keep upstream client and
+protocol package versions independent for wire compatibility. The next
+candidate is `0.2.0-beta.1`; a version bump does not publish a build.
+
+Native builds reserve slots 1 through 998 for numbered betas and 999
+for stable. Android encodes the major, two-digit minor and patch,
+three-digit slot and final ABI digit (0 universal, 1-4 F-Droid). This
+allows installed betas to upgrade to stable across splits. Reject an
+unrepresentable release before building, including any version code
+above 2,100,000,000. The earlier iOS build numbering is unchanged.
+
 Work from a reviewed commit on main. The self-hosted jobs and their local Docker
 wrappers are under .github/workflows and scripts/ci. They install dependencies
 separately from the offline test stages. Use the pinned toolchains and the lockfile

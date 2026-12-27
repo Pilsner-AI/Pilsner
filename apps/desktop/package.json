@@ -1,7 +1,7 @@
 {
   "name": "pilsner-desktop",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0-beta.1",
   "scripts": {
     "build:main": "node --check launch.cjs && node --check app-log.cjs && node --check renderer.cjs && node --check preload.cjs && node --check projection.cjs && node --check stdio-bridge.cjs && node scripts/build-editor-targets.cjs && npm run build:engine",
     "build:engine": "node scripts/build-engine.cjs",
