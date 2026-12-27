@@ -4,12 +4,11 @@ The live website and the private Linux development preview are available.
 There is no complete production build. See [publication record](production-release.md).
 The owner removed the long soak. This is not a passed stability result.
 
-The current beta candidate package was rebuilt from `cb09612c` and is stored on
-the Meshify volume at
-`/srv/meshify-work/build/pilsner/release/pilsner-linux-x86_64-0.2.0-beta.3-cb09612c.tar.gz`
-(SHA-256 `19e212e529808f780ac97c0b5ddec58f8d0ee374d3106db19c3edc5e1758e032`).
-It remains non-publishable until the parity, native, external-integration and
-commercial qualification records below pass.
+The latest candidate was rebuilt from `4b595fbdb4836effe0c06b7ff176274a117dc322`
+after the GitHub App auth hardening. Its archive is stored at
+`/srv/meshify-work/build/pilsner/release/pilsner-linux-x86_64-0.2.0-beta.3-4b595fbd.tar.gz`
+with SHA-256 `aacd842fadb160519244eb110e8b5ecc7476d1e1b8bd9776397d3830247c6b56`.
+The full Rust test suite and strict Clippy passed for this candidate.
 
 Run `python3 -B scripts/parity.py` in a guarded slot for current counts.
 The [ledger](parity.json) is the source of truth. Required mobile and desktop

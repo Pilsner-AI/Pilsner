@@ -1,5 +1,16 @@
 # Integration evidence
 
+## 2026-12-27 UTC: candidate rebuilt after forge auth hardening
+
+- Strict Rust workspace tests and Clippy passed after simplifying the GitHub
+  App installation-token probe.
+- Rebuilt the seven-executable Linux candidate from `4b595fbdb4836effe0c06b7ff176274a117dc322`.
+- Archive SHA-256 is `aacd842fadb160519244eb110e8b5ecc7476d1e1b8bd9776397d3830247c6b56`.
+- Packaging now prefers the canonical `/srv/meshify/.meshify-work` mount inside
+  the launcher, preventing writes through the read-only `/srv/meshify-work`
+  alias.
+- Evidence: [candidate package](evidence/release-candidate-4b595fbd.md).
+
 ## 2026-12-27 UTC: real GitHub auto-archive qualification
 
 - The current Rust host passed the real GitHub merge/archive/restore journey:
