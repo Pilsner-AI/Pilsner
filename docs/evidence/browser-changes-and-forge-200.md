@@ -1,12 +1,12 @@
 # Changes, pull requests, and merge archive on Rust
 
 An isolated Chromium run against the Rust host used real temporary Git
-repositories and a read-only synthetic forge. It finished with 70 passes,
-five failures and one skip, with no retries.
+repositories and a read-only synthetic forge. The final run finished with
+73 passes, three skips, and no failures or retries.
 
 | Spec | Passed | Failed | Skipped |
 | --- | ---: | ---: | ---: |
-| `changes-pane.spec.ts` | 63 | 5 | 1 |
+| `changes-pane.spec.ts` | 66 | 0 | 3 |
 | `pr-pane.spec.ts` | 6 | 0 | 0 |
 | `auto-archive-after-merge.spec.ts` | 1 | 0 | 0 |
 
@@ -17,8 +17,7 @@ on a real bare remote. The offline Git shim accepted only the fixture's
 approved HTTPS URL. The legacy non-origin transfer case remains skipped because
 Rust requires a single trusted origin.
 
-The integrated run above preceded scoped subfolder support. A subsequent
-focused run at `23b73475` passed three previously failing subfolder cases:
+The final run includes three previously failing subfolder cases:
 file actions, folder actions and drag to chat, and reopening a retained file.
 The root symlink regression also passed. The two legacy cases that expect
 parent or sibling files are skipped on Rust and retain their original
@@ -41,7 +40,8 @@ the database, while another merged head remained eligible.
 
 Artifacts are under
 `/srv/meshify/.meshify-work/build/pilsner/evidence/web-200`:
-`forge-changes-qualified.json` is the integrated browser run;
+`changes-nested-and-forge-final.json` is the final integrated run;
+`forge-changes-qualified.json` is the preceding integrated browser run;
 `changes-pane-parallel.json` is the 56-pass baseline.
 `forge-topics-checks.log` and `changes-forge-rust-final-v2.log` contain
 the 39 archive, migration, forge, checkout, diff wire, and creation tests.
