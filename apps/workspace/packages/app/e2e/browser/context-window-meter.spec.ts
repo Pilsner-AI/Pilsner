@@ -1,3 +1,6 @@
+import path from "node:path";
+import { seedWorkspace } from "../support/helpers/seed-client";
+import { syntheticProviderHostConfig } from "../support/helpers/synthetic-provider-host";
 import type { Locator, Page } from "@playwright/test";
 import { expect, test as base } from "../support/fixtures";
 import {
@@ -117,6 +120,45 @@ test.describe("context window meter", () => {
       expect(centroid.y).toBeLessThan(-1);
     } finally {
       await session.cleanup();
+    }
+  });
+});
+
+if (process.env.PILSNER_E2E_BINARY) {
+  test.use({
+    e2eDaemonConfig: syntheticProviderHostConfig({
+      codex: {
+        command: process.execPath,
+        args: [path.resolve("e2e/fixtures/catalog-codex.mjs")],
+        env: { FIXTURE_CODEX_USAGE: "1" },
+        probe: false,
+        models: [{ id: "gpt-6.1-sol", label: "Fixture Codex", isDefault: true }],
+      },
+    }),
+  });
+}
+
+test.describe("Rust-backed context window usage", () => {
+  test.skip(!process.env.PILSNER_E2E_BINARY, "Requires the Rust host");
+  test("renders the normalized provider token usage", async ({ page }) => {
+    const workspace = await seedWorkspace({ repoPrefix: "codex-context-window-" });
+    try {
+      const agent = await workspace.client.createAgent({
+        provider: "codex", model: "gpt-6.1-sol", title: "Fixture context usage",
+        cwd: workspace.repoPath, workspaceId: workspace.workspaceId,
+        initialPrompt: "Report synthetic context window usage.",
+      });
+      await openAgentRoute(page, { workspaceId: workspace.workspaceId, agentId: agent.id });
+      await expectComposerVisible(page);
+      const meter = page.getByTestId("context-window-meter");
+      await expect(meter).toHaveAccessibleName(/25%/, { timeout: 30000 });
+      await expectDecorativeContextRing(meter);
+      const centroid = await progressArcCentroid(meter);
+      expect(centroid.x).toBeGreaterThan(1);
+      expect(centroid.y).toBeLessThan(-1);
+      await hoverContextWindowMeter(page);
+    } finally {
+      await workspace.cleanup();
     }
   });
 });

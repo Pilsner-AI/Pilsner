@@ -7,12 +7,16 @@ import { connectDaemonClient } from "./daemon-client-loader";
 import { approveClientPluginsInUi } from "./plugin-execution-approval";
 import { copyPluginExample, pluginRequirements } from "./plugin-fixture";
 import { getServerId } from "./server-id";
+import { syntheticProviderHostConfig } from "./synthetic-provider-host";
 import { leaveProviderDetail, openSettingsHostSection } from "./settings";
 
 const PLUGIN_ID = "provider-update-failure";
 const PROVIDER_ID = "update-failure";
 const PROVIDER_NAME = "Update failure";
-const FAILURE = "The updater could not write to the install directory";
+const rust = Boolean(process.env.PILSNER_E2E_BINARY);
+const FAILURE = rust
+  ? "Provider updater exited unsuccessfully"
+  : "The updater could not write to the install directory";
 
 /** The direct provider example with an installation whose updater always fails. */
 const SERVER_SOURCE = `import type { PluginServerContext } from "@getpaseo/plugin/server";
@@ -59,6 +63,14 @@ export const test = base.extend<{ providerUpdateFailure: ProviderUpdateFailure }
     const client = await connectDaemonClient<ObserverClient>({
       clientIdPrefix: "app-e2e-provider-update-failure",
     });
+    if (rust) {
+      try {
+        await provide({ page, otherClient: client });
+      } finally {
+        await client.close();
+      }
+      return;
+    }
     const plugin = await copyPluginExample("provider-direct");
     try {
       const previous = await client.getDaemonConfig();
@@ -85,12 +97,38 @@ export const test = base.extend<{ providerUpdateFailure: ProviderUpdateFailure }
   },
 });
 
+if (rust) {
+  test.use({
+    e2eDaemonConfig: syntheticProviderHostConfig({
+      [PROVIDER_ID]: {
+        label: PROVIDER_NAME,
+        adapter: "acp",
+        command: "/bin/false",
+        probe: false,
+        models: [{ id: "update-fixture", label: "Update fixture", isDefault: true }],
+        updateCommand: {
+          program: "/bin/sh",
+          args: ["-c", "printf 'EACCES\\n' >&2; exit 1"],
+        },
+      },
+    }),
+  });
+}
+
+async function expectInstalled(page: Page): Promise<void> {
+  if (rust) {
+    await expect(page.getByText("Installed", { exact: true })).toBeVisible();
+  } else {
+    await expect(page.getByTestId("provider-installation-version")).toHaveText("1.0.0");
+  }
+}
+
 export async function openProviderInstallation(
   page: Page,
   options?: { approvePlugin?: boolean },
 ): Promise<void> {
   await gotoAppShell(page);
-  if (options?.approvePlugin) {
+  if (options?.approvePlugin && !rust) {
     await approveClientPluginsInUi(page, [PLUGIN_ID]);
   }
   await openSettings(page);
@@ -98,7 +136,7 @@ export async function openProviderInstallation(
   await page
     .getByRole("button", { name: `${PROVIDER_NAME} provider details`, exact: true })
     .click();
-  await expect(page.getByTestId("provider-installation-version")).toHaveText("1.0.0");
+  await expectInstalled(page);
 }
 
 export async function runFailingUpdate(page: Page): Promise<void> {
@@ -129,7 +167,7 @@ export async function expectRowReportsUpdateFailure(page: Page): Promise<void> {
 /** The provider's row reads its version and model count again, with no error dot. */
 export async function expectRowReadsVersionAndModels(page: Page): Promise<void> {
   const row = providerRow(page);
-  await expect(row).toContainText("1.0.0 · 1 model");
+  await expect(row).toContainText(rust ? "1 model" : "1.0.0 · 1 model");
   await expect(row).not.toContainText(FAILURE);
   await expect(row.getByTestId("settings-row-error-dot")).toHaveCount(0);
 }
@@ -141,5 +179,5 @@ export async function refreshFromOtherClient(client: ObserverClient): Promise<vo
 
 export async function expectNoUpdateFailure(page: Page): Promise<void> {
   await expect(page.getByTestId("provider-update-run")).toHaveCount(0);
-  await expect(page.getByTestId("provider-installation-version")).toHaveText("1.0.0");
+  await expectInstalled(page);
 }

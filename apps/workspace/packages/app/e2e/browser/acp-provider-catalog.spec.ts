@@ -11,6 +11,9 @@ import { expect, test } from "../support/fixtures";
 import { gotoAppShell, openSettings } from "../support/helpers/app";
 import { connectDaemonClient } from "../support/helpers/daemon-client-loader";
 import { getServerId } from "../support/helpers/server-id";
+import { useSyntheticProviderHost } from "../support/helpers/synthetic-provider-host";
+
+useSyntheticProviderHost();
 import {
   expectProviderInstalledInSettings,
   findAcpCatalogProvider,
@@ -22,10 +25,8 @@ import {
   seedSavedSettingsHosts,
 } from "../support/helpers/settings";
 
-const ACP_PROVIDER = {
-  id: "minimax-code",
-  name: "MiniMax Code",
-};
+const rust = Boolean(process.env.PILSNER_E2E_BINARY);
+const ACP_PROVIDER = rust ? { id: "junie", name: "Junie" } : { id: "minimax-code", name: "MiniMax Code" };
 
 interface ProviderCatalogDaemonClient {
   getLastServerInfoMessage(): {
@@ -44,7 +45,7 @@ interface ProviderCatalogDaemonClient {
 }
 
 test.describe("ACP provider catalog", () => {
-  test("adds MiniMax Code from settings", async ({ page }) => {
+  test(`registers ${ACP_PROVIDER.name} from settings`, async ({ page }) => {
     const client = await connectDaemonClient<ProviderCatalogDaemonClient>({
       clientIdPrefix: "provider-catalog-e2e",
     });
@@ -57,6 +58,9 @@ test.describe("ACP provider catalog", () => {
 
       await installAcpCatalogProvider(page, ACP_PROVIDER.name);
       await expectProviderInstalledInSettings(page, ACP_PROVIDER.name);
+      expect((await client.getProvidersSnapshot()).entries.some(
+        (entry) => entry.provider === ACP_PROVIDER.id,
+      )).toBe(true);
     } finally {
       await client.patchDaemonConfig({ removeProviders: [ACP_PROVIDER.id] }).catch(() => undefined);
       await client.close().catch(() => undefined);

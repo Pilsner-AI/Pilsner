@@ -141,6 +141,15 @@ function respond(method, params) {
           params: { threadId: params.threadId, turn: { id: turnId } },
         });
         try {
+          if (process.env.FIXTURE_CODEX_USAGE === "1") {
+            const usage = { inputTokens: 30000, cachedInputTokens: 0, outputTokens: 2000, totalTokens: 32000 };
+            send({
+              method: "thread/tokenUsage/updated",
+              params: { threadId: params.threadId, turnId, tokenUsage: {
+                last: usage, total: usage, modelContextWindow: 128000,
+              } },
+            });
+          }
           const prompt = params.input?.find((item) => item.type === "text")?.text;
           const text =
             process.env.FIXTURE_CODEX_QUESTIONS === "1" &&

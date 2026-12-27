@@ -4,11 +4,20 @@ import { seedWorkspace } from "../support/helpers/seed-client";
 import { openAgentRoute } from "../support/helpers/mock-agent";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { connectDaemonClient } from "../support/helpers/daemon-client-loader";
+import { syntheticProviderHostConfig } from "../support/helpers/synthetic-provider-host";
 
 // This fixture catalog advertises Ultrafast on Sol; another model offers Fast only.
 // The real daemon discovers both through the same Codex model/list boundary.
 test.use({
-  e2eDaemonConfig: {
+  e2eDaemonConfig: process.env.PILSNER_E2E_BINARY
+    ? syntheticProviderHostConfig({
+        codex: {
+          command: process.execPath,
+          args: [path.resolve("e2e/fixtures/catalog-codex.mjs")],
+          probe: true,
+        },
+      })
+    : {
     version: 1,
     agents: {
       providers: {
@@ -27,6 +36,9 @@ test.use({
 });
 
 // The Speed icon highlights any explicit tier other than Normal.
+const rust = Boolean(process.env.PILSNER_E2E_BINARY);
+const ALL_SPEEDS = rust ? ["Normal", "Fast", "Ultrafast"] : ["Normal", "Flex", "Fast", "Ultrafast"];
+const FAST_ONLY = rust ? ["Normal", "Fast"] : ["Normal", "Flex", "Fast"];
 const ACTIVE_SPEED_COLOR = "rgb(251, 191, 36)";
 const NORMAL_SPEED_COLOR = "rgb(113, 113, 122)";
 
@@ -124,7 +136,7 @@ for (const viewport of [
         workspaceId: workspace.workspaceId,
         title: "Speed settings",
         model: "gpt-6.1-sol",
-        modeId: "full-access",
+        modeId: process.env.PILSNER_E2E_BINARY ? undefined : "full-access",
         initialPrompt: "Get ready to work on this project.",
       });
       await openAgentRoute(page, { workspaceId: workspace.workspaceId, agentId: agent.id });
@@ -139,24 +151,26 @@ for (const viewport of [
       await expectSpeedIconColor(page, ACTIVE_SPEED_COLOR);
       await page.screenshot({ path: testInfo.outputPath(`${viewport.name}-fast-selected.png`) });
       await openSpeedSelector(page);
-      await expectSpeedChoices(page, ["Normal", "Flex", "Fast", "Ultrafast"]);
+      await expectSpeedChoices(page, ALL_SPEEDS);
       await page.screenshot({ path: testInfo.outputPath(`${viewport.name}-speed-options.png`) });
       await selectSpeed(page, "Ultrafast");
       await expectSpeedIconColor(page, ACTIVE_SPEED_COLOR);
       await openSpeedSelector(page);
-      await expectSpeedChoices(page, ["Normal", "Flex", "Fast", "Ultrafast"]);
+      await expectSpeedChoices(page, ALL_SPEEDS);
       await page.screenshot({
         path: testInfo.outputPath(`${viewport.name}-ultrafast-selected.png`),
       });
-      await selectSpeed(page, "Flex");
-      await expectSpeedIconColor(page, ACTIVE_SPEED_COLOR);
-      await openSpeedSelector(page);
+      if (!rust) {
+        await selectSpeed(page, "Flex");
+        await expectSpeedIconColor(page, ACTIVE_SPEED_COLOR);
+        await openSpeedSelector(page);
+      }
       await selectSpeed(page, "Normal");
       await expectSpeedIconColor(page, NORMAL_SPEED_COLOR);
       if (viewport.name === "desktop") {
         await switchAgentModel(agent.id, "gpt-6-sol");
         await openSpeedSelector(page);
-        await expectSpeedChoices(page, ["Normal", "Flex", "Fast"]);
+        await expectSpeedChoices(page, FAST_ONLY);
         await page.screenshot({ path: testInfo.outputPath("desktop-fast-only.png") });
       }
     } finally {
