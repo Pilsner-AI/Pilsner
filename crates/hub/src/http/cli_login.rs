@@ -16,7 +16,7 @@ use std::net::SocketAddr;
 pub struct LoginOrigin(Option<String>);
 
 impl LoginOrigin {
-    pub(super) fn into_url(self) -> Option<String> {
+    pub fn into_url(self) -> Option<String> {
         self.0
     }
 

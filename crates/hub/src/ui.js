@@ -36,6 +36,15 @@ const linkFields = [
 ];
 const org = () => encodeURIComponent(field("org").value.trim());
 const name = () => encodeURIComponent(field("name").value.trim());
+const linkedRun = (() => {
+  const params = new URLSearchParams(location.hash.slice(1));
+  const organization = params.get("org"), run = params.get("run");
+  if (!/^[a-z][a-z0-9_-]{0,63}$/.test(organization ?? "") ||
+      !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/.test(run ?? "")) return null;
+  field("org").value = organization;
+  text("access-status", "Enter an organization access key to review the linked run.");
+  return { organization, run };
+})();
 
 async function request(path, options = {}) {
   const token = field("token").value;
@@ -539,6 +548,9 @@ async function open() {
   const successes = results.filter(({ status }) => status === "fulfilled").length;
   if (!successes) throw results[0].reason;
   text("access-status", successes === 2 ? "Organization open." : "Organization open; key has limited access.");
+  if (linkedRun?.organization === field("org").value.trim() && results[1].status === "fulfilled") {
+    openRunDetail(linkedRun.run);
+  }
 }
 handle("access","submit",open,"access-status");
 handle("create","click",async () => {

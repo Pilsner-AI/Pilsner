@@ -105,11 +105,14 @@ async fn main() -> anyhow::Result<()> {
         .map(ProjectGrants::open)
         .transpose()?
         .unwrap_or_default();
+    let listener = tokio::net::TcpListener::bind(settings.bind).await?;
+    let login = http::LoginOrigin::new(settings.public_origin.as_deref(), listener.local_addr()?)?;
     let outbound = settings
         .reply_config
         .as_deref()
         .map(ReplyWorker::open)
-        .transpose()?;
+        .transpose()?
+        .map(|worker| worker.with_public_origin(login.clone().into_url()));
     let replies = outbound.map(|outbound| {
         let store = store.clone();
         tokio::spawn(async move {
@@ -139,8 +142,6 @@ async fn main() -> anyhow::Result<()> {
         #[allow(unreachable_code)]
         Ok::<(), tokio::task::JoinError>(())
     });
-    let listener = tokio::net::TcpListener::bind(settings.bind).await?;
-    let login = http::LoginOrigin::new(settings.public_origin.as_deref(), listener.local_addr()?)?;
     eprintln!("Pilsner Hub listening on {}", listener.local_addr()?);
     axum::serve(
         listener,

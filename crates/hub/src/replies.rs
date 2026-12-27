@@ -135,6 +135,7 @@ pub(crate) struct Delivery {
     pub target: ReplyTarget,
     pub status: String,
     pub attempts: i64,
+    pub has_agent: bool,
 }
 
 #[derive(Deserialize)]
@@ -158,6 +159,7 @@ struct Sender {
 pub struct ReplyWorker {
     client: Client,
     senders: Vec<Sender>,
+    public_origin: Option<String>,
 }
 
 impl ReplyWorker {
@@ -245,7 +247,16 @@ impl ReplyWorker {
             .timeout(Duration::from_secs(10))
             .user_agent("pilsner-hub")
             .build()?;
-        Ok(Self { client, senders })
+        Ok(Self {
+            client,
+            senders,
+            public_origin: None,
+        })
+    }
+
+    pub fn with_public_origin(mut self, origin: Option<String>) -> Self {
+        self.public_origin = origin.filter(|origin| origin.starts_with("https://"));
+        self
     }
 
     /// Deliver at most one job for each configured service per poll.
@@ -270,7 +281,9 @@ impl ReplyWorker {
             else {
                 continue;
             };
-            let outcome = sender.send(&self.client, &job).await;
+            let outcome = sender
+                .send(&self.client, &job, self.public_origin.as_deref())
+                .await;
             let retry = match outcome {
                 Outcome::Retry(delay) if job.attempts < ATTEMPTS => {
                     let backoff = 1_000 * 2_i64.pow(job.attempts.clamp(1, ATTEMPTS) as u32);
@@ -302,12 +315,17 @@ enum Outcome {
 }
 
 impl Sender {
-    fn request(&self, client: &Client, job: &Delivery) -> Option<RequestBuilder> {
+    fn request(
+        &self,
+        client: &Client,
+        job: &Delivery,
+        origin: Option<&str>,
+    ) -> Option<RequestBuilder> {
         if job.target.service() != self.service {
             return None;
         }
         let delivery_id = job.reply_id.as_deref().unwrap_or(&job.run_id);
-        let message = if let Some(body) = &job.body {
+        let mut message = if let Some(body) = &job.body {
             body.clone()
         } else {
             let status = match job.status.as_str() {
@@ -322,6 +340,22 @@ impl Sender {
                 Uuid::parse_str(&job.run_id).ok()?
             )
         };
+        if let Some(origin) = origin.filter(|_| job.has_agent) {
+            let link = format!(
+                "\n\nOpen in Pilsner: {origin}/#org={}&run={}",
+                self.org,
+                Uuid::parse_str(&job.run_id).ok()?
+            );
+            let limit = match self.service {
+                Service::Discord => 2_000,
+                Service::Slack => 4_000,
+                _ => 65_536,
+            };
+            // Keep the authored reply intact if no room remains at the destination.
+            if message.encode_utf16().count() + link.encode_utf16().count() <= limit {
+                message.push_str(&link);
+            }
+        }
         let mut url = self.endpoint.clone();
         let payload = match &job.target {
             ReplyTarget::Github {
@@ -375,8 +409,8 @@ impl Sender {
         )
     }
 
-    async fn send(&self, client: &Client, job: &Delivery) -> Outcome {
-        let Some(request) = self.request(client, job) else {
+    async fn send(&self, client: &Client, job: &Delivery, origin: Option<&str>) -> Outcome {
+        let Some(request) = self.request(client, job, origin) else {
             return Outcome::Failed;
         };
         let mut response = match request.send().await {

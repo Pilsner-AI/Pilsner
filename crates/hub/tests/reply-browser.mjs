@@ -72,9 +72,9 @@ try {
   const operator = (await setup(prefix + "/keys", { scopes: ["activity", "dispatch"] })).token;
   const trigger = "name: reply\non:\n  github.issue_created: { filters: { from_users: [alice] } }\nrun:\n  target: {workspace: fixture}\n  agent: {provider: fixture}\n  prompt: Private fixture\n  reply: true\n";
   const worker = await setup(prefix + "/workers", { name: "synthetic", workspaces: ["fixture"] });
-  await setup("/v1/workers/" + worker.id + "/launch-catalog", [
-    { workspace: "fixture", providers: [{ id: "fixture", modes: [], models: {} }] },
-  ], worker.token);
+  await setup("/v1/workers/" + worker.id + "/launch-catalog", [{
+    workspace: "fixture", providers: [{ id: "fixture", modes: [], models: {}, default_model: null }],
+  }], worker.token);
   await setup(prefix + "/triggers/reply", trigger, admin, "PUT");
   const details = (id) => prefix + "/activity/runs/" + id;
   const wait = async check => {
@@ -151,6 +151,18 @@ try {
   assert.ok(!leaked.some(secret => clientState.includes(secret)), "secret in browser storage or navigation");
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   console.log("PASS: Chromium reconciles uncertain completion replies through scoped Hub HTTP");
+
+  await page.goto("about:blank");
+  await page.goto(base + "/#org=fixture&run=" + mark);
+  await page.getByText("Enter an organization access key to review the linked run.").waitFor();
+  assert.equal(await page.locator("#run-detail").isVisible(), false);
+  await access.fill("invalid-key");
+  await page.getByRole("button", { name: "Open organization" }).click();
+  await page.waitForFunction(() => !document.getElementById("access-status").textContent.includes("linked run"));
+  assert.equal(await page.locator("#run-detail").isVisible(), false);
+  await open(reader);
+  await page.locator("#run-detail").getByText(mark, { exact: true }).waitFor();
+  console.log("PASS: external review links show the run only after organization authorization");
 } finally {
   await browser?.close();
   hub.kill("SIGTERM");

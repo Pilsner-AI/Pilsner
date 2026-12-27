@@ -112,9 +112,9 @@ pub(super) fn claim_reply(
     now: i64,
 ) -> Result<Option<Delivery>> {
     #[allow(clippy::type_complexity)]
-    let row: Option<(String, String, String, String, i64)> = tx
+    let row: Option<(String, String, String, String, i64, bool)> = tx
         .query_row(
-            "SELECT d.id,d.run_id,o.target,d.body,d.attempts
+            "SELECT d.id,d.run_id,o.target,d.body,d.attempts,r.local_agent_id IS NOT NULL
          FROM trigger_replies d JOIN trigger_outputs o ON o.run_id=d.run_id
          JOIN runs r ON r.id=o.run_id
          WHERE r.org=?1 AND o.connection=?2 AND o.service=?3 AND d.state='ready' AND d.due_ms<=?4
@@ -127,11 +127,12 @@ pub(super) fn claim_reply(
                     row.get(2)?,
                     row.get(3)?,
                     row.get(4)?,
+                    row.get(5)?,
                 ))
             },
         )
         .optional()?;
-    let Some((id, run_id, target, body, attempts)) = row else {
+    let Some((id, run_id, target, body, attempts, has_agent)) = row else {
         return Ok(None);
     };
     let generation = super::id();
@@ -151,6 +152,7 @@ pub(super) fn claim_reply(
         status: String::new(),
         target: serde_json::from_str(&target)?,
         attempts: attempts + 1,
+        has_agent,
     }))
 }
 

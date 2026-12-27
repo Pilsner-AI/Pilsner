@@ -243,6 +243,12 @@ async fn trigger_output_journey(store: Store) {
         store.report(&worker.id, &first, &worker.token, report.clone(), now_ms()),
         Err(Fault::Conflict(_))
     ));
+    let mut running = report.clone();
+    running.status = "running".into();
+    running.session_available = false;
+    store
+        .report(&worker.id, &first, &worker.token, running, now_ms())
+        .unwrap();
     let arguments = json!({"executionId":first,"content":"synthetic agent reply"});
     for _ in 0..2 {
         assert_eq!(
@@ -281,7 +287,9 @@ async fn trigger_output_journey(store: Store) {
     let server = tokio::spawn(async move { axum::serve(listener, endpoint).await.unwrap() });
     let mut config = test_conn(Service::GitHub, "github", base);
     config.org = org.into();
-    let sender = ReplyWorker::configure(vec![config], |_| Some("fixture-token".into())).unwrap();
+    let sender = ReplyWorker::configure(vec![config], |_| Some("fixture-token".into()))
+        .unwrap()
+        .with_public_origin(Some("https://hub.example.invalid".into()));
     sender.tick(&store).await.unwrap();
     sender.tick(&store).await.unwrap();
     assert_eq!(
@@ -301,6 +309,21 @@ async fn trigger_output_journey(store: Store) {
         follow_job.agent_id.as_deref(),
         Some("agt_11111111111111111111111111111111")
     );
+    store
+        .report(
+            &worker.id,
+            &follow,
+            &worker.token,
+            Report {
+                lease_token: follow_job.lease_token.clone(),
+                status: "running".into(),
+                output: None,
+                agent_id: follow_job.agent_id.clone(),
+                session_available: false,
+            },
+            now_ms(),
+        )
+        .unwrap();
     let follow_cap = follow_job.trigger_mcp.unwrap();
     assert_eq!(
         (follow_cap.path.as_str(), follow_cap.token.as_str()),
@@ -360,14 +383,14 @@ async fn trigger_output_journey(store: Store) {
         deliveries[0],
         (
             "/repos/fixture/repo/issues/42/comments".into(),
-            json!({"body":"synthetic agent reply"})
+            json!({"body":format!("synthetic agent reply\n\nOpen in Pilsner: https://hub.example.invalid/#org={org}&run={first}")})
         )
     );
     assert_eq!(
         deliveries[1],
         (
             "/repos/fixture/repo/issues/42/comments".into(),
-            json!({"body":"follow-up reply"})
+            json!({"body":format!("follow-up reply\n\nOpen in Pilsner: https://hub.example.invalid/#org={org}&run={follow}")})
         )
     );
     let native = &deliveries[2..];

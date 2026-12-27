@@ -1552,14 +1552,14 @@ impl Store {
             tx.commit()?;
             return Ok(Some(reply));
         }
-        let entry: Option<(String, String, String, i64)> = tx.query_row(
-            "SELECT o.run_id,o.target,r.state,o.attempts FROM reply_outbox o JOIN runs r ON r.id=o.run_id
+        let entry: Option<(String, String, String, i64, bool)> = tx.query_row(
+            "SELECT o.run_id,o.target,r.state,o.attempts,r.local_agent_id IS NOT NULL FROM reply_outbox o JOIN runs r ON r.id=o.run_id
              WHERE o.org=?1 AND o.connection=?2 AND o.service=?3 AND o.state='ready' AND o.due_ms<=?4
              ORDER BY o.due_ms,o.run_id LIMIT 1",
             params![org,connection,service.as_str(),now],
-            |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)),
+            |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)),
         ).optional()?;
-        let Some((run_id, target, status, attempts)) = entry else {
+        let Some((run_id, target, status, attempts, has_agent)) = entry else {
             tx.commit()?;
             return Ok(None);
         };
@@ -1587,6 +1587,7 @@ impl Store {
             target: serde_json::from_str(&target)?,
             status,
             attempts: attempts + 1,
+            has_agent,
         }))
     }
 
