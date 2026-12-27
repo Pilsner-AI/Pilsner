@@ -19,10 +19,14 @@ import {
   submitTerminalLaunch,
 } from "../support/helpers/new-workspace-launch";
 import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
-import { seedWorkspace } from "../support/helpers/seed-client";
+import { connectSeedClient, seedWorkspace } from "../support/helpers/seed-client";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 import { expect } from "../support/fixtures";
 import { test } from "../support/creation-fixtures";
+
+const rustHost = Boolean(process.env.PILSNER_E2E_BINARY);
+const provisionFailure = rustHost ? "workspace_creation_failed" : "Workspace provisioning failed for test";
+test.use({ e2eDaemonEnvironment: rustHost ? { PILSNER_E2E_CREATION_GATES: "1" } : {} });
 
 for (const isolation of ["local", "worktree"] as const) {
   test(`repeated Create clicks before a render create only one ${isolation} workspace`, async ({
@@ -101,7 +105,10 @@ test("reopening a pending new-workspace draft creates one workspace and one agen
   workspaceProvision,
 }) => {
   test.setTimeout(120_000);
-  const project = await seedWorkspace({ repoPrefix: "creation-remount-" });
+  const project = await seedWorkspace({
+    repoPrefix: "creation-remount-",
+    cleanupProjectWorkspaces: true,
+  });
   const gate = await installDaemonWebSocketGate(page);
   const prompt = "Start one agent in one new workspace after reopening the draft.";
   try {
@@ -213,7 +220,7 @@ for (const scenario of [
   });
 }
 
-test("retrying failed agent initialization keeps the plugin metadata set on New workspace", async ({
+(rustHost ? test.skip : test)("retrying failed agent initialization keeps the plugin metadata set on New workspace", async ({
   creation,
   startup,
   composerMetadata,
@@ -274,9 +281,10 @@ test("editing a failed New workspace submission starts without a request key con
     await page.getByRole("button", { name: "Create", exact: true }).click();
 
     const composerError = page.getByTestId("composer-error").filter({ visible: true }).first();
-    await expect(composerError).toContainText("Unable to resolve repository default branch");
+    const error = rustHost ? "workspace_creation_failed" : "Unable to resolve repository default branch";
+    await expect(composerError).toContainText(error);
     // The failure renders once in the composer alert, not duplicated in a top toast.
-    await expect(page.getByText("Unable to resolve repository default branch")).toHaveCount(1);
+    await expect(page.getByText(error)).toHaveCount(1);
 
     await selectWorkspaceIsolation(page, "local");
     await fillComposerDraft(page, "hi");
@@ -288,6 +296,23 @@ test("editing a failed New workspace submission starts without a request key con
       page.getByTestId("user-message").filter({ hasText: "hi", visible: true }),
     ).toBeVisible();
   } finally {
+    if (rustHost && projectId) {
+      const seedClient = await connectSeedClient();
+      try {
+        const workspaces = await seedClient.fetchWorkspaces({ filter: { projectId } });
+        const owned = new Set(workspaces.entries.map(({ id }) => id));
+        for (const { agent } of (await seedClient.fetchAgents({ scope: "active" })).entries) {
+          if (!agent.workspaceId || !owned.has(agent.workspaceId)) continue;
+          if (agent.status === "running" || agent.status === "initializing") {
+            await seedClient.cancelAgent(agent.id);
+            await seedClient.waitForFinish(agent.id, 10_000);
+          }
+          await seedClient.archiveAgent(agent.id);
+        }
+      } finally {
+        await seedClient.close();
+      }
+    }
     if (projectId) await client.removeProject(projectId).catch(() => undefined);
     await client.close();
     rmSync(repoDir, { recursive: true, force: true });
@@ -305,7 +330,6 @@ test("switching only the launch target after a failed New workspace creation sta
       name: "Promptless Shell",
       command: "sh",
       args: ["-c", "echo ready; sleep 5"],
-      promptArg: "none",
     },
   ]);
   try {
@@ -314,7 +338,7 @@ test("switching only the launch target after a failed New workspace creation sta
     await page.getByRole("button", { name: "Create", exact: true }).click();
     await expect(
       page.getByTestId("composer-error").filter({ visible: true }).first(),
-    ).toContainText("Workspace provisioning failed for test");
+    ).toContainText(provisionFailure);
 
     await selectLaunchOption(page, "promptless-shell");
     await submitTerminalLaunch(page);
@@ -340,7 +364,7 @@ test("failing New workspace creation after switching workspaces shows an error t
 
   await workspaceProvision.fail();
   await expect(page.getByTestId("app-toast")).toContainText(
-    "Workspace provisioning failed for test",
+    provisionFailure,
   );
 });
 

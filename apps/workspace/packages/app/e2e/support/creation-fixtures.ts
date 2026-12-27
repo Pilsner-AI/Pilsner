@@ -13,6 +13,21 @@ import {
 import { installDaemonWebSocketGate } from "./helpers/daemon-websocket-gate";
 import { delayBrowserAgentCreatedStatus } from "./helpers/new-workspace";
 
+async function rustCreationGate(stage: "agent" | "workspace" | "prompt") {
+  const home = process.env.E2E_PASEO_HOME;
+  if (!home) throw new Error("Missing isolated Rust worker home");
+  const gate = path.join(home, "runtime", `e2e-creation-${stage}`);
+  const set = async (value: "hold" | "fail") => {
+    await writeFile(`${gate}.next`, value);
+    await rename(`${gate}.next`, gate);
+  };
+  return {
+    hold: () => set("hold"),
+    fail: () => set("fail"),
+    release: () => rm(gate, { force: true }),
+  };
+}
+
 export const test = base.extend<{
   startup: { release(): Promise<void>; fail(): Promise<void> };
   workspaceProvision: {
@@ -28,6 +43,16 @@ export const test = base.extend<{
   delayedCreation: Awaited<ReturnType<typeof delayBrowserAgentCreatedStatus>>;
 }>({
   startup: async ({ page }, provide) => {
+    if (process.env.PILSNER_E2E_BINARY) {
+      const gate = await rustCreationGate("agent");
+      await gate.hold();
+      try {
+        await provide(gate);
+      } finally {
+        await gate.release();
+      }
+      return;
+    }
     void page;
     const client = await connectNewWorkspaceDaemonClient();
     const plugin = await copyPluginExample("lifecycle-logger");
@@ -76,6 +101,15 @@ export default function contribute(server) {
     }
   },
   workspaceProvision: async ({ page }, provide) => {
+    if (process.env.PILSNER_E2E_BINARY) {
+      const gate = await rustCreationGate("workspace");
+      try {
+        await provide(gate);
+      } finally {
+        await gate.release();
+      }
+      return;
+    }
     void page;
     const client = await connectNewWorkspaceDaemonClient();
     const plugin = await copyPluginExample("lifecycle-logger");
@@ -127,6 +161,16 @@ export default function contribute(server) {
     }
   },
   promptRejection: async ({ page }, provide) => {
+    if (process.env.PILSNER_E2E_BINARY) {
+      const gate = await rustCreationGate("prompt");
+      await gate.fail();
+      try {
+        await provide();
+      } finally {
+        await gate.release();
+      }
+      return;
+    }
     void page;
     const client = await connectNewWorkspaceDaemonClient();
     const plugin = await copyPluginExample("lifecycle-logger");

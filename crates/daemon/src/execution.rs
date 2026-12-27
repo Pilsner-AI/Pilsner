@@ -509,6 +509,45 @@ impl Host {
             let _ = self
                 .events
                 .send(json!({"workspaceChanged":scope["workspaceId"]}));
+            if scope["provider"] == "mock"
+                && wire::creation::isolated_creation_gate(&self.home, "prompt")
+                    .await
+                    .is_err()
+            {
+                const MESSAGE: &str = "Requested mock prompt rejection";
+                let agent = id.to_owned();
+                let turn = claim.id.clone();
+                let alerts = self.attention_updates();
+                let delivery = self.completion_delivery();
+                let rows = self
+                    .db
+                    .call(move |db| {
+                        let error = db.record(
+                            &agent,
+                            "handled_assistant_message",
+                            json!({"text":format!("[System Error] {MESSAGE}"),"turnId":turn}),
+                        )?;
+                        let outcome = db.record_turn(
+                            &agent,
+                            "failed",
+                            json!({"message":MESSAGE,"turnId":turn}),
+                            false,
+                        )?;
+                        alerts.terminal(db, &outcome);
+                        delivery.settle(db, &agent, "failed", false);
+                        Ok([error, outcome])
+                    })
+                    .await?;
+                self.creation_starts.report(&claim.id, false);
+                for row in rows {
+                    let _ = self.events.send(json!(row));
+                }
+                let _ = self
+                    .events
+                    .send(json!({"workspaceChanged":scope["workspaceId"]}));
+                self.queue_changed(id);
+                continue;
+            }
             let mut context = claim.parts.attachments;
             context.retain(|part| part["type"] != "uploaded_file" || part["role"] != "image");
             let prompt = attachments::render(&claim.text, &context)?;

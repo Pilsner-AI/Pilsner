@@ -2,6 +2,7 @@
 mod run;
 mod start;
 use super::*;
+pub(crate) use run::isolated_creation_gate;
 pub(super) use run::provision;
 pub(crate) use start::{Registered, Starts};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};

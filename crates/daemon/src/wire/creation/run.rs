@@ -1,6 +1,31 @@
 use super::*;
 use pilsner_storage::{CreationClaim, valid_selected_agent_id, valid_selected_workspace_id};
 use sha2::{Digest, Sha256};
+use std::path::Path;
+
+pub(crate) async fn isolated_creation_gate(home: &Path, stage: &'static str) -> Result<()> {
+    if std::env::var_os("PILSNER_E2E_CREATION_GATES").as_deref() != Some("1".as_ref()) {
+        return Ok(());
+    }
+    let file = home.join("runtime").join(format!("e2e-creation-{stage}"));
+    tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            match tokio::fs::read(&file).await {
+                Ok(bytes) if bytes == b"hold" => {
+                    tokio::time::sleep(Duration::from_millis(20)).await
+                }
+                Ok(bytes) if bytes == b"fail" => {
+                    tokio::fs::remove_file(&file).await?;
+                    anyhow::bail!("isolated creation fixture rejected {stage}");
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Ok(_) => anyhow::bail!("invalid isolated creation fixture"),
+                Err(error) => return Err(error.into()),
+            }
+        }
+    })
+    .await?
+}
 
 pub(super) struct Worker {
     pub(super) host: Arc<Host>,
@@ -186,6 +211,7 @@ impl Worker {
                 managed::operation_key(key)?
             };
             if is_workspace {
+                isolated_creation_gate(&h.home, "workspace").await?;
                 // v26 fingerprints the whole worktree request, including its
                 // initial agent. Preserve that body until the reservation commits.
                 let reply = provision(h, &self.actor, &request, &resource_key).await?;
@@ -217,6 +243,9 @@ impl Worker {
             if has_agent {
                 ensure!(!*h.stop.borrow(), "host is stopping");
                 self.actor.check(h.policy.as_ref(), AGENT, &request)?;
+                if request["config"]["provider"] == "mock" {
+                    isolated_creation_gate(&h.home, "agent").await?;
+                }
                 let args = directory::creation_args(&request, snapshot["workspaceId"].as_str())?;
                 let (registered, registration) = oneshot::channel();
                 let attribution = mcp_create::Attribution {

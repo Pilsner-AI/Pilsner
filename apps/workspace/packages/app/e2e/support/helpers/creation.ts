@@ -234,7 +234,10 @@ export async function createCreationScenario(page: Page, options?: { cleanupProj
       ).toBeVisible();
     },
     async expectStartupFailure() {
-      await expect(page.getByText(/Creation startup failed for test/).first()).toBeVisible();
+      const error = process.env.PILSNER_E2E_BINARY
+        ? "agent_creation_failed"
+        : "Creation startup failed for test";
+      await expect(page.getByText(error, { exact: true }).first()).toBeVisible();
     },
     async expectOneCreatedWorkspace() {
       await expect(page).toHaveURL(/\/workspace\//);

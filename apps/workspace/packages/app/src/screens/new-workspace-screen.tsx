@@ -1,6 +1,7 @@
 import { useAddHost } from "@/hosts/add-host";
 import type { CreateWorkspaceRequestOptions } from "@getpaseo/client/internal/daemon-client";
 import type { AgentSnapshotPayload, CreationSnapshot } from "@getpaseo/protocol/messages";
+import { savedAgentAfterPromptFailure } from "@/composer/draft/create-agent-request";
 import { prepareImageAttachmentsForSend } from "@/attachments/service";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -399,7 +400,8 @@ async function createMultiplicityWorkspace(input: {
     }),
     onEvent: input.onEvent,
   });
-  if (payload.error || !payload.workspace) {
+  const savedAgent = savedAgentAfterPromptFailure(payload.creation);
+  if ((payload.error && !savedAgent) || !payload.workspace) {
     throw new Error(payload.error ?? input.createFailedMessage);
   }
   const normalizedWorkspace = normalizeWorkspaceDescriptor(payload.workspace);
@@ -407,7 +409,7 @@ async function createMultiplicityWorkspace(input: {
     ? { ...normalizedWorkspace, status: "running" as const, statusEnteredAt: new Date() }
     : normalizedWorkspace;
   input.mergeWorkspaces(input.serverId, [workspaceForInitialMerge]);
-  return { workspace: normalizedWorkspace, agent: payload.agent };
+  return { workspace: normalizedWorkspace, agent: savedAgent ?? payload.agent };
 }
 
 interface CreateChatAgentInput {
