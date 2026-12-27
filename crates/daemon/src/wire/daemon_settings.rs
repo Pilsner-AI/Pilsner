@@ -87,6 +87,13 @@ async fn view(h: &Host, actor: &Principal, local: bool) -> Edit<Value> {
         "metadataGeneration":{"providers":[]}, "pluginsEnabled":false, "providers":{},
         "idleRuntimeCleanup": settings.idle_runtime_cleanup});
     if owner(h, actor, local) {
+        if h.supports_startup_recovery() {
+            let prefs = startup_recovery::read(&h.home, &h.server_id);
+            result["resumeOnStartup"] = json!(prefs.enabled());
+            if let Some(prompt) = prefs.resume_prompt {
+                result["resumePrompt"] = json!(prompt);
+            }
+        }
         result["providers"] = providers::project(&settings.config);
         result["agentProfiles"] = json!(settings.agent_profiles);
         result["metadataGeneration"] = json!(settings.metadata_generation);
@@ -213,6 +220,8 @@ impl Edits {
                                 | "providers"
                                 | "removeProviders"
                                 | "idleRuntimeCleanup"
+                                | "resumeOnStartup"
+                                | "resumePrompt"
                                 | "autoArchiveAfterMerge"
                                 | "features"
                                 | "tools"
@@ -319,6 +328,21 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
         .map_err(|_| FAILED)?
         .ok_or(FAILED)?;
     let _lock = home.lock().map_err(|_| BUSY)?;
+    if patch.get("resumeOnStartup").is_some() || patch.get("resumePrompt").is_some() {
+        if !h.supports_startup_recovery() {
+            return Err(DENIED);
+        }
+        if !patch.as_object().is_some_and(|fields| {
+            fields
+                .keys()
+                .all(|key| matches!(key.as_str(), "resumeOnStartup" | "resumePrompt"))
+        }) {
+            return Err(INVALID);
+        }
+        startup_recovery::edit(&home, &h.server_id, patch).map_err(|_| INVALID)?;
+        let _ = h.events.send(json!({"daemonSettingsChanged":true}));
+        return Ok(());
+    }
     let saved = home.read().map_err(|_| FAILED)?;
     let bytes = saved.as_deref().unwrap_or(b"{}");
     let disk: config::Config = serde_json::from_slice(bytes).map_err(|_| FAILED)?;

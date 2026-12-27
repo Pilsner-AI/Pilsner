@@ -14,6 +14,7 @@ use std::{
 };
 
 const CONFIG: &str = "config.json";
+const RESTART_RECOVERY: &str = "restart-recovery.json";
 const TAILSCALE: &str = "tailscale.json";
 pub(crate) const DRAIN: &str = "terminal-drain.json";
 #[cfg(target_os = "linux")]
@@ -110,6 +111,19 @@ impl Home {
         super::config::validate_edit(bytes)
             .map_err(|_| anyhow::anyhow!("The resulting config.json is invalid."))?;
         self.publish(CONFIG, bytes)
+    }
+
+    pub(super) fn read_restart_recovery(&self) -> Result<Option<Vec<u8>>> {
+        ensure_private(&self.0)?;
+        read(&self.0, RESTART_RECOVERY, MAX_RUNTIME, true)
+    }
+
+    pub(super) fn replace_restart_recovery(&self, bytes: &[u8]) -> Result<()> {
+        ensure!(
+            bytes.len() as u64 <= MAX_RUNTIME,
+            "restart recovery settings too large"
+        );
+        self.publish(RESTART_RECOVERY, bytes)
     }
 
     #[cfg(target_os = "linux")]

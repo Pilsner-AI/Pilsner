@@ -24,6 +24,8 @@ pub(super) struct Worker {
     pub policy_authority: Option<permissions::TurnAuthority>,
     pub dispatch: Arc<Mutex<()>>,
     pub replacing: Arc<AtomicBool>,
+    explicit_stop: Arc<AtomicBool>,
+    shutdown_interrupt: Arc<AtomicBool>,
     pub retired: Arc<AtomicBool>,
     pub closing: watch::Sender<bool>,
     pub finished: Arc<Notify>,
@@ -46,6 +48,7 @@ impl Worker {
     }
 
     pub(super) async fn stop_after_hold(&self) -> Result<bool, pilsner_runtime::RuntimeError> {
+        self.explicit_stop.store(true, Ordering::Release);
         self.replacing.store(false, Ordering::SeqCst);
         self.runtime.stop().await
     }
@@ -232,9 +235,12 @@ impl Host {
         let mut tasks = tokio::task::JoinSet::new();
         for (_, w) in workers {
             tasks.spawn(async move {
-                let _dispatch = w.dispatch.lock().await;
+                let dispatch = w.dispatch.lock().await;
                 if !*w.closing.borrow() {
+                    w.shutdown_interrupt.store(true, Ordering::Release);
                     let _ = w.runtime.shutdown().await;
+                    drop(dispatch);
+                    w.finished.notified().await;
                 }
             });
         }
@@ -294,6 +300,8 @@ impl Host {
         let worker = Worker {
             dispatch: Default::default(),
             replacing: Default::default(),
+            explicit_stop: Default::default(),
+            shutdown_interrupt: Default::default(),
             retired: Default::default(),
             closing: watch::channel(false).0,
             finished: Default::default(),
@@ -548,6 +556,21 @@ impl Host {
                 self.queue_changed(id);
                 continue;
             }
+            worker.explicit_stop.store(false, Ordering::Release);
+            let recovery = if self.supports_startup_recovery()
+                && actor.origin == access::Origin::Local
+                && actor.session.is_none()
+                && !claim.id.starts_with("restart_")
+                && claim.parts.is_empty()
+                && claim.parts.sender.is_none()
+                && claim.parts.provider_switch.is_none()
+                && claim.parts.turn_trigger.is_none()
+                && claim.parts.output_schema.is_none()
+            {
+                self.recovery_stamp(id).await
+            } else {
+                None
+            };
             let mut context = claim.parts.attachments;
             context.retain(|part| part["type"] != "uploaded_file" || part["role"] != "image");
             let prompt = attachments::render(&claim.text, &context)?;
@@ -614,6 +637,8 @@ impl Host {
             let mut verify = tokio::time::interval(Duration::from_secs(1));
             verify.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let mut revoked = false;
+            let mut confirmed_interrupt = false;
+            let mut observed_external_work = false;
             let mut turn_usage = None;
             let mut footer = wire::TurnFooter::default();
             let provider = scope["provider"]
@@ -659,6 +684,18 @@ impl Host {
                 if event_id != runtime_id {
                     continue;
                 }
+                if matches!(&event, ProviderEvent::Native { kind, payload }
+                    if kind == pilsner_providers::PROVIDER_CONFIRMED_INTERRUPT && payload.is_null())
+                {
+                    confirmed_interrupt = true;
+                    continue;
+                }
+                observed_external_work |= matches!(
+                    &event,
+                    ProviderEvent::BackgroundWork { .. }
+                        | ProviderEvent::ChildObserved { .. }
+                        | ProviderEvent::MockBackgroundShell { .. }
+                );
                 let extra = buffered.drain(&mut events, runtime_id, &event);
                 if !extra.is_empty() {
                     let agent = id.to_owned();
@@ -781,6 +818,20 @@ impl Host {
                         claim.id.clone(),
                     )
                 });
+                let recovery = if kind == "cancelled"
+                    && confirmed_interrupt
+                    && !observed_external_work
+                    && worker.shutdown_interrupt.load(Ordering::Acquire)
+                    && !worker.explicit_stop.load(Ordering::Acquire)
+                    && !revoked
+                    && !replacing
+                    && worker.pending.count() == 0
+                    && !*worker.closing.borrow()
+                {
+                    recovery.clone()
+                } else {
+                    None
+                };
                 let diagnostics = self.db.1.clone();
                 let (row, schedule) = self
                     .db
@@ -793,6 +844,17 @@ impl Host {
                         } else {
                             (db.record_turn(&agent, kind, data, replacing)?, None)
                         };
+                        if let Some((generation, fingerprint)) = recovery
+                            && let Some(turn) = row.data["turnId"].as_str()
+                        {
+                            db.record_startup_recovery(
+                                &agent,
+                                turn,
+                                &generation,
+                                &fingerprint,
+                                row.seq,
+                            )?;
+                        }
                         if let Some(alerts) = alerts {
                             alerts.terminal(db, &row);
                         }

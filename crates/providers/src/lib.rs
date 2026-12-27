@@ -225,6 +225,9 @@ impl std::fmt::Debug for LaunchRequest {
     }
 }
 
+/// Internal signal emitted only after a native interrupt settles with cancellation.
+pub const PROVIDER_CONFIRMED_INTERRUPT: &str = "pilsner_confirmed_interrupt";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ProviderEvent {

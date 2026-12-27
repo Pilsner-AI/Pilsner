@@ -31,7 +31,7 @@ pub fn restore_database(home: &Path, source: &Path) -> Result<Value> {
     let mut missing = Missing::default();
     let server = Store::copy_host_checked(source, &path, |store| {
         missing = check_worktrees(home, store)?;
-        Ok(())
+        startup_recovery::revoke_after_restore(home, &store.server_id()?)
     })?;
     let mut restored = json!({"serverId":server, "path":path});
     if missing.count != 0 {

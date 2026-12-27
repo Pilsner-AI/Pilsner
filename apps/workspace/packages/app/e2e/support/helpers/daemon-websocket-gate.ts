@@ -109,19 +109,19 @@ function stripAssistantMessageId(
   return JSON.stringify(envelope);
 }
 
-function stripCanonicalSubmittedPrompts(
+function stripServerFeature(
   text: string | null,
-  enabled: boolean,
+  feature: string | null,
   messageType: unknown,
 ): string | null {
-  if (!enabled || messageType !== "status" || text === null) return null;
+  if (!feature || messageType !== "status" || text === null) return null;
   const envelope = JSON.parse(text) as {
     message?: { payload?: { status?: unknown; features?: Record<string, unknown> } };
     payload?: { status?: unknown; features?: Record<string, unknown> };
   };
   const payload = envelope.message?.payload ?? envelope.payload;
   if (payload?.status !== "server_info" || !payload.features) return null;
-  delete payload.features.canonicalSubmittedPrompts;
+  delete payload.features[feature];
   return JSON.stringify(envelope);
 }
 
@@ -296,7 +296,7 @@ function recordClientRequest(
 }
 
 /** Gates the shared E2E daemon, or the daemon on `port` for a spec that runs its own. */
-export async function installDaemonWebSocketGate(page: Page, options: { port?: number } = {}) {
+export async function installDaemonWebSocketGate(page: Page, options: { port?: number; stripFeature?: string } = {}) {
   let acceptingConnections = true;
   let reconnectWithFreshClient = false;
   let suppressAgentStream = false;
@@ -465,12 +465,13 @@ export async function installDaemonWebSocketGate(page: Page, options: { port?: n
     apply(stripAssistantMessageId(current, stripAssistantMessageIds, serverMessage?.type));
     apply(rewriteShellToolCommand(current, shellToolCommandOverride));
     apply(
-      stripCanonicalSubmittedPrompts(
+      stripServerFeature(
         current,
-        stripCanonicalSubmittedPromptsFeature,
+        stripCanonicalSubmittedPromptsFeature ? "canonicalSubmittedPrompts" : null,
         serverMessage?.type,
       ),
     );
+    apply(stripServerFeature(current, options.stripFeature ?? null, serverMessage?.type));
     if (isTimelineResponse) {
       apply(failTimelineResponse(current, failingTimelineAgentId));
     }

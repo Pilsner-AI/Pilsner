@@ -3808,7 +3808,7 @@ export const en = {
         unavailable: "Connect to this host to manage agents",
         resumeOnStartup: {
           title: "Resume agents after restart",
-          info: "Reopen agents that were working when the host stopped and send the resume prompt. Applies after graceful restarts and crashes.",
+          info: "Send the resume prompt after a graceful stop to eligible Codex agents in trusted workspaces. Work interrupted by a crash or awaiting review stays paused.",
           hint: "Continue interrupted work automatically.",
           prompt: "Resume prompt",
           edit: "Edit",

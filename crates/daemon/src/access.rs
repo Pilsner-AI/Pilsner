@@ -19,6 +19,11 @@ pub enum Origin {
 /// Host-side policy adapters must resolve identity and trusted resource bindings
 /// independently; caller-supplied fields are requests, never proof of authority.
 pub trait AccessPolicy: Send + Sync {
+    /// Only policies which can reauthorize the local owner without a session opt in.
+    fn startup_recovery(&self) -> bool {
+        false
+    }
+
     /// A session authenticated during a managed term cannot change authority in place.
     fn bind(&self, origin: Origin) -> Result<Origin> {
         Ok(origin)
@@ -73,6 +78,10 @@ impl DispatchGrants {
 
 pub struct Community;
 impl AccessPolicy for Community {
+    fn startup_recovery(&self) -> bool {
+        true
+    }
+
     fn authorize(&self, origin: Origin, _: Option<&str>, _: &str, _: &Value) -> Result<()> {
         anyhow::ensure!(
             origin != Origin::Organization,

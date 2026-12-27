@@ -68,6 +68,7 @@ mod scheduled_runs;
 mod scripts;
 #[cfg(target_os = "linux")]
 mod skills;
+mod startup_recovery;
 mod terminal_activity;
 mod terminals;
 #[cfg(test)]
@@ -447,6 +448,22 @@ async fn serve_inner(
     let bound = listener.local_addr()?;
     let server_id = store.server_id()?;
     store.recover_creations()?;
+    let recovery = startup_recovery::read(&home, &server_id);
+    let candidates = if recovery.enabled() && policy.startup_recovery() && addr.ip().is_loopback() {
+        let previous = startup_recovery::prior_token(&home);
+        if let Some(previous) = previous
+            .filter(|value| value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            store.startup_candidates(
+                &startup_recovery::generation(&recovery, &previous),
+                &config.trusted_workspaces,
+            )?
+        } else {
+            Vec::new()
+        }
+    } else {
+        Vec::new()
+    };
     let count = store.recover()?;
     if count > 0 {
         operational_log::agents_recovered(count);
@@ -667,6 +684,8 @@ async fn serve_inner(
     let merge_archive_monitor = tokio::spawn(wire::forge::poll_auto_archive(host.clone()));
     let background_monitor = tokio::spawn(host.clone().poll_background_work());
     let tailscale_monitor = tokio::spawn(tailscale::Controller::monitor(host.clone()));
+    // Admit new client work only after considering the bounded previous generation.
+    host.resume_at_startup(candidates).await;
     operational_log::ready();
     let shutdown = host.clone();
     // Small terminal frames must not wait for the previous TCP segment's ACK.

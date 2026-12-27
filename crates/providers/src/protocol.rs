@@ -58,6 +58,8 @@ pub struct Session {
     antigravity_text: AntigravityText,
     pi_thinking_phase: u8,
     codex_setup: Option<CodexSetup>,
+    codex_interrupt_requested: bool,
+    codex_interrupt_ack: bool,
     codex_children: Children,
     codex_compactions: Compactions,
     codex_warnings: HashSet<String>,
@@ -224,6 +226,8 @@ impl Session {
             antigravity_text: AntigravityText::default(),
             pi_thinking_phase: 0,
             codex_setup,
+            codex_interrupt_requested: false,
+            codex_interrupt_ack: false,
             codex_children: Children::default(),
             codex_compactions: Compactions::default(),
             codex_warnings: HashSet::new(),
@@ -339,11 +343,12 @@ impl Session {
 
     pub fn cancel(&mut self) -> Option<Value> {
         match self.request.provider {
-            Provider::Codex => Some(rpc(
-                6,
-                "turn/interrupt",
-                json!({"threadId":self.session_id.as_ref()?, "turnId":self.turn_id.as_ref()?}),
-            )),
+            Provider::Codex => {
+                let scope =
+                    json!({"threadId":self.session_id.as_ref()?, "turnId":self.turn_id.as_ref()?});
+                self.codex_interrupt_requested = true;
+                Some(rpc(6, "turn/interrupt", scope))
+            }
             Provider::Muse => self.muse.as_mut()?.interrupt(),
             Provider::Acp => Some(notification(
                 "session/cancel",
@@ -731,6 +736,21 @@ impl Session {
                         next.terminal = Some(match str_at(p, &["/turn/status"]) {
                             Some("completed") => ProviderEvent::Completed,
                             Some("interrupted") | Some("cancelled") | Some("canceled") => {
+                                if self.codex_interrupt_ack
+                                    && self
+                                        .session_id
+                                        .as_deref()
+                                        .is_some_and(|id| str_at(p, &["/threadId"]) == Some(id))
+                                    && self
+                                        .turn_id
+                                        .as_deref()
+                                        .is_some_and(|id| str_at(p, &["/turn/id"]) == Some(id))
+                                {
+                                    next.events.push(ProviderEvent::Native {
+                                        kind: crate::PROVIDER_CONFIRMED_INTERRUPT.into(),
+                                        payload: Value::Null,
+                                    });
+                                }
                                 ProviderEvent::Cancelled
                             }
                             _ if private_setup.is_some() => {
@@ -944,6 +964,16 @@ impl Session {
             }
             2 if codex => {
                 let thread = expect_string(r, &["/thread/id"], "thread id")?;
+                if self
+                    .request
+                    .session_id
+                    .as_deref()
+                    .is_some_and(|expected| expected != thread)
+                {
+                    return Err(ProviderError::Protocol(
+                        "Codex returned a different thread ID".into(),
+                    ));
+                }
                 let input = self.local_images.as_ref().map_or_else(
                     || text_input(&self.request.prompt),
                     |images| images.input(&self.request.prompt),
@@ -991,6 +1021,9 @@ impl Session {
                 self.update_session(&id, next);
                 self.acp_selection = Some(Selection::new(r));
                 self.advance_acp_selection(next)?;
+            }
+            6 if codex && self.codex_interrupt_requested && r.is_object() => {
+                self.codex_interrupt_ack = true
             }
             3 if codex => {
                 if let Some(id) = str_at(r, &["/turn/id"]) {

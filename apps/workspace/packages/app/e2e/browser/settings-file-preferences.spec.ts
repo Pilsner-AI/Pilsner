@@ -1,5 +1,6 @@
 import { expect, test } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
+import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 import { getServerId } from "../support/helpers/server-id";
 
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
@@ -39,7 +40,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     });
 
     test("does not offer automatic agent recovery on an unsupported Rust host", async ({ page }) => {
-      test.skip(!process.env.PILSNER_E2E_BINARY, "Requires the Rust host that lacks this preference");
+      test.skip(!process.env.PILSNER_E2E_BINARY, "Requires the Rust host");
+      await installDaemonWebSocketGate(page, { stripFeature: "resumeOnStartupSetting" });
       await gotoAppShell(page);
       await page.goto(`/settings/hosts/${getServerId()}/daemon`);
       await expect(page.getByText("Daemon", { exact: true }).filter({ visible: true }).last()).toBeVisible();

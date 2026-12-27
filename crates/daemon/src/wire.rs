@@ -691,6 +691,9 @@ async fn authenticate(
             info["features"][feature] = json!(true);
         }
     }
+    if host.supports_startup_recovery() && daemon_settings::editable(host, &actor, local_owner) {
+        info["features"]["resumeOnStartupSetting"] = json!(true);
+    }
     if daemon_settings::relay_editable(host, &actor, local_owner) {
         info["features"]["relayConfig"] = json!(true);
     }
