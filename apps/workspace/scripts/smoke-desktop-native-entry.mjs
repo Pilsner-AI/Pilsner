@@ -39,13 +39,61 @@ try {
     assert.deepEqual(JSON.parse(readFileSync(audit,"utf8")),["--home",home,"daemon","desktop-bridge","--listen","127.0.0.1:0"]);
     assert.match(bridge.listen,/^127\.0\.0\.1:\d+$/);
   } finally { await bridge.close(); }
+  const { profilePath } = require(join(development, "window-state.cjs"));
+  const profile = profilePath(env.XDG_CONFIG_HOME, home, join(root, ".pilsner"));
+  const legacyPath = join(profile, "skill-selection.json");
+  const legacySelection = '{"selection":{"mode":"custom","skills":["disposable-fixture-skill"]}}';
+  mkdirSync(profile, { recursive: true, mode: 0o700 });
+  writeFileSync(legacyPath, legacySelection, { mode: 0o600 });
   app = await _electron.launch({executablePath:desktop,args:["--ozone-platform=x11"],
     env:{...env,PILSNER_DESKTOP_CLI:"/does-not-exist"},timeout:45000});
-  const page = await app.firstWindow();
+  const page = await app.firstWindow({ timeout: 90000 });
   await page.waitForFunction(() => Boolean(window.pilsnerLocalHost));
   const endpoint = JSON.parse(readFileSync(join(home,"runtime/endpoint.json"),"utf8"));
   assert.match(endpoint.listen,/^127\.0\.0\.1:\d+$/);
   assert.equal(await page.evaluate(() => window.__PASEO_INITIAL_DAEMON_CONNECTION__.listen),endpoint.listen);
+  const cliStatus = invoke(rust, ["--home", home, "daemon", "status"]);
+  assert.equal(cliStatus.status, 0, cliStatus.stderr);
+  const scopedStatus = await page.evaluate(async () => {
+    const call = () => window.paseoDesktop.invoke("cli_daemon_status");
+    return Promise.all([call(), call()]);
+  });
+  assert.deepEqual(scopedStatus, [cliStatus.stdout.trimEnd(), cliStatus.stdout.trimEnd()]);
+  await assert.rejects(page.evaluate(() => window.paseoDesktop.invoke("cli_daemon_status", {
+    args: ["daemon", "stop"], home: "/disposable-other-home",
+  })), /Local daemon status is unavailable/);
+  for (const command of ["read_legacy_skill_selection", "delete_legacy_skill_selection"]) {
+    await assert.rejects(page.evaluate(command => window.paseoDesktop.invoke(command), command),
+      /Desktop settings command unavailable/);
+  }
+  assert.equal(readFileSync(legacyPath, "utf8"), legacySelection);
+  const boundary = await app.evaluate(async ({ app: electronApp, BrowserWindow, session }, url) => {
+    const ephemeral = new BrowserWindow({
+      show: false,
+      webPreferences: {
+        sandbox: true,
+        contextIsolation: true,
+        preload: electronApp.getAppPath() + "/preload.cjs",
+        additionalArguments: ["--pilsner-navigation"],
+      },
+    });
+    try {
+      await ephemeral.loadURL(url);
+      const denial = await ephemeral.webContents.executeJavaScript(
+        'window.paseoDesktop.invoke("cli_daemon_status").then(() => "authorized", error => error.message)',
+      );
+      return {
+        denial,
+        extensions: session.defaultSession.extensions.getAllExtensions().map(extension => extension.id),
+      };
+    } finally {
+      ephemeral.destroy();
+    }
+  }, page.url());
+  assert.match(boundary.denial, /Desktop settings request refused/);
+  assert.deepEqual(boundary.extensions, []);
+  console.log("PASS: fixed native CLI status is scoped to the selected daemon and rejects overrides and unregistered renderers");
+  console.log("PASS: packaged Desktop leaves the legacy skill file intact and loads no DevTools extension");
   await app.close();
   app = undefined;
   const after = invoke(rust,["--home",home,"--json","daemon","status"]);

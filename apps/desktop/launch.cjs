@@ -41,6 +41,7 @@ if (process.platform === "linux") app.setDesktopName(appId + ".desktop");
 
 let renderer;
 let bridge;
+let readLocalDaemonStatus;
 let registerBrowser;
 let registerMenu;
 const registered = new WeakSet();
@@ -219,9 +220,11 @@ async function connectLocal() {
   if (!app.isPackaged && !process.env.PILSNER_HOME) {
     throw new Error("Desktop development requires an isolated PILSNER_HOME.");
   }
+  const binary = nativeBinary();
+  const env = await withLoginEnvironment(process.env);
   bridge = await startDesktopBridge({
-    binary: nativeBinary(),
-    env: await withLoginEnvironment(process.env),
+    binary,
+    env,
     home: process.env.PILSNER_HOME,
     listen: app.isPackaged ? undefined : "127.0.0.1:0",
     onEndpoint(change) {
@@ -236,6 +239,7 @@ async function connectLocal() {
       }
     },
   });
+  readLocalDaemonStatus = nativeEntry.daemonStatusReader({ binary, home: selectedHome, env });
   appLog.write("Local host connected");
   ipcMain.on("pilsner:desktop:listen", event => {
     event.returnValue = mayUseLocalHost(event) ? bridge.listen : null;
@@ -397,8 +401,16 @@ void app
         env: process.env,
       }));
       const transport = sshTransport.commands({ env: () => process.env, trustedFrame: isTrustedFrame });
-      ipcMain.handle("pilsner:desktop:settings", (event, command, args) => {
+      ipcMain.handle("pilsner:desktop:settings", async (event, command, args) => {
         if (!isTrustedFrame(event)) throw new Error("Desktop settings request refused.");
+        if (command === "cli_daemon_status") {
+          if (args !== undefined || !readLocalDaemonStatus) {
+            throw new Error("Local daemon status is unavailable.");
+          }
+          const status = await readLocalDaemonStatus();
+          if (!isTrustedFrame(event)) throw new Error("Desktop settings request expired.");
+          return status;
+        }
         if (typeof command === "string" && Object.hasOwn(attachmentCommands, command)) {
           return attachments[attachmentCommands[command]](args ?? {}, event.sender.id);
         }

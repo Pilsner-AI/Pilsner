@@ -1,8 +1,23 @@
-import { describe, expect, it } from "vitest";
+import type { BrowserWindow } from "electron";
+import { describe, expect, it, vi } from "vitest";
 
-import { shouldRecoverFromFrameStall } from ".";
+import { setupDarwinCompositorWatchdog, shouldRecoverFromFrameStall } from ".";
 
 describe("compositor-watchdog", () => {
+  it.skipIf(process.platform === "darwin")("does not probe or install timers off macOS", () => {
+    const installTimer = vi.spyOn(globalThis, "setInterval");
+    const once = vi.fn();
+    const executeJavaScript = vi.fn();
+    try {
+      setupDarwinCompositorWatchdog({ once, webContents: { executeJavaScript } } as unknown as BrowserWindow);
+      expect(installTimer).not.toHaveBeenCalled();
+      expect(once).not.toHaveBeenCalled();
+      expect(executeJavaScript).not.toHaveBeenCalled();
+    } finally {
+      installTimer.mockRestore();
+    }
+  });
+
   describe("shouldRecoverFromFrameStall", () => {
     const recoverable = {
       stalledChecks: 3,

@@ -49,6 +49,12 @@ native addon, the same renderer uses the browser Wasm engine. If projection is
 unavailable, the workspace continues to use its existing TypeScript and daemon
 fallbacks.
 
+Packaged Desktop starts its adjacent Rust CLI directly. The daemon status
+diagnostic uses the same executable and local home as the desktop bridge.
+This package does not run JavaScript entrypoints through Electron-as-Node,
+import a Paseo skill selection file, or install the upstream development-only
+React DevTools extension. The display-sleep compositor watchdog is macOS-only.
+
 Verify that Node-API and Wasm agree on the same fixture:
 
 ```sh

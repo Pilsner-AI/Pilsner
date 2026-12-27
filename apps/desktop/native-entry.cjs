@@ -1,4 +1,4 @@
-const { spawn } = require("node:child_process");
+const { execFile, spawn } = require("node:child_process");
 const { isAbsolute, join } = require("node:path");
 
 function executable({ packaged, resources, override, platform = process.platform }) {
@@ -23,4 +23,22 @@ function runCli(binary, args, flags = {}) {
   });
 }
 
-module.exports = { executable, argumentsForCli, runCli };
+function daemonStatusReader({ binary, home, env }) {
+  let pending;
+  return () => {
+    if (!pending) {
+      pending = new Promise((resolve, reject) => {
+        execFile(binary, ["--home", home, "daemon", "status"], {
+          env, encoding: "utf8", timeout: 5000, killSignal: "SIGKILL",
+          maxBuffer: 16384, windowsHide: true,
+        }, (error, stdout) => {
+          if (error || !stdout.trim()) reject(new Error("Local daemon status is unavailable."));
+          else resolve(stdout.trimEnd());
+        });
+      }).finally(() => { pending = null; });
+    }
+    return pending;
+  };
+}
+
+module.exports = { executable, argumentsForCli, runCli, daemonStatusReader };
