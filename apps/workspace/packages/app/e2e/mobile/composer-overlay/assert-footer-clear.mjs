@@ -1,4 +1,4 @@
-// Assert geometry from a fresh agent-device snapshot --raw --json capture.
+// Assert geometry from a fresh Agent Device or guarded Android SDK snapshot.
 // node assert-footer-clear.mjs <snapshot.json> <composer-pill-label>
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -17,5 +17,6 @@ for (const label of ["Copy turn", "Fork chat from here"]) {
     bottom <= pill.rect.y,
     `${label} ends at ${bottom}, below composer pill top ${pill.rect.y}`,
   );
+  console.log(`${label}: bottom=${bottom}px, pill top=${pill.rect.y}px`);
 }
 console.log("PASS: completed-turn actions remain fully above the composer pill");

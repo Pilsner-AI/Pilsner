@@ -1,0 +1,33 @@
+# Android composer hold-delete and delayed pill clearance
+
+The Android 16 x86_64 emulator ran the full development APK from
+[mobile-184](mobile-184.md) against a disposable Rust host and mock
+agent. With the system keyboard open, the chat editor measured
+79 px. A draft with 22 blank lines and five trailing characters
+grew the editor to its 420 px cap. After hiding and reopening the
+keyboard, Gboard hold-delete from the middle and then the end
+returned the editor to 79 px. The existing `same-input-height`
+assertion passed.
+
+A separate development APK used the full production Android container
+and the current JavaScript bundle with one fixture-only change:
+mounting the production Changes pill seven seconds after a specific
+mock agent view mounted. In a cold launch of that completed chat,
+both Copy turn and Fork chat from here were already visible before
+the pill appeared. The existing Android geometry assertion passed
+after the pill appeared, and again with the system keyboard open.
+This verifies the native action clearance, not loading an upstream
+directory plugin on Pilsner.
+
+The SDK captures and logs are in
+`/srv/meshify/.meshify-work/build/pilsner/evidence/mobile-190`:
+`blank-chat-{before,capped,after-delete}.xml`,
+`blank-chat-delete.log`, `late-pill-before.xml`,
+`late-pill-after.json`, and `late-pill-ime.json`.
+The delayed-pill APK SHA-256 is
+`418dabb002370490b56728a56f090f6502edf1809626a70987915892a3e3778c`.
+
+A fresh owner invitation encoded into nine QR tiles was independently
+decoded off-device. The emulator opened the app camera but its
+visible preview yielded no decodable code. This does not establish
+in-app camera decoding or a physical camera result.
