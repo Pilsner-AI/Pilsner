@@ -1,6 +1,7 @@
 //! Physical-socket observations of durable host-owned creation requests.
 mod run;
 mod start;
+mod title;
 use super::*;
 pub(crate) use run::isolated_creation_gate;
 pub(super) use run::provision;

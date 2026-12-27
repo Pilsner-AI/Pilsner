@@ -79,6 +79,10 @@ struct MetadataProvider {
 }
 
 impl MetadataGeneration {
+    pub(crate) fn has_preferred_provider(&self) -> bool {
+        !self.providers.is_empty()
+    }
+
     pub(crate) fn validate(&self) -> Result<()> {
         let identifier =
             |s: &str| !s.trim().is_empty() && s.len() <= 256 && !s.chars().any(char::is_control);

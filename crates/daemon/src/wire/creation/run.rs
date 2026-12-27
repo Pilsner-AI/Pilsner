@@ -214,6 +214,21 @@ impl Worker {
                 isolated_creation_gate(&h.home, "workspace").await?;
                 // v26 fingerprints the whole worktree request, including its
                 // initial agent. Preserve that body until the reservation commits.
+                // Only the fresh directory claim may apply a local title.
+                if request["source"]["kind"] == "directory"
+                    && self
+                        .actor
+                        .check(h.policy.as_ref(), AGENT, &request["agent"])
+                        .is_ok()
+                    && h.config
+                        .read()
+                        .await
+                        .metadata_generation
+                        .has_preferred_provider()
+                    && let Some(name) = title::from_initial_prompt(&request)
+                {
+                    request["title"] = json!(name);
+                }
                 let reply = provision(h, &self.actor, &request, &resource_key).await?;
                 ensure!(reply["workspace"].is_object(), "workspace unavailable");
                 snapshot["workspaceId"] = reply["workspace"]["id"].clone();
