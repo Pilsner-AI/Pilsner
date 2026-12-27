@@ -1,5 +1,12 @@
 # Integration evidence
 
+## 2026-12-27 UTC: compatibility, setup and local recovery
+
+- [Browser and host](evidence/browser-host-194.md): 19/19 Chromium cases passed on the new production export with four historical server packages. Reconnect preserved the chat and terminal. Both client suites passed 157 tests. Replica persistence passed 144 tests and the original browser budget. Burst terminal latency and throttled diff scrolling remain open.
+- Hub setup now offers a retry and the connector can publish permitted choices without claiming work. All seven setup, onboarding, run, execution, reply, steering and recovery journeys passed with strict CLI and connector Clippy. See `wizard-test-194.log`. GitHub run 52034715027 and Community export 194 both exposed the obsolete staged-deletion refusal. At `f1cefa34`, seven discard tests and the wire recovery journey passed, including restoration of the index. Export 196 is running.
+- Packaged Linux [browser](evidence/desktop-browser-viewport-188.md), [window](evidence/desktop-window-appearance-188.md), [attachment](evidence/desktop-managed-attachments-188.md), [login shell](evidence/desktop-login-path-188.md), [CLI](evidence/desktop-cli-188.md) and [SSH](evidence/desktop-ssh-188.md) checks passed together in `desktop-integrated-197.log`. The broker tests and strict Clippy passed. [Android pairing](evidence/mobile-184.md), [Markdown](evidence/mobile-185.md) and [folding](evidence/mobile-186.md) passed on emulators.
+- The ledger has 1,405 verified, 159 inventoried and 105 excluded items. [Fork](evidence/web-195.md), [shimmer](evidence/web-194.md) and [launch drafts](evidence/web-196.md) have independent browser reports.
+
 ## 2026-12-27 UTC: deployment, trigger execution and rendering
 
 - [Standalone launch passwords](evidence/launch-password-185.md) passed the foreground, background, PTY, synthetic provider, rotation and replacement checks. All 137 integrated daemon unit tests and targeted strict Clippy passed.

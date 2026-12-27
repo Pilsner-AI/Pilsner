@@ -3475,9 +3475,12 @@
     "capability": "login-shell-env.ts",
     "source": "paseo/packages/desktop/src/login-shell-env.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-desktop-login-path.mjs",
+      "docs/evidence/desktop-login-path-188.md"
+    ]
   },
   {
     "id": "DESKTOP-297550AB6065",
@@ -3512,18 +3515,24 @@
     "capability": "integrations/cli-install/path.ts",
     "source": "paseo/packages/desktop/src/integrations/cli-install/path.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-desktop-cli-install.mjs",
+      "docs/evidence/desktop-cli-188.md"
+    ]
   },
   {
     "id": "DESKTOP-2FF90BBD5A8A",
     "capability": "daemon/ssh-proxy.ts",
     "source": "paseo/packages/desktop/src/daemon/ssh-proxy.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-desktop-ssh.mjs",
+      "docs/evidence/desktop-ssh-188.md"
+    ]
   },
   {
     "id": "DESKTOP-309B4EBBBE0D",
@@ -3775,9 +3784,12 @@
     "capability": "integrations/cli-install/index.ts",
     "source": "paseo/packages/desktop/src/integrations/cli-install/index.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-desktop-cli-install.mjs",
+      "docs/evidence/desktop-cli-188.md"
+    ]
   },
   {
     "id": "DESKTOP-586816DDB890",
@@ -3911,9 +3923,12 @@
     "capability": "daemon/runtime-paths.ts",
     "source": "paseo/packages/desktop/src/daemon/runtime-paths.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-desktop-native-entry.mjs",
+      "docs/evidence/desktop-native-entry-188.md"
+    ]
   },
   {
     "id": "DESKTOP-7266809F0B52",
@@ -3980,9 +3995,12 @@
     "capability": "daemon/cli/passthrough.ts",
     "source": "paseo/packages/desktop/src/daemon/cli/passthrough.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-desktop-native-entry.mjs",
+      "docs/evidence/desktop-native-entry-188.md"
+    ]
   },
   {
     "id": "DESKTOP-7B9F59F0139F",
@@ -4017,9 +4035,12 @@
     "capability": "daemon/cli/entrypoints.ts",
     "source": "paseo/packages/desktop/src/daemon/cli/entrypoints.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-desktop-native-entry.mjs",
+      "docs/evidence/desktop-native-entry-188.md"
+    ]
   },
   {
     "id": "DESKTOP-88AF1E88B80A",
@@ -4090,9 +4111,12 @@
     "capability": "integrations/cli-install/install.ts",
     "source": "paseo/packages/desktop/src/integrations/cli-install/install.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-desktop-cli-install.mjs",
+      "docs/evidence/desktop-cli-188.md"
+    ]
   },
   {
     "id": "DESKTOP-9237539A91D6",
@@ -4217,9 +4241,12 @@
     "capability": "integrations/cli-install/paths.ts",
     "source": "paseo/packages/desktop/src/integrations/cli-install/paths.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-desktop-cli-install.mjs",
+      "docs/evidence/desktop-cli-188.md"
+    ]
   },
   {
     "id": "DESKTOP-ADF5B485DC05",
@@ -4267,9 +4294,12 @@
     "capability": "features/attachments.ts",
     "source": "paseo/packages/desktop/src/features/attachments.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-desktop-managed-attachments.mjs",
+      "docs/evidence/desktop-managed-attachments-188.md"
+    ]
   },
   {
     "id": "DESKTOP-B5673100DACC",
@@ -4410,9 +4440,12 @@
     "capability": "integrations/cli-install/shell-rc.ts",
     "source": "paseo/packages/desktop/src/integrations/cli-install/shell-rc.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-desktop-cli-install.mjs",
+      "docs/evidence/desktop-cli-188.md"
+    ]
   },
   {
     "id": "DESKTOP-CF63E636C319",
@@ -4551,9 +4584,12 @@
     "capability": "desktop-startup.ts",
     "source": "paseo/packages/desktop/src/desktop-startup.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-desktop-native-entry.mjs",
+      "docs/evidence/desktop-native-entry-188.md"
+    ]
   },
   {
     "id": "DESKTOP-E7A8C6BFAAAD",
@@ -4623,9 +4659,12 @@
     "capability": "window/chrome.ts",
     "source": "paseo/packages/desktop/src/window/chrome.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/scripts/smoke-desktop-window-appearance.mjs",
+      "docs/evidence/desktop-window-appearance-188.md"
+    ]
   },
   {
     "id": "DESKTOP-F378052D016B",
@@ -7423,9 +7462,12 @@
     "capability": "fold/android.mjs",
     "source": "paseo/packages/app/e2e/mobile/fold/android.mjs",
     "target": "mobile",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Android and iOS scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/mobile/fold/android.mjs",
+      "docs/evidence/mobile-186.md"
+    ]
   },
   {
     "id": "MOBILE-46D3789E2F57",
@@ -7597,9 +7639,12 @@
     "capability": "markdown-formatting/android.mjs",
     "source": "paseo/packages/app/e2e/mobile/markdown-formatting/android.mjs",
     "target": "mobile",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Android and iOS scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/mobile/markdown-formatting/android.mjs",
+      "docs/evidence/mobile-185.md"
+    ]
   },
   {
     "id": "MOBILE-F23B08F432FA",
@@ -10251,9 +10296,12 @@
     "capability": "terminal-keystroke-stress.spec.ts",
     "source": "paseo/packages/app/e2e/browser/terminal-keystroke-stress.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/terminal-keystroke-stress.spec.ts",
+      "docs/evidence/browser-host-194.md"
+    ]
   },
   {
     "id": "WEB-08012D0C25A5",
@@ -10555,9 +10603,12 @@
     "capability": "sidebar-archived-group.spec.ts",
     "source": "paseo/packages/app/e2e/browser/sidebar-archived-group.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/sidebar-archived-group.spec.ts",
+      "docs/evidence/browser-host-194.md"
+    ]
   },
   {
     "id": "WEB-1969A503B533",
@@ -10678,9 +10729,12 @@
     "capability": "subagent-detach.spec.ts",
     "source": "paseo/packages/app/e2e/browser/subagent-detach.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/subagent-detach.spec.ts",
+      "docs/evidence/web-193.md"
+    ]
   },
   {
     "id": "WEB-21B3BEFEEA57",
@@ -11091,9 +11145,12 @@
     "capability": "workspace-archived-agents.spec.ts",
     "source": "paseo/packages/app/e2e/browser/workspace-archived-agents.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/workspace-archived-agents.spec.ts",
+      "docs/evidence/web-191.md"
+    ]
   },
   {
     "id": "WEB-47EB543493B8",
@@ -11447,9 +11504,12 @@
     "capability": "command-center-agent-controls.spec.ts",
     "source": "paseo/packages/app/e2e/browser/command-center-agent-controls.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/command-center-agent-controls.spec.ts",
+      "docs/evidence/web-192.md"
+    ]
   },
   {
     "id": "WEB-5D535604FBD4",
@@ -11673,9 +11733,12 @@
     "capability": "new-workspace-launch-composer.spec.ts",
     "source": "paseo/packages/app/e2e/browser/new-workspace-launch-composer.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/new-workspace-launch-composer.spec.ts",
+      "docs/evidence/web-196.md"
+    ]
   },
   {
     "id": "WEB-6C0B36B7F57D",
@@ -11872,18 +11935,24 @@
     "capability": "owned-subscriptions-old-daemon.spec.ts",
     "source": "paseo/packages/app/e2e/browser/owned-subscriptions-old-daemon.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/owned-subscriptions-old-daemon.spec.ts",
+      "docs/evidence/browser-host-194.md"
+    ]
   },
   {
     "id": "WEB-7F77EACAFE62",
     "capability": "assistant-fork-menu.spec.ts",
     "source": "paseo/packages/app/e2e/browser/assistant-fork-menu.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/assistant-fork-menu.spec.ts",
+      "docs/evidence/web-195.md"
+    ]
   },
   {
     "id": "WEB-7FE2F3446740",
@@ -12117,9 +12186,12 @@
     "capability": "replica-cache-performance.spec.ts",
     "source": "paseo/packages/app/e2e/browser/replica-cache-performance.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/replica-cache-performance.spec.ts",
+      "docs/evidence/browser-host-194.md"
+    ]
   },
   {
     "id": "WEB-919A75D706BB",
@@ -12315,9 +12387,12 @@
     "capability": "developer-ui.spec.ts",
     "source": "paseo/packages/app/e2e/browser/developer-ui.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/developer-ui.spec.ts",
+      "docs/evidence/web-193.md"
+    ]
   },
   {
     "id": "WEB-9CE9EE108200",
@@ -12716,9 +12791,12 @@
     "capability": "creation-old-daemon.spec.ts",
     "source": "paseo/packages/app/e2e/browser/creation-old-daemon.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/creation-old-daemon.spec.ts",
+      "docs/evidence/browser-host-194.md"
+    ]
   },
   {
     "id": "WEB-BFFA19E84EC9",
@@ -12964,9 +13042,12 @@
     "capability": "tool-call-shimmer.spec.ts",
     "source": "paseo/packages/app/e2e/browser/tool-call-shimmer.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/tool-call-shimmer.spec.ts",
+      "docs/evidence/web-194.md"
+    ]
   },
   {
     "id": "WEB-D4CBA8FD13C7",
@@ -13039,9 +13120,12 @@
     "capability": "mermaid-runtime-load.spec.ts",
     "source": "paseo/packages/app/e2e/browser/mermaid-runtime-load.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/mermaid-runtime-load.spec.ts",
+      "docs/evidence/web-196.md"
+    ]
   },
   {
     "id": "WEB-D96135382278",
@@ -13208,9 +13292,12 @@
     "capability": "sidebar-sort-old-daemon.spec.ts",
     "source": "paseo/packages/app/e2e/browser/sidebar-sort-old-daemon.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "apps/workspace/packages/app/e2e/browser/sidebar-sort-old-daemon.spec.ts",
+      "docs/evidence/browser-host-194.md"
+    ]
   },
   {
     "id": "WEB-EED3429BA058",

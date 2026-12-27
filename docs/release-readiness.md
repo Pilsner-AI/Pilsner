@@ -40,7 +40,7 @@ The Linux signed-update test installed, upgraded and rolled back using a
 test key. The installed CLI and terminal worker authenticated at each step.
 Rebuild before publication; the candidate predates the archive restore fix.
 
-The current ledger has 1,376 verified, 188 inventoried and 105 excluded rows.
+The current ledger has 1,405 verified, 159 inventoried and 105 excluded rows.
 At `1eb339a1`, GitHub exercised all 156 offline Community journeys and found
 no discrepancies in the 7,261 exported files. See [progress](progress.md)
 for the later changes and integrated verification.
