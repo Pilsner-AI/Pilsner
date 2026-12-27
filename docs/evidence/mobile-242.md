@@ -1,0 +1,39 @@
+# Android composer placement and Hermes follow-up
+
+A guarded, offline Android 16 x86_64 foldable emulator ran at 2076 x 2152
+px. Only `app.pilsner.mobile.debug` was installed. The native dev client
+was the mobile-221 APK (SHA-256
+`c3950c89febbb29b90d00e5dcb245ff3d51d73ffb1207d3e0b6de4aa8091c357`);
+Metro served the app from `baa72b04` in the same isolated namespace.
+The fixture used a fresh password session, mock agent, and Rust host.
+
+- `MOBILE-19D6596C267B`: Gboard dismissed during a confirmed 6500 ms
+  Hermes evaluation in the completed chat. The in-stall frame was
+  captured 4284 ms before the debugger confirmed completion. In the
+  full-width, 560 px composer crop, RGB channels changing by more than
+  8 accounted for 62.0052% with Gboard open and 0.0204% during and after
+  dismissal. [Mobile-227](mobile-227.md) covers both draft composers.
+- `MOBILE-F23B08F432FA`: the pinned containment assertion passed on
+  this bundle in existing chat and New Workspace. The editor roots
+  ended at y=1333 and y=1226 respectively; the IME started at y=1372.
+  Earlier Android runs cover the New Agent containment, draft growth,
+  and hold-delete assertions. This run did not repeat the entire
+  pinned keyboard script.
+- `MOBILE-F7DA08409C8C`: the guarded runner now accepts a same-state
+  reference snapshot and checks both keyboard states. New Workspace
+  file selection passed with Gboard open and hidden. The chat command
+  query `/mo` found and inserted `/mock` with Gboard open. All three
+  popovers kept a 29 px gap above the composer. Taps removed the
+  popover and inserted the match; Gboard stayed open in open mode.
+  Prior mobile-227 captures cover open file suggestions in all three
+  hosts. The pinned before-keyboard ordering and complete command/file
+  matrix are not qualified by these runs.
+- `MOBILE-9B8CC3271DD1`: mobile-227 used a delayed first-party Changes
+  pill and passed the same Android footer geometry assertion with
+  Gboard closed and open. The pinned directory plugin RPC is deliberately
+  unsupported. These results do not qualify third-party plugin loading.
+
+Evidence is in `/srv/meshify/.meshify-work/build/pilsner/evidence/desktop242/`:
+`apk-identity.log`, `metro-current.log`, `workspace-open/`,
+`workspace-closed/retry.log` and its captures, `chat-command/`, and
+`chat-stall/`. No iOS or physical device was tested.
