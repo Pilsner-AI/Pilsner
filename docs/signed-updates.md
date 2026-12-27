@@ -40,12 +40,20 @@ The envelope holds `payload` (unpadded base64url of the exact UTF-8 JSON)
 and `signature` (Ed25519 signature, 128 hex digits). Sign the bytes
 `pilsner/update-metadata/v1` followed by one NUL byte and those exact payload
 bytes. The payload contains `schema: 1`, `product: "pilsner"`, `target:
-"linux-x86_64"`, `channel`, numeric-triplet `version`, positive integer
+"linux-x86_64"`, `channel`, release `version`, positive integer
 `sequence`, Unix-second `issued_at` and `expires_at`, and an `archive`
 object with `file`, HTTPS `url`, byte `size`, and hex `sha256`. Set a
 validity period no longer than 30 days. Allocate a new sequence for each
 metadata change, including a validity refresh. The archive basename follows
 `pilsner-linux-x86_64-VERSION-BUILD.tar.gz`.
+
+The default stable channel accepts only `MAJOR.MINOR.PATCH`. With
+`--channel beta`, a version may also end in `-beta.N`, where N is a
+positive decimal number. Version components cannot have leading zeroes.
+For example, `0.2.0-beta.10` supersedes `0.2.0-beta.2`, then `0.2.0`
+supersedes every beta of that version. A beta feed can carry the signed
+stable promotion. Keep separate state and installation roots per channel:
+the feed name remains part of each signed record.
 
 An authenticated check advances the checkpoint even if an archive has not
 been staged. The CLI rejects a lower version or sequence, different

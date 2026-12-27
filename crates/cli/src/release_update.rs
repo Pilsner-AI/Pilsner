@@ -136,20 +136,33 @@ struct Checkpoint {
     digest: String,
 }
 
-fn version(text: &str) -> Option<[u64; 3]> {
-    let mut parts = text.split('.');
-    let mut result = [0; 3];
-    for field in &mut result {
-        let part = parts.next()?;
-        if part.is_empty()
-            || (part.len() > 1 && part.starts_with('0'))
-            || !part.bytes().all(|b| b.is_ascii_digit())
-        {
+// Within the same core, every numbered beta precedes the stable release.
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum Maturity {
+    Beta(std::num::NonZeroU64),
+    Stable,
+}
+
+type Version = ([u64; 3], Maturity);
+
+fn version(text: &str) -> Option<Version> {
+    fn number(part: &str) -> Option<u64> {
+        if (part.len() > 1 && part.starts_with('0')) || !part.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
-        *field = part.parse().ok()?;
+        part.parse().ok()
     }
-    parts.next().is_none().then_some(result)
+    let (core, maturity) = match text.split_once("-beta.") {
+        Some((core, beta)) => (core, Maturity::Beta(number(beta)?.try_into().ok()?)),
+        None => (text, Maturity::Stable),
+    };
+    let mut parts = core.split('.');
+    let fields = [
+        number(parts.next()?)?,
+        number(parts.next()?)?,
+        number(parts.next()?)?,
+    ];
+    parts.next().is_none().then_some((fields, maturity))
 }
 
 fn hex<const N: usize>(text: &str) -> Option<[u8; N]> {
@@ -202,7 +215,9 @@ fn decode(
         "Update product, channel or target does not match"
     );
     ensure!(
-        metadata.sequence > 0 && version(&metadata.version).is_some(),
+        metadata.sequence > 0
+            && version(&metadata.version)
+                .is_some_and(|(_, maturity)| { maturity == Maturity::Stable || channel == "beta" }),
         "Invalid update version or sequence"
     );
     check_current(&metadata, current_time.unwrap_or(metadata.issued_at))?;
@@ -359,7 +374,7 @@ fn sync_directory(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn accept(state: &Path, candidate: &Checkpoint, installed: [u64; 3]) -> Result<()> {
+fn accept(state: &Path, candidate: &Checkpoint, installed: Version) -> Result<()> {
     let path = state.join("accepted.json");
     let latest = version(&candidate.version).context("Invalid candidate version")?;
     ensure!(

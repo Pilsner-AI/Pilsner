@@ -76,7 +76,7 @@ fn offline_cli_verifies_discovery_rollback_and_archive_before_staging() {
             }
         })
     };
-    let run = |mode, channel, package: Option<&Path>| {
+    let run_in = |state: &Path, mode, channel, package: Option<&Path>| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_pilsner"));
         command
             .env_remove("PILSNER_HOST")
@@ -95,12 +95,47 @@ fn offline_cli_verifies_discovery_rollback_and_archive_before_staging() {
             .arg("--trust-key")
             .arg(&trust)
             .arg("--state-dir")
-            .arg(&state);
+            .arg(state);
         if let Some(package) = package {
             command.arg("--package").arg(package);
         }
         command.output().unwrap()
     };
+    let run = |mode, channel, package: Option<&Path>| run_in(&state, mode, channel, package);
+    let beta = file("beta-state");
+    fs::create_dir(&beta).unwrap();
+    fs::set_permissions(&beta, fs::Permissions::from_mode(0o700)).unwrap();
+    let check = |version, sequence, channel| {
+        fs::write(
+            &metadata,
+            signed(&key, &candidate(version, sequence, channel)),
+        )
+        .unwrap();
+        run_in(&beta, "check", channel, None)
+    };
+    refusal(check("0.3.0-beta.1", 1, "stable"), "Invalid update version");
+    for invalid in [
+        "0.3.0-beta.0",
+        "0.3.0-beta.01",
+        "0.3.0-rc.1",
+        "0.3.0-beta.1.2",
+    ] {
+        refusal(check(invalid, 1, "beta"), "Invalid update version");
+    }
+    assert!(!beta.join("accepted.json").exists());
+    for (sequence, version) in [(1, "0.3.0-beta.2"), (2, "0.3.0-beta.10")] {
+        assert_eq!(success(check(version, sequence, "beta"))["available"], true);
+    }
+    refusal(
+        check("0.3.0-beta.9", 3, "beta"),
+        "rolls back the checkpoint",
+    );
+    success(check("0.3.0", 3, "beta"));
+    refusal(
+        check("0.3.0-beta.11", 4, "beta"),
+        "rolls back the checkpoint",
+    );
+    success(check("0.3.1-beta.1", 4, "beta"));
     let latest = candidate("0.3.0", 11, "stable");
 
     fs::write(&metadata, signed(&key, &candidate("0.3.0", 11, "preview"))).unwrap();
