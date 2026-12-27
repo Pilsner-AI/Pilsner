@@ -1,110 +1,155 @@
+import { once } from "node:events";
 import path from "node:path";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { expect, test, type Page } from "../support/fixtures";
-import { gotoAppShell, openSettings } from "../support/helpers/app";
-import {
-  closeModelPicker,
-  drillIntoProvider,
-  openModelPicker,
-} from "../support/helpers/agent-profiles";
-import { expectComposerVisible, expectComposerFocused } from "../support/helpers/composer";
-import { connectDaemonClient } from "../support/helpers/daemon-client-loader";
-import { clickNewChat, gotoWorkspace } from "../support/helpers/launcher";
-import { getServerId } from "../support/helpers/server-id";
-import { openSettingsHost, openSettingsHostSection } from "../support/helpers/settings";
+import { createServer } from "node:http";
+import type { ServerResponse } from "node:http";
+import { buildHostWorkspaceRoute, buildSettingsHostSectionRoute } from "@/utils/host-routes";
+import { expect, metroTest as test } from "../support/fixtures";
+import { closeModelPicker, openModelPicker } from "../support/helpers/agent-profiles";
+import { expectComposerVisible } from "../support/helpers/composer";
+import { startAcpVendorHost } from "../support/helpers/isolated-acp-vendor";
+import { clickNewChat } from "../support/helpers/launcher";
 
-// Use an existing repository linked to the signed-in user's Hoplite project.
-const cwd = process.env.E2E_HOPLITE_CWD ?? path.resolve(__dirname, "../../../..");
+const model = { modelId: "workspace-fixture-model", name: "Workspace fixture model" };
 
-test.use({
-  viewport: { width: 1440, height: 1000 },
-  e2eDaemonConfig: { version: 1, agents: { providers: { hoplite: { enabled: true } } } },
-});
-
-async function openHopliteSettings(page: Page): Promise<void> {
-  await gotoAppShell(page);
-  await openSettings(page);
-  await openSettingsHost(page, getServerId());
-  await openSettingsHostSection(page, getServerId(), "providers");
-  await page.getByRole("button", { name: "Hoplite provider details", exact: true }).click();
-}
-
-async function expectEmptyGlobalCatalog(page: Page, client: DaemonClient): Promise<void> {
-  const models = await client.listProviderModels("hoplite");
-  expect(models.error).toBeNull();
-  expect(models.models).toEqual([]);
-  const snapshot = await client.getProvidersSnapshot();
-  expect(snapshot.entries.find((entry) => entry.provider === "hoplite")).toMatchObject({
-    status: "ready",
-    models: [],
+test("real Hoplite relay discovers a synthetic model only in the registered checkout", async ({ page }) => {
+  test.setTimeout(120_000);
+  if (process.env.PILSNER_OFFLINE !== "1") throw new Error("Use the offline launcher");
+  const command = process.env.HOPLITE_TEST_BINARY;
+  if (!command || !path.isAbsolute(command)) throw new Error("Set HOPLITE_TEST_BINARY to the vendor CLI");
+  const requests: Array<{ method: string; cwd?: string }> = [];
+  let expectedCwd: string | undefined;
+  let events: ServerResponse | undefined;
+  const endpoint = createServer(async (request, response) => {
+    const url = new URL(request.url ?? "/", "http://localhost");
+    if (url.pathname !== "/acp" || request.headers.authorization !== "Bearer fixture") {
+      response.writeHead(401).end();
+      return;
+    }
+    if (request.method === "GET") {
+      response.writeHead(200, { "Content-Type": "text/event-stream", "Acp-Connection-Id": "fixture" });
+      response.write(": fixture\n\n");
+      events = response;
+      return;
+    }
+    if (request.method === "DELETE") {
+      response.writeHead(204).end();
+      return;
+    }
+    if (request.method !== "POST") {
+      response.writeHead(405).end();
+      return;
+    }
+    try {
+      let body = "";
+      for await (const chunk of request) {
+        body += chunk;
+        if (body.length > 1024 * 1024) {
+          response.writeHead(413).end();
+          return;
+        }
+      }
+      const frame = JSON.parse(body);
+      requests.push({ method: frame.method, cwd: frame.params?.cwd });
+      if (frame.id === undefined) {
+        response.writeHead(202).end();
+        return;
+      }
+      const send = (fields: object) => {
+        const payload = JSON.stringify({ jsonrpc: "2.0", id: frame.id, ...fields });
+        if (frame.method !== "initialize" && events && !events.destroyed) {
+          response.writeHead(202).end();
+          events.write(`data: ${payload}\n\n`);
+        } else {
+          response.writeHead(200, {
+            "Content-Type": "application/json", "Acp-Connection-Id": "fixture",
+          }).end(payload);
+        }
+      };
+      switch (frame.method) {
+        case "initialize":
+          send({ result: { protocolVersion: 1, agentCapabilities: {}, authMethods: [] } });
+          break;
+        case "session/new":
+          if (frame.params?.cwd !== expectedCwd) {
+            send({ error: { code: -32602, message: "Synthetic fixture has no project for this directory" } });
+          } else {
+            send({ result: { sessionId: "fixture-session", models: {
+              currentModelId: model.modelId, availableModels: [model],
+            } } });
+          }
+          break;
+        case "authenticate":
+        case "session/close":
+          send({ result: {} });
+          break;
+        default:
+          send({ error: { code: -32601, message: "Unsupported fixture method" } });
+      }
+    } catch {
+      response.writeHead(400).end();
+    }
   });
-  await expect(page.getByText("No models detected", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Retry", exact: true })).toHaveCount(0);
-}
-
-async function refreshGlobalCatalog(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "Refresh", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Refresh", exact: true })).toBeEnabled({
-    timeout: 120_000,
-  });
-}
-
-async function openWorkspaceModels(page: Page, workspaceId: string): Promise<void> {
-  await gotoWorkspace(page, workspaceId);
-  await clickNewChat(page);
-  await expectComposerVisible(page);
-  await expectComposerFocused(page);
-  await openModelPicker(page);
-  await page.getByTestId("sheet-header-back").click();
-  await drillIntoProvider(page, "hoplite");
-}
-
-test("real Hoplite has an empty global catalog and discovers models in its linked workspace", async ({
-  page,
-  e2eWorkerClient,
-}, testInfo) => {
-  test.setTimeout(180_000);
-  const client = await connectDaemonClient<DaemonClient>({ clientIdPrefix: "hoplite-discovery" });
-  const created = await e2eWorkerClient.createWorkspace({
-    source: { kind: "directory", path: cwd },
-    title: "Hoplite discovery QA",
-  });
-  expect(created.error).toBeNull();
-  const workspace = created.workspace!;
+  let fixture: Awaited<ReturnType<typeof startAcpVendorHost>> | undefined;
   try {
-    await test.step("global settings succeed with no models, including refresh", async () => {
-      await openHopliteSettings(page);
-      await expectEmptyGlobalCatalog(page, client);
-      await refreshGlobalCatalog(page);
-      await expectEmptyGlobalCatalog(page, client);
-      await page.screenshot({ path: testInfo.outputPath("hoplite-global-empty.png") });
+    endpoint.listen(0, "127.0.0.1");
+    await once(endpoint, "listening");
+    const address = endpoint.address();
+    if (!address || typeof address === "string") throw new Error("Missing Hoplite fixture port");
+    const host = await startAcpVendorHost("hoplite", {
+      adapter: "hoplite", command, args: ["acp", "--project", "10000000-0000-4000-8000-000000000001"],
+      label: "Hoplite", probe: true,
+    }, {
+      HOPLITE_ACP_URL: `http://localhost:${address.port}/acp`,
+      HOPLITE_ACP_API_KEY: "fixture",
+      NO_BROWSER: "true",
+      NODE_ENV: "development",
     });
+    fixture = host;
+    expectedCwd = host.cwd;
+    const globalEntry = async () => (await host.client.getProvidersSnapshot()).entries.find(
+      (entry) => entry.provider === "hoplite",
+    );
+    expect(await globalEntry()).toMatchObject({ models: [] });
+    expect(requests).toHaveLength(0);
+    expect(await host.client.refreshProvidersSnapshot({ cwd: host.cwd, providers: ["hoplite"] }))
+      .toMatchObject({ acknowledged: true });
+    try {
+      await expect.poll(async () => (await host.client.getProvidersSnapshot({ cwd: host.cwd })).entries.find(
+        (row) => row.provider === "hoplite",
+      ), { timeout: 10_000 }).toMatchObject({ status: "ready" });
+    } catch (error) {
+      console.log("Hoplite loopback traffic", requests, (await host.client.getProvidersSnapshot({ cwd: host.cwd })).entries.find((row) => row.provider === "hoplite"));
+      throw error;
+    }
 
-    await test.step("the linked workspace discovers real models", async () => {
-      const models = await client.listProviderModels("hoplite", { cwd });
-      expect(models.error).toBeNull();
-      expect(models.models!.length).toBeGreaterThan(0);
-      await testInfo.attach("workspace-models", {
-        body: JSON.stringify(models, null, 2),
-        contentType: "application/json",
-      });
-      await openWorkspaceModels(page, workspace.id);
-      await expect(page.getByText(models.models![0]!.label, { exact: true }).last()).toBeVisible();
-      await page.screenshot({ path: testInfo.outputPath("hoplite-workspace-models.png") });
-      await closeModelPicker(page);
-    });
+    await host.seedBrowser(page);
+    await page.goto(buildHostWorkspaceRoute(host.serverId, host.workspace.id));
+    await clickNewChat(page);
+    await expectComposerVisible(page);
+    await openModelPicker(page);
+    await expect(page.getByText(model.name, { exact: true }).last()).toBeVisible({ timeout: 30_000 });
+    await page.screenshot({ path: test.info().outputPath("hoplite-local-relay-models.png") });
+    await closeModelPicker(page);
 
-    await test.step("workspace discovery does not populate the global catalog", async () => {
-      await openHopliteSettings(page);
-      await expectEmptyGlobalCatalog(page, client);
-      await refreshGlobalCatalog(page);
-      await expectEmptyGlobalCatalog(page, client);
-      const models = await client.listProviderModels("hoplite", { cwd });
-      expect(models.error).toBeNull();
-      expect(models.models!.length).toBeGreaterThan(0);
+    const local = await host.client.listProviderModels("hoplite", { cwd: host.cwd });
+    expect(local.error).toBeNull();
+    expect(local.models).toContainEqual(expect.objectContaining({ id: model.modelId, label: model.name }));
+    expect(requests.filter((req) => req.method === "session/new")).toContainEqual({
+      method: "session/new", cwd: host.cwd,
     });
+    expect(requests.filter((req) => req.method === "session/new").every((req) => req.cwd === host.cwd)).toBe(true);
+
+    const beforeGlobalRefresh = requests.length;
+    await page.goto(buildSettingsHostSectionRoute(host.serverId, "providers"));
+    await page.getByRole("button", { name: "Hoplite provider details", exact: true }).click();
+    const refresh = page.getByRole("button", { name: "Refresh", exact: true });
+    await refresh.click();
+    await expect(refresh).toBeEnabled();
+    expect(await globalEntry()).toMatchObject({ models: [] });
+    expect(requests).toHaveLength(beforeGlobalRefresh);
   } finally {
-    await client.close();
-    await e2eWorkerClient.removeProject(workspace.projectId);
+    await fixture?.close();
+    endpoint.closeAllConnections();
+    await new Promise<void>((resolve) => endpoint.close(() => resolve()));
   }
 });
