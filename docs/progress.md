@@ -1,5 +1,14 @@
 # Integration evidence
 
+## 2026-12-27 UTC: Antigravity usage bound repair
+
+- Fixed a runner-only race where oversized Antigravity CLI output could be
+  reported as a generic command failure when the producer inherited stdout.
+  The bounded reader now returns the explicit 1 MiB refusal immediately.
+- The full usage library suite passed 21 tests, and the regression repeated 20
+  times in isolated SSD slots. See
+  [usage bound evidence](evidence/usage-antigravity-limit-20261227.md).
+
 ## 2026-12-27 UTC: CI regression repair validated
 
 - GitHub Actions run `52128774941` passed route, core and result on `bb143aa8`.
