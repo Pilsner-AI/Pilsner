@@ -228,6 +228,26 @@ test.describe("New workspace flow", () => {
 
   test.afterEach(async () => {
     if (client) {
+      if (process.env.PILSNER_E2E_BINARY && createdWorktreeDirectories.size > 0) {
+        const { entries: workspaces } = await client.fetchWorkspaces();
+        const ownedIds = new Set(
+          workspaces
+            .filter((workspace) => createdWorktreeDirectories.has(workspace.workspaceDirectory))
+            .map((workspace) => workspace.id),
+        );
+        const { entries: agents } = await client.fetchAgents({ scope: "active" });
+        for (const { agent } of agents) {
+          if (
+            agent.workspaceId &&
+            ownedIds.has(agent.workspaceId) &&
+            agent.provider === "mock" &&
+            agent.status === "running"
+          ) {
+            await client.cancelAgent(agent.id);
+            await client.waitForFinish(agent.id, 10_000);
+          }
+        }
+      }
       for (const workspaceDirectory of createdWorktreeDirectories) {
         await archiveWorkspaceFromDaemon(client, workspaceDirectory).catch(() => undefined);
       }

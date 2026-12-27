@@ -56,6 +56,39 @@ test.describe("Startup loading presentation", () => {
   });
 });
 
+test.describe("Cold browser startup splash", () => {
+  test.use({ e2eSeedDefaultHost: false });
+
+  test("shows the splash before opening Welcome", async ({ page }) => {
+    await page.addInitScript(() => {
+      const seen: string[] = [];
+      Reflect.set(window, "__pilsnerStartupSurfaces", seen);
+      const ids = ["startup-splash", "welcome-screen"];
+      new MutationObserver((records) => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (!(node instanceof Element)) continue;
+            for (const id of ids) {
+              const selector = `[data-testid="${id}"]`;
+              if (!seen.includes(id) && (node.matches(selector) || node.querySelector(selector))) {
+                seen.push(id);
+              }
+            }
+          }
+        }
+      }).observe(document, { childList: true, subtree: true });
+    });
+
+    const startup = await startupScenario(page).asNewUser().openRoot();
+    await startup.expectsWelcomeScreen();
+    await expect(page.getByTestId("startup-splash")).toHaveCount(0);
+    expect(await page.evaluate(() => Reflect.get(window, "__pilsnerStartupSurfaces"))).toEqual([
+      "startup-splash",
+      "welcome-screen",
+    ]);
+  });
+});
+
 devBundleTest.describe("Startup module budget (new user)", () => {
   devBundleTest.use({ e2eSeedDefaultHost: false });
 
