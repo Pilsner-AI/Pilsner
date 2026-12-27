@@ -26,6 +26,13 @@
   scripts and grants file access at runtime. The parity ledger records the
   exclusion with desktop-229 evidence.
 
+## 2026-12-27 UTC: SSD release staging guard
+
+- `scripts/release_candidate.py` now prefers `/srv/meshify-work/build/pilsner`
+  and falls back to the legacy Meshify path only when the SSD root is absent.
+  The packaging test passes, and the production invocation now reports the
+  real 13-row parity plus native, external-integration and commercial blockers.
+
 ## 2026-12-27 UTC: beta 3 pairing and Metro hardening
 
 - The pairing QR tile now uses the available sheet width with a 224px cap;

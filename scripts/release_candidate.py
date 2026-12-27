@@ -15,7 +15,12 @@ import tomllib
 from parity import STATES, validate
 
 ROOT = Path(__file__).resolve().parents[1]
-MESHIFY = Path("/srv/meshify/.meshify-work")
+# Keep release staging on the dedicated SSD volume. The legacy path remains a
+# fallback for older checkouts, but is never preferred when Meshify SSD storage
+# is available.
+MESHIFY = Path("/srv/meshify-work")
+if not MESHIFY.is_dir():
+    MESHIFY = Path("/srv/meshify/.meshify-work")
 BUILD = MESHIFY / "build/pilsner"
 REQUIRED = (
     "pilsner", "pilsner-terminal-worker", "pilsner-mcp", "pilsner-automation",
