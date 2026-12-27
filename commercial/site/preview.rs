@@ -2,6 +2,7 @@
 use std::{env, fs, io, path::Path};
 
 mod analytics;
+mod changelog;
 mod guides;
 mod releases;
 use guides::GUIDES;
@@ -138,6 +139,7 @@ fn main() -> io::Result<()> {
         }
     }
     let catalog = catalog.unwrap_or_default();
+    let history = changelog::History::parse(include_str!("../../CHANGELOG.md"))?;
     let dir = Path::new(&destination);
     let pages: Vec<_> = ROUTES
         .windows(2)
@@ -173,7 +175,9 @@ fn main() -> io::Result<()> {
         let route = *route;
         let mut html = source.clone();
         if route == "/download" {
-            html = catalog.render(html);
+            html = catalog.render(html, &history);
+        } else if route == "/changelog" {
+            html = history.render(html);
         }
         let slug = if route == "/" { "index" } else { &route[1..] };
         if production {

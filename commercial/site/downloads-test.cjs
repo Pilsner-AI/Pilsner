@@ -23,8 +23,10 @@ async function run() {
         const file = "pilsner-linux-x86_64-" + version + "-beefcafe.tar.gz";
         assert.equal(await releases.getByRole("link", { name: /Download pilsner-/ }).getAttribute("href"),
           prefix + "download/v" + version + "/" + file);
-        assert.equal(await releases.getByRole("link", { name: /What's new/ }).getAttribute("href"),
+        assert.equal(await releases.getByRole("link", { name: /GitHub release/ }).getAttribute("href"),
           prefix + "tag/v" + version);
+        assert.equal(await releases.getByRole("link", { name: /What's new/ }).getAttribute("href"),
+          "changelog.html");
         assert.equal(await releases.locator(".checksum:visible").innerText(), "SHA-256: " + "a".repeat(64));
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       };

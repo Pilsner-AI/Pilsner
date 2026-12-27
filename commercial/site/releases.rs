@@ -26,7 +26,7 @@ fn number(text: &str) -> Option<u32> {
     (text == value.to_string()).then_some(value)
 }
 
-fn version(text: &str, beta: bool) -> Option<[u32; 3]> {
+pub(super) fn version(text: &str, beta: bool) -> Option<[u32; 3]> {
     let core = if beta {
         let (core, index) = text.split_once("-beta.")?;
         number(index).filter(|&n| n > 0)?;
@@ -115,7 +115,7 @@ impl Catalog {
         self.stable.is_some()
     }
 
-    pub fn render(&self, html: String) -> String {
+    pub fn render(&self, html: String, history: &super::changelog::History) -> String {
         if self.stable.is_none() && self.beta.is_none() {
             return html;
         }
@@ -125,7 +125,7 @@ impl Catalog {
         }
         rows.push_str(r#"<section data-release="stable" aria-label="Stable releases">"#);
         if let Some(stable) = &self.stable {
-            stable.render(&mut rows, "Stable");
+            stable.render(&mut rows, "Stable", history);
         } else {
             rows.push_str(
                 r#"<p class="inset">The first stable release is still in development.</p>"#,
@@ -134,7 +134,7 @@ impl Catalog {
         rows.push_str("</section>");
         if let Some(beta) = &self.beta {
             rows.push_str(r#"<section data-release="beta" aria-label="Beta releases" hidden>"#);
-            beta.render(&mut rows, "Beta");
+            beta.render(&mut rows, "Beta", history);
             rows.push_str("</section>");
         }
         html.replace(EMPTY, &rows)
@@ -142,9 +142,10 @@ impl Catalog {
 }
 
 impl Release {
-    fn render(&self, rows: &mut String, channel: &str) {
+    fn render(&self, rows: &mut String, channel: &str, history: &super::changelog::History) {
         let version = &self.version;
-        write!(rows, r#"<div class="release-heading"><h2>{channel} {version}</h2><a href="{ORIGIN}/tag/v{version}">What's new &#8599;</a></div>"#).unwrap();
+        let target = history.target(version, self.core);
+        write!(rows, r#"<div class="release-heading"><h2>{channel} {version}</h2><a href="{target}">What's new</a><a href="{ORIGIN}/tag/v{version}">GitHub release &#8599;</a></div>"#).unwrap();
         for (label, (file, digest)) in &self.assets {
             write!(rows, r#"<article class="release"><h3>{label}</h3><a href="{ORIGIN}/download/v{version}/{file}">Download {file} &#8595;</a><code class="checksum">SHA-256: {digest}</code></article>"#).unwrap();
         }

@@ -26,6 +26,7 @@ case "$mode" in
     if [[ "$CHECK_BILLING_WEB" == true ]]; then
         mkdir -p commercial
         cp -a /source/commercial/{billing,site} commercial/
+        cp /source/CHANGELOG{,.zh-CN}.md .
         cargo +1.100.1 fetch --locked --manifest-path commercial/billing/Cargo.toml
     fi
     ;;

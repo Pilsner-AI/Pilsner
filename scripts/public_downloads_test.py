@@ -6,6 +6,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from public_downloads import REPO, RELEASES, Refusal, catalog
+from release_rehearsal import CHANGELOGS, entries, validate_pair
 
 
 def release(tag, *, draft=False):
@@ -23,6 +24,11 @@ def gather(stable, others, *, private=False):
 
 
 def main(exporter, output):
+    english, translated = (Path(name).read_text() for name in CHANGELOGS)
+    planned = [item.version for item in entries(english)]
+    assert planned and planned == [item.version for item in entries(translated)]
+    for version in planned:
+        validate_pair(english, translated, version)
     future = [release("1.3.0-beta.3"), release("1.3.0-beta.11"),
               release("2.0.0-beta.1", draft=True), release("1.0.0-beta.2")]
     stable = release("1.2.3")
@@ -59,6 +65,12 @@ def main(exporter, output):
             assert not (work / "invalid").exists()
         assert render(promoted, work / "stable").returncode == 0
         assert 'data-release="beta"' not in (work / "stable/public/download.html").read_text()
+        current = next(v for v in planned if v.beta is None)
+        render(gather(release(str(current)), []), work / "known").check_returncode()
+        public = work / "known/public"
+        group = f"release-{current.core[0]}.{current.core[1]}"
+        assert f'href="changelog.html#{group}"' in (public / "download.html").read_text()
+        assert (public / "changelog.html").read_text().count(f'id="{group}"') == 1
         render(fixture, output).check_returncode()
     print("PASS: latest stable, newest eligible beta, promotion, private/draft refusal and strict assets")
 
