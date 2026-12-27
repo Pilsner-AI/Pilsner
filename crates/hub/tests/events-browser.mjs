@@ -190,6 +190,15 @@ async function exercise(base) {
     const open = page.getByRole("button", { name: "Open organization" });
     const review = page.getByRole("button", { name: "Review github.issue_created receipt " + receipt });
     const dispatch = page.getByRole("button", { name: "Dispatch again" });
+    async function replay() {
+      const [response] = await Promise.all([
+        page.waitForResponse(response => response.request().method() === "POST" &&
+          new URL(response.url()).pathname === prefix + "/activity/unmatched/" + receipt + "/replay",
+          { timeout: 30_000 }),
+        dispatch.click(),
+      ]);
+      return response;
+    }
     const details = page.getByRole("heading", { name: "Event details" });
     await access.fill(reviewer);
     await open.click();
@@ -207,7 +216,8 @@ async function exercise(base) {
     await details.waitFor({ state: "hidden" });
     await open.click();
     await review.click();
-    await dispatch.click();
+    const unmatched = await replay();
+    assert.equal(unmatched.ok(), false, "Replay must refuse a receipt without an active trigger");
     await page.getByText("No current trigger can queue this event.", { exact: false }).waitFor();
     await report(catalog, "fixture");
     await post(prefix + "/triggers/route", `name: route
@@ -219,7 +229,9 @@ run:
   agent: { provider: fixture }
   prompt: Review fixture.
 `, admin, "PUT");
-    await dispatch.click();
+    const admittedReplay = await replay();
+    assert.ok(admittedReplay.ok(), "Replay refused with HTTP " + admittedReplay.status());
+    assert.equal((await admittedReplay.json()).run_ids.length, 1);
     await page.getByText("Runs recorded: 1.", { exact: false }).waitFor();
     await dispatch.waitFor({ state: "hidden" });
     await page.locator("#runs tr").waitFor();
