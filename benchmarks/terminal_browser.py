@@ -239,7 +239,7 @@ def main():
     mode.add_argument("--desktop", type=Path, metavar="EXECUTABLE",
                         help="Qualify packaged Electron using this unpacked pilsner-desktop executable")
     parser.add_argument("--xvfb-pixel", type=Path, metavar="HELPER",
-                        help="Observe a terminal marker on a private Linux Xvfb display (requires --desktop)")
+                        help="Observe a terminal marker on a private Linux Xvfb display")
     parser.add_argument("--typing", action="store_true",
                         help="Measure isolated printable replies within the viewport (requires --xvfb-pixel)")
     parser.add_argument("--build-revision", help="source revision of the host, worker and optional web build")
@@ -254,8 +254,10 @@ def main():
     pixel = args.xvfb_pixel.resolve(strict=True) if args.xvfb_pixel else None
     if args.typing and not pixel:
         parser.error("--typing requires --xvfb-pixel")
-    if pixel and (not args.desktop or not pixel.is_file() or not os.access(pixel, os.X_OK)):
-        parser.error("--xvfb-pixel needs --desktop and an executable helper")
+    if pixel and args.raw:
+        parser.error("--xvfb-pixel requires a browser or packaged desktop trial")
+    if pixel and (not pixel.is_file() or not os.access(pixel, os.X_OK)):
+        parser.error("--xvfb-pixel needs an executable helper")
     if not args.raw and args.dist is None:
         parser.error("browser trials require the web distribution")
     dist = args.dist.resolve(strict=True) if not args.raw else None

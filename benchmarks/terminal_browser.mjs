@@ -17,6 +17,7 @@ assert.match(listen, /^127\.0\.0\.1:[1-9]\d*$/);
 const base = "http://" + listen;
 const websocket = "ws://" + listen + "/ws";
 const packaged = process.env.PILSNER_TEST_DESKTOP;
+const pixelHelper = process.env.PILSNER_TERMINAL_PIXEL;
 const appUrl = "pilsner-app://workspace/";
 const displayArgs = ["--disable-webgl", "--disable-crash-reporter"];
 let application;
@@ -24,9 +25,24 @@ let browser;
 let sampler;
 const errors = [];
 async function observePixel(page, rows, helper) {
-  assert.ok(packaged && isAbsolute(helper));
-  const nativeWindow = await application.browserWindow(page);
-  const bounds = await nativeWindow.evaluate(view => view.getContentBounds());
+  assert.ok(isAbsolute(helper));
+  let bounds;
+  if (packaged) {
+    const nativeWindow = await application.browserWindow(page);
+    bounds = await nativeWindow.evaluate(view => view.getContentBounds());
+    await nativeWindow.dispose();
+  } else {
+    const geometry = await page.evaluate(() => ({
+      x: screenX, y: screenY, width: innerWidth, height: innerHeight,
+      outerWidth, outerHeight, scale: devicePixelRatio,
+    }));
+    assert.ok(geometry.x === 0 && geometry.y === 0 && geometry.scale === 1 &&
+      geometry.width === geometry.outerWidth && geometry.outerHeight >= geometry.height,
+    "Expected undecorated Chromium window on private Xvfb");
+    // On raw Xvfb, Chromium is the only window and its own toolbar is above the content.
+    // The sampler must independently find the initial marker at the resulting position.
+    bounds = { x: 0, y: geometry.outerHeight - geometry.height };
+  }
   const coords = await rows.evaluate((screen, bounds) => {
     const marker = Array.from(screen.querySelectorAll("span"))
       .find(el => getComputedStyle(el).backgroundColor === "rgb(51, 153, 255)");
@@ -35,7 +51,6 @@ async function observePixel(page, rows, helper) {
     return [bounds.x + x + width / 2, bounds.y + y + height / 2]
       .map(v => String(Math.floor(v * window.devicePixelRatio)));
   }, bounds);
-  await nativeWindow.dispose();
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Performance.enable");
   const { metrics } = await cdp.send("Performance.getMetrics");
@@ -100,12 +115,16 @@ try {
     electronVersion = versions.electron;
     chromiumVersion = versions.chromium;
   } else {
+    const args = pixelHelper
+      ? [...displayArgs, "--ozone-platform=x11", "--force-device-scale-factor=1",
+        "--window-position=0,0", "--window-size=1440,900"]
+      : displayArgs;
     browser = await chromium.launch({
       executablePath: process.env.PILSNER_BROWSER_PATH ?? "/usr/bin/google-chrome",
-      args: displayArgs,
-      headless: true,
+      args,
+      headless: !pixelHelper,
     });
-    page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    page = await browser.newPage({ viewport: pixelHelper ? null : { width: 1440, height: 900 } });
     chromiumVersion = browser.version();
   }
   page.setDefaultTimeout(30000);
@@ -196,8 +215,7 @@ try {
   await page.keyboard.type("python3 -I -B pulse.py");
   await page.keyboard.press("Enter");
   await rows.getByText("PULSE_READY", { exact: false }).first().waitFor();
-  const pixel = process.env.PILSNER_TERMINAL_PIXEL
-    ? await observePixel(page, rows, process.env.PILSNER_TERMINAL_PIXEL) : null;
+  const pixel = pixelHelper ? await observePixel(page, rows, pixelHelper) : null;
   if (Number(streams)) {
     writeFileSync(join(root, "begin"), "", { flag: "wx" });
     await delay(750);
@@ -258,7 +276,9 @@ try {
     const [shown, timing] = await Promise.all([
       pixel?.(index % 2 ? "e15242" : "0eac69"),
       page.keyboard.press(key).then(() => page.evaluate(() => window.pilsnerEcho)),
-    ]);
+    ]).catch(error => {
+      throw new Error("Terminal echo measurement failed at " + expected, { cause: error });
+    });
     if (pixel) {
       timing.pixelMs = shown - timing.start;
       assert.ok(timing.pixelMs >= timing.domMs - 1, "Stale terminal marker");
