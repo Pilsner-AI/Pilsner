@@ -30,6 +30,7 @@ export interface PaseoHostActions {
   client(serverId: string): Promise<PaseoApi & {
     readonly routeSignal?: AbortSignal;
     readonly canQueuePrompt?: boolean;
+    readonly canRecoverObserve?: boolean;
   }>;
 }
 
@@ -265,12 +266,13 @@ export function createHostActions(
       const route = paired ? new AbortController() : undefined;
       let stopWatching: (() => void) | undefined;
       let closing: Promise<void> | undefined;
+      let routeFailure: string | undefined;
       const scope = owner.own(() => ({
         release: () => {
           if (closing) return closing;
           stopWatching?.();
           closing = api.dispose().finally(() => client.close());
-          route?.abort();
+          route?.abort(routeFailure);
           return closing;
         },
       }));
@@ -281,7 +283,10 @@ export function createHostActions(
           if (client.getLastServerInfoMessage()?.serverId !== serverId)
             throw new Error("Paired host identity changed");
           stopWatching = client.subscribeConnectionStatus((state) => {
-            if (state.status !== "connected") void scope.release().catch(() => undefined);
+            if (state.status !== "connected") {
+              if (state.status === "disconnected") routeFailure = state.failureCode;
+              void scope.release().catch(() => undefined);
+            }
           });
           if (route.signal.aborted) {
             stopWatching();
@@ -291,6 +296,7 @@ export function createHostActions(
             ...api,
             routeSignal: route.signal,
             canQueuePrompt: client.getLastServerInfoMessage()?.features?.nonAgentMessageQueue === true,
+            canRecoverObserve: client.getLastServerInfoMessage()?.features?.pairedObserveRecovery === true,
             dispose: () => scope.release(),
           };
         }

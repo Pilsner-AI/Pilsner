@@ -1,5 +1,9 @@
 # Integration evidence
 
+- [Self-hosted relay recovery](evidence/relay-deployment-221.md) restored the
+  same Observe conversation after a real Rust relay restart. Chromium showed
+  fresh output without user action, and owner revocation cleared the view.
+
 ## 2026-12-27 UTC: host upgrade, paired-host recovery and public notes
 
 - Strict workspace Clippy and the full Rust workspace suite passed at the

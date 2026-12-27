@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
@@ -18,6 +18,8 @@ const AGENT_BACK_LIMIT = 32;
 const AGENT_CURSOR_LIMIT = 4096;
 const MESSAGE_LIMIT = 24;
 const TEXT_LIMIT = 4096;
+const REFRESH_MS = 1_500;
+const RECOVERY_MS = 45_000;
 
 type Agent = { id: string; title: string | null };
 type Line = { role: "user" | "assistant"; text: string };
@@ -32,19 +34,28 @@ const FIRST_PAGE: DirectoryPosition = { cursor: null, previous: [] };
 type Route = PaseoApi & {
   readonly routeSignal?: AbortSignal;
   readonly canQueuePrompt?: boolean;
+  readonly canRecoverObserve?: boolean;
 };
 type Scope = {
   owner: PaseoApi;
   route?: Route;
   unsubscribe?: () => void;
   revision: number;
+  reading?: boolean;
 };
 type Reader = {
   agents: Agent[];
   directory: DirectoryPage;
   selected: string | null;
   page: Page | null;
-  status: "connecting" | "loading" | "ready" | "failed";
+  status: "connecting" | "loading" | "ready" | "failed" | "reconnecting";
+};
+type Recovery = {
+  selected: string;
+  until: number;
+  retries: number;
+  timer?: ReturnType<typeof setTimeout>;
+  expiry?: ReturnType<typeof setTimeout>;
 };
 
 function release(scope: Scope | null) {
@@ -62,8 +73,11 @@ export function PairedAgentReader({
   const { t } = useTranslation();
   const route = useRef<Scope | null>(null);
   const [reader, setReader] = useState<Reader | null>(null);
+  const latest = useRef(reader);
+  const recovery = useRef<Recovery | null>(null);
   const heading = useRef<View>(null);
   const visible = reader !== null;
+  useLayoutEffect(() => { latest.current = reader; }, [reader]);
   useLayoutEffect(() => {
     if (visible && isWeb) heading.current?.focus();
   }, [visible]);
@@ -74,6 +88,7 @@ export function PairedAgentReader({
       if (next === connection) return;
       const scope = route.current;
       route.current = null;
+      cancelRecovery();
       setReader(null);
       release(scope);
     });
@@ -82,6 +97,7 @@ export function PairedAgentReader({
       unsubscribe();
       const scope = route.current;
       route.current = null;
+      cancelRecovery();
       release(scope);
     };
   }, [client, serverId]);
@@ -90,25 +106,61 @@ export function PairedAgentReader({
     if (expected && route.current !== expected) return;
     const scope = route.current;
     route.current = null;
+    cancelRecovery();
     setReader(null);
     release(scope);
+  }
+
+  function cancelRecovery() {
+    clearTimeout(recovery.current?.timer);
+    clearTimeout(recovery.current?.expiry);
+    recovery.current = null;
+  }
+
+  function retry(resume: Recovery) {
+    if (recovery.current !== resume) return;
+    if (!client.isConnected || Date.now() >= resume.until) {
+      close();
+      return;
+    }
+    const wait = Math.min(500 * 2 ** resume.retries++, 4_000);
+    resume.timer = setTimeout(() => void open(resume), wait);
+  }
+
+  function disconnected(scope: Scope, signal: AbortSignal) {
+    if (route.current !== scope) return;
+    const selected = recovery.current?.selected ?? latest.current?.selected;
+    if (signal.reason !== "host_offline" || !scope.route?.canRecoverObserve || !selected) {
+      close(scope);
+      return;
+    }
+    route.current = null;
+    release(scope);
+    const resume = recovery.current ?? { selected, until: Date.now() + RECOVERY_MS, retries: 0 };
+    resume.expiry ??= setTimeout(() => {
+      if (recovery.current === resume) close();
+    }, RECOVERY_MS);
+    recovery.current = resume;
+    setReader((previous) => previous && { ...previous, status: "reconnecting" });
+    retry(resume);
   }
 
   async function snapshot(
     scope: Scope,
     selected: string | null,
-    options: { directory?: DirectoryPosition; navigation?: Navigation } = {}
+    options: { directory?: DirectoryPosition; navigation?: Navigation; quiet?: boolean } = {}
   ): Promise<void> {
     const current = scope.route;
-    if (!current || route.current !== scope) return;
+    if (!current || route.current !== scope || (options.quiet && scope.reading)) return;
     const { directory: position, navigation = { direction: "tail" } } = options;
     const revision = ++scope.revision;
+    scope.reading = true;
     const active = () =>
       route.current === scope &&
       revision === scope.revision &&
       !current.routeSignal?.aborted;
     const loadingDirectory = position ? { position, next: null } : null;
-    setReader((previous) =>
+    if (!options.quiet) setReader((previous) =>
       previous
         ? {
             ...previous,
@@ -207,6 +259,7 @@ export function PairedAgentReader({
         };
       }
       if (active()) {
+        cancelRecovery();
         setReader((previous) =>
           previous
             ? {
@@ -221,6 +274,7 @@ export function PairedAgentReader({
       }
     } catch {
       if (active()) {
+        cancelRecovery();
         setReader((previous) =>
           previous
             ? {
@@ -238,8 +292,20 @@ export function PairedAgentReader({
             : null
         );
       }
+    } finally {
+      if (scope.revision === revision) scope.reading = false;
     }
   }
+
+  const polling = reader?.status === "ready" && !reader.page?.newer ? reader.selected : null;
+  useEffect(() => {
+    const scope = route.current;
+    if (!scope?.route?.canRecoverObserve || !polling) return;
+    // A projected page is replaced, never appended. Its revision gates late
+    // reads, and older pages remain stable while the user browses history.
+    const timer = setInterval(() => void snapshot(scope, polling, { quiet: true }), REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [polling]);
 
   function navigate(direction: "before" | "after", cursor: Cursor) {
     if (route.current && reader?.selected && reader.status === "ready") {
@@ -275,11 +341,11 @@ export function PairedAgentReader({
     }
   }
 
-  async function open() {
-    if (route.current || !client.isConnected) return;
+  async function open(resume?: Recovery) {
+    if (route.current || !client.isConnected || (resume && recovery.current !== resume)) return;
     const scope: Scope = { owner: createPaseoApi(client), revision: 0 };
     route.current = scope;
-    setReader({
+    if (!resume) setReader({
       agents: [],
       directory: { position: FIRST_PAGE, next: null },
       selected: null,
@@ -293,20 +359,31 @@ export function PairedAgentReader({
         return;
       }
       const signal = child.routeSignal;
-      if (signal?.aborted) {
+      if (resume && !child.canRecoverObserve) {
         close(scope);
         return;
       }
+      scope.route = child;
+      if (signal?.aborted) {
+        disconnected(scope, signal);
+        return;
+      }
       if (!signal) throw new Error("Route lifetime unavailable");
-      const closed = () => close(scope);
+      const closed = () => disconnected(scope, signal);
       signal.addEventListener("abort", closed, { once: true });
       scope.unsubscribe = () => signal.removeEventListener("abort", closed);
-      scope.route = child;
-      await snapshot(scope, null, { directory: FIRST_PAGE });
-    } catch {
+      await snapshot(scope, resume?.selected ?? null, { directory: FIRST_PAGE, quiet: Boolean(resume) });
+    } catch (error) {
       if (route.current === scope) {
         route.current = null;
         release(scope);
+        if (resume) {
+          if (error && typeof error === "object" && "code" in error && error.code === "host_offline")
+            retry(resume);
+          else
+            close();
+          return;
+        }
         setReader({
           agents: [],
           directory: { position: FIRST_PAGE, next: null },
@@ -337,7 +414,7 @@ export function PairedAgentReader({
             <Button
               variant="secondary"
               disabled={
-                reader.status === "loading" || reader.status === "connecting"
+                reader.status === "loading" || reader.status === "connecting" || reader.status === "reconnecting"
               }
               onPress={() =>
                 route.current
@@ -355,7 +432,9 @@ export function PairedAgentReader({
           </View>
           {reader.status !== "ready" ? (
             <Text style={styles.note} accessibilityLiveRegion="polite">
-              {reader.status === "failed"
+              {reader.status === "reconnecting"
+                ? t("devices.status.reconnecting")
+                : reader.status === "failed"
                 ? t("devices.hosts.agentReader.failed")
                 : t("devices.hosts.agentReader.loading")}
             </Text>
@@ -369,6 +448,7 @@ export function PairedAgentReader({
             <Button
               key={agent.id}
               variant={reader.selected === agent.id ? "default" : "secondary"}
+              disabled={reader.status === "reconnecting"}
               accessibilityState={{ selected: reader.selected === agent.id }}
               onPress={() => {
                 if (route.current) void snapshot(route.current, agent.id);
@@ -399,7 +479,8 @@ export function PairedAgentReader({
               ) : null}
             </View>
           ) : null}
-          {reader.selected && reader.page && reader.status === "ready" ? (
+          {reader.selected && reader.page &&
+            (reader.status === "ready" || reader.status === "reconnecting") ? (
             <View
               style={styles.content}
               testID="devices-paired-agent-transcript"
@@ -421,7 +502,7 @@ export function PairedAgentReader({
                 ))
               )}
               <View style={styles.actions}>
-                {reader.page.earlier ? (
+                {reader.status === "ready" && reader.page.earlier ? (
                   <Button
                     variant="secondary"
                     testID="devices-paired-agent-older"
@@ -433,7 +514,7 @@ export function PairedAgentReader({
                     {t("devices.hosts.agentReader.older")}
                   </Button>
                 ) : null}
-                {reader.page.newer ? (
+                {reader.status === "ready" && reader.page.newer ? (
                   <Button
                     variant="secondary"
                     testID="devices-paired-agent-newer"

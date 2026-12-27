@@ -27,6 +27,17 @@ const DEADLINE: Duration = Duration::from_secs(10);
 const MAX_WIRE: usize = MAX_MESSAGE + 2048;
 const MAX_SESSIONS: usize = 32;
 
+#[derive(Clone, Copy, Debug)]
+pub struct DeviceRevoked;
+
+impl std::fmt::Display for DeviceRevoked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("device grant is invalid or revoked")
+    }
+}
+
+impl std::error::Error for DeviceRevoked {}
+
 #[derive(Clone, Debug)]
 pub struct RequestContext {
     pub host_id: String,
@@ -58,12 +69,20 @@ impl LinkClient {
     }
 
     /// Wait between requests for revocation or loss of the authenticated link.
-    /// This protocol has no unsolicited application records. A record received
-    /// without a pending request cannot be reused as the next request's reply.
-    pub async fn closed(&mut self) {
+    /// An unsolicited protected revocation is terminal; other idle records
+    /// cannot become a later request's reply.
+    pub async fn closed(&mut self) -> Result<()> {
         while !self.socket.closed {
             tokio::select! {
-                _ = next(&mut self.socket.raw) => break,
+                received = self.socket.receive::<Response>() => {
+                    self.socket.closed = true;
+                    if matches!(received, Ok(Response::Error { id, code })
+                        if id.is_nil() && code == "device_revoked")
+                    {
+                        return Err(DeviceRevoked.into());
+                    }
+                    break;
+                }
                 _ = tokio::time::sleep(Duration::from_secs(2)) => {
                     if self.observation.ensure_enabled().is_err() {
                         break;
@@ -72,6 +91,7 @@ impl LinkClient {
             }
         }
         self.socket.closed = true;
+        Ok(())
     }
 
     /// Issues exactly one scoped request. After a failed or timed out request,
@@ -104,8 +124,15 @@ impl LinkClient {
                 self.observation.record(Reachability::RecentlyReachable);
                 Ok(value)
             }
+            Ok(Ok(Response::Error { id: got, code }))
+                if (got == id || got.is_nil()) && code == "device_revoked" =>
+            {
+                self.socket.closed = true;
+                self.observation.record(Reachability::RecentAttemptFailed);
+                Err(DeviceRevoked.into())
+            }
             Ok(Ok(Response::Error { id: got, code })) if got == id => {
-                if matches!(code.as_str(), "device_revoked" | "host_outcome_unknown") {
+                if code == "host_outcome_unknown" {
                     self.socket.closed = true;
                     self.observation.record(Reachability::RecentAttemptFailed);
                 } else {
@@ -188,8 +215,10 @@ impl LinkClient {
                     secret: saved.secret,
                 })
                 .await?;
-            let Welcome::Authenticated { scope, host_id } = socket.receive().await? else {
-                anyhow::bail!("device grant is invalid or revoked");
+            let (scope, host_id) = match socket.receive::<Welcome>().await? {
+                Welcome::Authenticated { scope, host_id } => (scope, host_id),
+                Welcome::Denied => return Err(DeviceRevoked.into()),
+                Welcome::Grant { .. } => anyhow::bail!("unexpected reply to device authentication"),
             };
             ensure!(
                 host_id == saved.info.id && scope == saved.info.scope,
@@ -371,7 +400,10 @@ impl RelayHost {
         loop {
             let request: Request = tokio::select! {
                 _=check.tick()=> {
-                    if !self.owner.active(&device)? { let _=socket.raw.close(None).await; break; }
+                    if !self.owner.active(&device)? {
+                        let _ = timeout(DEADLINE, socket.send(&failed(Uuid::nil(), "device_revoked"))).await;
+                        break;
+                    }
                     continue;
                 }
                 received=socket.receive()=>received?,
@@ -406,7 +438,7 @@ impl RelayHost {
             if !self.owner.active(&device)? {
                 // Revocation during the handler cannot undo its effects, but
                 // it must prevent the response from leaving this host.
-                let _ = timeout(DEADLINE, socket.raw.close(None)).await;
+                let _ = timeout(DEADLINE, socket.send(&failed(id, "device_revoked"))).await;
                 break;
             }
             timeout(DEADLINE, socket.send(&response)).await??;

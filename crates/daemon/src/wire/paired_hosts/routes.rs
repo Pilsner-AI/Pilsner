@@ -1,7 +1,7 @@
 //! One-hop device sessions. The owning WebSocket is the only route directory.
 use super::*;
 use pilsner_frame_transport::{Decoder, Frame, Framing};
-use pilsner_host_links::{LinkClient, Operation as LinkOperation, route_frame};
+use pilsner_host_links::{DeviceRevoked, LinkClient, Operation as LinkOperation, route_frame};
 use tokio::{
     sync::{Semaphore, mpsc},
     task::JoinHandle,
@@ -21,6 +21,14 @@ const DENIED: Problem = Problem(
 );
 const MAX_INPUT: usize = 32 * 1024;
 static SLOTS: Semaphore = Semaphore::const_new(32);
+
+fn link_problem(error: anyhow::Error) -> Problem {
+    if error.is::<DeviceRevoked>() {
+        DENIED
+    } else {
+        OFFLINE
+    }
+}
 
 pub(in crate::wire) fn handles(kind: &str) -> bool {
     matches!(
@@ -361,7 +369,7 @@ impl Peer {
         let mut link = registry
             .connect_registration(&registration)
             .await
-            .map_err(|_| OFFLINE)?;
+            .map_err(link_problem)?;
         if link.host().id != self.server {
             return Err(UNKNOWN);
         }
@@ -369,7 +377,7 @@ impl Peer {
         let status = link
             .request(LinkOperation::Status)
             .await
-            .map_err(|_| OFFLINE)?;
+            .map_err(link_problem)?;
         if status["serverId"] != self.server || status["status"] != "running" {
             return Err(OFFLINE);
         }
@@ -382,6 +390,7 @@ impl Peer {
         let (mut link, queue) = timeout(Duration::from_secs(8), self.connect())
             .await
             .map_err(|_| OFFLINE)??;
+        let observe = link.host().scope == pilsner_host_links::Scope::Observe;
         self.check()?;
         self.emit(Event::Ready).await?;
         let mut decoder = None::<Decoder>;
@@ -393,7 +402,7 @@ impl Peer {
         recheck.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             let data = tokio::select! {
-                _ = link.closed() => return Err(OFFLINE),
+                closed = link.closed() => return Err(closed.err().map_or(OFFLINE, link_problem)),
                 _ = tokio::time::sleep_until(until), if decoder.is_none() => return Err(BAD_FRAME),
                 _ = recheck.tick() => { self.check()?; continue; }
                 next = input.recv() => next.ok_or(OFFLINE)?,
@@ -417,6 +426,7 @@ impl Peer {
                 waiting_status = caps["workspace_waiting_status"] == true;
                 reasoning_merge = caps["reasoning_merge_enum"] == true;
                 let mut reply = server_info(&self.server, &frame, queue)?;
+                reply["message"]["payload"]["features"]["pairedObserveRecovery"] = json!(observe);
                 reply["message"]["payload"]["features"]["binaryChunkingV1"] = json!(true);
                 reply["message"]["payload"]["features"]["frameCodecs"] = json!(["deflate-raw"]);
                 // The hello reply stays plain; later messages use only this route's codec.
@@ -489,7 +499,7 @@ impl Peer {
                 .frame(kind, id),
             ));
         };
-        let reply = link.request(operation).await.map_err(|_| OFFLINE)?;
+        let reply = link.request(operation).await.map_err(link_problem)?;
         let message = &reply["message"];
         let payload = &message["payload"];
         if reply["type"] != "session" || payload["requestId"] != *id {
