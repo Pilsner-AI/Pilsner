@@ -46,7 +46,11 @@ pub(crate) async fn poll_auto_archive(host: Arc<Host>) {
             if !managed_for_archive(&host, &workspace).await {
                 continue;
             }
-            let request = status_request(&json!(workspace.cwd), &Value::Null, &json!(workspace.id));
+            let request = status_request(
+                &json!(workspace.cwd),
+                &json!("merge-archive-scan"),
+                &json!(workspace.id),
+            );
             let inspect = async {
                 let read = run(&host, &actor, None, request).await?;
                 let revision = read.current(&host, &actor, None).await?;

@@ -58,6 +58,7 @@ test("a merged clean worktree archives once and survives manual restoration", as
     git(repo.path, "merge", "--no-ff", "-m", "Merge local feature", branch);
     git(repo.path, "push", "origin", "main");
     expect(git(repo.path, "rev-parse", "origin/main^2")).toBe(sha);
+    git(cwd, "switch", "--detach", sha);
     git(repo.path, "remote", "set-url", "origin", "https://github.com/paseo-e2e-fixture/pr-pane.git");
     const forge = path.join(repo.path, ".git", "forge-fixture.json");
     const setForge = (state: "open" | "merged") => writeFile(forge, JSON.stringify({
@@ -96,8 +97,7 @@ test("a merged clean worktree archives once and survives manual restoration", as
     expect(await readFile(dirty, "utf8")).toBe("do not archive yet\n");
     await unlink(dirty);
 
-    await refresh();
-    await expect.poll(isActive).toBe(false);
+    await expect.poll(isActive, { timeout: 50_000 }).toBe(false);
     await expect.poll(() => existsSync(cwd)).toBe(false);
     const archivedAgent = await seed.fetchAgent({ agentId: pending.id });
     expect(archivedAgent?.agent.archivedAt).toEqual(expect.any(String));

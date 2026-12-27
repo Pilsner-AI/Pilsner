@@ -358,9 +358,6 @@ impl ForgeClient {
             .await?;
         ensure!(result.status.success(), "could not resolve local branch");
         let branch = std::str::from_utf8(&result.stdout)?.trim();
-        if branch.is_empty() {
-            return Ok(None);
-        }
         let resolved = self
             .command(git, cwd, strings(["rev-parse", "--verify", "HEAD"]), None)
             .await?;
@@ -374,7 +371,7 @@ impl ForgeClient {
                 .await?
                 .into_iter()
                 .filter(|v| {
-                    v.head_ref_name == branch
+                    (branch.is_empty() || v.head_ref_name == branch)
                         && v.head_sha.as_deref() == Some(sha)
                         && (state == State::Open
                             || matches!(v.state, State::Closed | State::Merged))
@@ -388,7 +385,7 @@ impl ForgeClient {
             );
             let inspected = self.inspect(repo, cwd, entry.number).await?;
             ensure!(
-                inspected.head_ref_name == branch
+                (branch.is_empty() || inspected.head_ref_name == branch)
                     && inspected.head_sha.as_deref() == Some(sha)
                     && self.discover(cwd).await?.as_ref() == Some(repo),
                 "change request head changed during status read"

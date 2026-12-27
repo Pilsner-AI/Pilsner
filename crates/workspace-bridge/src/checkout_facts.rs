@@ -29,7 +29,9 @@ pub async fn matches_clean_head(
     head: &str,
 ) -> Result<bool> {
     let snapshot = checkout_snapshot(root, blocked, None).await?.0;
-    if snapshot["currentBranch"] != branch || snapshot["isDirty"] != false {
+    if (!snapshot["currentBranch"].is_null() && snapshot["currentBranch"] != branch)
+        || snapshot["isDirty"] != false
+    {
         return Ok(false);
     }
     let (actual, dirty) = tokio::try_join!(
