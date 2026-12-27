@@ -1,5 +1,16 @@
 # Integration evidence
 
+## 2026-12-27 UTC: current Changes pane qualification
+
+- The current Rust-backed Chromium Changes pane suite passed 67 of 69 cases
+  with two intentional Rust subfolder-scope skips and no failures. The focused
+  transfer case passed branch push and upstream recording as well.
+- The E2E worker now creates SSD-rooted worker homes with private `0700`
+  permissions, allowing all dynamically spawned fixtures to stay on the
+  Meshify volume.
+- Evidence: [current Changes qualification](evidence/browser-changes-current-20261227.md).
+- The ledger now reports 1,546 verified, 115 excluded and 8 inventoried rows.
+
 ## 2026-12-27 UTC: usage bound CI validation
 
 - GitHub Actions run `52132636919` passed route, core and result for the

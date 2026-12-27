@@ -1,6 +1,6 @@
 # Current release blockers
 
-Generated from `docs/parity.json` on 2026-12-27 at commit `628a98a1`.
+Generated from `docs/parity.json` on 2026-12-27 at commit `d64009ba`.
 
 ## Parity rows
 
@@ -16,9 +16,6 @@ closed:
   including its real-provider Plan-mode scenario.
 - `WEB-7791C8129C9E` — auto-archive after merge. Requires the complete real
   forge fixture and restore latch scenario.
-- `WEB-9097678D8DAB` — Changes pane. The Rust suite has 66 passes and three
-  intentional subfolder skips; a complete parity record needs an accepted
-  full-file result or a scoped inventory split.
 - `WEB-9726ADAFC9C7` — Codex tool-call details. Requires the complete real
   provider browser scenario.
 - `WEB-B52A45611EFB` — Codex out-of-band command. Requires the complete real

@@ -12524,9 +12524,11 @@
     "capability": "changes-pane.spec.ts",
     "source": "paseo/packages/app/e2e/browser/changes-pane.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/browser-changes-current-20261227.md"
+    ]
   },
   {
     "id": "WEB-909E74CAD314",

@@ -32,13 +32,20 @@ See [distribution checks](release.md) for the qualification record format.
 The seven-executable Linux archive is one component of the full distribution. Neither a
 local archive nor a green path-filtered workflow is the production release.
 
+## 2026-12-27 Changes pane qualification
+
+- The current Rust-backed Chromium Changes pane suite passed 67 of 69 cases,
+  with two intentional Rust subfolder-scope skips and no failures. The focused
+  transfer case also passed branch push and upstream recording. See
+  [current Changes evidence](evidence/browser-changes-current-20261227.md).
+
 ## 2026-12-27 candidate review
 
 The transfer hardening commits `c8282aa3`, `fc0654dc`, `87df8812` and
 `5365fcea` now carry the configured Git executable through Rust push/pull,
 preserve effective Git-config refusal, and qualify the daemon and focused
-browser journeys. The ledger currently reports 1,545 verified, 115 excluded
-and 9 inventoried rows. This remains a beta qualification update; the native,
+browser journeys. The ledger currently reports 1,546 verified, 115 excluded
+and 8 inventoried rows. This remains a beta qualification update; the native,
 external-integration and commercial gates below are still open.
 
 ## 2026-12-27 beta publication
