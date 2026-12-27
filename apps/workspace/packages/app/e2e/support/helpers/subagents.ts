@@ -586,7 +586,11 @@ function projectSubagent(text: string | null, link: ProjectedSubagent): string |
   };
   if (type === "fetch_agents_response") {
     payload?.entries?.forEach(({ agent }) => project(agent));
-  } else if (type === "agent_update" || type === "fetch_agent_response") {
+  } else if (
+    type === "agent_update" ||
+    type === "fetch_agent_response" ||
+    type === "fetch_agent_timeline_response"
+  ) {
     project(payload?.agent);
   }
   return changed ? JSON.stringify(envelope) : null;

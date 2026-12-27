@@ -3,7 +3,7 @@ import { expectWorkspaceTabVisible } from "../support/helpers/archive-tab";
 import {
   expectComposerEditable,
   expectComposerVisible,
-  submitMessage,
+  submitMessageWithButton,
 } from "../support/helpers/composer";
 import { clickNewChat, gotoWorkspace } from "../support/helpers/launcher";
 import {
@@ -235,12 +235,13 @@ test.describe("Workspace model regressions", () => {
         );
       });
       await gotoWorkspace(page, workspace.id);
+      await waitForSidebarHydration(page);
       await clickNewChat(page);
 
       await expectComposerVisible(page);
       await expectComposerEditable(page);
       const prompt = `Create agent default model ${Date.now()}`;
-      await submitMessage(page, prompt);
+      await submitMessageWithButton(page, prompt);
       await expect(page.getByText("No model is available for the selected provider")).toHaveCount(
         0,
       );
@@ -266,6 +267,7 @@ test.describe("Workspace model regressions", () => {
     const serverId = getServerId();
     const seeded: SeededWorkspace = await seedWorkspace({
       repoPrefix: "workspace-generated-local-title-",
+      cleanupProjectWorkspaces: true,
     });
     const previousConfig = await client.getDaemonConfig();
 
@@ -304,6 +306,15 @@ test.describe("Workspace model regressions", () => {
       });
       await expect(createdRow).toContainText("Fix login bug", { timeout: 30_000 });
       expect(createdWorkspace.workspaceDirectory).toBe(seeded.workspaceDirectory);
+      if (process.env.PILSNER_E2E_BINARY) {
+        await seeded.client.setWorkspaceTitle(createdWorkspace.workspaceId, "Login investigation");
+        await page.reload();
+        await expectWorkspaceHeader(page, {
+          title: "Login investigation",
+          subtitle: seeded.projectDisplayName,
+        });
+        await expect(createdRow).toContainText("Login investigation", { timeout: 30_000 });
+      }
     } finally {
       await client
         .patchDaemonConfig({
@@ -586,7 +597,9 @@ test.describe("Workspace model regressions", () => {
         indicator: "done",
       });
 
-      await gotoWorkspace(page, agents.parent.workspaceId);
+      await page.getByTestId(parentRowTestId).click();
+      await expectWorkspaceTabVisible(page, agents.parent.id);
+      await expect(page.getByTestId("subagents-track-header")).toBeVisible({ timeout: 15_000 });
       await openSubagentsTrack(page);
       await expectSubagentRowVisible(page, agents.child.id);
     } finally {
