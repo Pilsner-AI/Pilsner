@@ -131,11 +131,11 @@ test.describe("Command Center search jank-free QA", () => {
       seeded.push(deepArchived);
       const deep = { cwd: deepArchived.repoPath, workspaceId: deepArchived.workspaceId };
       await createIdleAgent(deepArchived.client, { ...deep, title: "Audit billing ledger" });
-      await Promise.all(
-        Array.from({ length: 50 }, (_, index) =>
-          createMockIdleAgent(deepArchived.client, { ...deep, title: `Weekly totals ${index}` }),
-        ),
-      );
+      // The host bounds concurrent creations. Preserve the fixture size and
+      // ordering without turning the search measurement into a load test.
+      for (let index = 0; index < 50; index++) {
+        await createMockIdleAgent(deepArchived.client, { ...deep, title: `Weekly totals ${index}` });
+      }
 
       // Archive deep first, warm second so warm is most recently archived.
       expect(

@@ -371,6 +371,7 @@ fn launch_mock(
             return;
         }
         let mut chunks = VecDeque::new();
+        let mut paced = None;
         let mut reasoning = VecDeque::new();
         let mut interval = interval;
         let mut overview: VecDeque<_> =
@@ -405,6 +406,12 @@ fn launch_mock(
                 if chunks.is_empty() {
                     chunks.push_back(String::new());
                 }
+            } else if let Some(mut stream) =
+                crate::mock_fixture::PacedStream::new(timed_model.as_deref())
+            {
+                interval = stream.interval;
+                stream.fill(&mut chunks);
+                paced = Some(stream);
             } else {
                 let mut response =
                     fallback.unwrap_or_else(|| format!("Fixture received: {}", request.prompt));
@@ -516,8 +523,18 @@ fn launch_mock(
                         if !text.is_empty() {
                             permit.send(ProviderEvent::TextDelta { text });
                         }
-                        due = Instant::now() + interval;
-                        complete_at_next_tick = chunks.is_empty();
+                        if let Some(stream) = paced.as_mut() {
+                            if chunks.is_empty() {
+                                due = Instant::now() + interval;
+                                if !stream.fill(&mut chunks) {
+                                    paced = None;
+                                    interval = Duration::ZERO;
+                                }
+                            }
+                        } else {
+                            due = Instant::now() + interval;
+                            complete_at_next_tick = chunks.is_empty();
+                        }
                     } else {
                         permit.send(ProviderEvent::Completed);
                         complete_at_next_tick = false;

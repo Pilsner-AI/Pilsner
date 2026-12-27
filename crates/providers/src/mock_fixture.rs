@@ -280,8 +280,52 @@ pub(crate) fn overview_stream() -> Vec<crate::ProviderEvent> {
 fn model_duration(model: Option<&str>) -> Option<u32> {
     match model {
         Some("ten-second-stream" | "max-only-thinking-stream") => Some(10),
-        Some("one-minute-stream" | "bursty-stream") => Some(60),
+        Some("one-minute-stream") => Some(60),
         _ => None,
+    }
+}
+
+/// Generate one tick at a time so an interrupted long stream never allocates
+/// the remainder of its transcript.
+pub(crate) struct PacedStream {
+    tokens: std::iter::Cycle<std::vec::IntoIter<String>>,
+    tick: u32,
+    ticks: u32,
+    pub interval: Duration,
+}
+
+impl PacedStream {
+    pub(crate) fn new(model: Option<&str>) -> Option<Self> {
+        let (ticks, interval) = match model? {
+            "bursty-stream" => (60_000_u32.div_ceil(90), 90),
+            "thirty-minute-stream" => (1_800_000 / 50, 50),
+            _ => return None,
+        };
+        Some(Self {
+            tokens: chunks(&format!("{STREAM_PARAGRAPH}\n\n"))
+                .into_iter()
+                .cycle(),
+            tick: 0,
+            ticks,
+            interval: Duration::from_millis(interval),
+        })
+    }
+
+    pub(crate) fn fill(&mut self, output: &mut std::collections::VecDeque<String>) -> bool {
+        self.tick += 1;
+        let count = if self.interval == Duration::from_millis(90) {
+            // Reproduce the pinned load provider's deterministic 1-40 token bursts.
+            let mut hash = self.tick.wrapping_mul(2_654_435_761);
+            hash = (hash ^ (hash >> 15)).wrapping_mul(2_246_822_519);
+            1 + ((hash ^ (hash >> 13)) % 40) as usize
+        } else {
+            1
+        };
+        output.extend(self.tokens.by_ref().take(count));
+        if self.tick == self.ticks {
+            output.push_back(STREAM_END.into());
+        }
+        self.tick < self.ticks
     }
 }
 
@@ -400,6 +444,20 @@ pub const MOCK_MODELS: &[MockModel] = &[
         thinking: &[],
         aliases: &[],
         seconds: 60,
+    },
+    MockModel {
+        id: "bursty-stream",
+        label: "Bursty stream",
+        thinking: &[],
+        aliases: &[],
+        seconds: 60,
+    },
+    MockModel {
+        id: "thirty-minute-stream",
+        label: "Thirty minute stream",
+        thinking: &[],
+        aliases: &[],
+        seconds: 1800,
     },
     MockModel {
         id: "ten-second-stream",
