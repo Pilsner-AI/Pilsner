@@ -4404,9 +4404,12 @@
     "capability": "features/react-devtools.ts",
     "source": "paseo/packages/desktop/src/features/react-devtools.ts",
     "target": "desktop",
-    "status": "inventoried",
+    "status": "excluded",
     "test": "Packaged desktop integration",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/desktop-229.md",
+      "docs/evidence/desktop-react-devtools-exclusion-20261227.md"
+    ]
   },
   {
     "id": "DESKTOP-BDB978F3E84C",
