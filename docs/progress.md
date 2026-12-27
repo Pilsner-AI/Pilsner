@@ -1,5 +1,16 @@
 # Integration evidence
 
+## 2026-12-27 UTC: real GitHub auto-archive qualification
+
+- The current Rust host passed the real GitHub merge/archive/restore journey:
+  one pass, zero failures. The temporary repository, branch, PR and checkout
+  all used the Meshify volume; the workspace archived after refresh, restored,
+  and remained active after the merged status was rechecked.
+- The forge client recognizes GitHub App installation tokens through a scoped
+  repository API probe when `gh auth status` has no user identity.
+- Evidence: [real auto-archive](evidence/auto-archive-real-20261227.md).
+- The ledger now reports 1,547 verified, 115 excluded and 7 inventoried rows.
+
 ## 2026-12-27 UTC: release-mode workspace verification
 
 - `cargo test --locked --release -p pilsner-workspaces` passed 29 library

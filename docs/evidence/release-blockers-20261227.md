@@ -14,11 +14,6 @@ closed:
   and camera decode qualification.
 - `WEB-31C214469EF0` — provider task list. Requires the complete browser file,
   including its real-provider Plan-mode scenario.
-- `WEB-7791C8129C9E` — auto-archive after merge. Requires the complete real
-  forge fixture and restore latch scenario. GitHub setup now passes with an
-  all-scope installation token, but the Rust legacy worktree route rejects the
-  unregistered cloned checkout; see
-  `docs/evidence/github-real-fixture-limitation-20261227.md`.
 - `WEB-9726ADAFC9C7` — Codex tool-call details. Requires the complete real
   provider browser scenario.
 - `WEB-B52A45611EFB` — Codex out-of-band command. Requires the complete real

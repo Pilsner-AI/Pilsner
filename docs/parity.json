@@ -12219,9 +12219,11 @@
     "capability": "auto-archive-after-merge.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/auto-archive-after-merge.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/auto-archive-real-20261227.md"
+    ]
   },
   {
     "id": "WEB-780D0D79A0E1",
