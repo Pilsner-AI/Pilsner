@@ -1,5 +1,11 @@
 # Integration evidence
 
+## 2026-12-27 UTC: CI regression repair validated
+
+- GitHub Actions run `52128774941` passed route, core and result on `bb143aa8`.
+  The selected path was documentation/core-only; browser, Community and
+  package jobs were correctly skipped by routing.
+
 ## 2026-12-27 UTC: Android Metro dependency repair
 
 - Rebuilt the ignored `@getpaseo/highlight/dist` output in the guarded SSD
