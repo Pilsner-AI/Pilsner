@@ -8,7 +8,7 @@ const { installNavigation, linkFromArgv, parseInternalLink } = require("./naviga
 const { startDesktopBridge } = require("./stdio-bridge.cjs");
 const { commands: cliInstallCommands } = require("./cli-install.cjs");
 const nativeEntry = require("./native-entry.cjs");
-const { withLoginPath } = require("./login-path.cjs");
+const { withLoginEnvironment } = require("./login-path.cjs");
 const sshTransport = require("./ssh-transport.cjs");
 const { desktopRoute, assets, local, matchesRenderer, scheme } = require("./renderer.cjs");
 const { appId, createWindowState, minimum, profilePath, showWhenReady } = require("./window-state.cjs");
@@ -189,7 +189,7 @@ async function connectLocal() {
   }
   bridge = await startDesktopBridge({
     binary: nativeBinary(),
-    env: await withLoginPath(process.env),
+    env: await withLoginEnvironment(process.env),
     home: process.env.PILSNER_HOME,
     listen: app.isPackaged ? undefined : "127.0.0.1:0",
     onEndpoint(change) {

@@ -21,9 +21,9 @@ const cli = (...args) => JSON.parse(execFileSync(rust,["--home",home,"--json",..
 let app;
 try {
   for (const path of [home,workspace,tools]) mkdirSync(path,{mode:0o700});
-  writeFileSync(join(root,".zprofile"),`print -r -- fixture-login-noise\nexport PATH=${JSON.stringify(tools)}:$PATH\nexport PILSNER_UNSHARED_FIXTURE=ignored\n`);
+  writeFileSync(join(root,".zprofile"),`print -r -- fixture-login-noise\nexport PATH=${JSON.stringify(tools)}:$PATH\nexport BUILD_PROFILE=fixture\nexport API_TOKEN=synthetic-not-an-account\nexport NODE_OPTIONS=\"--max-old-space-size=128\"\nexport PILSNER_UNSHARED_FIXTURE=ignored\nexport EXTRA_ENDPOINT=https://fixture:password@invalid.example/\n`);
   const provider = fileURLToPath(new URL("./browser-provider-fixture.py",import.meta.url));
-  writeFileSync(join(tools,"pilsner-shell-provider"),`#!/usr/bin/python3\nimport json, os, sys\nwith open(${JSON.stringify(proof)},"w") as f: json.dump({"unexpected":os.getenv("PILSNER_UNSHARED_FIXTURE"),"path":os.getenv("PATH")},f)\nos.execv(sys.executable,[sys.executable,"-B",${JSON.stringify(provider)},${JSON.stringify(root)},*sys.argv[1:]])\n`,{mode:0o700});
+  writeFileSync(join(tools,"pilsner-shell-provider"),`#!/usr/bin/python3\nimport json, os, sys\nwith open(${JSON.stringify(proof)},"w") as f: json.dump({key:os.getenv(key) for key in ["PATH","BUILD_PROFILE","API_TOKEN","NODE_OPTIONS","PILSNER_UNSHARED_FIXTURE","EXTRA_ENDPOINT"]},f)\nos.execv(sys.executable,[sys.executable,"-B",${JSON.stringify(provider)},${JSON.stringify(root)},*sys.argv[1:]])\n`,{mode:0o700});
   writeFileSync(join(home,"config.json"),JSON.stringify({listen:"127.0.0.1:0",providers:{
     ...Object.fromEntries(["claude","copilot","omp","opencode","pi"].map(name=>[name,{disabled:true,probe:false}])),
     codex:{command:"pilsner-shell-provider",probe:false,models:[{id:"fixture"}],defaultModel:"fixture"},
@@ -35,9 +35,10 @@ try {
   const agent = cli("run","--workspace",ws.id,"--provider","codex","--no-wait","Fixture shell discovery");
   cli("wait",agent.id,"--timeout","15s");
   const captured = JSON.parse(readFileSync(proof,"utf8"));
-  assert.equal(captured.path.split(":")[0],tools);
-  assert.equal(captured.unexpected,null);
-  console.log("PASS: packaged Desktop daemon found a provider only on the disposable zsh login PATH");
+  assert.equal(captured.PATH.split(":")[0],tools);
+  assert.equal(captured.BUILD_PROFILE,"fixture");
+  for (const key of ["API_TOKEN","NODE_OPTIONS","PILSNER_UNSHARED_FIXTURE","EXTRA_ENDPOINT"]) assert.equal(captured[key],null,key);
+  console.log("PASS: packaged Desktop imported the login environment and withheld runtime overrides and secrets");
 } finally {
   await app?.close();
   try { cli("daemon","stop"); } catch {}
