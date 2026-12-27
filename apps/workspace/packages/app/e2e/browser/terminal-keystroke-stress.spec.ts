@@ -12,6 +12,10 @@ import {
 } from "../support/helpers/terminal-probes";
 import { waitForTerminalContent } from "../support/helpers/terminal-perf";
 
+const KEY_DELAY_MS = Number(process.env.PILSNER_TERMINAL_KEY_DELAY_MS ?? 0);
+if (!Number.isInteger(KEY_DELAY_MS) || KEY_DELAY_MS < 0 || KEY_DELAY_MS > 50) {
+  throw new Error("PILSNER_TERMINAL_KEY_DELAY_MS must be an integer from 0 to 50");
+}
 const INPUT_TEXT = buildStressText(600);
 const BIG_DIFF_BYTES = 256_000;
 const SMALL_AGENT_STREAM_UPDATES = 1000;
@@ -46,7 +50,8 @@ terminalPerfDescribe("Terminal keystroke stress", () => {
   test("logs daemon-only and app keystroke echo latency under burst input", async ({
     page,
   }, testInfo) => {
-    test.setTimeout(75_000);
+    test.setTimeout(75_000 + 3 * INPUT_TEXT.length * KEY_DELAY_MS);
+    console.log("[terminal-stress-key-delay-ms]", KEY_DELAY_MS);
 
     const daemonTerminal = await harness.createTerminal({ name: "daemon-keystroke-baseline" });
     try {
@@ -198,7 +203,7 @@ async function measureAppBurstEcho(input: {
       }
       const activeAgentLoadPromise = startAgentLoad === null ? Promise.resolve() : startAgentLoad();
 
-      await terminal.pressSequentially(INPUT_TEXT, { delay: 0 });
+      await terminal.pressSequentially(INPUT_TEXT, { delay: KEY_DELAY_MS });
       await waitForAppStressEcho(input.page, INPUT_TEXT);
       await waitForAppProbePayload(input.page, INPUT_TEXT.length);
       if (input.bigDiffBytes !== undefined) {

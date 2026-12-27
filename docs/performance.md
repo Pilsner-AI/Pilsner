@@ -8,6 +8,23 @@ disk activity and main-thread utilization. Check output completeness before
 interpreting latency. Use deterministic local streams to exclude model latency;
 report authenticated vendor runs separately.
 
+## Terminal response under load
+
+`terminal-keystroke-stress.spec.ts` checks all 600 echoed bytes with
+zero delay by default. Set `PILSNER_TERMINAL_KEY_DELAY_MS=12` to pace
+the browser keyboard while leaving the daemon-only burst unchanged.
+Both modes passed (`terminal-stress-release-221b.log` and
+`terminal-paced-release-222.log`). Input and output spans, plus the
+signed offset of the first output from the final input, distinguish
+interleaved echo from a backlog. The separate Node injection has no
+browser keydown or input match; its output must still match exactly.
+
+On the 191020ff release host with 20 concurrent synthetic streams,
+`terminal-raw-225.json` measured 6.18 ms p95 and
+`terminal-browser-225.json` measured 52.8 ms p95 to DOM and 86.4 ms to
+the next animation callback. Neither DOM mutation nor the callback
+establishes visible pixels. The 35 ms visible-output target is still open.
+
 ## Long streamed code blocks
 
 The unit benchmark in `streaming-rust.test.ts` runs the same 26 incremental

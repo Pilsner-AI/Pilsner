@@ -70,6 +70,9 @@ export interface TerminalKeystrokeStressReport {
   keydownToXtermCommitMs: LatencyStats | null;
   exactInputMatch: boolean;
   exactEchoMatch: boolean;
+  inputSpanMs: number | null;
+  outputSpanMs: number | null;
+  firstOutputAfterLastInputMs: number | null;
   firstKeydownAt: number | null;
   lastXtermCommitAt: number | null;
 }
@@ -418,6 +421,10 @@ export async function installTerminalKeystrokeStressProbe(page: Page): Promise<v
       });
     }
 
+    function span(times: number[]): number | null {
+      return times.length ? times[times.length - 1] - times[0] : null;
+    }
+
     function countByType(events: AppProbeEvent[]): Record<string, number> {
       const counts: Record<string, number> = {};
       for (const event of events) {
@@ -514,6 +521,11 @@ export async function installTerminalKeystrokeStressProbe(page: Page): Promise<v
           exactEchoMatch:
             outputTimes.length === inputText.length && writeTimes.length === inputText.length &&
             commitTimes.length === inputText.length,
+          inputSpanMs: span(inputTimes),
+          outputSpanMs: span(outputTimes),
+          firstOutputAfterLastInputMs: inputTimes.length && outputTimes.length
+            ? outputTimes[0] - inputTimes[inputTimes.length - 1]
+            : null,
           inputTextLength: inputText.length,
           keydownCount: this.keydowns.length,
           inputFrameCount: this.inputFrames.length,
