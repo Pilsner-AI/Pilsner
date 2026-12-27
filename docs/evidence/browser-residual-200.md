@@ -21,7 +21,13 @@ states. Running indicators failed before sampling its measurements because
 the running loader or status ring did not appear. Its frame comparison was
 skipped by the existing fixture gate.
 
+The fork setup fixture expects explicit approval to run setup from a change
+request. The Rust host separately forbids that source after trust checks;
+the diagnostic confirmed that setup still does not run. This policy was
+not changed, and the row remains open.
+
 Raw artifacts are in
 `/srv/meshify/.meshify-work/build/pilsner/evidence/web-200`:
 `browser-baseline.json`, `subagent-origin-qualified.json`, and
-`subagent-cross-workspace.json`.
+`subagent-cross-workspace.json`. See `fork-setup-final.json` for the
+diagnostic with the uncommitted UI experiment.
