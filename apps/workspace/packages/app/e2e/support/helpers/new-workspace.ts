@@ -27,6 +27,8 @@ type NewWorkspaceDaemonClient = Pick<
   | "fetchAgents"
   | "fetchWorkspaces"
   | "getPaseoWorktreeList"
+  | "getCheckoutStatus"
+  | "listCheckoutWorktrees"
   | "getDaemonConfig"
   | "installDirectoryPlugin"
   | "installPluginSource"

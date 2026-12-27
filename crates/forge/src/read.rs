@@ -45,6 +45,38 @@ pub(crate) async fn search(
     let mut hits = Vec::new();
     match repo.forge() {
         Forge::Github => {
+            if let Some(number) = query
+                .parse::<u64>()
+                .ok()
+                .filter(|n| (1..=9_007_199_254_740_991).contains(n))
+                .filter(|_| query.bytes().all(|byte| byte.is_ascii_digit()))
+            {
+                let base = format!("repos/{}", repo.project_path());
+                let row = client
+                    .get(repo, cwd, &format!("{base}/issues/{number}"))
+                    .await?;
+                let pull = row["pull_request"].is_object();
+                if row["number"].as_u64() == Some(number)
+                    && (pull && prs || !pull && issues)
+                    && github_hit_in_repo(&row, repo)
+                    && let Some(mut hit) = search_hit(repo, &row, pull, legacy)
+                {
+                    if pull {
+                        // The issue representation identifies a PR but omits its heads.
+                        if let Ok(details) = client
+                            .get(repo, cwd, &format!("{base}/pulls/{number}"))
+                            .await
+                            && details["number"].as_u64() == Some(number)
+                            && details["html_url"] == row["html_url"]
+                        {
+                            hit["baseRefName"] = json!(details["base"]["ref"].as_str());
+                            hit["headRefName"] = json!(details["head"]["ref"].as_str());
+                        }
+                    }
+                    hits.push(hit);
+                }
+                return Ok(hits);
+            }
             // Force repo: to come from registration, not the query. Quoted
             // ordinary words only gives GitHub no user-supplied qualifiers.
             ensure!(

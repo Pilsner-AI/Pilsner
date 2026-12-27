@@ -682,6 +682,21 @@ async fn branch_picker_search_and_switch_keep_dirty_and_ignored_files() {
     git(&root, &["switch", "main"]);
     let bridge = Bridge::default();
     let mut session = Session::default();
+    git(
+        &root,
+        &["update-ref", "refs/remotes/origin/main", "feature/target"],
+    );
+    let divergence = handle(
+        &bridge,
+        &mut session,
+        &root,
+        &[],
+        json!({"type":"branch_suggestions_request","query":"main","limit":1}),
+    )
+    .await;
+    let detail = &payload(&divergence[0], "branch_suggestions_response")["branchDetails"][0];
+    assert_eq!(detail["localAhead"], 0);
+    assert_eq!(detail["localBehind"], 1);
     let lookup = handle(
         &bridge,
         &mut session,

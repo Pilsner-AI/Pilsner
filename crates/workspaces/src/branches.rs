@@ -118,37 +118,50 @@ pub async fn suggest(
             pair.1 = Some(reference);
         }
     }
-    let mut matches: Vec<_> = entries
-        .into_iter()
-        .map(|(name, (local, remote))| {
-            let equal = local
-                .as_ref()
-                .zip(remote.as_ref())
-                .is_some_and(|(local, remote)| local.oid == remote.oid);
-            let date = local
-                .iter()
-                .chain(&remote)
-                .map(|r| r.date)
-                .max()
-                .unwrap_or(0);
-            BranchDetail {
-                name,
-                committer_date: date,
-                has_local: local.is_some(),
-                has_remote: remote.is_some(),
-                local_ahead: equal.then_some(0),
-                local_behind: equal.then_some(0),
-            }
-        })
-        .collect();
-    matches.sort_by(|a, b| {
+    let mut refs: Vec<_> = entries.into_iter().collect();
+    let date = |pair: &(Option<Ref>, Option<Ref>)| {
+        pair.0
+            .iter()
+            .chain(&pair.1)
+            .map(|r| r.date)
+            .max()
+            .unwrap_or(0)
+    };
+    refs.sort_by(|(a, pair_a), (b, pair_b)| {
         let prefix = |name: &str| !exact && name.to_lowercase().starts_with(needle);
-        prefix(&b.name)
-            .cmp(&prefix(&a.name))
-            .then_with(|| b.committer_date.cmp(&a.committer_date))
-            .then_with(|| a.name.cmp(&b.name))
+        prefix(b)
+            .cmp(&prefix(a))
+            .then_with(|| date(pair_b).cmp(&date(pair_a)))
+            .then_with(|| a.cmp(b))
     });
-    matches.truncate(limit);
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(500);
+    let mut matches = Vec::new();
+    for (name, pair) in refs.into_iter().take(limit) {
+        let divergence = match pair.0.as_ref().zip(pair.1.as_ref()) {
+            Some((local, remote)) if local.oid == remote.oid => Some((0, 0)),
+            Some((local, remote)) if tokio::time::Instant::now() < deadline => {
+                let range = format!("{}...{}", local.oid, remote.oid);
+                let args = ["rev-list", "--left-right", "--count", &range];
+                tokio::time::timeout_at(deadline, git::git_text(root, &args))
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .and_then(|output| {
+                        let mut counts = output.split_whitespace();
+                        Some((counts.next()?.parse().ok()?, counts.next()?.parse().ok()?))
+                    })
+            }
+            _ => None,
+        };
+        matches.push(BranchDetail {
+            name,
+            committer_date: date(&pair),
+            has_local: pair.0.is_some(),
+            has_remote: pair.1.is_some(),
+            local_ahead: divergence.map(|(ahead, _)| ahead),
+            local_behind: divergence.map(|(_, behind)| behind),
+        });
+    }
     Ok(matches)
 }
 

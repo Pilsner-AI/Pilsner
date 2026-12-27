@@ -37,6 +37,12 @@ else:
         emit({})
     elif resource.startswith('repos/owner/registered/pulls?'):
         emit([{'number':15,'title':'Fixture PR','html_url':'https://github.com/owner/registered/pull/15','state':'open','base':{'ref':'main'},'head':{'ref':'topic','sha':sha}}])
+    elif resource=='repos/owner/registered/issues/15':
+        emit({'number':15,'title':'Fixture PR','html_url':'https://github.com/owner/registered/pull/15','state':'open','pull_request':{}})
+    elif resource=='repos/owner/registered/pulls/15':
+        emit({'number':15,'html_url':'https://github.com/owner/registered/pull/15','base':{'ref':'main'},'head':{'ref':'topic'}})
+    elif resource=='repos/owner/registered/issues/99':
+        emit({'number':99,'title':'out of scope','html_url':'https://github.com/owner/foreign/pull/99','state':'open','pull_request':{}})
     elif resource.startswith('search/issues?'):
         query=urllib.parse.parse_qs(resource.split('?',1)[1])['q'][0]
         assert query=='repo:owner/registered is:pr "render crash"',query
@@ -114,6 +120,16 @@ async fn complete_paseo_envelopes_route_only_the_registered_checkout() {
         if kind == "github_search_request" {
             assert_eq!(result["featuresEnabled"], true);
         }
+        msg["query"] = json!("15");
+        let exact = sut.handle_wire(dir.path(), &msg).await.unwrap().unwrap();
+        let exact = output(&exact, response);
+        assert_eq!(exact["items"][0]["kind"], item_kind);
+        assert_eq!(exact["items"][0]["baseRefName"], "main");
+        assert_eq!(exact["items"][0]["headRefName"], "topic");
+        msg["query"] = json!("99");
+        let foreign = sut.handle_wire(dir.path(), &msg).await.unwrap().unwrap();
+        assert_eq!(output(&foreign, response)["items"], json!([]));
+
         msg["query"] = json!("repo:untrusted/repo");
         let result = sut.handle_wire(dir.path(), &msg).await.unwrap().unwrap();
         assert!(output(&result, response)["error"].is_string());

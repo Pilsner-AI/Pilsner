@@ -451,6 +451,7 @@ async fn authenticate(
         "checkoutDiffAll":true,
         "checkoutDiscardChanges":true,
         "checkoutRefresh":true,
+        "checkoutWorktreeList":true,
         "forgeSearch":true,
         "githubCheckDetails":true,
         "forgeCheckDetails":true,

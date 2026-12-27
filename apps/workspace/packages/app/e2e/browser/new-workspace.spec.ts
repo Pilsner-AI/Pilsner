@@ -67,6 +67,18 @@ import {
 } from "../support/helpers/workspace-ui";
 import { dropFileOnComposer, expectAttachmentPill } from "../support/helpers/composer";
 
+if (process.env.PILSNER_E2E_BINARY) {
+  test.use({
+    e2eDaemonConfig: {
+      forge: {
+        git: "/usr/bin/git",
+        gh: path.resolve(__dirname, "../support/helpers/github-pr-readonly.py"),
+        allowNetwork: true,
+      },
+    },
+  });
+}
+
 const BACKGROUND_RESOLUTION_FILE = {
   name: "background-context.json",
   mimeType: "application/json",
@@ -228,13 +240,12 @@ test.describe("New workspace flow", () => {
 
   test.afterEach(async () => {
     if (client) {
-      if (process.env.PILSNER_E2E_BINARY && createdWorktreeDirectories.size > 0) {
+      if (process.env.PILSNER_E2E_BINARY && (createdWorktreeDirectories.size > 0 || localWorkspaceIds.size > 0)) {
         const { entries: workspaces } = await client.fetchWorkspaces();
-        const ownedIds = new Set(
-          workspaces
-            .filter((workspace) => createdWorktreeDirectories.has(workspace.workspaceDirectory))
-            .map((workspace) => workspace.id),
-        );
+        const ownedIds = new Set(localWorkspaceIds);
+        for (const workspace of workspaces) {
+          if (createdWorktreeDirectories.has(workspace.workspaceDirectory)) ownedIds.add(workspace.id);
+        }
         const { entries: agents } = await client.fetchAgents({ scope: "active" });
         for (const { agent } of agents) {
           if (
@@ -856,10 +867,17 @@ test.describe("New workspace flow", () => {
 
         expect(created.branchInfo.hasAncestor(originHead)).toBe(true);
         expect(created.branchInfo.hasAncestor(featureHead)).toBe(false);
-        expect(await readWorktreeBaseMetadata(created.workspaceDirectory)).toEqual({
-          baseRefName: "main",
-          baseRef: "refs/remotes/origin/main",
-        });
+        if (process.env.PILSNER_E2E_BINARY) {
+          expect(await client.getCheckoutStatus(created.workspaceDirectory)).toMatchObject({
+            baseRefExact: "refs/remotes/origin/main",
+            baseRefBranch: { branch: "main", remote: "origin" },
+          });
+        } else {
+          expect(await readWorktreeBaseMetadata(created.workspaceDirectory)).toEqual({
+            baseRefName: "main",
+            baseRef: "refs/remotes/origin/main",
+          });
+        }
       } finally {
         await tempRepo.cleanup();
       }
@@ -930,10 +948,17 @@ test.describe("New workspace flow", () => {
         expect(created.branchInfo.hasAncestor(upstreamHead)).toBe(true);
         expect(upstreamHead).not.toBe(originHead);
         // The name is what the UI shows; the ref is what resolves back to this commit.
-        expect(await readWorktreeBaseMetadata(created.workspaceDirectory)).toEqual({
-          baseRefName: "main",
-          baseRef: "refs/remotes/upstream/main",
-        });
+        if (process.env.PILSNER_E2E_BINARY) {
+          expect(await client.getCheckoutStatus(created.workspaceDirectory)).toMatchObject({
+            baseRefExact: "refs/remotes/upstream/main",
+            baseRefBranch: { branch: "main", remote: "upstream" },
+          });
+        } else {
+          expect(await readWorktreeBaseMetadata(created.workspaceDirectory)).toEqual({
+            baseRefName: "main",
+            baseRef: "refs/remotes/upstream/main",
+          });
+        }
       } finally {
         await tempRepo.cleanup();
       }
@@ -942,7 +967,7 @@ test.describe("New workspace flow", () => {
 
   test("existing worktree starts the first agent in the chosen worktree", async ({ page }) => {
     const tempRepo = await createTempGitRepo("existing-worktree-");
-    // Made with git, not Paseo: the list holds every git worktree of the repository.
+    // A manual checkout must be registered before the Rust host can expose it.
     const worktreePath = path.join(tempRepo.path, "manual-worktree");
     execSync(`git worktree add -b e2e/manual ${JSON.stringify(worktreePath)}`, {
       cwd: tempRepo.path,
@@ -953,6 +978,21 @@ test.describe("New workspace flow", () => {
       const openedProject = await openProjectViaDaemon(client, tempRepo.path);
       localWorkspaceIds.add(openedProject.workspaceId);
       localProjectIds.add(openedProject.projectId);
+
+      if (process.env.PILSNER_E2E_BINARY) {
+        const root = await realpath(tempRepo.path);
+        const checkout = await realpath(worktreePath);
+        expect((await client.listCheckoutWorktrees(root)).map((entry) => entry.path))
+          .not.toContain(checkout);
+        const result = await client.createWorkspace({
+          source: { kind: "directory", path: checkout, projectId: openedProject.projectId },
+        });
+        expect(result.error).toBeNull();
+        expect(result.workspace?.workspaceDirectory).toBe(checkout);
+        if (result.workspace) localWorkspaceIds.add(result.workspace.id);
+        expect((await client.listCheckoutWorktrees(root)).map((entry) => entry.path))
+          .toContain(checkout);
+      }
 
       await gotoAppShell(page);
       await waitForSidebarHydration(page);
@@ -1075,106 +1115,124 @@ test.describe("New workspace flow", () => {
     }
   });
 
-  test("pasted GitHub PR replaces a selected branch and creates its worktree", async ({
-    page,
-    context,
-  }) => {
-    const fixture = await createLocalGithubPrFixture();
-    localGithubFixtures.add(fixture);
-    const { pr, mainCheckout } = fixture;
+  test.describe("Pasted pull request context", () => {
+    test.use({ e2eFreshHost: true });
 
-    const openedProject = await openProjectViaDaemon(client, mainCheckout.path);
-    localWorkspaceIds.add(openedProject.workspaceId);
-    localProjectIds.add(openedProject.projectId);
+    test("pasted GitHub PR replaces a selected branch and opens its context", async ({
+      page,
+      context,
+    }) => {
+      const fixture = await createLocalGithubPrFixture();
+      localGithubFixtures.add(fixture);
+      const { pr, mainCheckout } = fixture;
 
-    await gotoAppShell(page);
-    await waitForSidebarHydration(page);
-    await openNewWorkspaceComposer(page, {
-      projectKey: openedProject.projectKey,
-      projectDisplayName: openedProject.projectDisplayName,
-    });
-    await selectWorkspaceIsolation(page, "worktree");
-    await openStartingRefPicker(page);
-    await selectBranchInPicker(page, "main");
+      const openedProject = await openProjectViaDaemon(client, mainCheckout.path);
+      localWorkspaceIds.add(openedProject.workspaceId);
+      localProjectIds.add(openedProject.projectId);
 
-    await pasteGithubPrUrl(page, context, pr.url);
+      await gotoAppShell(page);
+      await waitForSidebarHydration(page);
+      await openNewWorkspaceComposer(page, {
+        projectKey: openedProject.projectKey,
+        projectDisplayName: openedProject.projectDisplayName,
+      });
+      await selectWorkspaceIsolation(page, "worktree");
+      await openStartingRefPicker(page);
+      await selectBranchInPicker(page, "main");
 
-    const createButton = page.getByTestId("workspace-create-submit");
-    await expect(createButton).toBeDisabled();
-    await expect(createButton.getByRole("progressbar")).toHaveCount(0);
+      await pasteGithubPrUrl(page, context, pr.url);
 
-    await dropFileOnComposer(page, BACKGROUND_RESOLUTION_FILE);
-    await expectAttachmentPill(page, "composer-file-attachment-pill");
+      const createButton = page.getByTestId("workspace-create-submit");
+      await expect(createButton).toBeDisabled();
+      await expect(createButton.getByRole("progressbar")).toHaveCount(0);
 
-    await expectComposerGithubAttachmentPill(page, {
-      number: pr.number,
-      title: pr.title,
-    });
-    await expectStartingRefPickerTriggerPr(page, {
-      number: pr.number,
-      title: pr.title,
-      headRef: pr.branch,
-    });
+      await dropFileOnComposer(page, BACKGROUND_RESOLUTION_FILE);
+      await expectAttachmentPill(page, "composer-file-attachment-pill");
 
-    await submitNewWorkspaceWithoutPrompt(page);
+      await expectComposerGithubAttachmentPill(page, {
+        number: pr.number,
+        title: pr.title,
+      });
+      await expectStartingRefPickerTriggerPr(page, {
+        number: pr.number,
+        title: pr.title,
+        headRef: pr.branch,
+      });
 
-    const worktree = await assertNewWorkspaceSidebarAndHeader(page, {
-      serverId: getServerId(),
-      client,
-      previousWorkspaceId: openedProject.workspaceId,
-      projectDisplayName: openedProject.projectDisplayName,
-    });
-    createdWorktreeDirectories.add(worktree.workspaceDirectory);
+      if (process.env.PILSNER_E2E_BINARY) {
+        // Observe the existing external action without contacting GitHub.
+        await context.route(pr.url, (route) => route.fulfill({ body: "Fixture pull request" }));
+        const pill = page.getByTestId("composer-github-attachment-pill");
+        await expect(pill).toHaveAccessibleName(/Open .*#1/i);
+        const [review] = await Promise.all([
+          context.waitForEvent("page", { timeout: 10_000 }),
+          pill.click({ timeout: 10_000 }),
+        ]);
+        await expect(review).toHaveURL(pr.url);
+        await review.close();
+        return;
+      }
 
-    const branchInfo = await readWorktreeBranchInfo({
-      worktreePath: worktree.workspaceDirectory,
-    });
-    expect(branchInfo.currentBranch).toBe(pr.branch);
-    expect(existsSync(path.join(worktree.workspaceDirectory, "pr-1.txt"))).toBe(true);
-  });
+      await submitNewWorkspaceWithoutPrompt(page);
 
-  test("branches remain searchable after a pasted PR and determine the created worktree", async ({
-    page,
-    context,
-  }) => {
-    const fixture = await createLocalGithubPrFixture();
-    localGithubFixtures.add(fixture);
-    const { pr, mainCheckout } = fixture;
+      const worktree = await assertNewWorkspaceSidebarAndHeader(page, {
+        serverId: getServerId(),
+        client,
+        previousWorkspaceId: openedProject.workspaceId,
+        projectDisplayName: openedProject.projectDisplayName,
+      });
+      createdWorktreeDirectories.add(worktree.workspaceDirectory);
 
-    const openedProject = await openProjectViaDaemon(client, mainCheckout.path);
-    localWorkspaceIds.add(openedProject.workspaceId);
-    localProjectIds.add(openedProject.projectId);
-
-    await gotoAppShell(page);
-    await waitForSidebarHydration(page);
-    await openNewWorkspaceComposer(page, {
-      projectKey: openedProject.projectKey,
-      projectDisplayName: openedProject.projectDisplayName,
-    });
-    await selectWorkspaceIsolation(page, "worktree");
-    await pasteGithubPrUrl(page, context, pr.url);
-    await expectStartingRefPickerTriggerPr(page, {
-      number: pr.number,
-      title: pr.title,
-      headRef: pr.branch,
+      const branchInfo = await readWorktreeBranchInfo({
+        worktreePath: worktree.workspaceDirectory,
+      });
+      expect(branchInfo.currentBranch).toBe(pr.branch);
+      expect(existsSync(path.join(worktree.workspaceDirectory, "pr-1.txt"))).toBe(true);
     });
 
-    await openStartingRefPicker(page);
-    await searchAndSelectBranchInPicker(page, "main");
-    await expectPickerSelected(page, "main");
-    await fillNewWorkspaceDraft(page, `${pr.url}\nKeep this checkout on main`);
-    await expectPickerSelected(page, "main");
-    await submitNewWorkspaceWithoutPrompt(page);
+    test("branches remain searchable after a pasted PR and determine the created worktree", async ({
+      page,
+      context,
+    }) => {
+      const fixture = await createLocalGithubPrFixture();
+      localGithubFixtures.add(fixture);
+      const { pr, mainCheckout } = fixture;
 
-    const worktree = await assertNewWorkspaceSidebarAndHeader(page, {
-      serverId: getServerId(),
-      client,
-      previousWorkspaceId: openedProject.workspaceId,
-      projectDisplayName: openedProject.projectDisplayName,
+      const openedProject = await openProjectViaDaemon(client, mainCheckout.path);
+      localWorkspaceIds.add(openedProject.workspaceId);
+      localProjectIds.add(openedProject.projectId);
+
+      await gotoAppShell(page);
+      await waitForSidebarHydration(page);
+      await openNewWorkspaceComposer(page, {
+        projectKey: openedProject.projectKey,
+        projectDisplayName: openedProject.projectDisplayName,
+      });
+      await selectWorkspaceIsolation(page, "worktree");
+      await pasteGithubPrUrl(page, context, pr.url);
+      await expectStartingRefPickerTriggerPr(page, {
+        number: pr.number,
+        title: pr.title,
+        headRef: pr.branch,
+      });
+
+      await openStartingRefPicker(page);
+      await searchAndSelectBranchInPicker(page, "main");
+      await expectPickerSelected(page, "main");
+      await fillNewWorkspaceDraft(page, `${pr.url}\nKeep this checkout on main`);
+      await expectPickerSelected(page, "main");
+      await submitNewWorkspaceWithoutPrompt(page);
+
+      const worktree = await assertNewWorkspaceSidebarAndHeader(page, {
+        serverId: getServerId(),
+        client,
+        previousWorkspaceId: openedProject.workspaceId,
+        projectDisplayName: openedProject.projectDisplayName,
+      });
+      createdWorktreeDirectories.add(worktree.workspaceDirectory);
+
+      expect(existsSync(path.join(worktree.workspaceDirectory, "pr-1.txt"))).toBe(false);
     });
-    createdWorktreeDirectories.add(worktree.workspaceDirectory);
-
-    expect(existsSync(path.join(worktree.workspaceDirectory, "pr-1.txt"))).toBe(false);
   });
 
   test("selected GitHub PR creates the worktree from the PR head even when the head branch is not fetched", async ({
