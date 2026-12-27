@@ -63,6 +63,24 @@
       "acp"
     ]
   },
+  "fx": {
+    "title": "fx",
+    "description": "Vercel Labs' tiny, open, native coding agent",
+    "command": [
+      "fx",
+      "acp"
+    ],
+    "adapter": "acp"
+  },
+  "goose": {
+    "title": "goose",
+    "description": "A local, extensible, open source AI agent that automates engineering tasks",
+    "command": [
+      "goose",
+      "acp"
+    ],
+    "adapter": "goose"
+  },
   "grok": {
     "title": "Grok",
     "description": "xAI's Grok Build agentic coding CLI with plan mode and parallel subagents. Requires a SuperGrok or X Premium+ subscription.",
@@ -71,6 +89,15 @@
       "agent",
       "stdio"
     ]
+  },
+  "hoplite": {
+    "title": "Hoplite",
+    "description": "Cloud coding agent through the local hoplite acp bridge",
+    "command": [
+      "hoplite",
+      "acp"
+    ],
+    "adapter": "hoplite"
   },
   "junie": {
     "title": "Junie",

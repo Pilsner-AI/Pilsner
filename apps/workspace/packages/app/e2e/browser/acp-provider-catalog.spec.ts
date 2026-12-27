@@ -13,7 +13,6 @@ import { connectDaemonClient } from "../support/helpers/daemon-client-loader";
 import { getServerId } from "../support/helpers/server-id";
 import { useSyntheticProviderHost } from "../support/helpers/synthetic-provider-host";
 
-useSyntheticProviderHost();
 import {
   expectProviderInstalledInSettings,
   findAcpCatalogProvider,
@@ -24,6 +23,8 @@ import {
   openSettingsHostSection,
   seedSavedSettingsHosts,
 } from "../support/helpers/settings";
+
+useSyntheticProviderHost();
 
 const rust = Boolean(process.env.PILSNER_E2E_BINARY);
 const ACP_PROVIDER = rust ? { id: "junie", name: "Junie" } : { id: "minimax-code", name: "MiniMax Code" };
@@ -42,6 +43,12 @@ interface ProviderCatalogDaemonClient {
   getDaemonConfig(): Promise<{ config: { providers?: Record<string, unknown> } }>;
   getProvidersSnapshot(): Promise<{ entries: Array<{ provider: string }> }>;
   patchDaemonConfig(config: { removeProviders?: string[] }): Promise<unknown>;
+}
+
+async function removeConfiguredProvider(client: ProviderCatalogDaemonClient, id: string) {
+  if ((await client.getDaemonConfig()).config.providers?.[id]) {
+    await client.patchDaemonConfig({ removeProviders: [id] });
+  }
 }
 
 test.describe("ACP provider catalog", () => {
@@ -74,7 +81,7 @@ test("adds fx from the catalog with only a config entry", async ({ page }, testI
   });
   try {
     expect(client.getLastServerInfoMessage()?.features?.fxProvider).toBe(true);
-    await client.patchDaemonConfig({ removeProviders: ["fx"] });
+    await removeConfiguredProvider(client, "fx");
     await gotoAppShell(page);
     await openSettings(page);
     await openSettingsHost(page, getServerId());
@@ -100,7 +107,7 @@ for (const theme of ["light", "dark"] as const) {
     });
     try {
       expect(client.getLastServerInfoMessage()?.features?.hopliteProvider).toBe(true);
-      await client.patchDaemonConfig({ removeProviders: ["hoplite"] });
+      await removeConfiguredProvider(client, "hoplite");
       expect(
         (await client.getProvidersSnapshot()).entries.some((entry) => entry.provider === "hoplite"),
       ).toBe(false);
@@ -164,36 +171,58 @@ async function removeHoplite(page: import("@playwright/test").Page): Promise<voi
   await page.getByTestId("provider-remove").click();
 }
 
-test("unsupported host asks for an update without writing Hoplite config", async ({
-  page,
-  outdatedDaemon,
-}, testInfo) => {
-  const client = await connectDaemonClient<ProviderCatalogDaemonClient>({
-    clientIdPrefix: "hoplite-unsupported",
-    port: Number(new URL(`http://${outdatedDaemon.endpoint}`).port),
+test.describe("Legacy installed hosts", () => {
+  test.skip(rust, "Requires the legacy JavaScript daemon fixture");
+  test("unsupported host asks for an update without writing Hoplite config", async ({
+    page,
+    outdatedDaemon,
+  }, testInfo) => {
+    const client = await connectDaemonClient<ProviderCatalogDaemonClient>({
+      clientIdPrefix: "hoplite-unsupported",
+      port: Number(new URL(`http://${outdatedDaemon.endpoint}`).port),
+    });
+    try {
+      expect(client.getLastServerInfoMessage()?.features?.plugins).toBe(true);
+      expect(client.getLastServerInfoMessage()?.features?.hopliteProvider).toBe(false);
+      const before = await client.getDaemonConfig();
+      await seedSavedSettingsHosts(page, [outdatedDaemon]);
+      await page.reload();
+      await openSettings(page);
+      await openSettingsHost(page, outdatedDaemon.serverId);
+      await openSettingsHostSection(page, outdatedDaemon.serverId, "providers");
+      await openAddProvider(page);
+      await page.getByRole("button", { name: "Add Hoplite", exact: true }).click();
+      const errorToast = page.getByTestId("app-toast-message");
+      await expect(errorToast).toHaveText("Update the host to add Hoplite.");
+      await expect(errorToast).toBeInViewport();
+      expect((await client.getDaemonConfig()).config).toEqual(before.config);
+      await expect(
+        page.getByRole("button", { name: "Hoplite provider details", exact: true }),
+      ).toHaveCount(0);
+      await page.screenshot({ path: testInfo.outputPath("hoplite-update-host.png") });
+    } finally {
+      await client.close();
+    }
   });
-  try {
-    expect(client.getLastServerInfoMessage()?.features?.plugins).toBe(true);
-    expect(client.getLastServerInfoMessage()?.features?.hopliteProvider).toBe(false);
-    const before = await client.getDaemonConfig();
-    await seedSavedSettingsHosts(page, [outdatedDaemon]);
-    await page.reload();
-    await openSettings(page);
-    await openSettingsHost(page, outdatedDaemon.serverId);
-    await openSettingsHostSection(page, outdatedDaemon.serverId, "providers");
-    await openAddProvider(page);
-    await page.getByRole("button", { name: "Add Hoplite", exact: true }).click();
-    const errorToast = page.getByTestId("app-toast-message");
-    await expect(errorToast).toHaveText("Update the host to add Hoplite.");
-    await expect(errorToast).toBeInViewport();
-    expect((await client.getDaemonConfig()).config).toEqual(before.config);
-    await expect(
-      page.getByRole("button", { name: "Hoplite provider details", exact: true }),
-    ).toHaveCount(0);
-    await page.screenshot({ path: testInfo.outputPath("hoplite-update-host.png") });
-  } finally {
-    await client.close();
-  }
+
+  test("adds goose through ACP on an older host", async ({ page, outdatedDaemon }) => {
+    const client = await connectDaemonClient<ProviderCatalogDaemonClient>({
+      clientIdPrefix: "goose-catalog-old-host",
+      port: Number(new URL(`http://${outdatedDaemon.endpoint}`).port),
+    });
+    try {
+      expect(client.getLastServerInfoMessage()?.features?.gooseProvider).toBe(false);
+      await seedSavedSettingsHosts(page, [outdatedDaemon]);
+      await page.reload();
+      await addGooseFromSettings(page, outdatedDaemon.serverId);
+      expect((await client.getDaemonConfig()).config.providers?.goose).toMatchObject({
+        extends: "acp",
+        command: ["goose", "acp"],
+      });
+    } finally {
+      await client.close();
+    }
+  });
 });
 
 test("model selector excludes Hoplite before opt-in", async ({ page }, testInfo) => {
@@ -205,7 +234,7 @@ test("model selector excludes Hoplite before opt-in", async ({ page }, testInfo)
   ]);
   const workspace = await seedWorkspace({ repoPrefix: "hoplite-picker-" });
   try {
-    await client.patchDaemonConfig({ removeProviders: ["hoplite"] });
+    await removeConfiguredProvider(client, "hoplite");
     await gotoWorkspace(page, workspace.workspaceId);
     await clickNewChat(page);
     await expectComposerVisible(page);
@@ -227,31 +256,12 @@ test("adds bundled goose from the catalog", async ({ page }) => {
   });
   try {
     expect(client.getLastServerInfoMessage()?.features?.gooseProvider).toBe(true);
-    await client.patchDaemonConfig({ removeProviders: ["goose"] });
+    await removeConfiguredProvider(client, "goose");
     await gotoAppShell(page);
     await addGooseFromSettings(page, getServerId());
     expect((await client.getDaemonConfig()).config.providers?.goose).toEqual({ enabled: true });
   } finally {
-    await client.patchDaemonConfig({ removeProviders: ["goose"] });
-    await client.close();
-  }
-});
-
-test("adds goose through ACP on an older host", async ({ page, outdatedDaemon }) => {
-  const client = await connectDaemonClient<ProviderCatalogDaemonClient>({
-    clientIdPrefix: "goose-catalog-old-host",
-    port: Number(new URL(`http://${outdatedDaemon.endpoint}`).port),
-  });
-  try {
-    expect(client.getLastServerInfoMessage()?.features?.gooseProvider).toBe(false);
-    await seedSavedSettingsHosts(page, [outdatedDaemon]);
-    await page.reload();
-    await addGooseFromSettings(page, outdatedDaemon.serverId);
-    expect((await client.getDaemonConfig()).config.providers?.goose).toMatchObject({
-      extends: "acp",
-      command: ["goose", "acp"],
-    });
-  } finally {
+    await removeConfiguredProvider(client, "goose");
     await client.close();
   }
 });

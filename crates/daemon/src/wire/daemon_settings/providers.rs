@@ -58,6 +58,7 @@ struct Recipe {
     title: String,
     description: String,
     command: Vec<String>,
+    adapter: Option<String>,
 }
 
 static ACP_CATALOG: LazyLock<BTreeMap<String, Recipe>> = LazyLock::new(|| {
@@ -73,12 +74,16 @@ fn catalog_add(id: &str, patch: &Value) -> Result<Value> {
         "command":recipe.command,"env":{},
     });
     ensure!(
-        patch == &expected,
+        if recipe.adapter.is_some() {
+            patch == &json!({"enabled":true})
+        } else {
+            patch == &expected
+        },
         "unsupported catalog provider definition"
     );
     // Catalog settings register a command for later explicit use; they never probe it.
     Ok(json!({
-        "catalogEntry":id,"adapter":"acp","label":recipe.title,"description":recipe.description,
+        "catalogEntry":id,"adapter":recipe.adapter.as_deref().unwrap_or("acp"),"label":recipe.title,"description":recipe.description,
         "command":recipe.command[0],"args":recipe.command[1..],"probe":false,
     }))
 }
@@ -97,7 +102,7 @@ pub(super) fn project(config: &Config) -> Value {
     }
     for (id, provider) in &config.providers {
         let mut entry = json!({ "enabled": !provider.disabled });
-        if catalog_owned(id, provider) {
+        if catalog_owned(id, provider) && ACP_CATALOG[id].adapter.is_none() {
             entry["extends"] = json!("acp");
         }
         if let Some(shown) = &provider.shown_models {
@@ -239,6 +244,26 @@ pub(super) fn remove(doc: &mut Value, entries: &Value, edits: Option<&Value>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bundled_acp_registration_uses_pinned_recipes_and_does_not_probe() -> Result<()> {
+        for (id, adapter) in [("fx", "acp"), ("goose", "goose"), ("hoplite", "hoplite")] {
+            let mut doc = json!({"providers":{}});
+            assert!(apply(&mut doc, &json!({id:{"enabled":true,"command":"other"}})).is_err());
+            assert!(doc["providers"].as_object().unwrap().is_empty());
+            apply(&mut doc, &json!({id:{"enabled":true}}))?;
+            assert_eq!(doc["providers"][id]["adapter"], adapter);
+            assert_eq!(doc["providers"][id]["command"], id);
+            assert_eq!(doc["providers"][id]["args"], json!(["acp"]));
+            assert_eq!(doc["providers"][id]["probe"], false);
+            let cfg: Config = serde_json::from_value(doc.clone())?;
+            cfg.catalog()?;
+            assert_eq!(project(&cfg)[id], json!({"enabled":true}));
+            remove(&mut doc, &json!([id]), None)?;
+            assert!(doc["providers"].as_object().unwrap().is_empty());
+        }
+        Ok(())
+    }
 
     #[test]
     fn provider_projection_and_patch_preserve_owner_fields_and_stock_probe_defaults() -> Result<()>

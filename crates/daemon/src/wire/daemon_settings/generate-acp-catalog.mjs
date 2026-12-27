@@ -8,14 +8,15 @@ if (!source) throw new Error("Could not find the checked-in ACP catalog");
 const data = runInNewContext(source, Object.create(null), { timeout: 250 });
 const installers = new Set(["npx", "npm", "pnpm", "yarn", "bun", "bunx", "uv", "uvx"]);
 const id = /^[a-z0-9][a-z0-9_-]{0,127}$/;
-const entries = Object.fromEntries(data.filter(({ command, bundledProvider, env, params }) =>
-    !bundledProvider && !env && !params && !installers.has(command[0]) && id.test(command[0]),
+const bundled = new Map([["fx", "acp"], ["goose", "goose"], ["hoplite", "hoplite"]]);
+const entries = Object.fromEntries(data.filter(({ id: name, command, bundledProvider, env, params }) =>
+    (!bundledProvider || bundled.has(name)) && !env && !params && !installers.has(command[0]) && id.test(command[0]),
 ).map(({ id: name, title, description, command }) => {
     if (!id.test(name) || command.length > 16 ||
         command.some((arg) => typeof arg !== "string" || arg.length > 256 || /[\u0000-\u001f\u007f]/u.test(arg))) {
         throw new Error("Invalid native ACP recipe");
     }
-    return [name, { title, description, command }];
+    return [name, { title, description, command, ...(bundled.has(name) ? { adapter: bundled.get(name) } : {}) }];
 }));
 const output = new URL("acp-catalog.json", import.meta.url);
 const generated = JSON.stringify(entries, null, 2) + "\n";
