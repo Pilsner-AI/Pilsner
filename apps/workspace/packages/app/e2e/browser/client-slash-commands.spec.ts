@@ -7,12 +7,17 @@ import {
   expectComposerVisible,
   submitMessage,
 } from "../support/helpers/composer";
-import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
+import {
+  openAgentRoute,
+  seedMockAgentWorkspace,
+  seedRunningMockAgentWorkspace,
+} from "../support/helpers/mock-agent";
 import {
   expectWorkspaceTabHidden,
   expectWorkspaceTabVisible,
   openArchivedAgent,
 } from "../support/helpers/archive-tab";
+import { queuePausedNotice, queuedRow } from "../support/helpers/composer-queue";
 
 interface SlashCommandScenario {
   agentId: string;
@@ -225,10 +230,16 @@ test.describe("Client slash commands", () => {
     });
   }
 
-  test("slash clear replaces the active agent with a matching draft", async ({ page }) => {
+  test("slash clear replaces the active agent with a matching draft", async ({
+    page,
+  }) => {
     await withOpenReadyMockAgent(
       page,
-      { title: "Slash clear e2e", model: "ten-second-stream", modeId: "load-test" },
+      {
+        title: "Slash clear e2e",
+        model: "ten-second-stream",
+        modeId: "load-test",
+      },
       async ({ agentId }) => {
         await runClientSlashCommand(page, "/clear");
         await expectWorkspaceTabHidden(page, agentId);
@@ -238,5 +249,69 @@ test.describe("Client slash commands", () => {
         await expectAgentArchived(page, agentId);
       },
     );
+  });
+
+  test("slash clear leaves a running turn in its original tab", async ({
+    page,
+  }) => {
+    const session = await seedRunningMockAgentWorkspace({
+      repoPrefix: "busy-slash-clear-",
+      title: "Still working",
+      model: "five-minute-stream",
+      initialPrompt: "Keep the original turn running.",
+    });
+    try {
+      await openAgentRoute(page, session);
+      await runClientSlashCommand(page, "/clear");
+      await expect(
+        page.getByRole("alert").filter({
+          hasText:
+            "Wait for this agent to finish its work before archiving it.",
+        }),
+      ).toBeVisible();
+      await expect(
+        page
+          .getByTestId(`workspace-tab-agent_${session.agentId}`)
+          .filter({ visible: true }),
+      ).toHaveAttribute("aria-selected", "true");
+      const state = await session.client.fetchAgent({
+        agentId: session.agentId,
+      });
+      expect(state?.agent.status).toBe("running");
+      expect(state?.agent.archivedAt).toBeFalsy();
+    } finally {
+      await session.cleanup();
+    }
+  });
+
+  test("slash clear keeps a paused queue in its original chat", async ({ page }) => {
+    const session = await seedRunningMockAgentWorkspace({
+      repoPrefix: "queued-slash-clear-",
+      title: "Paused follow-up",
+      model: "five-minute-stream",
+      initialPrompt: "Keep the first turn running until the queue is filled.",
+    });
+    const followUp = "Preserve this queued follow-up.";
+    try {
+      await session.client.sendAgentMessage(session.agentId, followUp, {
+        activeTurnBehavior: "queue",
+      });
+      await session.client.cancelAgent(session.agentId);
+      await session.client.waitForFinish(session.agentId, 15_000);
+      await openAgentRoute(page, session);
+      await expect(queuePausedNotice(page)).toBeVisible();
+      await runClientSlashCommand(page, "/clear");
+      await expect(
+        page.getByRole("alert").filter({
+          hasText: "Send or remove queued messages before archiving this agent.",
+        }),
+      ).toBeVisible();
+      await expectWorkspaceTabVisible(page, session.agentId);
+      await expect(queuedRow(page, followUp)).toBeVisible();
+      const state = await session.client.fetchAgent({ agentId: session.agentId });
+      expect(state?.agent.archivedAt).toBeFalsy();
+    } finally {
+      await session.cleanup();
+    }
   });
 });

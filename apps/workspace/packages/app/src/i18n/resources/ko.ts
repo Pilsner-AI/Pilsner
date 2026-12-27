@@ -234,6 +234,8 @@ export const ko: TranslationResources = {
       removeReview: "리뷰 첨부 제거",
     },
     errors: {
+      archiveCommandBusy: "이 에이전트가 작업을 마친 후에 보관하세요.",
+      archiveCommandQueued: "이 에이전트를 보관하기 전에 대기 중인 메시지를 보내거나 삭제하세요.",
       removePluginCommandAttachments: "/{{command}} 명령을 실행하려면 첨부 파일을 제거하세요.",
       failedToSend: "메시지를 보내지 못했습니다",
       failedToCreateAgent: "에이전트를 생성하지 못했습니다",

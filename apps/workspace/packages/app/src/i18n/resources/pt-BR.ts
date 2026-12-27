@@ -235,6 +235,8 @@ export const ptBR: TranslationResources = {
       removeReview: "Remover anexo de revisão",
     },
     errors: {
+      archiveCommandBusy: "Aguarde este agente terminar o trabalho antes de arquivá-lo.",
+      archiveCommandQueued: "Envie ou remova as mensagens na fila antes de arquivar este agente.",
       removePluginCommandAttachments: "Remova os anexos para executar /{{command}}.",
       failedToSend: "Falha ao enviar mensagem",
       failedToCreateAgent: "Falha ao criar agente",

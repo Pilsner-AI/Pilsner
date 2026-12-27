@@ -235,6 +235,8 @@ export const ja: TranslationResources = {
       removeReview: "レビュー添付ファイルを削除",
     },
     errors: {
+      archiveCommandBusy: "このエージェントの作業が終わってからアーカイブしてください。",
+      archiveCommandQueued: "このエージェントをアーカイブする前に、待機中のメッセージを送信するか削除してください。",
       removePluginCommandAttachments: "/{{command}} を実行するには添付ファイルを削除してください。",
       failedToSend: "メッセージの送信に失敗しました",
       failedToCreateAgent: "エージェントの作成に失敗しました",

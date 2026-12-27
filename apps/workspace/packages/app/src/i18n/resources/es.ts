@@ -235,6 +235,8 @@ export const es: TranslationResources = {
       removeReview: "Eliminar archivo adjunto de reseña",
     },
     errors: {
+      archiveCommandBusy: "Espera a que este agente termine su trabajo antes de archivarlo.",
+      archiveCommandQueued: "Envía o elimina los mensajes en cola antes de archivar este agente.",
       removePluginCommandAttachments: "Quita los archivos adjuntos para ejecutar /{{command}}.",
       failedToSend: "No se pudo enviar el mensaje",
       failedToCreateAgent: "No se pudo crear el agente",

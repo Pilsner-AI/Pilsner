@@ -232,6 +232,8 @@ export const en = {
       removeReview: "Remove review attachment",
     },
     errors: {
+      archiveCommandBusy: "Wait for this agent to finish its work before archiving it.",
+      archiveCommandQueued: "Send or remove queued messages before archiving this agent.",
       removePluginCommandAttachments: "Remove attachments to run /{{command}}.",
       failedToSend: "Failed to send message",
       failedToCreateAgent: "Failed to create agent",

@@ -236,6 +236,8 @@ export const fr: TranslationResources = {
       removeReview: "Retirer la revue jointe",
     },
     errors: {
+      archiveCommandBusy: "Attendez que cet agent termine son travail avant de l’archiver.",
+      archiveCommandQueued: "Envoyez ou supprimez les messages en attente avant d’archiver cet agent.",
       removePluginCommandAttachments: "Retirez les pièces jointes pour exécuter /{{command}}.",
       failedToSend: "Impossible d’envoyer le message",
       failedToCreateAgent: "Impossible de créer l’agent",

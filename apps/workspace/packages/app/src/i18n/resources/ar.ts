@@ -234,6 +234,8 @@ export const ar: TranslationResources = {
       removeReview: "إزالة مرفق المراجعة",
     },
     errors: {
+      archiveCommandBusy: "انتظر حتى ينتهي هذا الوكيل من عمله قبل أرشفته.",
+      archiveCommandQueued: "أرسل الرسائل الموجودة في قائمة الانتظار أو احذفها قبل أرشفة هذا الوكيل.",
       removePluginCommandAttachments: "أزل المرفقات لتشغيل الأمر /{{command}}.",
       failedToSend: "فشل في إرسال الرسالة",
       failedToCreateAgent: "فشل في إنشاء الوكيل",

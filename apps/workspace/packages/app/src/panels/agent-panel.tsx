@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { LoadingState } from "@/components/ui/loading-state";
 import type { DaemonClient, DaemonHelloRejection } from "@getpaseo/client/internal/daemon-client";
+import { isAgentBusy } from "@getpaseo/protocol/agent-state-bucket";
 import type { TFunction } from "i18next";
 import SquarePen from "lucide-react-native/icons/square-pen";
 import React, {
@@ -70,6 +71,7 @@ import {
   type AgentScreenReadySyncState,
 } from "@/hooks/use-agent-screen-state-machine";
 import { useArchiveAgent } from "@/hooks/use-archive-agent";
+import { useHostFeature } from "@/runtime/host-features";
 import { useWorkspaceArchiveUndoRestoringAgent } from "@/workspace/archive-undo";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { useContainerWidthBelow } from "@/hooks/use-container-width";
@@ -1916,6 +1918,31 @@ function AgentComposer({
   );
 }
 
+function useSlashArchiveCheck(serverId: string) {
+  const { t } = useTranslation();
+  const supportsQueue = useHostFeature(serverId, "agentMessageQueue");
+  return useCallback(
+    async (agent: Agent) => {
+      if (
+        agent.status === "initializing" ||
+        isAgentBusy(agent) ||
+        agent.pendingPermissions.length
+      ) {
+        throw new Error(t("composer.errors.archiveCommandBusy"));
+      }
+      const client = useSessionStore.getState().sessions[serverId]?.client;
+      if (
+        supportsQueue &&
+        client &&
+        (await client.listAgentQueue(agent.id)).items.length
+      ) {
+        throw new Error(t("composer.errors.archiveCommandQueued"));
+      }
+    },
+    [serverId, supportsQueue, t],
+  );
+}
+
 /** A workspace tab's composer: `/exit` and `/clear` close or retarget the tab. */
 function PaneAgentComposer(props: AgentComposerProps) {
   const { agentId, serverId, cwd } = props;
@@ -1924,9 +1951,14 @@ function PaneAgentComposer(props: AgentComposerProps) {
   const openInSidePane = useSettings((settings) => settings.openInSidePane);
   const { workspaceId, tabId, retargetCurrentTab } = paneContext;
   const { archiveAgent } = useArchiveAgent();
+  const checkSlashArchive = useSlashArchiveCheck(serverId);
   const closeWorkspaceTab = useWorkspaceLayoutStore((state) => state.closeTab);
-  const hideWorkspaceAgent = useWorkspaceLayoutStore((state) => state.hideAgent);
-  const unpinWorkspaceAgent = useWorkspaceLayoutStore((state) => state.unpinAgent);
+  const hideWorkspaceAgent = useWorkspaceLayoutStore(
+    (state) => state.hideAgent,
+  );
+  const unpinWorkspaceAgent = useWorkspaceLayoutStore(
+    (state) => state.unpinAgent,
+  );
   const workspaceAttachmentScopeKey = useWorkspaceAttachmentScopeKey({
     serverId,
     cwd,
@@ -1943,7 +1975,10 @@ function PaneAgentComposer(props: AgentComposerProps) {
       }
       openWorkspaceChanges({
         isCompact: isCompactFormFactor,
-        workspaceKey: buildWorkspaceTabPersistenceKey({ serverId, workspaceId }),
+        workspaceKey: buildWorkspaceTabPersistenceKey({
+          serverId,
+          workspaceId,
+        }),
         preferences: openInSidePane,
       });
     },
@@ -1952,32 +1987,40 @@ function PaneAgentComposer(props: AgentComposerProps) {
 
   const handleClientSlashCommand = useCallback(
     async (command: ClientSlashCommand) => {
-      const agent = resolveChatAgentFromSession(useSessionStore.getState(), serverId, agentId);
+      const agent = resolveChatAgentFromSession(
+        useSessionStore.getState(),
+        serverId,
+        agentId,
+      );
       if (!agent) {
         throw new Error("Agent not found");
       }
 
-      const workspaceKey = buildWorkspaceTabPersistenceKey({ serverId, workspaceId });
-      if (workspaceKey) {
-        unpinWorkspaceAgent(workspaceKey, agentId);
-        hideWorkspaceAgent(workspaceKey, agentId);
-      }
-
-      if (command.kind === "replace-agent-with-draft") {
-        retargetCurrentTab({
-          kind: "draft",
-          draftId: generateDraftId(),
-          setup: buildDraftAgentSetup(agent),
-        });
-      } else if (workspaceKey) {
-        closeWorkspaceTab(workspaceKey, tabId);
-      }
-
-      await archiveAgent({ serverId, agentId });
+      const workspaceKey = buildWorkspaceTabPersistenceKey({
+        serverId,
+        workspaceId,
+      });
+      await checkSlashArchive(agent);
+      await archiveAgent({ serverId, agentId }, () => {
+        if (command.kind === "replace-agent-with-draft") {
+          retargetCurrentTab({
+            kind: "draft",
+            draftId: generateDraftId(),
+            setup: buildDraftAgentSetup(agent),
+          });
+        } else if (workspaceKey) {
+          closeWorkspaceTab(workspaceKey, tabId);
+        }
+        if (workspaceKey) {
+          unpinWorkspaceAgent(workspaceKey, agentId);
+          hideWorkspaceAgent(workspaceKey, agentId);
+        }
+      });
     },
     [
       agentId,
       archiveAgent,
+      checkSlashArchive,
       closeWorkspaceTab,
       hideWorkspaceAgent,
       retargetCurrentTab,
@@ -2015,28 +2058,42 @@ function EmbeddedAgentComposer({
 }) {
   const { agentId, serverId } = props;
   const workspaceId = useSessionStore(
-    (state) => resolveChatAgentFromSession(state, serverId, agentId)?.workspaceId ?? null,
+    (state) =>
+      resolveChatAgentFromSession(state, serverId, agentId)?.workspaceId ??
+      null,
   );
   const { archiveAgent } = useArchiveAgent();
+  const checkSlashArchive = useSlashArchiveCheck(serverId);
   const handleClientSlashCommand = useCallback(
     async (command: ClientSlashCommand) => {
-      const agent = resolveChatAgentFromSession(useSessionStore.getState(), serverId, agentId);
+      const agent = resolveChatAgentFromSession(
+        useSessionStore.getState(),
+        serverId,
+        agentId,
+      );
       if (!agent) {
         throw new Error("Agent not found");
       }
-      if (command.kind === "replace-agent-with-draft") {
-        if (!agent.workspaceId) {
-          throw new Error("This agent has no workspace to start a draft in");
-        }
-        navigateToWorkspace({
-          serverId,
-          workspaceId: agent.workspaceId,
-          target: { kind: "draft", draftId: generateDraftId(), setup: buildDraftAgentSetup(agent) },
-        });
+      const workspaceId = agent.workspaceId;
+      if (command.kind === "replace-agent-with-draft" && !workspaceId) {
+        throw new Error("This agent has no workspace to start a draft in");
       }
-      await archiveAgent({ serverId, agentId });
+      await checkSlashArchive(agent);
+      await archiveAgent({ serverId, agentId }, () => {
+        if (command.kind === "replace-agent-with-draft" && workspaceId) {
+          navigateToWorkspace({
+            serverId,
+            workspaceId,
+            target: {
+              kind: "draft",
+              draftId: generateDraftId(),
+              setup: buildDraftAgentSetup(agent),
+            },
+          });
+        }
+      });
     },
-    [agentId, archiveAgent, serverId],
+    [agentId, archiveAgent, checkSlashArchive, serverId],
   );
 
   // The composer's own Cmd+L handler runs only once this embed owns the keys, which a screen

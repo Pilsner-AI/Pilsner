@@ -461,25 +461,37 @@ export function usePendingArchiveAgentIds(serverId: string): ReadonlySet<string>
 }
 
 /**
- * Archives an agent: hides it right away, then asks the daemon, and puts it back if that fails.
+ * Archives an agent optimistically, or waits for confirmation when the caller must retarget its tab.
  */
 export async function archiveAgent(
   queryClient: QueryClient,
   input: ArchiveAgentInput,
+  onConfirmedBeforeSnapshot?: () => void,
 ): Promise<void> {
+  const request = async ({ serverId, agentId }: ArchiveAgentInput) => {
+    const client = useSessionStore.getState().sessions[serverId]?.client;
+    if (!client) throw new Error(i18n.t("common.errors.daemonClientUnavailable"));
+    return await client.archiveAgent(agentId);
+  };
+
+  if (onConfirmedBeforeSnapshot) {
+    const result = await request(input);
+    onConfirmedBeforeSnapshot();
+    applyArchivedAgentCloseResults({
+      queryClient,
+      serverId: input.serverId,
+      results: [{ agentId: input.agentId, archivedAt: result.archivedAt }],
+    });
+    return;
+  }
+
   const options: MutationOptions<
     { archivedAt: string },
     Error,
     ArchiveAgentInput,
     ArchiveAgentMutationContext
   > = {
-    mutationFn: async (variables) => {
-      const client = useSessionStore.getState().sessions[variables.serverId]?.client ?? null;
-      if (!client) {
-        throw new Error(i18n.t("common.errors.daemonClientUnavailable"));
-      }
-      return await client.archiveAgent(variables.agentId);
-    },
+    mutationFn: request,
     onMutate: (variables) => {
       const context: ArchiveAgentMutationContext = {
         agent: getStoredAgentSnapshot(variables),
@@ -536,7 +548,8 @@ export function useArchiveAgent() {
   const pendingQuery = useArchiveAgentPendingQuery();
 
   const archive = useCallback(
-    (input: ArchiveAgentInput): Promise<void> => archiveAgent(queryClient, input),
+    (input: ArchiveAgentInput, onConfirmedBeforeSnapshot?: () => void): Promise<void> =>
+      archiveAgent(queryClient, input, onConfirmedBeforeSnapshot),
     [queryClient],
   );
 

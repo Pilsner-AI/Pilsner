@@ -235,6 +235,8 @@ export const ru: TranslationResources = {
       removeReview: "Удалить вложение проверки",
     },
     errors: {
+      archiveCommandBusy: "Дождитесь завершения работы агента, прежде чем архивировать его.",
+      archiveCommandQueued: "Отправьте или удалите сообщения из очереди, прежде чем архивировать агента.",
       removePluginCommandAttachments: "Чтобы выполнить /{{command}}, удалите вложения.",
       failedToSend: "Не удалось отправить сообщение",
       failedToCreateAgent: "Не удалось создать агента.",
