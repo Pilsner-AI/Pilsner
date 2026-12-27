@@ -22,6 +22,7 @@ const require = createRequire(process.env.PILSNER_WORKSPACE_DEPS
 const { chromium, expect } = require("@playwright/test");
 const interrupt = process.argv[4] === "--rewind-interrupt-only";
 const rewindOnly = process.argv[4] === "--rewind-only" || interrupt;
+const subagentsOnly = process.argv[4] === "--subagents-only";
 const fixtures = fileURLToPath(new URL("../../../tests/", import.meta.url));
 const root = mkdtempSync(join(tmpdir(), "pilsner-real-claude-"));
 const home = join(root, "host");
@@ -53,6 +54,10 @@ try {
   writeFileSync(join(project, "docs/architecture.md"), "A local index reads a directory of plot records.\n");
   writeFileSync(join(project, "package.json"), '{"name":"orchard-fixture","private":true}\n');
   copyFileSync(join(fixtures, "claude_loopback_inspect.js"), join(project, "inspect-project.js"));
+  if (subagentsOnly) {
+    copyFileSync(join(fixtures, "claude_loopback_workflow_row.js"), join(project, "workflow-row.js"));
+    writeFileSync(join(root, "observer-password"), "fixture-observer-only\n", { mode: 0o600 });
+  }
   model = spawn("/usr/bin/python3", ["-B", join(fixtures, "claude_loopback_model.py"), root],
     { env, stdio: ["ignore", "pipe", "inherit"] });
   const lines = createInterface({ input: model.stdout });
@@ -65,6 +70,7 @@ try {
   }
   writeFileSync(join(home, "config.json"), JSON.stringify({
     listen: "127.0.0.1:0", relayEnabled: false,
+    ...(subagentsOnly ? { passwordFile: join(root, "observer-password") } : {}),
     providers: {
       ...Object.fromEntries(["codex", "copilot", "omp", "opencode", "pi"].map(
         name => [name, { disabled: true, probe: false }])),
@@ -85,9 +91,9 @@ try {
   const endpoint = snapshot();
   const { id: workspaceId } = cli("workspace", "create", project, "--name", "Orchard");
   browser = await chromium.launch({ channel: "chrome", headless: true });
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 },
+  let context = await browser.newContext({ viewport: { width: 1440, height: 900 },
     locale: "en-US", serviceWorkers: "block" });
-  const { page } = await desktopOwner(context, endpoint, snapshot, cli);
+  let { page } = await desktopOwner(context, endpoint, snapshot, cli);
   page.on("websocket", socket => socket.on("framereceived", ({ payload }) => {
     if (typeof payload !== "string") return;
     const frame = JSON.parse(payload).message;
@@ -200,7 +206,95 @@ try {
     }
   }
 
-  if (process.argv[4] !== "--inspect-only" && !rewindOnly) {
+  if (subagentsOnly) {
+    const create = title => rpc("agent.create", { workspaceId, provider: "claude", model: "haiku", title }).id;
+    const workflowId = create("Native workflow lifecycle");
+    const agentId = create("Native Agent child");
+    const track = () => page.getByTestId("subagents-track-header").filter({ visible: true });
+    const reopen = async id => {
+      await context.close();
+      context = await browser.newContext({ viewport: { width: 1440, height: 900 },
+        locale: "en-US", serviceWorkers: "block" });
+      ({ page } = await desktopOwner(context, endpoint, snapshot, cli));
+      await page.goto(base);
+      await page.getByTestId(`sidebar-workspace-row-${endpoint.serverId}:${workspaceId}`)
+        .filter({ visible: true }).click({ timeout: 30_000 });
+      await open(id);
+    };
+    const openTrack = async () => {
+      await expect(track()).toBeVisible({ timeout: 30_000 });
+      if (await track().getAttribute("aria-expanded") !== "true") await track().click();
+    };
+    const completedRow = async (title, marker, prompt = null) => {
+      await openTrack();
+      const row = page.getByTestId(/^subagents-track-row-/).filter({
+        has: page.getByText(title, { exact: true }),
+      });
+      await expect(row).toHaveCount(1);
+      await expect(row.getByRole("progressbar")).toHaveCount(0, { timeout: 35_000 });
+      await row.click();
+      const panel = page.getByTestId("provider-subagent-panel").filter({
+        has: page.getByTestId("assistant-message").filter({ hasText: marker }),
+        visible: true,
+      });
+      await expect(panel).toBeVisible();
+      await expect(panel.getByTestId("assistant-message").filter({ hasText: marker })).toBeVisible();
+      await expect(panel.getByRole("textbox")).toHaveCount(0);
+      if (prompt) {
+        await expect(panel.getByTestId("user-message").filter({ hasText: prompt })).toBeVisible();
+      } else {
+        await expect(panel.getByTestId("provider-subagent-pane-subtitle")).toHaveText("Workflow");
+      }
+    };
+    const verifyObserver = (id, other, marker) => {
+      execFileSync("/usr/bin/python3", ["-B", join(fixtures, "claude_child_scope_probe.py"),
+        endpoint.listen, join(root, "observer-password"), id, other, marker], { env, timeout: 15_000 });
+    };
+    const workflowTitle = "Verify the Orchard workflow lifecycle";
+    const workflowMarker = "ORCHARD_WORKFLOW_ROW_OK";
+    const childTitle = "orchard_sentinel";
+    const childMarker = "ORCHARD_NATIVE_CHILD_SENTINEL";
+    await open(workflowId);
+    rpc("agent.send", { id: workflowId, prompt: "CLAUDE_FIXTURE_WORKFLOW_ROW" });
+    await page.getByRole("button", { name: "Allow once", exact: true }).click({ timeout: 25_000 });
+    await openTrack();
+    const running = page.getByTestId(/^subagents-track-row-/).filter({
+      has: page.getByText(workflowTitle, { exact: true }),
+    });
+    await expect(running.getByRole("progressbar")).toBeVisible({ timeout: 20_000 });
+    writeFileSync(join(root, "release-workflow"), "release\n");
+    await expect(message(page, "ORCHARD_WORKFLOW_DONE")).toBeVisible({ timeout: 35_000 });
+    await expect(message(page, workflowMarker)).toHaveCount(0);
+    await page.getByTestId("subagents-track-header-panel-backdrop").click({ position: { x: 10, y: 10 } });
+    const summaries = page.getByTestId("turn-summary");
+    for (const summary of await summaries.all()) {
+      if (await summary.getAttribute("aria-expanded") !== "true") await summary.click();
+    }
+    const parentTool = page.getByTestId("tool-call-badge").filter({
+      has: page.getByText("Workflow", { exact: true }),
+    });
+    await expect(parentTool).toHaveCount(1);
+    await expect(page.getByTestId("tool-call-badge").filter({ hasText: "Task Notification" })).toHaveCount(0);
+    await completedRow(workflowTitle, workflowMarker);
+
+    await reopen(agentId);
+    rpc("agent.send", { id: agentId, prompt: "CLAUDE_FIXTURE_AGENT_PARENT" });
+    await expect(message(page, "ORCHARD_AGENT_DONE")).toBeVisible({ timeout: 35_000 });
+    await expect(message(page, childMarker)).toHaveCount(0);
+    await completedRow(childTitle, childMarker, "CLAUDE_FIXTURE_AGENT_CHILD");
+    await page.getByTestId("parent-agent-callout-open").filter({ visible: true }).click();
+    await expect(message(page, "ORCHARD_AGENT_DONE")).toBeVisible();
+    cli("daemon", "restart", "--listen", endpoint.listen, "--web", web, "--timeout", "30");
+    verifyObserver(workflowId, agentId, workflowMarker);
+    verifyObserver(agentId, workflowId, childMarker);
+    await reopen(workflowId);
+    await completedRow(workflowTitle, workflowMarker);
+    await reopen(agentId);
+    await completedRow(childTitle, childMarker, "CLAUDE_FIXTURE_AGENT_CHILD");
+    console.log("PASS: native workflow lifecycle and structured report, native Agent child history, scope checks and restart");
+  }
+
+  if (process.argv[4] !== "--inspect-only" && !rewindOnly && !subagentsOnly) {
     const { id } = rpc("agent.create", { workspaceId, provider: "claude", model: "haiku",
       modeId: "plan", title: "Native plan review" });
     await open(id);
@@ -253,7 +347,7 @@ try {
     console.log("PASS: Chromium rejected and approved native plans, edited README only after approval, and reopened both resolved plans after daemon restart");
   }
 
-  if (process.argv[4] !== "--plan-only" && !rewindOnly) {
+  if (process.argv[4] !== "--plan-only" && !rewindOnly && !subagentsOnly) {
     const { id } = rpc("agent.create", { workspaceId, provider: "claude", model: "haiku",
       title: "Native project inspection" });
     await open(id);

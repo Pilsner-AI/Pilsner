@@ -69,6 +69,7 @@ pub struct Session {
     claude_private_tools: HashSet<String>,
     claude_question_snapshots: HashSet<String>,
     claude_workflows: crate::claude_workflows::Workflows,
+    claude_subagents: crate::claude_subagents::Subagents,
 }
 
 enum CodexSetup {
@@ -239,6 +240,7 @@ impl Session {
             claude_private_tools: HashSet::new(),
             claude_question_snapshots: HashSet::new(),
             claude_workflows: Default::default(),
+            claude_subagents: Default::default(),
         }
     }
 
@@ -1287,6 +1289,17 @@ impl Session {
             && self
                 .claude_workflows
                 .route(root, frame, &self.request, &mut next.events)
+        {
+            if matched && kind == "assistant" && frame["parent_tool_use_id"].is_null() {
+                self.claude_assistant_text(frame, next);
+            }
+            return Ok(None);
+        }
+        if let Some(root) = self
+            .session_id
+            .as_deref()
+            .or(self.request.session_id.as_deref())
+            && self.claude_subagents.route(root, frame, &mut next.events)
         {
             if matched && kind == "assistant" && frame["parent_tool_use_id"].is_null() {
                 self.claude_assistant_text(frame, next);

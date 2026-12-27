@@ -32,6 +32,10 @@ enum Update<'a> {
     WorkflowStarted {
         description: &'a str,
     },
+    ClaudeAgentStarted {
+        name: &'a str,
+        prompt: &'a str,
+    },
     TurnStarted {
         turn_id: &'a str,
     },
@@ -130,10 +134,24 @@ impl Child {
     }
 
     fn descriptor(&self) -> Value {
+        let native_agent = self
+            .description
+            .as_deref()
+            .and_then(|text| text.strip_prefix('\u{1}'));
+        let (title, description, subtitle) = if let Some(name) = native_agent {
+            (name.to_owned(), None, Some("Claude subagent"))
+        } else if self.provider == "claude" {
+            (
+                "Workflow".into(),
+                self.description.as_deref(),
+                Some("Workflow"),
+            )
+        } else {
+            (format!("Codex subagent {}", self.position), None, None)
+        };
         json!({
             "id":self.id,"parentAgentId":self.owner,"parentSubagentId":self.parent,
-            "provider":self.provider,"title":if self.provider == "claude" { "Workflow".into() } else { format!("Codex subagent {}",self.position) },
-            "description":self.description,"status":self.status,
+            "provider":self.provider,"title":title,"description":description,"subtitle":subtitle,"status":self.status,
             "createdAt":self.created,"updatedAt":self.updated,"toolCallId":self.call,
         })
     }
@@ -187,15 +205,15 @@ impl Store {
             "Provider child conflicts with a managed session"
         );
         let root = thread_key(&session);
-        ensure!(
-            provider != "claude" || event.parent_thread_id == session,
-            "Invalid workflow parent"
-        );
         let (parent_child, depth) = if event.parent_thread_id == session {
             (None, 1)
         } else {
             let parent = by_thread(&tx, &thread_key(event.parent_thread_id))?
-                .filter(|parent| parent.owner == parent_agent_id && parent.root.as_slice() == root)
+                .filter(|parent| {
+                    parent.owner == parent_agent_id
+                        && parent.root.as_slice() == root
+                        && parent.provider == provider
+                })
                 .context("Provider child parent has not been observed")?;
             (Some(parent.id), parent.depth + 1)
         };
@@ -214,14 +232,25 @@ impl Store {
                 apply(&tx, &child, event.update, &mut updates)?;
             }
             None => {
-                let description = match (provider, event.update) {
-                    ("codex", Update::Started) => None,
+                let (description, prompt) = match (provider, event.update) {
+                    ("codex", Update::Started) => (None, None),
                     ("claude", Update::WorkflowStarted { description })
-                        if !description.trim().is_empty()
+                        if parent_child.is_none()
+                            && !description.trim().is_empty()
                             && description.len() <= 256
                             && !description.chars().any(char::is_control) =>
                     {
-                        Some(description)
+                        (Some(description.to_owned()), None)
+                    }
+                    ("claude", Update::ClaudeAgentStarted { name, prompt })
+                        if token(name)
+                            && !prompt.trim().is_empty()
+                            && prompt.len() <= MAX_TEXT
+                            && !prompt.contains('\0') =>
+                    {
+                        // Workflow descriptions reject control characters. Reserve this prefix
+                        // for native Agent labels without changing the existing table.
+                        (Some(format!("\u{1}{name}")), Some(prompt))
                     }
                     _ => anyhow::bail!("Provider child has not started"),
                 };
@@ -242,6 +271,14 @@ impl Store {
                 )?;
                 let child = by_thread(&tx, &thread)?.context("Provider child was not stored")?;
                 updates.push(json!({"kind":"upsert","subagent":child.descriptor()}));
+                if let Some(text) = prompt {
+                    append_rows(
+                        &tx,
+                        &child,
+                        vec![json!({"type":"user_message","text":text})],
+                        &mut updates,
+                    )?;
+                }
             }
         }
         tx.commit()?;
@@ -418,7 +455,10 @@ fn apply(
             }
         }
         _ if child.status != "running" => {}
-        Update::Started | Update::WorkflowStarted { .. } | Update::TurnStarted { .. } => {}
+        Update::Started
+        | Update::WorkflowStarted { .. }
+        | Update::ClaudeAgentStarted { .. }
+        | Update::TurnStarted { .. } => {}
         Update::Status { status } => {
             if status.wire() != child.status {
                 update_status(tx, child, status.wire(), updates)?;

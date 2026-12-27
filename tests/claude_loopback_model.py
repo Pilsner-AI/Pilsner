@@ -85,6 +85,46 @@ def reply(document, root, number, tools):
                 "file_path": str(project / "qa.txt"), "content": "CLAUDE_NATIVE_CHECKPOINT\n"}), results
         assert not results[-1][1], results[-1]
         answer = marker
+    elif marker == "CLAUDE_FIXTURE_WORKFLOW_ROW":
+        if "Workflow" not in names:
+            return marker, tool_call(number, "Workflow", {
+                "scriptPath": str(project / "workflow-row.js"), "args": "{}"}), results
+        deadline = time.monotonic() + 45
+        while not results[-1][1] and time.monotonic() < deadline:
+            journals = (root / "config" / "projects").glob("*/*/subagents/workflows/*/journal.jsonl")
+            if any("ORCHARD_WORKFLOW_ROW_OK" in journal.read_text() for journal in journals):
+                break
+            time.sleep(0.1)
+        else:
+            return marker, {"type": "text", "text": "ORCHARD_WORKFLOW_FAILED"}, results
+        answer = "ORCHARD_WORKFLOW_DONE"
+    elif marker == "CLAUDE_FIXTURE_WORKFLOW_ROW_CHILD":
+        deadline = time.monotonic() + 35
+        while not (root / "release-workflow").exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        assert (root / "release-workflow").exists(), "Browser did not release the workflow"
+        if "StructuredOutput" in tools and "StructuredOutput" not in names:
+            return marker, tool_call(number, "StructuredOutput", {"marker": "ORCHARD_WORKFLOW_ROW_OK"}), results
+        answer = '{"marker":"ORCHARD_WORKFLOW_ROW_OK"}'
+    elif marker == "CLAUDE_FIXTURE_AGENT_PARENT":
+        if "Agent" not in names and "Task" not in names:
+            tool = "Agent" if "Agent" in tools else "Task"
+            return marker, tool_call(number, tool, {
+                "description": "Orchard sentinel child", "name": "orchard_sentinel",
+                "subagent_type": "Explore",
+                "prompt": "CLAUDE_FIXTURE_AGENT_CHILD: Reply with ORCHARD_NATIVE_CHILD_SENTINEL.",
+            }), results
+        deadline = time.monotonic() + 25
+        while not results[-1][1] and time.monotonic() < deadline:
+            files = (root / "config" / "projects").glob("*/*/subagents/agent-*.jsonl")
+            if any("ORCHARD_NATIVE_CHILD_SENTINEL" in path.read_text() for path in files):
+                break
+            time.sleep(0.1)
+        else:
+            return marker, {"type": "text", "text": "ORCHARD_AGENT_FAILED"}, results
+        answer = "ORCHARD_AGENT_DONE"
+    elif marker == "CLAUDE_FIXTURE_AGENT_CHILD":
+        answer = "ORCHARD_NATIVE_CHILD_SENTINEL"
     elif marker == "CLAUDE_FIXTURE_INSPECT":
         if "Workflow" not in names:
             return marker, tool_call(number, "Workflow", {

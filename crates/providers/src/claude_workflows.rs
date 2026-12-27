@@ -38,6 +38,13 @@ fn token(value: &Value) -> Option<&str> {
 }
 
 impl Task {
+    fn parent_card(&self, status: &str) -> ProviderEvent {
+        ProviderEvent::Native {
+            kind: "claude_workflow_card".into(),
+            payload: serde_json::json!({"callId":self.call,"status":status}),
+        }
+    }
+
     fn event(&self, task: &str, update: ProviderChildUpdate) -> ProviderEvent {
         ProviderEvent::ChildObserved {
             observation: ProviderChildObservation {
@@ -123,6 +130,7 @@ impl Workflows {
                     description: description.into(),
                 },
             ));
+            events.push(task.parent_card("running"));
             self.tasks.insert(key.into(), task);
         }
         if workflow_result
@@ -159,6 +167,12 @@ impl Workflows {
                 events.push(task.event(key, ProviderChildUpdate::TextDelta { text }));
             }
             events.push(task.event(key, ProviderChildUpdate::Status { status }));
+            events.push(task.parent_card(match status {
+                ProviderChildStatus::Completed => "completed",
+                ProviderChildStatus::Failed => "failed",
+                ProviderChildStatus::Cancelled => "canceled",
+                ProviderChildStatus::Running => unreachable!(),
+            }));
         }
         private
     }
@@ -271,11 +285,18 @@ fn report(path: &Path) -> Option<String> {
                 started.insert((agent.to_owned(), key.to_owned()));
             }
             Some("result") if started.remove(&(agent.to_owned(), key.to_owned())) => {
-                let Some(result) = row["result"]
-                    .as_str()
-                    .filter(|s| !s.trim().is_empty() && !s.contains('\0'))
-                else {
-                    continue;
+                let structured;
+                let result = match &row["result"] {
+                    Value::String(result)
+                        if !result.trim().is_empty() && !result.contains('\0') =>
+                    {
+                        result.as_str()
+                    }
+                    result @ (Value::Object(_) | Value::Array(_)) => {
+                        structured = serde_json::to_string_pretty(result).ok()?;
+                        structured.as_str()
+                    }
+                    _ => continue,
                 };
                 if text.len() + result.len() + 2 > MAX_REPORT {
                     return None;

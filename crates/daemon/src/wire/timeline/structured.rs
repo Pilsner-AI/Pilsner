@@ -9,6 +9,19 @@ pub(super) fn item(data: &Value, provider: &str) -> Option<Value> {
     let kind = data["kind"].as_str()?;
     let payload = &data["payload"];
     match kind {
+        "claude_workflow_card" if provider == "claude" => {
+            let status = payload["status"].as_str()?;
+            if !matches!(status, "running" | "completed" | "failed" | "canceled") {
+                return None;
+            }
+            tool(
+                provider,
+                &payload["callId"],
+                "Workflow",
+                status,
+                json!({"type":"plain_text","label":"Workflow"}),
+            )
+        }
         "codex_context_compaction" if provider == "codex" => {
             let status = payload["status"].as_str()?;
             matches!(status, "loading" | "completed")
