@@ -1,5 +1,14 @@
 # Integration evidence
 
+## 2026-12-27 UTC: Android Metro dependency repair
+
+- Rebuilt the ignored `@getpaseo/highlight/dist` output in the guarded SSD
+  slot with `npm run build:highlight`.
+- A fresh Metro start reached `packager-status:running` without the prior
+  highlight resolution error. The Android emulator exited before pairing
+  could be rerun, so no pairing qualification is claimed.
+- Evidence: [mobile pairing dependency repair](evidence/mobile-pairing-dependency-fix.md).
+
 ## 2026-12-27 UTC: desktop and native keyboard parity closure
 
 - Qualified the native keyboard source contract: 29 native/routing unit tests,

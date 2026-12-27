@@ -7,6 +7,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
+| M4.09 Android Metro dependency | Repaired locally | Desktop worker and coordinator | `@getpaseo/highlight/dist` was missing from the isolated build cache; `npm run build:highlight` restored it and Metro started cleanly. Pairing still needs a live current-source emulator run. See `docs/evidence/mobile-pairing-dependency-fix.md`. |
 | M3 keyboard native sources | Verified at source level | Coordinator | Native shortcut/routing, app configuration and Chromium adapter suites passed; physical iOS/Android remains separate. See `docs/evidence/keyboard-native-sources-20261227.md`. |
 | M3 Xcode editor target | Verified at contract level | Coordinator | 34 editor registry/runtime tests passed, including Xcode discovery and macOS launch argument construction. See `docs/evidence/desktop-xcode-target-20261227.md`. |
 | M0/M9 upstream vendor release scope | Excluded for Pilsner | Coordinator | Paseo-only EAS and npm Trusted Publishing headings are explicitly excluded with rationale in `docs/evidence/upstream-deployment-exclusions-20261227.md`; local native and Community distribution remain tracked separately. |
