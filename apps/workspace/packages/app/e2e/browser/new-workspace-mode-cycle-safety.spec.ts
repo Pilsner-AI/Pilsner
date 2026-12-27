@@ -58,20 +58,15 @@ async function recordSetAgentModeRequests(page: Page): Promise<{
   };
 }
 
-async function seedCodexDefaultPreferences(page: Page): Promise<void> {
+async function seedMockModePreferences(page: Page): Promise<void> {
   await page.addInitScript(
     ({ preferencesKey }) => {
       localStorage.setItem(
         preferencesKey,
         JSON.stringify({
-          provider: "codex",
+          provider: "mock",
           providerPreferences: {
-            codex: {
-              model: "gpt-5.4-mini",
-              mode: "auto",
-              thinkingByModel: { "gpt-5.4-mini": "low" },
-            },
-            mock: { model: "ten-second-stream" },
+            mock: { model: "ten-second-stream", mode: "load-test" },
           },
         } satisfies FormPreferences),
       );
@@ -101,23 +96,23 @@ test.describe("New Workspace mode cycle safety", () => {
   // must shadow a backgrounded composer's handler.
   test("Shift+Tab in New Workspace never changes a backgrounded agent's mode", async ({ page }) => {
     const seeded = await seedWorkspace({ repoPrefix: "mode-cycle-safety-" });
-    await seedCodexDefaultPreferences(page);
+    await seedMockModePreferences(page);
     const modeRequests = await recordSetAgentModeRequests(page);
 
     try {
       const agent = await seeded.client.createAgent({
-        provider: "codex",
+        provider: "mock",
         cwd: seeded.repoPath,
         workspaceId: seeded.workspaceId,
         title: "mode cycle safety e2e",
-        modeId: "auto",
-        model: "gpt-5.4-mini",
+        modeId: "load-test",
+        model: "ten-second-stream",
       });
 
       // Mount the live agent tab: its mode control registers a mode-cycle keyboard handler.
       await openAgentRoute(page, { workspaceId: seeded.workspaceId, agentId: agent.id });
       await expect(
-        page.getByRole("button", { name: "Select agent mode (Default permissions)" }),
+        page.getByRole("button", { name: "Select agent mode (Load test)" }),
       ).toBeVisible({ timeout: 30_000 });
 
       // Move to the New Workspace composer. The agent tab stays mounted in the background,
@@ -128,14 +123,18 @@ test.describe("New Workspace mode cycle safety", () => {
         projectDisplayName: seeded.projectDisplayName,
       });
 
-      await cycleNewWorkspaceMode(page, 6);
+      await cycleNewWorkspaceMode(page, 1);
+      await expect(
+        page.getByRole("button", { name: "Select agent mode (Approval test)" }),
+      ).toBeVisible();
+      await cycleNewWorkspaceMode(page, 5);
 
       // fetchAgents is a real daemon round-trip; once it resolves, any mode change the
       // presses would have triggered has already landed. Assert the running agent is
       // untouched — both its committed mode and on the wire — with no fixed sleep.
       const agents = await seeded.client.fetchAgents();
       const backgroundAgent = agents.entries.find((entry) => entry.agent.id === agent.id)?.agent;
-      expect(backgroundAgent?.currentModeId).toBe("auto");
+      expect(backgroundAgent?.currentModeId).toBe("load-test");
       expect(modeRequests.requestsForAgent(agent.id)).toEqual([]);
     } finally {
       await seeded.cleanup();
