@@ -11,10 +11,10 @@
 
 ## 2026-12-27 UTC: current beta candidate rebuild
 
-- Rebuilt the Linux candidate from `c813727e`; the seven-executable archive
+- Rebuilt the Linux candidate from `cb09612c`; the seven-executable archive
   passed executable and legal-file smoke checks.
-- Archive: `/srv/meshify-work/build/pilsner/release/pilsner-linux-x86_64-0.2.0-beta.3-c813727e.tar.gz`.
-- SHA-256: `de4ed4bc9e1b9007c40ff7ffa398ce837f3a16f26c4403901db2885c62a7522f`.
+- Archive: `/srv/meshify-work/build/pilsner/release/pilsner-linux-x86_64-0.2.0-beta.3-cb09612c.tar.gz`.
+- SHA-256: `19e212e529808f780ac97c0b5ddec58f8d0ee374d3106db19c3edc5e1758e032`.
 - The manifest remains non-publishable because eight parity rows and the
   native, external-integration and commercial qualification categories remain
   open.
