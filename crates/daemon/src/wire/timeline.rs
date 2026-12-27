@@ -79,9 +79,8 @@ fn item(ev: &Event, features: ItemCapabilities, provider: &str, log: bool) -> Op
         }
         "native" => log_activity::bundled_tool(data, provider, !log)
             .or_else(|| (!log).then(|| structured::item(data, provider)).flatten())?,
-        // Plain tool rows belong to the private activity projection. Native
-        // provider events are projected separately through structured/log activity.
-        "tool_call" if log => json!({
+        // Allow host-generated turn markers in chat; other plain tools stay in private activity.
+        "tool_call" if log || is_turn_marker(data) => json!({
             "type":"tool_call","callId":data["callId"],"name":data["name"],
             "status":data["status"],"detail":data["detail"],"error":data["error"]
         }),
@@ -136,6 +135,19 @@ fn item(ev: &Event, features: ItemCapabilities, provider: &str, log: bool) -> Op
             "toSessionId":data["toSessionId"],"context":data["context"]
         }),
         _ => return None,
+    })
+}
+
+fn is_turn_marker(data: &Value) -> bool {
+    data["callId"].as_str().is_some_and(|id| {
+        data["turnId"] == id
+            && data["clientMessageId"].is_string()
+            && data["status"] == "completed"
+            && data["detail"]["type"] == "plain_text"
+            && matches!(
+                data["name"].as_str(),
+                Some("heartbeat" | "agent_finished" | "agent_errored" | "agent_closed")
+            )
     })
 }
 /// Old clients can render the merged row, but reject its newer enum value.
