@@ -53,6 +53,7 @@ impl Catalog {
                         .filter(|mode| connector.modes.permits(id, Some(mode)))
                         .collect();
                     let mut default = None;
+                    let mut native_options = BTreeMap::new();
                     let models: BTreeMap<_, _> = row["models"]
                         .as_array()
                         .into_iter()
@@ -66,6 +67,23 @@ impl Catalog {
                             if model["isDefault"] == true {
                                 default = Some(model_id);
                             }
+                            let controls = &model["nativeOptions"];
+                            let plan =
+                                controls["plan_mode"] == true && connector.plan_mode.contains(id);
+                            let tiers: Vec<_> = controls["service_tier"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(Value::as_str)
+                                .filter(|tier| connector.service_tier.permits(id, Some(tier)))
+                                .take(32)
+                                .collect();
+                            if plan || !tiers.is_empty() {
+                                native_options.insert(
+                                    model_id,
+                                    json!({"plan_mode":plan,"service_tier":tiers}),
+                                );
+                            }
                             let thinking: Vec<_> = options(&model["thinkingOptions"])
                                 .into_iter()
                                 .filter(|choice| connector.thinking.permits(id, Some(choice)))
@@ -73,7 +91,12 @@ impl Catalog {
                             Some((model_id, thinking))
                         })
                         .collect();
-                    Some(json!({"id":id,"modes":modes,"models":models,"default_model":default}))
+                    let mut provider =
+                        json!({"id":id,"modes":modes,"models":models,"default_model":default});
+                    if !native_options.is_empty() {
+                        provider["native_options"] = json!(native_options);
+                    }
+                    Some(provider)
                 })
                 .take(32)
                 .collect();

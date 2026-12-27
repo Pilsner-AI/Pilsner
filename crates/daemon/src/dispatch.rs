@@ -687,9 +687,28 @@ impl Host {
                         },
                     )
                     .await?;
-                Ok(
-                    json!({"providers":snapshot.entries,"cwd":snapshot.cwd,"generatedAt":snapshot.generated_at}),
-                )
+                let mut response = json!({"providers":snapshot.entries,"cwd":snapshot.cwd,"generatedAt":snapshot.generated_at});
+                if let Some(rows) = response["providers"].as_array_mut() {
+                    for (row, entry) in rows.iter_mut().zip(&snapshot.entries) {
+                        if let Some(models) = row["models"].as_array_mut() {
+                            for (item, model) in models.iter_mut().zip(&entry.models) {
+                                let controls = model.native_controls();
+                                if controls.plan || !controls.tiers.is_empty() {
+                                    let mut tiers = Vec::new();
+                                    if !controls.tiers.is_empty() {
+                                        tiers.push("default");
+                                        tiers.extend(
+                                            controls.tiers.iter().map(|tier| tier.id.as_str()),
+                                        );
+                                    }
+                                    item["nativeOptions"] =
+                                        json!({"plan_mode":controls.plan,"service_tier":tiers});
+                                }
+                            }
+                        }
+                    }
+                }
+                Ok(response)
             }
             action if pilsner_forge::ForgeBridge::rpc_access(action).is_some() => {
                 let id = string(&args, "workspaceId")?;

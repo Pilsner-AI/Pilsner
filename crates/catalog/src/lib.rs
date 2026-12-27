@@ -90,6 +90,10 @@ pub struct Model {
 }
 
 impl Model {
+    pub fn native_controls(&self) -> &CodexControls {
+        &self.controls
+    }
+
     fn basic(provider: &str, id: &str, label: &str) -> Self {
         Self {
             controls: Default::default(),

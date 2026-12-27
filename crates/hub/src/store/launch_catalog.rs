@@ -19,6 +19,35 @@ pub(crate) struct Provider {
     modes: BTreeSet<String>,
     models: BTreeMap<String, BTreeSet<String>>,
     default_model: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    native_options: BTreeMap<String, NativeOptions>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct NativeOptions {
+    plan_mode: bool,
+    service_tier: BTreeSet<String>,
+}
+
+impl Provider {
+    fn supports_option(&self, agent: &Agent, key: &str, value: &Value) -> bool {
+        let Some(controls) = agent
+            .model
+            .as_ref()
+            .or(self.default_model.as_ref())
+            .and_then(|model| self.native_options.get(model))
+        else {
+            return false;
+        };
+        match key {
+            "plan_mode" => controls.plan_mode && value.is_boolean(),
+            "service_tier" => value
+                .as_str()
+                .is_some_and(|tier| controls.service_tier.contains(tier)),
+            _ => false,
+        }
+    }
 }
 
 pub(crate) struct Reported {
@@ -48,6 +77,58 @@ impl Validation {
 }
 
 impl Store {
+    pub(super) fn worker_can_apply_native_options(
+        &self,
+        conn: &Connection,
+        worker: &str,
+        grant: &str,
+        workspace: &str,
+        agent: &Agent,
+        now: i64,
+    ) -> Result<bool> {
+        if agent.options.is_empty() {
+            return Ok(true);
+        }
+        let revision: i64 = conn.query_row(
+            "SELECT COALESCE(g.revision,0) FROM workers w LEFT JOIN worker_grant_revisions g ON g.worker=w.id WHERE w.id=?1",
+            params![worker], |row| row.get(0),
+        )?;
+        let current = self.launch_catalogs.lock().map_err(|_| Fault::Internal)?;
+        let Some(report) = current.get(worker).filter(|report| {
+            report.until > now && report.spaces == grant && report.grant_revision == revision
+        }) else {
+            return Ok(false);
+        };
+        Ok(report
+            .catalogs
+            .iter()
+            .filter(|catalog| catalog.workspace == workspace)
+            .flat_map(|catalog| &catalog.providers)
+            .any(|provider| {
+                provider.id == agent.provider
+                    && agent
+                        .model
+                        .as_ref()
+                        .is_none_or(|model| provider.models.contains_key(model))
+                    && agent
+                        .mode
+                        .as_ref()
+                        .is_none_or(|mode| provider.modes.contains(mode))
+                    && agent.thinking_option_id.as_ref().is_none_or(|thinking| {
+                        agent
+                            .model
+                            .as_ref()
+                            .or(provider.default_model.as_ref())
+                            .and_then(|model| provider.models.get(model))
+                            .is_some_and(|options| options.contains(thinking))
+                    })
+                    && agent
+                        .options
+                        .iter()
+                        .all(|(key, value)| provider.supports_option(agent, key, value))
+            }))
+    }
+
     pub(crate) fn publish_launch_catalog(
         &self,
         worker: &str,
@@ -85,6 +166,17 @@ impl Store {
                                     .default_model
                                     .as_ref()
                                     .is_some_and(|model| !provider.models.contains_key(model))
+                                || provider.native_options.iter().any(|(model, options)| {
+                                    !provider.models.contains_key(model)
+                                        || options.service_tier.len() > 32
+                                        || !options.service_tier.iter().all(|tier| {
+                                            !tier.is_empty()
+                                                && tier.len() <= 128
+                                                && tier.bytes().all(|b| {
+                                                    b.is_ascii_alphanumeric() || b"-_".contains(&b)
+                                                })
+                                        })
+                                })
                         })
                     }
             })
@@ -191,26 +283,38 @@ impl Store {
             if modes.peek().is_none() {
                 return invalid("mode", "Mode is unavailable for this provider");
             }
-            if let Some(thinking) = &agent.thinking_option_id
-                && !modes.any(|provider| {
-                    agent
-                        .model
-                        .as_ref()
-                        .or(provider.default_model.as_ref())
-                        .and_then(|model| provider.models.get(model))
-                        .is_some_and(|options| options.contains(thinking))
+            let mut thinking = modes
+                .filter(|provider| {
+                    agent.thinking_option_id.as_ref().is_none_or(|thinking| {
+                        agent
+                            .model
+                            .as_ref()
+                            .or(provider.default_model.as_ref())
+                            .and_then(|model| provider.models.get(model))
+                            .is_some_and(|options| options.contains(thinking))
+                    })
                 })
-            {
+                .peekable();
+            if thinking.peek().is_none() {
                 return invalid(
                     "thinkingOptionId",
                     "Thinking option is unavailable for this model",
                 );
             }
-            if !agent.options.is_empty() {
-                return invalid(
-                    "options",
-                    "Provider options are unavailable through this connector",
-                );
+            let mut eligible: Vec<_> = thinking.collect();
+            for (key, value) in &agent.options {
+                eligible.retain(|provider| provider.supports_option(agent, key, value));
+                if eligible.is_empty() {
+                    let field = match key.as_str() {
+                        "plan_mode" => "options.plan_mode",
+                        "service_tier" => "options.service_tier",
+                        _ => "options",
+                    };
+                    return invalid(
+                        field,
+                        "Provider option is unavailable on the selected model or connector",
+                    );
+                }
             }
             None
         })
@@ -234,5 +338,94 @@ impl Store {
             now_ms(),
             |catalogs| serde_json::json!({"online":!catalogs.is_empty(),"catalogs":catalogs}),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BOOTSTRAP: &str = "synthetic-launch-catalog-bootstrap";
+    const YAML: &str = "name: native\non:\n  webhook.received: {}\nrun:\n  target: {workspace: fixture}\n  agent: {provider: codex, model: fixture-model, options: {plan_mode: true, service_tier: priority}}\n  prompt: fixture\n";
+
+    fn scoped_options(store: Store) {
+        store.create_org("demo", "demo").unwrap();
+        let permitted = store
+            .enroll("demo", "permitted", ["fixture".into()].into())
+            .unwrap();
+        let unpermitted = store
+            .enroll("demo", "unpermitted", ["fixture".into()].into())
+            .unwrap();
+        let report = |tier: &str| {
+            serde_json::from_value(serde_json::json!([{"workspace":"fixture","providers":[
+                {"id":"codex","models":{"fixture-model":[]},"modes":[],"default_model":"fixture-model",
+                 "native_options":{"fixture-model":{"plan_mode":true,"service_tier":[tier]}}}
+            ]}])).unwrap()
+        };
+        store
+            .publish_launch_catalog(
+                &permitted.id,
+                &permitted.token,
+                report("priority"),
+                now_ms(),
+            )
+            .unwrap();
+        store
+            .publish_launch_catalog(
+                &unpermitted.id,
+                &unpermitted.token,
+                report("flex"),
+                now_ms(),
+            )
+            .unwrap();
+        let trigger = Trigger::parse("native", YAML).unwrap();
+        assert!(
+            store
+                .trigger_launch_validation("demo", &trigger)
+                .unwrap()
+                .is_none()
+        );
+        let invalid = Trigger::parse("native", &YAML.replace("priority", "unavailable")).unwrap();
+        assert_eq!(
+            store
+                .trigger_launch_validation("demo", &invalid)
+                .unwrap()
+                .unwrap()
+                .path(),
+            "agent.options.service_tier"
+        );
+        store.save_trigger("demo", "native", YAML, Some(0)).unwrap();
+        let event =
+            serde_json::from_value(serde_json::json!({"source":"webhook.received"})).unwrap();
+        let receipt = store
+            .ingest("demo", Some("native"), "native", event)
+            .unwrap();
+        assert_eq!(receipt.run_ids.len(), 1);
+        assert!(
+            store
+                .claim(&unpermitted.id, &unpermitted.token, now_ms())
+                .unwrap()
+                .is_none()
+        );
+        let job = store
+            .claim(&permitted.id, &permitted.token, now_ms())
+            .unwrap()
+            .unwrap();
+        assert_eq!(job.run_id, receipt.run_ids[0]);
+        assert_eq!(job.agent.options["plan_mode"], true);
+        assert_eq!(job.agent.options["service_tier"], "priority");
+    }
+
+    #[test]
+    fn sqlite_scoped_trigger_native_options() {
+        let dir = tempfile::tempdir().unwrap();
+        scoped_options(Store::open(&dir.path().join("catalog.sqlite"), BOOTSTRAP).unwrap());
+    }
+
+    #[test]
+    #[ignore = "requires an isolated PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
+    fn postgres_scoped_trigger_native_options() {
+        let dsn = std::env::var("PILSNER_TEST_POSTGRES_URL").unwrap();
+        scoped_options(Store::open_postgres(&dsn, BOOTSTRAP).unwrap());
     }
 }

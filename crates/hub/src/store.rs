@@ -1284,7 +1284,7 @@ impl Store {
         )?;
         // Jobs never move to a different daemon once claimed. The pinned worker may recover
         // an expired lease and must remember the stable run ID before sending the prompt.
-        let mut result = tx.query_row(
+        let candidates = tx.query(
             "SELECT r.id,r.workspace,r.agent,r.prompt,r.deadline_ms,r.attempts,
                  CASE WHEN r.state='queued' AND p.state='succeeded' AND pw.id IS NOT NULL
                       AND (o.run_id IS NULL OR po.capability_root IS NOT NULL)
@@ -1316,14 +1316,61 @@ impl Store {
                  AND (p.state IS DISTINCT FROM 'succeeded' OR p.session_available=FALSE OR pw.id IS NULL OR pw.id=?3
                       OR (o.run_id IS NOT NULL AND po.capability_root IS NULL)))
                  OR (r.state IN ('leased','running') AND r.worker=?3 AND r.lease_until_ms<=?4))
-             ORDER BY CASE WHEN r.state='queued' THEN 1 ELSE 0 END,r.run_order LIMIT 1",
+             ORDER BY CASE WHEN r.state='queued' THEN 1 ELSE 0 END,r.run_order LIMIT 64",
             params![org,workspaces,worker,now,grants.is_some(),features.idle,features.output,features.trigger_mcp], |r| Ok((
               r.get::<String>(0)?,r.get::<String>(1)?,r.get::<String>(2)?,r.get::<String>(3)?,r.get::<i64>(4)?,r.get::<i64>(5)?,r.get::<Option<String>>(6)?,r.get::<bool>(7)?,r.get::<Option<i64>>(8)?,r.get::<Option<String>>(9)?,r.get::<bool>(10)?
             ))
-        ).optional()?.map(|(run_id,workspace,agent,prompt,deadline_ms,attempts,agent_id,project,idle_timeout_ms,root,steering)| -> Result<_> {
-            Ok((Job{run_id,expected_cwd:None,output_schema:None,execution_mcp:None,session_mcp:None,trigger_mcp:None,steering,attachments:Vec::new(),workspace,agent:serde_json::from_str(&agent)?,prompt,deadline_ms,idle_timeout_ms,
-                lease_token:token(),attempt:attempts+1,agent_id},project,root))
-        }).transpose()?;
+        )?;
+        let mut result = None;
+        for (
+            run_id,
+            workspace,
+            agent,
+            prompt,
+            deadline_ms,
+            attempts,
+            agent_id,
+            project,
+            idle_timeout_ms,
+            root,
+            steering,
+        ) in candidates
+        {
+            let agent = serde_json::from_str(&agent)?;
+            if !self.worker_can_apply_native_options(
+                &tx,
+                worker,
+                &workspaces,
+                &workspace,
+                &agent,
+                now,
+            )? {
+                continue;
+            }
+            result = Some((
+                Job {
+                    run_id,
+                    expected_cwd: None,
+                    output_schema: None,
+                    execution_mcp: None,
+                    session_mcp: None,
+                    trigger_mcp: None,
+                    steering,
+                    attachments: Vec::new(),
+                    workspace,
+                    agent,
+                    prompt,
+                    deadline_ms,
+                    idle_timeout_ms,
+                    lease_token: token(),
+                    attempt: attempts + 1,
+                    agent_id,
+                },
+                project,
+                root,
+            ));
+            break;
+        }
         if let Some((job, project, root)) = result.as_mut() {
             if *project {
                 let binding = projects::for_run(&tx, &org, &job.run_id)?.ok_or(Fault::Internal)?;

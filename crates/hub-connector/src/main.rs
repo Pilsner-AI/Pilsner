@@ -48,6 +48,12 @@ struct Options {
     /// Allow one exact thinking option for a locally allowed provider; repeat to allow more.
     #[arg(long = "allow-thinking", value_name = "PROVIDER=OPTION")]
     allow_thinking: Vec<String>,
+    /// Permit the advertised Codex planning control for an allowed provider.
+    #[arg(long = "allow-plan-mode", value_name = "PROVIDER")]
+    allow_plan_mode: Vec<String>,
+    /// Permit an advertised speed tier for an allowed provider.
+    #[arg(long = "allow-service-tier", value_name = "PROVIDER=TIER")]
+    allow_service_tier: Vec<String>,
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u64).range(1..=10))]
     poll_seconds: u64,
     #[arg(long)]
@@ -190,6 +196,8 @@ struct Connector {
     providers: BTreeSet<String>,
     modes: AllowedSettings,
     thinking: AllowedSettings,
+    plan_mode: BTreeSet<String>,
+    service_tier: AllowedSettings,
     launch_contract: Option<launch_contract::Contract>,
     launch_catalog: launch_catalog::Catalog,
 }
@@ -367,6 +375,12 @@ impl Connector {
             .as_deref()
             .map(launch_contract::Contract::read)
             .transpose()?;
+        let plan_mode: BTreeSet<_> = options.allow_plan_mode.iter().cloned().collect();
+        ensure!(
+            plan_mode.is_subset(&providers),
+            "planning controls require an allowed provider"
+        );
+        let service_tier = AllowedSettings::parse(&options.allow_service_tier, &providers)?;
         let http = Client::builder()
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(8))
@@ -383,6 +397,8 @@ impl Connector {
             providers,
             modes,
             thinking,
+            plan_mode,
+            service_tier,
             launch_contract,
             launch_catalog: Default::default(),
             options,
@@ -641,8 +657,17 @@ impl Connector {
             "provider is not enabled locally",
         )?;
         require(
-            job.agent.options.is_empty(),
-            "daemon CLI cannot apply this job's requested provider options",
+            job.agent
+                .options
+                .iter()
+                .all(|(key, val)| match key.as_str() {
+                    "plan_mode" => val.is_boolean() && self.plan_mode.contains(&job.agent.provider),
+                    "service_tier" => val.as_str().is_some_and(|tier| {
+                        self.service_tier.permits(&job.agent.provider, Some(tier))
+                    }),
+                    _ => false,
+                }),
+            "requested provider option is not enabled locally",
         )?;
         require(
             self.modes
@@ -759,6 +784,17 @@ impl Connector {
             }
             if let Some(thinking) = job.agent.thinking.as_deref() {
                 args.extend(["--thinking", thinking]);
+            }
+            if let Some(plan) = job.agent.options.get("plan_mode").and_then(Value::as_bool) {
+                args.extend(["--plan-mode", if plan { "true" } else { "false" }]);
+            }
+            if let Some(tier) = job
+                .agent
+                .options
+                .get("service_tier")
+                .and_then(Value::as_str)
+            {
+                args.extend(["--service-tier", tier]);
             }
             if let Some(schema) = schema_json.as_deref() {
                 args.extend(["--hub-output-schema-json", schema]);
@@ -985,7 +1021,7 @@ impl Connector {
 
     fn check_settings(&self, agent: &Agent, job: &Job) -> Result<()> {
         require(
-            agent.provider_options.is_empty()
+            agent.provider_options == job.agent.options
                 && self.modes.matches(
                     &agent.provider,
                     job.agent.mode.as_deref(),

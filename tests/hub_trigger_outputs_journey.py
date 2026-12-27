@@ -83,6 +83,7 @@ def steering_provider(root):
     started, steered, release = (root / name for name in ("active-turn", "steered-turn", "release-turn"))
     endpoint = token = None
     thread, turn = "fixture-thread", "fixture-turn"
+    options = (root / "native-options").exists()
 
     def output(execution):
         def call(name, id, **args):
@@ -114,6 +115,12 @@ def steering_provider(root):
             continue
         if method == "initialize":
             result = {"userAgent":"codex/0.159.0"}
+        elif method == "model/list":
+            result = {"data":[{"id":"fixture-option-model","isDefault":True,"serviceTiers":[
+                {"id":"priority","name":"Priority","description":"Synthetic speed"},
+                {"id":"flex","name":"Flex","description":"Not granted to this connector"}]}]}
+        elif method == "collaborationMode/list":
+            result = {"data":[{"mode":"default"},{"mode":"plan"}]}
         elif method in ("thread/start", "thread/resume"):
             server = params["config"]["mcp_servers"]["pilsner_hub_trigger"]
             endpoint = server["url"]
@@ -122,6 +129,10 @@ def steering_provider(root):
             result = {"thread":{"id":thread}}
         elif method == "turn/start":
             assert not started.exists(), "provider turn started twice instead of steering"
+            if options:
+                assert params["serviceTier"] == "priority", params
+                assert params["collaborationMode"]["mode"] == "plan", params
+                assert params["collaborationMode"]["settings"]["model"] == "fixture-option-model", params
             parent = execution(params)
             emit(id=req["id"], result={"turn":{"id":turn}})
             emit(method="turn/started", params={"threadId":thread,"turn":{"id":turn}})
@@ -154,14 +165,17 @@ def wait_for(predicate, reason):
     raise AssertionError(reason)
 
 
-def exercise(binary, root, steering=False, recover=False):
+def exercise(binary, root, steering=False, recover=False, options=False):
     home, cwd, state = (root / name for name in ("host", "workspace", "connector"))
     for path in (home, cwd, state):
         path.mkdir(mode=0o700)
     providers = {name:{"disabled":True,"probe":False} for name in ("claude","codex","copilot","omp","opencode","pi")}
-    provider_id = "codex" if steering else "fixture-acp"
-    provider_args = ["--steering-provider", str(root)] if steering else ["--provider"]
-    providers[provider_id] = {"adapter":"codex" if steering else "acp","probe":False,"command":sys.executable,
+    codex = steering or options
+    provider_id = "codex" if codex else "fixture-acp"
+    provider_args = ["--steering-provider", str(root)] if codex else ["--provider"]
+    if options:
+        (root / "native-options").touch()
+    providers[provider_id] = {"adapter":"codex" if codex else "acp","probe":options,"command":sys.executable,
         "args":["-B", str(Path(__file__).resolve()), *provider_args]}
     (home / "config.json").write_text(json.dumps({"listen":"127.0.0.1:0","providers":providers}))
     env = {"HOME":str(root),"TMPDIR":str(root),"PATH":os.defpath,"LANG":"C.UTF-8",
@@ -209,15 +223,22 @@ def exercise(binary, root, steering=False, recover=False):
             key = request(origin,keys,bootstrap,{"scopes":["configure","activity"]})["token"]
             cli("hub","connect",origin,"--name","worker","--permission","hub.execute","--allow-workspace",workspace,
                 extra={"PILSNER_HUB_API_KEY":enrollment})
-            def poll_command():
-                return [binary.with_name("pilsner-hub-connector"),"--saved","--once","--state",state,
+            def poll_command(catalog=False):
+                command = [binary.with_name("pilsner-hub-connector"),"--saved","--catalog-only" if catalog else "--once","--state",state,
                     "--pilsner",binary,"--pilsner-home",home,"--allow-workspace",workspace,
                     "--allow-provider",provider_id]
+                if options:
+                    command += ["--allow-plan-mode","codex","--allow-service-tier","codex=priority"]
+                return command
 
             def poll():
                 subprocess.run(poll_command(),env=env,cwd=root,check=True,timeout=40)
 
-            poll()
+            if options:
+                cli("provider","refresh","--workspace",workspace,"codex")
+                subprocess.run(poll_command(catalog=True),env=env,cwd=root,check=True,timeout=40)
+            else:
+                poll()
             yaml = f"""name: reply
 on:
   github.issue_comment_created: {{filters: {{from_users: [alice]}}}}
@@ -228,7 +249,16 @@ run:
   outputs:
     github.reply: {{max: 1, required: true}}
 """
-            request(origin,"/v1/organizations/demo/triggers/reply",key,yaml.encode(),method="PUT")
+            trigger_url = "/v1/organizations/demo/triggers/reply"
+            if options:
+                yaml = yaml.replace("agent: {provider: codex}", "agent: {provider: codex, model: fixture-option-model, options: {plan_mode: true, service_tier: priority}}")
+                try:
+                    request(origin,trigger_url,key,yaml.replace("service_tier: priority","service_tier: flex").encode(),method="PUT")
+                except urllib.error.HTTPError as error:
+                    assert error.code == 422 and "agent.options.service_tier" in error.read().decode()
+                else:
+                    raise AssertionError("Unpermitted speed tier was accepted")
+            request(origin,trigger_url,key,yaml.encode(),method="PUT")
             def admit(index):
                 payload = json.dumps({"action":"created","repository":{"full_name":"demo/fixture"},
                     "issue":{"number":42},"sender":{"login":"alice"},"comment":{"id":index,"body":f"fixture {index}"}}).encode()
@@ -240,6 +270,15 @@ run:
 
             def activity(run):
                 return request(origin,f"/v1/organizations/demo/activity/runs/{run}",key)
+
+            if options:
+                run = admit(1)
+                (root / "release-turn").touch()
+                poll()
+                detail = activity(run)
+                assert detail["status"] == "succeeded", detail
+                assert [body for _, _, body in replies] == ["fixture reply " + run]
+                return
 
             if steering:
                 if recover:
@@ -329,7 +368,9 @@ if __name__ == "__main__":
     else:
         recover = sys.argv[2:] == ["--steering-recovery"]
         steering = recover or sys.argv[2:] == ["--steering"]
+        options = sys.argv[2:] == ["--options"]
         with tempfile.TemporaryDirectory(prefix="hub-reply-outputs-") as temporary:
-            exercise(Path(sys.argv[1]).resolve(strict=True), Path(temporary), steering, recover)
-        print("PASS: live scoped steering and independent completion" if steering else
+            exercise(Path(sys.argv[1]).resolve(strict=True), Path(temporary), steering, recover, options)
+        print("PASS: scoped options validate and reach the native Codex turn" if options else
+              "PASS: live scoped steering and independent completion" if steering else
               "PASS: provider reply limits, required delivery, scoped archive recovery, and execution affinity")
