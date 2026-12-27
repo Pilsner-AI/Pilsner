@@ -420,9 +420,10 @@ async fn inspect(
         .map_err(|_| anyhow::anyhow!("Checkout or Git metadata is restricted or unavailable"))?;
     // The browser fixture opts into local-only inspection because its Git
     // wrapper runs alongside the developer's configured global Git profile.
-    let entries = if std::env::var_os("PILSNER_E2E_ISOLATED_GIT_CONFIG").as_deref()
-        == Some(std::ffi::OsStr::new("1"))
-    {
+    let isolated_git_config = cfg!(debug_assertions)
+        && std::env::var_os("PILSNER_E2E_ISOLATED_GIT_CONFIG").as_deref()
+            == Some(std::ffi::OsStr::new("1"));
+    let entries = if isolated_git_config {
         fact(root, &["config", "--local", "--null", "--list"]).await?
     } else {
         fact(root, &["config", "--null", "--list"]).await?
