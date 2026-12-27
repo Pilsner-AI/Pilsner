@@ -560,10 +560,13 @@ test.describe("Workspace model regressions", () => {
     page,
   }) => {
     const serverId = getServerId();
-    const seeded = await seedWorkspace({ repoPrefix: "workspace-cross-subagent-" });
+    const seeded = await seedWorkspace({
+      repoPrefix: "workspace-cross-subagent-",
+      cleanupProjectWorkspaces: true,
+    });
 
     try {
-      const agents = await seedParentWithCrossWorkspaceSubagent(seeded, {
+      const agents = await seedParentWithCrossWorkspaceSubagent(page, seeded, {
         parentTitle: "Parent agent",
         childTitle: "Cross-workspace subagent",
       });

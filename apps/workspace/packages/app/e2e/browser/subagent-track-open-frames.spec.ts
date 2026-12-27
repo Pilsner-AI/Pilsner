@@ -47,7 +47,6 @@ test("a same-workspace child has its final model facts on the first frame", asyn
 test("a subagent row opens with its final model name and project, and nothing moves", async ({
   page,
 }) => {
-  test.skip(rustHost, "Rust MCP creation cannot cross a project boundary");
   const parentWorkspace = await seedWorkspace({ repoPrefix: "subagent-open-parent-" });
   const childWorkspace = await seedWorkspace({ repoPrefix: "subagent-open-child-" });
   try {
@@ -64,7 +63,10 @@ test("a subagent row opens with its final model name and project, and nothing mo
       parentId: parent.id,
       title: "Subagent in another project",
     });
-    const childCatalog = await watchProvidersSnapshot(page, child.cwd);
+    const childCatalog = await watchProvidersSnapshot(page, child.cwd, {
+      childId: child.id,
+      parentId: parent.id,
+    });
 
     await openAgentRoute(page, { workspaceId: parentWorkspace.workspaceId, agentId: parent.id });
     await expect(page.getByTestId("subagents-track-header")).toBeVisible({ timeout: 30_000 });

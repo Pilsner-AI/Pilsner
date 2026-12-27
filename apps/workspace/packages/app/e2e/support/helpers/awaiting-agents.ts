@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { expect } from "@playwright/test";
 import { getE2EDaemonPort, getE2EMcpRequestInit } from "./daemon-port";
 import { seedMockAgentWorkspace, type MockAgentWorkspace } from "./mock-agent";
@@ -20,9 +22,8 @@ export interface LeadAwaitingWorkers {
 }
 
 /**
- * A lead agent with no turn running that started `workerCount` agents, each in a workspace of its
- * own, and asked to hear back from every one. It goes through the agent MCP endpoint as the lead,
- * the way a real lead starts workers, so the finish subscriptions are the real ones.
+ * A lead with real completion subscriptions. Rust launches workers in the lead workspace;
+ * the legacy HTTP MCP host also supports separate worker workspaces.
  */
 export async function seedLeadAwaitingWorkers(workerCount: number): Promise<LeadAwaitingWorkers> {
   const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
@@ -35,8 +36,11 @@ export async function seedLeadAwaitingWorkers(workerCount: number): Promise<Lead
     initialPrompt: "Finish this turn.",
   });
   const workspaces: SeededWorkspace[] = [];
+  const workers: AwaitedWorker[] = [];
+  const binary = process.env.PILSNER_E2E_BINARY;
   const mcp = new Client({ name: "waiting-lead", version: "1" });
   const cleanup = async () => {
+    if (binary) await Promise.allSettled(workers.map((worker) => worker.finish()));
     await mcp.close().catch(() => undefined);
     await Promise.allSettled(workspaces.map((workspace) => workspace.cleanup()));
     await lead.cleanup();
@@ -44,13 +48,50 @@ export async function seedLeadAwaitingWorkers(workerCount: number): Promise<Lead
   try {
     await lead.client.waitForFinish(lead.agentId, 20_000);
     await lead.client.clearWorkspaceAttention(lead.workspaceId);
+    if (binary) {
+      const home = process.env.E2E_PASEO_HOME;
+      if (!home) throw new Error("Missing isolated host home");
+      for (let index = 1; index <= workerCount; index += 1) {
+        const { stdout } = await promisify(execFile)(
+          binary,
+          [
+            "--home", home, "--json", "rpc", "mcp.agent.create",
+            JSON.stringify({
+              workspace: lead.workspaceId,
+              agent: lead.agentId,
+              args: {
+                title: `Worker ${index}`,
+                provider: "mock/e2e-fast-stream",
+                settings: { modeId: "load-test" },
+                initialPrompt: `Please hold a running shell tool call for ${HOLD_WORKER_MS}ms.`,
+                background: true,
+                notifyOnFinish: true,
+              },
+            }),
+          ],
+          { cwd: lead.cwd, timeout: 15_000 },
+        );
+        const result = JSON.parse(stdout);
+        expect(result).toMatchObject({
+          agentId: expect.any(String),
+          workspaceId: lead.workspaceId,
+          parentAgentId: lead.agentId,
+        });
+        const agentId: string = result.agentId;
+        workers.push({
+          agentId,
+          workspaceId: lead.workspaceId,
+          finish: () => lead.client.cancelAgent(agentId),
+        });
+      }
+      return { lead, workers, cleanup };
+    }
     await mcp.connect(
       new StreamableHTTPClientTransport(
         new URL(`http://127.0.0.1:${getE2EDaemonPort()}/mcp/agents?callerAgentId=${lead.agentId}`),
         { requestInit: getE2EMcpRequestInit() },
       ),
     );
-    const workers: AwaitedWorker[] = [];
     for (let index = 1; index <= workerCount; index += 1) {
       const workspace = await seedWorkspace({ repoPrefix: `waiting-worker-${index}-` });
       workspaces.push(workspace);

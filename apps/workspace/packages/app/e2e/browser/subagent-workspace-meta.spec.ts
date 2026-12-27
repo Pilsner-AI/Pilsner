@@ -43,13 +43,15 @@ test("a same-workspace child adds no meta line or branch and opens in a tab", as
 test("a subagent in another workspace of the same project adds no meta line and no branch", async ({
   page,
 }) => {
-  test.skip(rustHost, "Rust MCP creation cannot cross a workspace boundary");
-  const seeded = await seedWorkspace({ repoPrefix: "subagent-workspace-meta-" });
+  const seeded = await seedWorkspace({
+    repoPrefix: "subagent-workspace-meta-",
+    cleanupProjectWorkspaces: true,
+  });
   try {
     const branch = execFileSync("git", ["-C", seeded.repoPath, "branch", "--show-current"], {
       encoding: "utf8",
     }).trim();
-    const agents = await seedParentWithCrossWorkspaceSubagent(seeded, {
+    const agents = await seedParentWithCrossWorkspaceSubagent(page, seeded, {
       parentTitle: "Parent agent",
       childTitle: "Cross-workspace subagent",
     });

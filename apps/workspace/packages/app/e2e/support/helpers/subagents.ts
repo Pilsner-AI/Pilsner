@@ -139,6 +139,7 @@ export async function createRustSubagent(
 }
 
 export async function seedParentWithCrossWorkspaceSubagent(
+  page: Page,
   workspace: Pick<SeededWorkspace, "client" | "repoPath" | "workspaceId" | "projectId">,
   input: { parentTitle: string; childTitle: string },
 ): Promise<SeededCrossWorkspaceSubagentPair> {
@@ -170,10 +171,11 @@ export async function seedParentWithCrossWorkspaceSubagent(
     modeId: "load-test",
     model: "five-minute-stream",
     initialPrompt: "stay running",
-    labels: {
-      [PARENT_AGENT_ID_LABEL]: parent.id,
-    },
+    ...legacyParentLabel(parent.id),
   });
+  if (process.env.PILSNER_E2E_BINARY) {
+    await observeSubagentSocket(page, { childId: child.id, parentId: parent.id });
+  }
   await workspace.client.waitForAgentUpsert(
     child.id,
     (snapshot) => snapshot.status === "running",
@@ -546,11 +548,48 @@ export async function seedSubagentInOtherProject(
     modeId: "load-test",
     model: "ten-second-stream",
     thinkingOptionId: "high",
-    labels: {
-      [PARENT_AGENT_ID_LABEL]: input.parentId,
-    },
+    ...legacyParentLabel(input.parentId),
   });
   return { id: child.id, cwd: otherWorkspace.repoPath };
+}
+
+function legacyParentLabel(parentId: string) {
+  return process.env.PILSNER_E2E_BINARY
+    ? {}
+    : { labels: { [PARENT_AGENT_ID_LABEL]: parentId } };
+}
+
+interface ProjectedSubagent {
+  childId: string;
+  parentId: string;
+}
+
+/** Present one synthetic relationship to the UI without changing the host's launch scope. */
+function projectSubagent(text: string | null, link: ProjectedSubagent): string | null {
+  if (text === null) return null;
+  let changed = false;
+  type Agent = { id?: string; parentAgentId?: string; labels?: Record<string, string> };
+  const envelope = parseWsJsonFrame<{
+    type?: string;
+    message?: {
+      type?: string;
+      payload?: { agent?: Agent; entries?: Array<{ agent?: Agent }> };
+    };
+  }>(text);
+  if (envelope?.type !== "session") return null;
+  const { type, payload } = envelope.message ?? {};
+  const project = (agent: Agent | undefined) => {
+    if (agent?.id !== link.childId) return;
+    agent.parentAgentId = link.parentId;
+    agent.labels = { ...agent.labels, [PARENT_AGENT_ID_LABEL]: link.parentId };
+    changed = true;
+  };
+  if (type === "fetch_agents_response") {
+    payload?.entries?.forEach(({ agent }) => project(agent));
+  } else if (type === "agent_update" || type === "fetch_agent_response") {
+    project(payload?.agent);
+  }
+  return changed ? JSON.stringify(envelope) : null;
 }
 
 export interface ProvidersSnapshotWatch {
@@ -562,6 +601,15 @@ export interface ProvidersSnapshotWatch {
 export async function watchProvidersSnapshot(
   page: Page,
   cwd: string,
+  link?: ProjectedSubagent,
+): Promise<ProvidersSnapshotWatch> {
+  return observeSubagentSocket(page, process.env.PILSNER_E2E_BINARY ? link : undefined, cwd);
+}
+
+async function observeSubagentSocket(
+  page: Page,
+  link?: ProjectedSubagent,
+  cwd?: string,
 ): Promise<ProvidersSnapshotWatch> {
   const QUIET_MS = 300;
   const pending = new Set<string>();
@@ -575,7 +623,7 @@ export async function watchProvidersSnapshot(
     ws.onMessage((raw) => {
       const assembled = assembleClient(raw);
       if (!assembled) return;
-      const requestId = providersSnapshotRequestId(assembled.text, cwd);
+      const requestId = cwd ? providersSnapshotRequestId(assembled.text, cwd) : null;
       if (requestId) {
         requested += 1;
         pending.add(requestId);
@@ -588,7 +636,7 @@ export async function watchProvidersSnapshot(
       if (!assembled) return;
       const requestId = providersSnapshotResponseId(assembled.text);
       if (requestId && pending.delete(requestId)) lastActivity = Date.now();
-      sendWsFrames(ws, assembled.frames);
+      sendWsFrames(ws, (link && projectSubagent(assembled.text, link)) || assembled.frames);
     });
   });
 

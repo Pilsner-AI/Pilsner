@@ -171,10 +171,10 @@ test.describe("Waiting on background work", () => {
     await expect(count).toHaveText("1");
   });
 
-  test("a lead waiting on agents in other workspaces shows waiting and a count that drops as each reports", async ({
+  const waitingScope = rustHost ? "its launch workspace" : "other workspaces";
+  test(`a lead waiting on agents in ${waitingScope} shows waiting and a count that drops as each reports`, async ({
     page,
   }) => {
-    test.skip(rustHost, "Rust MCP creation cannot cross a workspace boundary");
     const fleet = await seedLeadAwaitingWorkers(3);
     try {
       await openAgentRoute(page, {
