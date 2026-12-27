@@ -58,6 +58,14 @@ async fn request(app: &Router, path: &str, key: &str, body: Option<Value>) -> (S
     request_with_project(app, path, key, body, None).await
 }
 
+async fn standalone_catalog(app: &Router, worker: &pilsner_hub::store::NewCredential) {
+    let response = app.clone().oneshot(Request::post(format!("/v1/workers/{}/launch-catalog", worker.id))
+        .header(header::AUTHORIZATION, format!("Bearer {}", worker.token))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!([{"workspace":WORKSPACE,"providers":[{"id":"codex","modes":[],"models":{}}]}]).to_string())).unwrap()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+}
+
 async fn request_with_project(
     app: &Router,
     path: &str,
@@ -547,6 +555,7 @@ async fn assert_project_install(open: impl Fn() -> Store, upgrade: impl FnOnce()
     assert!(broadcast.run_ids.is_empty());
 
     // An organization trigger of the same name wins over the project revision.
+    standalone_catalog(&reopened, &correct).await;
     let installed = request(
         &reopened,
         "/api/v1/triggers/install",
@@ -787,6 +796,7 @@ steps:
         )
     );
 
+    standalone_catalog(&reopened, &worker).await;
     let standalone = request(
         &reopened,
         "/api/v1/triggers/install",
@@ -3467,6 +3477,7 @@ async fn assert_execution_mcp(open: impl Fn() -> Store) {
         failed
     );
 
+    standalone_catalog(&restored, &worker).await;
     let standalone = request(
         &restored,
         "/api/v1/triggers/install",

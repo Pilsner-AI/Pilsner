@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 mod attachments;
 mod execution_mcp;
+mod launch_catalog;
 mod launch_contract;
 
 #[derive(Parser)]
@@ -185,6 +186,7 @@ struct Connector {
     modes: AllowedSettings,
     thinking: AllowedSettings,
     launch_contract: Option<launch_contract::Contract>,
+    launch_catalog: launch_catalog::Catalog,
 }
 
 const PROCESS_TIMEOUT: Duration = Duration::from_secs(5);
@@ -377,6 +379,7 @@ impl Connector {
             modes,
             thinking,
             launch_contract,
+            launch_catalog: Default::default(),
             options,
         })
     }
@@ -417,6 +420,9 @@ impl Connector {
     }
 
     async fn poll(&self) -> Result<bool> {
+        if self.execute_jobs {
+            self.launch_catalog.publish(self).await;
+        }
         if let Some(contract) = &self.launch_contract {
             contract.publish(self).await?;
         }

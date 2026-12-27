@@ -374,6 +374,12 @@ async fn write_or_validate(
         if !issues.is_empty() {
             return Ok(Err(json!(issues)));
         }
+        if let Some(issue) = s.store.trigger_launch_validation(&org, &trigger)? {
+            let path = issue.path();
+            let mut segments = vec!["run"];
+            segments.extend(path.split('.'));
+            return Ok(Err(json!([{"path":segments,"message":issue.message}])));
+        }
         if !install {
             return Ok(Ok(json!({"name":trigger.name,"valid":true})));
         }

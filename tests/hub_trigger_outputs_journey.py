@@ -127,6 +127,12 @@ def exercise(binary, root):
             key = request(origin,keys,bootstrap,{"scopes":["configure","activity"]})["token"]
             cli("hub","connect",origin,"--name","worker","--permission","hub.execute","--allow-workspace",workspace,
                 extra={"PILSNER_HUB_API_KEY":enrollment})
+            def poll():
+                subprocess.run([binary.with_name("pilsner-hub-connector"),"--saved","--once","--state",state,
+                    "--pilsner",binary,"--pilsner-home",home,"--allow-workspace",workspace,
+                    "--allow-provider","fixture-acp"],env=env,cwd=root,check=True,timeout=40)
+
+            poll()
             yaml = f"""name: reply
 on:
   github.issue_comment_created: {{filters: {{from_users: [alice]}}}}
@@ -150,9 +156,7 @@ run:
                     "X-GitHub-Delivery":f"fixture-{index}","X-Hub-Signature-256":"sha256="+proof})
                 run, = receipt["run_ids"]
                 executions.append(run)
-                subprocess.run([binary.with_name("pilsner-hub-connector"),"--saved","--once","--state",state,
-                    "--pilsner",binary,"--pilsner-home",home,"--allow-workspace",workspace,
-                    "--allow-provider","fixture-acp"],env=env,cwd=root,check=True,timeout=40)
+                poll()
                 detail = request(origin,f"/v1/organizations/demo/activity/runs/{run}",key)
                 assert detail["status"] == "succeeded", detail
                 assert not cli("workspace", "inspect", workspace)["archived"]

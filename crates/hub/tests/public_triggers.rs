@@ -14,6 +14,14 @@ const BOOTSTRAP: &str = "synthetic-only-public-list-admin-token";
 const PATH: &str = "/api/v1/triggers";
 const YAML: &str = "name: first\non:\n  webhook.received: {}\nrun:\n  target: { workspace: fixture }\n  agent: { provider: fixture }\n  prompt: public-list-fixture\n";
 
+async fn catalog(app: &Router, worker: &pilsner_hub::store::NewCredential) {
+    let response = app.clone().oneshot(Request::post(format!("/v1/workers/{}/launch-catalog", worker.id))
+        .header(header::AUTHORIZATION, format!("Bearer {}", worker.token))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!([{"workspace":"fixture","providers":[{"id":"fixture","models":{},"modes":[]}]}]).to_string())).unwrap()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+}
+
 async fn send(
     app: &Router,
     method: Method,
@@ -367,6 +375,15 @@ async fn assert_install_contract(
     store.revoke_key(&org_one, &revoked.id).unwrap();
     let app = app(store.clone());
     let concurrent = crate::app(open());
+    let workers = [&org_one, &org_two].map(|org| {
+        store
+            .enroll(org, "catalog", ["fixture".into()].into())
+            .unwrap()
+    });
+    for worker in &workers {
+        catalog(&app, worker).await;
+        catalog(&concurrent, worker).await;
+    }
     let install = |app: &Router, auth: &str, guard: Option<&str>, body: Value| {
         let mut request = Request::post("/api/v1/triggers/install")
             .header(header::AUTHORIZATION, format!("Bearer {auth}"))
@@ -474,6 +491,7 @@ async fn assert_install_contract(
     drop(concurrent);
     drop(store);
     let reopened = crate::app(open());
+    catalog(&reopened, &workers[0]).await;
     let retry = install(
         &reopened,
         &one,
@@ -490,6 +508,7 @@ async fn assert_install_contract(
     drop(reopened);
 
     let reopened = crate::app(open());
+    catalog(&reopened, &workers[0]).await;
     assert_eq!(
         install(&reopened, &one, Some("2"), document).await,
         (StatusCode::CREATED, rollback)
@@ -589,6 +608,10 @@ async fn assert_manual_contract(open: impl Fn() -> Store) {
     let configure = key(&one, "configure");
     let app = app(store.clone());
     let concurrent = crate::app(open());
+    let catalog_worker = store
+        .enroll(&one, "catalog", ["fixture".into()].into())
+        .unwrap();
+    catalog(&app, &catalog_worker).await;
     let install = app
         .clone()
         .oneshot(

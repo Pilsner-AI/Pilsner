@@ -126,6 +126,10 @@ pub fn router_with_catalog(
         )
         .route("/v1/organizations/{org}/triggers", get(triggers))
         .route(
+            "/v1/organizations/{org}/trigger-launch-choices/{workspace}",
+            get(trigger_launch_choices),
+        )
+        .route(
             "/v1/organizations/{org}/schedule-presets/preview",
             post(preview_schedule_preset),
         )
@@ -180,6 +184,10 @@ pub fn router_with_catalog(
             axum::routing::put(worker_permissions::update),
         )
         .route("/v1/workers/{id}/claim", post(worker_claim))
+        .route(
+            "/v1/workers/{id}/launch-catalog",
+            post(launch_catalog).layer(DefaultBodyLimit::max(256 * 1024)),
+        )
         .route(
             "/v1/workers/{id}/launch-contract",
             post(launch_contract).layer(DefaultBodyLimit::max(64 * 1024)),
@@ -395,7 +403,10 @@ async fn save_trigger(
                     .ok_or_else(|| Fault::Invalid("If-Match must be a trigger revision".into()))
             })
             .transpose()?;
-        Ok(Json(s.store.save_trigger(&org, &name, &body, expected)?))
+        Ok(Json(
+            s.store
+                .save_dashboard_trigger(&org, &name, &body, expected)?,
+        ))
     })
     .await
 }
@@ -408,7 +419,14 @@ async fn validate_trigger(
 ) -> Result<StatusCode, Fault> {
     background(move || {
         s.store.require(&org, bearer(&h)?, "configure")?;
-        Trigger::parse(&name, &body).map_err(Fault::Invalid)?;
+        let trigger = Trigger::parse(&name, &body).map_err(Fault::Invalid)?;
+        if let Some(issue) = s.store.trigger_launch_validation(&org, &trigger)? {
+            return Err(Fault::Invalid(format!(
+                "run.{}: {}",
+                issue.path(),
+                issue.message
+            )));
+        }
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -767,6 +785,32 @@ async fn launch_contract(
         s.store
             .publish_launch_contract(&worker, bearer(&headers)?, report, store::now_ms())?;
         Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}
+
+async fn launch_catalog(
+    State(s): State<AppState>,
+    Path(worker): Path<String>,
+    headers: HeaderMap,
+    Json(entries): Json<Vec<store::launch_catalog::WorkspaceCatalog>>,
+) -> Result<StatusCode, Fault> {
+    background(move || {
+        s.store
+            .publish_launch_catalog(&worker, bearer(&headers)?, entries, store::now_ms())?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}
+
+async fn trigger_launch_choices(
+    State(s): State<AppState>,
+    Path((org, workspace)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, Fault> {
+    background(move || {
+        s.store.require(&org, bearer(&headers)?, "configure")?;
+        Ok(Json(s.store.trigger_launch_selection(&org, &workspace)?))
     })
     .await
 }

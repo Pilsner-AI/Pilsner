@@ -63,6 +63,97 @@ async fn send(
     (status, serde_json::from_slice(&raw).unwrap_or(Value::Null))
 }
 
+async fn launch_choices(app: &Router, worker: &pilsner_hub::store::NewCredential) {
+    let (status, _) = send(app, Method::POST, &format!("/v1/workers/{}/launch-catalog", worker.id), Some(&worker.token),
+        json!([{"workspace":WORKSPACE,"providers":[{"id":"fixture","models":{"fixture-model":["deep"]},"default_model":"fixture-model","modes":["default"]}]}]).to_string(),
+        &[("content-type","application/json")]).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn trigger_agent_choices_require_connected_workspace_except_unchanged_dashboard_edits() {
+    let (_directory, store) = init();
+    let worker = store
+        .enroll("demo", "catalog", [WORKSPACE.into()].into())
+        .unwrap();
+    let app = app(store.clone());
+    let base = "/v1/organizations/demo/triggers/check";
+    let choices = format!("/v1/organizations/demo/trigger-launch-choices/{WORKSPACE}");
+    let edit = |yaml: String, version| {
+        let app = app.clone();
+        async move {
+            send(
+                &app,
+                Method::PUT,
+                base,
+                Some(ADMIN),
+                yaml,
+                &[("if-match", version)],
+            )
+            .await
+        }
+    };
+    assert_eq!(
+        edit(TRIGGER.into(), "0").await.0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        send(&app, Method::GET, &choices, Some(ADMIN), String::new(), &[])
+            .await
+            .1["online"],
+        false
+    );
+    launch_choices(&app, &worker).await;
+    let selected = TRIGGER.replace("    provider: fixture", "    provider: fixture\n    model: fixture-model\n    mode: default\n    thinkingOptionId: deep");
+    assert_eq!(edit(selected.clone(), "0").await.0, StatusCode::OK);
+    let (status, catalog) =
+        send(&app, Method::GET, &choices, Some(ADMIN), String::new(), &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        catalog["catalogs"][0]["providers"][0]["models"]["fixture-model"],
+        json!(["deep"])
+    );
+    for (bad, good) in [
+        ("wrong-model", "fixture-model"),
+        ("wrong-mode", "mode: default"),
+        ("wrong-thinking", "thinkingOptionId: deep"),
+    ] {
+        let bad_document = if let Some((field, _)) = good.split_once(": ") {
+            selected.replace(good, &format!("{field}: {bad}"))
+        } else {
+            selected.replace(good, bad)
+        };
+        let (status, problem) = edit(bad_document, "1").await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{problem}");
+    }
+    store.revoke_worker("demo", &worker.id).unwrap();
+    let revised = selected.replace("Inspect the event.", "Review the event.");
+    assert_eq!(edit(revised.clone(), "1").await.0, StatusCode::OK);
+    assert_eq!(
+        edit(revised.replace("mode: default", "mode: changed"), "2")
+            .await
+            .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    let validator = store
+        .issue_key("demo", vec!["configuration:validate".into()])
+        .unwrap();
+    let (status, body) = send(
+        &app,
+        Method::POST,
+        "/api/v1/triggers/validate",
+        Some(&validator.token),
+        json!({"yaml":revised}).to_string(),
+        &[("content-type", "application/json")],
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        body["issues"][0]["path"],
+        json!(["run", "target", "workspace"])
+    );
+}
+
 #[tokio::test]
 async fn public_trigger_validation_resolves_native_connection_in_the_callers_org() {
     let (_directory, store) = init();
@@ -76,6 +167,12 @@ async fn public_trigger_validation_resolves_native_connection_in_the_callers_org
         .unwrap()
         .token;
     let app = app(store.clone());
+    for org in ["demo", "other"] {
+        let worker = store
+            .enroll(org, "catalog", [WORKSPACE.into()].into())
+            .unwrap();
+        launch_choices(&app, &worker).await;
+    }
     let path = "/api/v1/triggers/validate";
     let check = |key: String, yaml: String| {
         let app = app.clone();
@@ -167,8 +264,14 @@ async fn public_trigger_validation_uses_the_pinned_route_and_does_not_write() {
         )
         .unwrap()
     };
+    let app = app(store.clone());
+    launch_choices(&app, &worker).await;
+    let foreign_worker = store
+        .enroll("other", "catalog", [WORKSPACE.into()].into())
+        .unwrap();
+    // Publish live choices before comparing the validation's read-only behavior.
+    launch_choices(&app, &foreign_worker).await;
     let baseline = snapshot();
-    let app = app(store);
     let call = |method: Method,
                 token: Option<&str>,
                 content_type: &'static str,
@@ -628,6 +731,10 @@ async fn custom_schedule_preview_round_trips_to_the_saved_calendar_without_overw
         TRIGGER
     );
     assert!(store.list_triggers("demo").unwrap().is_empty());
+    let worker = store
+        .enroll("demo", "catalog", [WORKSPACE.into()].into())
+        .unwrap();
+    launch_choices(&app, &worker).await;
     let (status, _) = send(
         &app,
         Method::PUT,
@@ -668,6 +775,7 @@ async fn webhooks_rotate_and_pin_revision_across_database_reopen() {
         .enroll("demo", "fixture", [WORKSPACE.to_owned()].into())
         .unwrap();
     let app = app(store.clone());
+    launch_choices(&app, &worker).await;
     let base = "/v1/organizations/demo/triggers/check";
     let (status, v) = send(
         &app,

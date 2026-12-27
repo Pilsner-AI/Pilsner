@@ -245,7 +245,7 @@ pub struct Target {
     pub workspace: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Agent {
     pub provider: String,

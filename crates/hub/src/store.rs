@@ -24,6 +24,7 @@ mod enrollment;
 mod events;
 pub(crate) mod execution_mcp;
 pub(crate) mod idle;
+pub(crate) mod launch_catalog;
 pub(crate) mod launch_contract;
 pub(crate) mod projects;
 pub(crate) mod public_manual;
@@ -122,6 +123,7 @@ pub struct Store {
     connection: Arc<Mutex<Connection>>,
     bootstrap: [u8; 32],
     launch_contracts: launch_contract::Contracts,
+    launch_catalogs: launch_catalog::Catalogs,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -532,6 +534,7 @@ impl Store {
             connection: Arc::new(Mutex::new(conn)),
             bootstrap: digest(bootstrap),
             launch_contracts: Default::default(),
+            launch_catalogs: Default::default(),
         })
     }
 
@@ -744,6 +747,27 @@ impl Store {
         yaml: &str,
         expected: Option<i64>,
     ) -> Result<TriggerRevision> {
+        self.save_trigger_inner(org, name, yaml, expected, false)
+    }
+
+    pub(crate) fn save_dashboard_trigger(
+        &self,
+        org: &str,
+        name: &str,
+        yaml: &str,
+        expected: Option<i64>,
+    ) -> Result<TriggerRevision> {
+        self.save_trigger_inner(org, name, yaml, expected, true)
+    }
+
+    fn save_trigger_inner(
+        &self,
+        org: &str,
+        name: &str,
+        yaml: &str,
+        expected: Option<i64>,
+        online: bool,
+    ) -> Result<TriggerRevision> {
         let trigger = Trigger::parse(name, yaml).map_err(Fault::Invalid)?;
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
@@ -751,6 +775,23 @@ impl Store {
         let head = Self::trigger_head(&tx, org, name, yaml)?;
         if expected.is_some_and(|expected| expected != head.as_ref().map_or(0, |row| row.version)) {
             return Err(Fault::Conflict("trigger revision changed".into()));
+        }
+        if online {
+            let prior: Option<Trigger> = head
+                .as_ref()
+                .map(|row| serde_json::from_str(&row.compiled))
+                .transpose()?;
+            if prior.as_ref().is_none_or(|prior| {
+                prior.run.target.workspace != trigger.run.target.workspace
+                    || prior.run.agent != trigger.run.agent
+            }) && let Some(issue) = self.validate_launch_catalog(&tx, org, &trigger, now_ms())?
+            {
+                return Err(Fault::Invalid(format!(
+                    "run.{}: {}",
+                    issue.path(),
+                    issue.message
+                )));
+            }
         }
         let (version, _) = Self::save_trigger_revision(&tx, org, &trigger, yaml, head)?;
         tx.commit()?;
@@ -774,6 +815,13 @@ impl Store {
         let tx = conn.transaction()?;
         if Self::public_org_from(&tx, auth, PublicScope::Install)? != org {
             return Err(Fault::Unauthorized);
+        }
+        if let Some(issue) = self.validate_launch_catalog(&tx, org, &trigger, now_ms())? {
+            return Err(Fault::Invalid(format!(
+                "run.{}: {}",
+                issue.path(),
+                issue.message
+            )));
         }
         let name = &trigger.name;
         let head = Self::trigger_head(&tx, org, name, yaml)?;
