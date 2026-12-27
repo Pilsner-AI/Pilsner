@@ -1,6 +1,8 @@
 # Publication record
 
 No production product release has been completed. The static website is live.
+The [2026-12-27 website update](evidence/site-release-223.md) published
+the beta notes and channel controls. No product download was enabled.
 The private GitHub release [v0.1.0](https://github.com/Pilsner-AI/Pilsner-Private/releases/tag/v0.1.0)
 is a Linux x86_64 development preview. The release was corrected to a prerelease
 on 2026-12-26 UTC. The archive is unchanged:

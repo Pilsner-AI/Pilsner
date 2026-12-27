@@ -1,5 +1,31 @@
 # Integration evidence
 
+## 2026-12-27 UTC: host upgrade, paired-host recovery and public notes
+
+- Strict workspace Clippy and the full Rust workspace suite passed at the
+  migration integration (1,093 passed and 50 ignored, host-integrated-222.log).
+  The schema 21, 27 and 29 fixtures use the real historical migrations.
+  The focused run passed 29 host, three tool policy and three backup cases.
+  [Startup recovery](evidence/restart-recovery-219.md) and paired policy
+  checks also passed. The 32 to 33 binary upgrade and restore preserved
+  host identity and the operation receipt (integrated-221.log).
+- GitHub run 52051232886 exposed the old schema 21 fixture and the plain
+  directory PR status response. Fixes fd908a45 and 5b25efbb passed locally.
+  The frozen client, six forge reads, no tool calls for plain and nested
+  folders, four refresh checks and strict Clippy passed (forge-fix-224.log).
+- See [Changes](evidence/browser-changes-and-forge-200.md),
+  [picker](evidence/workspace-picker-219.md),
+  [waiting, model and restart](evidence/browser-wait-model-restart-209.md),
+  [scripts and schedules](evidence/workspace-controls-221.md),
+  [Android](evidence/mobile-221.md) and [desktop](evidence/desktop-220.md).
+  The browser's restart helper preserves the independently owned terminal
+  worker. The reconnected page showed the repaired state twice without reload.
+- [Public website](evidence/site-release-223.md): bilingual notes, verified
+  channel selection and 77 production checks. [Dependency review](evidence/dependencies-220.md)
+  records the Linux signature audit. The website shipped without binaries.
+  Hub schema 27 separately passed
+  46 PostgreSQL tests with backup and restore (postgres-218.log).
+
 ## 2026-12-27 UTC: session recovery, host routing and native controls
 
 - GitHub run 52044372131 on `f6bb0528` passed all ten jobs, including the

@@ -33,16 +33,16 @@ local archive nor a green path-filtered workflow is the production release.
 
 ## 2026-12-27 candidate review
 
-Candidate package `pilsner-linux-x86_64-0.1.0-ac4c087d.tar.gz` was built from
+Candidate package `pilsner-linux-x86_64-0.1.0-191020ff.tar.gz` was built from
 the Meshify release profile. SHA-256:
-`272fb18d9cbcf442063c4c2b025bace4c641380816a37ed9a6c7740edd076603`.
-The Linux signed-update test installed, upgraded and rolled back using a
-test key. The installed CLI and terminal worker authenticated at each step.
-All four signed-update tests, file modes, checksums and reproducible
-packaging passed (`rc-217.log`). This candidate predates the session
-usage cache and authored trigger changes.
+`42c469827cedcf70dbceb4316511676f75d70298711eabad0cd44d5acabf5ddc`.
+All four test-key install, discovery, upgrade and rollback checks and
+the reproducible packaging check passed (`rc-221.log`). This revision
+includes authored triggers and schema 33. It predates the migration
+fixture refactor, picker and startup recovery changes. Use a fresh version
+and production signatures for public distribution.
 
-The current ledger has 1,474 verified, 87 inventoried and 108 excluded rows.
+The current ledger has 1,503 verified, 57 inventoried and 109 excluded rows.
 The independent export at `940cd6c0` passed 169 offline Community journeys
 and verified all 7,317 files before and after the build. A separate schema
 31 to 32 upgrade and rollback preserved the host ID and original operation receipt. See [progress](progress.md)

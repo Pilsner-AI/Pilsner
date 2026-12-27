@@ -91,7 +91,9 @@ def discover(base, previous):
             name = str(path.relative_to(folder))
             if ".test." in name or name.endswith(".d.ts"):
                 continue
-            excluded = "plugin" in name.lower() and "builtin" not in name.lower()
+            excluded = ("plugin" in name.lower() and "builtin" not in name.lower()) or (
+                kind == "WEB" and name == "sidebar-views.spec.ts"
+            )
             add(kind, name, path, test, target, excluded)
             if kind == "CLI":
                 for option in re.findall(r'(?:\.option|\.requiredOption|new Option)\(\s*"([^"]+)"', path.read_text()):

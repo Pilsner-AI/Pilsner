@@ -5,16 +5,18 @@ scripts/parity.py --release to see whether the evidence gate is open. One
 row can refer to a protocol frame, screen or entire integration; counts
 are not a percent-complete estimate.
 
-Current focus: terminal latency during concurrent streams, native mobile
-interactions, usage cache isolation and authored triggers. Graphical archive undo, large diff scrolling,
-project retirement, browser reconnect and the schema 31 to 32 rollback passed.
+Current focus: terminal latency under concurrent load, native Android
+and desktop interactions, scoped cross-workspace delegation, provider
+qualification and public distribution. The owner-only graceful restart
+setting, usage cache isolation, worker-specific trigger deployment,
+subfolder Changes, and schema 32 to 33 rollback passed targeted checks.
 The independent Community export at 940cd6c0 passed 169 offline journeys
 after the locked Rust suite. The
 self-hosted runner verified cache population and submitted the dependency
 graph at 0b9e4b15. Refresh the full integrated jobs after the next changes.
 No long soak is scheduled.
 
-The integrated ledger has 1,474 verified, 87 inventoried and 108 excluded
+The integrated ledger has 1,503 verified, 57 inventoried and 109 excluded
 parity rows. The earlier Linux candidate archive is recorded in
 `docs/release-readiness.md`; production publication remains blocked until the
 remaining parity, native-platform, external-integration and commercial

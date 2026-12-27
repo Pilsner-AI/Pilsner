@@ -46,6 +46,11 @@ uploaded packages with a GitHub SHA-256 digest and the expected release URL
 qualify. The exporter validates channel, version, platform, filename and
 checksum before writing the site. Never deploy catalog test fixtures.
 Without `--releases`, the site continues to show the development preview.
+The Rust exporter embeds the root `CHANGELOG.md` at compile time. Rebuild
+it after editing notes. Keep the corresponding entries in `CHANGELOG.zh-CN.md`
+in sync and run `scripts/public_downloads_test.py` from the checkout root
+with the compiled exporter and an unused destination. The test verifies
+minor-version links, absent-note fallback, both languages and promotion.
 If a published catalog cannot be refreshed, keep the previous deployment.
 Check both `/download` and `/download?channel=beta` against the release
 and verify the linked files independently before directing users there.

@@ -27,6 +27,12 @@ subcommands or behavior. It is excluded as an empty compatibility shell;
 Pilsner's actual voice and dictation surfaces are tracked and tested through
 the daemon, MCP and live voice journeys.
 
+At the frozen revision the sole `sidebar-views.spec.ts` scenario calls
+`withSidebarViews`. That helper copies, modifies, installs and approves a
+directory plugin and tests only views registered by that plugin. It is
+excluded as `WEB-31DA2DE69933`. The ordinary sidebar, labels, workspace and
+terminal operations remain covered by their own scenarios.
+
 ## 2026-12-26 ledger audit
 
 The earlier bulk classifications were reviewed against the 7e7023f7 inventory.
