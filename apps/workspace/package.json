@@ -16,6 +16,9 @@
     "packages/workflows"
   ],
   "scripts": {
+    "acp:version-drift": "node scripts/acp-versions.mjs",
+    "acp:version-drift:check": "node scripts/acp-versions.mjs --registry --fail-on-drift",
+    "acp:version-drift:update": "node scripts/acp-versions.mjs --update",
     "postinstall": "node scripts/postinstall-patches.mjs",
     "test:gpui": "vitest run packages/app/gpui --maxWorkers=2 --testTimeout=30000",
     "bundle:gpui": "node scripts/gpui-bundle.mjs",

@@ -82,6 +82,11 @@ database and check receipt counts, Turnstile, mail configuration, sitemap,
 analytics, assets and excluded paths. A website release does not authorize
 publishing installers or connecting the billing service.
 
+Use the [ACP release commands](evidence/acp-release-245.md) to compare the
+app and Rust package recommendations and check the public registries. Run
+the offline consistency check in every client build. A registry update is
+a reviewed source change, separate from application builds.
+
 When a stable or beta Community release is public, run `scripts/public_downloads.py`
 without GitHub credentials and pass the resulting file to the static exporter
 with `--releases`. Compare every displayed hash with the signed distribution

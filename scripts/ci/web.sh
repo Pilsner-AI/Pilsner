@@ -36,6 +36,8 @@ case "$mode" in
     if [[ "$CHECK_WEB" == true ]]; then
         node apps/workspace/scripts/check-matcher-compat.mjs
         node crates/daemon/src/wire/daemon_settings/generate-acp-catalog.mjs --check
+        node apps/workspace/scripts/acp-versions.mjs
+        node --test apps/workspace/scripts/acp-versions.test.mjs
         node apps/workspace/packages/app/scripts/generate-katex-styles.mjs --check
         node apps/workspace/packages/app/src/components/markdown/fence/mermaid/build-runtime.mjs --check
         # The test worker and package self-imports resolve the compiled protocol exports.
