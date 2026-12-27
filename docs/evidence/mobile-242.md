@@ -47,3 +47,10 @@ the action bottoms were 926 px and the pill top was 978 px. The pinned
 footer assertion passed in both states. See `overlay/fixture.patch`,
 `overlay/cold-before.json`, `overlay/cold-after.log`, and
 `overlay/open-ime.log`. The fixture was removed from the checkout.
+
+The same emulator also passed the New Agent file selection with Gboard
+open and hidden, while Select model was unresolved. Both layouts kept a
+29 px popover gap, and the open composer passed the containment assertion
+with its root ending at y=1333 and the IME starting at y=1372. The
+overlay probe was scoped to the completed chat only. See `agent-open/`
+and `agent-closed/`.
