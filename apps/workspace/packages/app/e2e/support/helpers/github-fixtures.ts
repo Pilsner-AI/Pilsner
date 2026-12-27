@@ -1,5 +1,6 @@
 import { execFileSync, execSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 export function hasGithubAuth(): boolean {
@@ -138,7 +139,7 @@ async function seedPr(args: {
     gh(["pr", "close", String(prNumber)], { cwd: basePath });
   }
 
-  const localPath = await mkdtemp(path.join("/tmp", `${repoName}-ws-${index}-`));
+  const localPath = await mkdtemp(path.join(tmpdir(), `${repoName}-ws-${index}-`));
   git(["clone", authedUrl, localPath, "--quiet", "-b", branch], basePath);
   // Clean remote URL (no embedded token) so gh can parse owner/repo
   git(["remote", "set-url", "origin", `https://github.com/${fullName}.git`], localPath);
@@ -182,7 +183,7 @@ export async function createTempGithubRepo(options: {
   const defaultBranch = "main";
 
   // Bootstrap local git repo
-  const basePath = await mkdtemp(path.join("/tmp", `${repoName}-base-`));
+  const basePath = await mkdtemp(path.join(tmpdir(), `${repoName}-base-`));
   git(["init", "-b", defaultBranch], basePath);
   git(["config", "user.email", "e2e@paseo.test"], basePath);
   git(["config", "user.name", "Paseo E2E"], basePath);
@@ -191,16 +192,27 @@ export async function createTempGithubRepo(options: {
   git(["add", "README.md"], basePath);
   git(["commit", "-m", "Initial commit"], basePath);
 
-  // Create GitHub repo and push initial commit
-  gh(["repo", "create", repoName, "--private", `--source=${basePath}`, "--push"]);
-
-  const owner = gh(["api", "user", "--jq", ".login"]);
+  // Installation tokens cannot call the user endpoint used by `gh repo create`.
+  // Create the temporary repository through the organization API instead.
+  const owner = process.env.PILSNER_GITHUB_OWNER ?? gh(["api", "user", "--jq", ".login"]);
+  if (!process.env.PILSNER_GITHUB_OWNER) {
+    gh(["repo", "create", repoName, "--private", `--source=${basePath}`, "--push"]);
+  } else {
+    gh(["api", "--method", "POST", `/orgs/${owner}/repos`, "-f", `name=${repoName}`, "-F", "private=true"]);
+  }
   const fullName = `${owner}/${repoName}`;
-  const token = gh(["auth", "token"]);
+  const token = process.env.GH_TOKEN ?? gh(["auth", "token"]);
   const authedUrl = `https://x-access-token:${token}@github.com/${fullName}.git`;
 
   // Switch remote to authed URL for subsequent pushes
-  git(["remote", "set-url", "origin", authedUrl], basePath);
+  if (process.env.PILSNER_GITHUB_OWNER) {
+    git(["remote", "add", "origin", authedUrl], basePath);
+  } else {
+    git(["remote", "set-url", "origin", authedUrl], basePath);
+  }
+  if (process.env.PILSNER_GITHUB_OWNER) {
+    git(["push", "-u", "origin", defaultBranch], basePath);
+  }
 
   // Create a branch + commit for each PR spec
   const branches: string[] = [];
@@ -252,7 +264,11 @@ export async function createTempGithubRepo(options: {
     issues: issueFixtures,
     cleanup: async () => {
       try {
-        gh(["repo", "delete", fullName, "--yes"]);
+        if (process.env.PILSNER_GITHUB_OWNER) {
+          gh(["api", "--method", "DELETE", `repos/${fullName}`]);
+        } else {
+          gh(["repo", "delete", fullName, "--yes"]);
+        }
       } catch {
         // Best-effort cleanup
       }
