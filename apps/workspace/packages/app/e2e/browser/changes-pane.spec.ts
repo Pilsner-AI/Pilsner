@@ -2728,7 +2728,7 @@ function fetchRemote(workspace: RemoteWorkspace, remoteName: string): void {
     execFileSync("/usr/bin/git", ["fetch", "--quiet", "--", workspace.remotePath,
       `+refs/heads/main:refs/remotes/${remoteName}/main`], {
       cwd: workspace.repoPath,
-      env: { PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+      env: { NODE_ENV: "test", PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
         GIT_ALLOW_PROTOCOL: "file", GIT_TERMINAL_PROMPT: "0" },
     });
   } else {
