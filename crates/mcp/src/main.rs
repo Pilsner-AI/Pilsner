@@ -64,6 +64,7 @@ struct Server {
     workspace_id: Option<String>,
     agent_id: Option<String>,
     cli: LocalCli,
+    delegation_token: Option<String>,
     speech: Option<LocalCli>,
     disabled: Disabled,
 }
@@ -107,6 +108,9 @@ async fn main() -> Result<()> {
         workspace_id: options.workspace_id,
         agent_id: options.agent_id,
         cli: LocalCli::for_host(options.cli, home)?,
+        delegation_token: std::env::var("PILSNER_CHILD_DELEGATION_TOKEN")
+            .ok()
+            .filter(|value| value.len() == 64),
         disabled: Disabled {
             orchestration: options.disable_orchestration,
             schedules: options.disable_schedules,
@@ -254,7 +258,7 @@ impl Server {
                         },
                     );
                 }
-                let call = match call::Call::prepare(
+                let mut call = match call::Call::prepare(
                     name,
                     args,
                     self.workspace_id.as_deref(),
@@ -263,6 +267,11 @@ impl Server {
                     Ok(call) => call,
                     Err(msg) => return Some(error(id.clone(), -32602, msg)),
                 };
+                if call.method == "mcp.agent.create"
+                    && let Some(token) = &self.delegation_token
+                {
+                    call.args["delegationToken"] = json!(token);
+                }
                 let reply = self
                     .cli
                     .request_private(call.method, &call.args, &call.key)

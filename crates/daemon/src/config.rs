@@ -339,6 +339,8 @@ pub struct Config {
     #[serde(skip_serializing_if = "super::deployment::WebUi::is_default")]
     pub(super) web_ui: super::deployment::WebUi,
     pub trusted_workspaces: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) child_delegations: Vec<super::child_delegation::Scope>,
     #[serde(skip_serializing)]
     pub forge: pilsner_forge::ForgeConfig,
     #[serde(skip_serializing)]
@@ -382,6 +384,7 @@ impl Default for Config {
             trusted_proxies: None,
             web_ui: Default::default(),
             trusted_workspaces: Vec::new(),
+            child_delegations: Vec::new(),
             forge: Default::default(),
             voice: None,
             dictation: None,
@@ -489,6 +492,7 @@ impl Config {
         config.launch_password = password;
         let _: std::net::SocketAddr = config.listen.parse()?;
         config.log.validate()?;
+        super::child_delegation::validate(&config.child_delegations)?;
         config.web_ui.validate()?;
         if let Some(proxies) = &config.trusted_proxies {
             proxies.validate()?;

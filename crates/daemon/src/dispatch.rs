@@ -363,6 +363,7 @@ impl Host {
             environment,
             registration,
             hub_execution,
+            delegation,
         } = attribution.unwrap_or_default();
         let provider = string(&args, "provider")?;
         let tool_policy = args
@@ -443,6 +444,9 @@ impl Host {
         let completion = self.completion.clone();
         let starts = self.creation_starts.clone();
         let wants_notice = notify.is_some();
+        let child_delegations = self.child_delegations.clone();
+        let child_launches = self.child_launches.clone();
+        let policy = self.policy.clone();
         let (a, new) = self
             .db
             .call(move |db| {
@@ -500,43 +504,57 @@ impl Host {
                 } else {
                     pilsner_storage::Store::create_agent_with_id
                 };
-                let (agent, created) = create(
-                    db,
-                    identity,
-                    Agent {
-                        id: String::new(),
-                        workspace_id,
-                        provider,
-                        model,
-                        mode_id,
-                        thinking_option_id,
-                        provider_options,
-                        last_usage: None,
-                        attention_reason: None,
-                        attention_timestamp: None,
-                        archived_at: None,
-                        labels,
-                        metadata,
-                        title,
-                        status: "idle".into(),
-                        next_turn_pending: false,
-                        session_id: None,
-                        parent_id,
-                        background,
-                        archived: false,
-                        created: String::new(),
-                        updated: String::new(),
-                    },
-                    prompt.as_deref(),
-                    client_id.as_deref(),
-                    &parts,
-                    pilsner_storage::LaunchSettings {
-                        tool_policy: tool_policy.as_ref(),
-                        instructions: instructions.as_deref(),
-                        mcp_servers: mcp_servers.as_ref(),
-                        environment: environment.as_ref(),
-                    },
-                )?;
+                let parent_source = delegation
+                    .as_ref()
+                    .map(|(grant, _)| grant.scope.source_workspace_id.as_str());
+                let registered = || {
+                    create(
+                        db,
+                        identity,
+                        Agent {
+                            id: String::new(),
+                            workspace_id,
+                            provider,
+                            model,
+                            mode_id,
+                            thinking_option_id,
+                            provider_options,
+                            last_usage: None,
+                            attention_reason: None,
+                            attention_timestamp: None,
+                            archived_at: None,
+                            labels,
+                            metadata,
+                            title,
+                            status: "idle".into(),
+                            next_turn_pending: false,
+                            session_id: None,
+                            parent_id,
+                            background,
+                            archived: false,
+                            created: String::new(),
+                            updated: String::new(),
+                        },
+                        prompt.as_deref(),
+                        client_id.as_deref(),
+                        &parts,
+                        pilsner_storage::LaunchSettings {
+                            tool_policy: tool_policy.as_ref(),
+                            instructions: instructions.as_deref(),
+                            mcp_servers: mcp_servers.as_ref(),
+                            environment: environment.as_ref(),
+                            delegated_source_workspace: parent_source,
+                        },
+                    )
+                };
+                let (agent, created) = if let Some((grant, proof)) = &delegation {
+                    child_delegations.with_grant(grant, || {
+                        grant.scope.check_policy(&principal, policy.as_ref())?;
+                        child_launches.with_proof(grant, proof, registered)
+                    })?
+                } else {
+                    registered()?
+                };
                 let mut first_turn = None;
                 if start && created {
                     let msg = db
@@ -550,7 +568,12 @@ impl Host {
                     if registration.is_some() {
                         first_turn = Some(starts.watch(&msg.id));
                     }
-                    grants.assign(&agent.id, &msg.id, principal);
+                    grants.assign_scoped(
+                        &agent.id,
+                        &msg.id,
+                        principal,
+                        delegation.map(|(grant, _)| (grant, agent.id.clone())),
+                    );
                 }
                 if let Some(registration) = registration {
                     let _ = registration.send(wire::creation::Registered {

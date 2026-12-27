@@ -106,12 +106,13 @@ impl Host {
     }
 
     pub(super) async fn launch_spec(&self, a: &Agent) -> Result<LaunchRequest> {
-        Ok(self.launch_settings(a).await?.0)
+        Ok(self.launch_settings(a, None).await?.0)
     }
 
-    async fn launch_settings(
+    pub(super) async fn launch_settings(
         &self,
         a: &Agent,
+        token: Option<&str>,
     ) -> Result<(
         LaunchRequest,
         Option<pilsner_domain::tool_policy::ToolPolicy>,
@@ -181,7 +182,19 @@ impl Host {
                 .providers
                 .get(&a.provider)
                 .and_then(|provider| provider.tools.as_ref());
+            if let Some(token) = token
+                && config.tools.enabled
+                && matches!(
+                    request.provider,
+                    pilsner_providers::Provider::Codex | pilsner_providers::Provider::Acp
+                )
+            {
+                request
+                    .env
+                    .insert(child_delegation::TOKEN_ENV.into(), token.into());
+            }
             config.tools.inject(&mut request, tools)?;
+            request.env.remove(child_delegation::TOKEN_ENV);
         }
         if !a.provider_options.is_empty() && request.provider == pilsner_providers::Provider::Mock {
             let mut fixture = pilsner_providers::MockFixture::parse(&a.provider_options)?;
@@ -272,7 +285,7 @@ impl Host {
             Some(target) => pilsner_storage::switch_target(&a, &target)?,
             None => a.clone(),
         };
-        let (template, policy) = match self.launch_settings(&initial).await {
+        let (template, policy) = match self.launch_settings(&initial, None).await {
             Ok(t) => t,
             Err(e) => {
                 let aid = a.id.clone();
@@ -483,7 +496,7 @@ impl Host {
                     continue;
                 }
             };
-            let Some((claim, actor)) = ready else {
+            let Some((claim, actor, _delegation_launch)) = ready else {
                 drop(dispatch);
                 let deadline = Instant::now() + IDLE_RUNTIME_TIMEOUT;
                 loop {

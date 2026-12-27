@@ -217,10 +217,16 @@ impl Host {
         &self,
         id: &str,
         worker: &Worker,
-    ) -> Result<Option<(ClaimedPrompt, Principal)>> {
+    ) -> Result<
+        Option<(
+            ClaimedPrompt,
+            Principal,
+            Option<child_delegation::ActiveLaunch>,
+        )>,
+    > {
         let aid = id.to_owned();
         let grants = self.grants.clone();
-        let Some((head, actor, current)) = self
+        let Some((head, authority, current)) = self
             .db
             .call(move |db| {
                 let Some(head) = db.next_dispatch(&aid)? else {
@@ -236,6 +242,8 @@ impl Host {
         else {
             return Ok(None);
         };
+        let actor = authority.principal;
+        let delegation = authority.delegation;
         let mode_revision = if head
             .target
             .as_ref()
@@ -245,7 +253,8 @@ impl Host {
         } else {
             None
         };
-        let (template, effective) = if let Some(target) = &head.target {
+        let mut delegation_launch = None;
+        let (mut template, effective) = if let Some(target) = &head.target {
             self.prepare_switch(&actor, &current, target, head.has_images)
                 .await?
         } else {
@@ -258,6 +267,18 @@ impl Host {
             let effective = scope(&current, &template);
             (template, effective)
         };
+        if delegation.is_none()
+            && !head.attributed
+            && self.delegation_local(&actor)
+            && head.target.is_none()
+        {
+            let scopes = self.child_delegations.targets(&current);
+            if !scopes.is_empty() {
+                let (token, launch) = self.child_launches.issue(&current, scopes);
+                template = self.launch_settings(&current, Some(&token)).await?.0;
+                delegation_launch = Some(launch);
+            }
+        }
         let aid = id.to_owned();
         let policy = self.policy.clone();
         let principal = actor.clone();
@@ -274,17 +295,26 @@ impl Host {
         } else {
             None
         };
+        let child_delegations = self.child_delegations.clone();
         let claim = self
             .db
             .call(move |db| {
                 principal.check(policy.as_ref(), "agent.turn", &checked)?;
-                db.claim_authorized(&aid, &head.id)
+                if let Some((grant, child)) = delegation {
+                    child_delegations.with_grant(&grant, || {
+                        grant.scope.check_child(db, &child)?;
+                        grant.scope.check_policy(&principal, policy.as_ref())?;
+                        db.claim_authorized(&aid, &head.id)
+                    })
+                } else {
+                    db.claim_authorized(&aid, &head.id)
+                }
             })
             .await?;
         drop(settings);
         let Some(claim) = claim else { return Ok(None) };
         worker.runtime.rebind_idle(template).await?;
         worker.set_scope(effective);
-        Ok(Some((claim, actor)))
+        Ok(Some((claim, actor, delegation_launch)))
     }
 }

@@ -58,6 +58,7 @@ impl LocalCli {
             .args(["--json", "--key", key, "rpc", method])
             .env_remove("PILSNER_HOST")
             .env_remove("PILSNER_PASSWORD")
+            .env_remove("PILSNER_CHILD_DELEGATION_TOKEN")
             .stderr(Stdio::null())
             .stdout(Stdio::piped())
             .kill_on_drop(true);

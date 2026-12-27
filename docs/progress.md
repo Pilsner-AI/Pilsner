@@ -26,6 +26,13 @@
   Hub schema 27 separately passed
   46 PostgreSQL tests with backup and restore (postgres-218.log).
 
+## 2026-12-27 UTC: local child delegation
+
+- The bundled MCP created a linked child in another trusted workspace on the
+  same host and delivered its completion notice to the parent. The synthetic
+  journey checked scope denial, credential redaction, revocation, detach and
+  archive. See [configuration and verification](evidence/delegation-220.md).
+
 ## 2026-12-27 UTC: session recovery, host routing and native controls
 
 - GitHub run 52044372131 on `f6bb0528` passed all ten jobs, including the

@@ -45,6 +45,7 @@ fn deletion_removes_only_target_data_and_keeps_all_receipts_across_restart() -> 
         instructions: Some("fixture instructions"),
         mcp_servers: None,
         environment: Some(&env),
+        delegated_source_workspace: None,
     };
     let args = json!({"newWorkspace":{"path":workspace.cwd}});
     let (_, reserved) = db.reserve_run_workspace("create", &args)?;

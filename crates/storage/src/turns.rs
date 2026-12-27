@@ -19,6 +19,7 @@ pub struct LaunchSettings<'a> {
     pub instructions: Option<&'a str>,
     pub mcp_servers: Option<&'a Value>,
     pub environment: Option<&'a BTreeMap<String, String>>,
+    pub delegated_source_workspace: Option<&'a str>,
 }
 
 fn stored_policy(db: &Connection, id: &str, provider: Option<&str>) -> Result<Option<ToolPolicy>> {
@@ -45,6 +46,7 @@ pub struct DispatchHead {
     pub id: String,
     pub target: Option<Value>,
     pub has_images: bool,
+    pub attributed: bool,
 }
 
 pub struct TimelineHead {
@@ -450,6 +452,7 @@ impl Store {
                 mcp_servers: None,
                 environment: None,
                 tool_policy: None,
+                delegated_source_workspace: None,
             },
         )
     }
@@ -565,12 +568,22 @@ impl Store {
             instructions,
             mcp_servers,
             environment,
+            delegated_source_workspace,
         } = launch;
         ensure!(
             initial.is_some() || parts.is_empty(),
             "missing initial prompt"
         );
         let mut body = json!([agent, initial]);
+        if let Some(source) = delegated_source_workspace {
+            ensure!(
+                source != agent.workspace_id && agent.parent_id.is_some(),
+                "invalid cross-workspace parentage"
+            );
+            body.as_array_mut()
+                .unwrap()
+                .push(json!({"delegatedSourceWorkspace":source}));
+        }
         if let Some(policy) = tool_policy {
             body.as_array_mut()
                 .unwrap()
@@ -632,8 +645,16 @@ impl Store {
             );
             if let Some(parent) = &agent.parent_id {
                 ensure!(
-                    tx.prepare("SELECT 1 FROM agents WHERE id=?1 AND workspace_id=?2 AND internal=0 AND archived=0")?
-                        .exists(params![parent, agent.workspace_id])?,
+                    tx.prepare(
+                        "SELECT 1 FROM agents a JOIN workspaces w ON w.id=a.workspace_id
+                        WHERE a.id=?1 AND a.workspace_id=?2 AND a.internal=0 AND a.archived=0
+                          AND (?3=0 OR (a.status<>'closed' AND w.archived=0))"
+                    )?
+                    .exists(params![
+                        parent,
+                        delegated_source_workspace.unwrap_or(&agent.workspace_id),
+                        delegated_source_workspace.is_some()
+                    ])?,
                     "unknown or unavailable launch parent"
                 );
             }
@@ -981,10 +1002,11 @@ impl Store {
     }
     pub fn next_dispatch(&self, agent: &str) -> Result<Option<DispatchHead>> {
         Ok(self.0.prepare_cached(
-            "SELECT id,provider_switch,EXISTS(SELECT 1 FROM queue_images WHERE message_id=q.id)
+            "SELECT id,provider_switch,EXISTS(SELECT 1 FROM queue_images WHERE message_id=q.id),
+               sender IS NOT NULL OR turn_trigger IS NOT NULL
              FROM queue q WHERE agent_id=?1 AND held=0 AND dispatch='pending' ORDER BY ordinal LIMIT 1"
         )?.query_row([agent], |r| Ok(DispatchHead {
-            id: r.get(0)?, target: optional_json(r, 1)?, has_images: r.get(2)?
+            id: r.get(0)?, target: optional_json(r, 1)?, has_images: r.get(2)?, attributed: r.get(3)?
         })).optional()?)
     }
     pub fn pending_has_parts(&self, agent: &str, msg: &str) -> Result<bool> {

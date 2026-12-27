@@ -176,6 +176,15 @@ impl Tools {
             }
         }
         let mut scope = serde_json::Map::new();
+        if let Some(token) = request.env.remove(crate::child_delegation::TOKEN_ENV)
+            && !args.iter().any(|arg| {
+                arg == "--disable-orchestration"
+                    || arg == "--disable-provider-catalog"
+                    || arg == "--disable-tool=create_agent"
+            })
+        {
+            scope.insert(crate::child_delegation::TOKEN_ENV.into(), json!(token));
+        }
         for name in [
             "PILSNER_HOME",
             "PILSNER_AGENT_SERVER_ID",

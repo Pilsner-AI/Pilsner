@@ -171,6 +171,10 @@ impl Host {
                 next.trusted_workspaces != current.trusted_workspaces,
             ),
             ("tools", next.tools != current.tools),
+            (
+                "childDelegations",
+                next.child_delegations != current.child_delegations,
+            ),
             ("voice", next.voice != current.voice),
             ("voiceInput", next.voice_input != current.voice_input),
         ]
@@ -187,6 +191,7 @@ impl Host {
         if current.usage != next.usage {
             self.replace_usage_service(next.usage.enabled);
         }
+        self.child_delegations.update(&next);
         *current = next;
         self.publish_idle_runtime_cleanup(current.idle_runtime_cleanup);
         if applied.iter().any(|key| {

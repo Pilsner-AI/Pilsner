@@ -13,6 +13,7 @@ pub(super) struct Request {
     pub(super) caller: String,
     pub(super) workspace: String,
     foreground: bool,
+    delegation: Option<child_delegation::Grant>,
 }
 
 impl Request {
@@ -21,18 +22,33 @@ impl Request {
             caller: caller.id.clone(),
             workspace: caller.workspace_id.clone(),
             foreground: !caller.background,
+            delegation: None,
         }
+    }
+
+    pub(super) fn from_child(caller: &Agent, grant: Option<child_delegation::Grant>) -> Self {
+        Self {
+            delegation: grant,
+            ..Self::from_agent(caller)
+        }
+    }
+
+    fn target_workspace(&self) -> &str {
+        self.delegation
+            .as_ref()
+            .map_or(&self.workspace, |grant| &grant.scope.target_workspace_id)
     }
 
     pub(super) fn check(&self, db: &Store, workspace: &str) -> Result<()> {
         let caller = db.agent(&self.caller)?;
         ensure!(
-            caller.workspace_id == workspace
-                && self.workspace == workspace
+            caller.workspace_id == self.workspace
+                && self.target_workspace() == workspace
                 && !caller.archived
                 && caller.status != "closed"
-                && !db.workspace(workspace)?.archived,
-            "completion notifications require an active caller in the target workspace"
+                && !db.workspace(workspace)?.archived
+                && !db.workspace(&self.workspace)?.archived,
+            "completion notifications require an active caller and target workspace"
         );
         Ok(())
     }
@@ -253,13 +269,19 @@ impl Registrations {
 
     pub(super) fn archive_workspace(&self, workspace: &str) {
         let mut state = self.state.lock().unwrap();
-        state.queued.retain(|_, n| n.request.workspace != workspace);
+        state.queued.retain(|_, n| {
+            n.request.workspace != workspace && n.request.target_workspace() != workspace
+        });
         state.running.retain(|_, notices| {
-            notices.retain(|n| n.request.workspace != workspace);
+            notices.retain(|n| {
+                n.request.workspace != workspace && n.request.target_workspace() != workspace
+            });
             !notices.is_empty()
         });
         state.waiting.retain(|_, notices| {
-            notices.retain(|n| n.request.workspace != workspace);
+            notices.retain(|n| {
+                n.request.workspace != workspace && n.request.target_workspace() != workspace
+            });
             !notices.is_empty()
         });
     }
@@ -271,6 +293,7 @@ pub(super) struct Delivery {
     pub(super) grants: access::DispatchGrants,
     pub(super) policy: Arc<dyn access::AccessPolicy>,
     pub(super) stop: watch::Receiver<bool>,
+    pub(super) child_delegations: child_delegation::Grants,
 }
 
 impl Delivery {
@@ -324,6 +347,25 @@ impl Delivery {
         outcome: &str,
         expected: &HashSet<String>,
     ) -> Result<()> {
+        if let Some(grant) = notice.request.delegation.clone() {
+            return self.child_delegations.with_grant(&grant, || {
+                grant.scope.check(db)?;
+                grant
+                    .scope
+                    .check_policy(&notice.actor, self.policy.as_ref())?;
+                self.deliver(db, notice, outcome, expected)
+            });
+        }
+        self.deliver(db, notice, outcome, expected)
+    }
+
+    fn deliver(
+        &self,
+        db: &mut Store,
+        notice: Notice,
+        outcome: &str,
+        expected: &HashSet<String>,
+    ) -> Result<()> {
         let Notice {
             request,
             target,
@@ -338,11 +380,17 @@ impl Delivery {
         let recipient = db.agent(&target)?;
         ensure!(!recipient.archived, "target agent is archived");
         request.check(db, &recipient.workspace_id)?;
+        if request.delegation.is_some() {
+            ensure!(
+                recipient.parent_id.as_deref() == Some(&request.caller),
+                "delegated child is detached"
+            );
+        }
         actor.check(self.policy.as_ref(), "connect", &Value::Null)?;
         actor.check(
             self.policy.as_ref(),
             "agent.get",
-            &scope(&target, &request.workspace),
+            &scope(&target, request.target_workspace()),
         )?;
         let caller = scope(&request.caller, &request.workspace);
         actor.check(self.policy.as_ref(), "agent.get", &caller)?;
@@ -382,7 +430,15 @@ impl Delivery {
             db.enqueue_with_parts(&request.caller, &key, &text, Some(&key), &parts)?;
         if fresh {
             let caller = db.agent(&request.caller)?;
-            self.grants.assign(&request.caller, &id, actor.clone());
+            self.grants.assign_scoped(
+                &request.caller,
+                &id,
+                actor.clone(),
+                request
+                    .delegation
+                    .clone()
+                    .map(|grant| (grant, target.clone())),
+            );
             permit.send(caller);
             if let Some(permit) = again {
                 self.registrations
@@ -431,6 +487,7 @@ impl Host {
             grants: self.grants.clone(),
             policy: self.policy.clone(),
             stop: self.stop.subscribe(),
+            child_delegations: self.child_delegations.clone(),
         }
     }
 

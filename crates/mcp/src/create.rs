@@ -34,7 +34,7 @@ pub(super) fn definitions() -> Vec<Value> {
     );
     vec![json!({
         "name":"create_agent","title":"Create agent",
-        "description":"Create a local agent and start its first prompt. Agent sessions create a child in their launch workspace. Without a launch workspace, omit workspaceId to create a workspace at the current directory. Use list_models and inspect_provider for supported provider/model pairs and settings. Use get_agent_status or get_agent_activity to observe completion.",
+        "description":"Create a local agent and start its first prompt. Agent sessions create a child in their launch workspace by default. A host owner may grant this launch child creation in one named target workspace. Without a launch workspace, omit workspaceId to create a workspace at the current directory. Use list_models and inspect_provider for supported provider/model pairs and settings. Use get_agent_status or get_agent_activity to observe completion.",
         "inputSchema":object(json!({
             "workspaceId":{"type":"string","minLength":1,"maxLength":ID_LIMIT},
             "title":{"type":"string","minLength":1,"maxLength":60},

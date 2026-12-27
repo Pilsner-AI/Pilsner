@@ -50,19 +50,38 @@ impl Principal {
 
 /// Keep transient identity out of SQLite. Recovery holds unclaimed prompts until
 /// an authenticated caller explicitly promotes one under fresh authority.
-type ByAgent = HashMap<String, HashMap<String, Principal>>;
+pub(super) struct DispatchAuthority {
+    pub principal: Principal,
+    pub delegation: Option<(super::child_delegation::Grant, String)>,
+}
+type ByAgent = HashMap<String, HashMap<String, DispatchAuthority>>;
 #[derive(Clone, Default)]
 pub(crate) struct DispatchGrants(Arc<Mutex<ByAgent>>);
 impl DispatchGrants {
     pub fn assign(&self, agent: &str, message: &str, principal: Principal) {
+        self.assign_scoped(agent, message, principal, None);
+    }
+    pub fn assign_scoped(
+        &self,
+        agent: &str,
+        message: &str,
+        principal: Principal,
+        delegation: Option<(super::child_delegation::Grant, String)>,
+    ) {
         self.0
             .lock()
             .unwrap()
             .entry(agent.to_owned())
             .or_default()
-            .insert(message.to_owned(), principal);
+            .insert(
+                message.to_owned(),
+                DispatchAuthority {
+                    principal,
+                    delegation,
+                },
+            );
     }
-    pub fn take(&self, agent: &str, message: &str) -> Option<Principal> {
+    pub fn take(&self, agent: &str, message: &str) -> Option<DispatchAuthority> {
         let mut all = self.0.lock().unwrap();
         let pending = all.get_mut(agent)?;
         let actor = pending.remove(message);

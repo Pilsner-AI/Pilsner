@@ -14,6 +14,8 @@ struct Request {
     workspace: Option<String>,
     agent: Option<String>,
     cwd: Option<String>,
+    #[serde(rename = "delegationToken")]
+    delegation_token: Option<String>,
     args: Value,
 }
 
@@ -25,12 +27,23 @@ pub(super) struct Attribution {
     pub(super) notify: Option<agent_completion::Request>,
     pub(super) environment: Option<BTreeMap<String, String>>,
     pub(super) hub_execution: bool,
+    pub(super) delegation: Option<(child_delegation::Grant, child_delegation::LaunchProof)>,
 }
 
 impl Attribution {
-    fn child(parent: Agent, notifying: bool) -> Self {
+    fn child(
+        parent: Agent,
+        notifying: bool,
+        delegation: Option<(child_delegation::Grant, child_delegation::LaunchProof)>,
+    ) -> Self {
         Self {
-            notify: notifying.then(|| agent_completion::Request::from_agent(&parent)),
+            notify: notifying.then(|| {
+                agent_completion::Request::from_child(
+                    &parent,
+                    delegation.as_ref().map(|(grant, _)| grant.clone()),
+                )
+            }),
+            delegation,
             parent_id: Some(parent.id),
             environment: None,
             registration: None,
@@ -195,6 +208,7 @@ impl Host {
         workspace: Option<String>,
         explicit_workspace: Option<String>,
         cwd: Option<String>,
+        explicit_delegation: bool,
     ) -> Result<(Option<Agent>, Option<pilsner_storage::Workspace>, PathBuf)> {
         let (parent, target) = self
             .db
@@ -213,13 +227,15 @@ impl Host {
                     .as_ref()
                     .or(parent.as_ref().map(|a| &a.workspace_id));
                 ensure!(
-                    scope
-                        .zip(explicit_workspace.as_ref())
-                        .is_none_or(|(a, b)| a == b),
+                    (explicit_delegation && parent.is_some())
+                        || scope
+                            .zip(explicit_workspace.as_ref())
+                            .is_none_or(|(a, b)| a == b),
                     "target is outside the launch workspace"
                 );
-                let target = scope
-                    .or(explicit_workspace.as_ref())
+                let target = explicit_workspace
+                    .as_ref()
+                    .or(scope)
                     .map(|id| db.workspace(id))
                     .transpose()?;
                 ensure!(
@@ -274,8 +290,13 @@ impl Host {
             workspace,
             agent,
             cwd,
+            delegation_token,
             mut args,
         } = serde_json::from_value(request)?;
+        ensure!(
+            delegation_token.is_none(),
+            "child delegation is only for create_agent"
+        );
         ensure!(cwd.is_none(), "unexpected launch directory");
         let fields = args.as_object().context("expected run options")?;
         ensure!(
@@ -430,6 +451,7 @@ impl Host {
                 checked_id(workspace)?,
                 explicit,
                 cwd,
+                false,
             )
             .await?;
         let config = self.config.read().await;
@@ -510,7 +532,7 @@ impl Host {
                 dispatch::string(&created, "workspaceId")?
             };
             let (_, _, directory) = self
-                .resolve_creation_target(actor, None, None, Some(id.clone()), None)
+                .resolve_creation_target(actor, None, None, Some(id.clone()), None, false)
                 .await?;
             scope["workspaceId"] = json!(id);
             scope["cwd"] = json!(directory);
@@ -528,6 +550,7 @@ impl Host {
             environment,
             registration: None,
             hub_execution,
+            delegation: None,
         });
         let agent =
             Box::pin(self.create_agent_with_attribution(actor, args, key, attribution)).await?;
@@ -551,6 +574,7 @@ impl Host {
             workspace,
             agent,
             cwd,
+            delegation_token,
             args,
         } = serde_json::from_value(request)?;
         let fields = args
@@ -638,9 +662,23 @@ impl Host {
                 }
             }
         }
+        let token = delegation_token.map(zeroize::Zeroizing::new);
         let (parent, target, path) = self
-            .resolve_creation_target(actor, agent, workspace, explicit_workspace, cwd)
+            .resolve_creation_target(
+                actor,
+                agent,
+                workspace,
+                explicit_workspace,
+                cwd,
+                token.is_some(),
+            )
             .await?;
+        let delegation = match (&parent, &target) {
+            (Some(parent), Some(target)) if parent.workspace_id != target.id => Some(
+                self.delegation_grant(actor, parent, target, token.as_deref().map(String::as_str))?,
+            ),
+            _ => None,
+        };
         let workspace = target.as_ref().map(|target| target.id.as_str());
         let config = self.config.read().await;
         let catalog = config.catalog.clone();
@@ -714,7 +752,7 @@ impl Host {
                 "provider executable unavailable"
             );
         }
-        let attribution = parent.map(|parent| Attribution::child(parent, notifying));
+        let attribution = parent.map(|parent| Attribution::child(parent, notifying, delegation));
         let agent =
             Box::pin(self.create_agent_with_attribution(actor, request, key, attribution)).await?;
         let guidance = if agent["completionRegistered"] == true {

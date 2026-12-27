@@ -643,8 +643,9 @@ impl Host {
             // boundary. Queue delegated or untrusted input for its own turn.
             let applied = if let Some(w) = worker
                 && !(behavior == SendBehavior::Steer
-                    && w.policy_authority.is_some()
-                    && (delegated || !permissions::supports_policy(self, &principal)))
+                    && ((w.policy_authority.is_some()
+                        && (delegated || !permissions::supports_policy(self, &principal)))
+                        || self.child_launches.active(&id)))
             {
                 self.active_control(w, &id, &msg, behavior, steer_only)
                     .await?

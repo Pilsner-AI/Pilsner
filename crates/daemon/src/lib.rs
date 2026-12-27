@@ -14,6 +14,7 @@ mod attention;
 mod change_request_watches;
 mod checkout_scope;
 mod checkpoint_diagnostics;
+mod child_delegation;
 mod config;
 #[cfg(unix)]
 #[doc(hidden)]
@@ -172,6 +173,8 @@ struct Host {
     archive_queries: Arc<tokio::sync::Semaphore>,
     policy: Arc<dyn access::AccessPolicy>,
     grants: access::DispatchGrants,
+    child_delegations: child_delegation::Grants,
+    child_launches: child_delegation::Launches,
     completion: agent_completion::Registrations,
     db: Database,
     server_id: String,
@@ -493,6 +496,8 @@ async fn serve_inner(
         .filter(|_| deployment.foreground_relay.unwrap_or(config.relay_enabled))
         .map(|relay| wire::pairing::Issuer::open(&home, &server_id, relay))
         .transpose()?;
+    let child_delegations = child_delegation::Grants::default();
+    child_delegations.update(&config);
     let host = Arc::new(Host {
         started: std::time::Instant::now(),
         started_at: chrono::Utc::now(),
@@ -509,6 +514,8 @@ async fn serve_inner(
         .0,
         policy,
         grants: Default::default(),
+        child_delegations,
+        child_launches: Default::default(),
         completion,
         db: Database::new(
             store,
