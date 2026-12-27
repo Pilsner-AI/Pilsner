@@ -14,3 +14,4 @@ export { registerWindowManager, setupWindowResizeEvents, applyDesktopWindowChrom
 export { resolveDesktopWindowChromeMode, windowChromeModeArgument } from "../workspace/packages/desktop/src/window/chrome";
 export { setupDarwinCompositorWatchdog } from "../workspace/packages/desktop/src/window/compositor-watchdog/index";
 export { resolveAppIconPath } from "../workspace/packages/desktop/src/features/stamped-icon";
+export { createDesktopAttachmentManager } from "../workspace/packages/desktop/src/features/attachments";

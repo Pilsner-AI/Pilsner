@@ -49,6 +49,16 @@ const bundledRenderer = !process.env.PILSNER_DESKTOP_RENDERER &&
 const launchFeatures = bundledRenderer ? require("./dist/launch-features.cjs") : null;
 launchFeatures?.protectConsoleStreams();
 const appLog = launchFeatures && createAppLog(profile, launchFeatures.tailFile);
+const attachments = launchFeatures?.createDesktopAttachmentManager(selectedHome);
+const attachmentCommands = {
+  write_attachment_base64: "writeAttachmentBase64",
+  write_attachment_bytes: "writeAttachmentBytes",
+  copy_attachment_file: "copyAttachmentFileToManagedStorage",
+  read_file_base64: "readManagedFileBase64",
+  find_attachment_file: "findManagedAttachmentFile",
+  delete_attachment_file: "deleteManagedAttachmentFile",
+  garbage_collect_attachment_files: "garbageCollectManagedAttachmentFiles",
+};
 let chromeMode;
 let iconPath;
 async function configureWindowAppearance() {
@@ -283,6 +293,16 @@ function open({ route = null, projectPath = null } = {}) {
     },
   });
   registered.add(window.webContents);
+  if (attachments) {
+    const id = window.webContents.id;
+    attachments.registerWindow(id);
+    window.webContents.on("did-start-navigation", (event, _url, isInPlace, isMainFrame) => {
+      if ((event.isMainFrame ?? isMainFrame) && !(event.isInPlace ?? isInPlace)) {
+        attachments.windowLoading(id);
+      }
+    });
+    window.webContents.once("destroyed", () => attachments.unregisterWindow(id));
+  }
   if (chromeMode) launchFeatures.applyDesktopWindowChromeMode({ win: window, mode: chromeMode });
   launchFeatures?.setupWindowResizeEvents(window);
   launchFeatures?.setupDarwinCompositorWatchdog(window);
@@ -379,6 +399,9 @@ void app
       const transport = sshTransport.commands({ env: () => process.env, trustedFrame: isTrustedFrame });
       ipcMain.handle("pilsner:desktop:settings", (event, command, args) => {
         if (!isTrustedFrame(event)) throw new Error("Desktop settings request refused.");
+        if (typeof command === "string" && Object.hasOwn(attachmentCommands, command)) {
+          return attachments[attachmentCommands[command]](args ?? {}, event.sender.id);
+        }
         if (typeof command === "string" && Object.hasOwn(transport, command)) return transport[command](event,args);
         if (typeof command !== "string" || !Object.hasOwn(commands, command)) {
           throw new Error("Desktop settings command unavailable.");

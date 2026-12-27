@@ -1,11 +1,16 @@
-import { copyFile, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+// Pilsner: use the selected host home and keep Desktop IPC in managed storage.
+import { randomUUID } from "node:crypto";
+import { constants } from "node:fs";
+import { lstat, mkdir, open, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
-import { resolvePaseoHome } from "@getpaseo/server/daemon-control";
 
 const ATTACHMENTS_DIRNAME = "desktop-attachments";
-const ATTACHMENT_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
+const ATTACHMENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,160}$/;
 const EXTENSION_PATTERN = /^\.[A-Za-z0-9]{1,16}$/;
 const DEFAULT_WINDOW_ID = 0;
+const MAX_BYTES = 50 * 1024 * 1024;
+const MAX_BASE64_CHARS = Math.ceil(MAX_BYTES / 3) * 4;
 
 export interface AttachmentFileResult {
   path: string;
@@ -60,16 +65,6 @@ export interface DesktopAttachmentManager {
   ): Promise<number>;
 }
 
-function attachmentsDirPath(): string {
-  return path.join(resolvePaseoHome(process.env), ATTACHMENTS_DIRNAME);
-}
-
-async function ensureAttachmentsDir(): Promise<string> {
-  const dirPath = attachmentsDirPath();
-  await mkdir(dirPath, { recursive: true });
-  return dirPath;
-}
-
 function normalizeAttachmentId(value: unknown): string {
   if (typeof value !== "string") {
     throw new Error("Attachment id is required.");
@@ -96,18 +91,6 @@ function normalizeExtension(value: unknown): string {
   return extension;
 }
 
-function resolveManagedAttachmentPath(inputPath: unknown): string {
-  if (typeof inputPath !== "string" || inputPath.trim().length === 0) {
-    throw new Error("Attachment path is required.");
-  }
-  const resolvedDir = `${path.resolve(attachmentsDirPath())}${path.sep}`;
-  const resolvedPath = path.resolve(inputPath.trim());
-  if (!resolvedPath.startsWith(resolvedDir)) {
-    throw new Error("Attachment path must stay within desktop-managed storage.");
-  }
-  return resolvedPath;
-}
-
 function parseAttachmentIdFromPath(filePath: string): string | null {
   const stem = path.parse(filePath).name;
   return ATTACHMENT_ID_PATTERN.test(stem) ? stem : null;
@@ -120,7 +103,7 @@ function normalizeBytes(value: unknown): Uint8Array {
   if (value instanceof ArrayBuffer) {
     return new Uint8Array(value);
   }
-  if (Array.isArray(value)) {
+  if (Array.isArray(value) && value.length <= MAX_BYTES) {
     return Uint8Array.from(value);
   }
   throw new Error("Attachment byte payload is required.");
@@ -143,11 +126,65 @@ function parseReferencedIds(value: unknown): Set<string> {
  * Each window reports only what lives in its own renderer memory; pruning deletes
  * a file only when every live window has reported and none reference or touched it.
  */
-export function createDesktopAttachmentManager(): DesktopAttachmentManager {
+export function createDesktopAttachmentManager(home?: string): DesktopAttachmentManager {
   const windows = new Map<number, WindowAttachmentState>();
   const inFlightWriteCounts = new Map<string, number>();
   const pendingDeletes = new Map<string, Promise<void>>();
   let gcTail: Promise<void> = Promise.resolve();
+
+  const attachmentsDirPath = () =>
+    path.resolve(home ?? (process.env.PASEO_HOME?.trim() || path.join(homedir(), ".paseo")), ATTACHMENTS_DIRNAME);
+
+  async function ensureAttachmentsDir(): Promise<string> {
+    const dir = attachmentsDirPath();
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    if (!(await lstat(dir)).isDirectory()) throw new Error("Attachment storage must be a directory.");
+    return dir;
+  }
+
+  function resolveManagedAttachmentPath(input: unknown): string {
+    if (typeof input !== "string" || input.length > 4096 || !path.isAbsolute(input)) {
+      throw new Error("Attachment path is required.");
+    }
+    const resolved = path.resolve(input);
+    const { dir, name, ext } = path.parse(resolved);
+    if (dir !== attachmentsDirPath() || !ATTACHMENT_ID_PATTERN.test(name) || !EXTENSION_PATTERN.test(ext)) {
+      throw new Error("Attachment path must stay within desktop-managed storage.");
+    }
+    return resolved;
+  }
+
+  async function readBytes(file: string) {
+    const info = await lstat(file);
+    if (!info.isFile() || info.size > MAX_BYTES) throw new Error("Invalid managed attachment file.");
+    const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    try {
+      const current = await handle.stat();
+      if (!current.isFile() || current.size > MAX_BYTES) throw new Error("Invalid managed attachment file.");
+      const bytes = Buffer.alloc(current.size);
+      let offset = 0;
+      while (offset < bytes.length) {
+        const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset);
+        if (bytesRead === 0) break;
+        offset += bytesRead;
+      }
+      return bytes.subarray(0, offset);
+    } finally {
+      await handle.close();
+    }
+  }
+
+  async function writeBytes(file: string, bytes: Uint8Array): Promise<AttachmentFileResult> {
+    if (bytes.byteLength > MAX_BYTES) throw new Error("Attachment exceeds 50 MiB.");
+    const temp = path.join(path.dirname(file), `.write-${randomUUID()}`);
+    try {
+      await writeFile(temp, bytes, { flag: "wx", mode: 0o600 });
+      await rename(temp, file);
+      return { path: file, byteSize: bytes.byteLength };
+    } finally {
+      await rm(temp, { force: true });
+    }
+  }
 
   function getOrCreateWindow(windowId: number): WindowAttachmentState {
     let state = windows.get(windowId);
@@ -159,7 +196,8 @@ export function createDesktopAttachmentManager(): DesktopAttachmentManager {
   }
 
   function touchWindowAttachment(windowId: number, attachmentId: string): void {
-    const state = getOrCreateWindow(windowId);
+    const state = home ? windows.get(windowId) : getOrCreateWindow(windowId);
+    if (!state) return;
     state.touchSeq += 1;
     state.touchedAt.set(attachmentId, state.touchSeq);
   }
@@ -230,7 +268,8 @@ export function createDesktopAttachmentManager(): DesktopAttachmentManager {
 
     async writeAttachmentBase64(input, windowId = DEFAULT_WINDOW_ID) {
       const base64 = typeof input.base64 === "string" ? input.base64.trim() : "";
-      if (base64.length === 0) {
+      if (base64.length === 0 || base64.length > MAX_BASE64_CHARS ||
+          base64.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) {
         throw new Error("Attachment base64 payload is required.");
       }
       const attachmentId = normalizeAttachmentId(input.attachmentId);
@@ -239,12 +278,7 @@ export function createDesktopAttachmentManager(): DesktopAttachmentManager {
       return await withInFlightWrite(windowId, attachmentId, async () => {
         const dirPath = await ensureAttachmentsDir();
         const targetPath = path.join(dirPath, `${attachmentId}${extension}`);
-        await writeFile(targetPath, Buffer.from(base64, "base64"));
-        const fileInfo = await stat(targetPath);
-        return {
-          path: targetPath,
-          byteSize: fileInfo.size,
-        };
+        return writeBytes(targetPath, Buffer.from(base64, "base64"));
       });
     },
 
@@ -256,12 +290,7 @@ export function createDesktopAttachmentManager(): DesktopAttachmentManager {
       return await withInFlightWrite(windowId, attachmentId, async () => {
         const dirPath = await ensureAttachmentsDir();
         const targetPath = path.join(dirPath, `${attachmentId}${extension}`);
-        await writeFile(targetPath, bytes);
-        const fileInfo = await stat(targetPath);
-        return {
-          path: targetPath,
-          byteSize: fileInfo.size,
-        };
+        return writeBytes(targetPath, bytes);
       });
     },
 
@@ -269,31 +298,28 @@ export function createDesktopAttachmentManager(): DesktopAttachmentManager {
       if (typeof input.sourcePath !== "string" || input.sourcePath.trim().length === 0) {
         throw new Error("Attachment source path is required.");
       }
-      const sourcePath = path.resolve(input.sourcePath.trim());
+      const sourcePath = home ? resolveManagedAttachmentPath(input.sourcePath) : path.resolve(input.sourcePath.trim());
+      const sourceId = home && parseAttachmentIdFromPath(sourcePath);
+      if (sourceId) touchWindowAttachment(windowId, sourceId);
       const attachmentId = normalizeAttachmentId(input.attachmentId);
       const extension = normalizeExtension(input.extension);
 
       return await withInFlightWrite(windowId, attachmentId, async () => {
         const dirPath = await ensureAttachmentsDir();
         const targetPath = path.join(dirPath, `${attachmentId}${extension}`);
-        if (sourcePath !== targetPath) {
-          await copyFile(sourcePath, targetPath);
-        }
-        const fileInfo = await stat(targetPath);
-        return {
-          path: targetPath,
-          byteSize: fileInfo.size,
-        };
+        const bytes = await readBytes(sourcePath);
+        return sourcePath === targetPath ? { path: targetPath, byteSize: bytes.length } : writeBytes(targetPath, bytes);
       });
     },
 
     async readManagedFileBase64(input, windowId = DEFAULT_WINDOW_ID) {
       const filePath = resolveManagedAttachmentPath(input.path);
+      await ensureAttachmentsDir();
       const attachmentId = parseAttachmentIdFromPath(filePath);
       if (attachmentId) {
         touchWindowAttachment(windowId, attachmentId);
       }
-      const bytes = await readFile(filePath);
+      const bytes = await readBytes(filePath);
       return bytes.toString("base64");
     },
 
@@ -310,8 +336,9 @@ export function createDesktopAttachmentManager(): DesktopAttachmentManager {
         attachmentId = normalizedId;
       }
       try {
-        const fileInfo = await stat(targetPath);
-        if (!fileInfo.isFile()) {
+        await ensureAttachmentsDir();
+        const fileInfo = await lstat(targetPath);
+        if (!fileInfo.isFile() || fileInfo.size > MAX_BYTES) {
           return null;
         }
         if (attachmentId) {
@@ -331,6 +358,7 @@ export function createDesktopAttachmentManager(): DesktopAttachmentManager {
 
     async deleteManagedAttachmentFile(input, windowId = DEFAULT_WINDOW_ID) {
       const filePath = resolveManagedAttachmentPath(input.path);
+      await ensureAttachmentsDir();
       const attachmentId = parseAttachmentIdFromPath(filePath);
       const windowState = windows.get(windowId);
       if (attachmentId && windowState) {
@@ -342,6 +370,10 @@ export function createDesktopAttachmentManager(): DesktopAttachmentManager {
     },
 
     async garbageCollectManagedAttachmentFiles(input, windowId = DEFAULT_WINDOW_ID) {
+      if (!Array.isArray(input.referencedIds) || input.referencedIds.length > 50_000 ||
+          input.referencedIds.some(id => typeof id !== "string" || !ATTACHMENT_ID_PATTERN.test(id))) {
+        throw new Error("Invalid attachment references.");
+      }
       const referencedIds = parseReferencedIds(input.referencedIds);
       const windowState = getOrCreateWindow(windowId);
       const snapshotTouchSeq = windowState.touchSeq;
@@ -372,7 +404,8 @@ export function createDesktopAttachmentManager(): DesktopAttachmentManager {
         }
         const protectedIds = collectProtectedIds();
         const toDelete = entries.filter(
-          (entry) => entry.isFile() && !protectedIds.has(path.parse(entry.name).name),
+          (entry) => entry.isFile() && parseAttachmentIdFromPath(entry.name) !== null &&
+            EXTENSION_PATTERN.test(path.extname(entry.name)) && !protectedIds.has(path.parse(entry.name).name),
         );
 
         await Promise.all(
