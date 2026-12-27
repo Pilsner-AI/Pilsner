@@ -379,6 +379,31 @@ pub(crate) fn submission_tool(prompt: &str) -> Option<(&'static str, Option<&'st
     }
 }
 
+pub(crate) fn quiet_tool_duration(prompt: &str) -> Option<Duration> {
+    let prompt = prompt.strip_prefix("Please ").unwrap_or(prompt);
+    let (verb, rest) = prompt.split_once(' ')?;
+    if !verb.eq_ignore_ascii_case("hold") {
+        return None;
+    }
+    let ms = rest
+        .strip_prefix("a running shell tool call for ")?
+        .strip_suffix("ms.")?
+        .parse::<u64>()
+        .ok()?;
+    (1..=600_000)
+        .contains(&ms)
+        .then(|| Duration::from_millis(ms))
+}
+
+pub(crate) fn background_shell_duration(prompt: &str) -> Option<u64> {
+    let ms = prompt
+        .strip_prefix("Please start a background shell command for ")?
+        .strip_suffix("ms.")?
+        .parse::<u64>()
+        .ok()?;
+    (1..=120_000).contains(&ms).then_some(ms)
+}
+
 fn stress_count(prompt: &str, mode: Option<&str>) -> Option<usize> {
     let words: Vec<_> = prompt.split_ascii_whitespace().collect();
     words

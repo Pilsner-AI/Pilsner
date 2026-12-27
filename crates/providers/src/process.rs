@@ -370,6 +370,16 @@ fn launch_mock(
         {
             return;
         }
+        if let Some(duration_ms) = crate::mock_fixture::background_shell_duration(&request.prompt) {
+            if event_tx
+                .send(ProviderEvent::MockBackgroundShell { duration_ms })
+                .await
+                .is_ok()
+            {
+                let _ = event_tx.send(ProviderEvent::Completed).await;
+            }
+            return;
+        }
         let mut chunks = VecDeque::new();
         let mut paced = None;
         let mut reasoning = VecDeque::new();
@@ -386,12 +396,15 @@ fn launch_mock(
             .todo_stress(&request.prompt)
             .map_or(0..0, |count| 0..count);
         let mut separate_replies = 0..crate::mock_fixture::submission_reply_count(&request.prompt);
-        let mut submission_tool = crate::mock_fixture::submission_tool(&request.prompt)
+        let quiet_tool = crate::mock_fixture::quiet_tool_duration(&request.prompt);
+        let mut submission_tool = quiet_tool
+            .map(|_| ("claude-shell", None))
+            .or_else(|| crate::mock_fixture::submission_tool(&request.prompt))
             .map(|(shape, preamble)| (shape, preamble, uuid::Uuid::new_v4(), false));
         let tool_count = fixture.tool_stress(&request.prompt).unwrap_or(0);
         let mut tools = 0..tool_count;
         let tool_group = (tool_count != 0).then(uuid::Uuid::new_v4);
-        if !request.prompt.is_empty() || !request.images.is_empty() {
+        if quiet_tool.is_none() && (!request.prompt.is_empty() || !request.images.is_empty()) {
             reasoning = fixture.reasoning().into();
             if !overview.is_empty() {
                 interval = Duration::from_millis(300);
@@ -507,6 +520,10 @@ fn launch_mock(
                             }
                         } else {
                             *started = true;
+                            if let Some(duration) = quiet_tool {
+                                due = Instant::now() + duration;
+                                complete_at_next_tick = true;
+                            }
                         }
                     } else if let Some(index) = separate_replies.next() {
                         permit.send(ProviderEvent::Native {

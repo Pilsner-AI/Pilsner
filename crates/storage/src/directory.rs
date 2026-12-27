@@ -30,9 +30,12 @@ pub(crate) fn check_sync_row(row: &Row<'_>, count: usize, bytes: &mut usize) -> 
     Ok(())
 }
 
-/// Live terminal status and outstanding completion waits, by workspace ID.
-#[derive(Clone, Default)]
-pub struct TerminalPriorities(BTreeMap<String, (u8, Option<u64>, u32)>);
+/// Live terminal status and completion waits by workspace, plus native jobs by agent.
+#[derive(Clone, Default, Serialize)]
+pub struct TerminalPriorities {
+    workspaces: BTreeMap<String, (u8, Option<u64>, u32)>,
+    native_jobs: BTreeMap<String, (u64, u32)>,
+}
 
 impl TerminalPriorities {
     pub fn add(&mut self, workspace_id: &str, status: &str) {
@@ -47,7 +50,7 @@ impl TerminalPriorities {
             "attention" => 4,
             _ => return,
         };
-        self.0
+        self.workspaces
             .entry(workspace_id.to_owned())
             .and_modify(|current| {
                 if priority < current.0 || (priority == current.0 && at > current.1) {
@@ -59,10 +62,18 @@ impl TerminalPriorities {
     pub fn add_wait(&mut self, workspace_id: &str, at: u64) {
         self.add_at(workspace_id, "waiting", Some(at));
         let item = self
-            .0
+            .workspaces
             .get_mut(workspace_id)
             .expect("workspace wait present");
         item.2 = item.2.saturating_add(1);
+    }
+
+    pub fn add_agent_waits(&mut self, agent_id: &str, at: u64, count: u32) {
+        if count > 0 {
+            let item = self.native_jobs.entry(agent_id.to_owned()).or_default();
+            item.0 = item.0.max(at);
+            item.1 = item.1.saturating_add(count);
+        }
     }
 }
 
@@ -249,7 +260,16 @@ const BASE: &str = "
             SELECT key, json_extract(value,'$[0]') AS priority,
                    strftime('%Y-%m-%dT%H:%M:%fZ',json_extract(value,'$[1]')/1000.0,'unixepoch') AS changed_at,
                    json_extract(value,'$[2]') AS waiting_on
-            FROM json_each(?8)
+            FROM json_each(?8,'$.workspaces')
+         ),
+         native_waits AS MATERIALIZED (
+            SELECT a.workspace_id, sum(json_extract(n.value,'$[1]')) AS total,
+                   strftime('%Y-%m-%dT%H:%M:%fZ',max(json_extract(n.value,'$[0]'))/1000.0,'unixepoch') AS changed_at
+            FROM json_each(?8,'$.native_jobs') n JOIN agents a ON a.id=n.key
+                JOIN workspaces w ON w.id=a.workspace_id
+            WHERE NOT a.archived AND NOT a.internal AND (w.background OR NOT a.background)
+                AND (?6 IS NULL OR a.workspace_id=?6)
+            GROUP BY a.workspace_id
          ),
          heartbeat_counts AS MATERIALIZED (
             SELECT a.workspace_id, sum(h.value) AS total
@@ -278,12 +298,14 @@ const BASE: &str = "
                 FROM agents a WHERE a.workspace_id=w.id AND a.archived=0 AND a.internal=0
                      AND (w.background OR NOT a.background)
                 UNION ALL SELECT t.priority,t.changed_at WHERE t.priority IS NOT NULL
+                UNION ALL SELECT 3,n.changed_at WHERE n.total IS NOT NULL
             ) ORDER BY priority,changed_at DESC LIMIT 1) AS winner,
            lower(w.name) AS name_sort, lower(w.project_id) AS project_sort,p.custom_name AS project_override,
            p.custom_icon_revision, coalesce(h.total,0) AS heartbeat_count,
-           coalesce(t.waiting_on,0) AS waiting_on
+           min(coalesce(t.waiting_on,0) + coalesce(n.total,0),4294967295) AS waiting_on
     FROM workspaces w JOIN projects p ON p.id=w.project_id
     LEFT JOIN terminal_priorities t ON t.key=w.id
+    LEFT JOIN native_waits n ON n.workspace_id=w.id
     LEFT JOIN heartbeat_counts h ON h.workspace_id=w.id
     WHERE w.archived=0 AND (?1 OR w.background=0 OR w.id=?2)
        AND (?3 IS NULL OR w.project_id=?3)
@@ -571,7 +593,7 @@ impl Store {
     ) -> Result<WorkspacePage> {
         let heartbeats = serde_json::to_string(heartbeats)?;
         let attention = serde_json::to_string(attention)?;
-        let terminals = serde_json::to_string(&terminals.0)?;
+        let terminals = serde_json::to_string(terminals)?;
         let request = Request::parse(request, true)?;
         let filter = &request.filter;
         let ranked = request.sort.is_empty() && filter.query.is_some();
@@ -729,7 +751,7 @@ impl Store {
             &filter,
             None,
             &serde_json::to_string(attention)?,
-            &serde_json::to_string(&terminals.0)?,
+            &serde_json::to_string(terminals)?,
             &serde_json::to_string(heartbeats)?,
         );
         values.push(Sql::Integer((SYNC_ROW_LIMIT + 1) as i64));
@@ -796,7 +818,7 @@ impl Store {
             &request.filter,
             Some(id),
             &serde_json::to_string(attention)?,
-            &serde_json::to_string(&terminals.0)?,
+            &serde_json::to_string(terminals)?,
             &serde_json::to_string(heartbeats)?,
         )))?;
         let entry = rows.next()?.map(row).transpose()?;
@@ -850,6 +872,35 @@ mod tests {
         assert_eq!(all[0].workspace.id, "active");
         assert_eq!(all[0].status, "needs_input");
         assert_eq!(all[1].workspace.id, "background");
+
+        let mut live = TerminalPriorities::default();
+        for agent in ["visible", "bg-agent", "private", "old-agent", "missing"] {
+            live.add_agent_waits(agent, 1_767_225_600_000, 2);
+        }
+        let workspace = |live: &TerminalPriorities| {
+            store.workspace_directory_member_with_activity(
+                "active",
+                &serde_json::json!({}),
+                &[],
+                live,
+            )
+        };
+        let row = workspace(&live)?.expect("active workspace");
+        assert_eq!((row.status.as_str(), row.waiting_on), ("running", 2));
+
+        store
+            .0
+            .execute("UPDATE agents SET status='idle' WHERE id='visible'", [])?;
+        assert_eq!(
+            workspace(&live)?.expect("active workspace").status,
+            "waiting"
+        );
+        live.add_wait("active", 1_767_225_600_000);
+        assert_eq!(workspace(&live)?.expect("active workspace").waiting_on, 3);
+        store
+            .0
+            .execute("UPDATE agents SET archived=1 WHERE id='visible'", [])?;
+        assert_eq!(workspace(&live)?.expect("active workspace").waiting_on, 1);
 
         store.0.execute(
             "UPDATE workspaces SET metadata=json_object('large',hex(zeroblob(?1))) WHERE id='active'",

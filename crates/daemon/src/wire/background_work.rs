@@ -206,6 +206,7 @@ impl Host {
             tokio::select! {
                 _=stop.changed()=>break,
                 _=timer.tick()=> {
+                    self.background.native.expire_mock_shells(&self.events);
                     let error=self.background.refresh(&self).await.is_err();
                     if error && !failed {
                         tracing::warn!("Background inventory unavailable");

@@ -63,6 +63,7 @@ impl Host {
     pub(super) async fn workspace_live_priorities(&self) -> TerminalPriorities {
         let mut priorities = self.terminal_activity.priorities().await;
         self.completion.add_waits(&mut priorities);
+        self.background.native.add_waits(&mut priorities);
         priorities
     }
 

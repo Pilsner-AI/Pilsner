@@ -244,6 +244,9 @@ pub enum ProviderEvent {
     BackgroundWork {
         items: Vec<ProviderJob>,
     },
+    MockBackgroundShell {
+        duration_ms: u64,
+    },
     ChildObserved {
         observation: ProviderChildObservation,
     },

@@ -647,6 +647,17 @@ impl Host {
                 }
                 let sample = event.usage().as_ref().and_then(crate::usage::agent_usage);
                 let kind = match &event {
+                    ProviderEvent::MockBackgroundShell { duration_ms } => {
+                        if provider == "mock" {
+                            self.background.native.start_mock_shell(
+                                id,
+                                scope["workspaceId"].as_str().context("missing workspace")?,
+                                *duration_ms,
+                                &self.events,
+                            );
+                        }
+                        continue;
+                    }
                     ProviderEvent::BackgroundWork { items } => {
                         if let Some(turn) = jobs.as_ref() {
                             turn.replace(items);
