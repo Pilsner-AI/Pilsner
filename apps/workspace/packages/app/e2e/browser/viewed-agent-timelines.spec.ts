@@ -250,12 +250,12 @@ async function expectCurrentChatWithoutCatchUp(page: Page, message: string) {
   await expect(page.getByRole("alert").filter({ hasText: "Updating messages" })).toHaveCount(0);
 }
 
-async function delayActiveDaemonPongs(page: Page, endpoint: string) {
+async function delayActiveDaemonPongs(page: Page, endpoints: string[]) {
   let deliveredPongs = 0;
   let inFlightPings = 0;
   const delayedPongs = new Set<ReturnType<typeof setTimeout>>();
   await page.routeWebSocket(
-    (url) => url.host === endpoint,
+    (url) => endpoints.includes(url.host),
     (socket) => {
       const server = socket.connectToServer();
       socket.onMessage((message) => {
@@ -388,26 +388,36 @@ test.describe("Viewed agent timelines", () => {
     await page.clock.install();
     const port = getE2EDaemonPort();
     const rust = Boolean(process.env.PILSNER_E2E_BINARY);
-    const delayedEndpoint = `${rust ? "127.0.0.1" : "localhost"}:${port}`;
+    const delayedEndpoints = rust
+      ? [`localhost:${port}`, `127.0.0.1:${port}`]
+      : [`localhost:${port}`];
     const alternate = rust
       ? await startLoopbackDaemonRoute(Number(port), new URL(baseURL!).origin)
       : undefined;
     const fasterEndpoint = alternate?.endpoint ?? `127.0.0.1:${port}`;
-    const delayedPongs = await delayActiveDaemonPongs(page, delayedEndpoint);
+    const delayedPongs = await delayActiveDaemonPongs(page, delayedEndpoints);
     const subscriptions = observeTimelineSubscriptions(page);
     const scenario = await seedViewedTimelineScenario();
     let connectionObservation:
-      | Awaited<ReturnType<typeof observeContinuousHostConnection>>
-      | undefined;
+      Awaited<ReturnType<typeof observeContinuousHostConnection>> | undefined;
     try {
-      await commitMessage(scenario, scenario.firstAgentId, "BEFORE_CONNECTION_REPLACEMENT");
+      await commitMessage(
+        scenario,
+        scenario.firstAgentId,
+        "BEFORE_CONNECTION_REPLACEMENT",
+      );
       await openAgent(page, scenario, scenario.firstAgentId);
       await selectAgent(page, "Second viewed chat");
       await selectAgent(page, "First viewed chat");
-      await subscriptions.waitForSubscribedAgents([scenario.firstAgentId, scenario.secondAgentId]);
+      await subscriptions.waitForSubscribedAgents([
+        scenario.firstAgentId,
+        scenario.secondAgentId,
+      ]);
       await expectReconnectingToastGone(page);
       // The adaptive selector needs an RTT from the active socket, not only its startup probe.
-      await expect.poll(delayedPongs.delivered, { timeout: 30_000 }).toBeGreaterThan(1);
+      await expect
+        .poll(delayedPongs.delivered, { timeout: 30_000 })
+        .toBeGreaterThan(1);
       await expect
         .poll(() => readActiveLivenessRtt(page), { timeout: 30_000 })
         .toBeGreaterThanOrEqual(800);
@@ -417,26 +427,40 @@ test.describe("Viewed agent timelines", () => {
       // No host state is forced offline and no client or timeline owner is replaced by the test.
       connectionObservation = await observeContinuousHostConnection(page);
       const beforeGeneration = await page.evaluate(
-        async ({ serverId, endpoint, activeEndpoint }) => {
-          const runtime = Reflect.get(globalThis, "__paseoHostRuntimeStore") as {
+        async ({ serverId, endpoint, activeConnectionIds }) => {
+          const runtime = Reflect.get(
+            globalThis,
+            "__paseoHostRuntimeStore",
+          ) as {
             getSnapshot(id: string): {
               clientGeneration: number;
               connectionStatus: string;
               activeConnectionId: string;
             };
-            upsertDirectConnection(input: { serverId: string; endpoint: string }): Promise<unknown>;
+            upsertDirectConnection(input: {
+              serverId: string;
+              endpoint: string;
+            }): Promise<unknown>;
           };
           const before = runtime.getSnapshot(serverId);
           if (
             before.connectionStatus !== "online" ||
-            before.activeConnectionId !== `direct:${activeEndpoint}`
+            !activeConnectionIds.includes(before.activeConnectionId)
           ) {
-            throw new Error("Expected the initial real connection to be online");
+            throw new Error(
+              `Expected one of ${activeConnectionIds.join(", ")} online; got ${before.activeConnectionId} (${before.connectionStatus})`,
+            );
           }
           await runtime.upsertDirectConnection({ serverId, endpoint });
           return before.clientGeneration;
         },
-        { serverId: getServerId(), endpoint: fasterEndpoint, activeEndpoint: `localhost:${port}` },
+        {
+          serverId: getServerId(),
+          endpoint: fasterEndpoint,
+          activeConnectionIds: delayedEndpoints.map(
+            (endpoint) => `direct:${endpoint}`,
+          ),
+        },
       );
       subscriptions.reset();
       await advanceToOnlineReplacement(page, delayedPongs, beforeGeneration);
