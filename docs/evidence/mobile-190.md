@@ -7,7 +7,9 @@ agent. With the system keyboard open, the chat editor measured
 grew the editor to its 420 px cap. After hiding and reopening the
 keyboard, Gboard hold-delete from the middle and then the end
 returned the editor to 79 px. The existing `same-input-height`
-assertion passed.
+assertion passed. The New workspace setup fields also cleared the
+closed composer (1791 <= 2001 px) and moved up by exactly 125 px
+when three newlines grew the keyboard-open editor by 125 px.
 
 A separate development APK used the full production Android container
 and the current JavaScript bundle with one fixture-only change:
