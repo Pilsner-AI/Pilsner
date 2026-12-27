@@ -1,5 +1,12 @@
 # Integration evidence
 
+## 2026-12-27 UTC: Android Add project footer
+
+- [Android 16 emulator evidence](evidence/mobile-183.md) confirms the
+  Add project footer stayed clear of the three-button navigation bar
+  during keyboard transitions. The installed development APK did not
+  show a relay pairing QR, so that check remains open.
+
 ## 2026-12-27 UTC: workspace recovery and deployment checks
 
 - The Rust daemon omitted the workspace ID from the agent archive refresh on restore. An isolated client reproduced the missing event after reconnect. With `d2b6855b` the complete pinned host contract and strict daemon Clippy passed (`archive-restore-184.log`). Both sockets receive the same change; a separate, previously archived agent stays archived. The stopped Tailscale fixture also passed without probing the workstation.

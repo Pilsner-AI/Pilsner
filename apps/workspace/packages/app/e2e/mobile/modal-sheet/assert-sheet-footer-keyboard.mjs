@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import process from "node:process";
 
 const [, , videoPath, toleranceArg = "4", navBarHeightArg = "0"] = process.argv;
+const useGstreamer = process.env.PILSNER_VIDEO_DECODER === "gstreamer";
 
 if (!videoPath) {
   throw new Error(
@@ -20,6 +21,13 @@ if (!Number.isFinite(navBarHeight) || navBarHeight < 0) {
 }
 
 function probeDimensions(filePath) {
+  if (useGstreamer) {
+    const metadata = execFileSync("gst-discoverer-1.0", ["-v", filePath], { encoding: "utf8" });
+    const width = Number(metadata.match(/^\s*Width: (\d+)/m)?.[1]);
+    const height = Number(metadata.match(/^\s*Height: (\d+)/m)?.[1]);
+    if (!width || !height) throw new Error("Unable to read GStreamer video dimensions");
+    return { width, height };
+  }
   const output = execFileSync(
     "ffprobe",
     [
@@ -44,8 +52,25 @@ function probeDimensions(filePath) {
 
 function measureButtonBottomPerFrame(filePath, width, height) {
   const centerX = Math.floor(width / 2);
-  // Decode only the 1px vertical centerline so full-rate recordings fit comfortably in memory.
-  const result = spawnSync(
+  // Decode a narrow center strip to bound memory. GStreamer's RGB rows are
+  // padded to four-byte alignment, so use four pixels and sample the first.
+  const result = useGstreamer ? spawnSync(
+    "gst-launch-1.0",
+    [
+      "-q", "filesrc", `location=${filePath}`, "!", "qtdemux", "!", "h264parse",
+      "!", "avdec_h264", "!", "videoconvert", "!", "video/x-raw,format=RGB", "!",
+      "videocrop", `left=${centerX}`, `right=${width - centerX - 4}`, "!",
+      "identity", "silent=false", "!", "fdsink", "fd=1",
+    ],
+    {
+      maxBuffer: 64 * 1024 * 1024,
+      env: {
+        ...process.env,
+        GST_DEBUG: "identity:7",
+        GST_DEBUG_NO_COLOR: "1",
+      },
+    },
+  ) : spawnSync(
     "ffmpeg",
     [
       "-v",
@@ -65,11 +90,13 @@ function measureButtonBottomPerFrame(filePath, width, height) {
     { maxBuffer: 64 * 1024 * 1024 },
   );
   if (result.status !== 0) {
-    throw new Error(`ffmpeg failed (${result.status}): ${result.stderr?.toString("utf8") ?? ""}`);
+    throw new Error(`video decoder failed (${result.status}): ${result.error ?? result.stderr?.toString("utf8") ?? ""}`);
   }
 
   const buffer = result.stdout;
-  const frameSize = height * 3;
+  const pixelStride = useGstreamer ? 12 : 3;
+  const frameSize = height * pixelStride;
+  if (buffer.length % frameSize !== 0) throw new Error("Decoder returned a partial frame");
   const frameCount = Math.floor(buffer.length / frameSize);
   // Restrict vertical scan below the search field so its green focus ring is excluded.
   const scanTop = Math.floor(height * 0.42);
@@ -79,7 +106,7 @@ function measureButtonBottomPerFrame(filePath, width, height) {
     const frameOffset = frame * frameSize;
     let maxY = null;
     for (let y = scanTop; y < height; y += 1) {
-      const offset = frameOffset + y * 3;
+      const offset = frameOffset + y * pixelStride;
       const r = buffer[offset];
       const g = buffer[offset + 1];
       const b = buffer[offset + 2];
@@ -90,26 +117,45 @@ function measureButtonBottomPerFrame(filePath, width, height) {
     }
     bottoms.push(maxY);
   }
-  return bottoms;
+  // Android screenrecord can omit repeated frames during settled periods.
+  // Use each decoded buffer's duration rather than imposing a fixed frame rate.
+  const durations = useGstreamer
+    ? Array.from(
+        result.stderr.toString("utf8").matchAll(/ chain .*?duration: (none|[0-9:.]+),/g),
+        ([, duration]) => {
+          if (duration === "none") return 0;
+          const [hours, minutes, seconds] = duration.split(":").map(Number);
+          return hours * 3600 + minutes * 60 + seconds;
+        },
+      )
+    : null;
+  if (durations && durations.length !== frameCount) {
+    throw new Error("GStreamer did not report a duration for each frame");
+  }
+  return { bottoms, durations };
 }
 
-function findSettledValue(values, minRunLength) {
+function findSettledValue(values, durations) {
   let runValue = null;
   let runLength = 0;
-  for (const value of values) {
-    if (value !== null && runValue !== null && Math.abs(value - runValue) <= 2) {
-      runLength += 1;
-      if (runLength >= minRunLength) return runValue;
-    } else {
+  let runDuration = 0;
+  for (const [frame, value] of values.entries()) {
+    if (value === null || runValue === null || Math.abs(value - runValue) > 2) {
       runValue = value;
-      runLength = value === null ? 0 : 1;
+      runLength = 0;
+      runDuration = 0;
+    }
+    if (value !== null) {
+      runLength += 1;
+      runDuration += durations?.[frame] ?? 0;
+      if (durations ? runDuration >= 0.5 : runLength >= 15) return runValue;
     }
   }
   return null;
 }
 
 const { width, height } = probeDimensions(videoPath);
-const bottoms = measureButtonBottomPerFrame(videoPath, width, height);
+const { bottoms, durations } = measureButtonBottomPerFrame(videoPath, width, height);
 const visibleFrames = bottoms
   .map((bottom, frame) => ({ frame, bottom }))
   .filter((entry) => entry.bottom !== null);
@@ -128,11 +174,11 @@ const midpoint = (minBottom + maxBottom) / 2;
 
 const closedSettled = findSettledValue(
   bottoms.map((y) => (y !== null && y > midpoint ? y : null)),
-  15,
+  durations,
 );
 const openSettled = findSettledValue(
   bottoms.map((y) => (y !== null && y < midpoint ? y : null)),
-  15,
+  durations,
 );
 
 if (closedSettled === null || openSettled === null || closedSettled - openSettled < 200) {

@@ -11,16 +11,29 @@ set -euo pipefail
 #   and a visible soft keyboard (such as Gboard) selected as the active IME.
 # - The Add project sheet already open with a connected host so the Open project footer button is
 #   visible.
-# - `ffmpeg` and `ffprobe` on PATH.
+# - `ffmpeg` and `ffprobe` on PATH, or PILSNER_VIDEO_DECODER=gstreamer with
+#   gst-discoverer-1.0, gst-launch-1.0, and the H.264 libav plugin.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SERIAL="${ANDROID_SERIAL:-$(adb devices | awk '/\tdevice$/ {print $1; exit}')}"
+SERIAL="${ANDROID_SERIAL:-}"
+if [ -z "$SERIAL" ] && [ "${PILSNER_ANDROID_DRIVER:-}" != adb ]; then
+  SERIAL="$(adb devices | awk '/\tdevice$/ {print $1; exit}')"
+fi
 OUT_DIR="${SHEET_FOOTER_QA_DIR:-/tmp/paseo-sheet-footer-qa}"
 VIDEO_PATH="$OUT_DIR/sheet-footer-keyboard.mp4"
 
 if [ -z "$SERIAL" ]; then
   echo "No Android device attached. Set ANDROID_SERIAL or start an emulator." >&2
   exit 1
+fi
+if [ "${PILSNER_ANDROID_DRIVER:-}" = adb ]; then
+  [[ "$SERIAL" =~ ^emulator-[0-9]+$ ]] || { echo "Use the dedicated Android emulator" >&2; exit 1; }
+  AVD="$(adb -s "$SERIAL" emu avd name | head -n 1 | tr -d '\r')"
+  [[ "$AVD" =~ ^Pilsner[[:alnum:]_-]*$ ]] || { echo "Use a Pilsner AVD" >&2; exit 1; }
+  adb -s "$SERIAL" shell dumpsys window | awk '/mCurrentFocus=.*app\.pilsner\.mobile\.debug\// { found = 1 } END { exit !found }' || {
+    echo "Open the Pilsner Add project sheet first" >&2
+    exit 1
+  }
 fi
 
 mkdir -p "$OUT_DIR"
@@ -33,8 +46,9 @@ HEIGHT="${DIMENSIONS#*x}"
 DENSITY_LINE="$(adb -s "$SERIAL" shell wm density | tail -n 1 | tr -d '\r')"
 DENSITY="${DENSITY_LINE##* }"
 NAV_BAR_PX="${SHEET_FOOTER_NAV_BAR_PX:-$((48 * DENSITY / 160))}"
-SEARCH_X=$((WIDTH / 2))
-SEARCH_Y=$((HEIGHT * 34 / 100))
+# The accessibility bounds of the open sheet may differ by density or app version.
+SEARCH_X="${SHEET_FOOTER_SEARCH_X:-$((WIDTH / 2))}"
+SEARCH_Y="${SHEET_FOOTER_SEARCH_Y:-$((HEIGHT * 34 / 100))}"
 
 adb -s "$SERIAL" shell rm -f /sdcard/sheet-footer-keyboard.mp4
 adb -s "$SERIAL" shell screenrecord --time-limit 9 --bit-rate 8000000 /sdcard/sheet-footer-keyboard.mp4 &
