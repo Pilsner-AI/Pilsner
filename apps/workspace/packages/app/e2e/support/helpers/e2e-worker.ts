@@ -228,7 +228,14 @@ async function enablePaseoTools(paseoHome: string): Promise<void> {
   const configPath = path.join(paseoHome, "config.json");
   const existing = existsSync(configPath)
     ? JSON.parse(await readFile(configPath, "utf8"))
-    : { version: 1 };
+    : process.env.PILSNER_E2E_BINARY ? {} : { version: 1 };
+  if (process.env.PILSNER_E2E_BINARY) {
+    await writeFile(
+      configPath,
+      `${JSON.stringify({ ...existing, tools: { ...existing.tools, enabled: true } }, null, 2)}\n`,
+    );
+    return;
+  }
   await writeFile(
     configPath,
     `${JSON.stringify(
