@@ -8,8 +8,12 @@ const COLD_BUNDLE_TIMEOUT_MS = 300_000;
 const LAZY_CHUNK_URL = /"(\/[^"]*\.bundle\?[^"]*modulesOnly=true&runModule=false)"/g;
 
 /** @param {URL} url */
-async function fetchWarm(url) {
+async function fetchWarm(url, { optional = false } = {}) {
   const response = await fetch(url, { signal: AbortSignal.timeout(COLD_BUNDLE_TIMEOUT_MS) });
+  // Expo can advertise an inline-require URL for a source-only dependency that
+  // Metro does not expose as a standalone route. The entry bundle is required;
+  // an optional lazy chunk can be compiled on demand by the browser instead.
+  if (optional && response.status === 404) return null;
   if (!response.ok) {
     throw new Error(`Metro bundle warmup failed for ${url.pathname}: HTTP ${response.status}`);
   }
@@ -43,7 +47,7 @@ export async function warmMetro(port, options = {}) {
     if (!includeLazyChunks) continue;
     const chunkPaths = new Set([...bundle.matchAll(LAZY_CHUNK_URL)].map((match) => match[1]));
     for (const chunkPath of chunkPaths) {
-      await fetchWarm(new URL(chunkPath, origin));
+      await fetchWarm(new URL(chunkPath, origin), { optional: true });
     }
   }
 }

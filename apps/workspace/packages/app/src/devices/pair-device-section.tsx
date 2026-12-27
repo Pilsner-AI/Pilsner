@@ -652,8 +652,10 @@ const styles = StyleSheet.create((theme) => ({
     alignSelf: "center",
     alignItems: "center",
     justifyContent: "center",
-    width: 224,
-    maxWidth: "100%",
+    // Keep the padded tile inside narrow mobile sheets while retaining the
+    // compact desktop size when the parent has room.
+    width: "100%",
+    maxWidth: 224,
     aspectRatio: 1,
     padding: theme.spacing[3],
     borderRadius: theme.borderRadius.xl,
