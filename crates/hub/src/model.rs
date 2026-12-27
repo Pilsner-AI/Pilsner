@@ -645,9 +645,14 @@ impl Trigger {
                 let user_matches = if let Some(users) = &f.from_users
                     && (!users.is_empty() || f.author_associations.is_some())
                 {
-                    users
-                        .iter()
-                        .any(|x| x == "*" || event.actor.as_ref().is_some_and(|a| a == x))
+                    users.iter().any(|x| {
+                        (x == "*"
+                            && !matches!(
+                                event.source.as_str(),
+                                "linear.comment_created" | "linear.issue_assigned"
+                            ))
+                            || (x != "*" && event.actor.as_ref().is_some_and(|a| a == x))
+                    })
                 } else {
                     f.author_associations.is_some()
                         || matches!(

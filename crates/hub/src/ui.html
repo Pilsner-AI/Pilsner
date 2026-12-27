@@ -94,7 +94,35 @@
 </details>
 <form id="trigger-editor">
 <label>Trigger name<input id="name" value="review" autocomplete="off" required pattern="[a-z][a-z0-9_-]*"></label>
-<label>YAML<textarea id="yaml" aria-label="YAML" required spellcheck="false">
+<div class="bar trigger-editor-views"><div><button type="button" class="quiet" id="trigger-view-form" aria-pressed="false">Form</button>
+<button type="button" class="quiet" id="trigger-view-yaml" aria-pressed="true">YAML</button></div></div>
+<section id="trigger-form-fields" aria-label="Trigger form" hidden>
+<p class="hint">Form edits one event. Edit advanced settings and comments in YAML.</p>
+<div class="schedule-fields">
+<label>Event<select id="form-source" aria-label="Event"></select></label>
+<label id="form-connection-label">Connection<input id="form-connection" autocomplete="off"></label>
+<label id="form-audience-label">Audience<select id="form-audience" aria-label="Audience"><option value="everyone">Everyone</option><option value="specific">Specific people</option><option value="unchanged">Use authored rule</option></select></label>
+<label id="form-users-label"><span id="form-users-caption">User IDs</span><input id="form-users" autocomplete="off" placeholder="Separate entries with commas"></label>
+<label id="form-resource-label"><span id="form-resource-caption">Repository</span><input id="form-resource" autocomplete="off"></label>
+<label id="form-contains-label">Text contains<input id="form-contains"></label>
+<label>Target type<select id="form-target_kind"><option value="workspace">Workspace ID</option><option value="directory">Daemon and directory</option></select></label>
+<label id="form-workspace-label">Target workspace<input id="form-workspace" autocomplete="off"></label>
+<label id="form-daemon-label">Daemon<input id="form-daemon" autocomplete="off"></label>
+<label id="form-cwd-label">Working directory<input id="form-cwd" autocomplete="off"></label>
+<label>Agent provider<input id="form-provider" autocomplete="off"></label>
+<label>Agent model<input id="form-model" autocomplete="off"></label>
+<label>Agent mode<input id="form-mode" autocomplete="off"></label>
+<label>Thinking option<input id="form-thinking" autocomplete="off"></label>
+<label>Continuation<select id="form-continuation"><option value="conversation">Same conversation</option><option value="key">Custom key</option><option value="new">New agent</option><option value="same_revision" hidden>Same revision (legacy)</option></select></label>
+<label id="form-continuation-key-label">Continuation key<input id="form-continuation_key"></label>
+<label>Maximum runtime<input id="form-max_runtime" placeholder="90m"></label>
+<label>Idle timeout<input id="form-idle_timeout" placeholder="10m"></label>
+</div>
+<p class="hint" id="form-audience-note" aria-live="polite"></p>
+<label>Agent prompt<textarea id="form-prompt" spellcheck="true"></textarea></label>
+<button type="button" class="quiet" id="trigger-form-apply">Apply form to draft</button>
+</section>
+<label id="trigger-yaml-label">YAML<textarea id="yaml" aria-label="YAML" spellcheck="false">
 name: review
 on:
   manual.run: {}

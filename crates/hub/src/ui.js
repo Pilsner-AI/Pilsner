@@ -722,6 +722,93 @@ handle("schedule-insert","click",async () => {
   editor.focus();
 },"schedule-status");
 handle("refresh-triggers","click",listTriggers,"editor-status");
+const formFields = ["source", "connection", "audience", "users", "resource", "contains", "target_kind",
+  "workspace", "daemon", "cwd", "provider", "model", "mode", "thinking", "continuation",
+  "continuation_key", "prompt", "max_runtime", "idle_timeout"];
+const formInput = (key) => field("form-" + key);
+let formDraft = null;
+let formDirty = false;
+let formVersion = 0;
+const formActive = () => !field("trigger-form-fields").hidden;
+const formRequest = (yaml, fields) => request(withinOrg("/trigger-form"), {
+  method: "POST", headers: {"content-type":"application/json"}, body: JSON.stringify({yaml, fields}),
+});
+
+function formView(active) {
+  field("trigger-form-fields").hidden = !active;
+  field("trigger-yaml-label").hidden = active;
+  field("trigger-view-form").setAttribute("aria-pressed", String(active));
+  field("trigger-view-yaml").setAttribute("aria-pressed", String(!active));
+}
+
+function renderForm() {
+  const source = formInput("source").value;
+  const service = source.split(".")[0], named = ["github","slack","discord","linear"].includes(service);
+  const actor = named || service === "manual";
+  const everyone = formInput("audience").value === "everyone";
+  field("form-connection-label").hidden = !named;
+  field("form-audience-label").hidden = !actor;
+  field("form-users-label").hidden = !actor || formInput("audience").value !== "specific";
+  field("form-resource-label").hidden = !named;
+  field("form-contains-label").hidden = !named;
+  const resources = {github: "Repository", slack: "Slack workspace", discord: "Server ID", linear: "Linear project"};
+  text("form-resource-caption", resources[service] ?? "Resource");
+  text("form-users-caption", service === "github" ? "GitHub logins" : "User IDs");
+  text("form-audience-note", everyone && ["linear.comment_created","linear.issue_assigned"].includes(source)
+    ? "Everyone matches no users for this Linear event. Use Specific people and enter their Linear UUIDs." : "");
+  const directory = formInput("target_kind").value === "directory";
+  field("form-workspace-label").hidden = directory;
+  field("form-daemon-label").hidden = !directory;
+  field("form-cwd-label").hidden = !directory;
+  field("form-continuation-key-label").hidden = formInput("continuation").value !== "key";
+}
+
+async function loadForm() {
+  const editor = field("yaml"), yaml = editor.value, version = ++formVersion;
+  const result = await formRequest(yaml);
+  if (editor.value !== yaml || version !== formVersion) return;
+  formInput("source").replaceChildren(...result.sources.map(source => new Option(source, source)));
+  for (const key of formFields) {
+    formInput(key).value = key === "users" ? result.fields.users.join(", ") : result.fields[key];
+  }
+  formDraft = yaml;
+  formDirty = false;
+  renderForm();
+  formView(true);
+}
+
+async function applyForm() {
+  if (!formActive() || !formDirty) return;
+  const editor = field("yaml"), yaml = editor.value, version = formVersion;
+  if (formDraft !== yaml) throw new Error("The YAML draft changed. Open Form again.");
+  const fields = Object.fromEntries(formFields.map(key => [key, formInput(key).value]));
+  fields.users = fields.users.split(",").map(value => value.trim()).filter(Boolean);
+  const result = await formRequest(yaml, fields);
+  if (version !== formVersion || editor.value !== yaml) throw new Error("The draft changed. Review the form again.");
+  editor.value = formDraft = result.yaml;
+  formDirty = false;
+  clearSchedule();
+  scheduleAgentChoices();
+}
+
+handle("trigger-view-form","click",async () => { await loadForm(); text("editor-status",""); },"editor-status");
+handle("trigger-view-yaml","click",async () => { await applyForm(); ++formVersion; formView(false); },"editor-status");
+handle("trigger-form-apply","click",async () => { await applyForm(); text("editor-status","Form applied to the draft."); },"editor-status");
+field("trigger-form-fields").addEventListener("input", (event) => {
+  formDirty = true;
+  ++formVersion;
+  if (event.target === formInput("source")) {
+    for (const key of ["connection","resource","contains","users"]) formInput(key).value = "";
+    formInput("audience").value = resourceKeyForForm(formInput("source").value) ? "everyone" : "unchanged";
+    if (formInput("source").value === "linear.issue_entered_scope") formInput("audience").value = "unchanged";
+  }
+  renderForm();
+});
+const resourceKeyForForm = (source) => /^(github|slack|discord|linear)\./.test(source);
+for (const id of ["trigger-list", "org", "token"]) field(id).addEventListener(id === "trigger-list" ? "change" : "input", () => {
+  ++formVersion;
+  formView(false);
+});
 let agentChoiceGeneration = 0;
 let agentChoiceTimer;
 let agentChoices = null;
@@ -803,15 +890,20 @@ handle("trigger-agent-apply", "click", async () => {
     body:JSON.stringify({yaml, selection})});
   if (version !== agentChoiceGeneration || yaml !== editor.value) return;
   editor.value = result.yaml;
+  ++formVersion;
+  formView(false);
   clearSchedule();
   text("trigger-agent-status", "Agent choices added to the draft. Save when ready.");
 },"trigger-agent-status");
 handle("trigger-editor","submit",async () => {
+  await applyForm();
   const saved = await request(draftPath(), { method:"PUT", headers:{"if-match":String(editingRevision)},body:field("yaml").value });
   text("editor-status","Saved revision " + saved.version + ".");
   await listTriggers();
+  if (formActive()) await loadForm();
 },"editor-status");
 handle("validate","click",async () => {
+  await applyForm();
   await request(draftPath("/validate"), {method:"POST",body:field("yaml").value});
   text("editor-status","The trigger is valid.");
 },"editor-status");

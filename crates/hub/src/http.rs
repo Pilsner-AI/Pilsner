@@ -30,6 +30,7 @@ mod public_resources;
 mod public_validate;
 mod public_webhook;
 mod trigger_agent_editor;
+mod trigger_form;
 mod worker_permissions;
 
 #[derive(Clone)]
@@ -129,6 +130,10 @@ pub fn router_with_catalog(
         .route(
             "/v1/organizations/{org}/trigger-agent-draft",
             post(trigger_agent_editor::edit),
+        )
+        .route(
+            "/v1/organizations/{org}/trigger-form",
+            post(trigger_form::edit),
         )
         .route(
             "/v1/organizations/{org}/trigger-launch-choices/{workspace}",

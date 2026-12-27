@@ -60,6 +60,9 @@ td{font-size:.91rem}
 .schedule-presets summary{cursor:pointer;color:var(--accent);font-weight:bold}
 .schedule-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));column-gap:.8rem}
 .schedule-fields [hidden]{display:none}
+#trigger-yaml-label[hidden],#trigger-form-fields[hidden]{display:none}
+#trigger-view-form[aria-pressed=true],#trigger-view-yaml[aria-pressed=true]{color:white;background:var(--accent)}
+#form-prompt{min-height:8rem}
 #trigger-agent-fields[hidden]{display:none}
 .schedule-fields fieldset{min-width:0;border:0;padding:0;margin:0 0 .65rem}
 .schedule-fields fieldset label{display:flex;gap:.35rem;align-items:center;margin:.2rem 0}

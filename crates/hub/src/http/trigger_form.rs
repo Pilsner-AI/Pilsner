@@ -1,0 +1,303 @@
+use super::*;
+use crate::model::{Continuation, ContinuationMode, EventRule, LegacyContinuation, Target};
+use serde::Serialize;
+use serde_yaml::Value as Yaml;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Draft {
+    yaml: String,
+    fields: Option<Fields>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Fields {
+    source: String,
+    connection: String,
+    audience: String,
+    users: Vec<String>,
+    resource: String,
+    contains: String,
+    target_kind: String,
+    workspace: String,
+    daemon: String,
+    cwd: String,
+    provider: String,
+    model: String,
+    mode: String,
+    thinking: String,
+    continuation: String,
+    continuation_key: String,
+    prompt: String,
+    max_runtime: String,
+    idle_timeout: String,
+}
+
+fn invalid(message: &str) -> Fault {
+    Fault::Invalid(message.into())
+}
+
+fn resource_key(source: &str) -> Option<&'static str> {
+    let (provider, _) = source.split_once('.')?;
+    match provider {
+        "github" => Some("repo"),
+        "slack" => Some("workspace"),
+        "discord" => Some("guild"),
+        "linear" => Some("project"),
+        _ => None,
+    }
+}
+
+impl Fields {
+    fn read(trigger: &Trigger) -> Result<Self, Fault> {
+        if trigger.on.len() != 1 {
+            return Err(invalid("Use YAML to edit a trigger with multiple events."));
+        }
+        let agent = trigger
+            .run
+            .agent
+            .static_agent()
+            .ok_or_else(|| invalid("Use YAML to edit named agent choices."))?;
+        let (source, rule) = trigger.on.first_key_value().ok_or(Fault::Internal)?;
+        let (target_kind, workspace, daemon, cwd) = match &trigger.run.target {
+            Target::Workspace { workspace } => ("workspace", workspace.as_str(), "", ""),
+            Target::Directory { daemon, cwd, .. } => {
+                ("directory", "", daemon.as_str(), cwd.as_str())
+            }
+        };
+        let users = rule.filters.from_users.clone().unwrap_or_default();
+        let audience = if users.is_empty() {
+            "unchanged"
+        } else if users == ["*"] {
+            "everyone"
+        } else {
+            "specific"
+        };
+        let (continuation, key) = match &trigger.run.continuation {
+            Continuation::Scoped(ContinuationMode::Conversation) => ("conversation", ""),
+            Continuation::Scoped(ContinuationMode::Key { key }) => ("key", key.as_str()),
+            Continuation::Scoped(ContinuationMode::New)
+            | Continuation::Legacy(LegacyContinuation::New) => ("new", ""),
+            Continuation::Legacy(LegacyContinuation::SameRevision) => ("same_revision", ""),
+        };
+        let resource = match resource_key(source) {
+            Some("repo") => rule.filters.repo.clone(),
+            Some("workspace") => rule.filters.workspace.clone(),
+            Some("guild") => rule.filters.guild.clone(),
+            Some("project") => rule.filters.project.clone(),
+            _ => None,
+        };
+        Ok(Self {
+            source: source.clone(),
+            connection: rule.connection.clone().unwrap_or_default(),
+            audience: audience.into(),
+            users,
+            resource: resource.unwrap_or_default(),
+            contains: rule.filters.contains.clone().unwrap_or_default(),
+            target_kind: target_kind.into(),
+            workspace: workspace.into(),
+            daemon: daemon.into(),
+            cwd: cwd.into(),
+            provider: agent.provider.clone(),
+            model: agent.model.clone().unwrap_or_default(),
+            mode: agent.mode.clone().unwrap_or_default(),
+            thinking: agent.thinking_option_id.clone().unwrap_or_default(),
+            continuation: continuation.into(),
+            continuation_key: key.into(),
+            prompt: trigger.run.prompt.clone(),
+            max_runtime: trigger.run.max_runtime.clone(),
+            idle_timeout: trigger.run.idle_timeout.clone().unwrap_or_default(),
+        })
+    }
+
+    fn apply(self, yaml: &str, original: &Trigger) -> Result<String, Fault> {
+        let old = Self::read(original)?;
+        if yaml.lines().any(has_yaml_comment) {
+            return Err(invalid(
+                "Use YAML to edit this draft without losing its comments.",
+            ));
+        }
+        if !crate::model::SOURCES.contains(&self.source.as_str()) {
+            return Err(invalid("Select a supported trigger event."));
+        }
+        let same = self.source == old.source;
+        let mut rule = if same {
+            original.on[&old.source].clone()
+        } else {
+            EventRule::default()
+        };
+        let user_filter = resource_key(&self.source).is_some() || self.source == "manual.run";
+        let optional = |value: String| (!value.trim().is_empty()).then(|| value.trim().to_owned());
+        if user_filter {
+            rule.connection = optional(self.connection);
+            rule.filters.contains = optional(self.contains);
+            rule.filters.from_users = match self.audience.as_str() {
+                "everyone" => Some(vec!["*".into()]),
+                "specific" => {
+                    let linear = self.source.starts_with("linear.");
+                    let valid = |value: &String| {
+                        value.len() <= 128
+                            && !value.is_empty()
+                            && value
+                                .bytes()
+                                .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
+                            && (!linear || uuid::Uuid::parse_str(value).is_ok())
+                    };
+                    if self.users.is_empty()
+                        || self.users.len() > 128
+                        || !self.users.iter().all(valid)
+                    {
+                        return Err(invalid(if linear {
+                            "Enter one or more Linear user UUIDs."
+                        } else {
+                            "Enter one or more valid user IDs or logins."
+                        }));
+                    }
+                    Some(self.users)
+                }
+                "unchanged" if same => rule.filters.from_users,
+                "unchanged"
+                    if self.source == "manual.run"
+                        || self.source == "linear.issue_entered_scope" =>
+                {
+                    None
+                }
+                _ => return Err(invalid("Choose an audience for this event.")),
+            };
+            match resource_key(&self.source) {
+                Some("repo") => rule.filters.repo = optional(self.resource),
+                Some("workspace") => rule.filters.workspace = optional(self.resource),
+                Some("guild") => rule.filters.guild = optional(self.resource),
+                Some("project") => rule.filters.project = optional(self.resource),
+                _ => (),
+            }
+            if self.source == "linear.issue_entered_scope" && rule.filters.project.is_none() {
+                return Err(invalid("Enter the Linear project for this event."));
+            }
+        }
+        if !same && self.source == "schedule.tick" {
+            return Err(invalid(
+                "Use the schedule presets or YAML to create the recurrence first.",
+            ));
+        }
+        let mut authored: Yaml =
+            serde_yaml::from_str(yaml).map_err(|_| invalid("Invalid YAML."))?;
+        let encode = |value: Value| serde_yaml::to_value(value).map_err(|_| Fault::Internal);
+        let mut events = serde_yaml::Mapping::new();
+        let mut rule = serde_yaml::to_value(rule).map_err(|_| Fault::Internal)?;
+        trim_defaults(&mut rule);
+        events.insert(Yaml::String(self.source), rule);
+        authored["on"] = Yaml::Mapping(events);
+        let target = match self.target_kind.as_str() {
+            "workspace" => json!({"workspace":self.workspace.trim()}),
+            "directory" => {
+                let mut target = json!({"daemon":self.daemon.trim(),"cwd":self.cwd.trim()});
+                if let Some(worktree) = authored["run"]["target"].get("worktree") {
+                    target["worktree"] =
+                        serde_json::to_value(worktree).map_err(|_| Fault::Internal)?;
+                }
+                target
+            }
+            _ => return Err(invalid("Select a target type.")),
+        };
+        authored["run"]["target"] = encode(target)?;
+        let agent = authored["run"]["agent"]
+            .as_mapping_mut()
+            .ok_or(Fault::Internal)?;
+        agent.insert(Yaml::from("provider"), Yaml::from(self.provider.trim()));
+        for (key, value) in [
+            ("model", self.model),
+            ("mode", self.mode),
+            ("thinkingOptionId", self.thinking),
+        ] {
+            if let Some(value) = optional(value) {
+                agent.insert(Yaml::from(key), Yaml::from(value));
+            } else {
+                agent.remove(Yaml::from(key));
+            }
+        }
+        authored["run"]["continuation"] = encode(match self.continuation.as_str() {
+            "new" | "conversation" => json!({"mode":self.continuation}),
+            "key" => json!({"mode":"key","key":self.continuation_key}),
+            "same_revision" if old.continuation == "same_revision" => json!("same_revision"),
+            _ => return Err(invalid("Choose a continuation mode.")),
+        })?;
+        authored["run"]["prompt"] = Yaml::from(self.prompt);
+        authored["run"]["max_runtime"] = Yaml::from(self.max_runtime.trim());
+        let run = authored["run"].as_mapping_mut().ok_or(Fault::Internal)?;
+        if let Some(idle) = optional(self.idle_timeout) {
+            run.insert(Yaml::from("idle_timeout"), Yaml::from(idle));
+        } else {
+            run.remove(Yaml::from("idle_timeout"));
+        }
+        serde_yaml::to_string(&authored).map_err(|_| Fault::Internal)
+    }
+}
+
+fn trim_defaults(value: &mut Yaml) {
+    if let Some(map) = value.as_mapping_mut() {
+        map.retain(|key, item| {
+            trim_defaults(item);
+            !item.is_null()
+                && !item.as_mapping().is_some_and(|v| v.is_empty())
+                && (key.as_str() == Some("from_users")
+                    || !item.as_sequence().is_some_and(|v| v.is_empty()))
+        });
+    }
+}
+
+fn has_yaml_comment(line: &str) -> bool {
+    // Conservative: don't reinterpret authored YAML that might contain comments.
+    line.starts_with('#') || line.contains(" #") || line.trim_start().starts_with('#')
+}
+
+pub(super) async fn edit(
+    State(s): State<AppState>,
+    Path(org): Path<String>,
+    headers: HeaderMap,
+    Json(draft): Json<Draft>,
+) -> Result<impl IntoResponse, Fault> {
+    background(move || {
+        s.store.require(&org, bearer(&headers)?, "configure")?;
+        let original = Trigger::parse_document(&draft.yaml, None).map_err(Fault::Invalid)?;
+        if let Some(fields) = draft.fields {
+            let yaml = fields.apply(&draft.yaml, &original)?;
+            Trigger::parse_document(&yaml, Some(&original.name)).map_err(Fault::Invalid)?;
+            Ok(Json(json!({"yaml":yaml})))
+        } else {
+            let fields = Fields::read(&original)?;
+            Ok(Json(
+                json!({"fields":fields,"sources":crate::model::SOURCES}),
+            ))
+        }
+    })
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DRAFT: &str = "name: demo\non: {manual.run: {}}\nrun:\n  target: {workspace: fixture}\n  agent: {provider: codex}\n  prompt: fixture\n";
+
+    #[test]
+    fn audience_matches_effective_admission() {
+        let original = Trigger::parse("demo", DRAFT).unwrap();
+        let actor = "11111111-1111-4111-8111-111111111111";
+        for (source, audience, matches) in [
+            ("github.issue_created", "everyone", true),
+            ("linear.comment_created", "everyone", false),
+            ("linear.issue_assigned", "specific", true),
+        ] {
+            let mut fields = Fields::read(&original).unwrap();
+            fields.source = source.into();
+            fields.audience = audience.into();
+            fields.users = vec![actor.into()];
+            let yaml = fields.apply(DRAFT, &original).unwrap();
+            let compiled = Trigger::parse("demo", &yaml).unwrap();
+            let event = serde_json::from_value(json!({"source":source,"actor":actor})).unwrap();
+            assert_eq!(compiled.matches(&event), matches);
+        }
+    }
+}

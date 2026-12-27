@@ -21,9 +21,9 @@ destinations, and how signed-in users reach the recorded agent.
 
 Remaining differences and limits:
 
-- The dashboard offers a YAML editor and connected provider selectors.
-  It does not have the full general trigger Form view, including upstream
-  audience defaults and a structured daemon/path editor.
+- The dashboard offers a [single-event Form](hub-trigger-form-188.md), YAML,
+  audience defaults and a structured daemon/path editor. Advanced settings,
+  multi-event triggers and named agent choices stay in YAML.
 - Hub launch choices come from locally supported providers. Native option
   qualification is for Codex; plugin providers and unconditional Hub MCP
   preapproval across every upstream provider were not established. Implicit
