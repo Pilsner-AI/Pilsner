@@ -14,6 +14,15 @@ pub(crate) struct WebSocket {
     pub(super) reasoning_merge: bool,
 }
 
+pub(super) fn client_framing(capabilities: &Value) -> Framing {
+    Framing {
+        chunking: capabilities["binary_chunking_v1"] == true,
+        deflate: capabilities["frame_codecs"]
+            .as_array()
+            .is_some_and(|ids| ids.iter().any(|id| id == "deflate-raw")),
+    }
+}
+
 impl WebSocket {
     pub(super) fn new(raw: RawSocket) -> Self {
         Self {
@@ -34,12 +43,7 @@ impl WebSocket {
     pub(super) fn negotiate(&mut self, capabilities: &Value) {
         self.waiting_status = capabilities["workspace_waiting_status"] == true;
         self.reasoning_merge = capabilities["reasoning_merge_enum"] == true;
-        self.framing = Framing {
-            chunking: capabilities["binary_chunking_v1"] == true,
-            deflate: capabilities["frame_codecs"]
-                .as_array()
-                .is_some_and(|ids| ids.iter().any(|id| id == "deflate-raw")),
-        };
+        self.framing = client_framing(capabilities);
         self.decoder = Some(Decoder::new(self.framing));
     }
 

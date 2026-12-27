@@ -183,6 +183,7 @@ enum Pending {
 
 pub struct Decoder {
     framing: Framing,
+    limit: usize,
     assembly: Option<Assembly>,
     pending: Option<Pending>,
     needs_take: bool,
@@ -191,8 +192,14 @@ pub struct Decoder {
 
 impl Decoder {
     pub fn new(framing: Framing) -> Self {
+        Self::with_limit(framing, LOGICAL_BYTES)
+    }
+
+    /// A logical subchannel may admit smaller messages than its parent socket.
+    pub fn with_limit(framing: Framing, limit: usize) -> Self {
         Self {
             framing,
+            limit: limit.min(LOGICAL_BYTES),
             assembly: None,
             pending: None,
             needs_take: false,
@@ -241,6 +248,10 @@ impl Decoder {
             "unnegotiated frame chunking"
         );
         ensure!(start == self.assembly.is_none(), "invalid frame sequence");
+        ensure!(
+            bytes.len() - HEADER <= self.limit,
+            "logical message too large"
+        );
         if start && end {
             self.pending = Some(Pending::Envelope {
                 kind,
@@ -264,7 +275,7 @@ impl Decoder {
             assembly.kind == kind && assembly.encoded == encoded,
             "frame kind or encoding changed"
         );
-        append_bounded(&mut assembly.data, &bytes[HEADER..], LOGICAL_BYTES)?;
+        append_bounded(&mut assembly.data, &bytes[HEADER..], self.limit)?;
         if end {
             let assembly = self.assembly.take().unwrap();
             self.pending = Some(Pending::Envelope {
@@ -277,6 +288,7 @@ impl Decoder {
     }
 
     fn push_raw(&mut self, frame: Frame) -> Result<()> {
+        ensure!(frame.len() <= self.limit, "logical message too large");
         ensure!(self.assembly.is_none(), "interrupted chunked message");
         self.pending = Some(Pending::Raw(frame));
         Ok(())
@@ -303,10 +315,11 @@ impl Decoder {
             else {
                 unreachable!()
             };
+            let limit = self.limit;
             self.pending = Some(Pending::Job(tokio::task::spawn_blocking(move || {
                 let _permit = permit;
                 let data = if encoded {
-                    decompress(&data, LOGICAL_BYTES)?
+                    decompress(&data, limit)?
                 } else {
                     data.into()
                 };

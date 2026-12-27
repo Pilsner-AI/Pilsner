@@ -1,5 +1,6 @@
 //! One-hop device sessions. The owning WebSocket is the only route directory.
 use super::*;
+use pilsner_frame_transport::{Decoder, Frame, Framing};
 use pilsner_host_links::{LinkClient, Operation as LinkOperation, route_frame};
 use tokio::{
     sync::{Semaphore, mpsc},
@@ -36,7 +37,7 @@ struct Channel {
     server: String,
     scope: String,
     opening: Option<Value>,
-    tx: mpsc::Sender<String>,
+    tx: mpsc::Sender<Frame>,
     worker: JoinHandle<()>,
 }
 
@@ -48,12 +49,17 @@ impl Drop for Channel {
 
 pub(super) enum Event {
     Ready,
-    Data(String),
+    Data(Frame),
     End(Problem),
     Link(super::link::Event),
 }
 
 pub(super) type Output = (String, Event);
+
+pub(in crate::wire) enum RoutedOutput {
+    Json(Value),
+    Binary(Vec<u8>),
+}
 
 pub(in crate::wire) struct Routes {
     entries: BTreeMap<String, Channel>,
@@ -120,7 +126,7 @@ impl Routes {
                 {
                     BAD_FRAME
                 } else if let Some(data) = m["data"].as_str().filter(|s| s.len() <= MAX_INPUT) {
-                    if channel.tx.try_send(data.to_owned()).is_ok() {
+                    if channel.tx.try_send(Frame::Text(data.to_owned())).is_ok() {
                         return None;
                     }
                     LIMITED
@@ -215,13 +221,37 @@ impl Routes {
         ))
     }
 
-    pub(in crate::wire) fn binary(&mut self, bytes: &[u8]) -> Option<Value> {
+    pub(in crate::wire) fn binary(
+        &mut self,
+        h: &Host,
+        actor: &Principal,
+        local: bool,
+        bytes: &[u8],
+    ) -> Option<Value> {
         let frame = route_frame::decode(bytes)?;
         if self.links.contains(frame.route_id) {
             return Some(self.links.close(frame.route_id, UNSUPPORTED));
         }
-        // Never reinterpret an unsupported routed payload as a local terminal input.
-        self.end(frame.route_id, UNSUPPORTED)
+        let channel = self.entries.get(frame.route_id)?;
+        let problem = if !allowed(h, actor, local, OPEN, &channel.server) {
+            DENIED
+        } else if frame.payload.first() != Some(&0x31) {
+            // Raw binary cannot become a routed filesystem or terminal request.
+            UNSUPPORTED
+        } else if channel.opening.is_some() || frame.payload.len() > MAX_INPUT + 4 {
+            BAD_FRAME
+        } else if channel
+            .tx
+            .try_send(Frame::Binary(axum::body::Bytes::copy_from_slice(
+                frame.payload,
+            )))
+            .is_ok()
+        {
+            return None;
+        } else {
+            LIMITED
+        };
+        self.end(frame.route_id, problem)
     }
 
     pub(in crate::wire) async fn next(
@@ -229,7 +259,7 @@ impl Routes {
         h: &Host,
         actor: &Principal,
         local: bool,
-    ) -> Value {
+    ) -> RoutedOutput {
         loop {
             let (id, event) = self
                 .events
@@ -239,7 +269,7 @@ impl Routes {
             let event = match event {
                 Event::Link(event) => {
                     if let Some(frame) = self.links.deliver(h, actor, local, &id, event) {
-                        return frame;
+                        return RoutedOutput::Json(frame);
                     }
                     continue;
                 }
@@ -249,27 +279,35 @@ impl Routes {
                 continue;
             };
             if !allowed(h, actor, local, OPEN, &channel.server) {
-                return self.end(&id, DENIED).expect("live route");
+                return RoutedOutput::Json(self.end(&id, DENIED).expect("live route"));
             }
             match event {
                 Event::Ready => {
                     let Some(request) = channel.opening.take() else {
                         continue;
                     };
-                    return session_frame(
+                    return RoutedOutput::Json(session_frame(
                         "hosts.route.open.response",
                         json!({"routeId":id,"requestId":request}),
-                    );
+                    ));
                 }
-                Event::Data(data) => {
-                    return session_frame(
+                Event::Data(Frame::Text(data)) => {
+                    return RoutedOutput::Json(session_frame(
                         "hosts.route.frame",
                         json!({
                             "subscriptionId":id,"data":data,"binary":false
                         }),
-                    );
+                    ));
                 }
-                Event::End(problem) => return self.end(&id, problem).expect("live route"),
+                Event::Data(Frame::Binary(data)) => {
+                    return match route_frame::encode(&id, &data) {
+                        Some(bytes) => RoutedOutput::Binary(bytes),
+                        None => RoutedOutput::Json(self.end(&id, BAD_FRAME).expect("live route")),
+                    };
+                }
+                Event::End(problem) => {
+                    return RoutedOutput::Json(self.end(&id, problem).expect("live route"));
+                }
                 Event::Link(_) => unreachable!(),
             }
         }
@@ -340,13 +378,14 @@ impl Peer {
         Ok((link, queue))
     }
 
-    async fn serve(&self, mut input: mpsc::Receiver<String>) -> Outcome<()> {
+    async fn serve(&self, mut input: mpsc::Receiver<Frame>) -> Outcome<()> {
         let (mut link, queue) = timeout(Duration::from_secs(8), self.connect())
             .await
             .map_err(|_| OFFLINE)??;
         self.check()?;
         self.emit(Event::Ready).await?;
-        let mut hello = true;
+        let mut decoder = None::<Decoder>;
+        let mut framing = Framing::default();
         let mut waiting_status = false;
         let mut reasoning_merge = false;
         let until = Instant::now() + Duration::from_secs(15);
@@ -355,22 +394,40 @@ impl Peer {
         loop {
             let data = tokio::select! {
                 _ = link.closed() => return Err(OFFLINE),
-                _ = tokio::time::sleep_until(until), if hello => return Err(BAD_FRAME),
+                _ = tokio::time::sleep_until(until), if decoder.is_none() => return Err(BAD_FRAME),
                 _ = recheck.tick() => { self.check()?; continue; }
                 next = input.recv() => next.ok_or(OFFLINE)?,
             };
             self.check()?;
-            let frame: Value = serde_json::from_str(&data).map_err(|_| BAD_FRAME)?;
-            let mut reply = if hello {
-                hello = false;
-                waiting_status = frame["capabilities"]["workspace_waiting_status"] == true;
-                reasoning_merge = frame["capabilities"]["reasoning_merge_enum"] == true;
-                server_info(&self.server, &frame, queue)?
-            } else {
-                let Some(reply) = self.handle(&mut link, frame, queue).await? else {
+            let data = if let Some(decoder) = &mut decoder {
+                decoder.push(data).map_err(|_| BAD_FRAME)?;
+                let Some(frame) = decoder.take().await.map_err(|_| BAD_FRAME)? else {
                     continue;
                 };
-                reply
+                frame
+            } else {
+                data
+            };
+            let Frame::Text(data) = data else {
+                return Err(BAD_FRAME);
+            };
+            let frame: Value = serde_json::from_str(&data).map_err(|_| BAD_FRAME)?;
+            if decoder.is_none() {
+                let caps = &frame["capabilities"];
+                waiting_status = caps["workspace_waiting_status"] == true;
+                reasoning_merge = caps["reasoning_merge_enum"] == true;
+                let mut reply = server_info(&self.server, &frame, queue)?;
+                reply["message"]["payload"]["features"]["binaryChunkingV1"] = json!(true);
+                reply["message"]["payload"]["features"]["frameCodecs"] = json!(["deflate-raw"]);
+                // The hello reply stays plain; later messages use only this route's codec.
+                self.emit(Event::Data(Frame::Text(reply.to_string())))
+                    .await?;
+                framing = super::super::socket::client_framing(caps);
+                decoder = Some(Decoder::with_limit(framing, MAX_INPUT));
+                continue;
+            }
+            let Some(mut reply) = self.handle(&mut link, frame, queue).await? else {
+                continue;
             };
             self.check()?;
             if !waiting_status {
@@ -379,7 +436,13 @@ impl Peer {
             if !reasoning_merge {
                 super::super::timeline::legacy_merge_markers(&mut reply);
             }
-            self.emit(Event::Data(reply.to_string())).await?;
+            let frames = framing
+                .encode(Frame::Text(reply.to_string()))
+                .await
+                .map_err(|_| BAD_FRAME)?;
+            for part in frames {
+                self.emit(Event::Data(part)).await?;
+            }
         }
     }
 

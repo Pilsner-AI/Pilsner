@@ -1593,7 +1593,17 @@ pub(super) async fn session(
                 if send(&mut ws,frame).await.is_err(){break;}
             },
             frame=routes.next(&h,&principal,local_owner)=>{
-                if send(&mut ws,frame).await.is_err(){break;}
+                use paired_hosts::routes::RoutedOutput;
+                let result = match frame {
+                    RoutedOutput::Json(frame) => send(&mut ws,frame).await,
+                    RoutedOutput::Binary(bytes) => match tokio::time::timeout(
+                        Duration::from_secs(10), ws.send(Message::Binary(bytes.into())),
+                    ).await {
+                        Ok(result) => result,
+                        Err(error) => Err(error.into()),
+                    },
+                };
+                if result.is_err(){break;}
             },
             job=browser_host.next()=>{
                 if let Some(frame)=job.frame(&h,&principal,desktop_host)
@@ -2734,7 +2744,7 @@ pub(super) async fn session(
                     },
                     Message::Binary(bytes)=>{
                         if bytes.first()==Some(&pilsner_host_links::route_frame::HOST_ROUTE_OPCODE){
-                            if let Some(reply)=routes.binary(&bytes)
+                            if let Some(reply)=routes.binary(&h,&principal,local_owner,&bytes)
                                 && send(&mut ws,reply).await.is_err(){break;}
                             continue;
                         }

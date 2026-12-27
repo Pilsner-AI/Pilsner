@@ -228,7 +228,7 @@ export interface SetupHost {
  * installs never land in the real ~/.agents, ~/.claude, ~/.codex, or ~/.gemini/config. `withBrokenProvider` adds a
  * provider that cannot start.
  */
-async function startSetupRelay(binary: string) {
+export async function startSetupRelay(binary: string) {
   const relay = spawn(path.join(path.dirname(binary), "pilsner-relay"), [
     "--listen", "127.0.0.1:0",
   ], { stdio: ["ignore", "ignore", "pipe"] });

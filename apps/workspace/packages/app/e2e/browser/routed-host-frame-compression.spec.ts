@@ -1,8 +1,10 @@
+import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { expect, type Page } from "@playwright/test";
+import { build } from "esbuild";
 import {
   decodeFileTransferFrame,
   FileTransferOpcode,
@@ -22,6 +24,8 @@ import {
 import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
 import { waitForTabBar } from "../support/helpers/launcher";
 import { seedWorkspace } from "../support/helpers/seed-client";
+import { startSetupRelay } from "../support/helpers/onboarding";
+import { rustHostTicket } from "../support/helpers/rust-host";
 
 interface HostAdminClient {
   connect(): Promise<void>;
@@ -308,12 +312,156 @@ async function verifyProductionWebCodecInChromium(page: Page, bombB64: string, v
   }
 }
 
+async function pairedBrowserModule(): Promise<string> {
+  const client = path.resolve(__dirname, "../../../client/src");
+  const protocol = path.resolve(__dirname, "../../../protocol/src");
+  const output = await build({
+    stdin: {
+      resolveDir: __dirname,
+      contents: `
+        export { DaemonClient } from ${JSON.stringify(path.join(client, "daemon-client.ts"))};
+        export { createHostChannelTransport } from ${JSON.stringify(path.join(client, "hosts/index.ts"))};
+        export { createWebDeflateRawCodec } from ${JSON.stringify(path.join(protocol, "web-frame-codec.ts"))};
+      `,
+    },
+    bundle: true, format: "esm", platform: "browser", write: false,
+  });
+  return output.outputFiles[0]!.text;
+}
+
 test.describe("Routed host frame compression in browser", () => {
   test.describe.configure({ timeout: 240_000 });
 
+  test("decodes compressed paired Observe directory responses through the managing daemon", async ({ page, baseURL }) => {
+    const binary = process.env.PILSNER_E2E_BINARY;
+    test.skip(!binary, "Requires the Rust owner-paired host transport");
+    const managerHome = process.env.E2E_PASEO_HOME!;
+    const primaryPort = getE2EDaemonPort();
+    const serverId = `srv_rcomp_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+    const relay = await startSetupRelay(binary!);
+    let secondary: Awaited<ReturnType<typeof startIsolatedHostDaemon>> | undefined;
+    let workspace: Awaited<ReturnType<typeof seedWorkspace>> | undefined;
+    let paired = false;
+    const marker = "PAIRED_DIRECTORY_DEFLATE_MARKER";
+    const connected = new Set<string>();
+    const routed: { id: string; compressed: Buffer; bytes: Buffer }[] = [];
+    let directEncoded = false;
+    let routedHello = false;
+    let outerHello = false;
+    const localRoute = "**/paired-transport-fixture*";
+    try {
+      secondary = await startIsolatedHostDaemon(serverId, { config: { relayUrl: `ws://${relay.endpoint}` } });
+      workspace = await seedWorkspace({ repoPrefix: "paired-decode-", git: false, port: secondary.port, title: marker });
+      for (let i = 0; i < 12; i++) {
+        await workspace.client.createAgent({
+          provider: "mock", cwd: workspace.repoPath, workspaceId: workspace.workspaceId,
+          title: `${marker} ${i}`,
+        });
+      }
+
+      const issue = execFileSync(binary!, ["--home", secondary.paseoHome, "--json", "host", "invite"], { encoding: "utf8" });
+      const invitation = JSON.parse(issue).invitation;
+      const result = execFileSync(binary!, ["--home", managerHome, "--json", "host", "pair", "--name", "browser-codec-fixture"], {
+        input: invitation, encoding: "utf8",
+      });
+      expect(JSON.parse(result)).toMatchObject({ id: secondary.serverId, scope: "observe" });
+      paired = true;
+      const module = await pairedBrowserModule();
+      await page.route(localRoute, (route) => {
+        return new URL(route.request().url()).pathname.endsWith(".js")
+          ? route.fulfill({ contentType: "text/javascript", body: module })
+          : route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Paired transport fixture</title>" });
+      });
+      page.on("websocket", (socket) => {
+        connected.add(new URL(socket.url()).port);
+        socket.on("framesent", ({ payload }) => {
+          if (typeof payload !== "string") return;
+          const frame = JSON.parse(payload);
+          if (frame.type === "hello" && !frame.capabilities?.frame_codecs) outerHello = true;
+          if (frame.message?.type === "hosts.route.frame.request") {
+            const inner = JSON.parse(frame.message.data);
+            if (inner.type === "hello" && inner.capabilities?.frame_codecs?.includes("deflate-raw")) routedHello = true;
+          }
+        });
+        socket.on("framereceived", ({ payload }) => {
+          if (typeof payload === "string") return;
+          if (payload[0] === 0x31 && payload[3]! & 4) directEncoded = true;
+          const inner = decodeHostRouteFrame(payload)?.payload;
+          if (inner?.[0] !== 0x31 || inner[2] !== 0 || inner[3] !== 7) return;
+          const bytes = inflateRawSync(inner.subarray(4));
+          const reply = JSON.parse(bytes.toString("utf8"));
+          if (reply.message?.type === "fetch_agents_response")
+            routed.push({ id: reply.message.payload.requestId, compressed: Buffer.from(inner.subarray(4)), bytes });
+        });
+      });
+      const fixture = new URL("/paired-transport-fixture", baseURL);
+      await page.context().grantPermissions(["local-network-access"], { origin: fixture.origin });
+      await page.goto(fixture.toString());
+      const token = rustHostTicket(Number(primaryPort));
+      expect(token).toBeTruthy();
+      const reply = await page.evaluate(async ({ port, serverId, workspaceId }) => {
+        const module = await import("/paired-transport-fixture.js");
+        const { DaemonClient, createHostChannelTransport, createWebDeflateRawCodec } = module;
+        const codec = createWebDeflateRawCodec();
+        if (!codec) throw new Error("Chromium lacks raw deflate");
+        const primary = new DaemonClient({
+          url: `ws://localhost:${port}/ws`,
+          clientId: "paired-browser-manager", clientType: "browser",
+          localCredential: () => (globalThis as any).pilsnerFixtureTicket(`127.0.0.1:${port}`),
+          reconnect: { enabled: false },
+        });
+        let client;
+        try {
+          await primary.connect();
+          client = new DaemonClient({
+            url: "ws://routed-host/ws", clientId: "paired-browser-inner", clientType: "browser",
+            routedHost: "paired", frameCodecs: [codec],
+            transportFactory: createHostChannelTransport(primary, serverId, "paired-browser-directory", null),
+            reconnect: { enabled: false },
+          });
+          await client.connect();
+          return await Promise.all(["paired-one", "paired-two"].map((requestId) =>
+            client.fetchAgents({ requestId, filter: { workspaceId }, page: { limit: 20 } }),
+          ));
+        } finally {
+          await client?.close();
+          await primary.close();
+        }
+      }, { port: primaryPort, serverId: secondary.serverId, workspaceId: workspace.workspaceId });
+      expect(connected).toEqual(new Set([primaryPort]));
+      expect(outerHello).toBe(true);
+      expect(routedHello).toBe(true);
+      expect(directEncoded).toBe(false);
+      expect(routed.map(({ id }) => id)).toEqual(["paired-one", "paired-two"]);
+      const wirePayloads = routed.map(({ bytes }) => JSON.parse(bytes.toString("utf8")).message.payload);
+      const projected = (payload: { requestId: string; entries: { agent: { id: string; title: string } }[] }) =>
+        [payload.requestId, ...payload.entries.map(({ agent }) => [agent.id, agent.title])];
+      expect(reply.map(projected)).toEqual(wirePayloads.map(projected));
+      expect(reply[0].entries).toHaveLength(12);
+      const decoded = await page.evaluate(async (frames) => {
+        const { createWebDeflateRawCodec } = await import("/paired-transport-fixture.js");
+        const codec = createWebDeflateRawCodec();
+        return Promise.all(frames.map(async (frame) => Array.from(await codec.decode(
+          Uint8Array.from(atob(frame), (byte) => byte.charCodeAt(0)), 64 * 1024,
+        ))));
+      }, routed.map(({ compressed }) => compressed.toString("base64")));
+      expect(decoded).toEqual(routed.map(({ bytes }) => Array.from(bytes)));
+      for (const frame of routed) {
+        expect(frame.bytes.toString()).toContain(marker);
+        expect(frame.compressed.length + 4).toBeLessThan(frame.bytes.length);
+      }
+    } finally {
+      await page.unroute(localRoute);
+      if (paired) execFileSync(binary!, ["--home", managerHome, "--json", "host", "remove", secondary!.serverId]);
+      await workspace?.cleanup();
+      await secondary?.close();
+      await relay.stop();
+    }
+  });
   test("decodes compressed routed file reads via browser Web Streams without connecting directly to the secondary daemon", async ({
     page,
   }) => {
+    test.skip(Boolean(process.env.PILSNER_E2E_BINARY), "Legacy connected hosts expose file reads; paired Observe does not");
     const primaryPort = String(getE2EDaemonPort());
     const secondaryServerId = `srv_rcomp_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
     let secondaryDaemon: Awaited<ReturnType<typeof startIsolatedHostDaemon>> | undefined;

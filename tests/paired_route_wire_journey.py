@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 from uuid import uuid4
+import zlib
 
 from daemon_password_journey import PasswordWire
 from mcp_fixture import FixtureHost
@@ -254,6 +255,20 @@ def exercise(binary_path, root):
         routed_ping(first, active)
         binary(first, active)
         closed(first, active, "unsupported_capability")
+        ping(first, quiet=True)
+        routed_ping(second, sibling)
+
+        compressed = ready(first, remote_id, opening(first, remote_id, "encoded"),
+                           capabilities={"binary_chunking_v1": True, "frame_codecs": ["deflate-raw"]})
+        req = json.dumps({"type": "session", "message": {"type": "ping", "requestId": "encoded-ping"}}).encode()
+        payload = zlib.compress(req, wbits=-15)
+        binary(first, compressed, b"\x31\x01\x00\x05" + payload[:4])
+        binary(first, compressed, b"\x31\x01\x00\x06" + payload[4:])
+        assert receive_frame(first, compressed)["message"]["payload"]["requestId"] == "encoded-ping"
+        # A valid frame that expands just past this route's logical input limit closes only this route.
+        oversized = zlib.compress(b" " * (32 * 1024 + 1), wbits=-15)
+        binary(first, compressed, b"\x31\x01\x00\x07" + oversized)
+        closed(first, compressed, "invalid_request")
         ping(first, quiet=True)
         routed_ping(second, sibling)
 
