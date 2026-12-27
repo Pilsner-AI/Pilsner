@@ -119,6 +119,8 @@ ALLOW = [
     "tests/agent_reload_cli_journey.py", "tests/agent_reload_history_journey.py",
     "tests/agent_import_cli_journey.py", "tests/agent_import_journey.py",
     "tests/opencode_import_journey.py",
+    "tests/codex_loopback_model.py", "tests/codex_loopback_journey.py",
+    "tests/claude_loopback_model.py", "tests/claude_loopback_inspect.js",
     "tests/agent_run_cli_journey.py",
     "tests/agent_run_isolation_journey.py",
     "tests/agent_run_schema_journey.py",

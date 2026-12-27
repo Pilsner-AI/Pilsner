@@ -57,10 +57,10 @@ async fn session_directory(request: &LaunchRequest) -> Result<PathBuf> {
         } else {
             arg.strip_prefix("--session-dir=")
         };
-        if let Some(value) = value {
-            if found.replace(PathBuf::from(value)).is_some() {
-                return Err(invalid("Pi session directory is ambiguous"));
-            }
+        if let Some(value) = value
+            && found.replace(PathBuf::from(value)).is_some()
+        {
+            return Err(invalid("Pi session directory is ambiguous"));
         }
     }
     let path =
