@@ -1,6 +1,12 @@
 # Pilsner
 
-The next beta is in preparation. A version here does not mean a build is available for download.
+Beta downloads are prereleases until the Community qualification record is complete.
+
+## 0.2.0-beta.2 - 2026-12-27
+
+- Publish the corrected Linux beta archive from the Rust release build.
+- Increase the CLI Tokio worker stack for nested agent and worktree launches.
+- Align the burst-stream regression fixture with terminal-frame normalization.
 
 ## 0.2.0-beta.1 - 2026-12-27
 
