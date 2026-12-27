@@ -1740,6 +1740,8 @@ pub(super) async fn session(
                 }
                 if let Some(id)=ev["workspaceChanged"].as_str(){
                     if subs.directories.workspace(&h,&principal,&mut ws,id).await.is_err(){break;}
+                    if let Some(caller)=ev["completionCaller"].as_str()
+                        && subs.directories.agent(&h,&principal,&mut ws,caller,subs.owned).await.is_err(){break;}
                     if ev["archiveChanged"]=="workspaces" && subs.directories.workspace_members(&h,&principal,&mut ws,id,subs.owned).await.is_err(){break;}
                     if let Some(scope)=ev["archiveChanged"].as_str()
                         && archives.update(&h,&principal,&mut ws,(scope=="agents").then_some(id)).await.is_err(){break;}

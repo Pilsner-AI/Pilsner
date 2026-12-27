@@ -56,6 +56,15 @@ struct State {
     waiting: HashMap<String, Vec<Notice>>,
 }
 
+impl State {
+    fn outstanding(&self) -> impl Iterator<Item = &Notice> {
+        self.queued
+            .values()
+            .chain(self.running.values().flatten())
+            .chain(self.waiting.values().flatten())
+    }
+}
+
 #[derive(Clone)]
 pub(super) struct Registrations {
     state: Arc<std::sync::Mutex<State>>,
@@ -92,11 +101,11 @@ impl Registrations {
         actor: Principal,
         permit: mpsc::OwnedPermit<Agent>,
     ) {
-        let workspace = request.workspace.clone();
-        self.state.lock().unwrap().queued.insert(
+        let mut state = self.state.lock().unwrap();
+        state.queued.insert(
             message.to_owned(),
             Notice {
-                request,
+                request: request.clone(),
                 target: target.to_owned(),
                 message: message.to_owned(),
                 actor,
@@ -106,21 +115,28 @@ impl Registrations {
                 expected: HashSet::new(),
             },
         );
-        self.changed(&workspace);
+        self.changed(&request);
     }
 
-    fn changed(&self, workspace: &str) {
-        let _ = self.events.send(json!({"workspaceChanged":workspace}));
+    fn changed(&self, request: &Request) {
+        let _ = self.events.send(json!({
+            "workspaceChanged":request.workspace,
+            "completionCaller":request.caller,
+        }));
+    }
+
+    pub(super) fn waiting_on(&self, caller: &str) -> usize {
+        self.state
+            .lock()
+            .unwrap()
+            .outstanding()
+            .filter(|notice| notice.request.caller == caller)
+            .count()
     }
 
     pub(super) fn add_waits(&self, priorities: &mut pilsner_storage::TerminalPriorities) {
         let state = self.state.lock().unwrap();
-        for notice in state
-            .queued
-            .values()
-            .chain(state.running.values().flatten())
-            .chain(state.waiting.values().flatten())
-        {
+        for notice in state.outstanding() {
             if notice.request.foreground {
                 priorities.add_wait(&notice.request.workspace, notice.at_ms);
             }
@@ -164,7 +180,7 @@ impl Registrations {
     pub(super) fn withdraw(&self, message: &str) {
         let mut state = self.state.lock().unwrap();
         if let Some(notice) = state.queued.remove(message) {
-            self.changed(&notice.request.workspace);
+            self.changed(&notice.request);
             self.forget_source(&mut state, &notice.request.caller, message);
         }
     }
@@ -174,7 +190,7 @@ impl Registrations {
             notices.retain_mut(|notice| {
                 notice.expected.remove(source);
                 if notice.expected.is_empty() {
-                    self.changed(&notice.request.workspace);
+                    self.changed(&notice.request);
                     false
                 } else {
                     true
@@ -190,13 +206,13 @@ impl Registrations {
         let mut state = self.state.lock().unwrap();
         if let Some(notices) = state.waiting.remove(target) {
             for notice in notices {
-                self.changed(&notice.request.workspace);
+                self.changed(&notice.request);
             }
         }
         state.queued.retain(|_, notice| {
             let keep = notice.target != target;
             if !keep {
-                self.changed(&notice.request.workspace);
+                self.changed(&notice.request);
             }
             keep
         });
@@ -209,7 +225,7 @@ impl Registrations {
         state.queued.retain(|_, n| {
             let keep = n.target != agent && n.request.caller != agent;
             if !keep {
-                self.changed(&n.request.workspace);
+                self.changed(&n.request);
             }
             keep
         });
@@ -217,7 +233,7 @@ impl Registrations {
             notices.retain(|n| {
                 let keep = n.request.caller != agent;
                 if !keep {
-                    self.changed(&n.request.workspace);
+                    self.changed(&n.request);
                 }
                 keep
             });
@@ -227,7 +243,7 @@ impl Registrations {
             notices.retain(|n| {
                 let keep = target != agent && n.request.caller != agent;
                 if !keep {
-                    self.changed(&n.request.workspace);
+                    self.changed(&n.request);
                 }
                 keep
             });
@@ -271,10 +287,7 @@ impl Delivery {
             let mut state = self.registrations.state.lock().unwrap();
             let notices = state.running.remove(target);
             let expected = state
-                .queued
-                .values()
-                .chain(state.running.values().flatten())
-                .chain(state.waiting.values().flatten())
+                .outstanding()
                 .filter(|notice| outcome == "completed" && notice.request.caller == target)
                 .map(|notice| notice.message.clone())
                 .collect::<HashSet<_>>();
@@ -290,17 +303,17 @@ impl Delivery {
             expected.extend(db.pending_agent_notices(target).unwrap_or_default());
         }
         for notice in notices.into_iter().flatten() {
-            self.registrations.changed(&notice.request.workspace);
-            let caller = notice.request.caller.clone();
+            let request = notice.request.clone();
             let source = notice.message.clone();
             if let Err(error) = self.enqueue(db, notice, outcome, &expected) {
                 self.registrations.forget_source(
                     &mut self.registrations.state.lock().unwrap(),
-                    &caller,
+                    &request.caller,
                     &source,
                 );
                 tracing::debug!(%error, "local agent completion notice was not queued");
             }
+            self.registrations.changed(&request);
         }
     }
 
