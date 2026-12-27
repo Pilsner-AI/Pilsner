@@ -37,3 +37,12 @@ reproduced the import error. Workstation evidence is in
 `/srv/meshify/.meshify-work/build/pilsner/evidence/desktop241/`:
 `browser-default.log`, `browser-observe.log`, `browser-allowlist.log`,
 and `legacy-before.log`.
+
+Rebuilding the Rust CLI offline and replacing only
+`resources/bin/pilsner` in the desktop-229 copy made the same fixture pass.
+The explicit owner import mapped all five bundled names, omitted both
+retired entries, installed nothing, and preserved the legacy profile and
+retired skill file byte for byte. A password-authenticated request and an
+unknown name were refused, and a repeated import left the saved selection
+as it was. See `cli-build.log`, `legacy-after.log`, and `package.sha256`
+in the same evidence directory. No package was published.
