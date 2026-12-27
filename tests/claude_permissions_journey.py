@@ -231,6 +231,12 @@ def exercise(binary, root, capture=None):
             wire.send("fetch_agent_request", requestId="fetch-plan", agentId=plan_agent)
             fetched = wire.receive("fetch_agent_response")["agent"]["pendingPermissions"]
             assert fetched[0]["metadata"]["planText"] == PLAN_TEXT
+            wire.send("fetch_agent_timeline_request", requestId="plan-history", agentId=plan_agent)
+            timeline = wire.receive("fetch_agent_timeline_response", "plan-history")
+            assert timeline["agent"]["pendingPermissions"][0]["metadata"]["planText"] == PLAN_TEXT
+            wire.send("fetch_agent_timeline_request", requestId="plan-activity",
+                      agentId=plan_agent, logActivity=True)
+            redacted(wire.receive("fetch_agent_timeline_response", "plan-activity"))
             wire.send("agent_permission_response", agentId=plan_agent, requestId=event["id"],
                       response={"behavior": "allow", "selectedActionId": "implement"})
             wire.receive("agent_permission_resolved", timeout=15)

@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""Deterministic Anthropic Messages service for a disposable Claude Code CLI."""
+
+import json
+import re
+import sys
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import count
+from pathlib import Path
+from urllib.parse import urlsplit
+
+
+DESCRIPTION = "Inspect the Orchard fixture project"
+PLAN = "# Update the project README\n\nAppend one line, Hello, to README.md.\n"
+README = "# Orchard fixture\n\nOrchard inventories community gardens.\n"
+INSPECTION_FILES = {
+    "README.md": README,
+    "docs/product.md": "Community gardeners track shared plots.\n",
+    "docs/architecture.md": "A local index reads a directory of plot records.\n",
+    "package.json": '{"name":"orchard-fixture","private":true}\n',
+}
+REPORT = ("What Orchard is\nA community garden inventory.\n\n"
+          "Who it is for\nCommunity gardeners with shared plots.\n\n"
+          "How it works\nA local index reads plot records.\n\n"
+          "Repository structure\nDocumentation lives under docs; package.json names the project.\n")
+
+
+def tool_call(number, name, arguments):
+    return {"type": "tool_use", "id": f"toolu_fixture_{number}", "name": name, "input": arguments}
+
+
+def reply(document, root, number, tools):
+    messages = document["messages"]
+    markers = []
+    for index, message in enumerate(messages):
+        if message["role"] != "user":
+            continue
+        blocks = message["content"]
+        text = blocks if isinstance(blocks, str) else "\n".join(
+            block.get("text", "") for block in blocks if block["type"] == "text")
+        markers.extend((index, marker) for marker in
+                       re.findall(r"\bCLAUDE_FIXTURE_[A-Z_]+\b", text))
+    if not markers:
+        return "unrelated", {"type": "text", "text": "CLAUDE_FIXTURE_READY"}, []
+    start, marker = markers[-1]
+    calls = {
+        block["id"]: block["name"]
+        for message in messages[start + 1:] if message["role"] == "assistant"
+        for block in message["content"] if block["type"] == "tool_use"
+    }
+    results = [
+        (calls[block["tool_use_id"]], bool(block.get("is_error")),
+         block["content"] if isinstance(block["content"], str) else json.dumps(block["content"]))
+        for message in messages[start + 1:] if message["role"] == "user"
+        and isinstance(message["content"], list)
+        for block in message["content"] if block["type"] == "tool_result"
+        and block["tool_use_id"] in calls
+    ]
+    names = [name for name, _, _ in results]
+    project = root / "project"
+    if marker in ("CLAUDE_FIXTURE_REJECT", "CLAUDE_FIXTURE_APPROVE"):
+        if "Write" not in names:
+            text = json.dumps(messages)
+            pattern = re.escape(str(root / "config" / "plans")) + r"/[A-Za-z0-9_-]+\.md"
+            plan_path = re.search(pattern, text)
+            assert plan_path, "Claude did not name a plan file"
+            return marker, tool_call(number, "Write", {
+                "file_path": plan_path[0], "content": PLAN}), results
+        if "ExitPlanMode" not in names:
+            return marker, tool_call(number, "ExitPlanMode", {}), results
+        rejected = next(error for name, error, _ in results if name == "ExitPlanMode")
+        if rejected:
+            answer = "PLAN_REJECTED"
+        elif "Read" not in names:
+            return marker, tool_call(number, "Read", {"file_path": str(project / "README.md")}), results
+        elif names.count("Write") == 1:
+            return marker, tool_call(number, "Write", {
+                "file_path": str(project / "README.md"), "content": README + "Hello\n"}), results
+        else:
+            answer = "PLAN_IMPLEMENTED" if not results[-1][1] else "PLAN_WRITE_FAILED"
+    elif marker == "CLAUDE_FIXTURE_INSPECT":
+        if "Workflow" not in names:
+            return marker, tool_call(number, "Workflow", {
+                "scriptPath": str(project / "inspect-project.js"),
+                "args": json.dumps({"repoPath": str(project)})}), results
+        if results[-1][1]:
+            print("Workflow fixture error:", results[-1][2][:2000], file=sys.stderr, flush=True)
+        deadline = time.monotonic() + 20
+        while not results[-1][1] and time.monotonic() < deadline:
+            journals = (root / "config" / "projects").glob("*/*/subagents/workflows/*/journal.jsonl")
+            if any(REPORT.splitlines()[0] in journal.read_text() for journal in journals):
+                break
+            time.sleep(0.1)
+        else:
+            return marker, {"type": "text", "text": "PROJECT_INSPECTION_FAILED"}, results
+        answer = "PROJECT_INSPECTION_DONE"
+    elif marker == "CLAUDE_FIXTURE_INSPECT_CHILD":
+        reads = [result for result in results if result[0] == "Read"]
+        if len(reads) < len(INSPECTION_FILES):
+            name = tuple(INSPECTION_FILES)[len(reads)]
+            return marker, tool_call(number, "Read", {"file_path": str(project / name)}), results
+        for (_, error, content), expected in zip(reads, INSPECTION_FILES.values(), strict=True):
+            assert not error and all(line in content for line in expected.splitlines() if line)
+        answer = REPORT
+    else:
+        answer = "CLAUDE_FIXTURE_READY"
+    return marker, {"type": "text", "text": answer}, results
+
+
+def serve(root):
+    serials = count(1)
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def send_json(self, value, status=200):
+            body = json.dumps(value).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):
+            path = urlsplit(self.path).path
+            document = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if path == "/v1/messages/count_tokens":
+                self.send_json({"input_tokens": 30})
+                return
+            if path != "/v1/messages":
+                self.send_json({"error": {"type": "not_found_error"}}, 404)
+                return
+            number = next(serials)
+            tools = {tool["name"]: tool.get("input_schema") for tool in document.get("tools", [])
+                     if "name" in tool}
+            marker, block, results = reply(document, root, number, tools)
+            with (root / "requests.jsonl").open("a") as journal:
+                print(json.dumps({"case": marker, "tool": block.get("name"), "text": block.get("text"),
+                                  "results": [[name, error] for name, error, _ in results],
+                                  "available": sorted(tools)}), file=journal)
+            tool = block["type"] == "tool_use"
+            initial = {**block, "input": {}} if tool else {**block, "text": ""}
+            delta = ({"type": "input_json_delta", "partial_json": json.dumps(block["input"])}
+                     if tool else {"type": "text_delta", "text": block["text"]})
+            message = {"id": f"msg_fixture_{number}", "type": "message", "role": "assistant",
+                       "model": document["model"], "content": [block],
+                       "stop_reason": "tool_use" if tool else "end_turn",
+                       "stop_sequence": None, "usage": {"input_tokens": 30, "output_tokens": 12}}
+            if not document.get("stream"):
+                self.send_json(message)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            events = [
+                ("message_start", {"message": {**message, "content": [], "stop_reason": None,
+                                               "usage": {**message["usage"], "output_tokens": 0}}}),
+                ("content_block_start", {"index": 0, "content_block": initial}),
+                ("content_block_delta", {"index": 0, "delta": delta}),
+                ("content_block_stop", {"index": 0}),
+                ("message_delta", {"delta": {"stop_reason": message["stop_reason"],
+                                             "stop_sequence": None},
+                                   "usage": {"output_tokens": 12}}),
+                ("message_stop", {}),
+            ]
+            for event, fields in events:
+                data = json.dumps({"type": event, **fields})
+                self.wfile.write(f"event: {event}\ndata: {data}\n\n".encode())
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        print(server.server_port, flush=True)
+        server.serve_forever()
+
+
+if __name__ == "__main__":
+    serve(Path(sys.argv[1]))

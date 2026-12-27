@@ -936,10 +936,15 @@ async fn handle(
                 json!({"agentId":m["agentId"],"ok":result.is_ok(),"error":result.err().map(|e|e.to_string())}),
             ))
         }
-        "fetch_agent_timeline_request" => Ok(frame(
-            "fetch_agent_timeline_response",
-            timeline::history(h, m, capabilities.timeline_items, capabilities.rewind).await,
-        )),
+        "fetch_agent_timeline_request" => {
+            let mut history =
+                timeline::history(h, m, capabilities.timeline_items, capabilities.rewind).await;
+            // The embedded agent replaces the live permission view on reconnect.
+            if m["logActivity"] != true {
+                h.reveal_pending_plans(principal, &mut history["agent"]).await;
+            }
+            Ok(frame("fetch_agent_timeline_response", history))
+        }
         "provider_diagnostic_request" => {
             let provider = super::dispatch::string(m, "provider")?;
             let report = h.provider_diagnostic(&provider).await?;
