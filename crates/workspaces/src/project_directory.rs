@@ -242,6 +242,9 @@ fn walk_parent(path: &Path, create: bool) -> Result<(PathBuf, Dir)> {
     Ok((canonical, dir))
 }
 
+mod search;
+pub use search::suggest;
+
 #[cfg(test)]
 mod tests {
     use super::*;

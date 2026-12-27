@@ -44,6 +44,7 @@ pub(super) mod pairing;
 mod password_management;
 mod project_clone;
 mod project_config;
+mod project_folders;
 mod project_icons;
 mod project_identity;
 mod project_suggestions;
@@ -2240,6 +2241,15 @@ pub(super) async fn session(
                                     if send(&mut ws,reply).await.is_err(){break;}
                                 } else {
                                     project_requests.spawn(project_icons::reply(h.clone(), principal.clone(), m.clone(), icon_snapshots.clone()));
+                                }
+                                continue;
+                            }
+                            Some(project_folders::REQUEST) if local_owner && origin == Origin::Local
+                                && !h.remote_listener && project_folders::global(m) => {
+                                if let Some(reply) = project_folders::reject(m, text.len(), project_requests.len()) {
+                                    if send(&mut ws,reply).await.is_err(){break;}
+                                } else {
+                                    project_requests.spawn(project_folders::reply(h.clone(), principal.clone(), m.clone()));
                                 }
                                 continue;
                             }

@@ -140,15 +140,30 @@ it never chooses an archived or ambiguous match. Aliases resolve to one
 canonical path, but a repository subdirectory is distinct from its parent.
 Neither operation starts a provider, runs scripts or grants workspace trust.
 
+On a loopback host a local owner can use `directory_suggestions_request`
+without a cwd to find folders before the first project exists. A bare name
+is a fuzzy search under the user's home; `~`, `~/parent/` and rooted
+prefixes browse one level. Blank input returns nothing. The directory-only
+search skips links, hidden folders, dependency/build trees and daemon state,
+never indexes file contents and rechecks project policy before replying.
+It visits at most 2,048 folders and 20,000 entries within a 250 ms scan
+budget. Other principals and workspace searches use the registered index.
+
 Use `project.delete` with an exact `projectId` or the graphical
-`project.remove.request` to remove an empty project registration. This
-requires a local owner and a loopback listener. Any workspace, including
-an archived one, prevents removal. Unsettled checkout creation also
+`project.remove.request` without a plan to remove an empty registration.
+This requires a local owner and a loopback listener. Any workspace,
+including an archived one, prevents this unplanned removal. Unsettled checkout creation also
 blocks removal until reconciled. A successful response identifies the
 project and has an empty `removedWorkspaceIds` list. A retry cannot
 remove a new registration at the same path. Subscribers that observed
 the project receive a sequenced `project.update` with `kind: "remove"`;
 older cursors can learn the removal at the next directory sync.
+
+For a populated project, preview `project.remove.preview.request` and
+confirm the returned plan with `project.remove.request`. The host rejects
+changed membership and archives the confirmed work without deleting files.
+Adding the path again preserves project identity; restoring a workspace
+recovers that project's linked history.
 
 `projectCreateDirectory` enables `project.create_directory.request` with
 `parentPath` and one plain `name`. The parent must already exist and cannot
