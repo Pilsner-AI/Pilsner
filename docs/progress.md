@@ -11,6 +11,8 @@
   `96d657ebad88ce79167e1d7020367e3dd69d2041f6232da5d4700375928d6d66`.
 - The beta is explicitly non-stable while 26 parity rows and native,
   external-integration and commercial qualification records remain open.
+- Refreshed `enterprise-host/Cargo.lock`; locked metadata now resolves the
+  managed-host workspace for dependency submission.
 
 ## 2026-12-27 UTC: scoped Claude history and provider recovery
 
