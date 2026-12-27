@@ -47,14 +47,20 @@ async function runMockAgentTurn(
     model: "e2e-fast-stream",
     initialPrompt: input.prompt,
   });
-  await client.waitForAgentUpsert(
-    agent.id,
-    (snapshot) =>
-      input.waitForStatus === "permission"
-        ? snapshot.pendingPermissions.length > 0
-        : snapshot.status === input.waitForStatus,
-    15_000,
-  );
+  if (input.waitForStatus === "permission") {
+    await expect
+      .poll(async () => {
+        const fetched = await client.fetchAgent({ agentId: agent.id });
+        return fetched?.agent.pendingPermissions.length ?? 0;
+      }, { timeout: 15_000 })
+      .toBeGreaterThan(0);
+  } else {
+    await client.waitForAgentUpsert(
+      agent.id,
+      (snapshot) => snapshot.status === input.waitForStatus,
+      15_000,
+    );
+  }
   return agent.id;
 }
 
