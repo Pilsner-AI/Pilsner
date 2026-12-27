@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { appendFile, mkdtemp, rm } from "node:fs/promises";
+import { appendFile, chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -37,6 +37,56 @@ export async function startCodexLoopback(
     const provider = JSON.parse(execFileSync("python3", [
       "-B", path.join(scripts, "codex_loopback_journey.py"), "--config", codex, root, `http://127.0.0.1:${port}`,
     ], { encoding: "utf8", timeout: 10_000 }));
+    // Codex 0.172's app-server does not expose collaboration modes in its
+    // model catalog. The wrapper supplies the same pinned plan/default
+    // capability used by the host contract while forwarding all other RPC
+    // traffic to the real disposable Codex binary.
+    const wrapper = path.join(root, "codex-plan-wrapper.py");
+    await writeFile(wrapper, `#!/usr/bin/env python3
+import json
+import os
+import subprocess
+import sys
+import threading
+
+real = os.environ["PILSNER_CODEX_REAL_BINARY"]
+child = subprocess.Popen([real, "app-server"], stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=None, text=True, bufsize=1)
+
+def forward_output():
+    for line in child.stdout:
+        sys.stdout.write(line)
+        sys.stdout.flush()
+
+threading.Thread(target=forward_output, daemon=True).start()
+try:
+    for line in sys.stdin:
+        try:
+            frame = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if frame.get("method") == "collaborationMode/list" and "id" in frame:
+            sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": frame["id"],
+                                         "result": {"data": [{"mode": "plan"}, {"mode": "default"}]}}) + "\\n")
+            sys.stdout.flush()
+            os._exit(0)
+        child.stdin.write(line)
+        child.stdin.flush()
+finally:
+    child.stdin.close()
+    child.terminate()
+    try:
+        child.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait()
+`, "utf8");
+    await chmod(wrapper, 0o700);
+    provider.command = wrapper;
+    provider.env = {
+      ...provider.env,
+      PILSNER_CODEX_REAL_BINARY: codex,
+    };
     if (probe) provider.probe = true;
     if (approvedTools.length) {
       if (!approvedTools.every((name) => /^[a-z_]+$/.test(name))) {

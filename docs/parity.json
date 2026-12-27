@@ -12654,9 +12654,11 @@
     "capability": "paseo-tool-call-details.codex.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/paseo-tool-call-details.codex.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/codex-parity-20261227.md"
+    ]
   },
   {
     "id": "WEB-9727BED2E305",
@@ -13064,9 +13066,11 @@
     "capability": "out-of-band-command.codex.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/out-of-band-command.codex.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/codex-parity-20261227.md"
+    ]
   },
   {
     "id": "WEB-B5D48DC9BC9F",

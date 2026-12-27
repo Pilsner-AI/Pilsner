@@ -14,10 +14,8 @@ closed:
   and camera decode qualification.
 - `WEB-31C214469EF0` — provider task list. Requires the complete browser file,
   including its real-provider Plan-mode scenario.
-- `WEB-9726ADAFC9C7` — Codex tool-call details. Requires the complete real
-  provider browser scenario.
-- `WEB-B52A45611EFB` — Codex out-of-band command. Requires the complete real
-  provider browser scenario.
+- `WEB-B5D48DC9BC9F` — Codex permission steer. Requires the complete real
+  provider Plan-mode scenario.
 - `WEB-B5D48DC9BC9F` — Codex permission steer. Requires the complete real
   provider browser scenario.
 - `DEPLOY-8BFFF76BB1B3` — upstream completion checklist. Pilsner's local

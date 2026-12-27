@@ -15,7 +15,10 @@ def prepare_model(binary, root, url, native_write=False):
     codex = root / "codex"
     codex.mkdir(mode=0o700)
     # The offline launcher provides isolation for the browser's fixed tool call.
-    sandbox = 'sandbox_mode = "danger-full-access"\n' if native_write else ""
+    # The fixture already runs inside Pilsner's guarded offline namespace.
+    # Disable Codex's nested bubblewrap so catalog probes and turns can run on
+    # hosts that do not expose user namespaces to child processes.
+    sandbox = 'sandbox_mode = "danger-full-access"\n'
     (codex / "config.toml").write_text(
         'model = "fixture-model"\nmodel_provider = "fixture"\n'
         'approval_policy = "never"\ncheck_for_update_on_startup = false\n'

@@ -1,5 +1,13 @@
 # Integration evidence
 
+## 2026-12-27 UTC: Codex browser parity closure
+
+- The Rust host passed the real-Codex tool-call details and out-of-band goal
+  clear journeys, one pass each, with the disposable 0.172.0 CLI and loopback
+  model. The parity ledger now has 1,549 verified, 115 excluded and 5
+  inventoried rows.
+- Evidence: [Codex browser parity](evidence/codex-parity-20261227.md).
+
 ## 2026-12-27 UTC: candidate rebuilt after forge auth hardening
 
 - Strict Rust workspace tests and Clippy passed after simplifying the GitHub

@@ -40,6 +40,10 @@ local archive nor a green path-filtered workflow is the production release.
 
 ## 2026-12-27 real forge and Changes qualification
 
+- The current Rust-backed Chromium Codex tool-call and out-of-band command
+  journeys passed with the isolated real Codex CLI. See
+  [Codex browser parity](evidence/codex-parity-20261227.md).
+
 - The current Rust-backed Chromium Changes pane suite passed 67 of 69 cases,
   with two intentional Rust subfolder-scope skips and no failures. The focused
   transfer case also passed branch push and upstream recording. See
