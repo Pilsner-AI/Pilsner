@@ -71,6 +71,23 @@ export function getCurrentWorkspaceArchiveImpact(target: {
   return summarizeWorkspaceArchiveImpact(useSessionStore.getState().sessions, target);
 }
 
+export function getCurrentWorkspaceRunningAgentIds(target: {
+  serverId: string;
+  workspaceId: string;
+}): string[] {
+  const workspaceId = normalizeWorkspaceOpaqueId(target.workspaceId);
+  const session = useSessionStore.getState().sessions[target.serverId];
+  if (!session || !workspaceId) return [];
+  return Array.from(session.agents.values())
+    .filter(
+      (agent) =>
+        !agent.archivedAt &&
+        normalizeWorkspaceOpaqueId(agent.workspaceId) === workspaceId &&
+        isAgentTurnActive(agent),
+    )
+    .map((agent) => agent.id);
+}
+
 /**
  * Counts active workspaces, active agents, and mid-turn running agents across all hosts
  * participating in a project removal.

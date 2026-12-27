@@ -11,7 +11,7 @@ import {
 import type { WorkspaceDescriptor } from "@/stores/session-store";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
-import { getCurrentWorkspaceArchiveImpact } from "@/workspace/archive-impact";
+import { getCurrentWorkspaceRunningAgentIds } from "@/workspace/archive-impact";
 import { archiveWorkspaceWithUndo, supportsWorkspaceArchiveUndo } from "@/workspace/archive-undo";
 import {
   archiveWorkspaceOptimistically,
@@ -75,6 +75,35 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
   const onArchiveStartedRef = useRef(onArchiveStarted);
   onArchiveStartedRef.current = onArchiveStarted;
 
+  const stopConfirmedTurns = useCallback(
+    async (agentIds: readonly string[]): Promise<boolean> => {
+      if (agentIds.length === 0) return true;
+      const client = getHostRuntimeStore().getClient(serverId);
+      if (!client) {
+        toast.error(t("sidebar.workspace.toasts.hostDisconnected"));
+        return false;
+      }
+      try {
+        await Promise.all(
+          agentIds.map(async (agentId) => {
+            await client.cancelAgent(agentId);
+            const finished = await client.waitForFinish(agentId, 10_000);
+            if (finished.status !== "idle" && finished.status !== "error") {
+              throw new Error(t("sidebar.workspace.toasts.archiveFailed"));
+            }
+          }),
+        );
+        return true;
+      } catch (error) {
+        toast.error(
+          error instanceof Error ? error.message : t("sidebar.workspace.toasts.archiveFailed"),
+        );
+        return false;
+      }
+    },
+    [serverId, t, toast],
+  );
+
   const archiveWorkspaceRecord = useCallback(
     async (options?: { force: boolean }) => {
       const client = getHostRuntimeStore().getClient(serverId);
@@ -129,7 +158,8 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
       if (!risk) {
         return null;
       }
-      const { runningAgentCount } = getCurrentWorkspaceArchiveImpact({ serverId, workspaceId });
+      const runningAgents = getCurrentWorkspaceRunningAgentIds({ serverId, workspaceId });
+      const runningAgentCount = runningAgents.length;
       const confirmed = await confirmRiskyWorktreeArchive(
         {
           workspaceName: name,
@@ -140,14 +170,27 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
         warningLabels,
         { onPromptOpen: context.onAwaitingConfirmation },
       );
-      return confirmed ? { force: risk.isDirty === true } : null;
+      return confirmed && (await stopConfirmedTurns(runningAgents))
+        ? { force: risk.isDirty === true }
+        : null;
     },
-    [diffStat, name, serverId, t, toast, warningLabels, workspaceDirectory, workspaceId],
+    [
+      diffStat,
+      name,
+      serverId,
+      stopConfirmedTurns,
+      t,
+      toast,
+      warningLabels,
+      workspaceDirectory,
+      workspaceId,
+    ],
   );
 
   const confirmRunningAgentsArchive = useCallback(
     async (context: WorkspaceArchiveConfirmContext): Promise<{ force: boolean } | null> => {
-      const { runningAgentCount } = getCurrentWorkspaceArchiveImpact({ serverId, workspaceId });
+      const runningAgents = getCurrentWorkspaceRunningAgentIds({ serverId, workspaceId });
+      const runningAgentCount = runningAgents.length;
       if (runningAgentCount === 0) {
         return { force: false };
       }
@@ -159,9 +202,9 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
         warningLabels,
         { onPromptOpen: context.onAwaitingConfirmation },
       );
-      return confirmed ? { force: false } : null;
+      return confirmed && (await stopConfirmedTurns(runningAgents)) ? { force: false } : null;
     },
-    [name, serverId, warningLabels, workspaceId],
+    [name, serverId, stopConfirmedTurns, warningLabels, workspaceId],
   );
 
   const readIsConfirming = useCallback(
@@ -189,7 +232,7 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
       | undefined;
     if (workspaceKind === "worktree") {
       confirm = confirmWorktreeArchive;
-    } else if (getCurrentWorkspaceArchiveImpact({ serverId, workspaceId }).runningAgentCount > 0) {
+    } else if (getCurrentWorkspaceRunningAgentIds({ serverId, workspaceId }).length > 0) {
       confirm = confirmRunningAgentsArchive;
     }
     void runWorkspaceArchiveAttempt({
