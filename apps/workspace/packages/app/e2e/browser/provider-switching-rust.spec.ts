@@ -20,7 +20,10 @@ test.use({
 });
 
 test("stages, cancels and commits a switch between configured providers", async ({ page }) => {
-  const workspace = await seedMockAgentWorkspace({ repoPrefix: "rust-provider-switch-" });
+  const workspace = await seedMockAgentWorkspace({
+    repoPrefix: "rust-provider-switch-",
+    title: "Provider switch",
+  });
   try {
     await openAgentRoute(page, workspace);
     await expectComposerVisible(page);

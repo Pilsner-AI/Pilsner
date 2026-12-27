@@ -312,6 +312,13 @@ async function verifyProductionWebCodecInChromium(page: Page, bombB64: string, v
   }
 }
 
+interface PairedBrowserModule {
+  DaemonClient: typeof import("@getpaseo/client/internal/daemon-client").DaemonClient;
+  defaultWebSocketFactory: typeof import("@getpaseo/client/internal/daemon-client-websocket-transport").defaultWebSocketFactory;
+  createHostChannelTransport: typeof import("@getpaseo/client/internal/hosts").createHostChannelTransport;
+  createWebDeflateRawCodec: typeof import("@getpaseo/protocol/web-frame-codec").createWebDeflateRawCodec;
+}
+
 async function pairedBrowserModule(): Promise<string> {
   const client = path.resolve(__dirname, "../../../client/src");
   const protocol = path.resolve(__dirname, "../../../protocol/src");
@@ -320,6 +327,7 @@ async function pairedBrowserModule(): Promise<string> {
       resolveDir: __dirname,
       contents: `
         export { DaemonClient } from ${JSON.stringify(path.join(client, "daemon-client.ts"))};
+        export { defaultWebSocketFactory } from ${JSON.stringify(path.join(client, "daemon-client-websocket-transport.ts"))};
         export { createHostChannelTransport } from ${JSON.stringify(path.join(client, "hosts/index.ts"))};
         export { createWebDeflateRawCodec } from ${JSON.stringify(path.join(protocol, "web-frame-codec.ts"))};
       `,
@@ -400,7 +408,7 @@ test.describe("Routed host frame compression in browser", () => {
       const token = rustHostTicket(Number(primaryPort));
       expect(token).toBeTruthy();
       const reply = await page.evaluate(async ({ port, serverId, workspaceId }) => {
-        const module = await import("/paired-transport-fixture.js");
+        const module: PairedBrowserModule = await import(new URL("/paired-transport-fixture.js", location.href).href);
         const { DaemonClient, createHostChannelTransport, createWebDeflateRawCodec } = module;
         const codec = createWebDeflateRawCodec();
         if (!codec) throw new Error("Chromium lacks raw deflate");
@@ -410,7 +418,7 @@ test.describe("Routed host frame compression in browser", () => {
           localCredential: () => (globalThis as any).pilsnerFixtureTicket(`127.0.0.1:${port}`),
           reconnect: { enabled: false },
         });
-        let client;
+        let client: InstanceType<typeof DaemonClient> | undefined;
         try {
           await primary.connect();
           client = new DaemonClient({
@@ -419,9 +427,10 @@ test.describe("Routed host frame compression in browser", () => {
             transportFactory: createHostChannelTransport(primary, serverId, "paired-browser-directory", null),
             reconnect: { enabled: false },
           });
-          await client.connect();
+          const routedClient = client;
+          await routedClient.connect();
           return await Promise.all(["paired-one", "paired-two"].map((requestId) =>
-            client.fetchAgents({ requestId, filter: { workspaceId }, page: { limit: 20 } }),
+            routedClient.fetchAgents({ requestId, filter: { workspaceId }, page: { limit: 20 } }),
           ));
         } finally {
           await client?.close();
@@ -434,13 +443,14 @@ test.describe("Routed host frame compression in browser", () => {
       expect(directEncoded).toBe(false);
       expect(routed.map(({ id }) => id)).toEqual(["paired-one", "paired-two"]);
       const wirePayloads = routed.map(({ bytes }) => JSON.parse(bytes.toString("utf8")).message.payload);
-      const projected = (payload: { requestId: string; entries: { agent: { id: string; title: string } }[] }) =>
+      const projected = (payload: { requestId: string; entries: { agent: { id: string; title: string | null } }[] }) =>
         [payload.requestId, ...payload.entries.map(({ agent }) => [agent.id, agent.title])];
       expect(reply.map(projected)).toEqual(wirePayloads.map(projected));
       expect(reply[0].entries).toHaveLength(12);
       const decoded = await page.evaluate(async (frames) => {
-        const { createWebDeflateRawCodec } = await import("/paired-transport-fixture.js");
+        const { createWebDeflateRawCodec }: PairedBrowserModule = await import(new URL("/paired-transport-fixture.js", location.href).href);
         const codec = createWebDeflateRawCodec();
+        if (!codec) throw new Error("Chromium lacks raw deflate");
         return Promise.all(frames.map(async (frame) => Array.from(await codec.decode(
           Uint8Array.from(atob(frame), (byte) => byte.charCodeAt(0)), 64 * 1024,
         ))));
@@ -451,15 +461,19 @@ test.describe("Routed host frame compression in browser", () => {
         expect(frame.compressed.length + 4).toBeLessThan(frame.bytes.length);
       }
       const recovery = await page.evaluate(async (port) => {
-        const { DaemonClient, createWebDeflateRawCodec } = await import("/paired-transport-fixture.js");
+        const { DaemonClient, defaultWebSocketFactory, createWebDeflateRawCodec }: PairedBrowserModule =
+          await import(new URL("/paired-transport-fixture.js", location.href).href);
         const sockets: WebSocket[] = [];
+        const codec = createWebDeflateRawCodec();
+        if (!codec) throw new Error("Chromium lacks raw deflate");
         const client = new DaemonClient({
           url: `ws://localhost:${port}/ws`, clientId: "browser-direct-recovery", clientType: "browser",
           localCredential: () => (globalThis as any).pilsnerFixtureTicket(`127.0.0.1:${port}`),
-          frameCodecs: [createWebDeflateRawCodec()],
+          frameCodecs: [codec],
           capabilities: { frame_codecs: ["deflate-raw"] },
           webSocketFactory: (url: string, options?: { protocols?: string[] }) => {
-            const socket = new WebSocket(url, options?.protocols);
+            const socket = defaultWebSocketFactory(url, options);
+            if (!(socket instanceof WebSocket)) throw new Error("Expected a browser socket");
             sockets.push(socket);
             return socket;
           },

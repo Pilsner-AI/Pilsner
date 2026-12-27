@@ -31,7 +31,7 @@ test.afterEach(async () => {
 });
 
 test("host page shows the restarted daemon's version without reloading", async ({ page }) => {
-  const host = process.env.PILSNER_E2E_BINARY
+  const host: RestartableHostDaemon & { password?: string } = process.env.PILSNER_E2E_BINARY
     ? await startRustVersionFixture(page)
     : await startRestartableHostDaemon(PREVIOUS_VERSION);
   hostDaemon = host;
@@ -42,7 +42,7 @@ test("host page shows the restarted daemon's version without reloading", async (
         serverId: host.serverId,
         label: HOST_LABEL,
         port: host.port,
-        password: "password" in host ? host.password : undefined,
+        password: host.password,
       });
       const version = await readHelpHostVersion(page, getServerId());
       await expectHelpHostVersion(page, host.serverId, PREVIOUS_VERSION);
