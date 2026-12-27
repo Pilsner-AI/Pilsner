@@ -12,6 +12,9 @@ import { openGlobalNewWorkspaceComposer } from "../support/helpers/new-workspace
 import { seedWorkspace } from "../support/helpers/seed-client";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 import { expectRememberedModel, expectSavedSelection } from "../support/helpers/model-memory";
+import { replaceSyntheticProvider, useSyntheticProviderHost } from "../support/helpers/synthetic-provider-host";
+
+useSyntheticProviderHost();
 
 const PROVIDER = "remembered-model-recovery";
 const MODEL = "remembered-model";
@@ -42,7 +45,13 @@ async function expectRecoveredModelInPicker(page: Page) {
 }
 
 async function setProviderAvailability(client: DaemonClient, cwd: string, available: boolean) {
-  await client.patchDaemonConfig({
+  if (process.env.PILSNER_E2E_BINARY) {
+    await replaceSyntheticProvider(client, PROVIDER, {
+      adapter: "claude", label: "Remembered provider", probe: false,
+      models: [{ id: MODEL, label: LABEL }],
+      command: available ? process.execPath : "/missing-paseo-diagnostic-provider",
+    });
+  } else await client.patchDaemonConfig({
     providers: {
       [PROVIDER]: {
         command: [available ? process.execPath : "/missing-paseo-diagnostic-provider"],
@@ -67,7 +76,8 @@ test("restores the remembered model when a provider recovers after New workspace
 }) => {
   test.setTimeout(120_000);
   const workspace = await seedWorkspace({ repoPrefix: "model-recovery-" });
-  const provider = await seedModelProvider({
+  const rust = Boolean(process.env.PILSNER_E2E_BINARY);
+  const provider = rust ? null : await seedModelProvider({
     id: PROVIDER,
     label: "Remembered provider",
     models: [{ id: MODEL, label: LABEL, description: "Model restoration diagnostic" }],
@@ -75,6 +85,7 @@ test("restores the remembered model when a provider recovers after New workspace
   });
   const client = await connectDaemonClient<DaemonClient>({ clientIdPrefix: "model-recovery" });
   try {
+    if (rust) await setProviderAvailability(client, workspace.repoPath, true);
     await rememberModel(page);
     await gotoWorkspace(page, workspace.workspaceId);
     await waitForSidebarHydration(page);
@@ -94,8 +105,9 @@ test("restores the remembered model when a provider recovers after New workspace
     await expectRecoveredModelInPicker(page);
     await expectRememberedModel(page, LABEL);
   } finally {
+    if (rust) await replaceSyntheticProvider(client, PROVIDER);
     await client.close();
-    await provider.restore();
+    await provider?.restore();
     await workspace.cleanup();
   }
 });

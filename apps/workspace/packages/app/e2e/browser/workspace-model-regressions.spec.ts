@@ -25,6 +25,7 @@ import {
 } from "../support/helpers/subagents";
 import { expectWorkspaceHeader, waitForSidebarHydration } from "../support/helpers/workspace-ui";
 import { getVisibleWorkspaceAgentTabIds } from "../support/helpers/workspace-tabs";
+import { rustMockProvider } from "../support/helpers/isolated-host-daemon";
 
 type NewWorkspaceDaemonClient = Awaited<ReturnType<typeof connectNewWorkspaceDaemonClient>>;
 type WorkspaceIndicator =
@@ -252,7 +253,7 @@ test.describe("Workspace model regressions", () => {
           provider: "mock",
           cwd: seeded.repoPath,
           modeId: "load-test",
-          model: "five-minute-stream",
+          model: process.env.PILSNER_E2E_BINARY ? rustMockProvider.defaultModel : "five-minute-stream",
         });
     } finally {
       await seeded.cleanup();

@@ -21,6 +21,7 @@ const PRIMARY_HOST_LABEL = "Primary host";
 const SECONDARY_HOST_LABEL = "Secondary host";
 const SHARED_PROJECT_NAME = "Paseo";
 const SHARED_REMOTE_URL = "https://github.com/getpaseo/paseo.git";
+const secondaryPassword = process.env.PILSNER_E2E_BINARY ? "fixture-secondary-browser" : undefined;
 
 interface CreatedProject {
   projectId: string;
@@ -37,6 +38,7 @@ interface CrossHostProjectScenario {
     serverId: string;
     label: string;
     port: number;
+    password?: string;
   };
 }
 
@@ -92,6 +94,7 @@ const test = base.extend<{ crossHostProject: CrossHostProjectScenario }>({
   crossHostProject: async ({ page: _page }, provide) => {
     const secondaryDaemon: IsolatedHostDaemon = await startIsolatedHostDaemon(
       "new-workspace-project-preservation-secondary",
+      { password: secondaryPassword },
     );
     const contextRepo = await createTempGitRepo("new-workspace-context-");
     const primarySharedRepo = await createTempGitRepo("new-workspace-paseo-primary-", {
@@ -161,6 +164,7 @@ const test = base.extend<{ crossHostProject: CrossHostProjectScenario }>({
           serverId: secondaryDaemon.serverId,
           label: SECONDARY_HOST_LABEL,
           port: secondaryDaemon.port,
+          password: secondaryPassword,
         },
       });
     } finally {

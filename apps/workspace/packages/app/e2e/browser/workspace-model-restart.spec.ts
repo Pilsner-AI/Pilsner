@@ -25,6 +25,11 @@ import { selectSidebarStatusGrouping } from "../support/helpers/sidebar";
 import { killProcessTree, spawnTsx } from "../support/helpers/spawn-node";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 import { getVisibleWorkspaceAgentTabIds } from "../support/helpers/workspace-tabs";
+import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
+import { connectSeedClient } from "../support/helpers/seed-client";
+import { createTempGitRepo } from "../support/helpers/workspace";
+
+const rustHost = Boolean(process.env.PILSNER_E2E_BINARY);
 
 const LEGACY_AGENT_ID = "10000000-0000-4000-8000-000000000001";
 const SERVER_ID = `srv_restart_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
@@ -301,7 +306,10 @@ function loadAppVersion(): string {
   return packageJson.version;
 }
 
-async function seedBrowserForDaemon(page: Page, input: { serverId: string; port: number }) {
+async function seedBrowserForDaemon(
+  page: Page,
+  input: { serverId: string; port: number; password?: string },
+) {
   await page.route(/:(6767)\b/, (route) => route.abort());
   await page.routeWebSocket(/:(6767)\b/, async (ws) => {
     await ws.close({ code: 1008, reason: "Blocked connection to localhost:6767 during e2e." });
@@ -333,7 +341,7 @@ async function seedBrowserForDaemon(page: Page, input: { serverId: string; port:
       localStorage.setItem("@pilsner:create-agent-preferences", JSON.stringify(preferences));
     },
     {
-      daemon: host,
+      daemon: { ...host, ...(input.password ? { password: input.password } : {}) },
       preferences: {
         provider: "codex",
         providerPreferences: {
@@ -404,7 +412,7 @@ async function fetchWorkspaceStatuses(
 }
 
 test.describe("Workspace model restart regressions", () => {
-  test("browser-created same-cwd workspace preserves repaired restart status and migrated tab ownership", async ({
+  (rustHost ? test.skip : test)("browser-created same-cwd workspace preserves repaired restart status and migrated tab ownership", async ({
     page,
     baseURL,
   }) => {
@@ -513,6 +521,72 @@ test.describe("Workspace model restart regressions", () => {
       await client.close().catch(() => undefined);
       await daemon.close();
       seeded.cleanup();
+    }
+  });
+
+  (rustHost ? test : test.skip)("Rust restart clears a stale loader and keeps same-directory agent ownership", async ({
+    page,
+  }) => {
+    const password = "fixture-workspace-restart";
+    const daemon = await startIsolatedHostDaemon("workspace-restart", { password });
+    const repo = await createTempGitRepo("workspace-restart-");
+    const client = await connectSeedClient({ port: daemon.port });
+    try {
+      const first = await client.createWorkspace({
+        source: { kind: "directory", path: repo.path },
+        title: "Original workspace",
+      });
+      const workspace = first.workspace;
+      if (!workspace) throw new Error(first.error ?? "Missing original workspace");
+      const second = await client.createWorkspace({
+        source: { kind: "directory", path: repo.path, projectId: workspace.projectId },
+        title: "Sibling workspace",
+      });
+      const sibling = second.workspace;
+      if (!sibling) throw new Error(second.error ?? "Missing sibling workspace");
+      const agent = await client.createAgent({
+        provider: "mock",
+        cwd: workspace.workspaceDirectory,
+        workspaceId: workspace.id,
+        model: "e2e-fast-stream",
+        modeId: "load-test",
+        initialPrompt: "Hold a running shell tool call for 90000ms.",
+      });
+      await client.waitForAgentUpsert(agent.id, (value) => value.status === "running", 15_000);
+      await daemon.restart();
+      const restarted = await connectSeedClient({ port: daemon.port });
+      try {
+        await expect.poll(async () => {
+          const { entries } = await restarted.fetchAgents({ scope: "active" });
+          const row = entries.find(({ agent: value }) => value.id === agent.id)?.agent;
+          return row && { workspaceId: row.workspaceId, running: row.status === "running" };
+        }).toEqual({ workspaceId: workspace.id, running: false });
+      } finally {
+        await restarted.close();
+      }
+
+      const serverId = daemon.serverId;
+      await seedBrowserForDaemon(page, { serverId, port: daemon.port, password });
+      await page.goto(buildHostWorkspaceRoute(serverId, workspace.id));
+      await waitForSidebarHydration(page);
+      await expect.poll(() => getVisibleWorkspaceAgentTabIds(page)).toContain(`workspace-tab-agent_${agent.id}`);
+      for (const id of [workspace.id, sibling.id]) {
+        await expectWorkspaceRowDoesNotShowIndicator(page, { serverId, workspaceId: id, indicator: "running" });
+      }
+      await openGlobalNewWorkspaceComposer(page);
+      await expectNewWorkspaceProjectSelected(page, workspace.projectDisplayName);
+      await submitNewWorkspaceEmpty(page);
+      await expect.poll(() => parseWorkspaceIdFromPageUrl(page, serverId)).not.toBeNull();
+      const created = parseWorkspaceIdFromPageUrl(page, serverId);
+      expect(created).not.toBe(workspace.id);
+      expect(created).not.toBe(sibling.id);
+      await expect.poll(() => getVisibleWorkspaceAgentTabIds(page)).toEqual([]);
+      await page.goto(buildHostWorkspaceRoute(serverId, workspace.id));
+      await expect.poll(() => getVisibleWorkspaceAgentTabIds(page)).toContain(`workspace-tab-agent_${agent.id}`);
+    } finally {
+      await client.close();
+      await daemon.close();
+      await repo.cleanup();
     }
   });
 });

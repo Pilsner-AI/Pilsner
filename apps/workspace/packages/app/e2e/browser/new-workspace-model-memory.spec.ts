@@ -13,6 +13,9 @@ import {
 } from "../support/helpers/new-workspace";
 import { seedWorkspace } from "../support/helpers/seed-client";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
+import { replaceSyntheticProvider, useSyntheticProviderHost } from "../support/helpers/synthetic-provider-host";
+
+useSyntheticProviderHost();
 
 import {
   chooseModel,
@@ -62,20 +65,38 @@ for (const hostStatus of ["ready", "unavailable"] as const) {
     page,
   }) => {
     test.setTimeout(150_000);
-    const workspace = await seedWorkspace({ repoPrefix: "model-memory-scope-" });
+    const workspace = await seedWorkspace({
+      repoPrefix: "model-memory-scope-",
+      cleanupProjectWorkspaces: true,
+    });
+    const rust = Boolean(process.env.PILSNER_E2E_BINARY);
+    const scoped = rust && hostStatus === "unavailable";
     const binDir = await mkdtemp(path.join(tmpdir(), "paseo-model-memory-bin-"));
-    const executable = path.join(binDir, "provider-node");
+    const executable = path.join(scoped ? workspace.repoPath : binDir, "provider-node");
     await symlink(process.execPath, executable);
-    const provider = await seedModelProvider({
+    const recipe = {
       id: PROVIDER,
       label: "Model memory diagnostic",
-      extends: "pi",
+      extends: "pi" as const,
       command: [executable, path.resolve("e2e/fixtures/fake-pi-rpc.mjs")],
       models: [{ id: MODEL, label: LABEL, description: "Remembered selection diagnostic" }],
-    });
+    };
     const client = await connectDaemonClient<DaemonClient>({ clientIdPrefix: "model-memory" });
+    const provider = rust ? null : await seedModelProvider(recipe);
     try {
-      await prepareCatalogState(client, executable, workspace.repoPath, hostStatus);
+      if (rust) {
+        await replaceSyntheticProvider(client, PROVIDER, {
+          adapter: "pi", label: recipe.label, command: scoped ? "./provider-node" : executable,
+          args: [recipe.command[1], "--finish-synthetic-prompt"], models: recipe.models, probe: false,
+        });
+      }
+      if (scoped) {
+        // The Rust host resolves an explicitly relative command from each catalog's cwd.
+        await expectProviderStatus(client, undefined, "unavailable");
+        await expectProviderStatus(client, workspace.repoPath, "ready");
+      } else {
+        await prepareCatalogState(client, executable, workspace.repoPath, hostStatus);
+      }
 
       await startWithoutRememberedModel(page);
       await gotoWorkspace(page, workspace.workspaceId);
@@ -100,9 +121,18 @@ for (const hostStatus of ["ready", "unavailable"] as const) {
       await expectSavedSelection(page, PROVIDER, MODEL);
       await expectRememberedModel(page, LABEL);
     } finally {
-      await client.close();
-      await provider.restore();
+      if (rust) {
+        const { entries } = await workspace.client.fetchAgents({ scope: "active" });
+        for (const { agent } of entries) {
+          if (agent.provider === PROVIDER && ["running", "initializing"].includes(agent.status)) {
+            await workspace.client.waitForFinish(agent.id, 15_000);
+          }
+        }
+      }
       await workspace.cleanup();
+      if (rust) await replaceSyntheticProvider(client, PROVIDER);
+      await provider?.restore();
+      await client.close();
       await rm(binDir, { recursive: true, force: true });
     }
   });

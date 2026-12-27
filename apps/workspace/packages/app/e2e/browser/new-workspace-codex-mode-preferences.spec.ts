@@ -1,4 +1,5 @@
 import { expect, type Page } from "../support/fixtures";
+import path from "node:path";
 import { test } from "../support/creation-fixtures";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { connectDaemonClient } from "../support/helpers/daemon-client-loader";
@@ -15,6 +16,26 @@ import { expectNoTruncation } from "../support/helpers/no-truncation";
 import { escapeRegex } from "../support/helpers/regex";
 import { seedWorkspace } from "../support/helpers/seed-client";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
+import { syntheticProviderHostConfig } from "../support/helpers/synthetic-provider-host";
+
+const rustHost = Boolean(process.env.PILSNER_E2E_BINARY);
+if (rustHost) {
+  test.use({
+    e2eDaemonConfig: syntheticProviderHostConfig({
+      codex: {
+        adapter: "codex",
+        command: process.execPath,
+        args: [path.resolve("e2e/fixtures/catalog-codex.mjs")],
+        probe: true,
+        modes: [
+          { id: "auto", label: "Default permissions" },
+          { id: "full-access", label: "Full access" },
+        ],
+        defaultModeId: "auto",
+      },
+    }),
+  });
+}
 
 const CREATE_AGENT_PREFERENCES_KEY = "@pilsner:create-agent-preferences";
 
@@ -116,7 +137,10 @@ test.describe("New workspace Codex mode preferences", () => {
     page,
     startup,
   }) => {
-    const seeded = await seedWorkspace({ repoPrefix: "codex-mode-preferences-" });
+    const seeded = await seedWorkspace({
+      repoPrefix: "codex-mode-preferences-",
+      cleanupProjectWorkspaces: true,
+    });
     const createAgentRecorder = await captureWorkspaceAgentRequest(page, { block: false });
     try {
       await seedCodexDefaultPermissionPreferences(page, seeded.repoPath);
@@ -151,15 +175,22 @@ test.describe("New workspace Codex mode preferences", () => {
       await expect
         .poll(() => readCodexModePreference(page), { timeout: 10_000 })
         .toBe("full-access");
-      await startup.fail();
-      await expect(page.getByText(/Creation startup failed for test/).first()).toBeVisible();
+      if (rustHost) {
+        await expect(page.getByText("Ready to work on this project.", { exact: true })).toBeVisible();
+      } else {
+        await startup.fail();
+        await expect(page.getByText(/Creation startup failed for test/).first()).toBeVisible();
+      }
     } finally {
       await seeded.cleanup();
     }
   });
 
   test("uses the live Codex agent mode as the next New Workspace default", async ({ page }) => {
-    const seeded = await seedWorkspace({ repoPrefix: "codex-live-mode-preferences-" });
+    const seeded = await seedWorkspace({
+      repoPrefix: "codex-live-mode-preferences-",
+      cleanupProjectWorkspaces: true,
+    });
     try {
       const model = await seedCodexDefaultPermissionPreferences(page, seeded.repoPath);
       const agent = await seeded.client.createAgent({

@@ -36,4 +36,7 @@ for await (const line of lines) {
       data,
     })}\n`,
   );
+  if (command.type === "prompt" && process.argv.includes("--finish-synthetic-prompt")) {
+    process.stdout.write(`${JSON.stringify({ type: "agent_end", messages: [] })}\n`);
+  }
 }
