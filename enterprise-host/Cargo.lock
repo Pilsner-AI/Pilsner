@@ -2248,7 +2248,7 @@ dependencies = [
 
 [[package]]
 name = "pilsner-automation"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "anyhow",
  "base16ct",
@@ -2267,7 +2267,7 @@ dependencies = [
 
 [[package]]
 name = "pilsner-catalog"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2281,7 +2281,7 @@ dependencies = [
 
 [[package]]
 name = "pilsner-client-engine"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "pulldown-cmark",
  "serde",
@@ -2290,7 +2290,7 @@ dependencies = [
 
 [[package]]
 name = "pilsner-daemon"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -2336,7 +2336,7 @@ dependencies = [
 
 [[package]]
 name = "pilsner-domain"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -2369,7 +2369,7 @@ dependencies = [
 
 [[package]]
 name = "pilsner-forge"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2381,7 +2381,7 @@ dependencies = [
 
 [[package]]
 name = "pilsner-frame-transport"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2391,7 +2391,7 @@ dependencies = [
 
 [[package]]
 name = "pilsner-host-links"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2409,7 +2409,7 @@ dependencies = [
 
 [[package]]
 name = "pilsner-hub-connector"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "anyhow",
  "cap-fs-ext",
@@ -2426,7 +2426,7 @@ dependencies = [
 
 [[package]]
 name = "pilsner-indexer"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "anyhow",
  "cap-fs-ext",
@@ -2460,7 +2460,7 @@ dependencies = [
 
 [[package]]
 name = "pilsner-providers"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "base64 0.23.1",
  "pilsner-domain",
@@ -2475,7 +2475,7 @@ dependencies = [
 
 [[package]]
 name = "pilsner-relay"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -2489,7 +2489,7 @@ dependencies = [
 
 [[package]]
 name = "pilsner-runtime"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "pilsner-providers",
  "serde",
@@ -2500,7 +2500,7 @@ dependencies = [
 
 [[package]]
 name = "pilsner-storage"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "anyhow",
  "base16ct",
@@ -2515,7 +2515,7 @@ dependencies = [
 
 [[package]]
 name = "pilsner-terminal"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -2530,7 +2530,7 @@ dependencies = [
 
 [[package]]
 name = "pilsner-terminal-bridge"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "anyhow",
  "pilsner-terminal",
@@ -2543,7 +2543,7 @@ dependencies = [
 
 [[package]]
 name = "pilsner-tunnels"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "libc",
  "serde",
@@ -2554,7 +2554,7 @@ dependencies = [
 
 [[package]]
 name = "pilsner-usage"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "anyhow",
  "base16ct",
@@ -2571,7 +2571,7 @@ dependencies = [
 
 [[package]]
 name = "pilsner-workspace-bridge"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "anyhow",
  "base16ct",
@@ -2591,7 +2591,7 @@ dependencies = [
 
 [[package]]
 name = "pilsner-workspaces"
-version = "0.2.0-beta.1"
+version = "0.2.0-beta.2"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
