@@ -334,8 +334,16 @@ test("a Rust subagent awaiting a same-workspace worker counts as waiting", async
     await expect(pill.getByTestId("status-waiting-ring")).toHaveCount(1);
     await expect(pill).toContainText("1 working");
   } finally {
-    if (waiterId) await workspace.client.cancelAgent(waiterId).catch(() => undefined);
-    await Promise.allSettled([...running].map((id) => workspace.client.cancelAgent(id)));
-    await workspace.cleanup();
+    try {
+      if (waiterId) await workspace.client.cancelAgent(waiterId);
+      // A background child is hidden from the normal active directory, so the
+      // generic workspace cleanup cannot discover it to wait for cancellation.
+      for (const id of running) {
+        await workspace.client.cancelAgent(id);
+        await workspace.client.waitForFinish(id, 20_000);
+      }
+    } finally {
+      await workspace.cleanup();
+    }
   }
 });
