@@ -31,6 +31,7 @@ ALLOW = [
     "tests/workspace_waiting_journey.py", "tests/workspace_waiting_codec.mjs", "tests/pinned_clients.mjs",
     "tests/hub_project_journey.py", "tests/hub_sequence_journey.py", "tests/hub_export_journey.py",
     "tests/hub_execution_mcp_journey.py", "tests/hub_trigger_outputs_journey.py",
+    "tests/hub_trigger_native_journey.py",
     "tests/hub_schema_reference.mjs",
     "tests/hub_login_journey.py", "tests/hub_help_journey.py",
     "tests/hub_connection_journey.py", "tests/hub_status_journey.py",

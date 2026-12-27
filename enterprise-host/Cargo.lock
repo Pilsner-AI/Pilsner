@@ -2416,6 +2416,7 @@ dependencies = [
  "cap-std",
  "clap",
  "libc",
+ "pilsner-domain",
  "reqwest 0.13.5",
  "serde",
  "serde_json",
@@ -2462,6 +2463,7 @@ name = "pilsner-providers"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "pilsner-domain",
  "serde",
  "serde_json",
  "tempfile",

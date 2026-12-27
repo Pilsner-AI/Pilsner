@@ -67,11 +67,13 @@ fn value_allowed(key: &str, value: &Value) -> bool {
     }
 }
 
+pub type NativeOptions = (Adapter, Map<String, Value>);
+
 /// Select only the options owned by one native adapter. Validate combinations
 /// as well as individual values; auto-denial is never paired with a broad sandbox.
 pub fn select<'a>(
     fields: impl IntoIterator<Item = (&'a String, &'a Value)>,
-) -> Result<Option<(Adapter, Map<String, Value>)>, &'static str> {
+) -> Result<Option<NativeOptions>, &'static str> {
     let mut selected = Map::new();
     let mut family = None;
     for (key, value) in fields {
