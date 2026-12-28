@@ -4355,6 +4355,13 @@ checks, and applies the same optimistic revision and audit rules.
 The hosted Remote crate now includes a content-blind channel router with device
 revocation, ticket replay rejection, bounded queues, and per-channel frame
 limits; opaque-frame and fail-closed tests pass.
+The current source also passed the owner pairing QR browser journey at the
+default and 320px compact viewport. A release-profile Linux candidate was
+rebuilt from the synchronized source; its archive is
+`/srv/meshify/.meshify-work/build/pilsner/release/pilsner-linux-x86_64-0.2.0-beta.3-5e6d89e0.tar.gz`
+with SHA-256 `cbfc86bb226814f386899264761fa281212511de1705e8a991cca56ef82d3d4a`.
+The verifier correctly keeps it non-publishable while native, external
+integration, commercial, and three inventoried parity records remain open.
 
 Run the locked checks in README.md, then the host, index, pairing and SSH Python
 journeys with the built CLI as their only argument. For browser testing use Node
