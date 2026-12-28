@@ -1,5 +1,9 @@
 # Current-head Linux candidate
 
+This record is superseded by the `0d16253b` candidate after the daemon
+Clippy fix and Android qualification integration. It remains as the prior
+candidate's evidence for reproducibility.
+
 The Rust workspace built successfully from `e83de46564890f14fcaadbd356ad75b61beab007`
 with `cargo build --locked --release --workspace` in the isolated
 `release-head` Meshify slot. The resulting package contains all seven Linux

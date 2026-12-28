@@ -15,10 +15,10 @@ The live website and the private Linux development preview are available.
 There is no complete production build. See [publication record](production-release.md).
 The owner removed the long soak. This is not a passed stability result.
 
-The latest candidate is from `e83de46564890f14fcaadbd356ad75b61beab007`.
+The latest candidate is from `0d16253b3ae63a789c367cdf2b9fb16e432d7489`.
 Its archive is stored at
-`/srv/meshify/.meshify-work/build/pilsner/release/current-e83de465/pilsner-linux-x86_64-0.2.0-beta.3-e83de465.tar.gz`
-with SHA-256 `be5e266a7b8c3647c998362a3a3e2a7f441c9e9e3bcf55ae0e4b89fca1aed589`.
+`/srv/meshify/.meshify-work/build/pilsner/release/current-0d16253b/pilsner-linux-x86_64-0.2.0-beta.3-0d16253b.tar.gz`
+with SHA-256 `5cf7f83623253ad217eeeab550c129510a0951f53d399472a16d75cdb2878d88`.
 The full Rust test suite, strict Clippy, app typecheck and package verifier
 passed for prior candidates; this candidate additionally passed the independent
 Community export and release package verifier.

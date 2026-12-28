@@ -14,8 +14,8 @@
   for the background/monitor suite.
 - The current head builds cleanly with the locked Rust release workspace. The
   seven-executable Linux candidate is recorded in
-  [release-candidate-e83de465](evidence/release-candidate-e83de465.md) with
-  SHA-256 `be5e266a7b8c3647c998362a3a3e2a7f441c9e9e3bcf55ae0e4b89fca1aed589`.
+  [release-candidate-0d16253b](evidence/release-candidate-0d16253b.md) with
+  SHA-256 `5cf7f83623253ad217eeeab550c129510a0951f53d399472a16d75cdb2878d88`.
 - Android invitation routing now passes the live camera flow on the guarded
   Android 16 AVD, including malformed-code rejection, native review, explicit
   confirmation and paired-reader startup. iOS and native owner-tile geometry
