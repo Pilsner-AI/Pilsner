@@ -1,5 +1,13 @@
 # Integration evidence
 
+## 2026-12-28 UTC: Codex permission steer
+
+- The complete Codex Chromium case passed with the disposable 0.172.0 CLI
+  and loopback inference. It preserved the rejected plan, follow-up and
+  answer order across reload. A direct RPC comparison confirmed the
+  fixture bridge stays alive after mode discovery. See
+  [evidence](evidence/codex-permission-steer-20261227.md).
+
 ## 2026-12-27 UTC: current beta candidate package
 
 - Repackaged the current main commit `2bdb61eda1cb880b55a6e099bf8eaaf7b4e6ac0a`

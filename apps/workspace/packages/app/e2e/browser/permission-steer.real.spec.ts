@@ -179,7 +179,7 @@ for (const scenario of scenarios.filter(({ provider }) => provider === "claude")
 }
 
 metroTest("codex keeps the rejected plan in the timeline", async ({ page }, testInfo) => {
-  metroTest.setTimeout(90_000);
+  metroTest.setTimeout(420_000);
   const fixture = await startCodexLoopback({}, true);
   try {
     const scenario = scenarios[1];

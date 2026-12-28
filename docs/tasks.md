@@ -7,6 +7,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
+| M3 Codex permission steer | Codex verified locally | Coordinator | The real Codex browser case passed through plan rejection, reload, and stale decision refusal. The shared parity row still needs the Claude case. See [evidence](evidence/codex-permission-steer-20261227.md). |
 | M2 usage provider output bounds | Verified on runner | Coordinator | Bounded Antigravity stdout now returns the size refusal before child-exit races. 21 usage tests and 20 repeated oversized-output runs pass. GitHub Actions run `52132636919` passed route, core and result. See `docs/evidence/usage-antigravity-limit-20261227.md`. |
 | M4.09 Android Metro dependency | Repaired locally | Desktop worker and coordinator | `@getpaseo/highlight/dist` was missing from the isolated build cache; `npm run build:highlight` restored it and Metro started cleanly. Pairing still needs a live current-source emulator run. See `docs/evidence/mobile-pairing-dependency-fix.md`. |
 | M3 keyboard native sources | Verified at source level | Coordinator | Native shortcut/routing, app configuration and Chromium adapter suites passed; physical iOS/Android remains separate. See `docs/evidence/keyboard-native-sources-20261227.md`. |
