@@ -12,7 +12,7 @@ whole team in one recoverable timeline.</p>
   <a href="https://pilsner.app">Website</a> ·
   <a href="https://pilsner.app/docs">Docs</a> ·
   <a href="https://pilsner.app/download">Downloads</a> ·
-  <a href="https://github.com/Pilsner-AI/Pilsner-Private/releases">Releases</a>
+  <a href="https://github.com/Pilsner-AI/Pilsner/releases">Releases</a>
 </p>
 
 ![Pilsner workspace: agents, changes and terminal in one view](docs/images/product-home.png)
@@ -72,7 +72,8 @@ keeping provider credentials, tools and runtime processes out of the import.
 
 Use `--dry-run` or the session picker before importing. Provider credentials,
 secrets, running processes, plugin code and unverified runtime handles are never
-copied automatically. See [migration](crates/migration/README.md) and
+copied automatically. See the [import guide](docs/imports.md),
+[migration](crates/migration/README.md) and
 [recovery](docs/recovery.md).
 
 ## Built With Rust
@@ -82,6 +83,17 @@ protocol validation, incremental projections, file and Git operations, terminal
 workers, Hub services and native bindings. The UI is a client of that boundary,
 so a browser or phone reconnects to the same durable host state instead of
 reimplementing orchestration logic.
+
+## Bring every harness with you
+
+Pilsner has a first-class reader for Paseo snapshots, native Codex and OpenCode
+history, and portable transcript imports for T3 Code, Claude Code, Pi, Oh My
+Pi, ACP, Copilot and Muse. Other agent tools can use the same portable format:
+one JSON or JSONL record per message with a `role` (`user`/`human` or
+`assistant`/`model`) and `content` field. Pilsner validates the complete file
+before creating anything, leaves the source untouched, and records the import
+as a recoverable conversation. See [Importing sessions](docs/imports.md) for
+provider-specific examples and limits.
 
 ## Start locally
 

@@ -19,6 +19,11 @@
   <img src="https://raw.githubusercontent.com/Pilsner-AI/.github/main/profile/product-home.png" width="900" alt="Pilsner workspace with agent sessions, Git changes and a terminal" />
 </p>
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/Pilsner-AI/.github/main/profile/product-home-mobile.png" width="360" alt="Pilsner mobile workspace" />
+  <img src="https://raw.githubusercontent.com/Pilsner-AI/.github/main/profile/codex-plan-review.png" width="520" alt="Pilsner agent plan and review view" />
+</p>
+
 Pilsner is self-hosted and provider-independent. The Rust daemon owns execution,
 persistence, recovery and policy while desktop, browser, mobile and CLI clients
 share the same host state.
