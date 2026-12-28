@@ -103,7 +103,29 @@ fn rows(raw: &[u8]) -> Result<Vec<Value>> {
         for key in ["messages", "transcript", "entries", "turns"] {
             if let Some(values) = object.get(key).and_then(Value::as_array) {
                 ensure!(values.len() <= MAX_ROWS, "transcript has too many entries");
-                return Ok(values.clone());
+                let mut values = values.clone();
+                for row in &mut values {
+                    let Some(row) = row.as_object_mut() else {
+                        continue;
+                    };
+                    for metadata in [
+                        "sessionId",
+                        "session_id",
+                        "threadId",
+                        "thread_id",
+                        "conversationId",
+                        "conversation_id",
+                        "title",
+                        "name",
+                    ] {
+                        if !row.contains_key(metadata)
+                            && let Some(value) = object.get(metadata)
+                        {
+                            row.insert(metadata.into(), value.clone());
+                        }
+                    }
+                }
+                return Ok(values);
             }
         }
         return Ok(vec![object]);
@@ -271,5 +293,18 @@ mod tests {
         assert_eq!(turns[0].prompt, "hello");
         assert_eq!(turns[0].response, "world");
         assert_eq!(fs::read(&path).unwrap(), source);
+    }
+
+    #[tokio::test]
+    async fn checks_envelope_identity_for_json_message_exports() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("export.json");
+        fs::write(
+            &path,
+            br#"{"sessionId":"s2","messages":[{"role":"user","content":"hello"},{"role":"assistant","content":"world"}]}"#,
+        )
+        .unwrap();
+        assert!(read_import(&path, "s1").await.is_err());
+        assert!(read_import(&path, "s2").await.is_ok());
     }
 }
