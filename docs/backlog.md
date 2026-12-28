@@ -10,7 +10,7 @@ and desktop interactions, scoped cross-workspace delegation, provider
 qualification and public distribution. The owner-only graceful restart
 setting, usage cache isolation, worker-specific trigger deployment,
 subfolder Changes, and schema 33 to 34 rollback passed targeted checks.
-The independent Community export at fd63cc6d passed 172 offline journeys
+The independent product export at fd63cc6d passed 172 offline journeys
 after the locked Rust suite. All seven CI jobs passed at dfbcbab5.
 Refresh the full integrated jobs after the next changes.
 No long soak is scheduled.
