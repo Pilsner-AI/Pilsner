@@ -1,6 +1,6 @@
 # Current release blockers
 
-The source head is now `d40d48f5`, which adds the current Android scanner
+The source head is now `88e59b36`, which adds the current Android scanner
 evidence, distribution rehearsal record, and authoritative permission-tail
 refresh. The exact-source Linux
 rehearsal ran at `6d49fb9c` before these documentation-only qualification
