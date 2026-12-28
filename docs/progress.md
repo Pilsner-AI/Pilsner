@@ -9,6 +9,7 @@
   `8730ae657ef182759118edb62eb58987fa332dd62c2d4ad400a86f2b4b17d7a5`).
 - The private beta asset was refreshed with archive SHA-256
   `3dbc1505b1677cf5ebb8375f183f75c39aa216add45cbd15cd9f29b8a002bc70`.
+  A separate GitHub download was verified against the same digest.
 
 ## 2026-12-28 UTC: independent Community export
 
