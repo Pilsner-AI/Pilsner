@@ -1,5 +1,13 @@
 # Integration evidence
 
+## 2026-12-28 UTC: native pairing follow-up
+
+- The [current Android bundle](evidence/mobile-245-camera-pairing.md)
+  opened the native scanner on a fresh Android 16 AVD. The valid fixture QR
+  fit inside the on-screen guide, but the scanner did not reach review.
+  Native owner tile geometry, camera redemption and the iOS composer
+  scenario remain open; this Linux slot has no Xcode simulator.
+
 ## 2026-12-28 UTC: source synchronized to both repositories
 
 - The public and private `main` branches now both point to `283b1ca2`
