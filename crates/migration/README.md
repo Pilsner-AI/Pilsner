@@ -95,6 +95,38 @@ the database in a private sibling directory. It refuses databases with
 SQLite sidecars. Tests use only disposable fixtures and do not start a
 provider.
 
+## Portable harness transcripts
+
+Pilsner can import a complete text transcript from Claude Code, Pi, Oh My Pi,
+ACP-compatible harnesses, Copilot and Muse without launching the source
+provider. Export one conversation as JSON or JSONL with `role` and `content`
+fields, then run:
+
+```sh
+pilsner agent import SESSION_ID \
+  --provider claude \
+  --source /private/path/to/transcript.jsonl \
+  --cwd /absolute/path/to/the/registered/checkout
+```
+
+The same command works with `pi`, `omp`, `acp`, `copilot` and `muse`. The
+reader accepts common `message`, `text`, `output` and `response` envelopes,
+requires complete user/assistant exchanges, checks an embedded session ID when
+one is present, and limits the import to 512 exchanges and 2 MiB of text. It
+opens the source read-only and does not copy credentials, attachments, tools,
+extensions or running processes. Codex and OpenCode continue to use their
+native history APIs; T3 Code uses its read-only SQLite projection importer:
+
+```sh
+pilsner agent import THREAD_ID \
+  --provider t3code \
+  --source ~/.t3code \
+  --cwd /absolute/path/to/the/registered/checkout
+```
+
+Use the same idempotency key after a lost reply. Unsupported or partial source
+records stop before the Pilsner database transaction is published.
+
 The optional scale fixture generates four years of synthetic history across
 Codex, Claude, OpenCode, Pi, and a custom ACP provider. It checks preview,
 120,000 active timeline rows, 2,000 held queue records, source bytes, and

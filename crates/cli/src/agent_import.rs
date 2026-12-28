@@ -15,7 +15,7 @@ use std::{
 
 #[derive(Args)]
 pub(super) struct Sessions {
-    /// Provider whose native history to search. OpenCode requires one registered checkout.
+    /// Provider whose native history to search. Portable transcript imports use `agent import`.
     #[arg(long, default_value = "codex", value_parser = ["codex", "opencode"])]
     provider: String,
     /// Search eligible registered checkouts instead of the current directory.
@@ -44,8 +44,11 @@ pub(super) struct Options {
     #[arg(value_name = "SESSION")]
     session: String,
     /// Provider that owns the session.
-    #[arg(long, value_parser = ["codex", "opencode"])]
+    #[arg(long, value_parser = ["codex", "opencode", "t3code", "claude", "pi", "omp", "acp", "copilot", "muse"])]
     provider: String,
+    /// Portable transcript file or harness export directory. Required for T3 Code and other file-backed imports.
+    #[arg(long, requires = "provider")]
+    source: Option<PathBuf>,
     /// Directory for the imported agent. Defaults to the current directory.
     #[arg(long)]
     cwd: Option<PathBuf>,
@@ -66,7 +69,7 @@ pub(super) struct TopLevel {
     #[arg(value_name = "SESSION-OR-PASEO")]
     target: String,
     /// Provider that owns the session (required for a provider session).
-    #[arg(long, value_parser = ["codex", "opencode"], conflicts_with_all = ["source", "dry_run", "report", "configuration", "rollback"])]
+    #[arg(long, value_parser = ["codex", "opencode", "t3code", "claude", "pi", "omp", "acp", "copilot", "muse"], conflicts_with_all = ["dry_run", "report", "configuration", "rollback"])]
     provider: Option<String>,
     /// Directory for the imported agent. Defaults to the current directory.
     #[arg(long, requires = "provider")]
@@ -124,11 +127,12 @@ impl TopLevel {
                 workspace_id: self.workspace_id,
                 new_workspace: self.new_workspace,
                 labels: self.labels,
+                source: self.snapshot.source,
             })),
             (_, None) => Err(failure(
                 output,
                 "MISSING_PROVIDER",
-                "Specify --provider codex or --provider opencode for a session, or use 'pilsner import paseo'.",
+                "Specify a supported provider (codex, opencode, t3code, claude, pi, omp, acp, copilot or muse), or use 'pilsner import paseo'.",
             )),
         }
     }
@@ -157,11 +161,29 @@ pub(super) async fn execute(home: &Path, options: Options, cli: &Cli) -> Result<
     require_owner(cli).map_err(|_| failure(output, "AGENT_IMPORT_LOCAL_OWNER_REQUIRED",
         "Agent import requires a direct local owner; run outside an agent launch context without --host."))?;
     let session = options.session.trim();
-    if options.new_workspace && options.provider == "opencode" {
+    if options.new_workspace && options.provider != "codex" {
         return Err(failure(
             output,
             "INVALID_WORKSPACE",
-            "Register the OpenCode checkout first, then import without --new-workspace.",
+            "Only Codex native imports can create a workspace; register the checkout and import other harnesses into an existing workspace.",
+        ));
+    }
+    let portable = matches!(
+        options.provider.as_str(),
+        "t3code" | "claude" | "pi" | "omp" | "acp" | "copilot" | "muse"
+    );
+    if portable && options.source.is_none() {
+        return Err(failure(
+            output,
+            "IMPORT_SOURCE_REQUIRED",
+            "This harness requires --source pointing to a read-only transcript export or harness home.",
+        ));
+    }
+    if !portable && options.source.is_some() {
+        return Err(failure(
+            output,
+            "INVALID_IMPORT_SOURCE",
+            "--source is only supported for portable transcript imports; Codex and OpenCode use their native history APIs.",
         ));
     }
     if session == "-" || !valid_id(session, 256) || options.session.chars().any(char::is_control) {
@@ -228,6 +250,16 @@ pub(super) async fn execute(home: &Path, options: Options, cli: &Cli) -> Result<
     }
     if options.new_workspace {
         args["newWorkspace"] = json!(true);
+    }
+    if let Some(source) = options.source {
+        let source = path_arg(Some(source), false).map_err(|_| {
+            failure(
+                output,
+                "INVALID_IMPORT_SOURCE",
+                "Could not resolve the transcript source path.",
+            )
+        })?;
+        args["sourcePath"] = json!(source);
     }
     let result = client.request_keyed("agent.import", args, &key).await
         .map_err(|_| failure(output, "AGENT_IMPORT_FAILED",

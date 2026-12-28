@@ -1,12 +1,87 @@
 # Pilsner
 
-Run coding agents in local Git workspaces, stream their output, reconnect to a
-terminal, and dispatch work from a self-hosted Hub. This is a development build;
-some inherited interface controls and cross-platform packages are unfinished.
+<p align="center">
+  <img src="docs/images/pilsner-logo-horizontal-duo.svg" width="320" alt="Pilsner" />
+</p>
 
-The host, CLI, SQLite storage, provider processes, PTY worker, Hub, scheduler,
-relay, migration tools and shared WebAssembly engine are Rust. The graphical
-client adapts the React Native, Expo and Electron interface from Paseo v0.21.3.
+<p align="center"><strong>A Rust-first workspace for coding agents.</strong><br />
+Run agents on your machines, give every task a real Git workspace, and keep the
+whole team in one recoverable timeline.</p>
+
+<p align="center">
+  <a href="https://pilsner.app">Website</a> ·
+  <a href="https://pilsner.app/docs">Docs</a> ·
+  <a href="https://pilsner.app/download">Downloads</a> ·
+  <a href="https://github.com/Pilsner-AI/Pilsner-Private/releases">Releases</a>
+</p>
+
+![Pilsner workspace: agents, changes and terminal in one view](docs/images/product-home.png)
+
+Pilsner is a self-hosted development environment for running, coordinating and
+supervising coding agents across desktop, browser, mobile and CLI clients. The
+daemon, persistence, provider supervision, PTY worker, Hub, scheduler, relay,
+migration tools and shared client engine are Rust. The client layer uses React
+Native, Expo and Electron where platform presentation is the right tool.
+
+> **Current channel:** `0.2.0-beta.3`. The Linux beta is published for testing;
+> Windows, macOS, iOS and Android release qualification is still in progress.
+
+## Why Pilsner
+
+- **Your machines, your subscriptions.** Providers run where you install them;
+  Pilsner does not proxy model traffic or require vendor hosting.
+- **Workspaces with receipts.** Each prompt, worktree, terminal and recovery
+  operation has durable state and a replay-safe identity.
+- **Parallel by default.** Keep agents in separate Git worktrees, compare their
+  changes, and archive or restore completed work without losing context.
+- **Remote without surrendering execution.** Use direct, SSH, VPN or a
+  self-hosted relay connection while the host remains authoritative.
+- **Automation you operate.** Hub triggers, schedules and integrations run on
+  infrastructure you control.
+
+## See It
+
+The web client keeps the agent timeline, Git changes and terminal close enough
+to review a task without switching tools:
+
+![Pilsner desktop workspace](docs/images/codex-plan-review.png)
+
+On a narrow screen the same workspace becomes a focused control surface:
+
+![Pilsner mobile workspace](docs/images/product-home-mobile.png)
+
+## Import Existing Work
+
+Pilsner keeps source installations untouched and stages imports before
+publication. Supported migration paths include:
+
+| Source | Command | Imported state |
+| --- | --- | --- |
+| Paseo | `pilsner import paseo --source ~/.paseo` | Projects, workspaces, histories, queue metadata and reviewed schedules |
+| T3 Code | `pilsner agent import THREAD_ID --provider t3code --source ~/.t3code` | Thread transcript and project context as a recovered Pilsner conversation |
+| Codex | `pilsner agent sessions --provider codex` | Native saved threads after checking the registered checkout |
+| OpenCode | `pilsner agent sessions --provider opencode --cwd PATH` | Native sessions from the selected checkout |
+| Claude Code, Pi, Oh My Pi, ACP, Copilot and Muse | `pilsner agent import SESSION --provider PROVIDER --source /path/to/export.jsonl` | Complete portable JSON/JSONL text exchanges, with source bytes left untouched |
+
+For a harness that does not have a native reader, export one conversation as a
+JSON or JSONL file with `role` and `content` fields and pass its session ID.
+Pilsner accepts `user`/`human` and `assistant`/`model` roles, rejects incomplete
+turns, and bounds each import to 512 exchanges and 2 MiB of text. This gives
+every supported harness a loss-aware path into the same durable timeline while
+keeping provider credentials, tools and runtime processes out of the import.
+
+Use `--dry-run` or the session picker before importing. Provider credentials,
+secrets, running processes, plugin code and unverified runtime handles are never
+copied automatically. See [migration](crates/migration/README.md) and
+[recovery](docs/recovery.md).
+
+## Built With Rust
+
+Rust owns the execution boundary: process supervision, SQLite persistence,
+protocol validation, incremental projections, file and Git operations, terminal
+workers, Hub services and native bindings. The UI is a client of that boundary,
+so a browser or phone reconnects to the same durable host state instead of
+reimplementing orchestration logic.
 
 ## Start locally
 

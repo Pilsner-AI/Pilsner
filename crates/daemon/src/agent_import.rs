@@ -18,6 +18,8 @@ struct Request {
     labels: Value,
     #[serde(default)]
     new_workspace: bool,
+    #[serde(default)]
+    source_path: Option<String>,
 }
 
 fn target(db: &Store, cwd: &str, workspace_id: Option<&str>) -> Result<Workspace> {
@@ -66,6 +68,15 @@ fn authorize(
 }
 
 mod discovery;
+mod t3code;
+mod transcript;
+
+fn supported_import_provider(provider: &str) -> bool {
+    matches!(
+        provider,
+        "codex" | "opencode" | "t3code" | "claude" | "pi" | "omp" | "acp" | "copilot" | "muse"
+    )
+}
 
 impl Host {
     async fn import_directory(&self, path: &str) -> Result<String> {
@@ -146,13 +157,22 @@ impl Host {
         let request: Request =
             serde_json::from_value(input).context("Invalid session import request")?;
         ensure!(
-            matches!(request.provider.as_str(), "codex" | "opencode"),
-            "Unsupported native history provider"
+            supported_import_provider(&request.provider),
+            "Unsupported history import provider"
+        );
+        let portable = request.source_path.is_some();
+        ensure!(
+            portable
+                == matches!(
+                    request.provider.as_str(),
+                    "t3code" | "claude" | "pi" | "omp" | "acp" | "copilot" | "muse"
+                ),
+            "This provider requires a portable transcript source or native session import"
         );
         let fresh = request.new_workspace;
         ensure!(
             !fresh || request.provider == "codex",
-            "Register the checkout before importing an OpenCode session"
+            "Register the checkout before importing this session"
         );
         ensure!(
             !fresh || request.workspace_id.is_none(),
@@ -239,16 +259,53 @@ impl Host {
                 .context("Agent import denied")?;
             return Ok(agent);
         }
-        let (launch, revision) = self
-            .import_launch(&candidate.provider, &cwd, candidate.session_id.clone())
-            .await?;
-        scope["model"] = json!(launch.model);
+        let portable = request.source_path.is_some();
+        let (launch, revision) = if portable {
+            (None, None)
+        } else {
+            let (launch, revision) = self
+                .import_launch(&candidate.provider, &cwd, candidate.session_id.clone())
+                .await?;
+            scope["model"] = json!(launch.model);
+            (Some(launch), Some(revision))
+        };
         authorize(actor, self.policy.as_ref(), &scope, graphical)?;
         let mut stop = self.stop.subscribe();
         let history = async {
-            if candidate.provider == "opencode" {
+            if candidate.provider == "t3code" {
+                let source = request
+                    .source_path
+                    .as_deref()
+                    .context("Missing T3 Code source path")?;
+                let source = Path::new(source);
+                t3code::read_import(
+                    source,
+                    candidate
+                        .session_id
+                        .as_deref()
+                        .context("Missing T3 Code thread ID")?,
+                )
+                .await
+                .map(|(title, turns)| (Some(title), turns))
+                .context("Could not read the T3 Code thread")
+            } else if portable {
+                let source = request
+                    .source_path
+                    .as_deref()
+                    .context("Missing transcript source path")?;
+                transcript::read_import(
+                    Path::new(source),
+                    candidate
+                        .session_id
+                        .as_deref()
+                        .context("Missing transcript session ID")?,
+                )
+                .await
+                .map(|(title, turns)| (Some(title), turns))
+                .context("Could not read the portable provider transcript")
+            } else if candidate.provider == "opencode" {
                 let (title, turns) = pilsner_providers::opencode::read_import(
-                    &launch,
+                    launch.as_ref().context("Missing OpenCode launch")?,
                     candidate
                         .session_id
                         .as_deref()
@@ -269,11 +326,13 @@ impl Host {
                         .collect::<Vec<_>>(),
                 ))
             } else {
-                let history = pilsner_providers::read_codex_import(launch)
-                    .await
-                    .map_err(|_| {
-                        anyhow::anyhow!("Could not verify the saved Codex thread and workspace")
-                    })?;
+                let history = pilsner_providers::read_codex_import(
+                    launch.as_ref().context("Missing Codex launch")?.clone(),
+                )
+                .await
+                .map_err(|_| {
+                    anyhow::anyhow!("Could not verify the saved Codex thread and workspace")
+                })?;
                 Ok((
                     None,
                     history
@@ -296,11 +355,13 @@ impl Host {
         if let Some(title) = title {
             candidate.title = title;
         }
-        let settings = self.config.read().await;
-        ensure!(
-            Arc::ptr_eq(&settings.launch_revision, &revision),
-            "Provider configuration changed"
-        );
+        if let Some(revision) = revision {
+            let settings = self.config.read().await;
+            ensure!(
+                Arc::ptr_eq(&settings.launch_revision, &revision),
+                "Provider configuration changed"
+            );
+        }
         let actor = actor.clone();
         let policy = self.policy.clone();
         let events = self.events.clone();

@@ -1,5 +1,20 @@
 # Integration evidence
 
+## 2026-12-28 UTC: public presentation and multi-harness import
+
+- Added the gold/brown Pilsner logo, desktop/mobile product screenshots and
+  Rust-first product positioning to the repository README. The organization
+  profile, logos and product screenshot were published to the public
+  `Pilsner-AI/.github` repository.
+- Added a bounded, read-only portable JSON/JSONL transcript importer for Claude
+  Code, Pi, Oh My Pi, ACP/Copilot and Muse. Paseo snapshots, T3 Code SQLite
+  projections, native Codex and native OpenCode imports remain available. The
+  importer rejects incomplete turns, preserves source bytes and never starts a
+  provider.
+- Verification: `cargo fmt --all`; `cargo check --workspace --offline`; strict
+  workspace Clippy with `-D warnings`; two focused daemon importer tests; and
+  `tests/agent_import_cli_journey.py` all passed in isolated Meshify slots.
+
 ## 2026-12-28 UTC: release build and strict lint
 
 - The seven executable Linux release build from commit `92cbf87c` passed

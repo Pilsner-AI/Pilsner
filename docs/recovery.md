@@ -16,6 +16,30 @@ Disable recovery before downgrading; the separate private
 `restart-recovery.json` is not required by earlier hosts.
 See [restart verification](evidence/restart-recovery-219.md).
 
+## Importing another harness
+
+Pilsner imports Paseo into a fresh host with `pilsner import paseo`, and it can
+attach native Codex and OpenCode sessions without replaying a prompt. T3 Code
+threads are read from `userdata/statev2.sqlite` (or the legacy
+`state.sqlite`) with:
+
+```sh
+pilsner agent import THREAD_ID --provider t3code --source ~/.t3code --cwd PATH
+```
+
+Claude Code, Pi, Oh My Pi, ACP/Copilot and Muse can use a portable JSON or JSONL
+export:
+
+```sh
+pilsner agent import SESSION_ID --provider pi --source /private/export.jsonl --cwd PATH
+```
+
+The import reader only accepts complete text exchanges, leaves the source
+unchanged, checks an embedded session identity when supplied, and bounds the
+history before the host transaction starts. Credentials, tools, extensions,
+attachments and running processes stay in the source installation. Review the
+resulting idle agent before sending a new prompt.
+
 ## Restore a retired worktree
 
 `pilsner workspace archive ID --force` and `pilsner worktree archive NAME

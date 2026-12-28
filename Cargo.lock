@@ -2549,6 +2549,7 @@ dependencies = [
  "pilsner-workspaces",
  "reqwest",
  "ring",
+ "rusqlite",
  "rustix",
  "serde",
  "serde_json",

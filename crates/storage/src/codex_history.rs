@@ -9,11 +9,14 @@ use std::{collections::BTreeSet, path::Path};
 
 const IMPORT_KIND: &str = "codex_import";
 const OPENCODE_IMPORT_KIND: &str = "opencode_import";
+const T3CODE_IMPORT_KIND: &str = "t3code_import";
 
-fn import_kind(provider: &str) -> Result<&'static str> {
+fn import_kind(provider: &str) -> Result<String> {
     match provider {
-        "codex" => Ok(IMPORT_KIND),
-        "opencode" => Ok(OPENCODE_IMPORT_KIND),
+        "codex" => Ok(IMPORT_KIND.into()),
+        "opencode" => Ok(OPENCODE_IMPORT_KIND.into()),
+        "t3code" => Ok(T3CODE_IMPORT_KIND.into()),
+        "claude" | "pi" | "omp" | "acp" | "copilot" | "muse" => Ok(format!("{provider}_import")),
         _ => anyhow::bail!("unsupported native history provider"),
     }
 }
@@ -80,7 +83,8 @@ impl Store {
     pub fn native_import_receipt(&self, key: &str, candidate: &Agent) -> Result<Option<Agent>> {
         let identity = import_identity(key, candidate)?;
         let tx = self.0.unchecked_transaction()?;
-        let result = saved_import(&tx, import_kind(&candidate.provider)?, key, &identity)?;
+        let kind = import_kind(&candidate.provider)?;
+        let result = saved_import(&tx, &kind, key, &identity)?;
         tx.commit()?;
         Ok(result)
     }
@@ -115,7 +119,8 @@ impl Store {
     ) -> Result<Option<Agent>> {
         let identity = new_workspace_identity(key, candidate, project_id, cwd)?;
         let tx = self.0.unchecked_transaction()?;
-        let result = saved_import(&tx, import_kind(&candidate.provider)?, key, &identity)?;
+        let kind = import_kind(&candidate.provider)?;
+        let result = saved_import(&tx, &kind, key, &identity)?;
         tx.commit()?;
         Ok(result)
     }
@@ -158,7 +163,7 @@ impl Store {
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let kind = import_kind(&candidate.provider)?;
-        if let Some(agent) = saved_import(&tx, kind, key, identity)? {
+        if let Some(agent) = saved_import(&tx, &kind, key, identity)? {
             tx.commit()?;
             return Ok((agent, false));
         }
@@ -191,7 +196,7 @@ impl Store {
             let prompt = saved[0].prompt.trim();
             prompt[..prompt.floor_char_boundary(4096)].to_owned()
         });
-        let (id, new) = receipt(&tx, kind, key, identity, "agt")?;
+        let (id, new) = receipt(&tx, &kind, key, identity, "agt")?;
         ensure!(new, "Codex import receipt unexpectedly exists");
         tx.execute(
             "INSERT INTO agents(id,workspace_id,provider,title,status,session_id,background,labels)

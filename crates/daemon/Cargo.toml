@@ -25,6 +25,7 @@ axum.workspace = true
 futures-util.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+rusqlite.workspace = true
 sha2.workspace = true
 base16ct.workspace = true
 tokio.workspace = true
