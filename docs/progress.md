@@ -1,5 +1,15 @@
 # Integration evidence
 
+## 2026-12-28 UTC: Claude canceled-plan persistence attempt
+
+- The Rust daemon now persists Claude plan resolutions that end through
+  cancellation, timeout, provider shutdown or missing listeners, and projects
+  them as rejected plan history. The focused daemon projection tests pass.
+- The current Chromium loopback run reached the pending plan and
+  `CLAUDE_STEER_RECEIVED`, but the rejected plan card still did not render after
+  the follow-up. The browser blocker remains open; the next investigation is
+  the live timeline delivery/reconnect path rather than storage persistence.
+
 ## 2026-12-28 UTC: native pairing follow-up
 
 - The [current Android bundle](evidence/mobile-245-camera-pairing.md)
