@@ -25,3 +25,31 @@ the existing Pilsner243 emulator process still owned that AVD:
 `FATAL: Running multiple emulators with the same AVD is an experimental
 feature. Please use -read-only`. The launcher-isolated ADB namespace then
 reported no `emulator-5700` device. Pair-device was therefore not run.
+
+## Current-source Android follow-up
+
+A new SSD-backed AVD, Pilsner244, booted Android 16. The only installed
+Pilsner application was `app.pilsner.mobile.debug`, using the existing
+native development APK with JavaScript from checkout `d569efbf`.
+The pairing screen, test, and daemon pairing implementation matched
+`1599a062` for the files checked. This is a current-source JavaScript
+run, not a new native APK build.
+
+The full Metro entry point exposed one more missing artifact:
+`packages/expo-two-way-audio/build/index.js`. Running
+`npm run build --workspace=@getpaseo/expo-two-way-audio` from
+`apps/workspace` in the offline slot and restarting Metro after the
+build resolved it. The device loaded the resulting 5,678-module Android
+bundle.
+
+On a password connection to a disposable Rust host, Settings > Host >
+Devices > Pair a device > Relay directed the user to Pilsner Desktop.
+The guarded `pair-device/android.mjs --expect-owner-guidance` assertion
+passed: Enable relay, Create invitation, and Pairing QR code were absent.
+This validates the Android password-session restriction; the owner-side
+QR geometry and camera redemption paths remain unqualified.
+
+Artifacts are under
+`/srv/meshify/.meshify-work/build/pilsner/evidence/desktop244/`:
+`apk.log`, `launch.log`, `audio-build.log`, `metro-ready.log`,
+and `pair-device.log`. No production service or APK was changed.
