@@ -1,5 +1,17 @@
 # Integration evidence
 
+## 2026-12-28 UTC: Claude non-prompting mode fix and current candidate
+
+- Claude `bypassPermissions` and `dontAsk` launches no longer inject Pilsner's
+  interactive permission transport, while native approval policy checks remain
+  enforced. Seven focused Rust protocol tests pass.
+- The disposable browser fixture now models Claude Bash and Monitor background
+  calls. The task-row case passes, but the complete background/monitor suite
+  still fails during Claude's authenticated stream lifecycle; the two web parity
+  rows remain inventoried.
+- Candidate `ab967d6d` packages successfully as a Linux x86_64 beta candidate
+  with SHA-256 `fdd100eb5841d401ff9704d72a0ee26dca0e9dfd6e45c9dd83943084976a3f61`.
+
 ## 2026-12-28 UTC: current Claude real-provider qualification
 
 - The Rust E2E host now seeds a disposable Claude provider with `bypassPermissions`

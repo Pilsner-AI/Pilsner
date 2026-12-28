@@ -1,6 +1,6 @@
 # Current release blockers
 
-Generated for the latest release candidate on 2026-12-28. The stable verifier
+Generated for candidate `ab967d6d` on 2026-12-28. The stable verifier
 remains closed for these five parity rows:
 
 - `MOBILE-12F92BA2FD89` — iOS composer keyboard scenario needs an actual iOS
@@ -17,3 +17,12 @@ remains closed for these five parity rows:
 Operational qualification is also incomplete for Windows, macOS, iOS and
 Android release hosts, live external webhooks and customer identity, and a
 current public Stripe endpoint and unattended collection.
+
+The current candidate archive is
+`/srv/meshify/.meshify-work/build/pilsner/release/pilsner-linux-x86_64-0.2.0-beta.3-ab967d6d.tar.gz`
+with SHA-256
+`fdd100eb5841d401ff9704d72a0ee26dca0e9dfd6e45c9dd83943084976a3f61`.
+The Claude provider change in this candidate passes the focused Rust protocol
+tests and removes the prior false refusal for explicit non-prompting modes.
+The full background/monitor browser suite still fails in the disposable
+Claude stream fixture, so neither real-provider parity row was marked verified.
