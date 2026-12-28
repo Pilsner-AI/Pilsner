@@ -119,13 +119,13 @@ the right fit.
 
 ## Project status
 
-Pilsner is in public beta. The Community workflow is usable today, while
+Pilsner is in public beta. The core workflow is usable today, while
 cross-platform packaging, additional provider journeys, and production
 qualification continue. The project ships one product and one release stream;
 Enterprise features are unlocked by licensing rather than a separate fork.
 
 ## License
 
-Original Community code is licensed under [FSL-1.1-ALv2](LICENSE). Inherited
+Original Pilsner code is licensed under [FSL-1.1-ALv2](LICENSE). Inherited
 Paseo code and other components retain their applicable licenses and notices;
 see [NOTICE](NOTICE) and [licensing notes](docs/licensing.md).
