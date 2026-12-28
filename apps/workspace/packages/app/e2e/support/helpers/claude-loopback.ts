@@ -32,6 +32,7 @@ export async function startClaudeLoopback() {
     const env = {
       CLAUDE_CONFIG_DIR: config, ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`,
       ANTHROPIC_API_KEY: "fixture-only", DISABLE_TELEMETRY: "1",
+      CLAUDE_CODE_OAUTH_TOKEN: "fixture-only",
       DISABLE_NON_ESSENTIAL_MODEL_CALLS: "1", ENABLE_TOOL_SEARCH: "false",
       NODE_ENV: "development" as const,
       CLAUDE_CODE_ENABLE_TASKS: "true", CLAUDE_CODE_ENABLE_TODO_TOOLS: "true", CLAUDE_CODE_TASK_LIST_ID: "pilsner-fixture",
