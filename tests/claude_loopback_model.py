@@ -34,6 +34,14 @@ BROWSER_REQUESTS = {
     "Do not ask questions. Produce a concise plan to append the line 'Hello' to README.md, then present it for approval. Do not implement it.": "CLAUDE_FIXTURE_BROWSER_PLAN",
     "Do not implement anything. Reply exactly CLAUDE_STEER_RECEIVED and stop.": "CLAUDE_FIXTURE_STEER",
     "Use TaskCreate to create exactly two tasks named Claude inventory alpha and Claude inventory beta. Use TaskUpdate to mark each in_progress and then completed. Do not use subagents, shell commands, or edit files. Finish with TASKS_COMPLETE.": "CLAUDE_FIXTURE_TASKS",
+    "Use Bash with run_in_background to run exactly sleep 120. Do not wait for it. Reply SPAWNED immediately.": "CLAUDE_FIXTURE_BACKGROUND",
+    "Use Bash with run_in_background to start sleep 180 and sleep 181 as two separate background commands. Do not wait for them. Reply SPAWNED immediately.": "CLAUDE_FIXTURE_BACKGROUND_DUAL",
+    'Use exactly two separate Monitor tool calls, each with command `sleep 150`, timeout_ms 150000, persistent false, descriptions "probe monitor one" and "probe monitor two". Launch both independently, do not wait, then reply SPAWNED. Do not use any other tools.': "CLAUDE_FIXTURE_MONITOR_DUAL",
+    'Use Monitor with command `sleep 150`, timeout_ms 150000, persistent false, description "Watch the build". Do not wait; reply SPAWNED. Do not use other tools.': "CLAUDE_FIXTURE_MONITOR_SINGLE",
+    "Reply exactly HELLO without stopping the background command.": "CLAUDE_FIXTURE_HELLO",
+    "Reply exactly HELLO without stopping the background monitor.": "CLAUDE_FIXTURE_HELLO",
+    "Use Bash to run sleep 20 in the foreground, then reply WAITED.": "CLAUDE_FIXTURE_WAITED",
+    "Reply exactly INTERRUPTED without stopping the background monitor.": "CLAUDE_FIXTURE_INTERRUPTED",
 }
 
 
@@ -112,6 +120,52 @@ def reply(document, root, number, tools):
             return marker, tool_call(number, "TaskUpdate", {
                 "taskId": candidates[0], "status": ("in_progress", "completed")[index % 2]}), results
         answer = "TASKS_COMPLETE"
+    elif marker == "CLAUDE_FIXTURE_BACKGROUND":
+        if "Bash" not in names:
+            assert "Bash" in tools, sorted(tools)
+            return marker, tool_call(number, "Bash", {
+                "command": "sleep 120", "description": "Run the background fixture",
+                "run_in_background": True,
+            }), results
+        answer = "SPAWNED"
+    elif marker == "CLAUDE_FIXTURE_BACKGROUND_DUAL":
+        if names.count("Bash") < 2:
+            assert "Bash" in tools, sorted(tools)
+            command = "sleep 180" if names.count("Bash") == 0 else "sleep 181"
+            return marker, tool_call(number, "Bash", {
+                "command": command, "description": f"Run {command} in the background",
+                "run_in_background": True,
+            }), results
+        answer = "SPAWNED"
+    elif marker == "CLAUDE_FIXTURE_MONITOR_DUAL":
+        if names.count("Monitor") < 2:
+            assert "Monitor" in tools, sorted(tools)
+            index = names.count("Monitor")
+            return marker, tool_call(number, "Monitor", {
+                "command": "sleep 150", "timeout_ms": 150000, "persistent": False,
+                "description": f"probe monitor {'one' if index == 0 else 'two'}",
+            }), results
+        answer = "SPAWNED"
+    elif marker == "CLAUDE_FIXTURE_MONITOR_SINGLE":
+        if "Monitor" not in names:
+            assert "Monitor" in tools, sorted(tools)
+            return marker, tool_call(number, "Monitor", {
+                "command": "sleep 150", "timeout_ms": 150000, "persistent": False,
+                "description": "Watch the build",
+            }), results
+        answer = "SPAWNED"
+    elif marker == "CLAUDE_FIXTURE_HELLO":
+        answer = "HELLO"
+    elif marker == "CLAUDE_FIXTURE_WAITED":
+        if "Bash" not in names:
+            assert "Bash" in tools, sorted(tools)
+            return marker, tool_call(number, "Bash", {
+                "command": "sleep 20", "description": "Run the foreground fixture",
+                "run_in_background": False,
+            }), results
+        answer = "WAITED"
+    elif marker == "CLAUDE_FIXTURE_INTERRUPTED":
+        answer = "INTERRUPTED"
     elif marker == "CLAUDE_FIXTURE_REWIND_WRITE":
         if "Write" not in names:
             return marker, tool_call(number, "Write", {

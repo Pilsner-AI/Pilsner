@@ -122,7 +122,10 @@ fn spawn_with_permissions(
                 "--verbose",
                 "--include-partial-messages",
             ]);
-            if claude_interactive && claude_add_stdio(&request.args)? {
+            if claude_interactive
+                && !claude_non_prompting_args(&request.args)
+                && claude_add_stdio(&request.args)?
+            {
                 cmd.arg("--permission-prompt-tool=stdio");
             }
             if let Some(id) = &request.session_id {
@@ -174,6 +177,18 @@ fn spawn_with_permissions(
 
     cmd.spawn()
         .map_err(|source| ProviderError::Spawn { program, source })
+}
+
+fn claude_non_prompting_args(args: &[String]) -> bool {
+    args.windows(2).any(|pair| {
+        pair[0] == "--permission-mode"
+            && matches!(pair[1].as_str(), "bypassPermissions" | "dontAsk")
+    }) || args.iter().any(|arg| {
+        matches!(
+            arg.as_str(),
+            "--permission-mode=bypassPermissions" | "--permission-mode=dontAsk"
+        )
+    })
 }
 
 fn claude_add_stdio(args: &[String]) -> Result<bool, ProviderError> {

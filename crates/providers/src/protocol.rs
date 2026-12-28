@@ -207,7 +207,12 @@ impl Session {
         let muse = (request.provider == Provider::Muse).then(crate::muse::State::new);
         let codex_setup = codex_instructions::custom(&request).map(|_| CodexSetup::Initializing);
         let permissions = Permissions::new(listener);
+        // Claude's bypass/dontAsk modes are explicitly non-prompting. Keep the
+        // native stream for those modes while spawn() omits the prompt tool.
+        let claude_non_prompting =
+            request.provider == Provider::Claude && claude_non_prompting_args(&request.args);
         let claude_interactive = request.provider == Provider::Claude
+            && !claude_non_prompting
             && (permissions.interactive() || request.mcp_servers.is_some());
         Self {
             request,
@@ -271,7 +276,9 @@ impl Session {
                     "clientInfo":{"name":"pilsner","title":"Pilsner","version":env!("CARGO_PKG_VERSION")}
                 }),
             )],
-            Provider::Claude if self.claude_interactive => {
+            Provider::Claude
+                if self.claude_interactive && !claude_non_prompting_args(&self.request.args) =>
+            {
                 self.claude_init = Some((CLAUDE_INIT_ID, Instant::now() + CLAUDE_INIT_TIMEOUT));
                 vec![json!({
                     "type": "control_request",
@@ -1685,6 +1692,18 @@ impl Session {
     }
 }
 
+fn claude_non_prompting_args(args: &[String]) -> bool {
+    args.windows(2).any(|pair| {
+        pair[0] == "--permission-mode"
+            && matches!(pair[1].as_str(), "bypassPermissions" | "dontAsk")
+    }) || args.iter().any(|arg| {
+        matches!(
+            arg.as_str(),
+            "--permission-mode=bypassPermissions" | "--permission-mode=dontAsk"
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1946,5 +1965,24 @@ mod tests {
                 .iter()
                 .any(|event| matches!(event, ProviderEvent::Native { .. }))
         );
+    }
+
+    #[test]
+    fn claude_non_prompting_modes_keep_session_lifecycle_without_prompts() {
+        for args in [
+            vec!["--permission-mode".into(), "bypassPermissions".into()],
+            vec!["--permission-mode=dontAsk".into()],
+        ] {
+            let mut request = LaunchRequest::new(Provider::Claude, ".", "fixture");
+            request.args = args;
+            let (tx, _rx) = mpsc::channel(8);
+            let mut session = Session::new(
+                request,
+                Some(PermissionListener::new(tx, Duration::from_secs(3))),
+                None,
+            );
+            assert!(session.one_shot_input());
+            assert_eq!(session.initial()[0]["type"], "user");
+        }
     }
 }
