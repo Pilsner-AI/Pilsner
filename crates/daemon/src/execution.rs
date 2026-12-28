@@ -387,12 +387,12 @@ impl Host {
                     }
                     pilsner_runtime::PermissionEvent::Resolved { resolution } => reviewed_plans
                         .remove(&resolution.id)
-                        .and_then(|(provider, text)| {
+                        .map(|(provider, text)| {
                             if provider == pilsner_providers::Provider::Codex {
                                 finished_review = Some(resolution.id);
                                 data["reviewProvider"] = json!("codex");
                             }
-                            Some(text)
+                            text
                         }),
                     _ => None,
                 };
