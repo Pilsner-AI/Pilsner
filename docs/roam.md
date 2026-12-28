@@ -21,6 +21,20 @@ Roam uses the same protected protocol through direct connections, SSH, VPN,
 self-hosted relay, and the planned paid hosted Remote relay. Relays route
 encrypted records and do not decrypt workspace content.
 
+## Organization-backed membership API
+
+The self-hosted Hub stores the same membership roles with organization and
+workspace scope. The following endpoints require an organization bearer token:
+
+- `GET /v1/organizations/{org}/workspaces/{workspace}/collaboration/members`
+- `PUT /v1/organizations/{org}/workspaces/{workspace}/collaboration/members/{subject}`
+- `DELETE /v1/organizations/{org}/workspaces/{workspace}/collaboration/members/{subject}`
+
+Updates carry `expectedRevision`; stale writes return a conflict and cannot
+silently overwrite another administrator's change. Revocation is durable and
+every membership mutation appends an audit record. SQLite and PostgreSQL Hub
+deployments use the same schema and migration version.
+
 ## Product boundary
 
 Roam collaboration is coding-first: shared workspaces, comments, presence,
