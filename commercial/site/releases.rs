@@ -1,7 +1,7 @@
 //! Build-time catalog. The input contains no URLs or HTML supplied by a publisher.
 use std::{collections::BTreeMap, fmt::Write, io};
 
-const ORIGIN: &str = "https://github.com/Pilsner-AI/Pilsner-Open-Open/releases";
+const ORIGIN: &str = "https://github.com/Pilsner-AI/Pilsner-Open/releases";
 const EMPTY: &str = r#"<p class="inset">The public release catalog is being refreshed.</p>"#;
 
 #[derive(Default)]
