@@ -9,8 +9,10 @@ loopback fixture. The E2E harness now seeds the disposable Claude command with
 
 `provider-task-list.real.spec.ts --grep "Claude|claude"` ran seven Claude
 cases. The native task-list case passed; six background/monitor cases failed.
-The failures were provider-turn errors or missing `SPAWNED` replies while
-starting background Bash/Monitor work. This does not qualify the complete
+The background failures include the explicit Rust provider refusal
+`Claude interactive permissions with a non-prompting mode` when the suite
+requests `bypassPermissions`; the remaining cases then lack `SPAWNED` replies.
+This is an intentional safety boundary, and does not qualify the complete
 `WEB-31C214469EF0` row.
 
 Focused passing case:
