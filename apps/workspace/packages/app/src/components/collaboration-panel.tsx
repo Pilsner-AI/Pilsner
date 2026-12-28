@@ -1,8 +1,8 @@
-import type { CollaborationMembership, CollaborationPresence, CollaborationRole } from "@getpaseo/protocol/collaboration";
+import type { CollaborationComment, CollaborationMembership, CollaborationPresence, CollaborationRole } from "@getpaseo/protocol/collaboration";
 import type { DaemonClient } from "@getpaseo/client";
 import * as Clipboard from "expo-clipboard";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 
 type CollaborationPanelProps = {
   client: DaemonClient | null;
@@ -32,6 +32,9 @@ export function CollaborationPanel({
   const [memberships, setMemberships] = useState<CollaborationMembership[]>([]);
   const [presence, setPresence] = useState<CollaborationPresence[]>([]);
   const [revision, setRevision] = useState(0);
+  const [comments, setComments] = useState<CollaborationComment[]>([]);
+  const [commentBody, setCommentBody] = useState("");
+  const [commentBusy, setCommentBusy] = useState(false);
   const [role, setRole] = useState<CollaborationRole>("participant");
   const [invite, setInvite] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -46,12 +49,35 @@ export function CollaborationPanel({
       setMemberships(snapshot.memberships);
       setPresence(snapshot.presence);
       setRevision(snapshot.revision);
+      const commentResult = await client.listCollaborationComments(workspaceId);
+      setComments(commentResult.comments);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not load workspace collaborators");
     } finally {
       setLoading(false);
     }
   }, [client, connected, workspaceId]);
+
+  const createComment = useCallback(async () => {
+    const body = commentBody.trim();
+    if (!client || !connected || !body) return;
+    setCommentBusy(true);
+    setError(null);
+    try {
+      const result = await client.createCollaborationComment({
+        workspaceId,
+        body,
+        anchorKind: "timeline",
+        anchorId: "workspace",
+      });
+      setComments((current) => [...current, result.comment]);
+      setCommentBody("");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not add comment");
+    } finally {
+      setCommentBusy(false);
+    }
+  }, [client, commentBody, connected, workspaceId]);
 
   useEffect(() => {
     if (visible) void load();
@@ -97,6 +123,29 @@ export function CollaborationPanel({
                 </View>
               </View>
             ))}
+            <View style={styles.commentCard}>
+              <Text style={styles.sectionTitle}>Workspace notes</Text>
+              {comments.length === 0 ? <Text style={styles.sectionCopy}>No comments yet.</Text> : null}
+              {comments.map((comment) => (
+                <View key={comment.id} style={styles.commentRow}>
+                  <Text style={styles.commentAuthor}>{comment.authorId}</Text>
+                  <Text style={styles.commentBody}>{comment.body}</Text>
+                </View>
+              ))}
+              <TextInput
+                value={commentBody}
+                onChangeText={setCommentBody}
+                placeholder="Leave a note for the team"
+                placeholderTextColor="#748091"
+                multiline
+                maxLength={16_384}
+                style={styles.commentInput}
+                accessibilityLabel="Workspace comment"
+              />
+              <Pressable disabled={!connected || commentBusy || !commentBody.trim()} onPress={() => void createComment()} style={styles.secondaryButton}>
+                <Text style={styles.secondaryText}>{commentBusy ? "Saving…" : "Add comment"}</Text>
+              </Pressable>
+            </View>
             <View style={styles.inviteCard}>
               <Text style={styles.sectionTitle}>Invite someone</Text>
               <Text style={styles.sectionCopy}>Choose the narrowest role they need. You can change or revoke it later.</Text>
@@ -150,6 +199,13 @@ const styles = StyleSheet.create({
   memberName: { color: "#f7f8fa", fontSize: 15, fontWeight: "600" },
   memberMeta: { color: "#8f9baa", fontSize: 12, marginTop: 2 },
   inviteCard: { marginTop: 12, padding: 16, borderRadius: 14, backgroundColor: "#1e2631" },
+  commentCard: { marginTop: 12, padding: 16, borderRadius: 14, backgroundColor: "#1b222c" },
+  commentRow: { paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: "#2b3541" },
+  commentAuthor: { color: "#f1b24a", fontSize: 12, fontWeight: "700" },
+  commentBody: { color: "#d7dee8", fontSize: 13, lineHeight: 18, marginTop: 3 },
+  commentInput: { minHeight: 72, marginTop: 12, padding: 10, borderRadius: 9, borderWidth: 1, borderColor: "#465365", color: "#f7f8fa", fontSize: 13, textAlignVertical: "top" },
+  secondaryButton: { alignItems: "center", paddingVertical: 10, marginTop: 10, borderRadius: 9, backgroundColor: "#2a3544" },
+  secondaryText: { color: "#dce3eb", fontWeight: "700", fontSize: 13 },
   sectionTitle: { color: "#f7f8fa", fontSize: 15, fontWeight: "700" },
   sectionCopy: { color: "#9ba7b5", fontSize: 13, lineHeight: 18, marginTop: 5 },
   roles: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 14 },
