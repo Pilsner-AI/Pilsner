@@ -439,7 +439,10 @@ impl Connector {
             .unwrap_or_default();
         let http = Client::builder()
             .connect_timeout(Duration::from_secs(5))
-            .timeout(Duration::from_secs(8))
+            // Native provider startup and the first Hub observation can both
+            // exceed the short status budget on a cold host. Keep the
+            // connector request bounded while allowing that initial launch.
+            .timeout(Duration::from_secs(30))
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
         Ok(Self {

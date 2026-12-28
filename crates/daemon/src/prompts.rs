@@ -399,7 +399,7 @@ impl Host {
                 }).await;
             }
         }
-        let codex_review = if action == "agent.send"
+        let plan_review = if action == "agent.send"
             && !steer_only
             && source.is_none()
             && parts.turn_trigger.is_none()
@@ -411,11 +411,12 @@ impl Host {
                 let mut binding = worker.scope();
                 binding["choice"] = json!(pilsner_runtime::PermissionChoice::Deny);
                 worker.pending.list().into_iter().find_map(|request| {
-                    if request.kind != pilsner_runtime::PermissionKind::Plan
-                        || request.provider != pilsner_providers::Provider::Codex
-                    {
+                    if request.kind != pilsner_runtime::PermissionKind::Plan {
                         return None;
                     }
+                    // A follow-up rejects the pending plan for any provider
+                    // that exposes a native Plan permission, including Claude.
+                    binding["provider"] = json!(request.provider.id());
                     binding["requestId"] = json!(request.id);
                     self.may_dismiss_plan(&principal, &binding)
                         .then_some(request.id)
@@ -507,7 +508,7 @@ impl Host {
                     SendBehavior::Steer => "steer",
                     SendBehavior::Interrupt => "interrupt",
                 });
-                let mut behavior = if codex_review.is_some() {
+                let mut behavior = if plan_review.is_some() {
                     SendBehavior::Queue
                 } else {
                     behavior
@@ -737,7 +738,7 @@ impl Host {
         }
         if record.status == "running" {
             let msg = string(&receipt, "messageId")?;
-            if let (Some(w), Some(request)) = (worker, codex_review) {
+            if let (Some(w), Some(request)) = (worker, plan_review) {
                 // The follow-up is durable, but cannot enter the finished native turn.
                 // Settle the exact review; the driver records it before claiming the queue.
                 let _ = w
