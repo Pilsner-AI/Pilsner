@@ -2,7 +2,7 @@
 use std::{collections::BTreeMap, fmt::Write, io};
 
 const ORIGIN: &str = "https://github.com/Pilsner-AI/Pilsner/releases";
-const EMPTY: &str = r#"<p class="inset">This preview has no published downloads.</p>"#;
+const EMPTY: &str = r#"<p class="inset">The public release catalog is being refreshed.</p>"#;
 
 #[derive(Default)]
 pub struct Catalog {

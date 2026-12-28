@@ -93,7 +93,7 @@ def catalog(get=fetch):
         selected = max(betas, key=Version.rank)
         output.extend(rows(betas[selected], selected))
     if not output:
-        raise Refusal("no published Community builds")
+        raise Refusal("no published Pilsner builds")
     return "".join(output)
 
 

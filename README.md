@@ -17,7 +17,7 @@ whole team in one recoverable timeline.</p>
 
 <p align="center">
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/engine-Rust--first-b7410e?logo=rust&logoColor=white" alt="Rust-first engine" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/community-FSL--1.1--ALv2-c9922e" alt="FSL 1.1 ALv2 Community license" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/FSL--1.1--ALv2-c9922e" alt="FSL 1.1 ALv2 license" /></a>
   <a href="https://pilsner.app/self-hosting"><img src="https://img.shields.io/badge/deployment-self--hosted-2f6f62" alt="Self-hosted deployment" /></a>
 </p>
 
@@ -29,8 +29,9 @@ daemon, persistence, provider supervision, PTY worker, Hub, scheduler, relay,
 migration tools and shared client engine are Rust. The client layer uses React
 Native, Expo and Electron where platform presentation is the right tool.
 
-> **Current channel:** `0.2.0-beta.3`. The Linux beta is published for testing;
-> Windows, macOS, iOS and Android release qualification is still in progress.
+> **Current public release:** `0.2.0-beta.3`. Download it from the public
+> [release page](https://github.com/Pilsner-AI/Pilsner/releases/tag/v0.2.0-beta.3).
+> Enterprise capabilities unlock in the same product with a valid license.
 
 ## Why Pilsner
 
@@ -54,7 +55,7 @@ Native, Expo and Electron where platform presentation is the right tool.
 | Build the browser client | [Browser setup](#browser) |
 | Deploy Hub or the relay | [Hub](crates/hub/README.md) · [Relay](crates/relay/README.md) |
 | Understand the wire and recovery model | [Architecture](docs/architecture.md) · [Recovery](docs/recovery.md) |
-| Review Community licensing | [LICENSE](LICENSE) · [NOTICE](NOTICE) |
+| Review licensing | [LICENSE](LICENSE) · [NOTICE](NOTICE) |
 
 ## See It
 
@@ -541,5 +542,5 @@ Run `cargo test --locked --workspace` and
 `python3 tests/host_journey.py target/debug/pilsner` on Linux. The latter
 uses an isolated home, a real PTY and a synthetic local coding agent.
 
-Original Community code is [FSL-1.1-ALv2](LICENSE). Inherited material retains
+Original Pilsner code is [FSL-1.1-ALv2](LICENSE). Inherited material retains
 its [upstream terms](NOTICE). See [provenance](docs/upstream.md).

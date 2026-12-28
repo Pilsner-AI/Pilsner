@@ -23,7 +23,7 @@ are separate identities. This governs Pilsner-mediated operations only.
 A policy must authorize the managed action and every applicable narrower scope.
 The daemon checks the bound principal when admitting a request and again before
 claiming a queued provider turn, including its effective provider and model.
-Invalid or expired policy while paid never grants Community access. If payment
+Invalid or expired policy while paid never grants Enterprise access. If payment
 coverage expires, a managed session cannot gain local recovery authority in place.
 The owner must reconnect using the local credential. Resuming managed operations
 after renewal requires fresh authorization. Active provider cancellation is

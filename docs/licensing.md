@@ -1,6 +1,6 @@
 # Source and artifact boundaries
 
-Original Community implementation is covered by the standard FSL-1.1-ALv2
+Original Pilsner implementation is covered by the standard FSL-1.1-ALv2
 in LICENSE. The change date is computed for each version from its first public
 release; the future license is Apache-2.0. Public integration libraries,
 including the Rust SDK in crates/client, use Apache-2.0. See LICENSE-APACHE.
@@ -13,7 +13,8 @@ separate AGPL importer is included. Product names, trademarks and graphics
 are not a grant to use the Pilsner or Paseo brands.
 
 Enterprise management, the official managed host and commercial services are
-proprietary. Community requires none of these. Their licenses do not modify
+proprietary features unlocked by an Enterprise license in the same Pilsner product.
+Their licenses do not modify
 upstream terms or the rights granted by any third-party dependency.
 
 Before distributing a particular build, generate a dependency inventory from

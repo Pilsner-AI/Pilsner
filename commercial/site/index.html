@@ -161,7 +161,7 @@ refresh_on_reconnect   ok</code></pre>
       </div>
     </section>
     <section class="editions shell">
-      <div><p class="eyebrow">Community &amp; Enterprise</p><h2>Start on your machine.</h2><p>Community runs locally with the agents you already use. Enterprise adds shared access policies, machine enrollment, and audit history.</p></div>
+      <div><p class="eyebrow">One product &middot; Enterprise unlocked</p><h2>Start on your machine.</h2><p>Every Pilsner install runs locally with the agents you already use. An Enterprise license unlocks shared access policies, machine enrollment, identity, and audit history.</p></div>
       <a class="button primary" href="/pricing">Compare editions <svg class="icon"><use href="#arrow"/></svg></a>
     </section>
     <section class="faq shell">
@@ -169,7 +169,7 @@ refresh_on_reconnect   ok</code></pre>
       <div>
         <details><summary>Can I use my existing subscriptions?</summary><p>Yes. Pilsner connects to coding tools you install and sign in to, including Claude Code and Codex. Your provider still handles your subscription, usage limits, and model access.</p></details>
         <details><summary>Where does my code run?</summary><p>Your Pilsner daemon runs Git operations, terminals, and agent processes on the machine you choose. A connected model provider may receive code or prompts according to its own settings.</p></details>
-        <details><summary>Do I need a Pilsner account?</summary><p>No account is required for Community. A billing account is for Enterprise purchases, renewals, and license downloads.</p></details>
+        <details><summary>Do I need a Pilsner account?</summary><p>No account is required for local Pilsner. A billing account is for Enterprise licenses, renewals, and license downloads.</p></details>
         <details><summary>Does each agent need its own copy of the repository?</summary><p>Git worktrees share the repository's object history. Each task has its own working files and branch. Run setup in each checkout when it needs separate dependencies or build output.</p></details>
         <details><summary>What happens if I close my browser?</summary><p>The agent process runs on the host. If it stays online, reconnect to the same workspace to see what happened. If the host itself stopped, check the saved history and any held work before sending another prompt.</p></details>
         <details><summary>When do I need Hub?</summary><p>Use <a href="/hub">Hub</a> when a comment, a schedule, or a repeatable request should send work to a particular machine. You can run agents locally without it.</p></details>
@@ -179,10 +179,10 @@ refresh_on_reconnect   ok</code></pre>
     </section>
   </div>
   <section data-page="/pricing" hidden class="subpage shell">
-    <header class="page-head"><p class="eyebrow"><span></span> EDITIONS / 02</p><h1>Choose your setup<span class="period">.</span></h1><p class="intro">Community is the local workbench. Enterprise adds policy and identity for the machines you enroll.</p></header>
+    <header class="page-head"><p class="eyebrow"><span></span> EDITIONS / 02</p><h1>Choose your setup<span class="period">.</span></h1><p class="intro">Pilsner is the local workbench. An Enterprise license unlocks policy and identity for the machines you enroll.</p></header>
     <div class="plans">
-      <article class="plan"><p class="index">01 / COMMUNITY</p><h2>Community</h2><p class="price">Free</p><p class="note">For individuals and teams running the local workbench.</p><ul><li>Repositories and worktrees</li><li>Local agent sessions</li><li>Local owner authentication</li></ul><a class="button ghost" href="/download">Open downloads <span>&#8594;</span></a></article>
-      <article class="plan featured"><p class="index">02 / MANAGED FLEET</p><h2>Enterprise</h2>
+      <article class="plan"><p class="index">01 / PILSNER</p><h2>Pilsner</h2><p class="price">Free</p><p class="note">The complete local workbench for individuals and teams.</p><ul><li>Repositories and worktrees</li><li>Local agent sessions</li><li>Local owner authentication</li></ul><a class="button ghost" href="/download">Open downloads <span>&#8594;</span></a></article>
+      <article class="plan featured"><p class="index">02 / ENTERPRISE LICENSE</p><h2>Enterprise</h2>
         <!-- service --><fieldset class="switch"><legend>Billing interval</legend><label><input type="radio" name="interval" value="monthly" checked> Monthly</label><label><input type="radio" name="interval" value="annual"> Annual</label></fieldset>
         <p class="price" id="price">Contact sales</p><p class="note" id="price-note">Per enrolled machine</p>
         <!-- /service -->
@@ -218,7 +218,7 @@ refresh_on_reconnect   ok</code></pre>
       </nav>
       <div class="prose">
         <article id="local"><h2>Your first workspace</h2>
-          <p>These examples use the development CLI. Until <a href="/download">public builds</a> are available, you can <a href="/#workspace">try the Atlas demo</a> in your browser.</p>
+          <p>These examples use the development CLI. Download the public build or <a href="/#workspace">try the Atlas demo</a> in your browser.</p>
           <p>On the machine with your Git checkout, start the daemon and register your repository. Replace the sample path with its absolute path.</p>
           <pre><code>pilsner daemon start
 pilsner workspace create /absolute/path/to/atlas
@@ -242,8 +242,8 @@ pilsner logs AGENT_ID --tail 20</code></pre>
     </div>
   </section>
   <section data-page="/download" hidden class="subpage shell">
-    <header class="page-head"><p class="eyebrow"><span></span> BUILDS / 04</p><h1>Bring it local<span class="period">.</span></h1><p class="intro">Published Community builds and their checksums appear here. Enterprise customers can download a license from their account.</p></header>
-    <div class="release-list" id="releases"><p class="inset">This preview has no published downloads.</p></div><!-- service --><a class="button ghost" href="/account">Open billing account <span>&#8594;</span></a><!-- /service -->
+    <header class="page-head"><p class="eyebrow"><span></span> BUILDS / 04</p><h1>Bring it local<span class="period">.</span></h1><p class="intro">Published Pilsner builds and their checksums appear here. Enterprise customers can download a license from their account.</p></header>
+    <div class="release-list" id="releases"><p class="inset">The public release catalog is being refreshed.</p></div><!-- service --><a class="button ghost" href="/account">Open billing account <span>&#8594;</span></a><!-- /service -->
     <div class="prose release-help">
       <article><h2>Before you install.</h2><p>Choose a build for the machine that will run the agents. Have Git, a checkout, and a signed-in coding tool ready there. You can <a href="/#workspace">try the workspace demo</a> without installing anything.</p></article>
       <article><h2>Verify a download.</h2><p>When a build is available, compare the full SHA-256 value beside the download with the result for your local file. Replace <code>FILENAME</code> with the path to the package.</p>
@@ -317,6 +317,7 @@ Get-FileHash FILENAME -Algorithm SHA256</code></pre>
         <a href="/security">Security</a>
         <a href="/changelog">Changelog</a>
         <a href="/privacy">Privacy</a>
+        <a href="https://x.com/pilsner_ai" rel="me noopener" target="_blank">X / @pilsner_ai</a>
       </nav>
     </div>
     <div class="footer-base">

@@ -69,7 +69,7 @@ async function main() {
           await page.getByText("Annual", {exact:true}).click();
           assert(await page.getByRole("button", {name:"Continue to Stripe"}).isDisabled());
         } else if (path === "/download") {
-          assert(await page.getByText("This preview has no published downloads.").isVisible());
+          assert(await page.getByText("The public release catalog is being refreshed.").isVisible());
         } else if (path === "/account") {
           await page.locator("#login").getByLabel("Billing access key").fill(fixture.access_key);
           await page.getByRole("button",{name:"Check account"}).click();

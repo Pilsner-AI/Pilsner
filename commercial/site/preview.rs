@@ -55,7 +55,7 @@ fn page(route: &str, next: &str) -> String {
         result = result.replace("<h2>Enterprise</h2>", "<h2>Enterprise</h2><p>Licensed per enrolled machine. Pricing will be announced before launch.</p>");
     }
     let (title, description) = guide.map(|g| (g.title, g.description)).unwrap_or(match route {
-        "/pricing" => ("Editions", "Compare Community and Enterprise, and see how enrolled machines count toward a license."),
+        "/pricing" => ("Editions", "Compare Pilsner and Enterprise licensing, and see how enrolled machines count toward a license."),
         "/docs" => ("Documentation", "Start a workspace, run an agent, and manage Pilsner on your own machines."),
         "/download" => ("Downloads", "Check the Pilsner release catalog and verify a downloaded build."),
         _ => ("One workspace for your coding agents", "Run coding agents in parallel on your own machines. Give each task a separate Git worktree and review changes together in Pilsner."),
@@ -216,7 +216,7 @@ fn main() -> io::Result<()> {
             );
             html.insert_str(html.find("<title>").unwrap(), &tags);
             if !catalog.has_stable() {
-                html = html.replace("<div class=\"hero-copy shell\">", "<div class=\"hero-copy shell\"><p class=\"eyebrow\">Developer preview &middot; Public builds coming soon</p>");
+                html = html.replace("<div class=\"hero-copy shell\">", "<div class=\"hero-copy shell\"><p class=\"eyebrow\">Public release &middot; Download Pilsner today</p>");
             }
         } else {
             html = offline_links(&html, slug).replace(
