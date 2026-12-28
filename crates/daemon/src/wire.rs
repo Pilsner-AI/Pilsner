@@ -784,6 +784,29 @@ async fn handle(
         session_frame(typ, payload)
     };
     match kind {
+        "workspace.collaboration.snapshot.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let workspace_id = m["workspaceId"]
+                .as_str()
+                .context("missing collaboration workspace ID")?
+                .to_owned();
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as i64;
+            let result = h
+                .db
+                .call(move |db| {
+                    Ok(json!({
+                        "workspaceId": workspace_id,
+                        "revision": 0,
+                        "memberships": serde_json::to_value(db.collaboration_memberships(&workspace_id)?)?,
+                        "presence": serde_json::to_value(db.collaboration_presence(&workspace_id, now_ms)?)?,
+                    }))
+                })
+                .await?;
+            Ok(frame("workspace.collaboration.snapshot.response", result))
+        }
         "update_agent_request" => {
             let request = m.clone();
             let result =
