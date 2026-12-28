@@ -1,6 +1,6 @@
 # Release readiness
 
-The current source head is `d76146b0`. The public beta website and both
+The synchronized `main` branch is the current source head. The public beta website and both
 repositories are synchronized. Distribution rehearsal, Android QR geometry,
 canceled-plan persistence and Claude permission steering now have current
 evidence. Stable publication remains closed: Android camera redemption, iOS
