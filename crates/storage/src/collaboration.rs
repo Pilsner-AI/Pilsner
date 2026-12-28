@@ -6,7 +6,7 @@ use pilsner_domain::collaboration::{
     CollaborationActionReceipt, CollaborationAuditEvent, CollaborationComment, CollaborationRole,
     CollaborationSubjectKind, PresenceLease, WorkspaceInvite, WorkspaceMembership,
 };
-use rusqlite::{TransactionBehavior, params};
+use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 
 fn role_text(role: CollaborationRole) -> &'static str {
@@ -48,6 +48,91 @@ fn subject_kind(value: String) -> rusqlite::Result<CollaborationSubjectKind> {
 }
 
 impl Store {
+    pub fn accept_collaboration_invite(
+        &mut self,
+        token: &str,
+        subject_id: &str,
+        subject_kind: CollaborationSubjectKind,
+        accepted_at: &str,
+    ) -> Result<WorkspaceMembership> {
+        ensure!(
+            !token.is_empty() && !subject_id.is_empty(),
+            "invite redemption requires a token and subject"
+        );
+        let digest = base16ct::lower::encode_string(&Sha256::digest(token.as_bytes()));
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let invite = tx.query_row(
+            "SELECT id,workspace_id,role,expires_at FROM collaboration_invites
+             WHERE token_digest=?1 AND accepted_at IS NULL AND revoked_at IS NULL",
+            [digest],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    role(row.get(2)?)?,
+                    row.get::<_, String>(3)?,
+                ))
+            },
+        )?;
+        ensure!(
+            invite.3.as_str() > accepted_at,
+            "collaboration invite expired"
+        );
+        let existing: Option<(i64, bool)> = tx
+            .query_row(
+                "SELECT revision,revoked FROM collaboration_memberships WHERE workspace_id=?1 AND subject_id=?2",
+                params![invite.1, subject_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        ensure!(
+            existing.is_none_or(|(_, revoked)| revoked),
+            "subject already has an active membership"
+        );
+        let membership = WorkspaceMembership {
+            id: pilsner_domain::id("member"),
+            workspace_id: invite.1.clone(),
+            subject_id: subject_id.to_owned(),
+            subject_kind,
+            role: invite.2,
+            revision: 1,
+            created_at: accepted_at.to_owned(),
+            updated_at: accepted_at.to_owned(),
+            expires_at: None,
+            revoked: false,
+        };
+        tx.execute(
+            "INSERT INTO collaboration_memberships
+             (id,workspace_id,subject_id,subject_kind,role,revision,created_at,updated_at,expires_at,revoked)
+             VALUES(?1,?2,?3,?4,?5,1,?6,?6,NULL,0)",
+            params![
+                membership.id,
+                membership.workspace_id,
+                membership.subject_id,
+                match subject_kind { CollaborationSubjectKind::Person => "person", CollaborationSubjectKind::Agent => "agent", CollaborationSubjectKind::Device => "device" },
+                role_text(membership.role),
+                accepted_at,
+            ],
+        )?;
+        tx.execute(
+            "UPDATE collaboration_invites SET accepted_at=?2 WHERE id=?1 AND accepted_at IS NULL AND revoked_at IS NULL",
+            params![invite.0, accepted_at],
+        )?;
+        insert_audit(
+            &tx,
+            &membership.workspace_id,
+            subject_id,
+            "invite.accept",
+            1,
+            accepted_at,
+            Some(subject_id),
+        )?;
+        tx.commit()?;
+        Ok(membership)
+    }
+
     pub fn collaboration_membership(
         &self,
         workspace_id: &str,
@@ -665,6 +750,51 @@ mod tests {
         assert_eq!(
             store.collaboration_action_receipt(&workspace.id, "once")?,
             Some(receipt)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn invite_redemption_creates_membership_once() -> Result<()> {
+        let dir = tempdir()?;
+        let mut store = Store::open(&dir.path().join("host.sqlite"))?;
+        let project = store.register("/tmp/roam-invite", "Roam", false)?;
+        let workspace = store.create_workspace(
+            "workspace-create",
+            Workspace {
+                id: id("wks"),
+                project_id: project.id,
+                name: "Invite".into(),
+                cwd: "/tmp/roam-invite".into(),
+                kind: "local".into(),
+                archived: false,
+                background: false,
+            },
+        )?;
+        let invite = store.create_collaboration_invite(
+            &workspace.id,
+            "owner",
+            CollaborationRole::Participant,
+            "invite-token",
+            "2026-12-28T00:00:00Z",
+            "2026-12-29T00:00:00Z",
+        )?;
+        let member = store.accept_collaboration_invite(
+            "invite-token",
+            "mira",
+            CollaborationSubjectKind::Person,
+            "2026-12-28T01:00:00Z",
+        )?;
+        assert_eq!(member.role, invite.role);
+        assert!(
+            store
+                .accept_collaboration_invite(
+                    "invite-token",
+                    "mira-2",
+                    CollaborationSubjectKind::Person,
+                    "2026-12-28T01:01:00Z"
+                )
+                .is_err()
         );
         Ok(())
     }

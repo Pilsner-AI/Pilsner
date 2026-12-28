@@ -830,6 +830,39 @@ async fn handle(
                 result,
             ))
         }
+        "workspace.collaboration.invite.accept.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let actor_id = collaboration_actor_id(principal, capabilities)?;
+            let subject_id = m["subjectId"]
+                .as_str()
+                .context("missing collaboration subject ID")?
+                .to_owned();
+            if !capabilities.local_owner {
+                anyhow::ensure!(
+                    subject_id == actor_id,
+                    "invite subject does not match authenticated principal"
+                );
+            }
+            let subject_kind = collaboration_subject_kind(
+                m["subjectKind"]
+                    .as_str()
+                    .context("missing collaboration subject kind")?,
+            )?;
+            let token = m["invitation"]
+                .as_str()
+                .context("missing collaboration invitation")?
+                .to_owned();
+            let accepted_at = chrono::Utc::now().to_rfc3339();
+            let membership =
+                h.db.call(move |db| {
+                    db.accept_collaboration_invite(&token, &subject_id, subject_kind, &accepted_at)
+                })
+                .await?;
+            Ok(frame(
+                "workspace.collaboration.invite.accept.response",
+                json!({"membership": membership}),
+            ))
+        }
         "workspace.collaboration.presence.update.request" => {
             principal.check(h.policy.as_ref(), kind, m)?;
             let mut lease: pilsner_domain::collaboration::PresenceLease =
@@ -1767,6 +1800,17 @@ fn collaboration_role(value: &str) -> Result<pilsner_domain::collaboration::Coll
         "admin" => Ok(pilsner_domain::collaboration::CollaborationRole::Admin),
         "agent" => Ok(pilsner_domain::collaboration::CollaborationRole::Agent),
         _ => anyhow::bail!("invalid collaboration role"),
+    }
+}
+
+fn collaboration_subject_kind(
+    value: &str,
+) -> Result<pilsner_domain::collaboration::CollaborationSubjectKind> {
+    match value {
+        "person" => Ok(pilsner_domain::collaboration::CollaborationSubjectKind::Person),
+        "agent" => Ok(pilsner_domain::collaboration::CollaborationSubjectKind::Agent),
+        "device" => Ok(pilsner_domain::collaboration::CollaborationSubjectKind::Device),
+        _ => anyhow::bail!("invalid collaboration subject kind"),
     }
 }
 

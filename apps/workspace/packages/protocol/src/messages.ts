@@ -111,6 +111,8 @@ import {
   WorkspaceCollaborationCommentCreateResponseSchema,
   WorkspaceCollaborationCommentsListRequestSchema,
   WorkspaceCollaborationCommentsListResponseSchema,
+  WorkspaceCollaborationInviteAcceptRequestSchema,
+  WorkspaceCollaborationInviteAcceptResponseSchema,
 } from "./collaboration.js";
 export * from "./collaboration.js";
 import { defineSyncCollectionSchemas } from "./sync/schemas.js";
@@ -4077,6 +4079,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceCollaborationActionRequestSchema,
   WorkspaceCollaborationCommentCreateRequestSchema,
   WorkspaceCollaborationCommentsListRequestSchema,
+  WorkspaceCollaborationInviteAcceptRequestSchema,
   DaemonClientsListRequestSchema,
   HostsListRequestSchema,
   HostsProbeRequestSchema,
@@ -8626,6 +8629,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceCollaborationActionResponseSchema,
   WorkspaceCollaborationCommentCreateResponseSchema,
   WorkspaceCollaborationCommentsListResponseSchema,
+  WorkspaceCollaborationInviteAcceptResponseSchema,
   DaemonClientsListResponseSchema,
   DaemonClientsChangedSchema,
   HostsListResponseSchema,

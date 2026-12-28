@@ -86,6 +86,17 @@ export const WorkspaceCollaborationInviteCreateResponseSchema = z.object({
     expiresAt: z.string(),
   }),
 });
+export const WorkspaceCollaborationInviteAcceptRequestSchema = z.object({
+  type: z.literal("workspace.collaboration.invite.accept.request"),
+  requestId: z.string(),
+  invitation: z.string().min(1),
+  subjectId: z.string().min(1),
+  subjectKind: CollaborationSubjectKindSchema,
+});
+export const WorkspaceCollaborationInviteAcceptResponseSchema = z.object({
+  type: z.literal("workspace.collaboration.invite.accept.response"),
+  payload: z.object({ requestId: z.string(), membership: CollaborationMembershipSchema }),
+});
 
 export const WorkspaceCollaborationMembershipUpdateRequestSchema = z.object({
   type: z.literal("workspace.collaboration.membership.update.request"),

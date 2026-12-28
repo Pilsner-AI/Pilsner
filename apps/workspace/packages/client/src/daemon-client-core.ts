@@ -3964,6 +3964,23 @@ export class DaemonClientCore {
     });
   }
 
+  async acceptCollaborationInvite(input: {
+    invitation: string;
+    subjectId: string;
+    subjectKind: "person" | "agent" | "device";
+    requestId?: string;
+  }): Promise<{ requestId: string; membership: CollaborationMembership }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.collaboration.invite.accept.response">({
+      requestId: input.requestId,
+      message: {
+        type: "workspace.collaboration.invite.accept.request",
+        invitation: input.invitation,
+        subjectId: input.subjectId,
+        subjectKind: input.subjectKind,
+      },
+    });
+  }
+
   async updateCollaborationMembership(
     input: {
       workspaceId: string;
