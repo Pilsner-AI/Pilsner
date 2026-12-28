@@ -40,6 +40,7 @@ mod rewind;
 mod scheduled_runs;
 pub use rewind::{Rewind, RewindOutcome, retirement_suffix};
 mod checkout_edits;
+mod collaboration;
 mod creations;
 pub use creations::CreationClaim;
 mod search;

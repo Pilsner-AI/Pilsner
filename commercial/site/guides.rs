@@ -106,6 +106,12 @@ pub const GUIDES: &[Guide] = &[
         body: include_str!("self-hosting.html"),
     },
     Guide {
+        path: "/roam",
+        title: "Pilsner Roam collaboration",
+        description: "Share a coding workspace with people and agents, choose clear roles, and continue from anywhere.",
+        body: include_str!("roam.html"),
+    },
+    Guide {
         path: "/hub",
         title: "Hub automation",
         description: "Take a repeatable code review from a local prompt to a self-hosted Hub workflow with a recorded outcome.",

@@ -1,5 +1,13 @@
 # Decisions
 
+- 2026-12-28: Build Pilsner Roam as a first-class collaboration layer before
+  the remaining stable-release closure. Community workspaces use Viewer,
+  Participant, Editor, Admin and Agent roles; Enterprise policy can cap those
+  capabilities. Hosted Remote is a paid add-on, while direct, SSH, VPN and
+  self-hosted relay remain independently available. Arbitrary generated app
+  surfaces are deferred until the rest of the product and release work is
+  complete.
+
 - 2026-12-28: Use one public Pilsner release repository at
   `Pilsner-AI/Pilsner`; keep `Pilsner-Private` private for development. Publish
   one product and one release stream. Enterprise capabilities are unlocked by a

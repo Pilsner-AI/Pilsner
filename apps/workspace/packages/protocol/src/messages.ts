@@ -93,6 +93,21 @@ export {
   type NotificationPreferencesInput,
 } from "./notification-preferences.js";
 import { z } from "zod";
+import {
+  WorkspaceCollaborationActionRequestSchema,
+  WorkspaceCollaborationActionResponseSchema,
+  WorkspaceCollaborationChangedSchema,
+  WorkspaceCollaborationInviteCreateRequestSchema,
+  WorkspaceCollaborationInviteCreateResponseSchema,
+  WorkspaceCollaborationMembershipRevokeRequestSchema,
+  WorkspaceCollaborationMembershipResponseSchema,
+  WorkspaceCollaborationMembershipUpdateRequestSchema,
+  WorkspaceCollaborationPresenceUpdateRequestSchema,
+  WorkspaceCollaborationSnapshotRequestSchema,
+  WorkspaceCollaborationSnapshotResponseSchema,
+  WorkspaceCollaborationSubscribeRequestSchema,
+} from "./collaboration.js";
+export * from "./collaboration.js";
 import { defineSyncCollectionSchemas } from "./sync/schemas.js";
 import { TerminalActivitySchema } from "./terminal-activity.js";
 import { CLIENT_CAPS } from "./client-capabilities.js";
@@ -4048,6 +4063,13 @@ export const SubscriptionReleaseResponseSchema = z.object({
 });
 
 export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
+  WorkspaceCollaborationSnapshotRequestSchema,
+  WorkspaceCollaborationSubscribeRequestSchema,
+  WorkspaceCollaborationInviteCreateRequestSchema,
+  WorkspaceCollaborationMembershipUpdateRequestSchema,
+  WorkspaceCollaborationMembershipRevokeRequestSchema,
+  WorkspaceCollaborationPresenceUpdateRequestSchema,
+  WorkspaceCollaborationActionRequestSchema,
   DaemonClientsListRequestSchema,
   HostsListRequestSchema,
   HostsProbeRequestSchema,
@@ -8589,6 +8611,11 @@ export const AgentSkillsImportLegacySelectionResponseSchema = z.object({
 });
 
 export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
+  WorkspaceCollaborationSnapshotResponseSchema,
+  WorkspaceCollaborationChangedSchema,
+  WorkspaceCollaborationInviteCreateResponseSchema,
+  WorkspaceCollaborationMembershipResponseSchema,
+  WorkspaceCollaborationActionResponseSchema,
   DaemonClientsListResponseSchema,
   DaemonClientsChangedSchema,
   HostsListResponseSchema,

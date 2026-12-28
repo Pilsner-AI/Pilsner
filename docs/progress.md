@@ -1,5 +1,16 @@
 # Integration evidence
 
+## 2026-12-28 UTC: Roam collaboration foundation
+
+- Added Rust domain roles and capability checks for Viewer, Participant, Editor,
+  Admin and Agent identities.
+- Added host schema 35 for workspace memberships, invites, expiring presence,
+  and collaboration audit events, with storage round-trip coverage.
+- Added versioned collaboration request/response contracts for snapshots,
+  subscriptions, invites, membership changes, presence and scoped actions.
+- Added the initial `/roam` product page and self-hosting/role documentation.
+  Static site analytics and contact tests pass across 60 pages.
+
 ## 2026-12-28 UTC: current head and release checks
 
 - Private and public `main` are synchronized; the private
