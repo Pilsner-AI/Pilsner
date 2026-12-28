@@ -48,6 +48,9 @@ and author. Editor and agent roles can submit `queue_prompt`, `steer`,
 workspace membership, bounded to the requested agent, and recorded under its
 idempotency key so reconnects return the original receipt instead of executing
 the same collaboration request twice.
+Invites are single-use and expire at redemption. Accepting one creates the
+membership and its audit event in the same SQLite transaction; a second
+redemption fails without creating another membership.
 
 ## Product boundary
 

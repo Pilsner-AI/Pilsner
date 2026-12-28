@@ -4359,6 +4359,9 @@ Local collaboration storage now includes comments and idempotent scoped-action
 receipts, with daemon handlers enforcing participant/editor capabilities before
 writing either record. Protocol validators and typed client methods cover
 comment creation and listing; the focused storage test passes.
+Invite redemption now atomically creates the membership and audit event,
+rejects expired or reused tokens, and exposes a typed client/daemon request
+path.
 The current source also passed the owner pairing QR browser journey at the
 default and 320px compact viewport. A release-profile Linux candidate was
 rebuilt from the synchronized source; its archive is
