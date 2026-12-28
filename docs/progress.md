@@ -4352,6 +4352,9 @@ pre-existing unrelated errors in the rewind helper and turn-collapse model.
 The Hub now persists organization-backed memberships for SQLite and PostgreSQL,
 exposes list/upsert/revoke endpoints with `configure`/`projects:read` scope
 checks, and applies the same optimistic revision and audit rules.
+The hosted Remote crate now includes a content-blind channel router with device
+revocation, ticket replay rejection, bounded queues, and per-channel frame
+limits; opaque-frame and fail-closed tests pass.
 
 Run the locked checks in README.md, then the host, index, pairing and SSH Python
 journeys with the built CLI as their only argument. For browser testing use Node

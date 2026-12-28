@@ -35,6 +35,11 @@ silently overwrite another administrator's change. Revocation is durable and
 every membership mutation appends an audit record. SQLite and PostgreSQL Hub
 deployments use the same schema and migration version.
 
+The hosted Remote service uses the `pilsner-remote` channel router around these
+same tickets. It registers and revokes devices, rejects ticket replay, bounds
+per-channel queues and frame rates, and forwards opaque encrypted frames only.
+It never parses or stores timeline, prompt, file, terminal, or provider content.
+
 ## Product boundary
 
 Roam collaboration is coding-first: shared workspaces, comments, presence,
