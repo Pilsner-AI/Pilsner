@@ -79,6 +79,13 @@ elif args == ["api", "--hostname", "github.com", "--method", "POST", "--input", 
         "pullRequest":{"number":9,"baseRefName":"main","headRefName":"topic","headRefOid":head(),
         "mergeStateStatus":"BLOCKED","autoMergeRequest":None,"viewerCanEnableAutoMerge":True,
         "isMergeQueueEnabled":False,"isInMergeQueue":False}}}})
+elif args == ["api repos/" + repo] or args[:2] == ["api", "repos"]:
+    # GitHub App installation tokens have no user identity for `gh auth
+    # status`; the forge client probes the scoped repository endpoint instead.
+    assert args in (["api repos/" + repo], ["api", "repos", repo])
+    if Path("forge-unauth").exists():
+        fail()
+    emit({"full_name": repo, "private": True})
 elif args[:5] == ["api", "--hostname", "github.com", "--method", "GET"]:
     assert len(args) == 6, args
     if Path("forge-fail").exists():
@@ -286,9 +293,12 @@ def exercise(binary, root):
                 assert read(wire, method, repo)["error"]
         assert seen == len(calls()), "Network opt-out started a forge tool"
     assert PRIVATE not in host.log.read_text(), "Daemon logs exposed private forge data"
-    assert all(args[0] in ("auth", "pr", "api") and
-               (args[0] != "api" or args[4] == "GET" or
-                args[4:] == ["POST", "--input", "-", "graphql"]) for args in calls())
+    assert all(
+        (args[0] in ("auth", "pr", "api") or args[0].startswith("api repos/"))
+        and (args[0] != "api" or args[0].startswith("api repos/") or args[1:2] == ["repos"]
+             or args[4] == "GET" or args[4:] == ["POST", "--input", "-", "graphql"])
+        for args in calls()
+    )
     print("PASS: six forge reads with local credentials, repository checks, and network opt-out")
 
 
