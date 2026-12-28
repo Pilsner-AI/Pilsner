@@ -60,7 +60,7 @@ pub const GUIDES: &[Guide] = &[
     Guide {
         path: "/changelog",
         title: "Changelog",
-        description: "Follow Pilsner development releases, qualification evidence, compatibility notes and upcoming packages.",
+        description: "Follow Pilsner releases, qualification evidence, compatibility notes and upcoming packages.",
         body: include_str!("changelog.html"),
     },
     Guide {
@@ -150,7 +150,7 @@ pub const GUIDES: &[Guide] = &[
     Guide {
         path: "/compare/conductor",
         title: "Pilsner vs Conductor",
-        description: "Choose between Conductor's Mac and cloud workspaces and a Pilsner development host you operate yourself.",
+        description: "Choose between Conductor's Mac and cloud workspaces and a Pilsner host you operate yourself.",
         body: include_str!("articles/compare/conductor.html"),
     },
     Guide {

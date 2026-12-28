@@ -120,20 +120,33 @@ impl Catalog {
             return html;
         }
         let mut rows = String::new();
+        let beta_only = self.stable.is_none() && self.beta.is_some();
         if self.beta.is_some() {
-            rows.push_str(r#"<nav class="channels" aria-label="Release channel"><a href="?" aria-current="page">Stable</a><a href="?channel=beta">Beta</a></nav>"#);
+            if beta_only {
+                rows.push_str(r#"<nav class="channels" aria-label="Release channel"><a href="?channel=beta" aria-current="page">Beta</a></nav>"#);
+            } else {
+                rows.push_str(r#"<nav class="channels" aria-label="Release channel"><a href="?" aria-current="page">Stable</a><a href="?channel=beta">Beta</a></nav>"#);
+            }
         }
-        rows.push_str(r#"<section data-release="stable" aria-label="Stable releases">"#);
+        rows.push_str(if beta_only {
+            r#"<section data-release="stable" aria-label="Stable releases" hidden>"#
+        } else {
+            r#"<section data-release="stable" aria-label="Stable releases">"#
+        });
         if let Some(stable) = &self.stable {
             stable.render(&mut rows, "Stable", history);
         } else {
             rows.push_str(
-                r#"<p class="inset">The first stable release is still in development.</p>"#,
+                r#"<p class="inset">Stable qualification is in progress. The public beta below is ready to install.</p>"#,
             );
         }
         rows.push_str("</section>");
         if let Some(beta) = &self.beta {
-            rows.push_str(r#"<section data-release="beta" aria-label="Beta releases" hidden>"#);
+            rows.push_str(if beta_only {
+                r#"<section data-release="beta" aria-label="Beta releases">"#
+            } else {
+                r#"<section data-release="beta" aria-label="Beta releases" hidden>"#
+            });
             beta.render(&mut rows, "Beta", history);
             rows.push_str("</section>");
         }

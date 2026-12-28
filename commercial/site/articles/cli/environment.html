@@ -13,7 +13,7 @@
     <div class="prose">
       <article id="cli-environment-set">
         <h2>Set the values at launch.</h2>
-        <p>Say the Atlas test helper reads <code>ATLAS_REGION</code> and <code>ATLAS_PREVIEW</code> to choose sample data. In a development build, set <code>WORKSPACE_ID</code> to the Atlas ID from <code>pilsner workspace list</code> and run this from your own shell on the host. These flags set environment variables for the provider process; Atlas will only use them if its code reads them.</p>
+        <p>Say the Atlas test helper reads <code>ATLAS_REGION</code> and <code>ATLAS_PREVIEW</code> to choose sample data. In the public beta, set <code>WORKSPACE_ID</code> to the Atlas ID from <code>pilsner workspace list</code> and run this from your own shell on the host. These flags set environment variables for the provider process; Atlas will only use them if its code reads them.</p>
         <pre><code>pilsner --format json run --workspace "$WORKSPACE_ID" --provider codex \
   --env ATLAS_REGION=west --env ATLAS_PREVIEW=1 \
   "Check which sample map Atlas uses in preview mode. Do not edit files."</code></pre>

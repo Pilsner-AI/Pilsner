@@ -1,5 +1,21 @@
 # Integration evidence
 
+## 2026-12-28 UTC: public beta website refresh
+
+- The website now presents the public `v0.2.0-beta.3` beta as the primary
+  download channel. When no stable release exists, the beta is visible by
+  default rather than hidden behind a query parameter; stable qualification is
+  labeled as in progress.
+- Homepage, guides, comparisons, changelog and provider articles now describe
+  the public beta and the single Pilsner product with Enterprise capabilities
+  unlocked by licensing.
+- The production Worker was deployed as `bef34954-5dc3-4348-9073-f972db705baa`
+  from the verified Meshify build at `pilsner.app` and `www.pilsner.app`.
+- Rust exporter compilation, Wrangler dry run, analytics policy checks and
+  HTTPS checks passed. Browser automation was unavailable in this shell because
+  the Playwright module is not installed; the existing site browser evidence
+  remains unchanged.
+
 ## 2026-12-28 UTC: public beta launch
 
 - `Pilsner-AI/Pilsner` is public at https://github.com/Pilsner-AI/Pilsner.

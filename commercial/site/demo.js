@@ -99,11 +99,13 @@ const examples = [
 const byId = (id) => document.getElementById(id);
 const betaRelease = document.querySelector('[data-release="beta"]');
 if (betaRelease && new URLSearchParams(location.search).get("channel") === "beta") {
-  document.querySelector('[data-release="stable"]').hidden = true;
+  const stableRelease = document.querySelector('[data-release="stable"]');
+  if (stableRelease) stableRelease.hidden = true;
   betaRelease.hidden = false;
   const channels = byId("releases").querySelectorAll(".channels a");
-  channels[0].removeAttribute("aria-current");
-  channels[1].setAttribute("aria-current", "page");
+  channels.forEach((channel) => channel.removeAttribute("aria-current"));
+  const betaChannel = [...channels].find((channel) => channel.textContent.trim() === "Beta");
+  betaChannel?.setAttribute("aria-current", "page");
 }
 let active = examples[0];
 let selectedFile = 0;
