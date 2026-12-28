@@ -26,22 +26,22 @@
     "@react-native-gpui/svg": "https://github.com/getpaseo/react-native-gpui/releases/download/paseo-10/react-native-gpui-svg-15.15.0-alpha.1.tgz",
     "@react-native-gpui/v8": "https://github.com/getpaseo/react-native-gpui/releases/download/paseo-10/react-native-gpui-v8-0.87.0-alpha.0.tgz",
     "@react-native-gpui/worklets": "https://github.com/getpaseo/react-native-gpui/releases/download/paseo-10/react-native-gpui-worklets-0.13.0-alpha.1.tgz",
-    "@react-native/assets-registry": "0.87.1",
-    "react": "19.2.3",
-    "react-native": "0.87.1",
-    "react-native-gesture-handler": "3.3.0",
+    "@react-native/assets-registry": "0.88.2",
+    "react": "19.3.1",
+    "react-native": "0.89.1",
+    "react-native-gesture-handler": "3.5.2",
     "react-native-reanimated": "https://github.com/ammarahm-ed/react-native-reanimated/releases/download/4.7.1-desktop.1/react-native-reanimated-4.7.1.tgz",
-    "react-native-safe-area-context": "5.10.1",
-    "react-native-screens": "4.28.0",
-    "react-native-svg": "15.15.5",
+    "react-native-safe-area-context": "5.11.1",
+    "react-native-screens": "4.31.0",
+    "react-native-svg": "15.16.2",
     "react-native-worklets": "https://github.com/ammarahm-ed/react-native-reanimated/releases/download/worklets-0.13.0-desktop.1/react-native-worklets-0.13.0.tgz"
   },
   "devDependencies": {
     "@react-native-community/cli": "20.2.0",
     "@react-native-gpui/cli": "https://github.com/getpaseo/react-native-gpui/releases/download/paseo-10/react-native-gpui-cli-0.87.0-alpha.5.tgz",
     "@react-native-gpui/driver": "https://github.com/getpaseo/react-native-gpui/releases/download/paseo-10/react-native-gpui-driver-0.87.0-alpha.0.tgz",
-    "@react-native/babel-preset": "0.87.1",
-    "@react-native/metro-config": "0.87.1",
+    "@react-native/babel-preset": "0.89.1",
+    "@react-native/metro-config": "0.89.1",
     "typescript": "5.9.3"
   }
 }
