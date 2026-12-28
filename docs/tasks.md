@@ -7,6 +7,7 @@ Keep completed evidence in [progress](progress.md), release dependencies in
 
 | Task | State | Owner | Exit check or evidence |
 | --- | --- | --- | --- |
+| M0/M9 Community export | Verified locally | Coordinator | Independent export from `a401dc72653aa64225652c1468d2ddd1ef4e2cb9` passed exact file checks, 29 manifests and 172 offline journeys. See [evidence](evidence/community-current-a401dc72.md). |
 | M5 native Hub trigger retry | Verified locally | Coordinator | Codex, Claude, OpenCode, Pi and OMP native trigger cases passed after the bounded cold-start timeout was raised to 30 seconds. See [evidence](evidence/hub-trigger-native-current-20261228.md). |
 | M3 Codex permission steer | Codex verified locally | Coordinator | The real Codex browser case passed through plan rejection, reload, and stale decision refusal. The shared parity row still needs the Claude case. See [evidence](evidence/codex-permission-steer-20261227.md). |
 | M2 usage provider output bounds | Verified on runner | Coordinator | Bounded Antigravity stdout now returns the size refusal before child-exit races. 21 usage tests and 20 repeated oversized-output runs pass. GitHub Actions run `52132636919` passed route, core and result. See `docs/evidence/usage-antigravity-limit-20261227.md`. |

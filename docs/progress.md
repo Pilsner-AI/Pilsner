@@ -1,5 +1,12 @@
 # Integration evidence
 
+## 2026-12-28 UTC: independent Community export
+
+- The clean Community export from `a401dc72653aa64225652c1468d2ddd1ef4e2cb9`
+  verified 7,368 source files, 29 manifests and 172 offline journeys. The
+  complete rerun passed after an isolated retry of a transient Tailscale test
+  timeout. See [evidence](evidence/community-current-a401dc72.md).
+
 ## 2026-12-28 UTC: native Hub trigger retry
 
 - The Hub native trigger journey passed for Codex, Claude, OpenCode, Pi and
