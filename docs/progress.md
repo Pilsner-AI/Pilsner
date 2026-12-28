@@ -1,5 +1,25 @@
 # Integration evidence
 
+## 2026-12-28 UTC: public presentation, Community snapshot and release candidate
+
+- README polish now includes repository navigation, Rust-first/self-hosted
+  badges, product screenshots and a complete [harness import guide](imports.md).
+  The supported paths cover Paseo, T3 Code, Codex, OpenCode, Claude Code, Pi,
+  Oh My Pi, ACP, Copilot, Muse and a generic JSON/JSONL transcript fallback.
+- The current clean Community export from `5a02f428b961cf2121e7de957362b77afa939d9f`
+  contains 7,381 source files plus `SOURCE.sha256`. The independently checked
+  snapshot from the immediately preceding presentation commit passed 7,380
+  checksums, 29 manifests, the full Rust workspace and all 172 offline journeys;
+  the latest export adds README-only changes and was verified as a parentless
+  public snapshot (`4a9ccfcc7171abdd0440b20506272853028a3c1b`).
+- Website verification passed 58 public pages across five viewport widths and
+  production analytics policy across 59 pages. The Linux candidate from the
+  current commit passed package executable/legal checks with SHA-256
+  `1fcc74c693fe5106d893e8911b45e99aeb85eec2b07708565c9391e3dc978697`.
+- The production verifier remains intentionally closed: five parity rows and
+  current native, external-integration and commercial qualification records are
+  still required.
+
 ## 2026-12-28 UTC: public presentation and multi-harness import
 
 - Added the gold/brown Pilsner logo, desktop/mobile product screenshots and
