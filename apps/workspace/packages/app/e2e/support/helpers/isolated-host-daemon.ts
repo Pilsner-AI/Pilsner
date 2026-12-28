@@ -414,11 +414,14 @@ export async function startIsolatedHostDaemon(
         adapter: "claude-code",
         command: claudeBinary,
         models: [{ id: "haiku", label: "Haiku", isDefault: true }],
-        modes: [{
-          id: "bypassPermissions",
-          label: "Bypass permissions",
-          args: ["--permission-mode", "bypassPermissions"],
-        }],
+        modes: [
+          {
+            id: "bypassPermissions",
+            label: "Bypass permissions",
+            args: ["--permission-mode", "bypassPermissions"],
+          },
+          { id: "plan", label: "Plan", args: ["--permission-mode", "plan"] },
+        ],
         defaultModel: "haiku",
         defaultModeId: "bypassPermissions",
       };
