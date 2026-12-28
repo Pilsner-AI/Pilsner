@@ -9,7 +9,7 @@ import urllib.request
 
 from release_rehearsal import Refusal, Version
 
-REPO = "Pilsner-AI/Pilsner-Open"
+REPO = "Pilsner-AI/Pilsner-Open-Open"
 API = f"https://api.github.com/repos/{REPO}"
 RELEASES = f"https://github.com/{REPO}/releases"
 

@@ -12,7 +12,7 @@ whole team in one recoverable timeline.</p>
   <a href="https://pilsner.app">Website</a> ·
   <a href="https://pilsner.app/docs">Docs</a> ·
   <a href="https://pilsner.app/download">Downloads</a> ·
-  <a href="https://github.com/Pilsner-AI/Pilsner-Open/releases">Releases</a>
+  <a href="https://github.com/Pilsner-AI/Pilsner-Open-Open/releases">Releases</a>
 </p>
 
 <p align="center">
@@ -30,7 +30,7 @@ migration tools and shared client engine are Rust. The client layer uses React
 Native, Expo and Electron where platform presentation is the right tool.
 
 > **Current public release:** `0.2.0-beta.3`. Download it from the public
-> [release page](https://github.com/Pilsner-AI/Pilsner-Open/releases/tag/v0.2.0-beta.3).
+> [release page](https://github.com/Pilsner-AI/Pilsner-Open-Open/releases/tag/v0.2.0-beta.3).
 > Enterprise capabilities unlock in the same product with a valid license.
 
 ## Why Pilsner
