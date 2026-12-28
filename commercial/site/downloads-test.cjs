@@ -19,7 +19,7 @@ async function run() {
         await releases.getByRole("heading", { name: name + " " + version }).waitFor();
         assert.equal(await releases.locator(".release:visible").count(), 1);
         assert.equal(await releases.locator(".channels [aria-current]").innerText(), name);
-        const prefix = "https://github.com/Pilsner-AI/Pilsner/releases/";
+        const prefix = "https://github.com/Pilsner-AI/Pilsner-Open/releases/";
         const file = "pilsner-linux-x86_64-" + version + "-beefcafe.tar.gz";
         assert.equal(await releases.getByRole("link", { name: /Download pilsner-/ }).getAttribute("href"),
           prefix + "download/v" + version + "/" + file);
