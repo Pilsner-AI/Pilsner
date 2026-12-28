@@ -1,5 +1,15 @@
 # Integration evidence
 
+## 2026-12-28 UTC: source synchronized to both repositories
+
+- The public and private `main` branches now both point to `283b1ca2`
+  (`Present public beta on website`). The public repository remains the
+  release-facing checkout; the private repository remains the development
+  checkout.
+- The organization GitHub App issued repository-scoped write tokens for both
+  repositories. No personal GitHub CLI login or deploy-key write access was
+  used.
+
 ## 2026-12-28 UTC: public beta website refresh
 
 - The website now presents the public `v0.2.0-beta.3` beta as the primary
