@@ -9,6 +9,9 @@
   `CLAUDE_STEER_RECEIVED`, but the rejected plan card still did not render after
   the follow-up. The browser blocker remains open; the next investigation is
   the live timeline delivery/reconnect path rather than storage persistence.
+- Flushing resolved plan frames immediately in the viewed timeline owner did not
+  change the focused browser result. The pending plan and follow-up still pass,
+  while `timeline-plan-card` remains absent.
 
 ## 2026-12-28 UTC: native pairing follow-up
 
