@@ -8,6 +8,18 @@
   Native owner tile geometry, camera redemption and the iOS composer
   scenario remain open; this Linux slot has no Xcode simulator.
 
+## 2026-12-28 UTC: current distribution rehearsal
+
+- Rebuilt and packaged the Linux x86_64 candidate from `6d49fb9c`.
+  Two archives compared byte for byte. The beta.1 updater staged and
+  installed the rehearsal-signed beta.3 archive. Four signed updater tests
+  passed, including rollback with an authenticated worker. The public
+  beta download also matched its GitHub digest.
+- Consolidated the bilingual beta series and refreshed the app's bundled
+  notes, restoring the public catalog and release planning checks. See
+  [distribution evidence](evidence/distribution-rehearsal-20261228.md)
+  for the remaining native and stable release gates.
+
 ## 2026-12-28 UTC: source synchronized to both repositories
 
 - The public and private `main` branches now both point to `283b1ca2`
