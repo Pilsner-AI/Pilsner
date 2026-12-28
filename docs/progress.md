@@ -4355,6 +4355,10 @@ checks, and applies the same optimistic revision and audit rules.
 The hosted Remote crate now includes a content-blind channel router with device
 revocation, ticket replay rejection, bounded queues, and per-channel frame
 limits; opaque-frame and fail-closed tests pass.
+Local collaboration storage now includes comments and idempotent scoped-action
+receipts, with daemon handlers enforcing participant/editor capabilities before
+writing either record. Protocol validators and typed client methods cover
+comment creation and listing; the focused storage test passes.
 The current source also passed the owner pairing QR browser journey at the
 default and 320px compact viewport. A release-profile Linux candidate was
 rebuilt from the synchronized source; its archive is

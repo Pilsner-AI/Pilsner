@@ -3999,6 +3999,35 @@ export class DaemonClientCore {
     });
   }
 
+  async createCollaborationComment(input: {
+    workspaceId: string;
+    body: string;
+    anchorKind: "timeline" | "diff" | "file" | "terminal";
+    anchorId: string;
+    requestId?: string;
+  }): Promise<{ requestId: string; comment: import("@getpaseo/protocol/collaboration").CollaborationComment }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.collaboration.comment.create.response">({
+      requestId: input.requestId,
+      message: {
+        type: "workspace.collaboration.comment.create.request",
+        workspaceId: input.workspaceId,
+        body: input.body,
+        anchorKind: input.anchorKind,
+        anchorId: input.anchorId,
+      },
+    });
+  }
+
+  async listCollaborationComments(
+    workspaceId: string,
+    requestId?: string,
+  ): Promise<{ requestId: string; comments: import("@getpaseo/protocol/collaboration").CollaborationComment[] }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.collaboration.comments.list.response">({
+      requestId,
+      message: { type: "workspace.collaboration.comments.list.request", workspaceId },
+    });
+  }
+
   async createProjectDirectory(
     input: { parentPath: string; name: string },
     requestId?: string,

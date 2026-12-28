@@ -3,8 +3,8 @@
 use super::Store;
 use anyhow::{Result, ensure};
 use pilsner_domain::collaboration::{
-    CollaborationAuditEvent, CollaborationRole, CollaborationSubjectKind, PresenceLease,
-    WorkspaceInvite, WorkspaceMembership,
+    CollaborationActionReceipt, CollaborationAuditEvent, CollaborationComment, CollaborationRole,
+    CollaborationSubjectKind, PresenceLease, WorkspaceInvite, WorkspaceMembership,
 };
 use rusqlite::{TransactionBehavior, params};
 use sha2::{Digest, Sha256};
@@ -375,6 +375,102 @@ impl Store {
             })?
             .collect::<rusqlite::Result<_>>()?)
     }
+
+    pub fn create_collaboration_comment(
+        &mut self,
+        comment: &CollaborationComment,
+    ) -> Result<CollaborationComment> {
+        ensure!(
+            !comment.body.trim().is_empty(),
+            "comment body cannot be empty"
+        );
+        ensure!(comment.body.len() <= 16 * 1024, "comment body is too large");
+        self.0.execute(
+            "INSERT INTO collaboration_comments
+             (id,workspace_id,author_id,body,anchor_kind,anchor_id,created_at,updated_at,deleted)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,0)",
+            params![
+                comment.id,
+                comment.workspace_id,
+                comment.author_id,
+                comment.body,
+                comment.anchor_kind,
+                comment.anchor_id,
+                comment.created_at,
+                comment.updated_at,
+            ],
+        )?;
+        Ok(comment.clone())
+    }
+
+    pub fn collaboration_comments(&self, workspace_id: &str) -> Result<Vec<CollaborationComment>> {
+        let mut statement = self.0.prepare(
+            "SELECT id,workspace_id,author_id,body,anchor_kind,anchor_id,created_at,updated_at,deleted
+             FROM collaboration_comments WHERE workspace_id=?1 AND deleted=0 ORDER BY created_at,id",
+        )?;
+        Ok(statement
+            .query_map([workspace_id], |row| {
+                Ok(CollaborationComment {
+                    id: row.get(0)?,
+                    workspace_id: row.get(1)?,
+                    author_id: row.get(2)?,
+                    body: row.get(3)?,
+                    anchor_kind: row.get(4)?,
+                    anchor_id: row.get(5)?,
+                    created_at: row.get(6)?,
+                    updated_at: row.get(7)?,
+                    deleted: row.get(8)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn collaboration_action_receipt(
+        &self,
+        workspace_id: &str,
+        idempotency_key: &str,
+    ) -> Result<Option<CollaborationActionReceipt>> {
+        let mut statement = self.0.prepare(
+            "SELECT id,workspace_id,actor_id,agent_id,action,idempotency_key,status,created_at
+             FROM collaboration_action_receipts WHERE workspace_id=?1 AND idempotency_key=?2",
+        )?;
+        let mut rows = statement.query(params![workspace_id, idempotency_key])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        Ok(Some(CollaborationActionReceipt {
+            id: row.get(0)?,
+            workspace_id: row.get(1)?,
+            actor_id: row.get(2)?,
+            agent_id: row.get(3)?,
+            action: row.get(4)?,
+            idempotency_key: row.get(5)?,
+            status: row.get(6)?,
+            created_at: row.get(7)?,
+        }))
+    }
+
+    pub fn create_collaboration_action_receipt(
+        &mut self,
+        receipt: &CollaborationActionReceipt,
+    ) -> Result<CollaborationActionReceipt> {
+        self.0.execute(
+            "INSERT INTO collaboration_action_receipts
+             (id,workspace_id,actor_id,agent_id,action,idempotency_key,status,created_at)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+            params![
+                receipt.id,
+                receipt.workspace_id,
+                receipt.actor_id,
+                receipt.agent_id,
+                receipt.action,
+                receipt.idempotency_key,
+                receipt.status,
+                receipt.created_at,
+            ],
+        )?;
+        Ok(receipt.clone())
+    }
 }
 
 fn insert_audit(
@@ -522,6 +618,54 @@ mod tests {
         assert!(revoked.revoked);
         assert_eq!(store.collaboration_revision(&workspace.id)?, 3);
         assert_eq!(store.collaboration_audit(&workspace.id)?.len(), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn comments_and_action_receipts_are_idempotent_records() -> Result<()> {
+        let dir = tempdir()?;
+        let mut store = Store::open(&dir.path().join("host.sqlite"))?;
+        let project = store.register("/tmp/roam-content", "Roam", false)?;
+        let workspace = store.create_workspace(
+            "workspace-create",
+            Workspace {
+                id: id("wks"),
+                project_id: project.id,
+                name: "Content".into(),
+                cwd: "/tmp/roam-content".into(),
+                kind: "local".into(),
+                archived: false,
+                background: false,
+            },
+        )?;
+        let comment = CollaborationComment {
+            id: id("comment"),
+            workspace_id: workspace.id.clone(),
+            author_id: "mira".into(),
+            body: "Review this hunk".into(),
+            anchor_kind: "diff".into(),
+            anchor_id: "file:1".into(),
+            created_at: "2026-12-28T00:00:00Z".into(),
+            updated_at: "2026-12-28T00:00:00Z".into(),
+            deleted: false,
+        };
+        store.create_collaboration_comment(&comment)?;
+        assert_eq!(store.collaboration_comments(&workspace.id)?, vec![comment]);
+        let receipt = CollaborationActionReceipt {
+            id: id("action"),
+            workspace_id: workspace.id.clone(),
+            actor_id: "mira".into(),
+            agent_id: "agent-1".into(),
+            action: "queue_prompt".into(),
+            idempotency_key: "once".into(),
+            status: "accepted".into(),
+            created_at: "2026-12-28T00:00:00Z".into(),
+        };
+        store.create_collaboration_action_receipt(&receipt)?;
+        assert_eq!(
+            store.collaboration_action_receipt(&workspace.id, "once")?,
+            Some(receipt)
+        );
         Ok(())
     }
 }

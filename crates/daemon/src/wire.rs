@@ -994,6 +994,118 @@ async fn handle(
                 }),
             ))
         }
+        "workspace.collaboration.comment.create.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let workspace_id = m["workspaceId"]
+                .as_str()
+                .context("missing collaboration workspace ID")?
+                .to_owned();
+            let role = collaboration_role_for(h, principal, capabilities, &workspace_id).await?;
+            anyhow::ensure!(role.can_comment(), "commenting requires participant role");
+            let actor_id = collaboration_actor_id(principal, capabilities)?;
+            let now = chrono::Utc::now().to_rfc3339();
+            let comment = pilsner_domain::collaboration::CollaborationComment {
+                id: pilsner_domain::id("comment"),
+                workspace_id,
+                author_id: actor_id,
+                body: m["body"]
+                    .as_str()
+                    .context("missing comment body")?
+                    .to_owned(),
+                anchor_kind: m["anchorKind"]
+                    .as_str()
+                    .context("missing comment anchor kind")?
+                    .to_owned(),
+                anchor_id: m["anchorId"]
+                    .as_str()
+                    .context("missing comment anchor ID")?
+                    .to_owned(),
+                created_at: now.clone(),
+                updated_at: now,
+                deleted: false,
+            };
+            let stored =
+                h.db.call(move |db| db.create_collaboration_comment(&comment))
+                    .await?;
+            Ok(frame(
+                "workspace.collaboration.comment.create.response",
+                json!({"comment": stored}),
+            ))
+        }
+        "workspace.collaboration.comments.list.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let workspace_id = m["workspaceId"]
+                .as_str()
+                .context("missing collaboration workspace ID")?
+                .to_owned();
+            let _ = collaboration_role_for(h, principal, capabilities, &workspace_id).await?;
+            let comments =
+                h.db.call(move |db| db.collaboration_comments(&workspace_id))
+                    .await?;
+            Ok(frame(
+                "workspace.collaboration.comments.list.response",
+                json!({"comments": comments}),
+            ))
+        }
+        "workspace.collaboration.action.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let workspace_id = m["workspaceId"]
+                .as_str()
+                .context("missing collaboration workspace ID")?
+                .to_owned();
+            let role = collaboration_role_for(h, principal, capabilities, &workspace_id).await?;
+            anyhow::ensure!(role.can_run_agent(), "agent actions require editor role");
+            let actor_id = collaboration_actor_id(principal, capabilities)?;
+            let agent_id = m["agentId"]
+                .as_str()
+                .context("missing collaboration agent ID")?
+                .to_owned();
+            let action = m["action"]
+                .as_str()
+                .context("missing collaboration action")?
+                .to_owned();
+            anyhow::ensure!(
+                matches!(
+                    action.as_str(),
+                    "queue_prompt" | "steer" | "terminal" | "git"
+                ),
+                "invalid collaboration action"
+            );
+            let idempotency_key = m["idempotencyKey"]
+                .as_str()
+                .context("missing collaboration idempotency key")?
+                .to_owned();
+            let existing =
+                h.db.call({
+                    let workspace_id = workspace_id.clone();
+                    let idempotency_key = idempotency_key.clone();
+                    move |db| db.collaboration_action_receipt(&workspace_id, &idempotency_key)
+                })
+                .await?;
+            if let Some(receipt) = existing {
+                return Ok(frame(
+                    "workspace.collaboration.action.response",
+                    json!({"idempotencyKey": idempotency_key, "status": receipt.status, "receiptId": receipt.id}),
+                ));
+            }
+            let receipt = pilsner_domain::collaboration::CollaborationActionReceipt {
+                id: pilsner_domain::id("action"),
+                workspace_id,
+                actor_id,
+                agent_id,
+                action,
+                idempotency_key: idempotency_key.clone(),
+                status: "accepted".into(),
+                created_at: chrono::Utc::now().to_rfc3339(),
+            };
+            let stored =
+                h.db.call(move |db| db.create_collaboration_action_receipt(&receipt))
+                    .await?;
+            Ok(frame(
+                "workspace.collaboration.action.response",
+                json!({"idempotencyKey": idempotency_key, "status": stored.status, "receiptId": stored.id}),
+            ))
+        }
         "update_agent_request" => {
             let request = m.clone();
             let result =
