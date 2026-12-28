@@ -28,6 +28,24 @@ async function settled(scan: PairScanModel): Promise<void> {
 }
 
 describe("openPairScan", () => {
+  it("passes a native invitation to review once without importing it as a legacy link", () => {
+    const importConnectionLink = vi.fn();
+    const onNativeInvitation = vi.fn();
+    const onConnected = vi.fn();
+    const scan = openPairScan({ importConnectionLink, onNativeInvitation, onConnected });
+    const invitation = "pilsner-invite-v1.synthetic";
+
+    scan.scan("pilsner-invite-v1.invalid+/");
+    scan.scan(invitation);
+    scan.scan(invitation);
+    scan.close();
+    scan.scan(invitation);
+
+    expect(onNativeInvitation).toHaveBeenCalledExactlyOnceWith(invitation);
+    expect(importConnectionLink).not.toHaveBeenCalled();
+    expect(onConnected).not.toHaveBeenCalled();
+  });
+
   it("stops scanning after Cancel until the user scans again", async () => {
     const { scan, imports } = createScanner([{ status: "cancelled" }, { status: "cancelled" }]);
 
