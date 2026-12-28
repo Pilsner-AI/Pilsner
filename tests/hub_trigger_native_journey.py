@@ -246,11 +246,11 @@ run:
                     finally:
                         if worker.poll() is None:
                             worker.kill()
-                            worker.wait(timeout=10)
+                            worker.wait(timeout=30)
         finally:
             if hub.poll() is None:
                 hub.terminate()
-                hub.wait(timeout=10)
+                hub.wait(timeout=30)
 
 
 if __name__ == "__main__":
