@@ -7702,9 +7702,12 @@
     "capability": "pair-device/android.mjs",
     "source": "paseo/packages/app/e2e/mobile/pair-device/android.mjs",
     "target": "mobile",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Android and iOS scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/mobile-245-invitation-routing.md",
+      "apps/workspace/packages/app/src/hosts/add-host/internal/pair-scan-model.test.ts"
+    ]
   },
   {
     "id": "MOBILE-E240B5C71E33",

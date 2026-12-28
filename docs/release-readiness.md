@@ -3,8 +3,8 @@
 The synchronized `main` branch is the current source head. The public beta website and both
 repositories are synchronized. Distribution rehearsal, Android QR geometry,
 canceled-plan persistence and Claude permission steering now have current
-evidence. Stable publication remains closed: Android camera redemption, iOS
-native qualification, the remaining Claude task/background suite and non-Linux
+evidence. Stable publication remains closed: iOS native qualification, native
+owner QR tile geometry, the remaining Claude task/background suite and non-Linux
 native packaging still lack passing evidence.
 
 The public beta launch is complete. `Pilsner-AI/Pilsner` is public, `v0.2.0-beta.3`

@@ -5,7 +5,7 @@
 - Private and public `main` are synchronized; the private
   repository remains active and private as the development source of truth.
   It is intentionally not archived.
-- The parity ledger validates at 1,550 verified, 115 excluded and 4
+- The parity ledger validates at 1,551 verified, 115 excluded and 3
   inventoried rows. The daemon timeline tests (3), app stream tests (75), GA4
   policy checks (59 pages), and contact worker tests (9) pass on the Meshify
   volume.
@@ -16,6 +16,10 @@
   seven-executable Linux candidate is recorded in
   [release-candidate-e83de465](evidence/release-candidate-e83de465.md) with
   SHA-256 `be5e266a7b8c3647c998362a3a3e2a7f441c9e9e3bcf55ae0e4b89fca1aed589`.
+- Android invitation routing now passes the live camera flow on the guarded
+  Android 16 AVD, including malformed-code rejection, native review, explicit
+  confirmation and paired-reader startup. iOS and native owner-tile geometry
+  remain open.
 
 ## 2026-12-28 UTC: Claude canceled-plan persistence attempt
 
@@ -91,7 +95,7 @@
 - `pilsner.app` is deployed with the public release catalog, the single-product
   Enterprise licensing message, the `@pilsner_ai` X link, and contact form. The
   latest Worker deployment is `5620cf13-00d6-4877-9b51-3a04bf9454ee`.
-- Stable release qualification remains open: four parity rows are inventoried,
+- Stable release qualification remains open: three parity rows are inventoried,
   and native-platform, external-integration, and commercial records are not
   complete. The public launch is a beta release, not a stable qualification.
 
@@ -136,7 +140,7 @@
   production analytics policy across 59 pages. The Linux candidate from the
   current commit passed package executable/legal checks with SHA-256
   `ce28d9232acafc28aa4e6d8ad56cf0e36dcb883883b279f75863af38a04ebf35`.
-- The production verifier remains intentionally closed: four parity rows and
+- The production verifier remains intentionally closed: three parity rows and
   current native, external-integration and commercial qualification records are
   still required.
 
