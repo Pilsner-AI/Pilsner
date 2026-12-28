@@ -15,7 +15,7 @@ base64 = "0.23.1"
 clap = { version = "4", features = ["derive"] }
 ed25519-dalek = "3.0.0"
 getrandom = "0.4"
-hmac = "0.12"
+hmac = "0.13"
 libc = "0.2"
 pilsner-enterprise = { path = "../../enterprise", default-features = false }
 rusqlite = { version = "0.44", default-features = false, features = ["bundled", "cache"] }
