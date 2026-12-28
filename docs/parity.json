@@ -13077,9 +13077,12 @@
     "capability": "permission-steer.real.spec.ts",
     "source": "paseo/packages/app/e2e/browser/permission-steer.real.spec.ts",
     "target": "workspace",
-    "status": "inventoried",
+    "status": "verified",
     "test": "Browser scenario",
-    "evidence": []
+    "evidence": [
+      "docs/evidence/web-claude-current-20261228.md",
+      "apps/workspace/packages/app/e2e/browser/permission-steer.real.spec.ts"
+    ]
   },
   {
     "id": "WEB-B63BF4F7E3FB",

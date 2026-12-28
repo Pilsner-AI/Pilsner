@@ -1,6 +1,6 @@
 # Current Claude browser qualification
 
-These runs used `main` at `6d49fb9c`, the current Rust E2E host, Chromium
+These runs used `main` at `4f8dacae`, the current Rust E2E host, Chromium
 installed under the Meshify build volume, Claude Code 2.1.312, and the
 deterministic Anthropic loopback fixture. The disposable host must have both
 `pilsner-terminal-worker` and `pilsner-automation` beside the E2E CLI; omitting
@@ -23,17 +23,15 @@ request `bypassPermissions`; those cases cannot qualify the complete
 
 ## Permission steering
 
-`permission-steer.real.spec.ts --grep "claude keeps the rejected plan"` reached
-the fixture after the companion binaries were built. The pending plan appeared,
-the follow-up completed with `CLAUDE_STEER_RECEIVED`, but the rejected plan was
-not retained as a `timeline-plan-card`; the conversation-order assertion timed
-out after 180 seconds. The dedicated
-`plan-approval.claude.real.spec.ts` then failed before the permission prompt
-because its temporary workspace was reported unavailable after launch. These
-are separate fixture/harness limitations; no product change is verified.
+`permission-steer.real.spec.ts --grep "claude keeps the rejected plan"` passed
+after the loopback fixture, timeline refresh and turn-collapse fixes were
+applied. It verified the pending collapsible plan, follow-up denial, rejected
+card expansion, `CLAUDE_STEER_RECEIVED`, timeline order and order after reload
+in 5.0s.
 
-The `WEB-B5D48DC9BC9F` row remains open. The Codex case is still the only
-qualified half of that shared row.
+This qualifies `WEB-B5D48DC9BC9F`. The complete Claude task-list row remains
+open because its background/monitor cases intentionally exercise the
+non-prompting safety refusal.
 
 Artifacts for this run are under
 `/srv/meshify/.meshify-work/build/pilsner/evidence/web-claude-blockers/`:
