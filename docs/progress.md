@@ -10,6 +10,9 @@
   subscriptions, invites, membership changes, presence and scoped actions.
 - Added the initial `/roam` product page and self-hosting/role documentation.
   Static site analytics and contact tests pass across 60 pages.
+- Added `pilsner-remote` signed channel tickets for the hosted Remote add-on,
+  with audience, expiry, scope, tamper and content-leakage tests. Added the
+  client-side collaboration capability and presence model with unit coverage.
 
 ## 2026-12-28 UTC: current head and release checks
 
