@@ -72,6 +72,7 @@ import { WorkspaceOpenInEditorButton } from "@/workspace/open-in-editor/button";
 import { WorkspaceScriptsButton, useWorkspaceScriptActions } from "@/screens/workspace/scripts";
 import { ImportSessionSheet } from "@/components/import-session-sheet";
 import { CollaborationPanel } from "@/components/collaboration-panel";
+import { SwarmPanel } from "@/components/swarm-panel";
 import { useNavigateToImportedAgent } from "@/hooks/use-import-session";
 import { useToast } from "@/contexts/toast-context";
 import { useOpenOutsideWorkspaceFolder } from "@/workspace/open-in-file-manager/outside-folder";
@@ -466,6 +467,7 @@ interface WorkspaceHeaderTitleBarProps {
   onCopyBranchName: () => void;
   onOpenSetupTab: () => void;
   onOpenCollaboration: () => void;
+  onOpenSwarms: () => void;
 }
 
 function WorkspaceHeaderTitleBar({
@@ -484,6 +486,7 @@ function WorkspaceHeaderTitleBar({
   onCopyBranchName,
   onOpenSetupTab,
   onOpenCollaboration,
+  onOpenSwarms,
 }: WorkspaceHeaderTitleBarProps) {
   const isCompact = useIsCompactFormFactor();
   const actionsInBar = resolveWorkspaceActionPlacement(useWindowLayout()) === "vertical-bar";
@@ -533,6 +536,7 @@ function WorkspaceHeaderTitleBar({
             onCopyBranchName={onCopyBranchName}
             onOpenSetupTab={onOpenSetupTab}
             onOpenCollaboration={onOpenCollaboration}
+            onOpenSwarms={onOpenSwarms}
           />
         </View>
       )}
@@ -1182,6 +1186,7 @@ function WorkspaceScreenContent({
   const isMissingWorkspaceDirectory = Boolean(workspaceDescriptor) && !workspaceDirectory;
   const [isImportSheetVisible, setIsImportSheetVisible] = useState(false);
   const [isCollaborationPanelVisible, setIsCollaborationPanelVisible] = useState(false);
+  const [isSwarmPanelVisible, setIsSwarmPanelVisible] = useState(false);
   const canOpenImportSheet = [client, isConnected, workspaceDirectory].every(Boolean);
   const openImportSheet = useCallback(() => {
     setIsImportSheetVisible(true);
@@ -1195,6 +1200,8 @@ function WorkspaceScreenContent({
   const closeCollaborationPanel = useCallback(() => {
     setIsCollaborationPanelVisible(false);
   }, []);
+  const openSwarmPanel = useCallback(() => setIsSwarmPanelVisible(true), []);
+  const closeSwarmPanel = useCallback(() => setIsSwarmPanelVisible(false), []);
 
   useEffect(() => {
     if (
@@ -3092,6 +3099,7 @@ function WorkspaceScreenContent({
                 onCopyBranchName={handleCopyBranchName}
                 onOpenSetupTab={handleOpenSetupTab}
                 onOpenCollaboration={openCollaborationPanel}
+                onOpenSwarms={openSwarmPanel}
               />
             </>
           }
@@ -3105,6 +3113,7 @@ function WorkspaceScreenContent({
       handleCopyWorkspacePath,
       handleOpenSetupTab,
       openCollaborationPanel,
+      openSwarmPanel,
       headerRight,
       isWorkspaceHeaderLoading,
       normalizedServerId,
@@ -3218,6 +3227,7 @@ function WorkspaceScreenContent({
             onCopyBranchName={handleCopyBranchName}
             onOpenSetupTab={handleOpenSetupTab}
             onOpenCollaboration={openCollaborationPanel}
+            onOpenSwarms={openSwarmPanel}
           />
         </CompactWorkspaceHeader>
       );
@@ -3239,6 +3249,7 @@ function WorkspaceScreenContent({
       handleCreateTerminalWithProfile,
       handleOpenSetupTab,
       openCollaborationPanel,
+      openSwarmPanel,
       handleReopenClosedTab,
       isMobile,
       isRouteFocused,
@@ -3636,6 +3647,13 @@ function WorkspaceScreenContent({
           connected={isConnected}
           visible={isRouteFocused && isCollaborationPanelVisible}
           onClose={closeCollaborationPanel}
+        />
+        <SwarmPanel
+          client={client}
+          workspaceId={normalizedWorkspaceId}
+          connected={isConnected}
+          visible={isRouteFocused && isSwarmPanelVisible}
+          onClose={closeSwarmPanel}
         />
         <WorkspaceTabRenameModal
           renamingTab={isRouteFocused ? renamingTab : null}

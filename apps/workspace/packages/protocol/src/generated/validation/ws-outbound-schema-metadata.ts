@@ -301,3 +301,6 @@ export const SessionOutboundMessage296 = { schema: sessionOutboundMessageOptions
 export const SessionOutboundMessage297 = { schema: sessionOutboundMessageOptions[297] };
 export const SessionOutboundMessage298 = { schema: sessionOutboundMessageOptions[298] };
 export const SessionOutboundMessage299 = { schema: sessionOutboundMessageOptions[299] };
+export const SessionOutboundMessage300 = { schema: sessionOutboundMessageOptions[300] };
+export const SessionOutboundMessage301 = { schema: sessionOutboundMessageOptions[301] };
+export const SessionOutboundMessage302 = { schema: sessionOutboundMessageOptions[302] };

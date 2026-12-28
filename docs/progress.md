@@ -4344,6 +4344,9 @@ The current handoff is consolidated in [docs/handoff.md](handoff.md). The main
 README and `Pilsner-AI/.github` organization profile were refreshed and pushed;
 the `.github` repository now has the current product profile, logo assets, and
 one-product release language.
+The initial GUI-first swarm slice is now present: validated Rust DAG definitions,
+SQLite persistence, versioned list/create/control RPCs, and a workspace Swarms
+panel with visual node columns, budgets, and run controls. See [swarms.md](swarms.md).
 
 The Roam wire path now enforces workspace membership authority for snapshots,
 invites, presence, role changes, and revocation. Membership writes use durable

@@ -4049,6 +4049,18 @@ export class DaemonClientCore {
     });
   }
 
+  async listSwarms(workspaceId: string, requestId?: string): Promise<{ requestId: string; workspaceId: string; swarms: import("@getpaseo/protocol/swarm").SwarmDefinition[] }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.swarm.list.response">({ requestId, message: { type: "workspace.swarm.list.request", workspaceId } });
+  }
+
+  async createSwarm(definition: import("@getpaseo/protocol/swarm").SwarmDefinition, requestId?: string): Promise<{ requestId: string; swarm: import("@getpaseo/protocol/swarm").SwarmDefinition }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.swarm.create.response">({ requestId, message: { type: "workspace.swarm.create.request", definition } });
+  }
+
+  async controlSwarm(input: { swarmId: string; action: "run" | "pause" | "resume" | "cancel"; requestId?: string }): Promise<{ requestId: string; swarmId: string; accepted: boolean; status: import("@getpaseo/protocol/swarm").SwarmRun["status"] }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.swarm.control.response">({ requestId: input.requestId, message: { type: "workspace.swarm.control.request", swarmId: input.swarmId, action: input.action } });
+  }
+
   async createProjectDirectory(
     input: { parentPath: string; name: string },
     requestId?: string,

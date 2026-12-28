@@ -1139,6 +1139,114 @@ async fn handle(
                 json!({"idempotencyKey": idempotency_key, "status": stored.status, "receiptId": stored.id}),
             ))
         }
+        "workspace.swarm.list.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let workspace_id = m["workspaceId"]
+                .as_str()
+                .context("missing swarm workspace ID")?
+                .to_owned();
+            let _ = collaboration_role_for(h, principal, capabilities, &workspace_id).await?;
+            let swarms = h.db.call(move |db| db.list_swarms(&workspace_id)).await?;
+            Ok(frame(
+                "workspace.swarm.list.response",
+                json!({"workspaceId": m["workspaceId"], "swarms": swarms}),
+            ))
+        }
+        "workspace.swarm.create.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let definition: pilsner_domain::swarm::SwarmDefinition =
+                serde_json::from_value(m["definition"].clone())
+                    .context("invalid swarm definition")?;
+            let role = collaboration_role_for(h, principal, capabilities, &definition.workspace_id)
+                .await?;
+            anyhow::ensure!(role.can_edit(), "swarm creation requires editor role");
+            let stored = h.db.call(move |db| db.create_swarm(&definition)).await?;
+            Ok(frame(
+                "workspace.swarm.create.response",
+                json!({"swarm": stored}),
+            ))
+        }
+        "workspace.swarm.control.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let swarm_id = m["swarmId"]
+                .as_str()
+                .context("missing swarm ID")?
+                .to_owned();
+            let action = m["action"]
+                .as_str()
+                .context("missing swarm action")?
+                .to_owned();
+            let workspace_id =
+                h.db.call({
+                    let swarm_id = swarm_id.clone();
+                    move |db| db.swarm_workspace(&swarm_id)
+                })
+                .await?;
+            let role = collaboration_role_for(h, principal, capabilities, &workspace_id).await?;
+            anyhow::ensure!(role.can_edit(), "swarm control requires editor role");
+            let status = match action.as_str() {
+                "run" => {
+                    let now = chrono::Utc::now().to_rfc3339();
+                    let run = pilsner_domain::swarm::SwarmRun {
+                        id: pilsner_domain::id("swarmrun"),
+                        swarm_id: swarm_id.clone(),
+                        status: pilsner_domain::swarm::SwarmRunStatus::Queued,
+                        revision: 1,
+                        started_at: None,
+                        finished_at: None,
+                        spent_seconds: 0,
+                        spent_cents: 0,
+                        active_children: 0,
+                        created_at: now,
+                    };
+                    h.db.call(move |db| db.create_swarm_run(&run)).await?.status
+                }
+                "pause" => {
+                    h.db.call({
+                        let swarm_id = swarm_id.clone();
+                        move |db| {
+                            db.set_swarm_status(
+                                &swarm_id,
+                                pilsner_domain::swarm::SwarmRunStatus::Paused,
+                            )
+                        }
+                    })
+                    .await?
+                    .status
+                }
+                "resume" => {
+                    h.db.call({
+                        let swarm_id = swarm_id.clone();
+                        move |db| {
+                            db.set_swarm_status(
+                                &swarm_id,
+                                pilsner_domain::swarm::SwarmRunStatus::Running,
+                            )
+                        }
+                    })
+                    .await?
+                    .status
+                }
+                "cancel" => {
+                    h.db.call({
+                        let swarm_id = swarm_id.clone();
+                        move |db| {
+                            db.set_swarm_status(
+                                &swarm_id,
+                                pilsner_domain::swarm::SwarmRunStatus::Canceled,
+                            )
+                        }
+                    })
+                    .await?
+                    .status
+                }
+                _ => anyhow::bail!("invalid swarm action"),
+            };
+            Ok(frame(
+                "workspace.swarm.control.response",
+                json!({"swarmId": swarm_id, "accepted": true, "status": status}),
+            ))
+        }
         "update_agent_request" => {
             let request = m.clone();
             let result =
