@@ -1,5 +1,18 @@
 # Integration evidence
 
+## 2026-12-28 UTC: current head and release checks
+
+- Private and public `main` are synchronized at `1b0b78d8`; the private
+  repository remains active and private as the development source of truth.
+  It is intentionally not archived.
+- The parity ledger validates at 1,550 verified, 115 excluded and 4
+  inventoried rows. The daemon timeline tests (3), app stream tests (75), GA4
+  policy checks (59 pages), and contact worker tests (9) pass on the Meshify
+  volume.
+- The latest Claude browser rerun passes the authoritative rejected plan row,
+  follow-up, reload and conversation order. `WEB-31C214469EF0` remains open
+  for the background/monitor suite.
+
 ## 2026-12-28 UTC: Claude canceled-plan persistence attempt
 
 - The Rust daemon now persists Claude plan resolutions that end through
@@ -74,7 +87,7 @@
 - `pilsner.app` is deployed with the public release catalog, the single-product
   Enterprise licensing message, the `@pilsner_ai` X link, and contact form. The
   latest Worker deployment is `5620cf13-00d6-4877-9b51-3a04bf9454ee`.
-- Stable release qualification remains open: five parity rows are inventoried,
+- Stable release qualification remains open: four parity rows are inventoried,
   and native-platform, external-integration, and commercial records are not
   complete. The public launch is a beta release, not a stable qualification.
 
@@ -99,8 +112,9 @@
   or missing `SPAWNED` replies. Current permission steering reached the Claude
   fixture but did not show a permission prompt within 180 seconds. See
   [current evidence](evidence/web-claude-current-20261228.md).
-- `WEB-31C214469EF0` and `WEB-B5D48DC9BC9F` remain inventoried; no release row
-  was marked verified from these partial runs.
+- `WEB-B5D48DC9BC9F` is verified by the current permission-steer browser run.
+  `WEB-31C214469EF0` remains inventoried because its background/monitor cases
+  intentionally exercise the non-prompting safety refusal.
 
 ## 2026-12-28 UTC: public presentation, Community snapshot and release candidate
 
@@ -118,7 +132,7 @@
   production analytics policy across 59 pages. The Linux candidate from the
   current commit passed package executable/legal checks with SHA-256
   `ce28d9232acafc28aa4e6d8ad56cf0e36dcb883883b279f75863af38a04ebf35`.
-- The production verifier remains intentionally closed: five parity rows and
+- The production verifier remains intentionally closed: four parity rows and
   current native, external-integration and commercial qualification records are
   still required.
 

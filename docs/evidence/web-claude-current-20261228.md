@@ -1,6 +1,6 @@
 # Current Claude browser qualification
 
-These runs used `main` at `4f8dacae`, the current Rust E2E host, Chromium
+These runs used `main` at `1b0b78d8`, the current Rust E2E host, Chromium
 installed under the Meshify build volume, Claude Code 2.1.312, and the
 deterministic Anthropic loopback fixture. The disposable host must have both
 `pilsner-terminal-worker` and `pilsner-automation` beside the E2E CLI; omitting

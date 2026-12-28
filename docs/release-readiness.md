@@ -1,10 +1,11 @@
 # Release readiness
 
-The current source head is `2354ba62`. The public beta website and both
+The current source head is `1b0b78d8`. The public beta website and both
 repositories are synchronized. Distribution rehearsal, Android QR geometry,
-and canceled-plan persistence now have current evidence. Stable publication
-remains closed: Android camera redemption, iOS native qualification, Claude
-browser parity, and non-Linux native packaging still lack passing evidence.
+canceled-plan persistence and Claude permission steering now have current
+evidence. Stable publication remains closed: Android camera redemption, iOS
+native qualification, the remaining Claude task/background suite and non-Linux
+native packaging still lack passing evidence.
 
 The public beta launch is complete. `Pilsner-AI/Pilsner` is public, `v0.2.0-beta.3`
 is published, and `pilsner.app/download` serves its verified Linux archive.
