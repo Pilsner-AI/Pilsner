@@ -500,16 +500,18 @@ mod tests {
         )?;
         assert_eq!(updated.role, CollaborationRole::Editor);
         assert_eq!(updated.revision, 2);
-        assert!(store
-            .update_collaboration_membership(
-                &workspace.id,
-                "person-mira",
-                1,
-                CollaborationRole::Admin,
-                "owner",
-                "2026-12-28T00:02:00Z",
-            )
-            .is_err());
+        assert!(
+            store
+                .update_collaboration_membership(
+                    &workspace.id,
+                    "person-mira",
+                    1,
+                    CollaborationRole::Admin,
+                    "owner",
+                    "2026-12-28T00:02:00Z",
+                )
+                .is_err()
+        );
         let revoked = store.revoke_collaboration_membership(
             &workspace.id,
             "person-mira",
