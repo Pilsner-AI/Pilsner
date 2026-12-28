@@ -1,5 +1,13 @@
 # Integration evidence
 
+## 2026-12-28 UTC: native Hub trigger retry
+
+- The Hub native trigger journey passed for Codex, Claude, OpenCode, Pi and
+  OMP, including rejected steering, on commit `1cc803833d2f7b16e66b3d05383fbf4d2f711f1e`.
+  The connector now allows a bounded 30-second cold-start observation window;
+  the previous eight-second budget timed out under the current SSD build load.
+  See [evidence](evidence/hub-trigger-native-current-20261228.md).
+
 ## 2026-12-28 UTC: Codex permission steer
 
 - The complete Codex Chromium case passed with the disposable 0.172.0 CLI
