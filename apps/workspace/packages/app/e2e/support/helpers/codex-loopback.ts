@@ -69,7 +69,10 @@ try:
             sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": frame["id"],
                                          "result": {"data": [{"mode": "plan"}, {"mode": "default"}]}}) + "\\n")
             sys.stdout.flush()
-            os._exit(0)
+            # Keep the app-server bridge alive for the rest of the session.
+            # Terminating here leaves the host stuck on provider history load
+            # as soon as the UI probes collaboration modes.
+            continue
         child.stdin.write(line)
         child.stdin.flush()
 finally:
