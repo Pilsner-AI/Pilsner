@@ -1,5 +1,17 @@
 # Integration evidence
 
+## 2026-12-28 UTC: current Claude real-provider qualification
+
+- The Rust E2E host now seeds a disposable Claude provider with `bypassPermissions`
+  and `plan` modes whenever `CLAUDE_TEST_BINARY` is supplied. App typecheck passed.
+- Current Chromium task-list run passed the native Claude task-row case. The
+  remaining six Claude background/monitor cases failed with provider-turn errors
+  or missing `SPAWNED` replies. Current permission steering reached the Claude
+  fixture but did not show a permission prompt within 180 seconds. See
+  [current evidence](evidence/web-claude-current-20261228.md).
+- `WEB-31C214469EF0` and `WEB-B5D48DC9BC9F` remain inventoried; no release row
+  was marked verified from these partial runs.
+
 ## 2026-12-28 UTC: public presentation, Community snapshot and release candidate
 
 - README polish now includes repository navigation, Rust-first/self-hosted
