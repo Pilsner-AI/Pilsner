@@ -393,7 +393,7 @@ fn history_entries(
 fn claude_plan(event: &Event, text: &str) -> Option<Value> {
     let approve = match event.data["choice"].as_str()? {
         "allow_once" => true,
-        "deny" => false,
+        "deny" | "cancel" => false,
         _ => return None,
     };
     let request = event.data["requestId"].as_str()?;
