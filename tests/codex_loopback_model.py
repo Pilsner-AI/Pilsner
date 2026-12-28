@@ -108,7 +108,12 @@ def serve(root):
                 "CODEX_FIXTURE_UNEXPECTED",
             )
             last_user = users[-1] if users else ""
-            if "Produce a concise implementation plan with exactly these steps:" in last_user:
+            if marker == "CODEX_FIXTURE_PLAN_BOUNDARY":
+                marker = ("<proposed_plan>\n"
+                          "1. Inspect genuine plan boundary.\n"
+                          "2. Implement genuine plan boundary.\n"
+                          "3. Verify genuine plan boundary.\n</proposed_plan>")
+            elif "Produce a concise implementation plan with exactly these steps:" in last_user:
                 marker = ("<proposed_plan>\n"
                           "1. Inspect permission steering in the fixture checkout.\n"
                           "2. Implement permission steering.\n"

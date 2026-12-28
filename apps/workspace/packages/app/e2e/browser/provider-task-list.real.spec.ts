@@ -14,7 +14,7 @@ import {
   expectTaskListEntries,
   openCompletedTaskList,
 } from "../support/helpers/task-list";
-import { submitMessage, submitMessageWithButton } from "../support/helpers/composer";
+import { submitMessageWithButton } from "../support/helpers/composer";
 import { waitForSettledPosition } from "../support/helpers/sheet-layout";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
@@ -49,36 +49,33 @@ for (const provider of ["claude"] as const) {
   });
 }
 
-test.describe("real provider Plan mode boundary", () => {
-  test("Codex genuine Plan mode keeps the existing plan card", async ({ page }, testInfo) => {
-    const cwd = realpathSync(mkdtempSync(path.join(tmpdir(), "paseo-genuine-codex-plan-")));
-    let handle: AgentHandle | undefined;
-
-    try {
-      handle = await launchAgent({
-        page,
-        provider: "codex",
-        cwd,
-        mode: "full-access",
-        providerConfig: { featureValues: { plan_mode: true } },
-      });
-      await submitMessage(
-        page,
-        "Produce a concise implementation plan with exactly these steps: Inspect genuine plan boundary; Implement genuine plan boundary; Verify genuine plan boundary. Do not implement it.",
-      );
-
-      const planCard = page.getByTestId("permission-plan-card");
-      await expect(planCard).toBeVisible({ timeout: 120_000 });
-      await expect(planCard).toContainText("Inspect genuine plan boundary");
-      await expect(page.getByTestId("timeline-plan-card")).toHaveCount(0);
-
-      const screenshot = testInfo.outputPath("codex-genuine-plan.png");
-      await page.screenshot({ path: screenshot });
-      await testInfo.attach("Codex genuine plan", { path: screenshot, contentType: "image/png" });
-    } finally {
-      await cleanupRewindFlow({ handle, cwd });
-    }
-  });
+metroTest("Codex genuine Plan mode keeps the existing plan card", async ({ page }, testInfo) => {
+  metroTest.setTimeout(180_000);
+  const fixture = await startCodexLoopback({}, true);
+  try {
+    const model = "gpt-5.6-sol";
+    await fixture.host.client.refreshProvidersSnapshot({ cwd: fixture.host.cwd, providers: ["codex"] });
+    await expect.poll(() => {
+      const catalog = fixture.rpc("provider.list", { cwd: fixture.host.cwd });
+      const provider = catalog.providers.find((entry: { provider: string }) => entry.provider === "codex");
+      return provider?.models.find((entry: { id: string }) => entry.id === model)?.nativeOptions?.plan_mode ?? false;
+    }, { timeout: 45_000 }).toBe(true);
+    const agent = fixture.rpc("agent.create", {
+      provider: "codex", model, workspaceId: fixture.host.workspace.id,
+      cwd: fixture.host.cwd, title: "Codex plan boundary", featureValues: { plan_mode: true },
+    });
+    await fixture.host.openAgent(page, agent.id);
+    await submitMessageWithButton(page, "CODEX_FIXTURE_PLAN_BOUNDARY: Propose a plan without implementing it.");
+    const planCard = page.getByTestId("permission-plan-card");
+    await expect(planCard).toContainText("Inspect genuine plan boundary", { timeout: 90_000 });
+    await expect(planCard).toBeVisible();
+    await expect(page.getByTestId("timeline-plan-card")).toHaveCount(0);
+    const screenshot = testInfo.outputPath("codex-genuine-plan.png");
+    await page.screenshot({ path: screenshot });
+    await testInfo.attach("Codex genuine plan", { path: screenshot, contentType: "image/png" });
+  } finally {
+    await fixture.close();
+  }
 });
 
 async function openBackgroundInventory(
