@@ -109,6 +109,7 @@ the right fit.
 | Need | Read |
 | --- | --- |
 | System design | [Architecture](docs/architecture.md) |
+| CLI reference | [CLI guide](docs/cli.md) |
 | Import and migration details | [Imports](docs/imports.md) · [Migration](crates/migration/README.md) |
 | Recovery and data safety | [Recovery](docs/recovery.md) · [Data model](docs/data-model.md) |
 | Self-hosted services | [Hub](crates/hub/README.md) · [Relay](crates/relay/README.md) |
