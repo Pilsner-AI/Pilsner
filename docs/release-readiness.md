@@ -4,16 +4,17 @@ The live website and the private Linux development preview are available.
 There is no complete production build. See [publication record](production-release.md).
 The owner removed the long soak. This is not a passed stability result.
 
-The latest candidate is from `92cbf87c090155180fc6df0044de3c3a8e4ab27e`.
+The latest candidate is from `4cb022263bd71d33ab53a05a064250bf3eaf6d14`.
 Its archive is stored at
-`/srv/meshify/.meshify-work/build/pilsner/release/pilsner-linux-x86_64-0.2.0-beta.3-92cbf87c.tar.gz`
-with SHA-256 `3dbc1505b1677cf5ebb8375f183f75c39aa216add45cbd15cd9f29b8a002bc70`.
+`/srv/meshify/.meshify-work/build/pilsner/release/rc-4cb02226/pilsner-linux-x86_64-0.2.0-beta.3-4cb02226.tar.gz`
+with SHA-256 `ebbe8097bb56c8c56c4ce0fdc23dfe347e80a97dd21128df0e8416f3bcf3f9d4`.
 The full Rust test suite, strict Clippy, app typecheck and package verifier
 passed for prior candidates; this candidate additionally passed the independent
 Community export and release package verifier.
 
-The current Community export verified 7,368 files, 29 manifests and 172 offline
-journeys. The current beta archive is published at the private beta release.
+The current Community export contains 7,381 source files; the preceding
+independent export verified 29 manifests and 172 offline journeys. The current
+archive is a local candidate and is not published as a stable release.
 The [current blocker record](evidence/release-blockers-20261228.md) lists the
 remaining stable-release work.
 
