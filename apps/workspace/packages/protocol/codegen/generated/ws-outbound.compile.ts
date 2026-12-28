@@ -299,3 +299,5 @@ export const SessionOutboundMessage293 = compile(sessionOutboundMessageOptions[2
 export const SessionOutboundMessage294 = compile(sessionOutboundMessageOptions[294]);
 export const SessionOutboundMessage295 = compile(sessionOutboundMessageOptions[295]);
 export const SessionOutboundMessage296 = compile(sessionOutboundMessageOptions[296]);
+export const SessionOutboundMessage297 = compile(sessionOutboundMessageOptions[297]);
+export const SessionOutboundMessage298 = compile(sessionOutboundMessageOptions[298]);
