@@ -1,7 +1,7 @@
 # Release readiness
 
 The synchronized `main` branch is the current source head. The public beta website and both
-repositories are synchronized. Distribution rehearsal, Android QR geometry,
+repositories are synchronized. Distribution rehearsal, current browser QR geometry,
 canceled-plan persistence and Claude permission steering now have current
 evidence. Stable publication remains closed: iOS native qualification, native
 owner QR tile geometry, the remaining Claude task/background suite and non-Linux
