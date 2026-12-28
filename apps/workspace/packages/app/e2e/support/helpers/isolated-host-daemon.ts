@@ -409,12 +409,14 @@ export async function startIsolatedHostDaemon(
     // Real Claude browser fixtures need the disposable command and its native
     // permission mode in the Rust catalog; ordinary E2E runs stay mock-only.
     const claudeBinary = process.env.CLAUDE_TEST_BINARY;
-    if (claudeBinary && path.isAbsolute(claudeBinary) && !config.providers.claude) {
+    if (claudeBinary && path.isAbsolute(claudeBinary)) {
+      const current = config.providers.claude ?? {};
       config.providers.claude = {
-        adapter: "claude-code",
-        command: claudeBinary,
-        models: [{ id: "haiku", label: "Haiku", isDefault: true }],
-        modes: [
+        ...current,
+        adapter: current.adapter ?? "claude-code",
+        command: current.command ?? claudeBinary,
+        models: current.models ?? [{ id: "haiku", label: "Haiku", isDefault: true }],
+        modes: current.modes ?? [
           {
             id: "bypassPermissions",
             label: "Bypass permissions",
@@ -422,8 +424,8 @@ export async function startIsolatedHostDaemon(
           },
           { id: "plan", label: "Plan", args: ["--permission-mode", "plan"] },
         ],
-        defaultModel: "haiku",
-        defaultModeId: "bypassPermissions",
+        defaultModel: current.defaultModel ?? "haiku",
+        defaultModeId: current.defaultModeId ?? "bypassPermissions",
       };
     }
     if (options.password) {
