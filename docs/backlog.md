@@ -15,15 +15,15 @@ after the locked Rust suite. All seven CI jobs passed at dfbcbab5.
 Refresh the full integrated jobs after the next changes.
 No long soak is scheduled.
 
-The integrated ledger has 1,524 verified, 36 inventoried and 109 excluded
-parity rows. The earlier Linux candidate archive is recorded in
+The current integrated ledger has 1,551 verified, 3 inventoried and 115 excluded
+parity rows. The current Linux candidate archive is recorded in
 `docs/release-readiness.md`; production publication remains blocked until the
 remaining parity, native-platform, external-integration and commercial
 qualification evidence is current.
 
-The private Community staging root is
-`0b1ccbeb742f10c401d06df55016e39b23bb29a6`; keep it private until
-production qualification and publication are complete.
+The private development checkout is `/srv/meshify/.meshify-work/projects/pilsner`.
+The public product repository is `Pilsner-AI/Pilsner`; keep production
+qualification evidence current before stable publication.
 
 The 2026-12-24 GitHub App review found Dependabot alert #293 (`rsa` via
 `openidconnect 4.1.0`). It is dismissed as `tolerable_risk`: Enterprise only

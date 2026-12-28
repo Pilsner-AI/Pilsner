@@ -4340,6 +4340,11 @@ deployment or Cloudflare authorization was established.
 
 ## Roam collaboration continuation
 
+The current handoff is consolidated in [docs/handoff.md](handoff.md). The main
+README and `Pilsner-AI/.github` organization profile were refreshed and pushed;
+the `.github` repository now has the current product profile, logo assets, and
+one-product release language.
+
 The Roam wire path now enforces workspace membership authority for snapshots,
 invites, presence, role changes, and revocation. Membership writes use durable
 revision checks and append audit records; subscriptions return a revisioned
