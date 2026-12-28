@@ -12,7 +12,7 @@
   <a href="https://pilsner.app">Website</a> ·
   <a href="https://pilsner.app/docs">Documentation</a> ·
   <a href="https://pilsner.app/compare">Comparisons</a> ·
-  <a href="https://github.com/Pilsner-AI/Pilsner-Private/releases">Releases</a>
+  <a href="https://pilsner.app/download">Downloads</a>
 </p>
 
 <p align="center">
@@ -28,11 +28,10 @@ share the same host state.
 - **Run locally:** build the Community workspace and start with `pilsner onboard`.
 - **Bring your history:** import Paseo snapshots, T3 Code transcripts and native provider sessions.
 - **Operate at team scale:** deploy Hub and optional Enterprise management on infrastructure you control.
-- **Read the design:** start with the repository's [architecture](https://github.com/Pilsner-AI/Pilsner-Private/blob/main/docs/architecture.md) and [recovery guide](https://github.com/Pilsner-AI/Pilsner-Private/blob/main/docs/recovery.md).
+- **Read the design:** start with the public [documentation](https://pilsner.app/docs), then compare the supported workflows on the [comparison page](https://pilsner.app/compare).
 
 ### Community
 
 The Community edition is intended to remain independently usable. See the
-[license](https://github.com/Pilsner-AI/Pilsner-Private/blob/main/LICENSE),
-[security model](https://github.com/Pilsner-AI/Pilsner-Private/blob/main/docs/security.md),
-and [release notes](https://github.com/Pilsner-AI/Pilsner-Private/releases).
+[security model](https://pilsner.app/security), [documentation](https://pilsner.app/docs),
+and [download page](https://pilsner.app/download).
