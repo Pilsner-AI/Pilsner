@@ -1,5 +1,24 @@
 # Integration evidence
 
+## 2026-12-28 UTC: public beta launch
+
+- `Pilsner-AI/Pilsner` is public at https://github.com/Pilsner-AI/Pilsner.
+  `Pilsner-Private` remains private and contains the development checkout.
+- Public release `v0.2.0-beta.3` is published at
+  https://github.com/Pilsner-AI/Pilsner/releases/tag/v0.2.0-beta.3 with the
+  Linux x86_64 archive
+  `pilsner-linux-x86_64-0.2.0-beta.3-1269e558.tar.gz` and SHA-256
+  `295e28c7950864da47b6dd24cfb5e2616356d6c26182fee02ec6adbc4e6d4a3b`.
+- The release notes are a full public launch announcement covering the Rust
+  engine, providers, imports, self-hosting, Enterprise licensing, verification,
+  documentation, and support links.
+- `pilsner.app` is deployed with the public release catalog, the single-product
+  Enterprise licensing message, the `@pilsner_ai` X link, and contact form. The
+  latest Worker deployment is `5620cf13-00d6-4877-9b51-3a04bf9454ee`.
+- Stable release qualification remains open: five parity rows are inventoried,
+  and native-platform, external-integration, and commercial records are not
+  complete. The public launch is a beta release, not a stable qualification.
+
 ## 2026-12-28 UTC: Claude non-prompting mode fix and current candidate
 
 - Claude `bypassPermissions` and `dontAsk` launches no longer inject Pilsner's

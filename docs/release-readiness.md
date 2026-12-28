@@ -1,5 +1,9 @@
 # Release readiness
 
+The public beta launch is complete. `Pilsner-AI/Pilsner` is public, `v0.2.0-beta.3`
+is published, and `pilsner.app/download` serves its verified Linux archive.
+This is a beta launch; the stable verifier remains closed below.
+
 The live website and the private Linux development preview are available.
 There is no complete production build. See [publication record](production-release.md).
 The owner removed the long soak. This is not a passed stability result.

@@ -1,5 +1,13 @@
 # Decisions
 
+- 2026-12-28: Use one public Pilsner release repository at
+  `Pilsner-AI/Pilsner`; keep `Pilsner-Private` private for development. Publish
+  one product and one release stream. Enterprise capabilities are unlocked by a
+  valid Enterprise license in the same installation and release line.
+- 2026-12-28: The public launch is `v0.2.0-beta.3`. The website may announce and
+  distribute the beta while stable native, external-integration, commercial,
+  and remaining parity evidence is still being qualified.
+
 - Private integration on main, local worker branches. No milestone PR requirement.
 - Keep existing Paseo installations independent. Only import into a fresh home.
 - Keep the storefront in commercial/site while the Rust billing server
