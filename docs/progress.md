@@ -4366,10 +4366,10 @@ rebuilt from the synchronized source; its archive is
 with SHA-256 `cbfc86bb226814f386899264761fa281212511de1705e8a991cca56ef82d3d4a`.
 The verifier correctly keeps it non-publishable while native, external
 integration, commercial, and three inventoried parity records remain open.
-After the comments/action migration, the synchronized head is `5c799f3d`; the
+After the comments/action migration, the synchronized head is `953cfe51`; the
 matching Linux candidate is
-`/srv/meshify/.meshify-work/build/pilsner/release/pilsner-linux-x86_64-0.2.0-beta.3-5c799f3d.tar.gz`
-with SHA-256 `97d2510995e823b9075f0539bc65a899c27a59ca66014ac0d214d85d74b9eba1`.
+`/srv/meshify/.meshify-work/build/pilsner/release/pilsner-linux-x86_64-0.2.0-beta.3-953cfe51.tar.gz`
+with SHA-256 `b295dea9639d4f2ac7653bccaa5369e04962ca04a36ac2446299abbe81b41145`.
 
 Run the locked checks in README.md, then the host, index, pairing and SSH Python
 journeys with the built CLI as their only argument. For browser testing use Node
