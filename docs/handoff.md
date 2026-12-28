@@ -11,7 +11,7 @@ refresh.
 - Public product remote: `Pilsner-AI/Pilsner`
 - Organization profile: `Pilsner-AI/.github`
 - GitHub access: `/srv/meshify-work/private/pilsner/github-app/run`
-- Current checkout head: `ca887a87`
+- Current checkout is synchronized with `origin/main`; use `git rev-parse HEAD` for the exact handoff commit.
 
 ## Product state
 
