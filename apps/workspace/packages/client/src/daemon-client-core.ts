@@ -54,6 +54,11 @@ import {
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import type { z } from "zod";
 import type { SessionEventSubscription, WSOutboundMessage } from "@getpaseo/protocol/messages";
+import type {
+  CollaborationMembership,
+  CollaborationPresence,
+  CollaborationRole,
+} from "@getpaseo/protocol/collaboration";
 import type { WirePath } from "@getpaseo/protocol/validation/unknown-variants";
 import type { LocalSpeechModel } from "@getpaseo/protocol/speech/rpc-schemas";
 import { CLIENT_CAPS, type ClientCapability } from "@getpaseo/protocol/client-capabilities";
@@ -3916,6 +3921,81 @@ export class DaemonClientCore {
         cwd,
       },
       responseType: "project.add.response",
+    });
+  }
+
+  async getCollaborationSnapshot(
+    workspaceId: string,
+    requestId?: string,
+  ): Promise<{
+    requestId: string;
+    workspaceId: string;
+    revision: number;
+    memberships: CollaborationMembership[];
+    presence: CollaborationPresence[];
+  }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.collaboration.snapshot.response">({
+      requestId,
+      message: { type: "workspace.collaboration.snapshot.request", workspaceId },
+    });
+  }
+
+  async createCollaborationInvite(
+    workspaceId: string,
+    role: CollaborationRole,
+    expiresAt?: string,
+    requestId?: string,
+  ): Promise<{
+    requestId: string;
+    workspaceId: string;
+    inviteId: string;
+    invitation: string;
+    role: CollaborationRole;
+    expiresAt: string;
+  }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.collaboration.invite.create.response">({
+      requestId,
+      message: {
+        type: "workspace.collaboration.invite.create.request",
+        workspaceId,
+        role,
+        ...(expiresAt ? { expiresAt } : {}),
+      },
+    });
+  }
+
+  async updateCollaborationMembership(
+    input: {
+      workspaceId: string;
+      subjectId: string;
+      role: CollaborationRole;
+      expectedRevision: number;
+    },
+    requestId?: string,
+  ): Promise<{ requestId: string; membership: CollaborationMembership }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.collaboration.membership.response">({
+      requestId,
+      message: { type: "workspace.collaboration.membership.update.request", ...input },
+    });
+  }
+
+  async revokeCollaborationMembership(
+    input: { workspaceId: string; subjectId: string; expectedRevision: number },
+    requestId?: string,
+  ): Promise<{ requestId: string; membership: CollaborationMembership }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.collaboration.membership.response">({
+      requestId,
+      message: { type: "workspace.collaboration.membership.revoke.request", ...input },
+    });
+  }
+
+  async updateCollaborationPresence(
+    lease: CollaborationPresence,
+    requestId?: string,
+  ): Promise<{ requestId: string; accepted: boolean }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.collaboration.presence.update.response">({
+      requestId,
+      message: { type: "workspace.collaboration.presence.update.request", lease },
     });
   }
 

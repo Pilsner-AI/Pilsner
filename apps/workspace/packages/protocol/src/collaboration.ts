@@ -22,6 +22,7 @@ export const CollaborationMembershipSchema = z.object({
   expiresAt: z.string().nullable().optional(),
   revoked: z.boolean().default(false),
 });
+export type CollaborationMembership = z.infer<typeof CollaborationMembershipSchema>;
 
 export const CollaborationPresenceSchema = z.object({
   subjectId: z.string().min(1),
@@ -31,6 +32,7 @@ export const CollaborationPresenceSchema = z.object({
   expiresAtMs: z.number().int().positive(),
   focusedAgentId: z.string().nullable().optional(),
 });
+export type CollaborationPresence = z.infer<typeof CollaborationPresenceSchema>;
 
 export const WorkspaceCollaborationSnapshotRequestSchema = z.object({
   type: z.literal("workspace.collaboration.snapshot.request"),

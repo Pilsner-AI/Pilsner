@@ -4338,6 +4338,18 @@ deployment or Cloudflare authorization was established.
 
 ## Reproduce
 
+## Roam collaboration continuation
+
+The Roam wire path now enforces workspace membership authority for snapshots,
+invites, presence, role changes, and revocation. Membership writes use durable
+revision checks and append audit records; subscriptions return a revisioned
+collaboration change payload. The client exposes typed collaboration RPCs and
+the workspace header now opens a People panel with presence, role selection,
+invite creation, and offline/reconnect feedback. Rust storage tests cover role
+transitions, stale revision rejection, revocation, and audit ordering. The
+client package builds successfully; the app typecheck still reports the two
+pre-existing unrelated errors in the rewind helper and turn-collapse model.
+
 Run the locked checks in README.md, then the host, index, pairing and SSH Python
 journeys with the built CLI as their only argument. For browser testing use Node
 22, building the client first as documented in parity.md. Build the whole Rust

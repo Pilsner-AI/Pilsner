@@ -1,0 +1,165 @@
+import type { CollaborationMembership, CollaborationPresence, CollaborationRole } from "@getpaseo/protocol/collaboration";
+import type { DaemonClient } from "@getpaseo/client";
+import * as Clipboard from "expo-clipboard";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+
+type CollaborationPanelProps = {
+  client: DaemonClient | null;
+  workspaceId: string;
+  connected: boolean;
+  visible: boolean;
+  onClose: () => void;
+};
+
+const ROLES: CollaborationRole[] = ["viewer", "participant", "editor"];
+
+function roleLabel(role: CollaborationRole): string {
+  return role.charAt(0).toUpperCase() + role.slice(1);
+}
+
+function personLabel(membership: CollaborationMembership): string {
+  return membership.subjectId || "Unnamed collaborator";
+}
+
+export function CollaborationPanel({
+  client,
+  workspaceId,
+  connected,
+  visible,
+  onClose,
+}: CollaborationPanelProps) {
+  const [memberships, setMemberships] = useState<CollaborationMembership[]>([]);
+  const [presence, setPresence] = useState<CollaborationPresence[]>([]);
+  const [revision, setRevision] = useState(0);
+  const [role, setRole] = useState<CollaborationRole>("participant");
+  const [invite, setInvite] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    if (!client || !connected || !workspaceId) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const snapshot = await client.getCollaborationSnapshot(workspaceId);
+      setMemberships(snapshot.memberships);
+      setPresence(snapshot.presence);
+      setRevision(snapshot.revision);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not load workspace collaborators");
+    } finally {
+      setLoading(false);
+    }
+  }, [client, connected, workspaceId]);
+
+  useEffect(() => {
+    if (visible) void load();
+  }, [load, visible]);
+
+  const online = useMemo(() => new Set(presence.map((entry) => entry.subjectId)), [presence]);
+  const createInvite = useCallback(async () => {
+    if (!client || !connected) return;
+    setError(null);
+    try {
+      const result = await client.createCollaborationInvite(workspaceId, role);
+      setInvite(result.invitation);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not create invite");
+    }
+  }, [client, connected, role, workspaceId]);
+
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <View style={styles.backdrop}>
+        <View style={styles.panel} accessibilityViewIsModal>
+          <View style={styles.header}>
+            <View>
+              <Text style={styles.eyebrow}>ROAM</Text>
+              <Text style={styles.title}>People in this workspace</Text>
+              <Text style={styles.subtitle}>{revision ? `Revision ${revision}` : "Live collaboration"}</Text>
+            </View>
+            <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close collaboration panel" style={styles.close}>
+              <Text style={styles.closeText}>×</Text>
+            </Pressable>
+          </View>
+          <ScrollView contentContainerStyle={styles.content}>
+            {!connected ? <Text style={styles.notice}>Reconnect to manage collaborators.</Text> : null}
+            {loading ? <ActivityIndicator color="#f1b24a" /> : null}
+            {error ? <Text style={styles.error}>{error}</Text> : null}
+            {memberships.length === 0 && !loading ? <Text style={styles.empty}>You are the only collaborator so far.</Text> : null}
+            {memberships.map((membership) => (
+              <View key={membership.id} style={styles.memberRow}>
+                <View style={[styles.presence, online.has(membership.subjectId) && styles.presenceOnline]} />
+                <View style={styles.memberCopy}>
+                  <Text style={styles.memberName}>{personLabel(membership)}</Text>
+                  <Text style={styles.memberMeta}>{roleLabel(membership.role)}{membership.revoked ? " · revoked" : ""}</Text>
+                </View>
+              </View>
+            ))}
+            <View style={styles.inviteCard}>
+              <Text style={styles.sectionTitle}>Invite someone</Text>
+              <Text style={styles.sectionCopy}>Choose the narrowest role they need. You can change or revoke it later.</Text>
+              <View style={styles.roles}>
+                {ROLES.map((candidate) => (
+                  <Pressable
+                    key={candidate}
+                    onPress={() => setRole(candidate)}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected: role === candidate }}
+                    style={[styles.role, role === candidate && styles.roleSelected]}
+                  >
+                    <Text style={[styles.roleText, role === candidate && styles.roleTextSelected]}>{roleLabel(candidate)}</Text>
+                  </Pressable>
+                ))}
+              </View>
+              <Pressable disabled={!connected || loading} onPress={() => void createInvite()} style={styles.primaryButton}>
+                <Text style={styles.primaryText}>Create invite</Text>
+              </Pressable>
+              {invite ? (
+                <Pressable onPress={() => void Clipboard.setStringAsync(invite)} style={styles.inviteToken} accessibilityRole="button">
+                  <Text style={styles.tokenLabel}>Invite ready · tap to copy</Text>
+                  <Text selectable style={styles.token}>{invite}</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  backdrop: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24, backgroundColor: "rgba(8, 12, 18, 0.68)" },
+  panel: { width: "100%", maxWidth: 520, maxHeight: "92%", borderRadius: 18, backgroundColor: "#161b22", borderWidth: 1, borderColor: "#303946", overflow: "hidden" },
+  header: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", padding: 24, borderBottomWidth: 1, borderBottomColor: "#2a323e" },
+  eyebrow: { color: "#f1b24a", fontSize: 11, fontWeight: "800", letterSpacing: 1.6 },
+  title: { color: "#f7f8fa", fontSize: 21, fontWeight: "700", marginTop: 5 },
+  subtitle: { color: "#8f9baa", fontSize: 13, marginTop: 5 },
+  close: { width: 34, height: 34, alignItems: "center", justifyContent: "center", borderRadius: 17, backgroundColor: "#222a35" },
+  closeText: { color: "#dce3eb", fontSize: 24, lineHeight: 25 },
+  content: { padding: 24, gap: 12 },
+  notice: { color: "#f1b24a", backgroundColor: "#332814", borderRadius: 10, padding: 12, fontSize: 13 },
+  error: { color: "#ff9f9f", backgroundColor: "#3a1e24", borderRadius: 10, padding: 12, fontSize: 13 },
+  empty: { color: "#9ba7b5", fontSize: 14, paddingVertical: 10 },
+  memberRow: { flexDirection: "row", alignItems: "center", paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: "#252d37" },
+  presence: { width: 9, height: 9, borderRadius: 5, backgroundColor: "#566170", marginRight: 12 },
+  presenceOnline: { backgroundColor: "#62d69a" },
+  memberCopy: { flex: 1 },
+  memberName: { color: "#f7f8fa", fontSize: 15, fontWeight: "600" },
+  memberMeta: { color: "#8f9baa", fontSize: 12, marginTop: 2 },
+  inviteCard: { marginTop: 12, padding: 16, borderRadius: 14, backgroundColor: "#1e2631" },
+  sectionTitle: { color: "#f7f8fa", fontSize: 15, fontWeight: "700" },
+  sectionCopy: { color: "#9ba7b5", fontSize: 13, lineHeight: 18, marginTop: 5 },
+  roles: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 14 },
+  role: { borderWidth: 1, borderColor: "#465365", borderRadius: 999, paddingHorizontal: 12, paddingVertical: 8 },
+  roleSelected: { borderColor: "#f1b24a", backgroundColor: "#43321a" },
+  roleText: { color: "#b7c1ce", fontSize: 12, fontWeight: "600" },
+  roleTextSelected: { color: "#ffd27e" },
+  primaryButton: { alignItems: "center", paddingVertical: 12, marginTop: 14, borderRadius: 10, backgroundColor: "#f1b24a" },
+  primaryText: { color: "#231b0e", fontWeight: "800", fontSize: 14 },
+  inviteToken: { marginTop: 12, padding: 12, borderRadius: 10, backgroundColor: "#11161d" },
+  tokenLabel: { color: "#62d69a", fontSize: 12, fontWeight: "700" },
+  token: { color: "#d7dee8", fontSize: 11, lineHeight: 16, marginTop: 6 },
+});

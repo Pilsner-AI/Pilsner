@@ -48,6 +48,137 @@ fn subject_kind(value: String) -> rusqlite::Result<CollaborationSubjectKind> {
 }
 
 impl Store {
+    pub fn collaboration_membership(
+        &self,
+        workspace_id: &str,
+        subject_id: &str,
+    ) -> Result<Option<WorkspaceMembership>> {
+        let mut statement = self.0.prepare(
+            "SELECT id,workspace_id,subject_id,subject_kind,role,revision,created_at,updated_at,
+                    expires_at,revoked
+             FROM collaboration_memberships
+             WHERE workspace_id=?1 AND subject_id=?2",
+        )?;
+        let mut rows = statement.query(params![workspace_id, subject_id])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        Ok(Some(WorkspaceMembership {
+            id: row.get(0)?,
+            workspace_id: row.get(1)?,
+            subject_id: row.get(2)?,
+            subject_kind: subject_kind(row.get(3)?)?,
+            role: role(row.get(4)?)?,
+            revision: row.get(5)?,
+            created_at: row.get(6)?,
+            updated_at: row.get(7)?,
+            expires_at: row.get(8)?,
+            revoked: row.get(9)?,
+        }))
+    }
+
+    pub fn collaboration_revision(&self, workspace_id: &str) -> Result<i64> {
+        Ok(self.0.query_row(
+            "SELECT COALESCE(MAX(revision), 0) FROM collaboration_audit WHERE workspace_id=?1",
+            [workspace_id],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn update_collaboration_membership(
+        &mut self,
+        workspace_id: &str,
+        subject_id: &str,
+        expected_revision: i64,
+        role: CollaborationRole,
+        actor_id: &str,
+        at: &str,
+    ) -> Result<WorkspaceMembership> {
+        let current = self
+            .collaboration_membership(workspace_id, subject_id)?
+            .ok_or_else(|| anyhow::anyhow!("collaboration membership not found"))?;
+        ensure!(
+            !current.revoked && current.revision == expected_revision,
+            "collaboration membership revision conflict"
+        );
+        let revision = self.collaboration_revision(workspace_id)? + 1;
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "UPDATE collaboration_memberships
+             SET role=?3,revision=?4,updated_at=?5
+             WHERE workspace_id=?1 AND subject_id=?2 AND revision=?6 AND revoked=0",
+            params![
+                workspace_id,
+                subject_id,
+                role_text(role),
+                revision,
+                at,
+                expected_revision
+            ],
+        )?;
+        ensure!(
+            tx.changes() == 1,
+            "collaboration membership changed while updating"
+        );
+        insert_audit(
+            &tx,
+            workspace_id,
+            actor_id,
+            "membership.role.update",
+            revision,
+            at,
+            Some(subject_id),
+        )?;
+        tx.commit()?;
+        self.collaboration_membership(workspace_id, subject_id)?
+            .ok_or_else(|| anyhow::anyhow!("collaboration membership disappeared"))
+    }
+
+    pub fn revoke_collaboration_membership(
+        &mut self,
+        workspace_id: &str,
+        subject_id: &str,
+        expected_revision: i64,
+        actor_id: &str,
+        at: &str,
+    ) -> Result<WorkspaceMembership> {
+        let current = self
+            .collaboration_membership(workspace_id, subject_id)?
+            .ok_or_else(|| anyhow::anyhow!("collaboration membership not found"))?;
+        ensure!(
+            current.revision == expected_revision,
+            "collaboration membership revision conflict"
+        );
+        let revision = self.collaboration_revision(workspace_id)? + 1;
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "UPDATE collaboration_memberships
+             SET revoked=1,revision=?3,updated_at=?4
+             WHERE workspace_id=?1 AND subject_id=?2 AND revision=?5",
+            params![workspace_id, subject_id, revision, at, expected_revision],
+        )?;
+        ensure!(
+            tx.changes() == 1,
+            "collaboration membership changed while revoking"
+        );
+        insert_audit(
+            &tx,
+            workspace_id,
+            actor_id,
+            "membership.revoke",
+            revision,
+            at,
+            Some(subject_id),
+        )?;
+        tx.commit()?;
+        self.collaboration_membership(workspace_id, subject_id)?
+            .ok_or_else(|| anyhow::anyhow!("collaboration membership disappeared"))
+    }
+
     pub fn collaboration_memberships(
         &self,
         workspace_id: &str,
@@ -326,6 +457,69 @@ mod tests {
         let audit = store.collaboration_audit(&workspace.id)?;
         assert_eq!(audit.len(), 1);
         assert_eq!(audit[0].action, "membership.upsert");
+        Ok(())
+    }
+
+    #[test]
+    fn membership_updates_are_revision_checked_and_audited() -> Result<()> {
+        let dir = tempdir()?;
+        let mut store = Store::open(&dir.path().join("host.sqlite"))?;
+        let project = store.register("/tmp/roam-revision", "Roam", false)?;
+        let workspace = store.create_workspace(
+            "workspace-create",
+            Workspace {
+                id: id("wks"),
+                project_id: project.id,
+                name: "Revision workspace".into(),
+                cwd: "/tmp/roam-revision".into(),
+                kind: "local".into(),
+                archived: false,
+                background: false,
+            },
+        )?;
+        let membership = WorkspaceMembership {
+            id: id("member"),
+            workspace_id: workspace.id.clone(),
+            subject_id: "person-mira".into(),
+            subject_kind: CollaborationSubjectKind::Person,
+            role: CollaborationRole::Viewer,
+            revision: 1,
+            created_at: "2026-12-28T00:00:00Z".into(),
+            updated_at: "2026-12-28T00:00:00Z".into(),
+            expires_at: None,
+            revoked: false,
+        };
+        store.upsert_collaboration_membership(&membership, "owner")?;
+        let updated = store.update_collaboration_membership(
+            &workspace.id,
+            "person-mira",
+            1,
+            CollaborationRole::Editor,
+            "owner",
+            "2026-12-28T00:01:00Z",
+        )?;
+        assert_eq!(updated.role, CollaborationRole::Editor);
+        assert_eq!(updated.revision, 2);
+        assert!(store
+            .update_collaboration_membership(
+                &workspace.id,
+                "person-mira",
+                1,
+                CollaborationRole::Admin,
+                "owner",
+                "2026-12-28T00:02:00Z",
+            )
+            .is_err());
+        let revoked = store.revoke_collaboration_membership(
+            &workspace.id,
+            "person-mira",
+            2,
+            "owner",
+            "2026-12-28T00:03:00Z",
+        )?;
+        assert!(revoked.revoked);
+        assert_eq!(store.collaboration_revision(&workspace.id)?, 3);
+        assert_eq!(store.collaboration_audit(&workspace.id)?.len(), 3);
         Ok(())
     }
 }
