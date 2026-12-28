@@ -33,7 +33,8 @@ for (const provider of ["claude"] as const) {
         model: "haiku",
       });
       await fixture.openAgent(page, agent.id);
-      await submitMessageWithButton(page, `${provider.toUpperCase()}_FIXTURE_TASKS`);
+      await submitMessageWithButton(page,
+        "Use TaskCreate to create exactly two tasks named Claude inventory alpha and Claude inventory beta. Use TaskUpdate to mark each in_progress and then completed. Do not use subagents, shell commands, or edit files. Finish with TASKS_COMPLETE.");
       const label = { claude: "Claude", codex: "Codex", opencode: "OpenCode" }[provider];
       const items = [label + " inventory alpha", label + " inventory beta"];
       await openCompletedTaskList(page, items.length);

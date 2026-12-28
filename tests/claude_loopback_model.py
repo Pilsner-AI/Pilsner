@@ -30,6 +30,13 @@ def tool_call(number, name, arguments):
     return {"type": "tool_use", "id": f"toolu_fixture_{number}", "name": name, "input": arguments}
 
 
+BROWSER_REQUESTS = {
+    "Do not ask questions. Produce a concise plan to append the line 'Hello' to README.md, then present it for approval. Do not implement it.": "CLAUDE_FIXTURE_BROWSER_PLAN",
+    "Do not implement anything. Reply exactly CLAUDE_STEER_RECEIVED and stop.": "CLAUDE_FIXTURE_STEER",
+    "Use TaskCreate to create exactly two tasks named Claude inventory alpha and Claude inventory beta. Use TaskUpdate to mark each in_progress and then completed. Do not use subagents, shell commands, or edit files. Finish with TASKS_COMPLETE.": "CLAUDE_FIXTURE_TASKS",
+}
+
+
 def reply(document, root, number, tools):
     messages = document["messages"]
     markers = []
@@ -37,8 +44,14 @@ def reply(document, root, number, tools):
         if message["role"] != "user":
             continue
         blocks = message["content"]
-        text = blocks if isinstance(blocks, str) else "\n".join(
-            block.get("text", "") for block in blocks if block["type"] == "text")
+        texts = [blocks] if isinstance(blocks, str) else [
+            block.get("text", "") for block in blocks if block["type"] == "text"]
+        for text in texts:
+            # Claude may surround the submitted text with its own reminders.
+            prompt = re.sub(r"<system-reminder>.*?</system-reminder>", "", text, flags=re.S).strip()
+            if prompt in BROWSER_REQUESTS:
+                markers.append((index, BROWSER_REQUESTS[prompt]))
+        text = "\n".join(texts)
         markers.extend((index, marker) for marker in
                        re.findall(r"\bCLAUDE_FIXTURE_[A-Z_]+\b", text))
     if not markers:
@@ -59,7 +72,7 @@ def reply(document, root, number, tools):
     ]
     names = [name for name, _, _ in results]
     project = root / "project"
-    if marker in ("CLAUDE_FIXTURE_REJECT", "CLAUDE_FIXTURE_APPROVE"):
+    if marker in ("CLAUDE_FIXTURE_REJECT", "CLAUDE_FIXTURE_APPROVE", "CLAUDE_FIXTURE_BROWSER_PLAN"):
         if "Write" not in names:
             text = json.dumps(messages)
             pattern = re.escape(str(root / "config" / "plans")) + r"/[A-Za-z0-9_-]+\.md"
@@ -70,7 +83,10 @@ def reply(document, root, number, tools):
         if "ExitPlanMode" not in names:
             return marker, tool_call(number, "ExitPlanMode", {}), results
         rejected = next(error for name, error, _ in results if name == "ExitPlanMode")
-        if rejected:
+        if marker == "CLAUDE_FIXTURE_BROWSER_PLAN":
+            # This browser fixture never writes to the project, even on approval.
+            answer = "PLAN_REJECTED" if rejected else "UNEXPECTED_PLAN_APPROVAL"
+        elif rejected:
             answer = "PLAN_REJECTED"
         elif "Read" not in names:
             return marker, tool_call(number, "Read", {"file_path": str(project / "README.md")}), results
@@ -79,6 +95,8 @@ def reply(document, root, number, tools):
                 "file_path": str(project / "README.md"), "content": README + "Hello\n"}), results
         else:
             answer = "PLAN_IMPLEMENTED" if not results[-1][1] else "PLAN_WRITE_FAILED"
+    elif marker == "CLAUDE_FIXTURE_STEER":
+        answer = "CLAUDE_STEER_RECEIVED"
     elif marker == "CLAUDE_FIXTURE_TASKS":
         assert all(not error for _, error, _ in results), results
         created = [description for name, _, description in results if name == "TaskCreate"]
