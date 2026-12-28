@@ -15,6 +15,12 @@ whole team in one recoverable timeline.</p>
   <a href="https://github.com/Pilsner-AI/Pilsner/releases">Releases</a>
 </p>
 
+<p align="center">
+  <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/engine-Rust--first-b7410e?logo=rust&logoColor=white" alt="Rust-first engine" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/community-FSL--1.1--ALv2-c9922e" alt="FSL 1.1 ALv2 Community license" /></a>
+  <a href="https://pilsner.app/self-hosting"><img src="https://img.shields.io/badge/deployment-self--hosted-2f6f62" alt="Self-hosted deployment" /></a>
+</p>
+
 ![Pilsner workspace: agents, changes and terminal in one view](docs/images/product-home.png)
 
 Pilsner is a self-hosted development environment for running, coordinating and
@@ -38,6 +44,17 @@ Native, Expo and Electron where platform presentation is the right tool.
   self-hosted relay connection while the host remains authoritative.
 - **Automation you operate.** Hub triggers, schedules and integrations run on
   infrastructure you control.
+
+## Navigate the project
+
+| If you want to... | Start here |
+| --- | --- |
+| Run a local host | [`pilsner onboard`](#start-locally) |
+| Import another agent harness | [Importing sessions](docs/imports.md) |
+| Build the browser client | [Browser setup](#browser) |
+| Deploy Hub or the relay | [Hub](crates/hub/README.md) · [Relay](crates/relay/README.md) |
+| Understand the wire and recovery model | [Architecture](docs/architecture.md) · [Recovery](docs/recovery.md) |
+| Review Community licensing | [LICENSE](LICENSE) · [NOTICE](NOTICE) |
 
 ## See It
 
