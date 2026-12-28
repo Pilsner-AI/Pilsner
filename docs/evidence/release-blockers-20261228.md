@@ -23,9 +23,9 @@ Android release hosts, live external webhooks and customer identity, and a
 current public Stripe endpoint and unattended collection.
 
 The current candidate archive is
-`/srv/meshify/.meshify-work/build/pilsner/release/pilsner-linux-x86_64-0.2.0-beta.3-ab967d6d.tar.gz`
+`/srv/meshify/.meshify-work/build/pilsner/release/current-e83de465/pilsner-linux-x86_64-0.2.0-beta.3-e83de465.tar.gz`
 with SHA-256
-`fdd100eb5841d401ff9704d72a0ee26dca0e9dfd6e45c9dd83943084976a3f61`.
+`be5e266a7b8c3647c998362a3a3e2a7f441c9e9e3bcf55ae0e4b89fca1aed589`.
 The Claude provider change in this candidate passes the focused Rust protocol
 tests and removes the prior false refusal for explicit non-prompting modes.
 The permission-steer browser case now passes through rejection, reload and

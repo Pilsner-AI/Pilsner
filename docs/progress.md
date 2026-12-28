@@ -12,6 +12,10 @@
 - The latest Claude browser rerun passes the authoritative rejected plan row,
   follow-up, reload and conversation order. `WEB-31C214469EF0` remains open
   for the background/monitor suite.
+- The current head builds cleanly with the locked Rust release workspace. The
+  seven-executable Linux candidate is recorded in
+  [release-candidate-e83de465](evidence/release-candidate-e83de465.md) with
+  SHA-256 `be5e266a7b8c3647c998362a3a3e2a7f441c9e9e3bcf55ae0e4b89fca1aed589`.
 
 ## 2026-12-28 UTC: Claude canceled-plan persistence attempt
 
