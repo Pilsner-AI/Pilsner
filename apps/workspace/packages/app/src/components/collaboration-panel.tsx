@@ -35,6 +35,8 @@ export function CollaborationPanel({
   const [comments, setComments] = useState<CollaborationComment[]>([]);
   const [commentBody, setCommentBody] = useState("");
   const [commentBusy, setCommentBusy] = useState(false);
+  const [inviteInput, setInviteInput] = useState("");
+  const [acceptBusy, setAcceptBusy] = useState(false);
   const [role, setRole] = useState<CollaborationRole>("participant");
   const [invite, setInvite] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -78,6 +80,22 @@ export function CollaborationPanel({
       setCommentBusy(false);
     }
   }, [client, commentBody, connected, workspaceId]);
+
+  const acceptInvite = useCallback(async () => {
+    const invitation = inviteInput.trim();
+    if (!client || !connected || !invitation) return;
+    setAcceptBusy(true);
+    setError(null);
+    try {
+      await client.acceptCollaborationInvite({ invitation, subjectId: client.clientId, subjectKind: "device" });
+      setInviteInput("");
+      await load();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not accept invite");
+    } finally {
+      setAcceptBusy(false);
+    }
+  }, [client, connected, inviteInput, load]);
 
   useEffect(() => {
     if (visible) void load();
@@ -172,6 +190,21 @@ export function CollaborationPanel({
                 </Pressable>
               ) : null}
             </View>
+            <View style={styles.acceptCard}>
+              <Text style={styles.sectionTitle}>Join with an invite</Text>
+              <TextInput
+                value={inviteInput}
+                onChangeText={setInviteInput}
+                placeholder="Paste a Pilsner invite"
+                placeholderTextColor="#748091"
+                autoCapitalize="none"
+                style={styles.commentInput}
+                accessibilityLabel="Collaboration invite"
+              />
+              <Pressable disabled={!connected || acceptBusy || !inviteInput.trim()} onPress={() => void acceptInvite()} style={styles.secondaryButton}>
+                <Text style={styles.secondaryText}>{acceptBusy ? "Joining…" : "Accept invite"}</Text>
+              </Pressable>
+            </View>
           </ScrollView>
         </View>
       </View>
@@ -200,6 +233,7 @@ const styles = StyleSheet.create({
   memberMeta: { color: "#8f9baa", fontSize: 12, marginTop: 2 },
   inviteCard: { marginTop: 12, padding: 16, borderRadius: 14, backgroundColor: "#1e2631" },
   commentCard: { marginTop: 12, padding: 16, borderRadius: 14, backgroundColor: "#1b222c" },
+  acceptCard: { marginTop: 12, padding: 16, borderRadius: 14, backgroundColor: "#1b222c" },
   commentRow: { paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: "#2b3541" },
   commentAuthor: { color: "#f1b24a", fontSize: 12, fontWeight: "700" },
   commentBody: { color: "#d7dee8", fontSize: 13, lineHeight: 18, marginTop: 3 },

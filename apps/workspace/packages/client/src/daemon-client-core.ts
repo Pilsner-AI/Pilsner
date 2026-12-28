@@ -2688,6 +2688,10 @@ export class DaemonClientCore {
     return toAuthFailureReason(this.helloRejectionValue);
   }
 
+  get clientId(): string {
+    return this.config.clientId!;
+  }
+
   getLastLivenessRttMs(): number | null {
     return this.lastLivenessRttMs;
   }
