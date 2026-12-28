@@ -14,6 +14,8 @@ Community export and release package verifier.
 
 The current Community export verified 7,368 files, 29 manifests and 172 offline
 journeys. The current beta archive is published at the private beta release.
+The [current blocker record](evidence/release-blockers-20261228.md) lists the
+remaining stable-release work.
 
 Run `python3 -B scripts/parity.py` in a guarded slot for current counts.
 The [ledger](parity.json) is the source of truth. Required mobile and desktop
