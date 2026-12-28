@@ -2,7 +2,7 @@
 
 ## 2026-12-28 UTC: current head and release checks
 
-- Private and public `main` are synchronized at `1b0b78d8`; the private
+- Private and public `main` are synchronized at `d40d48f5`; the private
   repository remains active and private as the development source of truth.
   It is intentionally not archived.
 - The parity ledger validates at 1,550 verified, 115 excluded and 4
