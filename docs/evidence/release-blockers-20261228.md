@@ -1,5 +1,10 @@
 # Current release blockers
 
+The source head is now `ef540d03`, which adds the current Android scanner
+evidence and the distribution rehearsal record. The exact-source Linux
+rehearsal ran at `6d49fb9c` before these documentation-only qualification
+records were integrated; no product binary code changed in that interval.
+
 Generated for candidate `ab967d6d` on 2026-12-28. The stable verifier
 remains closed for these five parity rows:
 
