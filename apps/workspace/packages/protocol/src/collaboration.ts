@@ -110,6 +110,10 @@ export const WorkspaceCollaborationPresenceUpdateRequestSchema = z.object({
   requestId: z.string(),
   lease: CollaborationPresenceSchema,
 });
+export const WorkspaceCollaborationPresenceUpdateResponseSchema = z.object({
+  type: z.literal("workspace.collaboration.presence.update.response"),
+  payload: z.object({ requestId: z.string(), accepted: z.boolean() }),
+});
 
 export const WorkspaceCollaborationActionRequestSchema = z.object({
   type: z.literal("workspace.collaboration.action.request"),

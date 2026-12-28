@@ -784,6 +784,64 @@ async fn handle(
         session_frame(typ, payload)
     };
     match kind {
+        "workspace.collaboration.invite.create.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let workspace_id = m["workspaceId"]
+                .as_str()
+                .context("missing collaboration workspace ID")?
+                .to_owned();
+            let role =
+                collaboration_role(m["role"].as_str().context("missing collaboration role")?)?;
+            let now = chrono::Utc::now();
+            let expires = now + chrono::Duration::minutes(10);
+            let invited_by = principal
+                .session
+                .as_deref()
+                .unwrap_or("local-owner")
+                .to_owned();
+            let invitation = format!("pilsner-invite-v1.{}", pilsner_domain::id("collaboration"));
+            let token = invitation.clone();
+            let created_at = now.to_rfc3339();
+            let expires_at = expires.to_rfc3339();
+            let result =
+                h.db.call(move |db| {
+                    let invite = db.create_collaboration_invite(
+                        &workspace_id,
+                        &invited_by,
+                        role,
+                        &token,
+                        &created_at,
+                        &expires_at,
+                    )?;
+                    Ok(json!({
+                        "workspaceId": invite.workspace_id,
+                        "inviteId": invite.id,
+                        "invitation": token,
+                        "role": role,
+                        "expiresAt": invite.expires_at,
+                    }))
+                })
+                .await?;
+            Ok(frame(
+                "workspace.collaboration.invite.create.response",
+                result,
+            ))
+        }
+        "workspace.collaboration.presence.update.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let lease: pilsner_domain::collaboration::PresenceLease =
+                serde_json::from_value(m["lease"].clone())
+                    .context("invalid collaboration presence lease")?;
+            h.db.call(move |db| {
+                db.upsert_collaboration_presence(&lease)?;
+                Ok(())
+            })
+            .await?;
+            Ok(frame(
+                "workspace.collaboration.presence.update.response",
+                json!({"accepted":true}),
+            ))
+        }
         "workspace.collaboration.snapshot.request" => {
             principal.check(h.policy.as_ref(), kind, m)?;
             let workspace_id = m["workspaceId"]
@@ -1411,6 +1469,17 @@ async fn handle(
             })
         }
         _ => anyhow::bail!("unsupported request {kind}"),
+    }
+}
+
+fn collaboration_role(value: &str) -> Result<pilsner_domain::collaboration::CollaborationRole> {
+    match value {
+        "viewer" => Ok(pilsner_domain::collaboration::CollaborationRole::Viewer),
+        "participant" => Ok(pilsner_domain::collaboration::CollaborationRole::Participant),
+        "editor" => Ok(pilsner_domain::collaboration::CollaborationRole::Editor),
+        "admin" => Ok(pilsner_domain::collaboration::CollaborationRole::Admin),
+        "agent" => Ok(pilsner_domain::collaboration::CollaborationRole::Agent),
+        _ => anyhow::bail!("invalid collaboration role"),
     }
 }
 

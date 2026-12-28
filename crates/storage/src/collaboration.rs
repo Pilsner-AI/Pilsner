@@ -4,9 +4,10 @@ use super::Store;
 use anyhow::{Result, ensure};
 use pilsner_domain::collaboration::{
     CollaborationAuditEvent, CollaborationRole, CollaborationSubjectKind, PresenceLease,
-    WorkspaceMembership,
+    WorkspaceInvite, WorkspaceMembership,
 };
 use rusqlite::{TransactionBehavior, params};
+use sha2::{Digest, Sha256};
 
 fn role_text(role: CollaborationRole) -> &'static str {
     match role {
@@ -123,6 +124,57 @@ impl Store {
         )?;
         tx.commit()?;
         Ok(())
+    }
+
+    pub fn create_collaboration_invite(
+        &mut self,
+        workspace_id: &str,
+        invited_by: &str,
+        role: CollaborationRole,
+        token: &str,
+        created_at: &str,
+        expires_at: &str,
+    ) -> Result<WorkspaceInvite> {
+        ensure!(!token.is_empty(), "invite token cannot be empty");
+        let id = pilsner_domain::id("invite");
+        let digest = base16ct::lower::encode_string(&Sha256::digest(token.as_bytes()));
+        self.0.execute(
+            "INSERT INTO collaboration_invites
+                (id,workspace_id,invited_by,role,token_digest,revision,created_at,expires_at)
+             VALUES(?1,?2,?3,?4,?5,1,?6,?7)",
+            params![
+                id,
+                workspace_id,
+                invited_by,
+                role_text(role),
+                digest,
+                created_at,
+                expires_at,
+            ],
+        )?;
+        Ok(WorkspaceInvite {
+            id,
+            workspace_id: workspace_id.to_owned(),
+            invited_by: invited_by.to_owned(),
+            role,
+            token_digest: digest,
+            revision: 1,
+            created_at: created_at.to_owned(),
+            expires_at: expires_at.to_owned(),
+            accepted_at: None,
+            revoked_at: None,
+        })
+    }
+
+    pub fn revoke_collaboration_invite(
+        &mut self,
+        invite_id: &str,
+        revoked_at: &str,
+    ) -> Result<bool> {
+        Ok(self.0.execute(
+            "UPDATE collaboration_invites SET revoked_at=?2 WHERE id=?1 AND revoked_at IS NULL AND accepted_at IS NULL",
+            params![invite_id, revoked_at],
+        )? > 0)
     }
 
     pub fn collaboration_presence(
