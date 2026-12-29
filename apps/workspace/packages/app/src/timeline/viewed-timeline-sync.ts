@@ -733,6 +733,7 @@ function isImmediateCommitStreamEvent(event: AgentStreamReducerEvent["event"]): 
   if (event.type !== "timeline") return false;
   if (event.item.type === "user_message" || event.item.type === "provider_switch") return true;
   if (event.item.type === "tool_call") {
+    if (event.item.detail.type === "plan") return true;
     return (
       event.item.callId.startsWith("paseo-agent-message:") ||
       event.item.callId.startsWith("paseo-change-request:")

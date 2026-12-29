@@ -1,12 +1,9 @@
-import { mkdtempSync, realpathSync } from "node:fs";
 import type { Page, TestInfo } from "@playwright/test";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { expect, metroTest, test } from "../support/fixtures";
+import { expect, metroTest } from "../support/fixtures";
 import { startCodexLoopback } from "../support/helpers/codex-loopback";
 import { submitMessage } from "../support/helpers/composer";
 import { waitForPermissionPrompt } from "../support/helpers/permissions";
-import { cleanupRewindFlow, type AgentHandle, launchAgent } from "../support/helpers/rewind-flow";
+import { startClaudeLoopback } from "../support/helpers/claude-loopback";
 
 const scenarios = [
   {
@@ -79,26 +76,6 @@ interface PlanSteer {
   testInfo: TestInfo;
 }
 
-async function withPlanSteer(context: PlanSteer, journey: () => Promise<void>): Promise<void> {
-  const { page, scenario } = context;
-  const cwd = realpathSync(
-    mkdtempSync(path.join(tmpdir(), `paseo-permission-steer-${scenario.provider}-`)),
-  );
-  let handle: AgentHandle | undefined;
-  try {
-    handle = await launchAgent({
-      page,
-      provider: scenario.provider,
-      cwd,
-      mode: "full-access",
-      providerConfig: scenario.providerConfig,
-    });
-    await journey();
-  } finally {
-    await cleanupRewindFlow({ handle, cwd });
-  }
-}
-
 async function reviewCollapsibleProposal({ page, scenario, testInfo }: PlanSteer): Promise<void> {
   await submitMessage(page, scenario.planPrompt);
   await waitForPermissionPrompt(page, 180_000);
@@ -162,21 +139,25 @@ async function restoreConversationOrder({ page, scenario }: PlanSteer): Promise<
   ]);
 }
 
-for (const scenario of scenarios.filter(({ provider }) => provider === "claude")) {
-  test(`${scenario.provider} keeps the rejected plan in the timeline`, async ({
-    page,
-  }, testInfo) => {
-    test.setTimeout(420_000);
-    const context = { page, scenario, testInfo };
-    await withPlanSteer(context, async () => {
-      await test.step("Review a collapsible proposal", () => reviewCollapsibleProposal(context));
-      await test.step("Reject with a follow-up below the plan", () => rejectWithFollowUp(context));
-      await test.step("Reopen the rejected plan", () => rereadRejectedPlan(context));
-      await test.step("Keep conversation order after reload", () =>
-        restoreConversationOrder(context));
+metroTest("claude keeps the rejected plan in the timeline", async ({ page }, testInfo) => {
+  metroTest.setTimeout(180_000);
+  const fixture = await startClaudeLoopback();
+  try {
+    const scenario = scenarios[0];
+    const agent = await fixture.client.createAgent({
+      provider: "claude", model: "haiku", modeId: "plan", workspaceId: fixture.workspace.id,
+      cwd: fixture.cwd, title: "Claude plan review",
     });
-  });
-}
+    await fixture.openAgent(page, agent.id);
+    const context = { page, scenario, testInfo };
+    await metroTest.step("Review a collapsible proposal", () => reviewCollapsibleProposal(context));
+    await metroTest.step("Reject with a follow-up below the plan", () => rejectWithFollowUp(context));
+    await metroTest.step("Reopen the rejected plan", () => rereadRejectedPlan(context));
+    await metroTest.step("Keep conversation order after reload", () => restoreConversationOrder(context));
+  } finally {
+    await fixture.close();
+  }
+});
 
 metroTest("codex keeps the rejected plan in the timeline", async ({ page }, testInfo) => {
   metroTest.setTimeout(420_000);

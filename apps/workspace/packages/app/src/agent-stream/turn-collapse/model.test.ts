@@ -49,6 +49,26 @@ function shell(id: string): ToolCallItem {
   };
 }
 
+function plan(id: string, approved = false): ToolCallItem {
+  return {
+    kind: "tool_call",
+    id,
+    timestamp: at,
+    payload: {
+      source: "agent",
+      data: {
+        provider: "claude",
+        callId: id,
+        name: "plan_approval",
+        status: "completed",
+        error: null,
+        metadata: { approved },
+        detail: { type: "plan", text: "Append Hello to README.md" },
+      },
+    },
+  };
+}
+
 function collapse(tail: StreamItem[], options: Partial<CollapseTurnsInput> = {}) {
   return collapseTurns({
     tail,
@@ -213,6 +233,12 @@ describe("collapseTurns", () => {
     });
     expect(result.summaryRowsByHostId.get("u1")).toBe(result.tail[1]);
     expect(result.hostIdByFoldedMessageId.get("early")).toBe("u1");
+  });
+
+  it("keeps resolved plan cards visible when a finished turn folds", () => {
+    const result = collapse([user("u1"), plan("plan-1"), reply("final")]);
+    expect(ids(result.tail)).toEqual(["u1", "turn-summary:u1", "plan-1", "final"]);
+    expect(result.hostIdByHiddenRowId.has("plan-1")).toBe(false);
   });
 
   it("shows an expanded turn's work as nested rows between the prompt and the reply", () => {
