@@ -1,4 +1,4 @@
-CREATE TABLE hub_collaboration_memberships (
+CREATE TABLE IF NOT EXISTS hub_collaboration_memberships (
     id TEXT PRIMARY KEY,
     org TEXT NOT NULL,
     workspace TEXT NOT NULL,
@@ -12,7 +12,7 @@ CREATE TABLE hub_collaboration_memberships (
     revoked_ms INTEGER,
     UNIQUE(org, workspace, subject_id)
 ) STRICT;
-CREATE TABLE hub_collaboration_invites (
+CREATE TABLE IF NOT EXISTS hub_collaboration_invites (
     id TEXT PRIMARY KEY,
     org TEXT NOT NULL,
     workspace TEXT NOT NULL,
@@ -25,7 +25,7 @@ CREATE TABLE hub_collaboration_invites (
     accepted_ms INTEGER,
     revoked_ms INTEGER
 ) STRICT;
-CREATE TABLE hub_collaboration_audit (
+CREATE TABLE IF NOT EXISTS hub_collaboration_audit (
     id TEXT PRIMARY KEY,
     org TEXT NOT NULL,
     workspace TEXT NOT NULL,
@@ -35,6 +35,6 @@ CREATE TABLE hub_collaboration_audit (
     at_ms INTEGER NOT NULL,
     subject_id TEXT
 ) STRICT;
-CREATE INDEX hub_collaboration_memberships_scope ON hub_collaboration_memberships(org, workspace, revoked_ms, subject_id);
-CREATE INDEX hub_collaboration_invites_scope ON hub_collaboration_invites(org, workspace, revoked_ms, expires_ms);
-CREATE INDEX hub_collaboration_audit_scope ON hub_collaboration_audit(org, workspace, revision);
+CREATE INDEX IF NOT EXISTS hub_collaboration_memberships_scope ON hub_collaboration_memberships(org, workspace, revoked_ms, subject_id);
+CREATE INDEX IF NOT EXISTS hub_collaboration_invites_scope ON hub_collaboration_invites(org, workspace, revoked_ms, expires_ms);
+CREATE INDEX IF NOT EXISTS hub_collaboration_audit_scope ON hub_collaboration_audit(org, workspace, revision);

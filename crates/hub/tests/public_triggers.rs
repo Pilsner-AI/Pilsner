@@ -286,7 +286,7 @@ async fn sqlite_v5_keeps_trigger_identity_after_backfill_and_update() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 27);
+    assert_eq!(version, 28);
     assert_eq!(
         db.query_row("SELECT count(*) FROM trigger_chat_posts", [], |row| row
             .get::<_, i64>(0))
