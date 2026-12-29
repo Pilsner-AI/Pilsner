@@ -6,6 +6,10 @@
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    sync::{Arc, Mutex},
+};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -37,6 +41,159 @@ pub enum TicketError {
     Expired,
     #[error("remote ticket claims are invalid")]
     InvalidClaims,
+}
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum RemoteRouterError {
+    #[error("remote device is not registered")]
+    UnknownDevice,
+    #[error("remote device has been revoked")]
+    RevokedDevice,
+    #[error("remote ticket has already been used")]
+    TicketReplay,
+    #[error("remote channel is not available")]
+    UnknownChannel,
+    #[error("remote channel queue is full")]
+    QueueFull,
+    #[error("remote device rate limit exceeded")]
+    RateLimited,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct RemoteChannelHandle {
+    channel_id: Uuid,
+}
+
+#[derive(Debug)]
+struct ChannelState {
+    account_id: String,
+    device_id: String,
+    queue: VecDeque<Vec<u8>>,
+    sent: u32,
+}
+
+#[derive(Debug, Clone)]
+pub struct RemoteChannelRouter {
+    inner: Arc<Mutex<RouterState>>,
+    queue_capacity: usize,
+    max_frames_per_window: u32,
+}
+
+#[derive(Debug, Default)]
+struct RouterState {
+    devices: HashMap<(String, String), bool>,
+    used_tickets: HashSet<String>,
+    channels: HashMap<Uuid, ChannelState>,
+}
+
+impl RemoteChannelRouter {
+    pub fn new(queue_capacity: usize, max_frames_per_window: u32) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(RouterState::default())),
+            queue_capacity: queue_capacity.max(1),
+            max_frames_per_window: max_frames_per_window.max(1),
+        }
+    }
+
+    pub fn register_device(&self, account_id: &str, device_id: &str) {
+        self.inner
+            .lock()
+            .expect("remote router lock")
+            .devices
+            .insert((account_id.to_owned(), device_id.to_owned()), true);
+    }
+
+    pub fn revoke_device(&self, account_id: &str, device_id: &str) -> bool {
+        self.inner
+            .lock()
+            .expect("remote router lock")
+            .devices
+            .insert((account_id.to_owned(), device_id.to_owned()), false)
+            .is_some()
+    }
+
+    pub fn open(
+        &self,
+        authority: &TicketAuthority,
+        ticket: &str,
+        now: u64,
+    ) -> Result<RemoteChannelHandle, RemoteRouterError> {
+        let claims = authority
+            .verify(ticket, now)
+            .map_err(|_| RemoteRouterError::UnknownChannel)?;
+        let mut state = self.inner.lock().expect("remote router lock");
+        if state.used_tickets.contains(&claims.ticket_id) {
+            return Err(RemoteRouterError::TicketReplay);
+        }
+        match state
+            .devices
+            .get(&(claims.account_id.clone(), claims.device_id.clone()))
+        {
+            None => return Err(RemoteRouterError::UnknownDevice),
+            Some(false) => return Err(RemoteRouterError::RevokedDevice),
+            Some(true) => {}
+        }
+        state.used_tickets.insert(claims.ticket_id);
+        let id = Uuid::new_v4();
+        state.channels.insert(
+            id,
+            ChannelState {
+                account_id: claims.account_id,
+                device_id: claims.device_id,
+                queue: VecDeque::new(),
+                sent: 0,
+            },
+        );
+        Ok(RemoteChannelHandle { channel_id: id })
+    }
+
+    pub fn forward(
+        &self,
+        handle: RemoteChannelHandle,
+        frame: Vec<u8>,
+    ) -> Result<(), RemoteRouterError> {
+        let mut state = self.inner.lock().expect("remote router lock");
+        let (account_id, device_id) = state
+            .channels
+            .get(&handle.channel_id)
+            .map(|channel| (channel.account_id.clone(), channel.device_id.clone()))
+            .ok_or(RemoteRouterError::UnknownChannel)?;
+        if !state
+            .devices
+            .get(&(account_id, device_id))
+            .copied()
+            .unwrap_or(false)
+        {
+            return Err(RemoteRouterError::RevokedDevice);
+        }
+        let channel = state
+            .channels
+            .get_mut(&handle.channel_id)
+            .ok_or(RemoteRouterError::UnknownChannel)?;
+        if channel.sent >= self.max_frames_per_window {
+            return Err(RemoteRouterError::RateLimited);
+        }
+        if channel.queue.len() >= self.queue_capacity {
+            return Err(RemoteRouterError::QueueFull);
+        }
+        channel.sent += 1;
+        channel.queue.push_back(frame);
+        Ok(())
+    }
+
+    pub fn drain(
+        &self,
+        handle: RemoteChannelHandle,
+        limit: usize,
+    ) -> Result<Vec<Vec<u8>>, RemoteRouterError> {
+        let mut state = self.inner.lock().expect("remote router lock");
+        let channel = state
+            .channels
+            .get_mut(&handle.channel_id)
+            .ok_or(RemoteRouterError::UnknownChannel)?;
+        let count = limit.min(channel.queue.len());
+        Ok(channel.queue.drain(..count).collect())
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -211,6 +368,33 @@ mod tests {
         assert_eq!(
             verify_ticket(&ticket, &authority.verifying_key(), "other", 200),
             Err(TicketError::Expired)
+        );
+    }
+
+    #[test]
+    fn router_forwards_opaque_frames_and_enforces_replay_queue_and_revocation() {
+        let authority = authority();
+        let router = RemoteChannelRouter::new(1, 1);
+        router.register_device("acct-1", "device-1");
+        let ticket = authority
+            .issue("acct-1", "device-1", "channel-1", 100, 60, ["observe"])
+            .unwrap();
+        let handle = router.open(&authority, &ticket, 120).unwrap();
+        assert_eq!(
+            router.open(&authority, &ticket, 120),
+            Err(RemoteRouterError::TicketReplay)
+        );
+        let payload = b"encrypted workspace bytes".to_vec();
+        router.forward(handle, payload.clone()).unwrap();
+        assert_eq!(
+            router.forward(handle, b"second".to_vec()),
+            Err(RemoteRouterError::RateLimited)
+        );
+        assert_eq!(router.drain(handle, 8).unwrap(), vec![payload]);
+        router.revoke_device("acct-1", "device-1");
+        assert_eq!(
+            router.forward(handle, b"after revoke".to_vec()),
+            Err(RemoteRouterError::RevokedDevice)
         );
     }
 }
