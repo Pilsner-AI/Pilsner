@@ -665,10 +665,14 @@ async fn changing_local_or_remote_authority_discards_an_inflight_reply() {
             release.send(()).unwrap();
         };
         let (result, ()) = tokio::join!(request, change);
+        let failure = result.unwrap_err();
         assert!(
-            result.unwrap_err().to_string().contains("outcome unknown"),
+            failure.to_string().contains("outcome unknown"),
             "{action}: dispatched write must not appear safe to retry"
         );
+        if action == "revoke" {
+            assert!(failure.is::<pilsner_host_links::DeviceRevoked>());
+        }
         if action == "disable" {
             editor
                 .edit_registration(&id, None, None, Some(true), |_| Ok(()))

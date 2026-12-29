@@ -289,3 +289,28 @@ async fn v2_generated_routes_route_and_teardown_only_current_peers() {
         json!({"type":"disconnected","connectionId":second_id})
     );
 }
+
+#[tokio::test]
+async fn data_disconnect_delivers_queued_frames_before_client_close() {
+    let relay = Relay::start("4").await;
+    let mut control_socket = relay.connect("v=2&role=server&serverId=ordered").await;
+    assert_eq!(control(&mut control_socket).await["type"], "sync");
+    let mut client = relay
+        .connect("v=2&role=client&serverId=ordered&connectionId=reader")
+        .await;
+    assert_eq!(control(&mut control_socket).await["type"], "connected");
+    let mut data = relay
+        .connect("v=2&role=server&serverId=ordered&connectionId=reader")
+        .await;
+    forward(&mut client, &mut data, Message::Text("reader ready".into())).await;
+
+    // Hit the close and data branches together. An authenticated revocation
+    // notice is opaque to the relay and can be the last queued data frame.
+    let last = Message::Binary(vec![0x42, 0x00, 0xff].into());
+    data.feed(last.clone()).await.unwrap();
+    data.send(Message::Close(None)).await.unwrap();
+
+    assert_eq!(recv(&mut client).await, last);
+    assert_eq!(close_code(&mut client).await, 1012);
+    assert_eq!(control(&mut control_socket).await["type"], "disconnected");
+}

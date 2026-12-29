@@ -6,7 +6,19 @@ async function checkContacts(page, route) {
   const link = company.getByRole("link", { name: "Contact us", exact: true });
   assert(await link.isVisible());
   assert.match(await link.getAttribute("href"), /(?:^|\/)contact(?:\.html)?$/);
-  assert.equal(await company.getByRole("link").count(), 6);
+  const links = await company.getByRole("link").evaluateAll((items) =>
+    items.map((item) => [item.textContent.trim(), item.getAttribute("href")]));
+  const expected = [
+    ["Contact us", "contact"], ["Pricing", "pricing"], ["Enterprise", "enterprise"],
+    ["Security", "security"], ["Changelog", "changelog"], ["Privacy", "privacy"],
+  ];
+  for (const [name, path] of expected) {
+    const href = links.find(([label]) => label === name)?.[1];
+    assert(href && new RegExp("(?:^|/)" + path + "(?:\\.html)?$").test(href), name + ": " + href);
+    assert.equal(new URL(href, page.url()).origin, new URL(page.url()).origin);
+  }
+  assert.deepEqual(links.map(([label]) => label), [...expected.map(([name]) => name), "X / @pilsner_ai"]);
+  assert.equal(links.at(-1)[1], "https://x.com/pilsner_ai");
   if (route !== "/contact") return;
   const form = page.locator("#contact-form");
   const mode = await form.getAttribute("data-contact-mode");

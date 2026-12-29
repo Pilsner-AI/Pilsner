@@ -107,6 +107,10 @@ impl LinkClient {
             self.socket.closed = true;
             return Err(error);
         }
+        let may_write = matches!(
+            &op,
+            Operation::SendPrompt { .. } | Operation::QueuePrompt { .. }
+        );
         let id = Uuid::new_v4();
         let attempt = timeout(DEADLINE, async {
             self.socket.send(&Request { id, op }).await?;
@@ -129,7 +133,13 @@ impl LinkClient {
             {
                 self.socket.closed = true;
                 self.observation.record(Reachability::RecentAttemptFailed);
-                Err(DeviceRevoked.into())
+                let revoked = anyhow::Error::new(DeviceRevoked);
+                Err(if may_write {
+                    revoked
+                        .context("host link outcome unknown; check the paired host before retrying")
+                } else {
+                    revoked
+                })
             }
             Ok(Ok(Response::Error { id: got, code })) if got == id => {
                 if code == "host_outcome_unknown" {

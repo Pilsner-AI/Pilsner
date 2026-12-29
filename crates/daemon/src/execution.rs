@@ -823,9 +823,10 @@ impl Host {
                     ProviderEvent::Failed { .. } => "failed",
                 };
                 let terminal = event.is_terminal();
-                // A terminal event can race the control acknowledgment. Finish
-                // the SQLite decision before releasing the next dispatch.
-                let _terminal_guard = if terminal {
+                // Session binding and terminal outcomes change the row a
+                // concurrent settings edit authorizes and compares. Publish
+                // them under the same lock as that edit and the next claim.
+                let _dispatch_guard = if terminal || kind == "session_started" {
                     tokio::select! {
                         biased;
                         _ = wait_for_close(&mut closing) => None,

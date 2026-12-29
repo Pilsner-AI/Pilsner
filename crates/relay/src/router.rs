@@ -131,7 +131,13 @@ struct Frame {
 struct Peer {
     id: u64,
     sender: mpsc::Sender<Arc<Frame>>,
-    close: watch::Sender<Option<CloseFrame>>,
+    close: watch::Sender<Option<Closing>>,
+}
+
+#[derive(Clone)]
+struct Closing {
+    frame: CloseFrame,
+    drain: bool,
 }
 
 impl Peer {
@@ -144,13 +150,20 @@ impl Peer {
         }
     }
     fn close(&self, code: u16, reason: &'static str) {
+        self.finish(code, reason, false);
+    }
+
+    fn finish(&self, code: u16, reason: &'static str, drain: bool) {
         self.close.send_if_modified(|slot| {
             if slot.is_some() {
                 return false;
             }
-            *slot = Some(CloseFrame {
-                code,
-                reason: reason.into(),
+            *slot = Some(Closing {
+                frame: CloseFrame {
+                    code,
+                    reason: reason.into(),
+                },
+                drain,
             });
             true
         });
@@ -266,8 +279,18 @@ async fn serve(mut socket: WebSocket, relay: Relay, route: Route, _permit: Owned
         tokio::select! {
             biased;
             _ = closing.changed() => {
-                let frame = { closing.borrow_and_update().clone() };
-                let _ = tokio::time::timeout(Duration::from_secs(2), socket.send(Message::Close(frame))).await;
+                let disposition = { closing.borrow_and_update().clone() };
+                let _ = tokio::time::timeout(Duration::from_secs(2), async {
+                    if disposition.as_ref().is_some_and(|close| close.drain) {
+                        // The final protected notice and EOF can arrive in one
+                        // read. Forward the already queued frames before EOF.
+                        output.close();
+                        while let Some(frame) = output.recv().await {
+                            socket.send(frame.message.clone()).await?;
+                        }
+                    }
+                    socket.send(Message::Close(disposition.map(|close| close.frame))).await
+                }).await;
                 break;
             }
             _ = attachments.tick(), if matches!(route, Route::Control(_)) => {
@@ -563,7 +586,7 @@ impl Relay {
                     && clear(&mut connection.data, peer)
                 {
                     for peer in connection.clients.values() {
-                        peer.close(1012, "Server disconnected");
+                        peer.finish(1012, "Server disconnected", true);
                     }
                     connection.clients.clear();
                     session.connections.remove(id);

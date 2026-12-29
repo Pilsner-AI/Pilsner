@@ -211,6 +211,123 @@ async fn focused_mode_change_keeps_active_turn_authority_and_rebinds_next_turn()
     daemon.stop(&mut client).await
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn provider_session_publication_waits_for_the_focused_mode_change() -> Result<()> {
+    struct Gate {
+        entered: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+        resume: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+
+    impl AccessPolicy for Gate {
+        fn authorize(&self, _: Origin, _: Option<&str>, method: &str, input: &Value) -> Result<()> {
+            if method == "agent.configure.effective"
+                && input["modeId"] == "plan"
+                && let Some(entered) = self.entered.lock().unwrap().take()
+            {
+                entered
+                    .send(())
+                    .map_err(|()| anyhow::anyhow!("fixture closed"))?;
+                self.resume
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(10))?;
+            }
+            Ok(())
+        }
+    }
+
+    let dir = tempfile::tempdir()?;
+    let home = dir.path().join("home");
+    pilsner_daemon::init_home(&home)?;
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/dispatch_session_fixture.py");
+    fs::write(
+        home.join("config.json"),
+        serde_json::to_vec(&json!({
+            "listen":"127.0.0.1:0","providers":{"claude":{"command":"python3","args":["-B",fixture],
+            "probe":false,"modes":[{"id":"default","label":"Default"},{"id":"plan","label":"Plan"}]}}
+        }))?,
+    )?;
+    let (entered, editing) = tokio::sync::oneshot::channel();
+    let (resume, resumed) = std::sync::mpsc::channel();
+    let policy = Arc::new(Gate {
+        entered: std::sync::Mutex::new(Some(entered)),
+        resume: std::sync::Mutex::new(resumed),
+    });
+    let daemon =
+        DaemonFixture::start(&home, serve_with_policy(home.clone(), None, None, policy)).await?;
+    let token = fs::read_to_string(home.join("runtime/local-credential"))?;
+    let url = format!("ws://{}/ws", daemon.endpoint.listen);
+    let mut client = Client::connect(&url, Auth::Local(token.clone())).await?;
+    let mut observer = Client::connect(&url, Auth::Local(token)).await?;
+    let agent = client.request(
+        "agent.create",
+        json!({"cwd":dir.path(),"provider":"claude","modeId":"default","prompt":"Start a fixture turn"}),
+    ).await?;
+    let id = &agent["id"];
+    let wait_marker = |name: &'static str| {
+        let path = dir.path().join(name);
+        timeout(Duration::from_secs(10), async move {
+            while !path.exists() {
+                sleep(Duration::from_millis(5)).await;
+            }
+        })
+    };
+    wait_marker("fixture-prompt-ready").await?;
+    let before = observer.request("agent.get", json!({"id":id})).await?;
+    assert_eq!(before["status"], "running");
+    assert!(before["sessionId"].is_null());
+    client
+        .send_session(json!({
+            "type":"set_agent_mode_request","requestId":"late-session-mode",
+            "agentId":id,"modeId":"plan","expectedProvider":"claude"
+        }))
+        .await?;
+    timeout(Duration::from_secs(5), editing).await??;
+    fs::write(dir.path().join("fixture-emit-session"), "")?;
+    wait_marker("fixture-session-sent").await?;
+    // Give the independent provider event time to reach SQLite. Without
+    // the shared dispatch lock, this can finish before the mode check.
+    let early = timeout(Duration::from_millis(500), async {
+        loop {
+            let row = observer.request("agent.get", json!({"id":id})).await?;
+            if row["sessionId"] == "late-session" {
+                return Ok::<_, anyhow::Error>(());
+            }
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    resume.send(())?;
+    let response = timeout(Duration::from_secs(5), async {
+        loop {
+            let frame = client.recv().await?;
+            if frame["message"]["payload"]["requestId"] == "late-session-mode" {
+                break Ok::<_, anyhow::Error>(frame["message"]["payload"].clone());
+            }
+        }
+    })
+    .await??;
+    assert_eq!(response["accepted"], true, "{response}");
+    assert!(
+        early.is_err(),
+        "session published while the mode edit held the dispatch lock"
+    );
+    timeout(Duration::from_secs(5), async {
+        loop {
+            let row = observer.request("agent.get", json!({"id":id})).await?;
+            if row["sessionId"] == "late-session" {
+                assert_eq!(row["modeId"], "plan");
+                break Ok::<_, anyhow::Error>(());
+            }
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await??;
+    fs::write(dir.path().join("fixture-complete-turn"), "")?;
+    daemon.stop(&mut client).await
+}
+
 async fn check_held_prompt(gate: &'static str) -> Result<()> {
     let dir = tempfile::tempdir()?;
     let home = dir.path().join("home");

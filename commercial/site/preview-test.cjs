@@ -15,6 +15,7 @@ const publicRoutes = [
   ["/use-cases", "Start with a real task"],
   ["/contact", "Get in touch"], ["/privacy", "Website privacy"],
   ["/security", "Security"], ["/integrations", "Bring the tools you already use"],
+  ["/roam", "Work with agents and people"],
   ["/changelog", "A release trail you can follow"],
   ["/workflows"], ["/providers"], ["/self-hosting"], ["/hub"], ["/enterprise"],
   ...["compare", "guides", "providers", "use-cases", "operations", "cli"].flatMap((section) =>

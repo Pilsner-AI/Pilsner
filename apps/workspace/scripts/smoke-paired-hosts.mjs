@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { desktopOwner } from "./test-support/desktop-owner.mjs";
@@ -51,9 +52,17 @@ try {
   relay = spawn(join(dirname(binary), "pilsner-relay"), ["--listen", "127.0.0.1:0"], {
     cwd: root, env, stdio: ["ignore", "ignore", "pipe"],
   });
-  const [line] = await once(relay.stderr, "data", { signal: AbortSignal.timeout(15000) });
-  const address = line.toString().trim().split(/\s+/).at(-1);
-  assert.match(address, /^127\.0\.0\.1:[1-9]\d*$/);
+  const relayLines = createInterface({ input: relay.stderr });
+  const address = await (async () => {
+    try {
+      const [line] = await once(relayLines, "line", { signal: AbortSignal.timeout(15000) });
+      const ready = /^pilsner-relay listening on (127\.0\.0\.1:[1-9]\d*)$/.exec(line);
+      assert.ok(ready, "Relay did not report a loopback listener");
+      return ready[1];
+    } finally {
+      relayLines.close();
+    }
+  })();
   for (const home of [peer, viewer, checkout]) mkdirSync(home, { mode: 0o700 });
   for (const home of [peer, viewer]) {
     const config = { listen: "127.0.0.1:0", providers };

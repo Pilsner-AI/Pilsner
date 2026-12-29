@@ -114,6 +114,10 @@ fn offline_links(html: &str, slug: &str) -> String {
             .replace(
                 &format!("href=\"/{slug}#"),
                 &format!("href=\"/{slug}.html#"),
+            )
+            .replace(
+                &format!("href=\"/{slug}?"),
+                &format!("href=\"/{slug}.html?"),
             );
     }
     result
