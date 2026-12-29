@@ -66,7 +66,7 @@ const click = (name: string) => fireEvent.click(screen.getByRole("button", { nam
 const input = (name: string, value: string) =>
   fireEvent.change(screen.getByRole("textbox", { name }), { target: { value } });
 
-test.each(["paste", "scan"])(
+test.each(["paste", "scan", "welcome scan"])(
   "reviews a %s invitation before explicitly joining",
   async (method) => {
     const client = vi.fn(async (request: Request) => {
@@ -89,18 +89,25 @@ test.each(["paste", "scan"])(
           throw new Error("Unexpected fixture call");
       }
     });
-    render(<NativeRelayAccess link={client as RelayLink} />);
-    await waitFor(() =>
-      expect(
-        (screen.getByRole("button", { name: `${joinKey}.open` }) as HTMLButtonElement).disabled,
-      ).toBe(false),
+    render(
+      <NativeRelayAccess
+        link={client as RelayLink}
+        initialInvitation={method === "welcome scan" ? invite : undefined}
+      />,
     );
-    click(`${joinKey}.open`);
-    if (method === "paste") {
-      input(`${joinKey}.invitation`, invite);
-      click(`${joinKey}.preview`);
-    } else {
-      click("Scan fixture");
+    if (method !== "welcome scan") {
+      await waitFor(() =>
+        expect(
+          (screen.getByRole("button", { name: `${joinKey}.open` }) as HTMLButtonElement).disabled,
+        ).toBe(false),
+      );
+      click(`${joinKey}.open`);
+      if (method === "paste") {
+        input(`${joinKey}.invitation`, invite);
+        click(`${joinKey}.preview`);
+      } else {
+        click("Scan fixture");
+      }
     }
     await screen.findByText(`${joinKey}.previewTitle`);
     expect(screen.queryByRole("textbox", { name: `${joinKey}.invitation` })).toBeNull();
