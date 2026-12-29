@@ -27,7 +27,7 @@
       </article>
       <article id="cli-structured-output-run">
         <h2>Run the review in the foreground.</h2>
-        <p>Use a development build of the CLI and host with Codex configured. Set <code>WORKSPACE_ID</code> to the Atlas workspace ID from <code>pilsner workspace list</code>. An inline schema works too; the file keeps the contract easy to review.</p>
+        <p>Use the public beta CLI and host with Codex configured. Set <code>WORKSPACE_ID</code> to the Atlas workspace ID from <code>pilsner workspace list</code>. An inline schema works too; the file keeps the contract easy to review.</p>
         <pre><code>pilsner --format json run --workspace "$WORKSPACE_ID" --provider codex \
   --output-schema ./atlas-review.schema.json \
   "Review Atlas offline map tests without editing files. Pick the missing case or none. Cite a test file and suggest the next check."</code></pre>

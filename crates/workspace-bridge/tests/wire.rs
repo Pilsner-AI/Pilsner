@@ -60,6 +60,38 @@ async fn handle(
 }
 
 #[tokio::test]
+async fn new_watched_file_settles_before_reporting_its_first_revision() {
+    let (_dir, root) = fixture();
+    let bridge = Bridge::default();
+    let mut session = Session::default();
+    let reply = handle(
+        &bridge,
+        &mut session,
+        &root,
+        &[],
+        json!({"type":"fs.file.subscribe.request","path":"later.txt"}),
+    )
+    .await;
+    assert_eq!(
+        payload(&reply[0], "fs.file.subscribe.response")["initial"]["status"],
+        "missing"
+    );
+    let path = root.join("later.txt");
+    let roots = std::slice::from_ref(&root);
+    fs::write(&path, []).unwrap();
+    let (updates, ()) = tokio::join!(bridge.refresh(&mut session, roots, &[]), async {
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        fs::write(&path, "peer-only").unwrap();
+    });
+    assert_eq!(updates.len(), 1);
+    assert_eq!(payload(&updates[0], "fs.file.update")["version"]["size"], 9);
+    fs::write(&path, []).unwrap();
+    let empty = bridge.refresh(&mut session, roots, &[]).await;
+    assert_eq!(payload(&empty[0], "fs.file.update")["version"]["size"], 0);
+    assert!(bridge.refresh(&mut session, roots, &[]).await.is_empty());
+}
+
+#[tokio::test]
 async fn explorer_watches_and_concurrent_writes_use_the_current_revision() {
     let (_dir, root) = fixture();
     fs::write(root.join("notes.txt"), "first\n").unwrap();
