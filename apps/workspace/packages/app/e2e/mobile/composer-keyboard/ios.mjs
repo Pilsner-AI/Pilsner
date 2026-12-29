@@ -16,6 +16,14 @@ const serverId = env("SERVER_ID");
 const agentId = env("AGENT_ID");
 const workspaceId = env("WORKSPACE_ID");
 const scenario = env("SCENARIO", "all");
+const fixtureProvider = env("FIXTURE_PROVIDER");
+const fixtureDirectory = env("FIXTURE_DIR");
+if (fixtureProvider && (!udidPattern(env("UDID")) || fixtureProvider !== "mock" || !fixtureDirectory)) {
+  throw new Error("Mock mode requires an explicit simulator and disposable workspace");
+}
+function udidPattern(value) {
+  return typeof value === "string" && /^[a-f\d-]{36}$/i.test(value);
+}
 if (!serverId || !workspaceId || (scenario === "all" && !agentId)) {
   throw new Error(
     "Set PILSNER_COMPOSER_KEYBOARD_SERVER_ID, _AGENT_ID (an idle chat) and _WORKSPACE_ID (its workspace)",
@@ -206,33 +214,34 @@ async function runCase(host, kind, { text, expected, inserted, selectionKeyboard
 }
 
 // Drafts list commands for their selected provider, and a fresh install selects none.
-async function selectClaudeModel(host) {
+async function selectDraftModel(host) {
+  const provider = fixtureProvider ?? "claude";
   ad("press", 'id="combined-model-selector"');
   await waitFor(`${host}-model-sheet`, (snap) => Boolean(nodeById(snap, "agent-controls-model")));
   ad("press", 'id="agent-controls-model"');
-  await waitFor(`${host}-providers`, (snap) => Boolean(nodeById(snap, "model-provider-claude")));
-  ad("press", 'id="model-provider-claude"');
-  const models = await waitFor(`${host}-models`, (snap) =>
-    snap.data.nodes.some((node) => node.identifier?.startsWith("model-row-claude-") && node.rect),
+  const isModelRow = (node) => node.identifier?.startsWith("model-row-" + provider + "-") && node.rect;
+  const providerId = "model-provider-" + provider;
+  const picker = await waitFor(`${host}-providers`, (snap) =>
+    Boolean(nodeById(snap, providerId)) || snap.data.nodes.some(isModelRow),
   );
-  const row = models.data.nodes.find(
-    (node) => node.identifier?.startsWith("model-row-claude-") && node.rect,
-  ).rect;
+  if (!picker.data.nodes.some(isModelRow)) ad("press", `id="${providerId}"`);
+  const models = await waitFor(`${host}-models`, (snap) => snap.data.nodes.some(isModelRow));
+  const row = models.data.nodes.find(isModelRow).rect;
   ad(
     "press",
     String(Math.round(row.x + row.width / 2)),
     String(Math.round(row.y + row.height / 2)),
   );
   await waitFor(`${host}-model-selected`, (snap) =>
-    Boolean(nodeById(snap, "agent-controls-thinking")),
+    Boolean(nodeById(snap, fixtureProvider ? "agent-controls-model" : "agent-controls-thinking")),
   );
   ad("press", 'label="Close"');
   await waitFor(`${host}-model-closed`, (snap) => !nodeById(snap, "agent-controls-model"));
 }
 
 async function runHost(host) {
-  if (host !== "chat") await selectClaudeModel(host);
-  await runCase(host, "commands", host === "chat" ? chatCommandCase : skillCase);
+  if (host !== "chat") await selectDraftModel(host);
+  await runCase(host, "commands", host === "chat" || fixtureProvider ? chatCommandCase : skillCase);
   await runCase(host, "files", fileCase);
   await runCase(host, "files-grown", {
     text: `${grownPrefix}${fileCase.text}`,
@@ -631,10 +640,12 @@ if (scenario !== "all") {
   process.exit(0);
 }
 
+const newWorkspaceUrl = `pilsner://new?serverId=${serverId}` +
+  (fixtureDirectory ? `&dir=${encodeURIComponent(fixtureDirectory)}` : "");
 const hosts = [
   ["chat", `pilsner://h/${serverId}/agent/${agentId}`],
   ["workspace-draft", `pilsner://h/${serverId}/workspace/${workspaceId}?open=draft%3A${draftId}`],
-  ["new-workspace", `pilsner://new?serverId=${serverId}`],
+  ["new-workspace", newWorkspaceUrl],
 ];
 for (const [host, url] of hosts) {
   ad("open", url, "--platform", "ios", ...deviceArgs);

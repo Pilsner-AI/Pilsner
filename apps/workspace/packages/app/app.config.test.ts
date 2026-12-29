@@ -117,7 +117,7 @@ it("follows system rotation on Android", async () => {
   expect(activity.$["android:screenOrientation"]).toBe("unspecified");
 }, 30_000);
 
-it("allows all orientations on iPhone and iPad", async () => {
+it("preserves local host access and all orientations on iPhone and iPad", async () => {
   const { mkdtemp, rm } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
@@ -131,6 +131,7 @@ it("allows all orientations on iPhone and iPad", async () => {
       assertMissingModProviders: false,
     });
     const plist = exp._internal.modResults.ios.infoPlist;
+    expect(plist.NSLocalNetworkUsageDescription).toMatch(/Pilsner host.*local network/i);
     const orientations = [
       "UIInterfaceOrientationPortrait",
       "UIInterfaceOrientationPortraitUpsideDown",
@@ -283,6 +284,27 @@ describe("app icons", () => {
       const iconJson = JSON.parse(readFileSync(join(copiedBundle, "icon.json"), "utf8"));
       const layer = iconJson.groups?.[0]?.layers?.[0]?.["image-name"];
       expect(layer).toBe("pilsner-glass.svg");
+      type Appearance = {
+        appearance?: string;
+        value: { "linear-gradient"?: string[] };
+      };
+      const colors = (part: { "fill-specializations": Appearance[] }) => {
+        const stops = part["fill-specializations"].find(
+          (fill) => fill.appearance === "dark"
+        )?.value["linear-gradient"];
+        if (!stops || stops.length !== 2)
+          throw new Error("Missing Apple dark icon gradient");
+        return stops.map((color) => {
+          const rgb = color.split(":")[1].split(",").slice(0, 3).map(Number);
+          const [r, g, b] = rgb.map((c) =>
+            c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+          );
+          return r * 0.2126 + g * 0.7152 + b * 0.0722;
+        });
+      };
+      const darkestInk = Math.min(...colors(iconJson.groups[0].layers[0]));
+      const lightestTile = Math.max(...colors(iconJson));
+      expect((darkestInk + 0.05) / (lightestTile + 0.05)).toBeGreaterThan(6);
       expect(existsSync(join(copiedBundle, "Assets", layer))).toBe(true);
       expect(existsSync(resolve(__dirname, exp.icon as string))).toBe(true);
     } finally {

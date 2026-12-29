@@ -8,7 +8,7 @@ for (const link of document.querySelectorAll(".mast nav a")) {
     link.setAttribute("aria-current", "page");
   }
 }
-if (location.pathname !== "/") document.title = `${page.querySelector("h1").textContent} | Pilsner`;
+if (page && location.pathname !== "/") document.title = `${page.querySelector("h1").textContent} | Pilsner`;
 let key = "";
 let catalog;
 const renderMessage = (id, message, error = false) => {

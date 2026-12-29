@@ -199,14 +199,27 @@ function write(file, data) {
 }
 
 function writeComposer(target, squares) {
-  // Icon Composer's fill channels use decimal sRGB. The SVG layer stays opaque where it has ink.
-  const channels = [...gold.slice(1).matchAll(/../g)].map(([hex]) => (parseInt(hex, 16) / 255).toFixed(5));
+  const srgb = (hex) => {
+    const rgb = hex.slice(1).match(/../g).map((channel) => (parseInt(channel, 16) / 255).toFixed(5));
+    return `srgb:${rgb.join(",")},1.00000`;
+  };
+  // Keep the glass and its bubble cutouts on the same mask in every appearance.
+  const appearance = (light, dark, tinted) => [
+    { value: { solid: srgb(light) } },
+    { appearance: "dark", value: { "linear-gradient": dark.map(srgb) } },
+    { appearance: "tinted", value: { solid: tinted } },
+  ];
   const layer = "pilsner-glass.svg";
   const document = {
-    fill: { solid: `srgb:${channels.join(",")},1.00000` },
+    "fill-specializations": appearance(gold, ["#412A19", "#20140D"], "gray:0.08000,1.00000"),
     groups: [{
-      layers: [{ "image-name": layer, name: "Pilsner glass" }],
-      shadow: { kind: "neutral", opacity: 0.5 },
+      layers: [{
+        "image-name": layer,
+        name: "Pilsner glass",
+        glass: false,
+        "fill-specializations": appearance(brown, ["#FFDA75", gold], "gray:1.00000,1.00000"),
+      }],
+      shadow: { kind: "neutral", opacity: 0.16 },
       translucency: { enabled: false, value: 0.5 },
     }],
     "supported-platforms": { squares },
@@ -297,6 +310,12 @@ async function buildAppIcons(render) {
       write(`${assets}/favicon-${scheme}${status}.png`, png);
     }
   }
+}
+
+if (process.argv.includes("--apple-only")) {
+  writeComposer("packages/app/assets/images/Pilsner.icon", "shared");
+  writeComposer("packages/desktop/assets/icon.icon", ["macOS"]);
+  process.exit(0);
 }
 
 const browser = await chromium.launch({

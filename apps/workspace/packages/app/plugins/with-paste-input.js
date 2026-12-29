@@ -7,6 +7,9 @@ const {
   withInfoPlist,
   withPodfile,
 } = require("expo/config-plugins");
+const withBuildPropertiesModule = require("expo-build-properties");
+const withBuildProperties =
+  withBuildPropertiesModule.withBuildProperties ?? withBuildPropertiesModule.default;
 
 const BRIDGING_HEADER_IMPORT = "#import <react-native-paste-input/PasteInputModule.h>";
 const SCENE_DELEGATE = `
@@ -49,10 +52,10 @@ function withPasteInput(config) {
     return modConfig;
   });
   const withScene = withInfoPlist(withDelegate, (modConfig) => {
-    const scenes =
-      modConfig.modResults.UIApplicationSceneManifest?.UISceneConfigurations
-        ?.UIWindowSceneSessionRoleApplication;
-    if (!scenes || scenes.length !== 1) {
+    const manifest = modConfig.modResults.UIApplicationSceneManifest;
+    const configurations = manifest?.UISceneConfigurations;
+    const scenes = configurations?.UIWindowSceneSessionRoleApplication;
+    if (!Array.isArray(scenes) || scenes.length !== 1) {
       throw new Error("Paste input requires Expo's single scene configuration");
     }
     scenes[0].UISceneDelegateClassName = "PaseoSceneDelegate";
@@ -63,7 +66,20 @@ function withPasteInput(config) {
     modConfig.modResults.contents = configurePasteInputPodfile(modConfig.modResults.contents);
     return modConfig;
   });
-  return withPasteInputBridgingHeader(withPods);
+  // Register build properties last so its scene-support mods execute before
+  // the delegate and Info.plist handlers above during prebuild.
+  return withPasteInputBridgingHeader(
+    withBuildProperties(withPods, {
+      ios: { enableSceneSupport: true },
+      android: {
+        minSdkVersion: 29,
+        kotlinVersion: "2.1.20",
+        enableMinifyInReleaseBuilds: true,
+        enableShrinkResourcesInReleaseBuilds: true,
+        usesCleartextTraffic: true,
+      },
+    }),
+  );
 }
 
 function withPasteInputBridgingHeader(config) {

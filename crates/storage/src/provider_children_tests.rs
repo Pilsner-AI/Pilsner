@@ -489,7 +489,7 @@ fn claude_history_upgrade_preserves_codex_children_and_cascades_private_plans() 
     let db = &store.0;
     assert_eq!(
         db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))?,
-        34
+        crate::schema::SCHEMA_VERSION
     );
     let (reader, provider, description): (i64, String, Option<String>) = db.query_row(
         "SELECT h.min_reader,c.provider,c.description FROM host h,provider_children c WHERE c.id='old-child'",
@@ -497,7 +497,7 @@ fn claude_history_upgrade_preserves_codex_children_and_cascades_private_plans() 
     )?;
     assert_eq!(
         (reader, provider.as_str(), description),
-        (34, "codex", None)
+        (crate::schema::SCHEMA_VERSION, "codex", None)
     );
     db.execute_batch(
         "INSERT INTO timeline(agent_id,seq,kind,data) VALUES('a',1,'permission_resolved','{}');

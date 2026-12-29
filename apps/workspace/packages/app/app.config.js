@@ -119,6 +119,8 @@ export default {
       icon: "./assets/images/Pilsner.icon",
       supportsTablet: true,
       infoPlist: {
+        NSLocalNetworkUsageDescription:
+          "Connect to the Pilsner host you choose on your local network to view workspaces and control agents.",
         NSMicrophoneUsageDescription: "This app needs access to the microphone for voice commands.",
         ITSAppUsesNonExemptEncryption: false,
       },
@@ -183,20 +185,6 @@ export default {
         {
           xmx: "4096m",
           maxMetaspace: "1024m",
-        },
-      ],
-      [
-        "expo-build-properties",
-        {
-          ios: { enableSceneSupport: true },
-          android: {
-            minSdkVersion: 29,
-            kotlinVersion: "2.1.20",
-            enableMinifyInReleaseBuilds: true,
-            enableShrinkResourcesInReleaseBuilds: true,
-            // Allow HTTP connections for local network hosts in release builds
-            usesCleartextTraffic: true,
-          },
         },
       ],
       ...buildProfile.fdroidPlugins,

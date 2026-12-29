@@ -2,6 +2,11 @@
 
 The approved Pilsner masters are in `pilsner/`: a brown glass on a gold tile for the app icon, the standalone glass, and two horizontal lockups. The lockups use outlines of Plus Jakarta Sans ExtraBold (SIL Open Font License 1.1); no font is needed to render them. See `pilsner/README.txt` for the kit attribution.
 
+For iOS and macOS, run `node assets/brand/build-app-icons.mjs --apple-only`
+from the workspace to regenerate both Icon Composer documents. The glass uses
+the original brown on gold by default, gold on espresso in dark mode, and
+high-contrast grayscale for user-selected tints. All three share one SVG mask.
+
 The remaining marks, lockups, font, and preview assets preserve the original **Paseo** and **Paseo Hub** artwork.
 
 ## Brand architecture
