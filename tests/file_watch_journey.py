@@ -48,6 +48,7 @@ def update(wire, expected_id, reason):
 
 
 def ready(version, workspace, path, size):
+    assert version.get("status") == "ready", version
     assert (version["status"], version["cwd"], version["path"], version["size"]) == (
         "ready", str(workspace), path, size,
     ), version
