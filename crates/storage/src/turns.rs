@@ -1348,8 +1348,14 @@ impl Store {
             !markdown.trim().is_empty()
                 && markdown.len() <= 32 * 1024
                 && !markdown.contains('\0')
-                && data["reason"] == "explicit"
-                && matches!(data["choice"].as_str(), Some("allow_once" | "deny")),
+                && matches!(
+                    data["reason"].as_str(),
+                    Some("explicit" | "timeout" | "no_listener" | "cancelled" | "provider_ended")
+                )
+                && matches!(
+                    data["choice"].as_str(),
+                    Some("allow_once" | "deny" | "cancel")
+                ),
             "invalid resolved Claude plan"
         );
         let tx = self.0.transaction()?;

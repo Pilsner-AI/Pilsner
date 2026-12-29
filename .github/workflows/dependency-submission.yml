@@ -6,142 +6,22 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: dependency-graph-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   resolve:
     if: github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, Linux, X64, dependency-submission]
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     outputs:
       graph: ${{ steps.snapshot.outputs.graph }}
     steps:
-      - name: Fetch the exact workflow revision
-        id: source
-        shell: bash
-        env:
-          CHECKOUT_TOKEN: ${{ github.token }}
-          GIT_TERMINAL_PROMPT: '0'
-          GIT_CONFIG_NOSYSTEM: '1'
-          GIT_CONFIG_GLOBAL: /dev/null
-        run: |
-          set -euo pipefail
-          umask 077
-          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
-          root=$(mktemp -d "$RUNNER_TEMP/pilsner-source.XXXXXXXX")
-          cd "$root"
-          git init -q
-          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
-          git config http.version HTTP/1.1
-          git config http.lowSpeedLimit 1024
-          git config http.lowSpeedTime 30
-          export GIT_ASKPASS="$root/.git/askpass"
-          trap 'rm -f "$GIT_ASKPASS"' EXIT
-          cat > "$GIT_ASKPASS" <<'SCRIPT'
-          #!/bin/sh
-          case "$1" in
-            Username*) echo x-access-token ;;
-            Password*) printf '%s\n' "$CHECKOUT_TOKEN" ;;
-            *) exit 1 ;;
-          esac
-          SCRIPT
-          chmod 700 "$GIT_ASKPASS"
-          depth=1
-          case "$GITHUB_JOB" in
-            route)
-              depth=32
-              git sparse-checkout set scripts/ci .github/workflows deploy/community deploy/enterprise ;;
-            resolve)
-              git sparse-checkout set scripts/ci crates enterprise enterprise-host commercial/billing commercial/issuer ;;
-            private)
-              git sparse-checkout set scripts crates enterprise enterprise-host commercial/billing commercial/issuer commercial/site ;;
-          esac
-          fetch=(--no-tags --no-recurse-submodules --depth="$depth" --filter=blob:none)
-          retry() {
-            local attempt
-            for attempt in 1 2 3; do
-              if "$@"; then return 0; fi
-              if (( attempt == 3 )); then return 1; fi
-              sleep "$((attempt * 4))"
-            done
-          }
-          direct_archive_checkout() {
-            mkdir -p scripts/ci
-            for name in download_archive.py direct_archive.py; do
-              printf 'Authorization: Bearer %s\n' "$CHECKOUT_TOKEN" |
-                curl -q --silent --show-error --fail --proto '=https' --header @- \
-                  "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/contents/scripts/ci/$name?ref=$GITHUB_SHA" |
-                python3 -c 'import base64,json,sys; sys.stdout.buffer.write(base64.b64decode(json.load(sys.stdin)["content"]))' \
-                  > "scripts/ci/$name" || return 1
-            done
-            local url
-            url=$(printf 'Authorization: Bearer %s\n' "$CHECKOUT_TOKEN" |
-              curl -q --silent --show-error --fail --proto '=https' --header @- \
-                --connect-timeout 12 --max-time 40 --retry 1 --output /dev/null --write-out '%{redirect_url}' \
-                "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA") || return 1
-            [[ "$url" =~ ^https://codeload\.github\.com/[a-zA-Z0-9.%_/?=~:+\&-]+$ ]] || return 1
-            printf '%s\n' "$url" | python3 -IB scripts/ci/download_archive.py .git/source.tar.gz || return 1
-            python3 -B scripts/ci/direct_archive.py .git/source.tar.gz "$root" || return 1
-            rm -f .git/source.tar.gz scripts/ci/download_archive.py scripts/ci/direct_archive.py
-          }
-          if ! retry timeout --signal=TERM --kill-after=10s 90s git fetch "${fetch[@]}" origin "$GITHUB_SHA"; then
-            if [[ "${GITHUB_API_URL:-}" == https://api.github.com ]] && direct_archive_checkout; then
-              echo "PILSNER_DIRECT_CHECKOUT=1" >> "$GITHUB_ENV"
-              echo "directory=$root" >> "$GITHUB_OUTPUT"
-              echo "direct=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            exit 74
-          fi
-          blobs() {
-            env -u CHECKOUT_TOKEN -u GIT_ASKPASS GIT_NO_LAZY_FETCH=1 \
-              python3 -IB .git/source_blobs.py "$1" "$GITHUB_SHA"
-          }
-          if [[ "$GITHUB_JOB" != route ]]; then
-            # The cached data never supplies a verifier, refs, hooks or paths.
-            retry git cat-file blob "$GITHUB_SHA:scripts/ci/source_blobs.py" > .git/source_blobs.py
-            blobs restore
-          fi
-          archive_checkout() {
-            # Fetch the verifier from the pinned Git tree, never from the archive.
-            git cat-file blob "$GITHUB_SHA:scripts/ci/archive_blobs.py" > .git/archive_blobs.py || return 1
-            git cat-file blob "$GITHUB_SHA:scripts/ci/download_archive.py" > .git/download_archive.py || return 1
-            # Only the runner sees the repository credential. Pass the short-lived
-            # archive URL on stdin; keep it out of arguments and container metadata.
-            local url attempt
-            for attempt in 1 2 3; do
-              url=$(printf 'Authorization: Bearer %s\n' "$CHECKOUT_TOKEN" |
-                curl -q --silent --show-error --fail --proto '=https' --header @- \
-                  --connect-timeout 12 --max-time 40 --retry 1 --output /dev/null --write-out '%{redirect_url}' \
-                  "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA") || continue
-              [[ "$url" =~ ^https://codeload\.github\.com/[a-zA-Z0-9.%_/?=~:+\&-]+$ ]] || continue
-              if printf '%s\n' "$url" | python3 -IB .git/download_archive.py .git/source.tar.gz && \
-                env -u CHECKOUT_TOKEN -u GIT_ASKPASS GIT_NO_LAZY_FETCH=1 \
-                  python3 -IB .git/archive_blobs.py "$GITHUB_SHA" .git/source.tar.gz; then
-                return 0
-              fi
-              sleep "$((attempt * 2))"
-            done
-            return 1
-          }
-          if [[ "$GITHUB_JOB" != route ]]; then
-            missing=$(wc -l < .git/missing-blobs)
-            if [[ "$missing" -eq 0 ]]; then
-              export GIT_NO_LAZY_FETCH=1
-            elif [[ "${GITHUB_API_URL:-}" == https://api.github.com ]] && archive_checkout; then
-              export GIT_NO_LAZY_FETCH=1
-            else
-              echo "Unable to restore $missing verified source blobs from the single source archive" >&2
-              exit 74
-            fi
-          fi
-          rm -f .git/source.tar.gz .git/archive_blobs.py .git/download_archive.py
-          retry git switch --quiet --detach "$GITHUB_SHA"
-          test "$(git rev-parse --verify HEAD)" = "$GITHUB_SHA"
-          if [[ "$GITHUB_JOB" != route && "${GITHUB_REF:-}" == refs/heads/main ]]; then
-            blobs save || echo "Source cache unavailable; using the verified checkout"
-          fi
-          echo "directory=$root" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 32
       - name: Resolve locked dependency graph
-        working-directory: ${{ steps.source.outputs.directory }}
         id: snapshot
         run: |
           set -euo pipefail
@@ -176,7 +56,7 @@ jobs:
   submit:
     needs: resolve
     if: github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, Linux, X64, dependency-submission]
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: write

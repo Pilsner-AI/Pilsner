@@ -13,7 +13,7 @@
     <div class="prose">
       <article id="cli-retry-a-run-key">
         <h2>Choose one key per intended run.</h2>
-        <p>In a development build, set <code>WORKSPACE_ID</code> to the Atlas workspace ID from <code>pilsner workspace list</code>. Use a key unique to this job; <code>atlas-offline-review-42</code> identifies one sample review. Save the key and arguments before sending the command. If you omit the key the CLI generates one for that invocation, so running the command again can create a second agent.</p>
+        <p>In the public beta, set <code>WORKSPACE_ID</code> to the Atlas workspace ID from <code>pilsner workspace list</code>. Use a key unique to this job; <code>atlas-offline-review-42</code> identifies one sample review. Save the key and arguments before sending the command. If you omit the key the CLI generates one for that invocation, so running the command again can create a second agent.</p>
         <pre><code>pilsner --key atlas-offline-review-42 --format json run \
   --workspace "$WORKSPACE_ID" --provider codex --no-wait \
   "Review the Atlas cache fallback and identify the missing offline test. Do not edit files."</code></pre>

@@ -17,7 +17,7 @@
       </article>
       <article id="guide-parallel-worktrees-create">
         <h2>Branch twice from the same base.</h2>
-        <p>In a development build, run from the root of a registered Git project. These commands use the exact local <code>main</code> ref; fetch or update it first if your work should start from a newer commit. The worktree command does not run project setup scripts.</p>
+        <p>In the public beta, run from the root of a registered Git project. These commands use the exact local <code>main</code> ref; fetch or update it first if your work should start from a newer commit. The worktree command does not run project setup scripts.</p>
         <pre><code>pilsner worktree create --mode branch-off --new-branch fix/search-ranking --base refs/heads/main
 pilsner worktree create --mode branch-off --new-branch feat/offline --base refs/heads/main
 pilsner workspace ls</code></pre>

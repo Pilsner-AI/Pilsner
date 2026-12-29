@@ -54,6 +54,11 @@ import {
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import type { z } from "zod";
 import type { SessionEventSubscription, WSOutboundMessage } from "@getpaseo/protocol/messages";
+import type {
+  CollaborationMembership,
+  CollaborationPresence,
+  CollaborationRole,
+} from "@getpaseo/protocol/collaboration";
 import type { WirePath } from "@getpaseo/protocol/validation/unknown-variants";
 import type { LocalSpeechModel } from "@getpaseo/protocol/speech/rpc-schemas";
 import { CLIENT_CAPS, type ClientCapability } from "@getpaseo/protocol/client-capabilities";
@@ -2683,6 +2688,10 @@ export class DaemonClientCore {
     return toAuthFailureReason(this.helloRejectionValue);
   }
 
+  get clientId(): string {
+    return this.config.clientId!;
+  }
+
   getLastLivenessRttMs(): number | null {
     return this.lastLivenessRttMs;
   }
@@ -3917,6 +3926,139 @@ export class DaemonClientCore {
       },
       responseType: "project.add.response",
     });
+  }
+
+  async getCollaborationSnapshot(
+    workspaceId: string,
+    requestId?: string,
+  ): Promise<{
+    requestId: string;
+    workspaceId: string;
+    revision: number;
+    memberships: CollaborationMembership[];
+    presence: CollaborationPresence[];
+  }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.collaboration.snapshot.response">({
+      requestId,
+      message: { type: "workspace.collaboration.snapshot.request", workspaceId },
+    });
+  }
+
+  async createCollaborationInvite(
+    workspaceId: string,
+    role: CollaborationRole,
+    expiresAt?: string,
+    requestId?: string,
+  ): Promise<{
+    requestId: string;
+    workspaceId: string;
+    inviteId: string;
+    invitation: string;
+    role: CollaborationRole;
+    expiresAt: string;
+  }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.collaboration.invite.create.response">({
+      requestId,
+      message: {
+        type: "workspace.collaboration.invite.create.request",
+        workspaceId,
+        role,
+        ...(expiresAt ? { expiresAt } : {}),
+      },
+    });
+  }
+
+  async acceptCollaborationInvite(input: {
+    invitation: string;
+    subjectId: string;
+    subjectKind: "person" | "agent" | "device";
+    requestId?: string;
+  }): Promise<{ requestId: string; membership: CollaborationMembership }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.collaboration.invite.accept.response">({
+      requestId: input.requestId,
+      message: {
+        type: "workspace.collaboration.invite.accept.request",
+        invitation: input.invitation,
+        subjectId: input.subjectId,
+        subjectKind: input.subjectKind,
+      },
+    });
+  }
+
+  async updateCollaborationMembership(
+    input: {
+      workspaceId: string;
+      subjectId: string;
+      role: CollaborationRole;
+      expectedRevision: number;
+    },
+    requestId?: string,
+  ): Promise<{ requestId: string; membership: CollaborationMembership }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.collaboration.membership.response">({
+      requestId,
+      message: { type: "workspace.collaboration.membership.update.request", ...input },
+    });
+  }
+
+  async revokeCollaborationMembership(
+    input: { workspaceId: string; subjectId: string; expectedRevision: number },
+    requestId?: string,
+  ): Promise<{ requestId: string; membership: CollaborationMembership }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.collaboration.membership.response">({
+      requestId,
+      message: { type: "workspace.collaboration.membership.revoke.request", ...input },
+    });
+  }
+
+  async updateCollaborationPresence(
+    lease: CollaborationPresence,
+    requestId?: string,
+  ): Promise<{ requestId: string; accepted: boolean }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.collaboration.presence.update.response">({
+      requestId,
+      message: { type: "workspace.collaboration.presence.update.request", lease },
+    });
+  }
+
+  async createCollaborationComment(input: {
+    workspaceId: string;
+    body: string;
+    anchorKind: "timeline" | "diff" | "file" | "terminal";
+    anchorId: string;
+    requestId?: string;
+  }): Promise<{ requestId: string; comment: import("@getpaseo/protocol/collaboration").CollaborationComment }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.collaboration.comment.create.response">({
+      requestId: input.requestId,
+      message: {
+        type: "workspace.collaboration.comment.create.request",
+        workspaceId: input.workspaceId,
+        body: input.body,
+        anchorKind: input.anchorKind,
+        anchorId: input.anchorId,
+      },
+    });
+  }
+
+  async listCollaborationComments(
+    workspaceId: string,
+    requestId?: string,
+  ): Promise<{ requestId: string; comments: import("@getpaseo/protocol/collaboration").CollaborationComment[] }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.collaboration.comments.list.response">({
+      requestId,
+      message: { type: "workspace.collaboration.comments.list.request", workspaceId },
+    });
+  }
+
+  async listSwarms(workspaceId: string, requestId?: string): Promise<{ requestId: string; workspaceId: string; swarms: import("@getpaseo/protocol/swarm").SwarmDefinition[] }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.swarm.list.response">({ requestId, message: { type: "workspace.swarm.list.request", workspaceId } });
+  }
+
+  async createSwarm(definition: import("@getpaseo/protocol/swarm").SwarmDefinition, requestId?: string): Promise<{ requestId: string; swarm: import("@getpaseo/protocol/swarm").SwarmDefinition }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.swarm.create.response">({ requestId, message: { type: "workspace.swarm.create.request", definition } });
+  }
+
+  async controlSwarm(input: { swarmId: string; action: "run" | "pause" | "resume" | "cancel"; requestId?: string }): Promise<{ requestId: string; swarmId: string; accepted: boolean; status: import("@getpaseo/protocol/swarm").SwarmRun["status"] }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.swarm.control.response">({ requestId: input.requestId, message: { type: "workspace.swarm.control.request", swarmId: input.swarmId, action: input.action } });
   }
 
   async createProjectDirectory(
