@@ -30,6 +30,7 @@ mod public_manual;
 mod public_resources;
 mod public_validate;
 mod public_webhook;
+mod roam_collaboration;
 mod trigger_agent_editor;
 mod trigger_form;
 mod worker_permissions;
@@ -123,6 +124,14 @@ pub fn router_with_catalog(
         .route("/v1/organizations/{org}/keys", post(issue_key))
         .route("/v1/organizations/{org}/keys/{id}", delete(revoke_key))
         .route("/v1/organizations/{org}/workers", post(enroll_worker))
+        .route(
+            "/v1/organizations/{org}/workspaces/{workspace}/collaboration/members",
+            get(roam_collaboration::list),
+        )
+        .route(
+            "/v1/organizations/{org}/workspaces/{workspace}/collaboration/members/{subject}",
+            axum::routing::put(roam_collaboration::upsert).delete(roam_collaboration::revoke),
+        )
         .route(
             "/v1/organizations/{org}/workers/{id}",
             delete(revoke_worker),

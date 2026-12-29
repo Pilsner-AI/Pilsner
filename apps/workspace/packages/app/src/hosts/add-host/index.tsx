@@ -49,7 +49,15 @@ function AddHostSessionView({ session }: { session: AddHostSession }) {
   const ssh = useCallback(() => session.choose("ssh"), [session]);
   const link = useCallback(() => session.choose("link"), [session]);
   const scan = useCallback(() => session.choose("scan"), [session]);
-  const relay = useCallback(() => session.choose("relay"), [session]);
+  const [invitation, setInvitation] = useState<string>();
+  const relay = useCallback(() => {
+    setInvitation(undefined);
+    session.choose("relay");
+  }, [session]);
+  const reviewInvitation = useCallback((value: string) => {
+    setInvitation(value);
+    session.choose("relay");
+  }, [session]);
   const scanned = useCallback((serverId: string) => session.complete({ serverId }), [session]);
   const header = useMemo(
     () => ({ title: t("pairing.scan.title"), back: { onPress: back } }),
@@ -93,7 +101,11 @@ function AddHostSessionView({ session }: { session: AddHostSession }) {
           snapPoints={SCAN_SNAP_POINTS}
           desktopHeight="85%"
         >
-          <PairScanContent onConnected={scanned} onClose={back} />
+          <PairScanContent
+            onConnected={scanned}
+            onNativeInvitation={nativeRelayLink ? reviewInvitation : undefined}
+            onClose={back}
+          />
         </AdaptiveModalSheet>
       ) : null}
       {method === "relay" && nativeRelayLink ? (
@@ -104,7 +116,7 @@ function AddHostSessionView({ session }: { session: AddHostSession }) {
           snapPoints={SCAN_SNAP_POINTS}
           testID="native-relay-modal"
         >
-          <NativeRelayAccess link={nativeRelayLink} />
+          <NativeRelayAccess link={nativeRelayLink} initialInvitation={invitation} />
         </AdaptiveModalSheet>
       ) : null}
     </>

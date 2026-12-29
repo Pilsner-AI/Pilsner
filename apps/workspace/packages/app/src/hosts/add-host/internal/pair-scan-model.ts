@@ -1,3 +1,4 @@
+import { isNativeInvitation } from "@/devices/native-invitation";
 import type { DaemonHelloRejection } from "@getpaseo/client/internal/daemon-client";
 import { parseConnectionOfferFromUrl } from "@getpaseo/protocol/connection-offer";
 import type { ConnectionLinkImport, PasswordRequiredPairing } from "@/runtime/host-runtime";
@@ -38,6 +39,7 @@ export interface PairScanModel {
 export interface PairScanDependencies {
   importConnectionLink: (link: string) => Promise<ConnectionLinkImport>;
   onConnected: (serverId: string) => void;
+  onNativeInvitation?: (invitation: string) => void;
 }
 
 export function openPairScan(deps: PairScanDependencies): PairScanModel {
@@ -89,7 +91,12 @@ export function openPairScan(deps: PairScanDependencies): PairScanModel {
       };
     },
     scan(data) {
-      if (state.status !== "scanning") return;
+      if (closed || state.status !== "scanning") return;
+      if (deps.onNativeInvitation && isNativeInvitation(data)) {
+        publish({ status: "stopped", error: null });
+        deps.onNativeInvitation(data);
+        return;
+      }
       const link = pairingLinkFromScan(data);
       if (!link) return;
       void pair(link);

@@ -13,7 +13,7 @@
     <div class="prose">
       <article id="guide-queue-and-steer-queue">
         <h2>Let the active turn finish first.</h2>
-        <p>Say an agent is running the offline map tests and you want it to document the new error message afterward. Queue a separate prompt. In a development build, <code>--no-wait</code> returns a delivery receipt rather than waiting for the answer.</p>
+        <p>Say an agent is running the offline map tests and you want it to document the new error message afterward. Queue a separate prompt. In the public beta, <code>--no-wait</code> returns a delivery receipt rather than waiting for the answer.</p>
         <pre><code>pilsner send AGENT_ID "Document the cache-miss error after the tests" --behavior queue --no-wait
 pilsner queue list AGENT_ID</code></pre>
       </article>

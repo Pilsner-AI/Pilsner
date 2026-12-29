@@ -73,8 +73,7 @@ intercepted verification service; it never contacts an external mailbox.
 
 The private embedded service uses the same form with its own SQLite store.
 Read records locally with `pilsner-billing --db PATH contacts --after ID`.
-The public form uses the independent workflow in
-[business mail](../../docs/business-mail.md).
+The hosted form uses separate delivery settings. Keep mailbox addresses and service credentials out of static pages.
 
 Nested articles use the shared Rust renderer for linked, structured
 breadcrumbs. Register new articles in guides.rs, add their parent link
