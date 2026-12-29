@@ -649,6 +649,17 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
         }
         return next;
       });
+      // A permission resolution can race the provider's final timeline frame during
+      // reconnect. Refresh the authoritative tail after removing the pending card.
+      void getHostRuntimeStore()
+        .fetchAgentTimeline(serverId, agentId, planTimelineTailFetch())
+        .catch((error) => {
+          console.warn("[Session] permission resolution timeline refresh failed", {
+            serverId,
+            agentId,
+            error,
+          });
+        });
     });
 
     const unsubAudioOutput = client.on("audio_output", async (message) => {

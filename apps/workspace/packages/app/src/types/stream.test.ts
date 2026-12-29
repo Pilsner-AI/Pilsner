@@ -68,6 +68,46 @@ it("updates a resolved Claude plan at its proposal position across a follow-up",
   });
 });
 
+it("reconciles Claude plan approval when the provider changes the call ID", () => {
+  const proposal = {
+    type: "timeline",
+    provider: "claude",
+    turnId: "turn-2",
+    item: {
+      type: "tool_call",
+      callId: "exit-plan-1",
+      name: "ExitPlanMode",
+      status: "running",
+      error: null,
+      detail: { type: "plan", text: "Keep the rejected plan" },
+    },
+  } satisfies AgentStreamEventPayload;
+  const pending = reduceStreamUpdate([], proposal, new Date(1));
+  const resolved = reduceStreamUpdate(
+    pending,
+    {
+      type: "timeline",
+      provider: "claude",
+      turnId: "turn-2",
+      item: {
+        type: "tool_call",
+        callId: "plan-approval-2",
+        name: "plan_approval",
+        status: "completed",
+        error: null,
+        metadata: { approved: false },
+        detail: { type: "plan", text: "Keep the rejected plan" },
+      },
+    },
+    new Date(2),
+  );
+  expect(resolved).toHaveLength(1);
+  expect(resolved[0]).toMatchObject({
+    kind: "tool_call",
+    payload: { data: { callId: "plan-approval-2", name: "plan_approval", metadata: { approved: false } } },
+  });
+});
+
 describe("plugin timeline rows", () => {
   it("uses the protocol identity format for stream tool and plugin rows", () => {
     const tool = {

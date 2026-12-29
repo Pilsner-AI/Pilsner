@@ -393,7 +393,7 @@ fn history_entries(
 fn claude_plan(event: &Event, text: &str) -> Option<Value> {
     let approve = match event.data["choice"].as_str()? {
         "allow_once" => true,
-        "deny" => false,
+        "deny" | "cancel" => false,
         _ => return None,
     };
     let request = event.data["requestId"].as_str()?;
@@ -558,5 +558,18 @@ mod tests {
             modern[1]["item"]
         );
         Ok(())
+    }
+
+    #[test]
+    fn canceled_claude_plan_projects_as_rejected_history() {
+        let event = ev(
+            7,
+            "permission_resolved",
+            json!({"requestId":"plan-7","choice":"cancel","reason":"cancelled"}),
+        );
+        let item = claude_plan(&event, "Keep the proposal visible").expect("plan history");
+        assert_eq!(item["name"], "plan_approval");
+        assert_eq!(item["metadata"]["approved"], false);
+        assert_eq!(item["detail"]["text"], "Keep the proposal visible");
     }
 }

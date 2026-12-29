@@ -115,8 +115,18 @@ function summaryRow(
   };
 }
 
+function isResolvedPlan(item: StreamItem): boolean {
+  if (item.kind !== "tool_call" || item.payload.source !== "agent") return false;
+  if (item.payload.data.detail.type !== "plan") return false;
+  return item.payload.data.status !== "running" && item.payload.data.status !== "executing";
+}
+
 function staysVisibleWhenCollapsed(item: StreamItem): boolean {
-  return isTurnTrigger(item) || item.kind === "compaction" || item.kind === "provider_switch";
+  if (isTurnTrigger(item) || item.kind === "compaction" || item.kind === "provider_switch") {
+    return true;
+  }
+  // Resolved plans carry the approval outcome and remain actionable history after the turn folds.
+  return isResolvedPlan(item);
 }
 
 function findLastReplyIndex(tail: StreamItem[], start: number, end: number): number {
