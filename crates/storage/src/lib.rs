@@ -42,6 +42,7 @@ pub use rewind::{Rewind, RewindOutcome, retirement_suffix};
 mod checkout_edits;
 mod collaboration;
 mod creations;
+mod swarm;
 pub use creations::CreationClaim;
 mod search;
 mod session_metadata;

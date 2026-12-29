@@ -58,23 +58,9 @@ read-only boot volume, system socket isolation and the underlying directories
 for the profile, caches, temporary files, Cargo output and host state.
 The offline flag limits the process network namespace to loopback. The launcher
 masks the real user profile and system Docker socket. Do not override storage
-variables or use unwrapped shell redirection for logs. Run Git transport with
-the private GitHub App launcher outside the test namespace. The remote is
-`https://github.com/Pilsner-AI/Pilsner-Private.git`. The older deploy key
-is not required. The App launcher reads the local registration on the SSD,
-requests an installation token scoped to this repository and keeps Git
-credentials out of the checkout, command arguments and ordinary build jobs.
-
-For shell-only tooling construct the complete command from literal arguments
-with an argument quoting library such as Python's `shlex.join`. Treat a whole
-script as one argument to a shell **inside** the launcher. Outer-shell
-substitution runs before the mount guard, even when the command it generates
-would have used the launcher. Use argv-based directory and process queries.
-
-    bash /srv/meshify/.meshify-work/private/pilsner/github-app/run status
-    bash /srv/meshify/.meshify-work/private/pilsner/github-app/run git fetch origin main
-    bash /srv/meshify/.meshify-work/private/pilsner/github-app/run git push origin main
-    bash /srv/meshify/.meshify-work/private/pilsner/github-app/run gh run list --limit 4
+variables or use unwrapped shell redirection for logs. The public source repository is
+`https://github.com/Pilsner-AI/Pilsner.git`. Keep all deployment credentials
+outside the source and test environments.
 
 The frozen npm package benchmark needs its own PID and network namespaces.
 Use `scripts/meshify-run pkgbench --package-benchmark BINARY DIR_0213 DIR_0201 TRIALS OUTPUT`

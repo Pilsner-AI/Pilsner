@@ -121,6 +121,34 @@ pub struct CollaborationAuditEvent {
     pub subject_id: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollaborationComment {
+    pub id: String,
+    pub workspace_id: String,
+    pub author_id: String,
+    pub body: String,
+    pub anchor_kind: String,
+    pub anchor_id: String,
+    pub created_at: String,
+    pub updated_at: String,
+    #[serde(default)]
+    pub deleted: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollaborationActionReceipt {
+    pub id: String,
+    pub workspace_id: String,
+    pub actor_id: String,
+    pub agent_id: String,
+    pub action: String,
+    pub idempotency_key: String,
+    pub status: String,
+    pub created_at: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
