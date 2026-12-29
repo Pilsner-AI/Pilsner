@@ -18,6 +18,10 @@ impl Guide {
             "compare" => ("/compare", "Compare tools"),
             "operations" => ("/guides#operations", "Host operations"),
             "cli" => ("/guides#cli", "CLI tutorials"),
+            "swarms" => ("/swarms", "Swarm Control"),
+            "research" => ("/research", "Research"),
+            "experiments" => ("/experiments", "Experiments"),
+            "upstream-ideas" => ("/research", "Research"),
             _ => panic!("unknown guide section {section}"),
         };
         let links = format!(
@@ -112,6 +116,30 @@ pub const GUIDES: &[Guide] = &[
         body: include_str!("roam.html"),
     },
     Guide {
+        path: "/swarms",
+        title: "GUI-first swarm control",
+        description: "Build and direct agent swarms with a visual DAG, budgets, approvals, evaluator gates, artifacts and recovery controls.",
+        body: include_str!("swarms.html"),
+    },
+    Guide {
+        path: "/research",
+        title: "Open-source agent research",
+        description: "See which ideas Pilsner adopted from open agent projects, how provenance is recorded, and which capabilities remain behavioral references.",
+        body: include_str!("research.html"),
+    },
+    Guide {
+        path: "/experiments",
+        title: "Bounded agent experiments",
+        description: "Run fixed-budget, evaluator-protected experiments on a local or remote device, compare attempts, and keep the evidence in Pilsner.",
+        body: include_str!("experiments.html"),
+    },
+    Guide {
+        path: "/upstream-ideas",
+        title: "Upstream ideas ledger",
+        description: "A provenance-first map of adopted behavior from Codex, Hermes, Pi, Oh My Pi, Goose, OpenHands, OpenCode, Aider and SWE-agent.",
+        body: include_str!("upstream-ideas.html"),
+    },
+    Guide {
         path: "/hub",
         title: "Hub automation",
         description: "Take a repeatable code review from a local prompt to a self-hosted Hub workflow with a recorded outcome.",
@@ -202,6 +230,54 @@ pub const GUIDES: &[Guide] = &[
         body: include_str!("articles/compare/devin.html"),
     },
     Guide {
+        path: "/compare/codex",
+        title: "Pilsner vs Codex",
+        description: "Compare Pilsner's GUI-first swarm control with Codex app-server sessions, skills, and local execution.",
+        body: include_str!("articles/compare/codex.html"),
+    },
+    Guide {
+        path: "/compare/hermes",
+        title: "Pilsner vs Hermes Agent",
+        description: "Compare Pilsner's bounded Rust supervisor with Hermes memory, gateways, and subagent workflows.",
+        body: include_str!("articles/compare/hermes.html"),
+    },
+    Guide {
+        path: "/compare/pi",
+        title: "Pilsner vs Pi",
+        description: "Compare Pilsner's visual workspaces and experiments with Pi's terminal sessions, extensions, and model catalog.",
+        body: include_str!("articles/compare/pi.html"),
+    },
+    Guide {
+        path: "/compare/oh-my-pi",
+        title: "Pilsner vs Oh My Pi",
+        description: "Compare Rust-native supervision and GUI controls with Oh My Pi's coding modes, LSP, DAP, and extensions.",
+        body: include_str!("articles/compare/oh-my-pi.html"),
+    },
+    Guide {
+        path: "/compare/goose",
+        title: "Pilsner vs Goose",
+        description: "Compare Pilsner's self-hosted workspace and swarm model with Goose ACP extensions and approvals.",
+        body: include_str!("articles/compare/goose.html"),
+    },
+    Guide {
+        path: "/compare/opencode",
+        title: "Pilsner vs OpenCode",
+        description: "Compare Pilsner's desktop and browser control center with OpenCode's terminal sessions and permission modes.",
+        body: include_str!("articles/compare/opencode.html"),
+    },
+    Guide {
+        path: "/compare/aider",
+        title: "Pilsner vs Aider",
+        description: "Compare Pilsner's multi-host orchestration with Aider's repo map, architect mode, and edit loop.",
+        body: include_str!("articles/compare/aider.html"),
+    },
+    Guide {
+        path: "/compare/swe-agent",
+        title: "Pilsner vs SWE-agent",
+        description: "Compare Pilsner experiments and evidence with SWE-agent's reproducible task configurations and evaluations.",
+        body: include_str!("articles/compare/swe-agent.html"),
+    },
+    Guide {
         path: "/providers/codex",
         title: "Codex on your own host",
         description: "Refresh Codex models, choose supported reasoning options and run a focused test review.",
@@ -290,6 +366,36 @@ pub const GUIDES: &[Guide] = &[
         title: "Troubleshoot a provider",
         description: "Distinguish an absent agent executable from a missing model, a stale catalog or a sign-in problem.",
         body: include_str!("articles/guides/troubleshoot-a-provider.html"),
+    },
+    Guide {
+        path: "/swarms/builder",
+        title: "Build a visual swarm graph",
+        description: "Turn a multi-agent goal into a reviewable DAG before any child starts.",
+        body: include_str!("articles/swarms/builder.html"),
+    },
+    Guide {
+        path: "/swarms/direct",
+        title: "Direct a running swarm",
+        description: "See the graph, intervene with intent, and leave a durable record of every decision.",
+        body: include_str!("articles/swarms/direct.html"),
+    },
+    Guide {
+        path: "/swarms/policy",
+        title: "Bound swarm autonomy",
+        description: "Use budgets and risk classes to scale delegation without losing the boundary.",
+        body: include_str!("articles/swarms/policy.html"),
+    },
+    Guide {
+        path: "/swarms/evidence",
+        title: "Review swarm evidence",
+        description: "Keep typed artifacts, evaluator gates, and provenance attached to every run.",
+        body: include_str!("articles/swarms/evidence.html"),
+    },
+    Guide {
+        path: "/swarms/recovery",
+        title: "Recover a swarm",
+        description: "Reconnect to the same run, inspect receipts, and resume from the last durable boundary.",
+        body: include_str!("articles/swarms/recovery.html"),
     },
     Guide {
         path: "/compare/maestro",

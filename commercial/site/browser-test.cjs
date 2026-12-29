@@ -4,6 +4,7 @@ const { spawn, execFileSync } = require("node:child_process");
 const { mkdtempSync, rmSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
+const { createInterface } = require("node:readline");
 const { checkContacts } = require("./contact-test.cjs");
 const { publicRoutes, checkRoute, checkNarrowCode, checkGuideAnchors, checkPublicControls } = require("./preview-test.cjs");
 const { chromium } = require(process.env.PILSNER_PLAYWRIGHT_MODULE || "playwright");
@@ -17,8 +18,12 @@ async function main() {
   const service = spawn(binary, ["--db", db, "serve", "--listen", "127.0.0.1:0"]);
   let browser;
   try {
-    const [line] = await once(service.stderr, "data");
-    const [origin] = line.toString().match(/http:\/\/127\.0\.0\.1:\d+/);
+    let origin;
+    for await (const line of createInterface({ input: service.stderr })) {
+      [origin] = line.match(/http:\/\/127\.0\.0\.1:\d+/) || [];
+      if (origin) break;
+    }
+    assert(origin, "billing fixture did not announce a loopback address");
     browser = await chromium.launch({ executablePath: process.env.PILSNER_BROWSER_PATH || undefined });
     for (const viewport of [{width:1440,height:960},{width:390,height:844}]) {
       const mobile = viewport.width < 400;

@@ -36,10 +36,19 @@ mac:
   icon: ../workspace/packages/desktop/assets/icon.icns
 win:
   icon: ../workspace/packages/desktop/assets/icon.ico
+  legalTrademarks: Pilsner is a trademark of MCP Capital LLC.
 linux:
   icon: ../workspace/packages/desktop/assets/icon.png
   syncDesktopName: true
 extraResources:
+  - from: ../../NOTICE
+    to: legal/NOTICE
+  - from: ../../LICENSE
+    to: legal/LICENSE
+  - from: ../../LICENSE-APACHE
+    to: legal/LICENSE-APACHE
+  - from: ../workspace/LICENSE
+    to: legal/apps/workspace/LICENSE
   - from: resources/bin
     to: bin
     filter:

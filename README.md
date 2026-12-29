@@ -1,4 +1,4 @@
-# Pilsner
+# Pilsner™
 
 <p align="center">
   <img src="docs/images/pilsner-logo-horizontal-duo.svg" width="320" alt="Pilsner" />
@@ -129,3 +129,5 @@ Enterprise features are unlocked by licensing rather than a separate fork.
 Original Pilsner code is licensed under [FSL-1.1-ALv2](LICENSE). Inherited
 Paseo code and other components retain their applicable licenses and notices;
 see [NOTICE](NOTICE) and [licensing notes](docs/licensing.md).
+
+Pilsner is a trademark of MCP Capital LLC.

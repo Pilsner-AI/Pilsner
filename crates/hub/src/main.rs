@@ -14,7 +14,7 @@ use std::{net::SocketAddr, path::PathBuf, time::Duration};
 #[command(
     name = "pilsner-hub",
     version,
-    about = "Self-hosted Pilsner automation"
+    about = "Pilsner\u{2122} Hub: self-hosted automation"
 )]
 struct Settings {
     #[arg(long, env = "PILSNER_HUB_BIND", default_value = "127.0.0.1:7880")]

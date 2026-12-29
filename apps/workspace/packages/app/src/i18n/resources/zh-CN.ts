@@ -1673,7 +1673,7 @@ export const zhCN: TranslationResources = {
       fullStatus: {
         title: "完整状态",
         modalTitle: "Daemon 状态",
-        hint: "运行 `paseo daemon status` 并显示输出",
+        hint: "运行 `pilsner daemon status` 并显示输出",
         view: "查看状态",
         copied: "状态已复制到剪贴板。",
         fetchFailed: "获取 daemon 状态失败：{{message}}",
@@ -3161,6 +3161,7 @@ export const zhCN: TranslationResources = {
       },
     },
     about: {
+      trademarkNotice: "Pilsner 是 MCP Capital LLC 的商标。",
       title: "关于",
       appVersion: "应用版本",
       whatsNewHint: "每个版本的发布说明",

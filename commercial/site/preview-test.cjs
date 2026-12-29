@@ -6,7 +6,7 @@ const { checkContacts } = require("./contact-test.cjs");
 const playwright = require(process.env.PILSNER_PLAYWRIGHT_MODULE || "playwright");
 
 const publicRoutes = [
-  ["/", "All your coding agents"],
+  ["/", "Direct your coding agents"],
   ["/pricing", "Choose your setup"],
   ["/docs", "Documentation"],
   ["/download", "Bring it local"],
@@ -15,15 +15,35 @@ const publicRoutes = [
   ["/use-cases", "Start with a real task"],
   ["/contact", "Get in touch"], ["/privacy", "Website privacy"],
   ["/security", "Security"], ["/integrations", "Bring the tools you already use"],
-  ["/roam", "Work with agents and people"],
   ["/changelog", "A release trail you can follow"],
-  ["/workflows"], ["/providers"], ["/self-hosting"], ["/hub"], ["/enterprise"],
-  ...["compare", "guides", "providers", "use-cases", "operations", "cli"].flatMap((section) =>
+  ["/workflows"], ["/providers"], ["/self-hosting"], ["/hub"], ["/enterprise"], ["/swarms", "Direct a swarm"],
+  ["/roam", "Work with agents and people"], ["/experiments", "Change one thing"],
+  ["/research", "Borrow the lesson"], ["/upstream-ideas", "A map of the ideas"],
+  ...["compare", "guides", "providers", "use-cases", "operations", "cli", "swarms"].flatMap((section) =>
     fs.readdirSync(path.join(__dirname, "articles", section))
       .filter((name) => name.endsWith(".html"))
       .map((name) => ["/" + section + "/" + name.slice(0, -5)])),
 ];
 const guideRoutes = new Set(publicRoutes.slice(8).map(([route]) => route));
+const compactGuides = new Set([
+  ...["aider", "codex", "goose", "hermes", "oh-my-pi", "opencode", "pi", "swe-agent"].map((name) => "/compare/" + name),
+  ...["builder", "direct", "evidence", "policy", "recovery"].map((name) => "/swarms/" + name),
+]);
+
+async function checkTrademark(page, route) {
+  const notice = page.locator("footer .footer-trademark");
+  assert.equal(await notice.count(), 1, route);
+  assert(await notice.isVisible(), route);
+  assert.equal(await notice.innerText(), "Pilsner is a trademark of MCP Capital LLC.", route);
+  const symbol = page.locator("main .intro sup:visible");
+  const promoted = ["/", "/pricing", "/download"].includes(route);
+  assert.equal(await symbol.count(), Number(promoted), route);
+  if (promoted) {
+    assert.equal(await symbol.innerText(), "\u2122", route);
+    assert.equal(await symbol.getAttribute("aria-hidden"), "true", route);
+    assert.match(await symbol.locator("..").innerText(), /Pilsner\u2122/, route);
+  }
+}
 
 async function checkPublicControls(page, route) {
   if (route === "/cli/structured-output") {
@@ -147,6 +167,7 @@ async function checkRoute(page, route, heading, width) {
   assert.equal(await page.locator("h1:visible").count(), 1, route);
   assert.equal(await section.locator("h1:visible").count(), 1, route);
   if (heading) assert.match(await section.locator("h1").innerText(), new RegExp(heading));
+  await checkTrademark(page, route);
   assert(await page.evaluate((width) => {
     const { scrollWidth, clientWidth } = document.documentElement;
     return scrollWidth <= clientWidth && clientWidth <= width;
@@ -181,6 +202,15 @@ async function checkGuideAnchors(page, section, route) {
     const trail = section.getByRole("navigation", {name:"Breadcrumb"});
     assert.equal(await trail.locator("a:visible").count(), 2, route);
     assert.equal(await trail.locator('[aria-current="page"] [itemprop="name"]').count(), 1, route);
+  }
+  if (route === "/upstream-ideas") {
+    assert(await section.getByRole("table").isVisible(), route);
+    return;
+  }
+  if (compactGuides.has(route)) {
+    assert.equal(await section.locator(".prose:visible").count(), 1, route);
+    assert(await section.locator(".prose h2:visible").count() > 0, route);
+    return;
   }
   assert(await section.evaluate((el) => el.classList.contains("guide")), route);
   assert.equal(await section.locator(".docs .prose:visible").count(), 1, route);
@@ -276,6 +306,7 @@ async function run() {
           await icon.decode();
         });
         assert.equal(await page.locator("form").count(), route === "/contact" ? 1 : 0, slug);
+        assert.equal(await page.locator('[data-page="/account"], [data-page="/sales"], a[href^="/api/"], a[href$="/account.html"], a[href$="/sales.html"], a[href="account.html"], a[href="sales.html"]').count(), 0, slug);
         assert.equal(await page.locator("#pilsner-analytics").count(), 0, slug);
         const section = await checkRoute(page, route, heading, width);
         await checkNarrowCode(section, route, width);
@@ -290,6 +321,11 @@ async function run() {
           assert(await page.evaluate(() => document.fonts.check("700 40px Manrope")));
         }
       }
+      const missing = pathToFileURL(path.join(root, "404.html"));
+      await page.goto(missing.href);
+      await checkTrademark(page, "/404");
+      const backHome = page.getByRole("link", {name: "Back to Pilsner"});
+      assert.equal(await backHome.getAttribute("href"), "index.html");
       checkExportLinks(root, seen);
       assert.deepEqual(failures, []);
       await page.close();

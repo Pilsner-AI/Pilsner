@@ -49,6 +49,10 @@ without importing private commits or rewriting published history.
 Keep management and managed-host artifacts separate. Do not ship commercial
 billing, issuance, signing keys or operational records in any customer artifact.
 Verify license notices and third-party attribution for each installer and image.
+Check the packaged NOTICE for the Pilsner trademark attribution to MCP Capital
+LLC. Use Pilsner&trade; at the first prominent mention in public release copy.
+Keep tag names, filenames, checksums, command examples and update manifests
+free of trademark symbols.
 
 Before a candidate, run python3 scripts/parity.py --release and close every
 required gap. Require recovery and migration rehearsals, live integrations,
@@ -60,7 +64,7 @@ No development job publishes or charges customers.
 
 Use `python3 scripts/release_candidate.py --release-dir ...` to package a
 Linux candidate from a release-profile directory. The script keeps output under
-`/srv/meshify/.meshify-work`, includes the required legal files, records the
+the configured build directory, includes the required legal files, records the
 SHA-256 manifest and reads the version from Cargo.toml. The operator removed
 the 24-hour soak; crash recovery, migration and latency tests still apply.
 A candidate is never marked publishable. For `--production`, the ledger must

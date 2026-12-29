@@ -1058,7 +1058,7 @@ export const ja: TranslationResources = {
           updateCurrent: "このブランチはすでに{{baseRef}}と最新の状態のため、更新は利用できません",
           mergePrNoGithub: "GitHubが接続されていないため、PRのマージは現在利用できません",
           archiveNotWorktree:
-            "このワークスペースはPaseoワークツリーとして作成されていないため、アーカイブはここでは利用できません",
+            "このワークスペースは Pilsner ワークツリーとして作成されていないため、アーカイブはここでは利用できません",
           mergePrNoForge: "{{brand}}が接続されていないため、{{noun}}のマージは現在利用できません",
           mergePrMissing: "プルリクエストがまだないため、PRのマージは利用できません",
           mergePrDraft: "プルリクエストがまだドラフトのため、PRのマージは利用できません",
@@ -1656,7 +1656,7 @@ export const ja: TranslationResources = {
       close: "ウィンドウを閉じる",
     },
     quitting: {
-      title: "Paseoを終了中...",
+      title: "Pilsner を終了中...",
       detail: "ローカルデーモンを停止中。",
     },
     daemon: {
@@ -1671,20 +1671,20 @@ export const ja: TranslationResources = {
       },
       management: {
         title: "組み込みデーモンを管理",
-        hint: "Paseoが組み込みデーモンを起動・停止できるようにする",
+        hint: "Pilsner が組み込みデーモンを起動・停止できるようにする",
         pauseTitle: "組み込みデーモンを一時停止",
         pauseMessage:
           "これにより組み込みデーモンが即座に停止します。組み込みデーモンに接続されている実行中のエージェントとターミナルが停止されます。",
         pauseAndStop: "一時停止して停止",
         registrationFailed:
-          "組み込みデーモンは起動しましたが、Paseoがlocalhostの接続を保存できませんでした。デーモン管理をオフにしてから再度オンにするか、localhostを手動で追加してください。",
+          "組み込みデーモンは起動しましたが、Pilsner が localhost への接続を保存できませんでした。デーモン管理をオフにしてから再度オンにするか、localhost を手動で追加してください。",
         pausedStopFailed:
-          "組み込みデーモン管理は一時停止されましたが、Paseoがデーモンを停止できませんでした。",
+          "組み込みデーモン管理は一時停止されましたが、Pilsner がデーモンを停止できませんでした。",
         updateFailed: "組み込みデーモン管理を更新できません。",
       },
       keepRunning: {
         title: "終了後もデーモンを実行し続ける",
-        hint: "Paseoを終了してもデーモンは実行し続けます",
+        hint: "Pilsner を終了してもデーモンは実行し続けます",
       },
       logs: {
         title: "ログファイル",
@@ -1699,7 +1699,7 @@ export const ja: TranslationResources = {
       fullStatus: {
         title: "詳細ステータス",
         modalTitle: "デーモンのステータス",
-        hint: "`paseo daemon status`を実行して出力を表示します",
+        hint: "`pilsner daemon status`を実行して出力を表示します",
         view: "ステータスを表示",
         copied: "ステータスをクリップボードにコピーしました。",
         fetchFailed: "デーモンのステータスの取得に失敗しました: {{message}}",
@@ -1770,7 +1770,7 @@ export const ja: TranslationResources = {
     },
     rosetta: {
       title: "Apple Siliconビルドをダウンロード",
-      runningIntel: "Apple Silicon上のRosettaでPaseoのIntelビルドを実行しています。",
+      runningIntel: "Apple Silicon 上で Rosetta を使って Pilsner の Intel 版を実行しています。",
       highCpu:
         "これにより高いCPU使用率が発生します。修正するにはApple Siliconビルドをダウンロードしてください。",
       download: "ダウンロード",
@@ -1813,7 +1813,7 @@ export const ja: TranslationResources = {
         microphone: "マイクのステータスはまだ確認されていません。",
       },
       testNotification: {
-        title: "Paseo通知テスト",
+        title: "Pilsner 通知テスト",
         body: "これが見えれば、デスクトップ通知は機能しています。",
         notDelivered: "通知が届きませんでした。システム設定 > 通知を確認してください。",
         failed: "通知の送信に失敗しました。",
@@ -1825,7 +1825,7 @@ export const ja: TranslationResources = {
         installFailed: "Pilsner CLIをインストールできません。",
         uninstallFailed: "Pilsner CLI をアンインストールできません。",
         keptForeign:
-          "Paseoがインストールしていないpaseoコマンドは残しました。アンインストールするには手動で削除してください。",
+          "Pilsner がインストールしていない paseo コマンドは残しました。アンインストールするには手動で削除してください。",
       },
     },
   },
@@ -1961,7 +1961,7 @@ export const ja: TranslationResources = {
         },
       },
     },
-    title: "Paseoへようこそ",
+    title: "Pilsner へようこそ",
     subtitle: "始めるにはコンピューターに接続してください",
     actions: {
       settings: "設定",
@@ -2323,10 +2323,10 @@ export const ja: TranslationResources = {
       description: "保存されたパスワードがこのホストによって拒否されました。",
     },
     updateRequired: {
-      title: "接続するにはPaseoを更新してください",
-      incompatibleDescription: "このホストには新しいバージョンのPaseoが必要です。",
+      title: "接続するには Pilsner を更新してください",
+      incompatibleDescription: "このホストには新しいバージョンの Pilsner が必要です。",
       unsupportedAuthDescription:
-        "このホストには、このバージョンのPaseoでサポートされていないサインイン方法が必要です。",
+        "このホストには、このバージョンの Pilsner でサポートされていないサインイン方法が必要です。",
     },
     pairingRequired: {
       title: "ペアリングが必要です",
@@ -2533,7 +2533,7 @@ export const ja: TranslationResources = {
       tailscaleDocsAccessibility: "Tailscale で接続する方法を読む",
       openOnHost: "リレー招待を作成するには、ホストの Pilsner Desktop で「デバイス」を開いてください。",
       unavailable: "ペアリングオファーが利用できません。",
-      hint: "スマートフォンのPaseoでこのQRコードをスキャンするか、以下のリンクをコピーしてください。",
+      hint: "スマートフォンの Pilsner でこの QR コードをスキャンするか、以下のリンクをコピーしてください。",
       securityWarning:
         "このペアリングリンクはパスワードと同様に扱ってください。リンクを知っている人は誰でもこのデーモンにアクセスできます。",
       passwordProtected:
@@ -2570,7 +2570,7 @@ export const ja: TranslationResources = {
   serviceUrl: {
     title: "サービスURLを開く",
     message: "{{url}}を開きますか？",
-    inPaseo: "Paseoで",
+    inPaseo: "Pilsner で",
     externalBrowser: "外部ブラウザ",
     dontAskAgain: "次回から確認しない",
   },
@@ -2726,8 +2726,8 @@ export const ja: TranslationResources = {
       other: "その他のツールを{{count}}回使用",
     },
     paseoCalls: {
-      one: "Paseoを{{count}}回呼び出し",
-      other: "Paseoを{{count}}回呼び出し",
+      one: "Pilsner を{{count}}回呼び出し",
+      other: "Pilsner を{{count}}回呼び出し",
     },
     and: "および",
   },
@@ -2900,7 +2900,7 @@ export const ja: TranslationResources = {
       backToHosts: "ホスト一覧に戻る",
       routesTitle: "このデバイスの接続経路",
       routesInfo:
-        "このデバイスがこのホストに到達するために保存された経路です。Paseoは利用可能な最速の経路を選びます。",
+        "このデバイスがこのホストに接続するための保存済み経路です。Pilsner は利用可能な最速の経路を選びます。",
       addRoute: "経路を追加",
       activeRoute: "接続中",
     },
@@ -3161,7 +3161,7 @@ export const ja: TranslationResources = {
       serviceUrls: {
         options: {
           ask: "確認する",
-          inApp: "Paseoで",
+          inApp: "Pilsner で",
           external: "外部ブラウザ",
         },
       },
@@ -3224,6 +3224,7 @@ export const ja: TranslationResources = {
       },
     },
     about: {
+      trademarkNotice: "Pilsner は MCP Capital LLC の商標です。",
       title: "アプリ情報",
       appVersion: "アプリバージョン",
       whatsNewHint: "各バージョンのリリースノート",
@@ -3254,13 +3255,13 @@ export const ja: TranslationResources = {
         label: "アプリの更新",
         readyToInstall: "インストール準備完了: {{version}}",
         downloadTitle: "デスクトップの更新をダウンロード",
-        downloadMessage: "このコンピューターにPaseoの更新をダウンロードしてインストールします",
+        downloadMessage: "このコンピューターに Pilsner の更新をダウンロードしてインストールします",
         downloadConfirm: "ダウンロードしてインストール",
         download: "ダウンロード",
         downloadTo: "{{version}}をダウンロード",
         downloading: "ダウンロード中...",
         installTitle: "デスクトップの更新をインストール",
-        installMessage: "このコンピューターのPaseoを更新します",
+        installMessage: "このコンピューターの Pilsner を更新します",
         installConfirm: "更新をインストール",
         update: "更新",
         updateTo: "{{version}}に更新",
@@ -3554,10 +3555,10 @@ export const ja: TranslationResources = {
         title: "オーケストレーションスキル",
         description: "エージェントに Pilsner ツールの使い方を教えます",
         updateAvailable: "更新が利用可能",
-        updateTitle: "Paseoスキルを更新しますか？",
-        uninstallTitle: "Paseoスキルをアンインストールしますか？",
+        updateTitle: "Pilsner スキルを更新しますか？",
+        uninstallTitle: "Pilsner スキルをアンインストールしますか？",
         uninstallMessage:
-          "~/.agents、~/.claude、~/.codex、~/.gemini/configからすべてのPaseoオーケストレーションスキルを削除します。",
+          "~/.agents、~/.claude、~/.codex、~/.gemini/configからすべての Pilsner オーケストレーションスキルを削除します。",
         managedDescription:
           "同梱スキルを ~/.agents/skills、~/.claude/skills、~/.gemini/config/skills にインストールします。編集したファイルや追加したファイルは保持されます。",
         managedUninstallMessage:
@@ -3776,10 +3777,10 @@ export const ja: TranslationResources = {
             "このホストは接続されていません。再起動する前にオンラインになるまでお待ちください。",
           offlineTitle: "ホストオフライン",
           offlineMessage:
-            "このホストはオフラインです。Paseoが自動再接続します。再起動は、ホストがオンラインに戻ってから行ってください。",
+            "このホストはオフラインです。Pilsner が自動的に再接続します。再起動は、ホストがオンラインに戻ってから行ってください。",
           requestFailedTitle: "エラー",
           requestFailedMessage:
-            "再起動リクエストの送信に失敗しました。Paseoは自動的に再接続します。ホストがオンラインになったら再試行してください。",
+            "再起動リクエストの送信に失敗しました。Pilsner は自動的に再接続します。ホストがオンラインになったら再試行してください。",
           closeTerminals: "再起動してターミナルを閉じる",
           closeTerminalsHint: "再起動し、このホストのすべてのターミナルも閉じます。",
           closeTerminalsConfirmMessage:
@@ -3788,7 +3789,7 @@ export const ja: TranslationResources = {
         },
         update: {
           desktopManagedHint:
-            "このデーモンはPaseo Desktopによって管理されています。ホスト上のPaseo Desktopを更新してください。",
+            "このデーモンは Pilsner Desktop が管理しています。ホスト上の Pilsner Desktop を更新してください。",
           title: "デーモンを更新",
           hint: "デーモンを最新バージョンに更新して再起動します",
           confirm: "更新",
@@ -3995,7 +3996,7 @@ export const ja: TranslationResources = {
         newScript: "新しいスクリプト",
         editScript: "{{name}}を編集",
         runAsService: "サービスとして実行",
-        serviceHint: "Paseoがプロセスを監督し、$PASEO_PORTを通じてポートを割り当てます",
+        serviceHint: "Pilsner がプロセスを監督し、$PASEO_PORTを通じてポートを割り当てます",
         actions: {
           add: "スクリプトを追加",
           edit: "編集",
@@ -4004,7 +4005,7 @@ export const ja: TranslationResources = {
       },
       metadata: {
         title: "メタデータ生成",
-        info: "Paseoがメタデータ生成に使うAIプロンプトへ追加する、プロジェクト固有の指示です。ブランチ名、コミット形式、PR形式など、チームの規約を反映するために使います。",
+        info: "Pilsner がメタデータ生成に使うAIプロンプトへ追加する、プロジェクト固有の指示です。ブランチ名、コミット形式、PR形式など、チームの規約を反映するために使います。",
         branchName: "ブランチ名",
         branchNamePlaceholder: "ブランチ名は feat/ または fix/ で始め、個人ブランチは mb/ にする",
         commitMessage: "コミットメッセージ",

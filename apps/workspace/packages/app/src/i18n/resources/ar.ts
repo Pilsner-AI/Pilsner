@@ -1702,7 +1702,7 @@ export const ar: TranslationResources = {
       fullStatus: {
         title: "الوضع الكامل",
         modalTitle: "حالة Daemon",
-        hint: "يقوم بتشغيل`paseo daemon status`ويظهر الإخراج",
+        hint: "يشغّل الأمر `pilsner daemon status` ويعرض ناتجه",
         view: "عرض الحالة",
         copied: "تم نسخ الحالة إلى الحافظة.",
         fetchFailed: "فشل جلب حالة البرنامج الخفي:{{message}}",
@@ -1822,7 +1822,7 @@ export const ar: TranslationResources = {
     integrations: {
       cli: {
         statusFailed: "غير قادر على التحقق من حالة تثبيت CLI.",
-        installFailed: "غير قادر على تثبيت PaseoCLI.",
+        installFailed: "تعذّر تثبيت واجهة سطر الأوامر لـ Pilsner.",
         uninstallFailed: "تعذر إلغاء تثبيت Pilsner CLI.",
         keptForeign: "تم الإبقاء على أمر paseo لم يثبته Pilsner. احذفه بنفسك لإلغاء تثبيته.",
       },
@@ -3251,6 +3251,7 @@ export const ar: TranslationResources = {
       },
     },
     about: {
+      trademarkNotice: "Pilsner علامة تجارية لشركة MCP Capital LLC.",
       title: "عن",
       appVersion: "نسخة التطبيق",
       whatsNewHint: "ملاحظات الإصدار لكل نسخة",

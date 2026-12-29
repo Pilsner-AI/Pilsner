@@ -1,0 +1,17 @@
+<section data-page="/upstream-ideas" hidden class="subpage shell guide" aria-labelledby="ideas-title">
+  <header class="page-head"><p class="eyebrow"><span></span> RESEARCH / IDEAS LEDGER</p><h1 id="ideas-title">A map of the ideas<br><em>behind Pilsner.</em></h1><p class="intro">The projects below are references, not a promise of source parity. Pilsner records what it adopted, what it adapted, and what it deliberately left out.</p></header>
+  <div class="matrix" role="region" tabindex="0" aria-label="Upstream ideas ledger"><table><caption class="visually-hidden">Upstream agent projects and Pilsner treatment</caption><thead><tr><th scope="col">Project</th><th scope="col">License at review</th><th scope="col">Useful pattern</th><th scope="col">Pilsner treatment</th></tr></thead><tbody>
+    <tr><th scope="row">OpenAI Codex</th><td>Apache-2.0</td><td>App-server contracts, graph store, skills, compaction</td><td>Adapted in Rust contracts and GUI</td></tr>
+    <tr><th scope="row">Hermes Agent</th><td>MIT</td><td>Persistent memory, redaction, handoff, gateways</td><td>Workspace-local memory; Hub connectors</td></tr>
+    <tr><th scope="row">Pi</th><td>MIT</td><td>Durable sessions, packages, model catalog, eval lab</td><td>Adapted into app-server and package plans</td></tr>
+    <tr><th scope="row">Oh My Pi</th><td>MIT</td><td>LSP/DAP, bounded codemode, artifacts, watchdogs</td><td>Rust supervisor with sandboxed workers</td></tr>
+    <tr><th scope="row">Karpathy autoresearch</th><td>No repository license</td><td>Fixed budget, immutable evaluator, keep/discard ledger</td><td>Behavioral reference only; independently reimplemented</td></tr>
+    <tr><th scope="row">Goose</th><td>Apache-2.0</td><td>ACP contracts, extensions, approvals</td><td>Adapted where interoperability helps</td></tr>
+    <tr><th scope="row">OpenHands</th><td>MIT</td><td>Event streams, sandbox separation, replay</td><td>Adapted into durable event and recovery contracts</td></tr>
+    <tr><th scope="row">OpenCode</th><td>MIT</td><td>SQLite sessions, permissions, compaction, MCP/LSP</td><td>Adapted to the Rust daemon and GUI</td></tr>
+    <tr><th scope="row">Aider</th><td>No license file at review</td><td>Repo map, architect/editor split, lint loops</td><td>Behavioral reference only</td></tr>
+    <tr><th scope="row">SWE-agent family</th><td>MIT</td><td>Reproducible configs, trajectories, eval discipline</td><td>Adapted to release evidence and experiments</td></tr>
+  </tbody></table></div>
+  <p class="compare-method">Review heads, source links, rejected ideas, and stable IDs are recorded in <code>docs/upstream-agent-review-20261228.md</code> and <code>docs/upstream-agent-ideas.json</code>. License status is a provenance signal, not legal advice.</p>
+  <section class="library-next"><a href="/research">Read the method &#8594;</a><a href="/experiments">See the experiment contract &#8594;</a><a href="/compare">Compare agent tools &#8594;</a></section>
+</section>

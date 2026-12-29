@@ -39,7 +39,11 @@ fn page(route: &str, next: &str) -> String {
         },
         guides::Guide::render,
     );
-    let content = content.replacen(" hidden class=\"subpage", " class=\"subpage", 1);
+    let content = content.replacen(
+        &format!("data-page=\"{route}\" hidden"),
+        &format!("data-page=\"{route}\""),
+        1,
+    );
     let mut result = public_only(&format!(
         "{head}<main id=\"main\">\n{content}</main>{footer}"
     ))
@@ -274,13 +278,13 @@ fn main() -> io::Result<()> {
 "
         ),
     )?;
-    let missing = r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Page not found | Pilsner</title><link rel="stylesheet" href="/site.css"></head><body><main class="subpage shell"><h1>Page not found.</h1><p class="intro"><a href="/">Back to Pilsner</a></p></main></body></html>"#;
+    let missing = r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Page not found | Pilsner</title><link rel="stylesheet" href="/site.css"></head><body><main class="subpage shell"><h1>Page not found.</h1><p class="intro"><a href="/">Back to Pilsner</a></p></main><footer class="shell footer-base"><span class="footer-trademark">Pilsner is a trademark of MCP Capital LLC.</span></footer></body></html>"#;
     fs::write(
         out.join("404.html"),
         if production {
             analytics::tag(missing.into())
         } else {
-            missing.into()
+            offline_links(missing, "404")
         },
     )?;
     let config = if production {
@@ -310,17 +314,26 @@ mod tests {
 
     #[test]
     fn public_pages_keep_contact_links_without_service_routes() {
-        for html in ROUTES
+        for (route, html) in ROUTES
             .windows(2)
-            .map(|r| page(r[0], r[1]))
-            .chain(GUIDES.iter().map(|g| page(g.path, "")))
+            .map(|r| (r[0], page(r[0], r[1])))
+            .chain(GUIDES.iter().map(|g| (g.path, page(g.path, ""))))
         {
-            assert_eq!(html.matches("data-page=").count(), 1);
-            assert_eq!(html.matches("<h1").count(), 1);
+            assert_eq!(html.matches("data-page=").count(), 1, "{route}");
+            assert!(!html.contains(&format!("data-page=\"{route}\" hidden")));
+            assert_eq!(html.matches("<h1").count(), 1, "{route}");
+            assert_eq!(
+                html.matches("Pilsner is a trademark of MCP Capital LLC.").count(),
+                1,
+                "{route}",
+            );
+            let marks = html.matches("Pilsner<sup aria-hidden=\"true\">&trade;</sup>").count();
+            assert_eq!(marks, usize::from(matches!(route, "/" | "/download" | "/pricing")), "{route}");
             assert!(html.contains("href=\"/contact\""));
             assert!(!html.contains("mailto:"));
             assert!(!html.contains("@pilsner.app"));
             assert!(!html.contains("href=\"/sales\""));
+            assert!(!html.contains("href=\"/account\""));
         }
     }
 }

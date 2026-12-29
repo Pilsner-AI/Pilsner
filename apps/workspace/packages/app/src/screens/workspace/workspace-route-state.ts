@@ -1,3 +1,4 @@
+// Modified for Pilsner: point users to the current app for recovery.
 import type { DaemonHelloRejection } from "@getpaseo/client/internal/daemon-client";
 import type { HostRuntimeConnectionStatus } from "@/runtime/host-runtime";
 import type { WorkspaceDescriptor } from "@/stores/session-store";
@@ -113,7 +114,7 @@ export function resolveWorkspaceRouteState(input: {
       return {
         kind: "recoveryUnavailable",
         hostName: input.hostName,
-        message: "Update Paseo to unarchive this workspace.",
+        message: "Update Pilsner to unarchive this workspace.",
       };
     case "inspectionFailed":
       return {

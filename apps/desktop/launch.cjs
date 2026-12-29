@@ -361,6 +361,9 @@ function open({ route = null, projectPath = null } = {}) {
 void app
   .whenReady()
   .then(async () => {
+    if (process.platform === "darwin") {
+      app.setAboutPanelOptions({ credits: "Pilsner is a trademark of MCP Capital LLC." });
+    }
     await configureWindowAppearance();
     if (!launchFeatures && !app.isPackaged) app.dock?.setIcon(iconPath);
     renderer = await selectRenderer();

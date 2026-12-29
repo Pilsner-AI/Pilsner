@@ -1713,7 +1713,7 @@ export const en = {
       fullStatus: {
         title: "Full status",
         modalTitle: "Daemon status",
-        hint: "Runs `paseo daemon status` and shows the output",
+        hint: "Runs `pilsner daemon status` and shows the output",
         view: "View status",
         copied: "Status copied to clipboard.",
         fetchFailed: "Failed to fetch daemon status: {{message}}",
@@ -3390,6 +3390,7 @@ export const en = {
       },
     },
     about: {
+      trademarkNotice: "Pilsner is a trademark of MCP Capital LLC.",
       title: "About",
       appVersion: "App version",
       whatsNewHint: "Release notes for every version",

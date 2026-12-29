@@ -1,3 +1,4 @@
+// Modified for Pilsner: show the trademark attribution in About.
 import { useSettingsContentPresented } from "@/navigation/settings-presentation";
 import { registerRouteLeaveGuard } from "@/navigation/route-leave-guard";
 import { AppearanceText as Text } from "@/appearance/text";
@@ -585,6 +586,7 @@ function AboutSection({ appVersionText, isDesktopApp, diagnostics }: AboutSectio
           <WhatsNewRow />
           {isDesktopApp ? <DesktopAppUpdateRow /> : null}
         </SettingsCard>
+        <Text style={styles.trademarkNotice}>{t("settings.about.trademarkNotice")}</Text>
       </SettingsSection>
       <DiagnosticsSection {...diagnostics} />
       <View style={styles.aboutCommunity}>
@@ -1869,6 +1871,11 @@ const styles = StyleSheet.create((theme) => ({
   aboutValue: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.base,
+  },
+  trademarkNotice: {
+    marginHorizontal: theme.spacing[1],
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
   },
   aboutUpdateHint: {
     color: theme.colors.foregroundMuted,

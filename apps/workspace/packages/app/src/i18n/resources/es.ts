@@ -1072,7 +1072,7 @@ export const es: TranslationResources = {
           mergePrNoGithub:
             "FusionarPRno está disponible en este momento porqueGitHubno está conectado",
           archiveNotWorktree:
-            "El archivo no está disponible aquí porque este espacio de trabajo no se creó como un árbol de trabajoPaseo",
+            "No se puede archivar este espacio porque no se creó como un árbol de trabajo de Pilsner.",
           mergePrNoForge:
             "Fusionar {{noun}} no está disponible en este momento porque {{brand}} no está conectado",
           mergePrMissing:
@@ -1679,7 +1679,7 @@ export const es: TranslationResources = {
       close: "Cerrar ventana",
     },
     quitting: {
-      title: "Saliendo dePaseo...",
+      title: "Saliendo de Pilsner...",
       detail: "Deteniendo el demonio local.",
     },
     daemon: {
@@ -1694,7 +1694,7 @@ export const es: TranslationResources = {
       },
       management: {
         title: "Administrar demonio incorporado",
-        hint: "Deje quePaseoinicie y detenga el demonio incorporado",
+        hint: "Permite que Pilsner inicie y detenga el demonio integrado.",
         pauseTitle: "Pausar el demonio incorporado",
         pauseMessage:
           "Esto detendrá el demonio incorporado inmediatamente. Se detendrán los agentes en ejecución y los terminales conectados al demonio integrado.",
@@ -1702,12 +1702,12 @@ export const es: TranslationResources = {
         registrationFailed:
           "Built-in daemon started, but Pilsner could not save the localhost connection. Toggle daemon management off and on again, or add localhost manually.",
         pausedStopFailed:
-          "La gestión del demonio integrado se pausó, peroPaseono pudo detener el demonio.",
+          "Se pausó la gestión del demonio integrado, pero Pilsner no pudo detenerlo.",
         updateFailed: "No se puede actualizar la gestión de demonios integrada.",
       },
       keepRunning: {
         title: "Mantener el demonio en ejecución después de salir",
-        hint: "Daemonsigue ejecutándose cuando sales dePaseo",
+        hint: "El demonio sigue ejecutándose al salir de Pilsner.",
       },
       logs: {
         title: "Archivo de registro",
@@ -1722,7 +1722,7 @@ export const es: TranslationResources = {
       fullStatus: {
         title: "Estado completo",
         modalTitle: "EstadoDaemon",
-        hint: "Ejecuta`paseo daemon status`y muestra la salida.",
+        hint: "Ejecuta `pilsner daemon status` y muestra la salida.",
         view: "Ver estado",
         copied: "Estado copiado al portapapeles.",
         fetchFailed: "No se pudo recuperar el estado del demonio:{{message}}",
@@ -1796,7 +1796,7 @@ export const es: TranslationResources = {
     },
     rosetta: {
       title: "Descargue la compilaciónApple Silicon",
-      runningIntel: "Estás ejecutando la compilaciónInteldePaseoenRosettaenApple Silicon.",
+      runningIntel: "Estás usando la versión de Pilsner para Intel mediante Rosetta en un equipo con Apple Silicon.",
       highCpu:
         "Esto provoca un uso elevado de la CPU. Descargue la compilaciónApple Siliconpara solucionarlo.",
       download: "Descargar",
@@ -1843,7 +1843,7 @@ export const es: TranslationResources = {
         microphone: "El estado del micrófono aún no se ha comprobado.",
       },
       testNotification: {
-        title: "Prueba de notificaciónPaseo",
+        title: "Prueba de notificación de Pilsner",
         body: "Si puede ver esto, las notificaciones de escritorio funcionan.",
         notDelivered:
           "La notificación no fue entregada. Verifique Configuración del sistema> Notificaciones.",
@@ -1853,7 +1853,7 @@ export const es: TranslationResources = {
     integrations: {
       cli: {
         statusFailed: "No se puede verificar el estado de instalación deCLI.",
-        installFailed: "No se puede instalar elPaseoCLI.",
+        installFailed: "No se pudo instalar la CLI de Pilsner.",
         uninstallFailed: "No se pudo desinstalar la CLI de Pilsner.",
         keptForeign:
           "Se conservó un comando paseo que Pilsner no instaló. Elimínalo tú mismo para desinstalarlo.",
@@ -1991,7 +1991,7 @@ export const es: TranslationResources = {
         },
       },
     },
-    title: "Bienvenido aPaseo",
+    title: "Te damos la bienvenida a Pilsner",
     subtitle: "Conecte su computadora para comenzar",
     actions: {
       settings: "Ajustes",
@@ -2572,7 +2572,7 @@ export const es: TranslationResources = {
       tailscaleDocsAccessibility: "Leer cómo conectarse con Tailscale",
       openOnHost: "Para crear una invitación por relé, abre Dispositivos en Pilsner Desktop en el host.",
       unavailable: "Oferta de maridaje no disponible.",
-      hint: "Escanee este códigoQRconPaseoen su teléfono o copie el enlace a continuación.",
+      hint: "Escanea este código QR con Pilsner en tu teléfono o copia el enlace de abajo.",
       securityWarning:
         "Trata este enlace de emparejamiento como una contraseña. Cualquiera que lo tenga puede acceder a este daemon.",
       passwordProtected:
@@ -2609,7 +2609,7 @@ export const es: TranslationResources = {
   serviceUrl: {
     title: "Servicio abiertoURL",
     message: "¿Abrir{{url}}?",
-    inPaseo: "EnPaseo",
+    inPaseo: "En Pilsner",
     externalBrowser: "Navegador externo",
     dontAskAgain: "no vuelvas a preguntar",
   },
@@ -3204,7 +3204,7 @@ export const es: TranslationResources = {
       serviceUrls: {
         options: {
           ask: "Preguntar",
-          inApp: "EnPaseo",
+          inApp: "En Pilsner",
           external: "Navegador externo",
         },
       },
@@ -3268,6 +3268,7 @@ export const es: TranslationResources = {
       },
     },
     about: {
+      trademarkNotice: "Pilsner es una marca comercial de MCP Capital LLC.",
       title: "Acerca de",
       appVersion: "Versión de la aplicación",
       whatsNewHint: "Notas de versión de cada release",
@@ -3304,7 +3305,7 @@ export const es: TranslationResources = {
         downloadTo: "Descargar {{version}}",
         downloading: "Descargando...",
         installTitle: "Instalar actualización de escritorio",
-        installMessage: "Esto actualizaPaseoen esta computadora.",
+        installMessage: "Esto actualiza Pilsner en esta computadora.",
         installConfirm: "Instalar actualización",
         update: "Actualizar",
         updateTo: "Actualización a{{version}}",
@@ -3597,8 +3598,8 @@ export const es: TranslationResources = {
         title: "Habilidades de orquestación",
         description: "Enseña a tus agentes a usar las herramientas de Pilsner",
         updateAvailable: "Actualización disponible",
-        updateTitle: "¿Actualizar las habilidades dePaseo?",
-        uninstallTitle: "¿Desinstalar las habilidadesPaseo?",
+        updateTitle: "¿Actualizar las habilidades de Pilsner?",
+        uninstallTitle: "¿Desinstalar las habilidades de Pilsner?",
         uninstallMessage:
           "Elimina todas las habilidades de orquestación Pilsner de ~/.agents, ~/.claude, ~/.codex y ~/.gemini/config.",
         managedDescription:
@@ -3818,10 +3819,10 @@ export const es: TranslationResources = {
             "Este host no está conectado. Espere a que se conecte antes de reiniciar.",
           offlineTitle: "Hostfuera de línea",
           offlineMessage:
-            "Este anfitrión está desconectado.Paseose vuelve a conectar automáticamente; espere hasta que vuelva a estar en línea antes de reiniciar.",
+            "El host está desconectado. Pilsner se volverá a conectar automáticamente. Espera a que vuelva a estar en línea antes de reiniciar.",
           requestFailedTitle: "Error",
           requestFailedMessage:
-            "No se pudo enviar la solicitud de reinicio.Paseose vuelve a conectar automáticamente; inténtelo nuevamente una vez que el host se muestre en línea.",
+            "No se pudo enviar la solicitud de reinicio. Pilsner se volverá a conectar automáticamente. Inténtalo de nuevo cuando el host aparezca en línea.",
           closeTerminals: "Reiniciar y cerrar terminales",
           closeTerminalsHint:
             "Reinicia y además cierra todas las terminales abiertas en este host.",
@@ -4039,7 +4040,7 @@ export const es: TranslationResources = {
         newScript: "Nuevo guión",
         editScript: "Editar{{name}}",
         runAsService: "Ejecutar como servicio",
-        serviceHint: "Paseosupervisa el proceso y asigna un puerto vía $PASEO_PORT",
+        serviceHint: "Pilsner supervisa el proceso y asigna un puerto mediante $PASEO_PORT.",
         actions: {
           add: "Agregar guión",
           edit: "Editar",
@@ -4048,7 +4049,7 @@ export const es: TranslationResources = {
       },
       metadata: {
         title: "Generación de metadatos",
-        info: "Instrucciones específicas del proyecto inyectadas en los mensajes de IA quePaseoutiliza para generar metadatos; úselas para hacer cumplir las convenciones de su equipo, como la denominación de ramas, el estilo de confirmación o el formatoPR.",
+        info: "Pilsner añade estas instrucciones del proyecto a los mensajes de IA que usa para generar metadatos. Úsalas para aplicar las convenciones del equipo sobre nombres de ramas, mensajes de commit o formato de las solicitudes de incorporación de cambios.",
         branchName: "Nombres de sucursales",
         branchNamePlaceholder: "Prefijo ramas con feat/ o fix/, mb/ para ramas personales",
         commitMessage: "Confirmar mensajes",

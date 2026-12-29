@@ -1,0 +1,13 @@
+<section data-page="/swarms/recovery" hidden class="article-page">
+  <!-- breadcrumbs -->
+  <header class="article-head"><p class="eyebrow">SWARM CONTROL / RECOVERY</p><h1>Recover a swarm without duplicating work.</h1><p class="intro">Reconnect to the same run, inspect its receipts, and resume from the last durable boundary.</p></header>
+  <div class="prose">
+    <h2>Reconnect to the host.</h2>
+    <p>Direct, SSH, VPN, self-hosted relay, paired-host, Hub, and Remote paths use one versioned protocol. If a client disconnects, reopen the same workspace and inspect the run snapshot before sending a new action.</p>
+    <h2>Trust receipts over assumptions.</h2>
+    <p>Attempts, approvals, artifacts, evaluations, and policy revisions persist through daemon restarts. A retry creates a bounded new attempt instead of silently replaying an accepted action.</p>
+    <h2>Stop safely when the boundary changes.</h2>
+    <p>Use emergency stop when a host, provider, budget, or policy is no longer trustworthy. Review held work and the last accepted artifact before starting another run.</p>
+    <p><a href="/self-hosting">Read self-hosting and recovery guidance &#8594;</a></p>
+  </div>
+</section>

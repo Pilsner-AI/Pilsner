@@ -1,0 +1,55 @@
+<section data-page="/swarms" hidden class="subpage shell guide" aria-labelledby="swarms-title">
+  <header class="page-head">
+    <p class="eyebrow"><span></span> PRODUCT / SWARM CONTROL</p>
+    <h1 id="swarms-title">Direct a swarm.<br><em>Keep the work legible.</em></h1>
+    <p class="intro">Pilsner turns a goal into a visual execution graph. You choose the agents, hosts, budget, evidence, and approval rules; Pilsner keeps the run bounded and shows you what happened.</p>
+    <div class="actions"><a class="button primary" href="/download?channel=beta">Download the beta <span>&#8594;</span></a><a class="button ghost" href="/#workspace">See the workspace demo <span>&#8595;</span></a></div>
+  </header>
+  <div class="docs">
+    <nav aria-label="On this page">
+      <a href="#swarm-builder">01 / Build the graph</a>
+      <a href="#swarm-direct">02 / Direct the run</a>
+      <a href="#swarm-guardrails">03 / Bound the risk</a>
+      <a href="#swarm-evidence">04 / Review the evidence</a>
+      <a href="#swarm-topologies">05 / Choose the topology</a>
+    </nav>
+    <div class="prose">
+      <article id="swarm-builder">
+        <p class="eyebrow">01 / THE SWARM BUILDER</p>
+        <h2>Start with a graph, not a pile of tabs.</h2>
+        <p>Drag analysis, coding, testing, review, Git, terminal, browser, provider, evaluation, approval, and artifact nodes into one workspace. Dependencies become explicit edges. Joins, retries, and evaluator gates stay visible before you launch.</p>
+        <p>Every node carries a workspace, repository, branch, agent, provider, host, topology, and artifact boundary. The graph is saved as a durable definition you can run again from a template.</p>
+        <a href="/swarms/builder">Read the visual builder guide &#8594;</a>
+      </article>
+      <article id="swarm-direct">
+        <p class="eyebrow">02 / LIVE CONTROL</p>
+        <h2>Direct the run while it is moving.</h2>
+        <p>The control center shows the live DAG, node states, active agents, hosts, queues, attempts, projected budget exhaustion, and pending approvals. Pause, resume, retry, reassign, or emergency-stop from the same screen.</p>
+        <p>Mobile keeps the operational controls: approve, pause, cancel, retry, reassign, inspect artifacts, and recover after a reconnect. The CLI and SDK mirror these actions for automation and recovery.</p>
+        <a href="/swarms/direct">Learn how to direct a running swarm &#8594;</a>
+      </article>
+      <article id="swarm-guardrails">
+        <p class="eyebrow">03 / BUDGETS AND POLICY</p>
+        <h2>Make autonomy measurable.</h2>
+        <p>Set wall-clock and provider budgets, maximum parallel children, child count and depth, retry limits, provider and host allowlists, network rules, and external destination rules before launch. Defaults are 120 minutes, $50, and 16 parallel children.</p>
+        <p>Risk classes make the boundary clear: R0 observes, R1 edits isolated work, R2 reaches network or Git boundaries, and R3 touches production, secrets, identity, policy, or money. Approved policy revisions bind to the exact action.</p>
+        <a href="/swarms/policy">Read the swarm policy guide &#8594;</a>
+      </article>
+      <article id="swarm-evidence">
+        <p class="eyebrow">04 / EVIDENCE AND EVALUATION</p>
+        <h2>Completion means proof.</h2>
+        <p>Artifacts are first-class: typed summaries, diffs, patches, test reports, logs, traces, screenshots, browser evidence, and provenance. Evaluators can block completion when a required rubric fails.</p>
+        <p>An operator can override a failed evaluator only with an explicit reason. Accepted, rejected, superseded, and overridden artifacts remain attached to the run history.</p>
+        <a href="/swarms/evidence">Review artifacts and evaluator gates &#8594;</a>
+      </article>
+      <article id="swarm-topologies">
+        <p class="eyebrow">05 / EXECUTION TOPOLOGY</p>
+        <h2>Use one scheduler across every host.</h2>
+        <p>Run a graph locally, on a host pool, on selected machines, through Hub, across paired hosts, or through a future Remote entitlement. The graph, authorization model, receipts, and GUI remain the same.</p>
+        <p>Self-hosted direct, SSH, VPN, and relay paths stay available. Relay infrastructure routes protected frames and cannot read workspace content.</p>
+        <a href="/swarms/recovery">Plan reconnects and recovery &#8594;</a>
+      </article>
+    </div>
+  </div>
+  <section class="library-next"><a href="/workflows">See developer workflows &#8594;</a><a href="/roam">Collaborate with people and agents &#8594;</a><a href="/compare">Compare agent tools &#8594;</a></section>
+</section>

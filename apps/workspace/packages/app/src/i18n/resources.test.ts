@@ -1,3 +1,4 @@
+// Modified for Pilsner: check product names and notices across locales.
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { createInstance } from "i18next";
@@ -181,6 +182,20 @@ describe("translation resources", () => {
     expect(canonicalKeys(ru)).toEqual(englishKeys);
     expect(canonicalKeys(zhCN)).toEqual(englishKeys);
   });
+
+  it.each(Object.entries({ en, ar, es, fr, ja, ko, "pt-BR": ptBR, ru, "zh-CN": zhCN }))(
+    "keeps the plain Pilsner name and About attribution in %s",
+    (_locale, resource) => {
+      const { title, setup } = resource.onboarding;
+      expect(setup.title).toBe("Pilsner");
+      for (const heading of [title, setup.steps.appearance.title]) {
+        expect(heading).toContain("Pilsner");
+        expect(heading).not.toMatch(/Paseo|\u2122|\u00ae/i);
+      }
+      expect(resource.settings.about.trademarkNotice).toContain("Pilsner");
+      expect(resource.settings.about.trademarkNotice).toContain("MCP Capital LLC");
+    },
+  );
 
   it("includes every Arabic form for provider-usage durations", () => {
     const arabicStrings = flattenStrings(ar);

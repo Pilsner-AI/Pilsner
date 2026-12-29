@@ -1,3 +1,4 @@
+// Modified for Pilsner: exercise the current workspace hint.
 import React, { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Text, View } from "react-native";
@@ -125,7 +126,7 @@ describe("settings row adaptive layout", () => {
         width,
         <SettingsSwitch
           label="Archive merged PR workspaces"
-          hint="Automatically archive clean Paseo workspaces after their pull request is merged"
+          hint="Automatically archive clean Pilsner workspaces after their pull request is merged"
           value={true}
           onValueChange={noop}
           testID="switch-row"

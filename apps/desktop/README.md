@@ -15,7 +15,9 @@ import the upstream Node daemon and are not the Pilsner entry point.
 
 The package builds the renderer with the Electron overlay, then stages the Rust
 CLI, terminal worker, MCP and automation binaries next to the native addon and
-renderer. A plain web export does not include the native browser pane. To build
+renderer. The installed app's resources include `legal/NOTICE` with the
+Pilsner trademark attribution and the accompanying licenses under `legal/`.
+A plain web export does not include the native browser pane. To build
 the renderer on its own, run `npm --prefix apps/desktop run build:renderer`.
 Build on the target OS and architecture.
 By default the packaged app starts or attaches to the loopback daemon in

@@ -3,7 +3,7 @@
 html{scroll-behavior:smooth}
 body{margin:0;background:radial-gradient(circle at 84% 8%,#dce6d0,transparent 43rem),linear-gradient(116deg,#f9eed6,var(--paper) 62%);color:var(--ink);font:16px/1.45 "Trebuchet MS",Verdana,sans-serif;min-height:100vh}
 a{color:var(--leaf)}
-.masthead{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.8rem max(4vw,1rem);border-bottom:1px solid var(--line);background:#fffdf380}
+.masthead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:1rem;padding:.8rem max(4vw,1rem);border-bottom:1px solid var(--line);background:#fffdf380}
 .brand{display:flex;align-items:center;gap:.6rem;text-decoration:none;color:var(--ink);font:700 1.2rem Georgia,serif}
 .brand small{font:700 .68rem "Courier New",monospace;text-transform:uppercase;letter-spacing:.1em;padding:.24rem .45rem;background:var(--light);border-radius:1rem}
 .seal{display:grid;place-items:center;width:2rem;height:2rem;border-radius:50%;background:var(--leaf);color:#fffef5}

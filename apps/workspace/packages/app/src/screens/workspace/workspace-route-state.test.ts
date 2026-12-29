@@ -1,3 +1,4 @@
+// Modified for Pilsner: verify the app named in the recovery prompt.
 import { describe, expect, it } from "vitest";
 import type { WorkspaceDescriptor } from "@/stores/session-store";
 import type { WorkspaceRecoveryModel } from "@/workspace-recovery/model";
@@ -229,7 +230,7 @@ describe("resolveWorkspaceRouteState", () => {
     ).toEqual({
       kind: "recoveryUnavailable",
       hostName: "Laptop",
-      message: "Update Paseo to unarchive this workspace.",
+      message: "Update Pilsner to unarchive this workspace.",
     });
   });
 

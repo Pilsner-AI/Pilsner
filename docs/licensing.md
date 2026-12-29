@@ -9,8 +9,11 @@ Existing Apache-licensed application, protocol and integration sources retain
 their terms, notices and copyright. See NOTICE, apps/workspace/LICENSE and
 upstream.md. The graphical client includes test-only fixtures derived from the
 pinned client and server; see the README with those fixtures. No code from the
-separate AGPL importer is included. Product names, trademarks and graphics
-are not a grant to use the Pilsner or Paseo brands.
+separate AGPL importer is included.
+
+Pilsner is a trademark of MCP Capital LLC. The software licenses do not grant
+permission to brand another product as Pilsner or Paseo. Keep the original
+attribution and notices when redistributing the software.
 
 Enterprise management, the official managed host and commercial services are
 proprietary features unlocked by an Enterprise license in the same Pilsner product.

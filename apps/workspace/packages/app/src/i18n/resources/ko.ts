@@ -408,7 +408,7 @@ export const ko: TranslationResources = {
       details: "세부 정보",
     },
     dictation: {
-      insecureContext: "마이크를 사용하려면 HTTPS 또는 localhost에서 Paseo를 여세요.",
+      insecureContext: "마이크를 사용하려면 HTTPS 또는 localhost에서 Pilsner를 여세요.",
       unsupported: "이 브라우저에서는 받아쓰기를 사용할 수 없습니다.",
       noMicrophone: "마이크를 연결한 후 다시 시도하세요.",
       permissionDenied: "마이크 접근을 허용한 후 다시 시도하세요.",
@@ -556,7 +556,7 @@ export const ko: TranslationResources = {
       copied: "복사됨",
     },
     linkActions: {
-      openInPaseo: "Paseo에서 열기",
+      openInPaseo: "Pilsner에서 열기",
       openInDefaultBrowser: "기본 브라우저에서 열기",
       openInExternalApp: "외부 앱에서 열기",
       copyLink: "링크 복사",
@@ -1474,7 +1474,7 @@ export const ko: TranslationResources = {
       confirmations: {
         removeTitle: "프로젝트를 제거할까요?",
         removeMessage:
-          '"{{projectName}}"을(를) 제거할까요?\n\nPaseo에서 프로젝트가 제거됩니다. 디스크의 파일은 변경되지 않습니다.',
+          '"{{projectName}}"을(를) 제거할까요?\n\nPilsner에서 프로젝트가 제거됩니다. 디스크의 파일은 변경되지 않습니다.',
         removeMessageWithWorkspaces:
           '"{{projectName}}"을(를) 제거할까요?\n\n{{workspaces}}를 보관하고 터미널을 닫습니다. 디스크의 파일은 변경되지 않습니다.',
         removeMessageWithAgents:
@@ -1681,19 +1681,19 @@ export const ko: TranslationResources = {
       },
       management: {
         title: "내장 데몬 관리",
-        hint: "Paseo가 내장 데몬을 시작하고 중지하도록 허용합니다",
+        hint: "Pilsner가 내장 데몬을 시작하고 중지하도록 허용합니다",
         pauseTitle: "내장 데몬 일시 중지",
         pauseMessage:
           "내장 데몬이 즉시 중지됩니다. 내장 데몬에 연결된 실행 중인 에이전트와 터미널이 중지됩니다.",
         pauseAndStop: "일시 중지 후 중지",
         registrationFailed:
-          "내장 데몬이 시작되었지만 Paseo가 localhost 연결을 저장하지 못했습니다. 데몬 관리를 껐다가 다시 켜거나 localhost를 수동으로 추가하세요.",
-        pausedStopFailed: "내장 데몬 관리가 일시 중지되었지만 Paseo가 데몬을 중지하지 못했습니다.",
+          "내장 데몬이 시작되었지만 Pilsner가 localhost 연결을 저장하지 못했습니다. 데몬 관리를 껐다가 다시 켜거나 localhost를 수동으로 추가하세요.",
+        pausedStopFailed: "내장 데몬 관리가 일시 중지되었지만 Pilsner가 데몬을 중지하지 못했습니다.",
         updateFailed: "내장 데몬 관리를 업데이트할 수 없습니다.",
       },
       keepRunning: {
         title: "종료 후에도 데몬 계속 실행",
-        hint: "Paseo를 종료해도 데몬이 계속 실행됩니다",
+        hint: "Pilsner를 종료해도 데몬이 계속 실행됩니다",
       },
       logs: {
         title: "로그 파일",
@@ -1708,7 +1708,7 @@ export const ko: TranslationResources = {
       fullStatus: {
         title: "전체 상태",
         modalTitle: "데몬 상태",
-        hint: "`paseo daemon status`를 실행하고 출력을 표시합니다",
+        hint: "`pilsner daemon status`를 실행하고 출력을 표시합니다",
         view: "상태 보기",
         copied: "상태가 클립보드에 복사되었습니다.",
         fetchFailed: "데몬 상태를 가져오지 못했습니다: {{message}}",
@@ -1777,7 +1777,7 @@ export const ko: TranslationResources = {
     },
     rosetta: {
       title: "Apple Silicon 빌드 다운로드",
-      runningIntel: "Apple Silicon에서 Rosetta로 Paseo의 Intel 빌드를 실행하고 있습니다.",
+      runningIntel: "Apple Silicon에서 Rosetta로 Pilsner의 Intel 빌드를 실행하고 있습니다.",
       highCpu:
         "이로 인해 CPU 사용량이 높아집니다. 이를 해결하려면 Apple Silicon 빌드를 다운로드하세요.",
       download: "다운로드",
@@ -1832,12 +1832,12 @@ export const ko: TranslationResources = {
         installFailed: "Pilsner CLI를 설치할 수 없습니다.",
         uninstallFailed: "Pilsner CLI를 제거할 수 없습니다.",
         keptForeign:
-          "Paseo가 설치하지 않은 paseo 명령은 그대로 두었습니다. 제거하려면 직접 삭제하세요.",
+          "Pilsner가 설치하지 않은 paseo 명령은 그대로 두었습니다. 제거하려면 직접 삭제하세요.",
       },
     },
   },
   rootError: {
-    title: "Paseo에 문제가 발생했습니다.",
+    title: "Pilsner에 문제가 발생했습니다.",
     body: "앱을 다시 로드해 보세요. 이런 일이 계속 발생하면 신고할 때 아래 세부정보를 포함하세요.",
     details: "세부",
   },
@@ -1928,13 +1928,13 @@ export const ko: TranslationResources = {
       steps: {
         appearance: {
           label: "모양",
-          title: "Paseo에 오신 것을 환영합니다",
+          title: "Pilsner에 오신 것을 환영합니다",
           description: "먼저 모양을 골라 보세요",
         },
         providers: {
           label: "제공자",
           title: "제공자",
-          description: "Paseo는 이 컴퓨터에 이미 설치된 에이전트 CLI를 사용합니다",
+          description: "Pilsner는 이 컴퓨터에 이미 설치된 에이전트 CLI를 사용합니다",
         },
         projects: {
           label: "프로젝트",
@@ -1954,7 +1954,7 @@ export const ko: TranslationResources = {
         },
         orchestration: {
           label: "오케스트레이션",
-          title: "에이전트가 Paseo를 사용하도록 허용",
+          title: "에이전트가 Pilsner를 사용하도록 허용",
           description: "에이전트가 워크스페이스를 만들고 다른 에이전트와 대화하게 하세요",
         },
         phone: {
@@ -1967,7 +1967,7 @@ export const ko: TranslationResources = {
         },
       },
     },
-    title: "Paseo에 오신 것을 환영합니다",
+    title: "Pilsner에 오신 것을 환영합니다",
     subtitle: "시작하려면 컴퓨터를 연결하세요",
     actions: {
       settings: "설정",
@@ -2330,10 +2330,10 @@ export const ko: TranslationResources = {
       description: "저장된 비밀번호가 이 호스트에서 거부되었습니다.",
     },
     updateRequired: {
-      title: "연결하려면 Paseo를 업데이트하세요",
-      incompatibleDescription: "이 호스트에는 최신 버전의 Paseo가 필요합니다.",
+      title: "연결하려면 Pilsner를 업데이트하세요",
+      incompatibleDescription: "이 호스트에는 최신 버전의 Pilsner가 필요합니다.",
       unsupportedAuthDescription:
-        "이 호스트에는 현재 버전의 Paseo에서 지원하지 않는 로그인 방식이 필요합니다.",
+        "이 호스트에는 현재 버전의 Pilsner에서 지원하지 않는 로그인 방식이 필요합니다.",
     },
     pairingRequired: {
       title: "페어링이 필요합니다",
@@ -2384,7 +2384,7 @@ export const ko: TranslationResources = {
       keyChanged: {
         title: "호스트 식별 정보가 변경되었습니다",
         description:
-          "이 링크는 “{{label}}”과(와) 같은 호스트 ID를 사용하지만 암호화 키가 다릅니다. 해당 머신에서 Paseo를 초기화했거나, 누군가 호스트를 사칭하려는 경우에 발생합니다.",
+          "이 링크는 “{{label}}”과(와) 같은 호스트 ID를 사용하지만 암호화 키가 다릅니다. 해당 머신에서 Pilsner를 초기화했거나, 누군가 호스트를 사칭하려는 경우에 발생합니다.",
         passwordNote:
           "식별 정보를 교체하면 이 호스트에 저장된 비밀번호가 삭제됩니다. 직접 이 호스트를 초기화한 경우에만 계속하세요.",
         savedKeyLabel: "저장된 키",
@@ -2538,7 +2538,7 @@ export const ko: TranslationResources = {
       tailscaleDocsAccessibility: "Tailscale로 연결하는 방법 읽기",
       openOnHost: "릴레이 초대장을 만들려면 호스트의 Pilsner Desktop에서 기기를 여세요.",
       unavailable: "페어링 정보를 사용할 수 없습니다.",
-      hint: "휴대폰의 Paseo로 이 QR 코드를 스캔하거나 아래 링크를 복사하세요.",
+      hint: "휴대폰의 Pilsner로 이 QR 코드를 스캔하거나 아래 링크를 복사하세요.",
       securityWarning:
         "이 페어링 링크는 비밀번호처럼 취급하세요. 링크를 가진 사람은 누구나 이 데몬에 접근할 수 있습니다.",
       passwordProtected:
@@ -2575,7 +2575,7 @@ export const ko: TranslationResources = {
   serviceUrl: {
     title: "서비스 URL 열기",
     message: "{{url}}을(를) 열까요?",
-    inPaseo: "Paseo에서",
+    inPaseo: "Pilsner에서",
     externalBrowser: "외부 브라우저",
     dontAskAgain: "다시 묻지 않기",
   },
@@ -2730,8 +2730,8 @@ export const ko: TranslationResources = {
       other: "기타 도구 {{count}}개 사용함",
     },
     paseoCalls: {
-      one: "Paseo를 {{count}}회 호출함",
-      other: "Paseo를 {{count}}회 호출함",
+      one: "Pilsner를 {{count}}회 호출함",
+      other: "Pilsner를 {{count}}회 호출함",
     },
     and: "그리고",
   },
@@ -2903,7 +2903,7 @@ export const ko: TranslationResources = {
       backToHosts: "호스트로 돌아가기",
       routesTitle: "이 기기의 연결 방식",
       routesInfo:
-        "이 기기가 이 호스트에 연결할 때 사용하는 저장된 경로입니다. Paseo가 가장 빠른 경로를 선택합니다.",
+        "이 기기가 이 호스트에 연결할 때 사용하는 저장된 경로입니다. Pilsner가 가장 빠른 경로를 선택합니다.",
       addRoute: "경로 추가",
       activeRoute: "활성",
     },
@@ -3010,7 +3010,7 @@ export const ko: TranslationResources = {
       send: "보내기",
       sending: "보내는 중...",
       sentTitle: "테스트 알림을 보냈습니다",
-      sentDescription: "Paseo가 알림을 운영 체제에 전달했습니다.",
+      sentDescription: "Pilsner가 알림을 운영 체제에 전달했습니다.",
       sendFailedTitle: "테스트 알림을 보낼 수 없음",
     },
     hostSections: {
@@ -3048,10 +3048,10 @@ export const ko: TranslationResources = {
       selection: "모델 선택",
       automatic: "자동",
       preferred: "수동",
-      automaticHint: "Paseo가 사용 가능한 빠른 모델을 선택합니다",
-      preferredHint: "Paseo에서 사용할 모델을 선택하세요",
+      automaticHint: "Pilsner가 사용 가능한 빠른 모델을 선택합니다",
+      preferredHint: "Pilsner에서 사용할 모델을 선택하세요",
       model: "모델",
-      modelHint: "이 모델만 사용합니다. 실패해도 Paseo는 다른 모델을 시도하지 않습니다",
+      modelHint: "이 모델만 사용합니다. 실패해도 Pilsner는 다른 모델을 시도하지 않습니다",
       instructions: "지침",
       instructionsHint: "이 호스트에서 생성되는 모든 메타데이터에 적용됩니다",
       instructionsPlaceholder:
@@ -3213,7 +3213,7 @@ export const ko: TranslationResources = {
       serviceUrls: {
         options: {
           ask: "물어보기",
-          inApp: "Paseo에서",
+          inApp: "Pilsner에서",
           external: "외부 브라우저",
         },
       },
@@ -3276,6 +3276,7 @@ export const ko: TranslationResources = {
       },
     },
     about: {
+      trademarkNotice: "Pilsner는 MCP Capital LLC의 상표입니다.",
       title: "정보",
       appVersion: "앱 버전",
       whatsNewHint: "모든 버전의 릴리스 노트",
@@ -3312,7 +3313,7 @@ export const ko: TranslationResources = {
         downloadTo: "{{version}} 다운로드",
         downloading: "다운로드 중...",
         installTitle: "데스크톱 업데이트 설치",
-        installMessage: "이 컴퓨터의 Paseo를 업데이트합니다",
+        installMessage: "이 컴퓨터의 Pilsner를 업데이트합니다",
         installConfirm: "업데이트 설치",
         update: "업데이트",
         updateTo: "{{version}}(으)로 업데이트",
@@ -3674,7 +3675,7 @@ export const ko: TranslationResources = {
         unavailable: "오케스트레이션을 관리하려면 이 호스트에 연결하세요",
         enableTools: {
           title: "도구 활성화",
-          hint: "Paseo와 플러그인이 에이전트에 도구를 제공할 수 있게 합니다.",
+          hint: "Pilsner와 플러그인이 에이전트에 도구를 제공할 수 있게 합니다.",
           accessibilityLabel: "도구 활성화",
           updateFailed: "도구를 업데이트할 수 없습니다.",
         },
@@ -3824,10 +3825,10 @@ export const ko: TranslationResources = {
             "이 호스트는 연결되어 있지 않습니다. 재시작하기 전에 온라인 상태가 될 때까지 기다리세요.",
           offlineTitle: "호스트 오프라인",
           offlineMessage:
-            "이 호스트는 오프라인입니다. Paseo가 자동으로 다시 연결하므로 다시 온라인이 될 때까지 기다린 후 재시작하세요.",
+            "이 호스트는 오프라인입니다. Pilsner가 자동으로 다시 연결하므로 다시 온라인이 될 때까지 기다린 후 재시작하세요.",
           requestFailedTitle: "오류",
           requestFailedMessage:
-            "재시작 요청을 보내지 못했습니다. Paseo가 자동으로 다시 연결하므로 호스트가 온라인으로 표시되면 다시 시도하세요.",
+            "재시작 요청을 보내지 못했습니다. Pilsner가 자동으로 다시 연결하므로 호스트가 온라인으로 표시되면 다시 시도하세요.",
           closeTerminals: "재시작하고 터미널 닫기",
           closeTerminalsHint: "재시작하면서 이 호스트의 모든 터미널도 닫습니다.",
           closeTerminalsConfirmMessage:
@@ -4042,7 +4043,7 @@ export const ko: TranslationResources = {
         newScript: "새 스크립트",
         editScript: "{{name}} 편집",
         runAsService: "서비스로 실행",
-        serviceHint: "Paseo가 프로세스를 감독하고 $PASEO_PORT를 통해 포트를 할당합니다",
+        serviceHint: "Pilsner가 프로세스를 감독하고 $PASEO_PORT를 통해 포트를 할당합니다",
         actions: {
           add: "스크립트 추가",
           edit: "편집",
@@ -4051,7 +4052,7 @@ export const ko: TranslationResources = {
       },
       metadata: {
         title: "메타데이터 생성",
-        info: "Paseo가 메타데이터를 생성하는 데 사용하는 AI 프롬프트에 주입되는 프로젝트별 지침 - 브랜치 이름, 커밋 스타일, PR 형식 같은 팀 규칙을 적용하는 데 사용하세요",
+        info: "Pilsner가 메타데이터를 생성하는 데 사용하는 AI 프롬프트에 주입되는 프로젝트별 지침 - 브랜치 이름, 커밋 스타일, PR 형식 같은 팀 규칙을 적용하는 데 사용하세요",
         branchName: "브랜치 이름",
         branchNamePlaceholder:
           "브랜치에 feat/ 또는 fix/를 접두사로, 개인 브랜치에는 mb/를 붙이세요",
@@ -4075,7 +4076,7 @@ export const ko: TranslationResources = {
         cancel: "취소",
       },
       dangerZone: "위험 구역",
-      removeHint: "디스크의 파일을 삭제하지 않고 Paseo에서 이 프로젝트를 제거합니다",
+      removeHint: "디스크의 파일을 삭제하지 않고 Pilsner에서 이 프로젝트를 제거합니다",
     },
   },
   externalProtocolPrompt: {

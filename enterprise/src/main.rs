@@ -17,7 +17,7 @@ use std::{collections::BTreeMap, fs, io::Write, net::SocketAddr, path::PathBuf, 
 use zeroize::Zeroizing;
 
 #[derive(Parser)]
-#[command(about = "Pilsner Enterprise local management")]
+#[command(about = "Pilsner\u{2122} Enterprise: local management")]
 struct Cli {
     #[arg(long, value_name = "PATH")]
     db: Option<PathBuf>,

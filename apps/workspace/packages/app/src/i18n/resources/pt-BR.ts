@@ -1712,7 +1712,7 @@ export const ptBR: TranslationResources = {
       fullStatus: {
         title: "Status completo",
         modalTitle: "Status do daemon",
-        hint: "Executa `paseo daemon status` e mostra a saída",
+        hint: "Executa `pilsner daemon status` e mostra a saída",
         view: "Ver status",
         copied: "Status copiado para a área de transferência.",
         fetchFailed: "Falha ao buscar status do daemon: {{message}}",
@@ -3250,6 +3250,7 @@ export const ptBR: TranslationResources = {
       },
     },
     about: {
+      trademarkNotice: "Pilsner é uma marca comercial da MCP Capital LLC.",
       title: "Sobre",
       appVersion: "Versão do app",
       whatsNewHint: "Notas de versão de cada release",

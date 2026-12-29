@@ -1,3 +1,4 @@
+// Modified for Pilsner: identify built-in commands in autocomplete.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
@@ -201,7 +202,7 @@ function mapCommandToOption(
       command: entry.command,
       icon: CLIENT_COMMAND_ICONS[entry.command.kind],
       description: context.t(entry.command.descriptionKey),
-      tag: "Paseo",
+      tag: "Pilsner",
     };
   }
   if (entry.source === "plugin") {

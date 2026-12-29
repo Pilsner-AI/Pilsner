@@ -33,7 +33,7 @@
   <a class="wordmark" href="/" aria-label="Pilsner home"><img src="/pilsner-logo.svg" width="143" height="40" alt="Pilsner"></a>
   <button id="nav-toggle" aria-label="Navigation" aria-controls="navigation" aria-expanded="false"><svg class="icon"><use href="#menu"/></svg></button>
   <nav aria-label="Main navigation" id="navigation">
-    <a href="/#workspace">Product</a><a href="/roam">Roam</a><a href="/guides">Guides</a><a href="/compare">Compare</a><a href="/docs">Docs</a><a href="/pricing">Pricing</a><a href="/download">Downloads</a><a href="/contact">Contact</a>
+    <a href="/#workspace">Product</a><a href="/swarms">Swarms</a><a href="/experiments">Experiments</a><a href="/roam">Roam</a><a href="/guides">Guides</a><a href="/compare">Compare</a><a href="/research">Research</a><a href="/docs">Docs</a><a href="/pricing">Pricing</a><a href="/download">Downloads</a><a href="/contact">Contact</a>
   </nav>
   <button class="open-search" hidden data-search aria-label="Search Pilsner" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#search"/></svg><span>Search</span><kbd>/</kbd></button>
   <!-- service --><a href="/account" class="nav-account">Account <svg class="icon"><use href="#arrow"/></svg></a><!-- /service -->
@@ -53,9 +53,9 @@
     <section class="hero">
       <div class="art" aria-hidden="true"></div>
       <div class="hero-copy shell">
-        <p class="eyebrow release-kicker">PUBLIC BETA &middot; 0.2.0-BETA.3</p>
-        <h1>All your coding agents.<br><em>One workspace.</em></h1>
-        <p class="intro">Run Claude Code, Codex, and more in parallel on your own machines. Give each task a Git worktree and review the changes in one place. The public beta is ready to install today.</p>
+        <p class="eyebrow release-kicker">PUBLIC BETA &middot; GUI-FIRST SWARM CONTROL</p>
+        <h1>Direct your coding agents.<br><em>Review every move.</em></h1>
+        <p class="intro">Use Pilsner<sup aria-hidden="true">&trade;</sup> to build and direct agent swarms from a visual workspace. Run Claude Code, Codex, and more in parallel on your own machines, with explicit budgets, approvals, worktrees, and evidence.</p>
         <div class="actions">
           <a href="/download?channel=beta" class="button primary">Download the beta <svg class="icon"><use href="#arrow"/></svg></a>
           <a href="#workspace" class="button primary">Explore the demo <svg class="icon"><use href="#down"/></svg></a>
@@ -109,6 +109,7 @@
     <section class="benefits shell">
       <header><p class="eyebrow">How it works</p><h2>From a prompt to a pull request.</h2></header>
       <div class="features">
+        <article><svg class="icon"><use href="#tree"/></svg><h3>Direct a swarm</h3><p>Compose a visual DAG, choose the agents and hosts, set a budget, and watch every node move from queued to verified.</p><a href="/swarms">Explore swarm control &#8594;</a></article>
         <article><svg class="icon"><use href="#tree"/></svg><h3>Work in parallel</h3><p>Give a bug fix and a new feature separate Git worktrees. Start both agents without switching branches under either one.</p></article>
         <article><svg class="icon"><use href="#code"/></svg><h3>Review in context</h3><p>Read a conversation alongside the files it changed. Open the diff, check the test output, and send a follow-up.</p></article>
         <article><svg class="icon"><use href="#console"/></svg><h3>Pick up where you left off</h3><p>Keep the Rust daemon on your machine. Reconnect from a browser and catch up on the work that happened while you were away.</p></article>
@@ -158,6 +159,7 @@ refresh_on_reconnect   ok</code></pre>
       <div class="guide-links">
         <a href="/providers"><span>On my laptop</span><span>Use a provider I already pay for. Check which models and controls it offers in this project.</span><svg class="icon"><use href="#arrow"/></svg></a>
         <a href="/self-hosting"><span>On a remote machine</span><span>Keep the checkout on a build server. Compare direct access, SSH, and a relay I host.</span><svg class="icon"><use href="#arrow"/></svg></a>
+        <a href="/swarms"><span>With a directed swarm</span><span>Turn a goal into a visual DAG, bound the budget, approve risky actions, and review artifacts at every gate.</span><svg class="icon"><use href="#arrow"/></svg></a>
         <a href="/roam"><span>With people and agents</span><span>Share a workspace, follow the same timeline, and give each person or agent only the role they need.</span><svg class="icon"><use href="#arrow"/></svg></a>
         <a href="/hub"><span>On a recurring task</span><span>Put the review checklist in Git, choose an authorized worker, and track each run in Hub.</span><svg class="icon"><use href="#arrow"/></svg></a>
         <a href="/enterprise"><span>Across a team</span><span>Connect a directory, enroll shared machines, and see what happens when a laptop goes offline.</span><svg class="icon"><use href="#arrow"/></svg></a>
@@ -176,13 +178,14 @@ refresh_on_reconnect   ok</code></pre>
         <details><summary>Does each agent need its own copy of the repository?</summary><p>Git worktrees share the repository's object history. Each task has its own working files and branch. Run setup in each checkout when it needs separate dependencies or build output.</p></details>
         <details><summary>What happens if I close my browser?</summary><p>The agent process runs on the host. If it stays online, reconnect to the same workspace to see what happened. If the host itself stopped, check the saved history and any held work before sending another prompt.</p></details>
         <details><summary>When do I need Hub?</summary><p>Use <a href="/hub">Hub</a> when a comment, a schedule, or a repeatable request should send work to a particular machine. You can run agents locally without it.</p></details>
+        <details><summary>Can Pilsner direct an agent swarm?</summary><p>Yes. <a href="/swarms">Swarm Control</a> gives you a visual DAG builder, topology selection, budgets, risk classes, approvals, retries, evaluator gates, and artifact lineage. The same controls work in the desktop and browser clients.</p></details>
         <details><summary>How does Pilsner compare with other coding tools?</summary><p>Compare where agents run, how each tool separates changes, and which workflows you can automate. See the <a href="/compare">comparison table</a> or read about <a href="/compare/openbot">OpenBot</a>, <a href="/compare/t3-code">T3 Code</a>, and <a href="/compare/paseo">Paseo</a>.</p></details>
         <details><summary>Can I try it today?</summary><p>The <a href="#workspace">interactive demo</a> uses sample projects. Check <a href="/download">downloads</a> for published builds and installation details.</p></details>
       </div>
     </section>
   </div>
   <section data-page="/pricing" hidden class="subpage shell">
-    <header class="page-head"><p class="eyebrow"><span></span> EDITIONS / 02</p><h1>Choose your setup<span class="period">.</span></h1><p class="intro">Pilsner is the local workbench. An Enterprise license unlocks policy and identity for the machines you enroll.</p></header>
+    <header class="page-head"><p class="eyebrow"><span></span> EDITIONS / 02</p><h1>Choose your setup<span class="period">.</span></h1><p class="intro">Pilsner<sup aria-hidden="true">&trade;</sup> is the local workbench. An Enterprise license unlocks policy and identity for the machines you enroll.</p></header>
     <div class="plans">
       <article class="plan"><p class="index">01 / PILSNER</p><h2>Pilsner</h2><p class="price">Free</p><p class="note">The complete local workbench for individuals and teams.</p><ul><li>Repositories and worktrees</li><li>Local agent sessions</li><li>Local owner authentication</li></ul><a class="button ghost" href="/download">Open downloads <span>&#8594;</span></a></article>
       <article class="plan featured"><p class="index">02 / ENTERPRISE LICENSE</p><h2>Enterprise</h2>
@@ -216,6 +219,7 @@ refresh_on_reconnect   ok</code></pre>
       <nav aria-label="Documentation">
         <strong>Get started</strong>
         <a href="#local">First workspace</a><a href="/providers">Connect an agent</a><a href="/guides#cli">CLI tutorials</a><a href="/guides">Field guides</a>
+        <a href="#memory">Workspace memory</a><a href="#packages">Capability packages</a>
         <strong>Manage a team</strong>
         <a href="#enroll">Enroll a machine</a><a href="#policy">Policy and renewal</a><a href="#identity">Identity</a><a href="#help">Support and security</a>
       </nav>
@@ -232,6 +236,8 @@ pilsner provider ls</code></pre>
 pilsner logs AGENT_ID --tail 20</code></pre>
           <p>Need a different tool? <a href="/providers">Compare agent controls</a> or <a href="/workflows">try the Atlas walkthrough</a> before starting a second task.</p>
           <a href="/download">See available downloads &#8594;</a></article>
+        <article id="memory"><h2>Workspace memory and compaction.</h2><p>Workspace memory keeps searchable notes with source references. It redacts secrets and stays local unless you explicitly promote an entry to shared scope.</p></article>
+        <article id="packages"><h2>Trusted capability packages.</h2><p>Skills declare the capabilities they need. Package resolution uses lockfiles, and workspace policy controls which operations can run.</p></article>
         <article id="enroll"><h2>Enroll a managed machine.</h2><p>Get your organization and machine IDs from your Enterprise administrator. Install the signed license and independently supplied trust configuration. Enrollment starts with a one-time token and requires a proof signed by the machine key.</p><pre><code>pilsner-enterprise --db DB --trust-file TRUST \
   install-license ORG pilsner-license.json</code></pre></article>
         <article id="policy"><h2>Install a policy lease.</h2><p>A lease belongs to one machine and the current license revision. If a lease is missing or expired while the license is active, managed actions are denied. At the exact license expiry, the machine returns to local authorization. Renew before expiry and distribute the new license and leases.</p><pre><code>pilsner-enterprise --db DB --trust-file TRUST \
@@ -245,7 +251,7 @@ pilsner logs AGENT_ID --tail 20</code></pre>
     </div>
   </section>
   <section data-page="/download" hidden class="subpage shell">
-    <header class="page-head"><p class="eyebrow"><span></span> BUILDS / 04</p><h1>Bring it local<span class="period">.</span></h1><p class="intro">The public beta is available now. Choose a build below, verify its SHA-256 checksum, and run Pilsner on the machine where your agents and repositories live. Enterprise customers can download a license from their account.</p></header>
+    <header class="page-head"><p class="eyebrow"><span></span> BUILDS / 04</p><h1>Bring it local<span class="period">.</span></h1><p class="intro">The public beta is available now. Choose a build below, verify its SHA-256 checksum, and run Pilsner<sup aria-hidden="true">&trade;</sup> on the machine where your agents and repositories live. Enterprise customers can download a license from their account.</p></header>
     <div class="release-list" id="releases"><p class="inset">The public release catalog is being refreshed.</p></div><!-- service --><a class="button ghost" href="/account">Open billing account <span>&#8594;</span></a><!-- /service -->
     <div class="prose release-help">
       <article><h2>Before you install.</h2><p>Choose a build for the machine that will run the agents. Have Git, a checkout, and a signed-in coding tool ready there. You can <a href="/#workspace">try the workspace demo</a> without installing anything.</p></article>
@@ -326,6 +332,7 @@ Get-FileHash FILENAME -Algorithm SHA256</code></pre>
       </nav>
     </div>
     <div class="footer-base">
+      <span class="footer-trademark">Pilsner is a trademark of MCP Capital LLC.</span>
       <span>&copy; 2026 Pilsner</span>
       <a href="/fonts/licenses.txt">Font licenses</a>
       <a href="#top">Back to top <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
