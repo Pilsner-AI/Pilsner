@@ -22,6 +22,7 @@ export const CollaborationMembershipSchema = z.object({
   expiresAt: z.string().nullable().optional(),
   revoked: z.boolean().default(false),
 });
+export type CollaborationMembership = z.infer<typeof CollaborationMembershipSchema>;
 
 export const CollaborationPresenceSchema = z.object({
   subjectId: z.string().min(1),
@@ -31,6 +32,7 @@ export const CollaborationPresenceSchema = z.object({
   expiresAtMs: z.number().int().positive(),
   focusedAgentId: z.string().nullable().optional(),
 });
+export type CollaborationPresence = z.infer<typeof CollaborationPresenceSchema>;
 
 export const WorkspaceCollaborationSnapshotRequestSchema = z.object({
   type: z.literal("workspace.collaboration.snapshot.request"),
@@ -84,6 +86,17 @@ export const WorkspaceCollaborationInviteCreateResponseSchema = z.object({
     expiresAt: z.string(),
   }),
 });
+export const WorkspaceCollaborationInviteAcceptRequestSchema = z.object({
+  type: z.literal("workspace.collaboration.invite.accept.request"),
+  requestId: z.string(),
+  invitation: z.string().min(1),
+  subjectId: z.string().min(1),
+  subjectKind: CollaborationSubjectKindSchema,
+});
+export const WorkspaceCollaborationInviteAcceptResponseSchema = z.object({
+  type: z.literal("workspace.collaboration.invite.accept.response"),
+  payload: z.object({ requestId: z.string(), membership: CollaborationMembershipSchema }),
+});
 
 export const WorkspaceCollaborationMembershipUpdateRequestSchema = z.object({
   type: z.literal("workspace.collaboration.membership.update.request"),
@@ -110,6 +123,10 @@ export const WorkspaceCollaborationPresenceUpdateRequestSchema = z.object({
   requestId: z.string(),
   lease: CollaborationPresenceSchema,
 });
+export const WorkspaceCollaborationPresenceUpdateResponseSchema = z.object({
+  type: z.literal("workspace.collaboration.presence.update.response"),
+  payload: z.object({ requestId: z.string(), accepted: z.boolean() }),
+});
 
 export const WorkspaceCollaborationActionRequestSchema = z.object({
   type: z.literal("workspace.collaboration.action.request"),
@@ -128,4 +145,39 @@ export const WorkspaceCollaborationActionResponseSchema = z.object({
     status: z.enum(["accepted", "rejected", "unknown"]),
     receiptId: z.string().optional(),
   }),
+});
+
+export const CollaborationCommentSchema = z.object({
+  id: z.string().min(1),
+  workspaceId: z.string().min(1),
+  authorId: z.string().min(1),
+  body: z.string().min(1).max(16_384),
+  anchorKind: z.enum(["timeline", "diff", "file", "terminal"]),
+  anchorId: z.string().min(1),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  deleted: z.boolean().default(false),
+});
+export type CollaborationComment = z.infer<typeof CollaborationCommentSchema>;
+
+export const WorkspaceCollaborationCommentCreateRequestSchema = z.object({
+  type: z.literal("workspace.collaboration.comment.create.request"),
+  requestId: z.string(),
+  workspaceId: z.string().min(1),
+  body: z.string().min(1).max(16_384),
+  anchorKind: z.enum(["timeline", "diff", "file", "terminal"]),
+  anchorId: z.string().min(1),
+});
+export const WorkspaceCollaborationCommentCreateResponseSchema = z.object({
+  type: z.literal("workspace.collaboration.comment.create.response"),
+  payload: z.object({ requestId: z.string(), comment: CollaborationCommentSchema }),
+});
+export const WorkspaceCollaborationCommentsListRequestSchema = z.object({
+  type: z.literal("workspace.collaboration.comments.list.request"),
+  requestId: z.string(),
+  workspaceId: z.string().min(1),
+});
+export const WorkspaceCollaborationCommentsListResponseSchema = z.object({
+  type: z.literal("workspace.collaboration.comments.list.response"),
+  payload: z.object({ requestId: z.string(), comments: z.array(CollaborationCommentSchema) }),
 });

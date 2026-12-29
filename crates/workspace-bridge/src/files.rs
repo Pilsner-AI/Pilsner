@@ -135,13 +135,12 @@ async fn watch_version(
         permit(&root, &relative, blocked)?;
         let mut metadata = stat(&root, &relative)?;
         ensure!(metadata.is_file(), "Workspace path is not a regular file");
-        // Editors commonly truncate before writing the replacement bytes. Do
-        // not publish that transient zero-length state over an established
-        // non-empty watch; a genuinely empty file still settles immediately.
+        // Both create and truncate can expose a zero-length file before the
+        // first write. Delay only transitions, never a stable empty file.
         if metadata.len() == 0
             && previous.is_some_and(|watch| {
-                watch.last["status"] == "ready"
-                    && watch.last["size"].as_u64().is_some_and(|size| size > 0)
+                watch.last["status"] == "missing"
+                    || watch.last["size"].as_u64().is_some_and(|size| size > 0)
             })
         {
             for _ in 0..3 {
@@ -153,7 +152,15 @@ async fn watch_version(
             }
         }
         if metadata.len() <= MAX_BYTES {
-            return Ok((version(cwd, path, &read(&root, &relative, MAX_BYTES).await?), None));
+            let data = match read(&root, &relative, MAX_BYTES).await {
+                Err(_) if previous.is_some() && LargeStamp::of(&stat(&root, &relative)?)? != LargeStamp::of(&metadata)? => {
+                    // If the file changed during the read, take one fresh
+                    // snapshot instead of broadcasting a transient error.
+                    read(&root, &relative, MAX_BYTES).await?
+                }
+                result => result?,
+            };
+            return Ok((version(cwd, path, &data), None));
         }
         let stamp = LargeStamp::of(&metadata)?;
         if let Some(previous) = previous

@@ -18,11 +18,7 @@ Never let the outer shell expand substitutions, redirects or pipelines;
 run the entire script inside the storage sandbox.
 See docs/workstation.md. Use login:false and /bin/bash for tool shells.
 
-Read docs/tasks.md, docs/progress.md, docs/backlog.md and docs/decisions.md.
-Update tasks.md on handoff and record verification in progress.md.
-The private integration branch is main. Assign independent GPT-6.2-Sol tasks in
-isolated worktrees. The coordinator owns integration, root manifests and lockfiles,
-and verifies changes before pushing. No release publishing from development jobs.
+Keep internal work queues, release operations, account details, and customer records out of the public repository.
 
 Run Rust 1.100.1. Keep test homes and ports isolated from real user services. Never
 start a developer's provider, access a real agent transcript, replace a checkout,
