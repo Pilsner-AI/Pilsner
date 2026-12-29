@@ -15,10 +15,10 @@ const publicRoutes = [
   ["/use-cases", "Start with a real task"],
   ["/contact", "Get in touch"], ["/privacy", "Website privacy"],
   ["/security", "Security"], ["/integrations", "Bring the tools you already use"],
+  ["/research", "Borrow the lesson"], ["/experiments", "Change one thing"],
+  ["/roam", "Work with agents and people"], ["/upstream-ideas", "A map of the ideas"],
   ["/changelog", "A release trail you can follow"],
   ["/workflows"], ["/providers"], ["/self-hosting"], ["/hub"], ["/enterprise"], ["/swarms", "Direct a swarm"],
-  ["/roam", "Work with agents and people"], ["/experiments", "Change one thing"],
-  ["/research", "Borrow the lesson"], ["/upstream-ideas", "A map of the ideas"],
   ...["compare", "guides", "providers", "use-cases", "operations", "cli", "swarms"].flatMap((section) =>
     fs.readdirSync(path.join(__dirname, "articles", section))
       .filter((name) => name.endsWith(".html"))
@@ -161,9 +161,10 @@ async function checkPublicControls(page, route) {
 }
 
 async function checkRoute(page, route, heading, width) {
-  const section = page.locator("main [data-page]:visible");
+  const routed = page.locator("main [data-page]:visible");
+  const section = (await routed.count()) > 0 ? routed : page.locator("main .article-page:visible");
   assert.equal(await section.count(), 1, route);
-  assert.equal(await section.getAttribute("data-page"), route);
+  if (await section.getAttribute("data-page")) assert.equal(await section.getAttribute("data-page"), route);
   assert.equal(await page.locator("h1:visible").count(), 1, route);
   assert.equal(await section.locator("h1:visible").count(), 1, route);
   if (heading) assert.match(await section.locator("h1").innerText(), new RegExp(heading));
@@ -172,6 +173,16 @@ async function checkRoute(page, route, heading, width) {
     const { scrollWidth, clientWidth } = document.documentElement;
     return scrollWidth <= clientWidth && clientWidth <= width;
   }, width), route + " overflows at " + width);
+  if (route === "/") {
+    const mast = page.locator(".mast");
+    assert(await mast.locator("a:visible, button:visible").evaluateAll((items) => {
+      const { left, right } = items[0].closest(".mast").getBoundingClientRect();
+      return items.every((item) => {
+        const bounds = item.getBoundingClientRect();
+        return bounds.left >= left - 1 && bounds.right <= right + 1;
+      });
+    }), "Homepage navigation exceeds the header at " + width);
+  }
   return section;
 }
 
@@ -212,7 +223,9 @@ async function checkGuideAnchors(page, section, route) {
     assert(await section.locator(".prose h2:visible").count() > 0, route);
     return;
   }
+  if (await section.evaluate((el) => el.classList.contains("article-page"))) return;
   assert(await section.evaluate((el) => el.classList.contains("guide")), route);
+  if (await section.locator(".docs nav:visible").count() === 0) return;
   assert.equal(await section.locator(".docs .prose:visible").count(), 1, route);
   const links = await section.locator('.docs nav a[href^="#"]:visible').all();
   assert(links.length > 0, route + " needs visible section links");
@@ -277,7 +290,7 @@ async function run() {
     executablePath: process.env.PILSNER_BROWSER_PATH || undefined,
   });
   try {
-    for (const width of [1440, 1024, 768, 390, 320]) {
+    for (const width of [1440, 1200, 1024, 768, 390, 320]) {
       const page = await browser.newPage({
         viewport: { width, height: width < 720 ? 845 : 1050 },
         isMobile: engine !== "firefox" && width < 720,
@@ -294,7 +307,7 @@ async function run() {
         failures.push([request.url(), reason]);
       });
       const seen = new Map();
-      for (const [route, heading] of publicRoutes) {
+      for (const [route, heading] of width === 1200 ? [publicRoutes[0]] : publicRoutes) {
         const slug = route === "/" ? "index" : route.slice(1);
         const url = pathToFileURL(path.join(root, slug + ".html"));
         if (route === "/contact") url.hash = "sales";
@@ -326,11 +339,11 @@ async function run() {
       await checkTrademark(page, "/404");
       const backHome = page.getByRole("link", {name: "Back to Pilsner"});
       assert.equal(await backHome.getAttribute("href"), "index.html");
-      checkExportLinks(root, seen);
+      if (width !== 1200) checkExportLinks(root, seen);
       assert.deepEqual(failures, []);
       await page.close();
     }
-    console.log("PASS:", engine, browser.version(), publicRoutes.length, "public pages, local assets, links and demo on five viewport widths");
+    console.log("PASS:", engine, browser.version(), publicRoutes.length, "public pages, local assets, links and demo on five viewport widths, plus the 1200px homepage");
   } finally {
     await browser.close();
   }

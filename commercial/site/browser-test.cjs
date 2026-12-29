@@ -25,14 +25,15 @@ async function main() {
     }
     assert(origin, "billing fixture did not announce a loopback address");
     browser = await chromium.launch({ executablePath: process.env.PILSNER_BROWSER_PATH || undefined });
-    for (const viewport of [{width:1440,height:960},{width:390,height:844}]) {
+    for (const viewport of [{width:1440,height:960},{width:390,height:844},{width:320,height:844}]) {
       const mobile = viewport.width < 400;
       const page = await browser.newPage({viewport,isMobile:mobile,hasTouch:mobile});
       const failures = [];
-      page.on("pageerror", (error) => failures.push(error.message));
-      for (const [path, heading] of [
+      page.on("pageerror", (error) => failures.push([page.url(), error.message]));
+      const routes = viewport.width === 320 ? [publicRoutes[0]] : [
         ...publicRoutes, ["/account", "Your billing desk"], ["/sales", "Tell us about your fleet"],
-      ]) {
+      ];
+      for (const [path, heading] of routes) {
         const url = origin + path + (path === "/contact" ? "#sales" : "");
         assert.equal((await page.goto(url, {waitUntil:"networkidle"})).status(), 200);
         await page.evaluate(() => document.fonts.ready);
