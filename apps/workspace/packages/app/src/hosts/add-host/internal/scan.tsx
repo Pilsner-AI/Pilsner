@@ -120,9 +120,11 @@ const styles = StyleSheet.create((theme) => ({
 
 export function PairScanContent({
   onConnected,
+  onNativeInvitation,
   onClose,
 }: {
   onConnected: (serverId: string) => void;
+  onNativeInvitation?: (invitation: string) => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -133,6 +135,7 @@ export function PairScanContent({
     openPairScan({
       importConnectionLink: (link) => getHostRuntimeStore().importConnectionLink(link, "hostRoot"),
       onConnected,
+      onNativeInvitation,
     }),
   );
   const scanState = useSyncExternalStore(scan.subscribe, scan.getState, scan.getState);

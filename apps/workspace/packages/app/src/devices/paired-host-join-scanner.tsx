@@ -8,9 +8,7 @@ import { isFdroidBuild } from "@/constants/build-profile";
 import { isNative } from "@/constants/platform";
 import { Button } from "@/components/ui/button";
 
-const PREFIX = "pilsner-invite-v1.";
-// Match the daemon's invitation limit and opaque, unpadded base64url format.
-const INVITATION_LIMIT = 4096;
+import { isNativeInvitation } from "./native-invitation";
 const QR_ONLY: BarcodeSettings = { barcodeTypes: ["qr"] };
 const key = "devices.hosts.join";
 
@@ -88,13 +86,7 @@ function NativeScanner({ client, onInvitation }: Props) {
     if (active.current !== id || client?.isConnected === false || AppState.currentState === "background") {
       return;
     }
-    if (
-      typeof data !== "string" ||
-      data.length <= PREFIX.length ||
-      data.length > INVITATION_LIMIT ||
-      !data.startsWith(PREFIX) ||
-      /[^A-Za-z0-9_-]/.test(data.slice(PREFIX.length))
-    ) {
+    if (!isNativeInvitation(data)) {
       setMessage("scanInvalid");
       return;
     }

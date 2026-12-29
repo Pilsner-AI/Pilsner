@@ -40,6 +40,10 @@ const exceptions = {
   transcription_result: [],
   // This legacy requestId is a producer marker; checkout updates require event demand.
   checkout_status_update: [],
+  "workspace.collaboration.membership.response": [
+    "workspace.collaboration.membership.update.request",
+    "workspace.collaboration.membership.revoke.request",
+  ],
 } satisfies Record<ExceptionalReply, readonly Request["type"][]>;
 const statuses = {
   agent_created: ["create_agent_request"],
