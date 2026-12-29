@@ -118,7 +118,7 @@ function summaryRow(
 function isResolvedPlan(item: StreamItem): boolean {
   if (item.kind !== "tool_call" || item.payload.source !== "agent") return false;
   if (item.payload.data.detail.type !== "plan") return false;
-  return item.payload.data.status !== "running" && item.payload.data.status !== "executing";
+  return item.payload.data.status !== "running";
 }
 
 function staysVisibleWhenCollapsed(item: StreamItem): boolean {
