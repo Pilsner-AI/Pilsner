@@ -42,4 +42,34 @@ describe("workspace collaboration wire contracts", () => {
     expect(CollaborationRoleSchema.safeParse("editor").success).toBe(true);
     expect(CollaborationRoleSchema.safeParse("owner").success).toBe(false);
   });
+
+  it("validates anchored comments and their response", () => {
+    const request = {
+      type: "workspace.collaboration.comment.create.request" as const,
+      requestId: "req-comment",
+      workspaceId: "workspace",
+      body: "Please check this diff",
+      anchorKind: "diff" as const,
+      anchorId: "src/lib.rs:42",
+    };
+    expect(SessionInboundMessageSchema.parse(request)).toEqual(request);
+    const response = {
+      type: "workspace.collaboration.comment.create.response" as const,
+      payload: {
+        requestId: request.requestId,
+        comment: {
+          id: "comment-1",
+          workspaceId: request.workspaceId,
+          authorId: "mira",
+          body: request.body,
+          anchorKind: request.anchorKind,
+          anchorId: request.anchorId,
+          createdAt: "2026-12-28T00:00:00Z",
+          updatedAt: "2026-12-28T00:00:00Z",
+          deleted: false,
+        },
+      },
+    };
+    expect(SessionOutboundMessageSchema.parse(response)).toEqual(response);
+  });
 });

@@ -101,13 +101,29 @@ import {
   WorkspaceCollaborationInviteCreateResponseSchema,
   WorkspaceCollaborationMembershipRevokeRequestSchema,
   WorkspaceCollaborationMembershipResponseSchema,
+  WorkspaceCollaborationPresenceUpdateResponseSchema,
   WorkspaceCollaborationMembershipUpdateRequestSchema,
   WorkspaceCollaborationPresenceUpdateRequestSchema,
   WorkspaceCollaborationSnapshotRequestSchema,
   WorkspaceCollaborationSnapshotResponseSchema,
   WorkspaceCollaborationSubscribeRequestSchema,
+  WorkspaceCollaborationCommentCreateRequestSchema,
+  WorkspaceCollaborationCommentCreateResponseSchema,
+  WorkspaceCollaborationCommentsListRequestSchema,
+  WorkspaceCollaborationCommentsListResponseSchema,
+  WorkspaceCollaborationInviteAcceptRequestSchema,
+  WorkspaceCollaborationInviteAcceptResponseSchema,
 } from "./collaboration.js";
 export * from "./collaboration.js";
+import {
+  WorkspaceSwarmListRequestSchema,
+  WorkspaceSwarmListResponseSchema,
+  WorkspaceSwarmCreateRequestSchema,
+  WorkspaceSwarmCreateResponseSchema,
+  WorkspaceSwarmControlRequestSchema,
+  WorkspaceSwarmControlResponseSchema,
+} from "./swarm.js";
+export * from "./swarm.js";
 import { defineSyncCollectionSchemas } from "./sync/schemas.js";
 import { TerminalActivitySchema } from "./terminal-activity.js";
 import { CLIENT_CAPS } from "./client-capabilities.js";
@@ -4070,6 +4086,12 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceCollaborationMembershipRevokeRequestSchema,
   WorkspaceCollaborationPresenceUpdateRequestSchema,
   WorkspaceCollaborationActionRequestSchema,
+  WorkspaceCollaborationCommentCreateRequestSchema,
+  WorkspaceCollaborationCommentsListRequestSchema,
+  WorkspaceCollaborationInviteAcceptRequestSchema,
+  WorkspaceSwarmListRequestSchema,
+  WorkspaceSwarmCreateRequestSchema,
+  WorkspaceSwarmControlRequestSchema,
   DaemonClientsListRequestSchema,
   HostsListRequestSchema,
   HostsProbeRequestSchema,
@@ -8615,7 +8637,14 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceCollaborationChangedSchema,
   WorkspaceCollaborationInviteCreateResponseSchema,
   WorkspaceCollaborationMembershipResponseSchema,
+  WorkspaceCollaborationPresenceUpdateResponseSchema,
   WorkspaceCollaborationActionResponseSchema,
+  WorkspaceCollaborationCommentCreateResponseSchema,
+  WorkspaceCollaborationCommentsListResponseSchema,
+  WorkspaceCollaborationInviteAcceptResponseSchema,
+  WorkspaceSwarmListResponseSchema,
+  WorkspaceSwarmCreateResponseSchema,
+  WorkspaceSwarmControlResponseSchema,
   DaemonClientsListResponseSchema,
   DaemonClientsChangedSchema,
   HostsListResponseSchema,
