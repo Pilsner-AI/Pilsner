@@ -123,6 +123,9 @@ pilsner --json update install --metadata channel.json \
 pilsner --json update rollback --trust-key update-key.pub --install-root rehearsal
 ```
 
+These examples use the default stable channel. For a beta installation, pass
+`--channel beta` to every update operation, including status and rollback.
+
 Install verifies the staged archive again, extracts it into a fresh generation,
 and atomically changes the active and previous entries in `installation.json`.
 It does not launch a binary or put it on your PATH. Each generation retains its

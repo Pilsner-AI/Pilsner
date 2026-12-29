@@ -98,8 +98,9 @@ def main(exporter, output):
         preview = output.with_name(output.name + "-beta-only")
         render(beta_only, preview).check_returncode()
         html = (preview / "public/download.html").read_text()
-        assert 'The first stable release is still in development.' in html
-        assert '<section data-release="beta" aria-label="Beta releases" hidden>' in html
+        assert 'Stable qualification is in progress. The public beta below is ready to install.' in html
+        assert '<section data-release="stable" aria-label="Stable releases" hidden>' in html
+        assert '<section data-release="beta" aria-label="Beta releases">' in html
         render(fixture, output).check_returncode()
     print("PASS: latest stable, newest eligible beta, promotion, private/draft refusal and strict assets")
 

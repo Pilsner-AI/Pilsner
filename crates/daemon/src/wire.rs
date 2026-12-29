@@ -784,6 +784,469 @@ async fn handle(
         session_frame(typ, payload)
     };
     match kind {
+        "workspace.collaboration.invite.create.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let workspace_id = m["workspaceId"]
+                .as_str()
+                .context("missing collaboration workspace ID")?
+                .to_owned();
+            let role =
+                collaboration_role(m["role"].as_str().context("missing collaboration role")?)?;
+            let actor_id = collaboration_actor_id(principal, capabilities)?;
+            let actor_role =
+                collaboration_role_for(h, principal, capabilities, &workspace_id).await?;
+            anyhow::ensure!(
+                actor_role.can_manage_members(),
+                "workspace membership management requires admin role"
+            );
+            let now = chrono::Utc::now();
+            let expires = now + chrono::Duration::minutes(10);
+            let invited_by = actor_id;
+            let invitation = format!("pilsner-invite-v1.{}", pilsner_domain::id("collaboration"));
+            let token = invitation.clone();
+            let created_at = now.to_rfc3339();
+            let expires_at = expires.to_rfc3339();
+            let result =
+                h.db.call(move |db| {
+                    let invite = db.create_collaboration_invite(
+                        &workspace_id,
+                        &invited_by,
+                        role,
+                        &token,
+                        &created_at,
+                        &expires_at,
+                    )?;
+                    Ok(json!({
+                        "workspaceId": invite.workspace_id,
+                        "inviteId": invite.id,
+                        "invitation": token,
+                        "role": role,
+                        "expiresAt": invite.expires_at,
+                    }))
+                })
+                .await?;
+            Ok(frame(
+                "workspace.collaboration.invite.create.response",
+                result,
+            ))
+        }
+        "workspace.collaboration.invite.accept.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let actor_id = collaboration_actor_id(principal, capabilities)?;
+            let subject_id = m["subjectId"]
+                .as_str()
+                .context("missing collaboration subject ID")?
+                .to_owned();
+            if !capabilities.local_owner {
+                anyhow::ensure!(
+                    subject_id == actor_id,
+                    "invite subject does not match authenticated principal"
+                );
+            }
+            let subject_kind = collaboration_subject_kind(
+                m["subjectKind"]
+                    .as_str()
+                    .context("missing collaboration subject kind")?,
+            )?;
+            let token = m["invitation"]
+                .as_str()
+                .context("missing collaboration invitation")?
+                .to_owned();
+            let accepted_at = chrono::Utc::now().to_rfc3339();
+            let membership =
+                h.db.call(move |db| {
+                    db.accept_collaboration_invite(&token, &subject_id, subject_kind, &accepted_at)
+                })
+                .await?;
+            Ok(frame(
+                "workspace.collaboration.invite.accept.response",
+                json!({"membership": membership}),
+            ))
+        }
+        "workspace.collaboration.presence.update.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let mut lease: pilsner_domain::collaboration::PresenceLease =
+                serde_json::from_value(m["lease"].clone())
+                    .context("invalid collaboration presence lease")?;
+            let actor_id = collaboration_actor_id(principal, capabilities)?;
+            if !capabilities.local_owner {
+                anyhow::ensure!(
+                    lease.subject_id == actor_id,
+                    "presence subject does not match authenticated principal"
+                );
+                let membership =
+                    collaboration_role_for(h, principal, capabilities, &lease.workspace_id).await?;
+                lease.role = membership;
+            }
+            h.db.call(move |db| {
+                db.upsert_collaboration_presence(&lease)?;
+                Ok(())
+            })
+            .await?;
+            Ok(frame(
+                "workspace.collaboration.presence.update.response",
+                json!({"accepted":true}),
+            ))
+        }
+        "workspace.collaboration.snapshot.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let workspace_id = m["workspaceId"]
+                .as_str()
+                .context("missing collaboration workspace ID")?
+                .to_owned();
+            let _ = collaboration_role_for(h, principal, capabilities, &workspace_id).await?;
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as i64;
+            let result = h
+                .db
+                .call(move |db| {
+                    Ok(json!({
+                        "workspaceId": workspace_id,
+                        "revision": db.collaboration_revision(&workspace_id)?,
+                        "memberships": serde_json::to_value(db.collaboration_memberships(&workspace_id)?)?,
+                        "presence": serde_json::to_value(db.collaboration_presence(&workspace_id, now_ms)?)?,
+                    }))
+                })
+                .await?;
+            Ok(frame("workspace.collaboration.snapshot.response", result))
+        }
+        "workspace.collaboration.membership.update.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let workspace_id = m["workspaceId"]
+                .as_str()
+                .context("missing collaboration workspace ID")?
+                .to_owned();
+            let subject_id = m["subjectId"]
+                .as_str()
+                .context("missing collaboration subject ID")?
+                .to_owned();
+            let role =
+                collaboration_role(m["role"].as_str().context("missing collaboration role")?)?;
+            let expected_revision = m["expectedRevision"]
+                .as_i64()
+                .context("missing collaboration revision")?;
+            let actor_id = collaboration_actor_id(principal, capabilities)?;
+            let actor_role =
+                collaboration_role_for(h, principal, capabilities, &workspace_id).await?;
+            anyhow::ensure!(
+                actor_role.can_manage_members(),
+                "workspace membership management requires admin role"
+            );
+            let at = chrono::Utc::now().to_rfc3339();
+            let membership =
+                h.db.call(move |db| {
+                    db.update_collaboration_membership(
+                        &workspace_id,
+                        &subject_id,
+                        expected_revision,
+                        role,
+                        &actor_id,
+                        &at,
+                    )
+                })
+                .await?;
+            Ok(frame(
+                "workspace.collaboration.membership.response",
+                json!({"membership": membership}),
+            ))
+        }
+        "workspace.collaboration.membership.revoke.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let workspace_id = m["workspaceId"]
+                .as_str()
+                .context("missing collaboration workspace ID")?
+                .to_owned();
+            let subject_id = m["subjectId"]
+                .as_str()
+                .context("missing collaboration subject ID")?
+                .to_owned();
+            let expected_revision = m["expectedRevision"]
+                .as_i64()
+                .context("missing collaboration revision")?;
+            let actor_id = collaboration_actor_id(principal, capabilities)?;
+            let actor_role =
+                collaboration_role_for(h, principal, capabilities, &workspace_id).await?;
+            anyhow::ensure!(
+                actor_role.can_manage_members(),
+                "workspace membership management requires admin role"
+            );
+            let at = chrono::Utc::now().to_rfc3339();
+            let membership =
+                h.db.call(move |db| {
+                    db.revoke_collaboration_membership(
+                        &workspace_id,
+                        &subject_id,
+                        expected_revision,
+                        &actor_id,
+                        &at,
+                    )
+                })
+                .await?;
+            Ok(frame(
+                "workspace.collaboration.membership.response",
+                json!({"membership": membership}),
+            ))
+        }
+        "workspace.collaboration.subscribe.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let workspace_id = m["workspaceId"]
+                .as_str()
+                .context("missing collaboration workspace ID")?
+                .to_owned();
+            let _ = collaboration_role_for(h, principal, capabilities, &workspace_id).await?;
+            let subscription_id = m["subscriptionId"]
+                .as_str()
+                .context("missing collaboration subscription ID")?
+                .to_owned();
+            let after_revision = m["afterRevision"].as_i64().unwrap_or(0);
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as i64;
+            let result = h.db.call(move |db| {
+                let revision = db.collaboration_revision(&workspace_id)?;
+                if revision <= after_revision { return Ok(None); }
+                Ok(Some(json!({
+                    "subscriptionId": subscription_id,
+                    "workspaceId": workspace_id,
+                    "revision": revision,
+                    "kind": "membership",
+                    "data": {"memberships": db.collaboration_memberships(&workspace_id)?, "presence": db.collaboration_presence(&workspace_id, now_ms)?}
+                })))
+            }).await?;
+            if let Some(payload) = result {
+                return Ok(frame("workspace.collaboration.changed", payload));
+            }
+            Ok(frame(
+                "workspace.collaboration.changed",
+                json!({
+                    "subscriptionId": m["subscriptionId"], "workspaceId": m["workspaceId"], "revision": after_revision,
+                    "kind": "presence", "data": {"unchanged": true}
+                }),
+            ))
+        }
+        "workspace.collaboration.comment.create.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let workspace_id = m["workspaceId"]
+                .as_str()
+                .context("missing collaboration workspace ID")?
+                .to_owned();
+            let role = collaboration_role_for(h, principal, capabilities, &workspace_id).await?;
+            anyhow::ensure!(role.can_comment(), "commenting requires participant role");
+            let actor_id = collaboration_actor_id(principal, capabilities)?;
+            let now = chrono::Utc::now().to_rfc3339();
+            let comment = pilsner_domain::collaboration::CollaborationComment {
+                id: pilsner_domain::id("comment"),
+                workspace_id,
+                author_id: actor_id,
+                body: m["body"]
+                    .as_str()
+                    .context("missing comment body")?
+                    .to_owned(),
+                anchor_kind: m["anchorKind"]
+                    .as_str()
+                    .context("missing comment anchor kind")?
+                    .to_owned(),
+                anchor_id: m["anchorId"]
+                    .as_str()
+                    .context("missing comment anchor ID")?
+                    .to_owned(),
+                created_at: now.clone(),
+                updated_at: now,
+                deleted: false,
+            };
+            let stored =
+                h.db.call(move |db| db.create_collaboration_comment(&comment))
+                    .await?;
+            Ok(frame(
+                "workspace.collaboration.comment.create.response",
+                json!({"comment": stored}),
+            ))
+        }
+        "workspace.collaboration.comments.list.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let workspace_id = m["workspaceId"]
+                .as_str()
+                .context("missing collaboration workspace ID")?
+                .to_owned();
+            let _ = collaboration_role_for(h, principal, capabilities, &workspace_id).await?;
+            let comments =
+                h.db.call(move |db| db.collaboration_comments(&workspace_id))
+                    .await?;
+            Ok(frame(
+                "workspace.collaboration.comments.list.response",
+                json!({"comments": comments}),
+            ))
+        }
+        "workspace.collaboration.action.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let workspace_id = m["workspaceId"]
+                .as_str()
+                .context("missing collaboration workspace ID")?
+                .to_owned();
+            let role = collaboration_role_for(h, principal, capabilities, &workspace_id).await?;
+            anyhow::ensure!(role.can_run_agent(), "agent actions require editor role");
+            let actor_id = collaboration_actor_id(principal, capabilities)?;
+            let agent_id = m["agentId"]
+                .as_str()
+                .context("missing collaboration agent ID")?
+                .to_owned();
+            let action = m["action"]
+                .as_str()
+                .context("missing collaboration action")?
+                .to_owned();
+            anyhow::ensure!(
+                matches!(
+                    action.as_str(),
+                    "queue_prompt" | "steer" | "terminal" | "git"
+                ),
+                "invalid collaboration action"
+            );
+            let idempotency_key = m["idempotencyKey"]
+                .as_str()
+                .context("missing collaboration idempotency key")?
+                .to_owned();
+            let existing =
+                h.db.call({
+                    let workspace_id = workspace_id.clone();
+                    let idempotency_key = idempotency_key.clone();
+                    move |db| db.collaboration_action_receipt(&workspace_id, &idempotency_key)
+                })
+                .await?;
+            if let Some(receipt) = existing {
+                return Ok(frame(
+                    "workspace.collaboration.action.response",
+                    json!({"idempotencyKey": idempotency_key, "status": receipt.status, "receiptId": receipt.id}),
+                ));
+            }
+            let receipt = pilsner_domain::collaboration::CollaborationActionReceipt {
+                id: pilsner_domain::id("action"),
+                workspace_id,
+                actor_id,
+                agent_id,
+                action,
+                idempotency_key: idempotency_key.clone(),
+                status: "accepted".into(),
+                created_at: chrono::Utc::now().to_rfc3339(),
+            };
+            let stored =
+                h.db.call(move |db| db.create_collaboration_action_receipt(&receipt))
+                    .await?;
+            Ok(frame(
+                "workspace.collaboration.action.response",
+                json!({"idempotencyKey": idempotency_key, "status": stored.status, "receiptId": stored.id}),
+            ))
+        }
+        "workspace.swarm.list.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let workspace_id = m["workspaceId"]
+                .as_str()
+                .context("missing swarm workspace ID")?
+                .to_owned();
+            let _ = collaboration_role_for(h, principal, capabilities, &workspace_id).await?;
+            let swarms = h.db.call(move |db| db.list_swarms(&workspace_id)).await?;
+            Ok(frame(
+                "workspace.swarm.list.response",
+                json!({"workspaceId": m["workspaceId"], "swarms": swarms}),
+            ))
+        }
+        "workspace.swarm.create.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let definition: pilsner_domain::swarm::SwarmDefinition =
+                serde_json::from_value(m["definition"].clone())
+                    .context("invalid swarm definition")?;
+            let role = collaboration_role_for(h, principal, capabilities, &definition.workspace_id)
+                .await?;
+            anyhow::ensure!(role.can_edit(), "swarm creation requires editor role");
+            let stored = h.db.call(move |db| db.create_swarm(&definition)).await?;
+            Ok(frame(
+                "workspace.swarm.create.response",
+                json!({"swarm": stored}),
+            ))
+        }
+        "workspace.swarm.control.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let swarm_id = m["swarmId"]
+                .as_str()
+                .context("missing swarm ID")?
+                .to_owned();
+            let action = m["action"]
+                .as_str()
+                .context("missing swarm action")?
+                .to_owned();
+            let workspace_id =
+                h.db.call({
+                    let swarm_id = swarm_id.clone();
+                    move |db| db.swarm_workspace(&swarm_id)
+                })
+                .await?;
+            let role = collaboration_role_for(h, principal, capabilities, &workspace_id).await?;
+            anyhow::ensure!(role.can_edit(), "swarm control requires editor role");
+            let status = match action.as_str() {
+                "run" => {
+                    let now = chrono::Utc::now().to_rfc3339();
+                    let run = pilsner_domain::swarm::SwarmRun {
+                        id: pilsner_domain::id("swarmrun"),
+                        swarm_id: swarm_id.clone(),
+                        status: pilsner_domain::swarm::SwarmRunStatus::Queued,
+                        revision: 1,
+                        started_at: None,
+                        finished_at: None,
+                        spent_seconds: 0,
+                        spent_cents: 0,
+                        active_children: 0,
+                        created_at: now,
+                    };
+                    h.db.call(move |db| db.create_swarm_run(&run)).await?.status
+                }
+                "pause" => {
+                    h.db.call({
+                        let swarm_id = swarm_id.clone();
+                        move |db| {
+                            db.set_swarm_status(
+                                &swarm_id,
+                                pilsner_domain::swarm::SwarmRunStatus::Paused,
+                            )
+                        }
+                    })
+                    .await?
+                    .status
+                }
+                "resume" => {
+                    h.db.call({
+                        let swarm_id = swarm_id.clone();
+                        move |db| {
+                            db.set_swarm_status(
+                                &swarm_id,
+                                pilsner_domain::swarm::SwarmRunStatus::Running,
+                            )
+                        }
+                    })
+                    .await?
+                    .status
+                }
+                "cancel" => {
+                    h.db.call({
+                        let swarm_id = swarm_id.clone();
+                        move |db| {
+                            db.set_swarm_status(
+                                &swarm_id,
+                                pilsner_domain::swarm::SwarmRunStatus::Canceled,
+                            )
+                        }
+                    })
+                    .await?
+                    .status
+                }
+                _ => anyhow::bail!("invalid swarm action"),
+            };
+            Ok(frame(
+                "workspace.swarm.control.response",
+                json!({"swarmId": swarm_id, "accepted": true, "status": status}),
+            ))
+        }
         "update_agent_request" => {
             let request = m.clone();
             let result =
@@ -1388,6 +1851,74 @@ async fn handle(
             })
         }
         _ => anyhow::bail!("unsupported request {kind}"),
+    }
+}
+
+fn collaboration_actor_id(
+    principal: &access::Principal,
+    capabilities: RequestCapabilities,
+) -> Result<String> {
+    if capabilities.local_owner {
+        return Ok("local-owner".to_owned());
+    }
+    principal
+        .session
+        .as_deref()
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| anyhow::anyhow!("collaboration requires an authenticated subject"))
+}
+
+async fn collaboration_role_for(
+    h: &Arc<Host>,
+    principal: &access::Principal,
+    capabilities: RequestCapabilities,
+    workspace_id: &str,
+) -> Result<pilsner_domain::collaboration::CollaborationRole> {
+    if capabilities.local_owner {
+        return Ok(pilsner_domain::collaboration::CollaborationRole::Admin);
+    }
+    let subject_id = collaboration_actor_id(principal, capabilities)?;
+    let workspace_id = workspace_id.to_owned();
+    let membership =
+        h.db.call(move |db| db.collaboration_membership(&workspace_id, &subject_id))
+            .await?;
+    let membership =
+        membership.ok_or_else(|| anyhow::anyhow!("workspace collaboration membership required"))?;
+    anyhow::ensure!(
+        !membership.revoked,
+        "workspace collaboration membership revoked"
+    );
+    if let Some(expires_at) = membership.expires_at.as_deref() {
+        let expiry = chrono::DateTime::parse_from_rfc3339(expires_at)
+            .context("invalid collaboration membership expiry")?;
+        anyhow::ensure!(
+            expiry > chrono::Utc::now(),
+            "workspace collaboration membership expired"
+        );
+    }
+    Ok(membership.role)
+}
+
+fn collaboration_role(value: &str) -> Result<pilsner_domain::collaboration::CollaborationRole> {
+    match value {
+        "viewer" => Ok(pilsner_domain::collaboration::CollaborationRole::Viewer),
+        "participant" => Ok(pilsner_domain::collaboration::CollaborationRole::Participant),
+        "editor" => Ok(pilsner_domain::collaboration::CollaborationRole::Editor),
+        "admin" => Ok(pilsner_domain::collaboration::CollaborationRole::Admin),
+        "agent" => Ok(pilsner_domain::collaboration::CollaborationRole::Agent),
+        _ => anyhow::bail!("invalid collaboration role"),
+    }
+}
+
+fn collaboration_subject_kind(
+    value: &str,
+) -> Result<pilsner_domain::collaboration::CollaborationSubjectKind> {
+    match value {
+        "person" => Ok(pilsner_domain::collaboration::CollaborationSubjectKind::Person),
+        "agent" => Ok(pilsner_domain::collaboration::CollaborationSubjectKind::Agent),
+        "device" => Ok(pilsner_domain::collaboration::CollaborationSubjectKind::Device),
+        _ => anyhow::bail!("invalid collaboration subject kind"),
     }
 }
 

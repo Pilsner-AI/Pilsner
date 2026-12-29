@@ -1428,7 +1428,22 @@ interface AppendAgentToolCallInput {
 function appendAgentToolCall(input: AppendAgentToolCallInput): StreamItem[] {
   const { state, data, timestamp, turnId, timelineCursor } = input;
   const identity = agentToolCallIdentity({ callId: data.callId, turnId });
-  const existingIndex = findExistingTimelineIdentityIndex(state, identity);
+  let existingIndex = findExistingTimelineIdentityIndex(state, identity);
+  if (
+    existingIndex < 0 &&
+    data.detail.type === "plan" &&
+    data.metadata?.approved !== undefined &&
+    data.name.trim().toLowerCase() === "plan_approval"
+  ) {
+    // Claude can resolve ExitPlanMode under a new call ID. Keep the resolution
+    // attached to the original plan so rejected and approved plans remain in place.
+    existingIndex = state.findLastIndex((entry) => {
+      if (!isAgentToolCallItem(entry)) return false;
+      if (entry.payload.data.provider !== data.provider || entry.turnId !== turnId) return false;
+      if (entry.payload.data.detail.type !== "plan") return false;
+      return entry.payload.data.metadata?.approved === undefined;
+    });
+  }
 
   if (existingIndex >= 0) {
     const existing = state[existingIndex];

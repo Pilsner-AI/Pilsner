@@ -13,17 +13,23 @@ import type {
 } from "./native-relay-link-contract";
 import { NativeRelayReader } from "./native-relay-reader";
 import { PairedHostJoinScanner } from "./paired-host-join-scanner";
+import { NATIVE_INVITATION_LIMIT as invitationLimit } from "./native-invitation";
 
 const joinKey = "devices.hosts.join";
 const key = "devices.nativeRelay";
-const invitationLimit = 4096;
 
-export function NativeRelayAccess({ link }: { link: RelayLink }) {
+export function NativeRelayAccess({
+  link,
+  initialInvitation,
+}: {
+  link: RelayLink;
+  initialInvitation?: string;
+}) {
   const { t } = useTranslation();
   const [registrations, setRegistrations] = useState<RelayRegistration[]>([]);
   const [activeHost, setActiveHost] = useState<RelayRegistration | null>(null);
   const [forgetHost, setForgetHost] = useState<RelayRegistration | null>(null);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(Boolean(initialInvitation));
   const [review, setReview] = useState<RelayReview | null>(null);
   const [hasInvitation, setHasInvitation] = useState(false);
   const [deviceName, setDeviceName] = useState("");
@@ -71,8 +77,39 @@ export function NativeRelayAccess({ link }: { link: RelayLink }) {
     [link, run],
   );
 
+  const preview = useCallback((scanned?: string, loadRegistrations = false) => {
+    if (pending.current) return;
+    const invitation = (scanned ?? draft.current).trim();
+    if (!invitation) return;
+    draft.current = "";
+    setHasInvitation(false);
+    if (invitation.length > invitationLimit) {
+      setError("invalid");
+      return;
+    }
+    void run(async (isCurrent) => {
+      if (loadRegistrations) {
+        const list = await link({ op: "list" });
+        if (!isCurrent()) return;
+        if (list.ok) setRegistrations(list.result);
+      }
+      const reply = await link({ op: "review", invitation });
+      if (!isCurrent()) {
+        if (reply.ok) void link({ op: "dismiss", reviewId: reply.result.reviewId });
+        return;
+      }
+      if (!reply.ok) {
+        setError(reply.error);
+        return;
+      }
+      currentReview.current = reply.result;
+      setReview(reply.result);
+    });
+  }, [link, run]);
+
   useEffect(() => {
-    void reload();
+    if (initialInvitation) preview(initialInvitation, true);
+    else void reload();
     const app = AppState.addEventListener("change", (status) => {
       if (status !== "background") return;
       lifetime.current++;
@@ -96,7 +133,7 @@ export function NativeRelayAccess({ link }: { link: RelayLink }) {
       dismiss();
       app.remove();
     };
-  }, [dismiss, reload]);
+  }, [dismiss, initialInvitation, preview, reload]);
 
   useEffect(() => {
     if (!review || busy) return;
@@ -123,30 +160,6 @@ export function NativeRelayAccess({ link }: { link: RelayLink }) {
     setError(null);
   }
 
-  function preview(scanned?: string) {
-    if (pending.current) return;
-    const invitation = (scanned ?? draft.current).trim();
-    if (!invitation) return;
-    draft.current = "";
-    setHasInvitation(false);
-    if (invitation.length > invitationLimit) {
-      setError("invalid");
-      return;
-    }
-    void run(async (isCurrent) => {
-      const reply = await link({ op: "review", invitation });
-      if (!isCurrent()) {
-        if (reply.ok) void link({ op: "dismiss", reviewId: reply.result.reviewId });
-        return;
-      }
-      if (!reply.ok) {
-        setError(reply.error);
-        return;
-      }
-      currentReview.current = reply.result;
-      setReview(reply.result);
-    });
-  }
 
   function join() {
     const candidate = currentReview.current;

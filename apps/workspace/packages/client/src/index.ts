@@ -56,6 +56,7 @@ import type {
   WorkspaceCreateRequest,
 } from "@getpaseo/protocol/messages";
 import { DaemonClient, type CreateAgentRequestOptions } from "./daemon-client.js";
+export { DaemonClient };
 export { DaemonRpcError } from "./daemon-client.js";
 export {
   AgentQueueCollection,

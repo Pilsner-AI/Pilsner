@@ -13,7 +13,7 @@
     <div class="prose">
       <article id="guide-troubleshoot-a-provider-executable">
         <h2>Look on the machine that runs the agent.</h2>
-        <p>Suppose Codex works in your laptop terminal but is missing in a remote workspace. Run the diagnostic against the execution host's Pilsner development build. It checks the executable and cached catalog without starting the provider.</p>
+        <p>Suppose Codex works in your laptop terminal but is missing in a remote workspace. Run the diagnostic against the execution host's Pilsner beta build. It checks the executable and cached catalog without starting the provider.</p>
         <pre><code>pilsner provider ls --workspace WORKSPACE_ID
 pilsner provider diagnostic codex</code></pre>
         <p>If the executable is missing, check the daemon user's <code>PATH</code> or the command set in the host's provider profile. Being able to run it in your own interactive shell does not prove the daemon can find it.</p>
