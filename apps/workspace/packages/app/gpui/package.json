@@ -2,6 +2,10 @@
   "name": "pilsner-gpui",
   "version": "0.0.0",
   "private": true,
+  "scripts": {
+    "postinstall": "npm run patch:gpui-core",
+    "patch:gpui-core": "node desktop/patch-react-native-gpui.mjs"
+  },
   "overrides": {
     "css-select@^5": "7.0.0",
     "domutils@^4": "4.1.0"
