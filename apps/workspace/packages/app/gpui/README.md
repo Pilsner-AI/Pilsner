@@ -13,8 +13,8 @@ storage, packaging, Metro checks and test setup. The generated
 ## Install and check the bundle
 
 Use the repository's pinned Node.js and npm. Run from the repository root,
-using a fresh absolute output directory under your build volume. On Meshify,
-wrap each command as described in [workstation.md](../../../../../docs/workstation.md).
+using a fresh absolute output directory under your build volume. Install Git
+as well as Node: the desktop project applies a small renderer patch at install.
 
 ```sh
 npm --prefix apps/workspace ci
@@ -29,6 +29,22 @@ mobile app uses 0.86.3. Do not combine the lockfiles. Only the desktop Metro
 configuration prioritizes `.gpui.*` over native, web and common sources.
 Use these files for platform surfaces and `adapters/` for package redirects.
 The shared window layout should resolve to the same source everywhere.
+
+The pinned renderer uses the same Muda version for application, context and
+tray menus. This removes its second menu backend and the GTK/GLib bindings
+that backend brought into the desktop lockfile. The patch and its MIT notice
+are in `desktop/react-native-gpui-menu.patch` and the adjacent `.LICENSE` file.
+If npm lifecycle scripts are disabled, run this before building the native target:
+
+```sh
+npm --prefix apps/workspace/packages/app/gpui run patch:gpui-core
+node apps/workspace/packages/app/gpui/desktop/patch-react-native-gpui.mjs --check
+```
+
+The installer verifies the renderer version and each affected file before and
+after applying the patch. It is safe to run twice. If the check reports mixed
+or unexpected files, reinstall with the pinned lockfile. Review and regenerate
+the patch and checksums together when upgrading the renderer.
 
 The production bundle command writes `pilsner.bundle`, `pilsner.map` and
 `assets/`. It checks the source map for the GPUI viewport, the shared window

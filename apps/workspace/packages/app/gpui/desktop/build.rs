@@ -30,6 +30,7 @@ fn main() {
     let project_root = desktop_root
         .parent()
         .expect("desktop folder has a React Native project root");
+    verify_menu_patch(&desktop_root);
     let app_json_path = project_root.join("app.json");
     println!("cargo:rerun-if-changed={}", app_json_path.display());
     let app_json: serde_json::Value = serde_json::from_slice(
@@ -101,6 +102,29 @@ fn main() {
         }
     }
     emit_relocatable_rpaths(app_name);
+}
+
+/// A scripts-disabled npm install must explicitly apply the renderer patch
+/// before compiling the desktop app.
+fn verify_menu_patch(desktop_root: &std::path::Path) {
+    let patcher = desktop_root.join("patch-react-native-gpui.mjs");
+    println!("cargo:rerun-if-changed={}", patcher.display());
+    println!("cargo:rerun-if-changed=react-native-gpui-menu-sha256.json");
+    let core = desktop_root.join("../node_modules/@react-native-gpui/core");
+    println!(
+        "cargo:rerun-if-changed={}",
+        core.join("package.json").display()
+    );
+    println!(
+        "cargo:rerun-if-changed={}",
+        core.join("ReactGpui/rn-gpui").display()
+    );
+    let status = std::process::Command::new("node")
+        .arg(patcher)
+        .arg("--check")
+        .status()
+        .expect("Node.js is required to verify the GPUI renderer patch");
+    assert!(status.success(), "GPUI renderer patch verification failed");
 }
 
 /// rpaths that survive being installed somewhere else.

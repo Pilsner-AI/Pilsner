@@ -1,0 +1,743 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -55,5 +54,0 @@
+-
+-[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+-# Native context menus. On macOS this is an NSMenu shown for the
+-# window's NSView; on Windows a Win32 popup menu on the HWND.
+-muda = "0.15"
+--- a/src/desktop/app_menu.rs
++++ b/src/desktop/app_menu.rs
+@@ -13,0 +14,2 @@
++#[cfg(target_os = "windows")]
++use tray_icon::menu as muda;
+@@ -51,8 +53 @@
+-    /// Windows only: the attached `muda` menu bar and the HWND it is on.
+-    ///
+-    /// `muda::Menu::init_for_hwnd` installs a window subclass whose `dwRefData`
+-    /// points into the `Menu`, so the `Menu` has to outlive the subclass. The
+-    /// value is held here, in a global that lives as long as the app, and the
+-    /// subclass is detached before it is replaced, otherwise the next message
+-    /// this window receives (a resize, a paint) calls through a dangling
+-    /// pointer and the process dies with `STATUS_STACK_BUFFER_OVERRUN`.
++    /// Owns the menu and its Win32 window subclass. Muda detaches both on drop.
+@@ -60 +55 @@
+-    pub platform_menu: Option<(muda::Menu, isize)>,
++    pub platform_menu: Option<muda::Menu>,
+@@ -79,11 +73,0 @@
+-    }
+-}
+-
+-/// Detaches the attached menu bar when the global is dropped, so a window that
+-/// outlives the menu state never keeps a subclass pointing into freed memory.
+-#[cfg(target_os = "windows")]
+-impl Drop for AppMenuGlobal {
+-    fn drop(&mut self) {
+-        if let Some((menu, hwnd)) = self.0.platform_menu.take() {
+-            remove_platform_menu(menu, hwnd);
+-        }
+@@ -558,17 +542,16 @@
+-        let platform_menus = build_menus(&model, &app_name, dev_menu_enabled(cx));
+-        if let Some(handle) = crate::desktop::dev_menu::main_window(cx) {
+-            let mut attached = None;
+-            let _ = handle.update(cx, |_root: gpui::AnyView, window, _cx| {
+-                attached = set_platform_menus(window, &platform_menus);
+-            });
+-            if let Some((bar, hwnd)) = attached {
+-                // Replacing the bar first detaches the previous window subclass,
+-                // which still points into the old menu; only then is that menu
+-                // dropped, so the window never calls through freed memory.
+-                if let Some((previous, previous_hwnd)) = cx
+-                    .global_mut::<AppMenuGlobal>()
+-                    .0
+-                    .platform_menu
+-                    .replace((bar, hwnd))
+-                {
+-                    remove_platform_menu(previous, previous_hwnd);
++        // Muda's subclass id is shared by every menu bar. Detach the old
++        // bar before attaching the replacement, or dropping it would remove
++        // the replacement's subclass and clear the window's menu.
++        drop(cx.global_mut::<AppMenuGlobal>().0.platform_menu.take());
++        if !crate::desktop::gpui_menu::should_use_gpui_menu_bar() {
++            let platform_menus = build_menus(&model, &app_name, dev_menu_enabled(cx));
++            if let Some(handle) = crate::desktop::dev_menu::main_window(cx) {
++                let hidden = crate::desktop::gpui_menu::menu_bar_hidden(
++                    crate::desktop::windows::MAIN_WINDOW_KEY,
++                );
++                let mut attached = None;
++                let _ = handle.update(cx, |_root: gpui::AnyView, window, _cx| {
++                    attached = set_platform_menus(window, &platform_menus, hidden);
++                });
++                if attached.is_none() {
++                    log::warn!("[desktop] could not attach the Win32 menu bar");
+@@ -576,2 +559 @@
+-            } else {
+-                log::warn!("[desktop] could not attach the Win32 menu bar");
++                cx.global_mut::<AppMenuGlobal>().0.platform_menu = attached;
+@@ -850,9 +832 @@
+-/// Windows: `muda` attaches a native Win32 menu to the window's HWND.
+-///
+-/// Attaches or detaches the native menu bar on the window's HWND.
+-///
+-/// `muda` 0.15 has no hide/show for an HWND, so this uses `SetMenu` directly and
+-/// keeps the `muda::Menu` alive in `AppMenuGlobal` either way: detaching is what
+-/// hiding means, and the same menu is re-attached to show it again. The window
+-/// subclass `muda` installed stays in place, so clicks still route back to the
+-/// same dispatch when the bar returns.
++/// Hides the native bar without detaching its subclass and restores the same bar.
+@@ -861 +834,0 @@
+-    use muda::ContextMenu as _;
+@@ -863,13 +836,3 @@
+-    use windows_sys::Win32::UI::WindowsAndMessaging::{DrawMenuBar, SetMenu};
+-
+-    let menu = if visible {
+-        // Re-attach the menu that is still held in the global: hiding detached it
+-        // rather than destroying it, so the same items come back. `hpopupmenu` is
+-        // on muda's `ContextMenu` trait, not on `Menu` itself.
+-        cx.try_global::<AppMenuGlobal>()
+-            .and_then(|global| global.0.platform_menu.as_ref())
+-            .map(|(menu, _)| menu.hpopupmenu() as isize)
+-            .unwrap_or(0)
+-    } else {
+-        0
+-    };
++
++    let menu = cx.try_global::<AppMenuGlobal>()
++        .and_then(|global| global.0.platform_menu.clone());
+@@ -877,12 +840,17 @@
+-        let Ok(handle) = HasWindowHandle::window_handle(window) else {
+-            return Err(DesktopError::failed("window has no handle"));
+-        };
+-        let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+-            return Err(DesktopError::failed("window handle is not Win32"));
+-        };
+-        // SAFETY: the `HWND` comes from the window's raw handle and `menu` is the live popup menu this module owns.
+-        unsafe {
+-            SetMenu(win32.hwnd.get() as _, menu as _);
+-            // The client size changed, so the frame has to be redrawn; GPUI picks
+-            // the new size up from the `WM_SIZE` that follows.
+-            DrawMenuBar(win32.hwnd.get() as _);
++        if window_id == crate::desktop::windows::MAIN_WINDOW_KEY {
++            if let Some(menu) = menu {
++                let handle = HasWindowHandle::window_handle(window)
++                    .map_err(|error| DesktopError::failed(error.to_string()))?;
++                let RawWindowHandle::Win32(win32) = handle.as_raw() else {
++                    return Err(DesktopError::failed("window handle is not Win32"));
++                };
++                // SAFETY: The current UI thread owns this live HWND.
++                let result = unsafe {
++                    if visible {
++                        menu.show_for_hwnd(win32.hwnd.get())
++                    } else {
++                        menu.hide_for_hwnd(win32.hwnd.get())
++                    }
++                };
++                result.map_err(|error| DesktopError::failed(error.to_string()))?;
++            }
+@@ -894,3 +862 @@
+-/// The built `muda::Menu` is returned rather than dropped: installing it leaves
+-/// a window subclass whose `dwRefData` points into the menu, so dropping it here
+-/// would leave the window calling through freed memory on its next message.
++/// Keeps the Muda menu alive for as long as its Win32 subclass is attached.
+@@ -898 +864 @@
+-fn set_platform_menus(window: &mut gpui::Window, menus: &[Menu]) -> Option<(muda::Menu, isize)> {
++fn set_platform_menus(window: &mut gpui::Window, menus: &[Menu], hidden: bool) -> Option<muda::Menu> {
+@@ -899,0 +866 @@
++    use super::menu_events::{ensure_installed, MenuSource};
+@@ -910,4 +877,11 @@
+-        action
+-            .as_any()
+-            .downcast_ref::<MenuAccelerator>()
+-            .map(|accelerator| accelerator.id.clone())
++        let action = action.as_any();
++        let id = if let Some(accelerator) = action.downcast_ref::<MenuAccelerator>() {
++            accelerator.id.clone()
++        } else if let Some(edit) = action.downcast_ref::<MenuEditAction>() {
++            format!("role:{}", edit.kind)
++        } else if let Some(host) = action.downcast_ref::<MenuHostAction>() {
++            (host.kind != "noop").then(|| format!("role:{}", host.kind))?
++        } else {
++            return None;
++        };
++        Some(MenuSource::AppBar.id(&id))
+@@ -985 +959 @@
+-    let mut bar = MudaMenu::new();
++    let bar = MudaMenu::new();
+@@ -998,34 +972,3 @@
+-    // SAFETY: `hwnd` is the live window handle this menu bar is built for.
+-    if unsafe { bar.init_for_hwnd(hwnd) }.is_err() {
+-        return None;
+-    }
+-    // Route menu-bar clicks to the same dispatch an accelerator uses, so one id
+-    // means one action however the user reached it.
+-    //
+-    // Registration goes through the app's single `muda` event route
+-    // (`desktop::menu_events`), not a private handler: `muda` exposes one event
+-    // channel and its handler setter is first-caller-wins, so a handler per menu
+-    // system would silently starve the others. The predicate accepts everything,
+-    // so it is registered last and acts as the fallback — a menu-bar id is
+-    // authoritative here, and `trigger_item` already forwards an id it does not
+-    // recognise to JS as a `menuPress` event.
+-    crate::desktop::menu_events::register(Box::new(|id| {
+-        if let Some(handler) = rn_gpui_sys::MENU_BAR_PERFORM_HANDLER.get() {
+-            handler(id.to_string());
+-            return true;
+-        }
+-        false
+-    }));
+-    Some((bar, hwnd))
+-}
+-
+-/// Windows: detaches an attached menu bar and drops it.
+-///
+-/// `muda::Menu::remove_for_hwnd` clears the Win32 menu but leaves the window
+-/// subclass it installed in place; that subclass holds a raw pointer into the
+-/// menu. It has to be detached explicitly before the menu is dropped, otherwise
+-/// the next message the window receives calls into freed memory.
+-#[cfg(target_os = "windows")]
+-fn remove_platform_menu(mut menu: muda::Menu, hwnd: isize) {
+-    use muda::ContextMenu as _;
+-    // SAFETY: `hwnd` is the window the menu was attached to, and it is detached once.
++    ensure_installed();
++    // SAFETY: The current UI thread owns this live HWND. On failure the
++    // Muda menu drops and removes any subclass registered during attachment.
+@@ -1033,3 +976,6 @@
+-        menu.detach_menu_subclass_from_hwnd(hwnd);
+-        let _ = menu.remove_for_hwnd(hwnd);
+-    }
++        bar.init_for_hwnd(hwnd).ok()?;
++        if hidden {
++            bar.hide_for_hwnd(hwnd).ok()?;
++        }
++    }
++    Some(bar)
+--- a/src/desktop/context_menu.rs
++++ b/src/desktop/context_menu.rs
+@@ -7,0 +8,2 @@
++#[cfg(any(target_os = "macos", target_os = "windows"))]
++use tray_icon::menu as muda;
+@@ -253,0 +256 @@
++    use super::menu_events::with_context_menu;
+@@ -256,2 +259,5 @@
+-    let menu = muda::Menu::new();
+-    build_muda_menu(&menu, &request.model.items)?;
++    if request.native_view == 0 {
++        return Err(DesktopError::failed(
++            "the window has no platform view for a context menu",
++        ));
++    }
+@@ -262,11 +268,4 @@
+-    if request.native_view == 0 {
+-        return Err(DesktopError::failed(
+-            "the window has no platform view for a context menu",
+-        ));
+-    }
+-    // `muda` has one event channel and the app installs a handler on it (the
+-    // menu bar and the tray both need one), so a handler-displaced receiver
+-    // would never see this selection. `with_context_menu` reserves the channel
+-    // for the duration of the menu instead, and `show` blocks until the menu
+-    // closes, so the id is already in hand when it returns.
+-    let selection = crate::desktop::menu_events::with_context_menu(|| {
++    let selection = with_context_menu(|source| {
++        let menu = muda::Menu::new();
++        build_muda_menu(&menu, &request.model.items, source)?;
++        // SAFETY: The request's live native view belongs to this UI thread.
+@@ -274 +272,0 @@
+-        // SAFETY: `request.native_view` is the live `NSView` the request was made for, and this runs on the main thread.
+@@ -279,2 +277,2 @@
+-            )
+-        };
++            );
++        }
+@@ -282 +279,0 @@
+-        // SAFETY: `request.native_view` is the live `HWND` the request was made for, and this runs on the window's thread.
+@@ -284,3 +281,4 @@
+-            menu.show_context_menu_for_hwnd(request.native_view, Some(position))
+-        };
+-    });
++            menu.show_context_menu_for_hwnd(request.native_view, Some(position));
++        }
++        Ok::<_, DesktopError>(())
++    })?;
+@@ -321 +319,5 @@
+-fn build_muda_menu(menu: &impl MudaAppend, items: &[MenuNode]) -> Result<(), DesktopError> {
++fn build_muda_menu(
++    menu: &impl MudaAppend,
++    items: &[MenuNode],
++    source: super::menu_events::MenuSource,
++) -> Result<(), DesktopError> {
+@@ -334 +336 @@
+-                        item.id.clone(),
++                        source.id(&item.id),
+@@ -342 +344 @@
+-                        item.id.clone(),
++                        source.id(&item.id),
+@@ -350 +352 @@
+-                        item.id.clone(),
++                        source.id(&item.id),
+@@ -359 +361 @@
+-                build_muda_menu(&child, &submenu.items)?;
++                build_muda_menu(&child, &submenu.items, source)?;
+--- a/src/desktop/menu_events.rs
++++ b/src/desktop/menu_events.rs
+@@ -1,19 +1,2 @@
+-//! One route for every `muda` menu event.
+-//!
+-//! `muda` has exactly one `MenuEvent` channel, and `MenuEvent::set_event_handler`
+-//! takes it over: its documentation is explicit that a handler installed with
+-//! `Some` means `MenuEvent::receiver()` **stops receiving events at all**. The
+-//! setter is backed by a `OnceLock`, so the first caller wins and every later
+-//! call is silently ignored.
+-//!
+-//! Three parts of this app build `muda` menus — the Win32 menu bar, the tray
+-//! menu, and native context menus. Each used to install its own handler or read
+-//! the receiver, so only one of them could ever work: whichever installed first
+-//! took the channel, a menu-bar click had nowhere to go because its items
+-//! carried no id at all, and a native context menu could not read its selection
+-//! once either of the others had installed a handler.
+-//!
+-//! This module owns the single handler. Consumers register a predicate and a
+-//! callback; each event is offered to the registered consumers in order and the
+-//! first predicate that claims the id handles it. A context menu that is
+-//! currently showing is offered every event first, because it is modal.
++//! Route the one native Muda event stream shared by the app, tray and context menus.
++use std::sync::atomic::{AtomicU64, Ordering};
+@@ -21 +4,2 @@
+-use std::sync::{Mutex, OnceLock};
++#[cfg(any(test, target_os = "macos", target_os = "windows"))]
++use std::cell::RefCell;
+@@ -23,3 +7,2 @@
+-/// Claims an id and handles it. Returning `true` means this consumer took the
+-/// event and no later one should see it.
+-type Consumer = Box<dyn Fn(&str) -> bool + Send + Sync>;
++static NEXT_MENU: AtomicU64 = AtomicU64::new(1);
++static ACTIVE_TRAY: AtomicU64 = AtomicU64::new(0);
+@@ -27,12 +10,7 @@
+-/// Resolves the id a native context menu reported, while one is showing.
+-type ContextWaiter = Box<dyn Fn(String) + Send + Sync>;
+-
+-/// Who handled an event, for the tests and for a caller that wants to know.
+-#[derive(Debug, PartialEq, Eq)]
+-enum Handled {
+-    /// A pending native context menu.
+-    ContextMenu,
+-    /// A registered consumer, by its position in the registration order.
+-    Consumer(usize),
+-    /// Nobody claimed the id; it was dropped.
+-    Unclaimed,
++#[derive(Clone, Copy)]
++pub enum MenuSource {
++    #[cfg(any(test, target_os = "windows"))]
++    AppBar,
++    Tray(u64),
++    #[cfg(any(test, target_os = "macos", target_os = "windows"))]
++    Context(u64),
+@@ -41,3 +19,4 @@
+-static CONSUMERS: Mutex<Vec<Consumer>> = Mutex::new(Vec::new());
+-static CONTEXT_WAITER: Mutex<Option<ContextWaiter>> = Mutex::new(None);
+-static INSTALLED: OnceLock<()> = OnceLock::new();
++impl MenuSource {
++    pub fn tray() -> Self {
++        Self::Tray(NEXT_MENU.fetch_add(1, Ordering::Relaxed))
++    }
+@@ -45,11 +24,7 @@
+-/// Offers `id` to the consumers, in registration order, and returns who took it.
+-///
+-/// This is the whole routing rule, and the installed handler is a thin wrapper
+-/// over it, so a test can exercise the real decision instead of a copy of it.
+-/// A context menu is checked first because it is modal: while one is showing it
+-/// is the only menu that can have produced an event.
+-fn route(id: &str) -> Handled {
+-    if let Ok(mut slot) = CONTEXT_WAITER.lock() {
+-        if let Some(callback) = slot.take() {
+-            callback(id.to_string());
+-            return Handled::ContextMenu;
++    pub fn id(self, id: &str) -> String {
++        match self {
++            #[cfg(any(test, target_os = "windows"))]
++            Self::AppBar => format!("rn-gpui:bar:{id}"),
++            Self::Tray(key) => format!("rn-gpui:tray:{key}:{id}"),
++            #[cfg(any(test, target_os = "macos", target_os = "windows"))]
++            Self::Context(key) => format!("rn-gpui:context:{key}:{id}"),
+@@ -58,4 +33,43 @@
+-    if let Ok(consumers) = CONSUMERS.lock() {
+-        for (index, consumer) in consumers.iter().enumerate() {
+-            if consumer(id) {
+-                return Handled::Consumer(index);
++}
++
++pub fn set_active_tray(source: Option<MenuSource>) {
++    let key = match source {
++        Some(MenuSource::Tray(key)) => key,
++        _ => 0,
++    };
++    ACTIVE_TRAY.store(key, Ordering::Relaxed);
++}
++
++#[cfg(any(test, target_os = "macos", target_os = "windows"))]
++struct ContextSelection {
++    key: u64,
++    id: Option<String>,
++}
++
++#[cfg(any(test, target_os = "macos", target_os = "windows"))]
++thread_local! {
++    // Both native popup APIs deliver their selection on the calling thread
++    // before returning. A tray event on another thread cannot satisfy a popup.
++    static CONTEXTS: RefCell<Vec<ContextSelection>> = const { RefCell::new(Vec::new()) };
++}
++
++fn parse_keyed_id(value: &str) -> Option<(u64, &str)> {
++    let (key, id) = value.split_once(':')?;
++    Some((key.parse().ok()?, id))
++}
++
++#[derive(Debug, PartialEq, Eq)]
++enum Dispatch<'a> {
++    AppBar(&'a str),
++    Tray(&'a str),
++    Ignore,
++}
++
++fn route(id: &str) -> Dispatch<'_> {
++    if let Some(id) = id.strip_prefix("rn-gpui:bar:") {
++        return Dispatch::AppBar(id);
++    }
++    if let Some(value) = id.strip_prefix("rn-gpui:tray:") {
++        if let Some((key, id)) = parse_keyed_id(value) {
++            if key != 0 && key == ACTIVE_TRAY.load(Ordering::Relaxed) {
++                return Dispatch::Tray(id);
+@@ -65 +79,11 @@
+-    Handled::Unclaimed
++    #[cfg(any(test, target_os = "macos", target_os = "windows"))]
++    if let Some(value) = id.strip_prefix("rn-gpui:context:") {
++        if let Some((key, id)) = parse_keyed_id(value) {
++            CONTEXTS.with_borrow_mut(|contexts| {
++                if let Some(context) = contexts.iter_mut().find(|context| context.key == key) {
++                    context.id.get_or_insert_with(|| id.to_string());
++                }
++            });
++        }
++    }
++    Dispatch::Ignore
+@@ -68,32 +92,13 @@
+-/// Installs the single handler. Idempotent: the first call installs it and later
+-/// calls do nothing, which is what stops a second menu system from taking the
+-/// channel away from the first.
+-///
+-/// Two crates deliver menu events, each with exactly one channel, and this app
+-/// builds menus with both:
+-///
+-/// - `muda`, this crate's own dependency, builds the Win32 menu bar and the native
+-///   context menus on macOS and Windows.
+-/// - `tray_icon` bundles its own, newer `muda` and re-exports it as
+-///   `tray_icon::menu`, and the tray's menu is built with that copy on every
+-///   platform. The two are different versions — the lockfile holds both — so their
+-///   `MenuEvent`s are different channels even though the type has the same name,
+-///   and a selection from a tray menu arrives on `tray_icon`'s, never on `muda`'s.
+-///   Listening only on `muda`'s is what left a tray menu's items doing nothing on
+-///   macOS and Windows.
+-///
+-/// Linux's GPUI-drawn menus (the menu bar and context menus) do not use an event
+-/// channel at all; they report through their own responder.
+-fn ensure_installed() {
+-    INSTALLED.get_or_init(|| {
+-        #[cfg(any(target_os = "macos", target_os = "windows"))]
+-        {
+-            let _ = muda::MenuEvent::set_event_handler(Some(|event: muda::MenuEvent| {
+-                route(&event.id.0);
+-            }));
+-        }
+-        let _ = tray_icon::menu::MenuEvent::set_event_handler(Some(
+-            |event: tray_icon::menu::MenuEvent| {
+-                route(&event.id.0);
+-            },
+-        ));
++pub fn ensure_installed() {
++    static INSTALLED: std::sync::Once = std::sync::Once::new();
++    INSTALLED.call_once(|| {
++        tray_icon::menu::MenuEvent::set_event_handler(Some(|event: tray_icon::menu::MenuEvent| {
++            let (handler, id) = match route(&event.id.0) {
++                Dispatch::AppBar(id) => (&rn_gpui_sys::MENU_BAR_PERFORM_HANDLER, id),
++                Dispatch::Tray(id) => (&rn_gpui_sys::TRAY_MENU_PERFORM_HANDLER, id),
++                Dispatch::Ignore => return,
++            };
++            if let Some(handler) = handler.get() {
++                handler(id.to_string());
++            }
++        }));
+@@ -103,5 +108,7 @@
+-/// Registers a consumer for menu ids it recognises. Registration order is the
+-/// order ids are offered in, so the first registration that claims an id wins.
+-pub fn register(consumer: Consumer) {
+-    if let Ok(mut consumers) = CONSUMERS.lock() {
+-        consumers.push(consumer);
++#[cfg(any(test, target_os = "macos", target_os = "windows"))]
++fn capture_context<E>(show: impl FnOnce(MenuSource) -> Result<(), E>) -> Result<Option<String>, E> {
++    struct Remove(u64);
++    impl Drop for Remove {
++        fn drop(&mut self) {
++            CONTEXTS.with_borrow_mut(|contexts| contexts.retain(|context| context.key != self.0));
++        }
+@@ -109 +116,11 @@
+-    ensure_installed();
++
++    let key = NEXT_MENU.fetch_add(1, Ordering::Relaxed);
++    CONTEXTS.with_borrow_mut(|contexts| contexts.push(ContextSelection { key, id: None }));
++    let _remove = Remove(key);
++    show(MenuSource::Context(key))?;
++    Ok(CONTEXTS.with_borrow_mut(|contexts| {
++        contexts
++            .iter_mut()
++            .find(|context| context.key == key)
++            .and_then(|context| context.id.take())
++    }))
+@@ -112,9 +129,4 @@
+-/// Runs `show`, collecting the id the native context menu reports.
+-///
+-/// The menu is modal and `show` returns when it closes, so the selection has
+-/// already arrived by the time this returns. Replacing a previous waiter is
+-/// deliberate: a stale one belongs to a menu that is no longer up.
+-pub fn with_context_menu<F>(show: F) -> Option<String>
+-where
+-    F: FnOnce(),
+-{
++#[cfg(any(target_os = "macos", target_os = "windows"))]
++pub fn with_context_menu<E>(
++    show: impl FnOnce(MenuSource) -> Result<(), E>,
++) -> Result<Option<String>, E> {
+@@ -122,13 +134 @@
+-    let (sender, receiver) = std::sync::mpsc::channel::<String>();
+-    if let Ok(mut slot) = CONTEXT_WAITER.lock() {
+-        *slot = Some(Box::new(move |id| {
+-            let _ = sender.send(id);
+-        }));
+-    }
+-    show();
+-    // Clear the reservation whether or not anything was chosen, so a later
+-    // application-menu event is not swallowed by a menu that has closed.
+-    if let Ok(mut slot) = CONTEXT_WAITER.lock() {
+-        *slot = None;
+-    }
+-    receiver.try_recv().ok()
++    capture_context(show)
+@@ -141,6 +141,13 @@
+-    /// Each test owns the routing state it asserts on. The statics are
+-    /// process-wide, so tests that share them would interleave; this replaces
+-    /// the consumer list and the waiter for the duration of one test.
+-    struct Isolated {
+-        _guard: std::sync::MutexGuard<'static, ()>,
+-    }
++    #[test]
++    fn shared_id_routes_to_its_own_menu_during_a_popup() {
++        let tray = MenuSource::tray();
++        set_active_tray(Some(tray));
++        let id = "same:JS:id";
++        let selected = capture_context(|context| {
++            assert_eq!(route(&MenuSource::AppBar.id(id)), Dispatch::AppBar(id));
++            assert_eq!(route(&tray.id(id)), Dispatch::Tray(id));
++            assert_eq!(route(&context.id(id)), Dispatch::Ignore);
++            route(&context.id("ignore second selection"));
++            Ok::<_, ()>(())
++        });
++        assert_eq!(selected, Ok(Some(id.into())));
+@@ -148,16 +155,6 @@
+-    static TEST_LOCK: Mutex<()> = Mutex::new(());
+-
+-    impl Isolated {
+-        fn new() -> Self {
+-            let guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+-            CONSUMERS.lock().unwrap().clear();
+-            *CONTEXT_WAITER.lock().unwrap() = None;
+-            Self { _guard: guard }
+-        }
+-    }
+-
+-    impl Drop for Isolated {
+-        fn drop(&mut self) {
+-            CONSUMERS.lock().unwrap().clear();
+-            *CONTEXT_WAITER.lock().unwrap() = None;
+-        }
++        let replacement = MenuSource::tray();
++        set_active_tray(Some(replacement));
++        assert_eq!(route(&tray.id(id)), Dispatch::Ignore);
++        assert_eq!(route(&replacement.id(id)), Dispatch::Tray(id));
++        set_active_tray(None);
++        assert_eq!(route(&replacement.id(id)), Dispatch::Ignore);
+@@ -167,59 +164,8 @@
+-    fn the_first_consumer_that_claims_an_id_handles_it() {
+-        let _isolated = Isolated::new();
+-        register(Box::new(|id| id == "second-claims-this"));
+-        register(Box::new(|id| id == "second-claims-this"));
+-        register(Box::new(|_| false));
+-        // The first registration that claims it wins, so the second is never
+-        // consulted for this id.
+-        assert_eq!(route("second-claims-this"), Handled::Consumer(0));
+-    }
+-
+-    #[test]
+-    fn a_consumer_that_does_not_claim_an_id_is_passed_over() {
+-        let _isolated = Isolated::new();
+-        register(Box::new(|id| id == "not-this-one"));
+-        register(Box::new(|id| id == "mine"));
+-        assert_eq!(route("mine"), Handled::Consumer(1));
+-    }
+-
+-    #[test]
+-    fn an_unclaimed_id_is_dropped_rather_than_misrouted() {
+-        let _isolated = Isolated::new();
+-        register(Box::new(|id| id == "mine"));
+-        // An unrelated menu's id must not be handed to this consumer: the two
+-        // emit different JS events, so a misroute is a wrong action.
+-        assert_eq!(route("someone-elses"), Handled::Unclaimed);
+-    }
+-
+-    #[test]
+-    fn a_pending_context_menu_takes_every_event_and_then_stops() {
+-        let _isolated = Isolated::new();
+-        register(Box::new(|_| true));
+-        // Reserve the channel the way `with_context_menu` does, then route an
+-        // id: it goes to the context menu, not to the registered consumer.
+-        let (sender, receiver) = std::sync::mpsc::channel::<String>();
+-        *CONTEXT_WAITER.lock().unwrap() = Some(Box::new(move |id| {
+-            let _ = sender.send(id);
+-        }));
+-        assert_eq!(route("cm-open"), Handled::ContextMenu);
+-        assert_eq!(receiver.try_recv().ok().as_deref(), Some("cm-open"));
+-        // The reservation is one-shot: the next event belongs to the normal
+-        // route again, so a menu that has closed cannot swallow it.
+-        assert_eq!(route("cm-open"), Handled::Consumer(0));
+-    }
+-
+-    #[test]
+-    fn with_context_menu_reports_the_selection_and_clears_itself() {
+-        let _isolated = Isolated::new();
+-        register(Box::new(|_| true));
+-        // Simulate the menu closing with a choice: the callback is taken while
+-        // `show` runs, exactly as `muda` does when the menu closes.
+-        let selection = with_context_menu(|| {
+-            if let Some(callback) = CONTEXT_WAITER.lock().unwrap().take() {
+-                callback("cm-nested".to_string());
+-            }
+-        });
+-        assert_eq!(selection.as_deref(), Some("cm-nested"));
+-        assert!(
+-            CONTEXT_WAITER.lock().unwrap().is_none(),
+-            "the reservation must not outlive the menu"
++    fn dismissed_failed_and_stale_popups_cannot_capture_later_events() {
++        let mut stale = String::new();
++        assert_eq!(
++            capture_context(|context| {
++                stale = context.id("old");
++                Ok::<_, ()>(())
++            }),
++            Ok(None)
+@@ -227,8 +173,9 @@
+-    }
+-
+-    #[test]
+-    fn with_context_menu_reports_nothing_when_the_menu_is_dismissed() {
+-        let _isolated = Isolated::new();
+-        let selection = with_context_menu(|| {});
+-        assert_eq!(selection, None);
+-        assert!(CONTEXT_WAITER.lock().unwrap().is_none());
++        assert_eq!(
++            capture_context(|_| {
++                route(&stale);
++                Ok::<_, ()>(())
++            }),
++            Ok(None)
++        );
++        assert_eq!(capture_context(|_| Err("failed")), Err("failed"));
++        assert!(CONTEXTS.with_borrow(Vec::is_empty));
+--- a/src/desktop/tray.rs
++++ b/src/desktop/tray.rs
+@@ -11 +10,0 @@
+-use std::collections::HashSet;
+@@ -233,0 +233 @@
++        super::menu_events::set_active_tray(None);
+@@ -934,0 +935 @@
++    use super::menu_events::{ensure_installed, set_active_tray, MenuSource};
+@@ -944,0 +946 @@
++        set_active_tray(None);
+@@ -946,3 +947,0 @@
+-        *TRAY_MENU_IDS
+-            .lock()
+-            .unwrap_or_else(std::sync::PoisonError::into_inner) = HashSet::new();
+@@ -953 +952,2 @@
+-    if let Err(error) = build_tray_menu(&menu, &model.items) {
++    let source = MenuSource::tray();
++    if let Err(error) = build_tray_menu(&menu, &model.items, source) {
+@@ -954,0 +955 @@
++        set_active_tray(None);
+@@ -956,3 +956,0 @@
+-        *TRAY_MENU_IDS
+-            .lock()
+-            .unwrap_or_else(std::sync::PoisonError::into_inner) = HashSet::new();
+@@ -961,0 +960,2 @@
++    ensure_installed();
++    set_active_tray(Some(source));
+@@ -973,44 +973 @@
+-    // The ids this menu answers for, so the app's single `muda` event route can
+-    // tell a tray selection from a menu-bar one. `tray_icon` forwards mudas
+-    // events, and the app installs one handler on that channel for every menu it
+-    // builds; a second installer here would be ignored (the setter is
+-    // first-caller-wins) and the tray would then never be called.
+-    let mut ids = HashSet::new();
+-    collect_menu_ids(&model.items, &mut ids);
+-    *TRAY_MENU_IDS
+-        .lock()
+-        .unwrap_or_else(std::sync::PoisonError::into_inner) = ids;
+-    crate::desktop::menu_events::register(Box::new(|id| {
+-        let owned = TRAY_MENU_IDS
+-            .lock()
+-            .map(|ids| ids.contains(id))
+-            .unwrap_or(false);
+-        if !owned {
+-            return false;
+-        }
+-        if let Some(handler) = rn_gpui_sys::TRAY_MENU_PERFORM_HANDLER.get() {
+-            handler(id.to_string());
+-            return true;
+-        }
+-        false
+-    }));
+-}
+-
+-/// Every id the tray menu answers for, so a tray selection can be told from a
+-/// menu-bar one on the shared event route.
+-fn collect_menu_ids(items: &[menu_model::MenuNode], ids: &mut HashSet<String>) {
+-    use menu_model::MenuNode;
+-    for node in items {
+-        match node {
+-            MenuNode::Item(item) => {
+-                ids.insert(item.id.clone());
+-            }
+-            MenuNode::Submenu(submenu) => collect_menu_ids(&submenu.items, ids),
+-            MenuNode::Separator | MenuNode::StandardMenu(_) => {}
+-        }
+-    }
+-}
+-
+-/// The ids of the tray menu currently attached, if any.
+-static TRAY_MENU_IDS: std::sync::LazyLock<std::sync::Mutex<HashSet<String>>> =
+-    std::sync::LazyLock::new(|| std::sync::Mutex::new(HashSet::new()));
++}
+@@ -1041,2 +998 @@
+-/// The tray's menu in `tray-icon`'s own menu types. It bundles a newer `muda`
+-/// than the context menus use, so `context_menu`'s builder cannot be shared.
++/// The tray supports native icons on submenus as well as items.
+@@ -1045,0 +1002 @@
++    source: super::menu_events::MenuSource,
+@@ -1063 +1020 @@
+-                    item.id.clone(),
++                    source.id(&item.id),
+@@ -1072 +1029 @@
+-                    item.id.clone(),
++                    source.id(&item.id),
+@@ -1079 +1036 @@
+-                    item.id.clone(),
++                    source.id(&item.id),
+@@ -1090 +1047 @@
+-                build_tray_menu(&child, &submenu.items)?;
++                build_tray_menu(&child, &submenu.items, source)?;
