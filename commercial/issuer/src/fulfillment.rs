@@ -1,6 +1,6 @@
 use crate::Receipt;
 use anyhow::{Context, Result, ensure};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use pilsner_enterprise::http::hex32;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -82,11 +82,10 @@ impl Request {
 
 impl Reply {
     pub fn create(receipt: Receipt, signed_license: String, key: &[u8; 32]) -> Result<Self> {
-        let mac = format!(
-            "{:x}",
-            tag(key, &receipt, Some(&signed_license))?
+        let mac = base16ct::lower::encode_string(
+            &tag(key, &receipt, Some(&signed_license))?
                 .finalize()
-                .into_bytes()
+                .into_bytes(),
         );
         Ok(Self {
             version: 1,

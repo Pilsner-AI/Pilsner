@@ -1,6 +1,6 @@
 use crate::{Db, Interval, Receipt, Subscription, stripe_id, valid_id};
 use anyhow::{Context, Result, ensure};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use sha2::Sha256;

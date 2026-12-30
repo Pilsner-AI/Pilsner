@@ -216,7 +216,19 @@ impl Artifact {
         }
         let mut archive = regular(&input.archive)?.take(MAX_SIZE + 1);
         let mut hasher = Sha256::new();
-        let size = std::io::copy(&mut archive, &mut hasher)?;
+        let mut size = 0;
+        let mut buffer = [0; 64 * 1024];
+        loop {
+            let read = match archive.read(&mut buffer) {
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                result => result?,
+            };
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buffer[..read]);
+            size += read as u64;
+        }
         ensure!((1..=MAX_SIZE).contains(&size), "Invalid archive size");
         let digest = hex(&hasher.finalize());
         ensure!(digest == manifest.sha256, "Archive SHA-256 mismatch");
@@ -459,13 +471,14 @@ mod tests {
             output: dir.path().join("new"),
             channel: "beta".to_owned(),
         };
-        let archive = b"temporary packaging fixture";
-        std::fs::write(&input.archive, archive)?;
+        // Cover several complete reads and one short final read.
+        let archive = b"temporary packaging fixture".repeat(5000);
+        std::fs::write(&input.archive, &archive)?;
         let mut manifest = json!({
             "product":"Pilsner","version":"0.2.0-beta.1","commit":"01234567".repeat(5),
             "package":input.archive,"release_mode":"candidate","publishable":false,
             "parity":{"verified":9,"inventoried":1},"blockers":["missing tests"],
-            "sha256":hex(&Sha256::digest(archive)),
+            "sha256":hex(&Sha256::digest(&archive)),
             "files":["pilsner","pilsner-terminal-worker","pilsner-mcp","pilsner-automation",
                      "pilsner-hub","pilsner-hub-connector","pilsner-relay","README.md",
                      "LICENSE","LICENSE-APACHE","NOTICE"]
@@ -485,7 +498,8 @@ mod tests {
         manifest["parity"]["inventoried"] = json!(0);
         let approved = save(&manifest)?;
         assert!(Artifact::verify(&input, Some(&digest)).is_err());
-        Artifact::verify(&input, Some(&approved))?;
+        let verified = Artifact::verify(&input, Some(&approved))?;
+        assert_eq!(verified.size, archive.len() as u64);
         std::fs::write(&input.archive, b"post-review substitution")?;
         assert!(Artifact::verify(&input, Some(&approved)).is_err());
         assert!(!input.output.exists());

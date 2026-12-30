@@ -6,7 +6,7 @@ use axum::{
     routing::{get, post},
 };
 use ed25519_dalek::{Signer, SigningKey};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use pilsner_billing::{
     Db,
     api::{App, router},

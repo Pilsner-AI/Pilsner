@@ -165,7 +165,7 @@ async fn scim_and_saml_provision_group_authenticate_deprovision_and_revoke() {
     let credential = ScopedCredential::new(
         "org".into(),
         Role::Provisioner,
-        &format!("{:x}", Sha256::digest(PROVISION)),
+        &base16ct::lower::encode_string(&Sha256::digest(PROVISION)),
     )
     .unwrap();
     let provider = Provider {

@@ -69,7 +69,7 @@ impl ManagementFixture {
         let auth = ScopedCredential::new(
             ORG.into(),
             Role::Administrator,
-            &format!("{:x}", Sha256::digest(ADMIN)),
+            &base16ct::lower::encode_string(&Sha256::digest(ADMIN)),
         )
         .unwrap();
         let app = Management::with_clock(Arc::new(store), vec![auth], move || now)
