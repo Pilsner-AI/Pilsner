@@ -50,7 +50,7 @@
     "concurrently": "9.2.1",
     "cross-env": "10.1.0",
     "electron-builder": "26.18.0",
-    "es-toolkit": "1.53.1",
+    "es-toolkit": "1.54.0",
     "expo-module-scripts": "56.0.3",
     "patch-package": "8.0.1",
     "playwright": "1.66.1",
@@ -61,7 +61,7 @@
   },
   "overrides": {
     "@codemirror/language": "6.13.1",
-    "@codemirror/view": "6.44.3",
+    "@codemirror/view": "6.44.5",
     "@electron/get@^5": {
       "undici": "7.30.1"
     },
