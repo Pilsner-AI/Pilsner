@@ -86,8 +86,12 @@ impl Fixture {
         ]
         .into_iter()
         .map(|(org, role, token)| {
-            ScopedCredential::new(org.into(), role, &format!("{:x}", Sha256::digest(token)))
-                .unwrap()
+            ScopedCredential::new(
+                org.into(),
+                role,
+                &base16ct::lower::encode_string(&Sha256::digest(token)),
+            )
+            .unwrap()
         })
         .collect();
         let clock = self.now.clone();

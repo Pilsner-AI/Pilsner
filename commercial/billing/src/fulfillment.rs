@@ -1,6 +1,6 @@
 use crate::Receipt;
 use anyhow::{Context, Result, ensure};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use pilsner_enterprise::http::hex32;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -76,7 +76,8 @@ pub fn read_key(path: &Path) -> Result<Zeroizing<[u8; 32]>> {
 
 impl Request {
     pub fn create(receipt: Receipt, key: &[u8; 32]) -> Result<Self> {
-        let mac = format!("{:x}", tag(key, &receipt, None)?.finalize().into_bytes());
+        let mac =
+            base16ct::lower::encode_string(&tag(key, &receipt, None)?.finalize().into_bytes());
         Ok(Self {
             version: 1,
             receipt,

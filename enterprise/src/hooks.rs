@@ -93,7 +93,7 @@ impl HookTrust {
 }
 
 pub fn module_sha256(wasm: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(wasm))
+    base16ct::lower::encode_string(&Sha256::digest(wasm))
 }
 
 pub struct HookRuntime {

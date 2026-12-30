@@ -347,7 +347,7 @@ async fn management_authentication_and_policy_are_organization_scoped() {
         ScopedCredential::new(
             "alpha".into(),
             role,
-            &format!("{:x}", Sha256::digest(token)),
+            &base16ct::lower::encode_string(&Sha256::digest(token)),
         )
         .unwrap()
     };
@@ -862,7 +862,12 @@ async fn simulation_http_is_scoped_and_has_no_audit_side_effect() {
     let reader = "synthetic-simulator-reader-key-123456789";
     let provisioner = "synthetic-simulator-provisioner-key-12345";
     let credential = |role, key: &str| {
-        ScopedCredential::new("alpha".into(), role, &format!("{:x}", Sha256::digest(key))).unwrap()
+        ScopedCredential::new(
+            "alpha".into(),
+            role,
+            &base16ct::lower::encode_string(&Sha256::digest(key)),
+        )
+        .unwrap()
     };
     let router = Management::with_clock(
         store.clone(),

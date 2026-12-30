@@ -153,7 +153,12 @@ async fn draft_http_is_admin_only_and_cannot_weaken_installed_layers() {
     let store = Arc::new(store(&tmp.path().join("managed.sqlite"), 100, true));
     let audit = store.audit_events(ORG, 0, 100).unwrap();
     let credential = |role, key: &str| {
-        ScopedCredential::new(ORG.into(), role, &format!("{:x}", Sha256::digest(key))).unwrap()
+        ScopedCredential::new(
+            ORG.into(),
+            role,
+            &base16ct::lower::encode_string(&Sha256::digest(key)),
+        )
+        .unwrap()
     };
     let app = Management::with_clock(
         store.clone(),

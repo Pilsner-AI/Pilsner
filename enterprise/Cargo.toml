@@ -25,6 +25,7 @@ required-features = ["sso"]
 [dependencies]
 anyhow = "1"
 axum = "0.8"
+base16ct = { version = "1", features = ["alloc"] }
 base64 = "0.23.1"
 clap = { version = "4", features = ["derive"] }
 ed25519-dalek = "3.0.0"
@@ -32,7 +33,7 @@ getrandom = "0.4"
 rusqlite = { version = "0.44", default-features = false, features = ["bundled", "cache"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
+sha2 = "0.11.3"
 subtle = "2"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "time"] }

@@ -149,5 +149,5 @@ fn fingerprint(salt: &str, domain: &str, text: &str) -> String {
         hash.update(part.as_bytes());
         hash.update([0]);
     }
-    format!("{:x}", hash.finalize())
+    base16ct::lower::encode_string(&hash.finalize())
 }

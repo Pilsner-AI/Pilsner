@@ -167,7 +167,10 @@ impl Store {
         hash.update(org);
         hash.update([0]);
         hash.update(sink);
-        name.push(format!(".audit-{:x}.lock", hash.finalize()));
+        name.push(format!(
+            ".audit-{}.lock",
+            base16ct::lower::encode_string(&hash.finalize())
+        ));
         let mut options = OpenOptions::new();
         options.read(true).write(true).create(true).truncate(false);
         #[cfg(unix)]

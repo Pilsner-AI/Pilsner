@@ -88,7 +88,12 @@ fn envelope(kind: Domain, key_id: &str, key: &SigningKey, terms: &impl Serialize
 }
 
 fn scoped(org: &str, role: Role, raw: &str) -> ScopedCredential {
-    ScopedCredential::new(org.into(), role, &format!("{:x}", Sha256::digest(raw))).unwrap()
+    ScopedCredential::new(
+        org.into(),
+        role,
+        &base16ct::lower::encode_string(&Sha256::digest(raw)),
+    )
+    .unwrap()
 }
 
 fn open(path: &Path, license: &SigningKey, policy: &SigningKey) -> Store {
