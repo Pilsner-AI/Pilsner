@@ -39,10 +39,12 @@ for (const load of [plugins, config, fingerprint, legacyMetro, expoModules, ...a
   checkVersion(load, "glob", "14.0.9");
 }
 for (const load of [fingerprint, builder, universal, eslint, oclif]) {
-  checkVersion(load, "minimatch", "11.0.13");
+  checkVersion(load, "minimatch", "11.0.31");
+  checkVersion(parent(load, "minimatch"), "brace-expansion", "5.1.6");
 }
 checkVersion(config, "sucrase", "3.35.1");
-checkVersion(parent(fingerprint, "glob"), "minimatch", "11.0.13");
+checkVersion(parent(fingerprint, "glob"), "minimatch", "11.0.31");
+checkVersion(parent(app, "minimatch"), "brace-expansion", "5.1.6");
 
 const sandbox = mkdtempSync(join(tmpdir(), "pilsner-matchers-"));
 function write(name, text) {
