@@ -15,7 +15,7 @@ const gyp = dirname(require.resolve("node-gyp/package.json"));
 const eas = dirname(require.resolve("eas-cli/package.json", { paths: [app] }));
 const tarConsumers = [builder, gyp, eas].map((parent) => createRequire(join(parent, "package.json")));
 for (const consumer of tarConsumers) {
-  assert.equal(consumer("tar/package.json").version, "8.1.10");
+  assert.equal(consumer("tar/package.json").version, "8.2.3");
 }
 
 const temp = mkdtempSync(join(tmpdir(), "pilsner-tar-compat-"));
