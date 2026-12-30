@@ -28,7 +28,7 @@ Pilsner is a self-hosted development environment for people who work with
 coding agents every day. The host owns execution and persistence; clients are
 fast views into the same recoverable work.
 
-> **Public beta:** `0.2.0-beta.3` is available from the [release page](https://github.com/Pilsner-AI/Pilsner/releases/tag/v0.2.0-beta.3). Enterprise capabilities unlock in this same product and release line with a valid license.
+> **[Download Pilsner for Linux x86-64](https://github.com/Pilsner-AI/Pilsner/releases/tag/v0.2.0-beta.4)** · Public beta 4 includes the browser workspace. The release page has checksums and setup instructions.
 
 ## What makes it different
 

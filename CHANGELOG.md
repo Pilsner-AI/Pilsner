@@ -2,6 +2,12 @@
 
 Beta downloads are prereleases until the Community qualification record is complete.
 
+## 0.2.0-beta.4 - 2026-12-30
+
+- Start with the Linux x86-64 host and the matching browser workspace from one download.
+- Resume an interrupted session and keep reviewing changes from the same workspace.
+- Update the Node build toolchain, the browser editor and shared dependencies, including fixes for the archive and path matching packages.
+
 ## 0.2.0-beta.3 - 2026-12-27
 
 - Publish the corrected Linux beta archive from the Rust release build
