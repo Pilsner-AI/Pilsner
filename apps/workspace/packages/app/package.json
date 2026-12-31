@@ -81,7 +81,7 @@
     "@xterm/xterm": "6.1.0-beta.340",
     "buffer": "6.0.3",
     "diff": "9.0.0",
-    "expo": "57.0.30",
+    "expo": "58.1.5",
     "expo-asset": "57.0.20",
     "expo-audio": "57.0.5",
     "expo-build-properties": "57.0.22",

@@ -36,7 +36,7 @@
     "expo-modules-core": "2.5.0"
   },
   "peerDependencies": {
-    "expo": "*",
+    "expo": "58.1.5",
     "react": "*",
     "react-native": "*"
   }
