@@ -41,11 +41,11 @@ function referenceVersion({ id, commit }) {
         serverSemver: resolved(server, "semver"), protocolSemver: resolved(protocol, "semver"),
     };
     assert(transport.serverExpress === "4.22.3" && transport.mcpExpress === "5.3.0"
-        && transport.undici === "7.30.5" && transport.ws === "8.23.2"
+        && transport.undici === "7.30.5" && transport.ws === "8.23.4"
         && transport.serverSemver === "7.8.6" && transport.protocolSemver === "7.8.6",
         "staged server or MCP transport does not match the patched fixture");
     return { id, commit, cacheLockSha256:sha(`${root}/package-lock.json`),
-        dependencyTrack:"patched-transport-3", openCodeSdk:installed("@opencode-ai/sdk"), crossSpawn:spawnVersion, transport };
+        dependencyTrack:"patched-transport-4", openCodeSdk:installed("@opencode-ai/sdk"), crossSpawn:spawnVersion, transport };
 }
 
 const references = flavors.slice(1).map(referenceVersion);
