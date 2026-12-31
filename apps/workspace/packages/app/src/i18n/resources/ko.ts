@@ -711,6 +711,7 @@ export const ko: TranslationResources = {
         browserUrl: "브라우저 URL",
         enterUrl: "URL 입력",
         openDevTools: "브라우저 개발자 도구 열기",
+        openSystemBrowser: "시스템 브라우저에서 사이트 열기",
         cancelSelector: "요소 선택기 취소",
         annotateElement: "요소에 주석 달기",
         screenshotElement: "요소 스크린샷",
@@ -733,6 +734,7 @@ export const ko: TranslationResources = {
       errors: {
         failedToLoad: "페이지를 불러오지 못했습니다",
         invalidUrl: "잘못된 브라우저 URL",
+        openSystemBrowser: "시스템 브라우저에서 사이트를 열 수 없습니다",
         unsupportedProtocol: "지원되지 않는 브라우저 URL을 차단했습니다: {{protocol}}",
       },
       routing: {
@@ -1441,6 +1443,7 @@ export const ko: TranslationResources = {
     help: {
       trigger: "도움말 및 지원",
       sectionHelp: "도움말",
+      privacy: "개인정보 처리방침",
       diagnostics: "진단 실행",
       shortcuts: "키보드 단축키",
       reportIssue: "문제 신고",
@@ -2420,6 +2423,11 @@ export const ko: TranslationResources = {
         optional: "선택 사항",
         useSsl: "SSL 사용",
         connectionUri: "연결 URI",
+      },
+      security: {
+        label: "TLS로 암호화",
+        encrypted: "TLS가 켜져 있습니다. 호스트가 보안 연결을 지원해야 합니다.",
+        unencrypted: "암호화되지 않았습니다. 이 기기 또는 신뢰할 수 있는 사설 네트워크에서만 사용하세요.",
       },
       modes: {
         form: "양식",

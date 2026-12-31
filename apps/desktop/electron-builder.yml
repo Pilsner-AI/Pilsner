@@ -20,6 +20,8 @@ files:
   - launch.cjs
   - app-log.cjs
   - browser.cjs
+  - browser-passkeys.cjs
+  - browser-passkey-picker.cjs
   - browser-proxy.cjs
   - dist/editor-targets.cjs
   - dist/browser-features.cjs

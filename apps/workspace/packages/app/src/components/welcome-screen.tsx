@@ -20,6 +20,7 @@ import { formatVersionWithPrefix } from "@/desktop/updates/desktop-updates";
 import { buildNewWorkspaceRoute } from "@/utils/host-routes";
 import { PaseoLogo } from "@/components/icons/paseo-logo";
 import { openExternalUrl } from "@/utils/open-external-url";
+import { PILSNER_LINKS } from "@/utils/pilsner-links";
 import { isFdroidBuild } from "@/constants/build-profile";
 import { isWeb, isNative } from "@/constants/platform";
 import { isElectronRuntime } from "@/desktop/host";
@@ -109,11 +110,21 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.base,
     fontWeight: theme.fontWeight.medium,
   },
+  privacyLink: {
+    minHeight: 44,
+    justifyContent: "center",
+    paddingHorizontal: theme.spacing[3],
+  },
+  privacyLabel: {
+    color: theme.colors.accent,
+    fontSize: theme.fontSize.sm,
+    textDecorationLine: "underline",
+  },
   versionLabel: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
     textAlign: "center",
-    marginTop: theme.spacing[6],
+    marginTop: theme.spacing[1],
   },
   settingsButton: {
     alignSelf: "center",
@@ -307,6 +318,14 @@ export function WelcomeScreen() {
             {t("onboarding.actions.settings")}
           </Button>
         </View>
+        <Pressable
+          accessibilityRole="link"
+          testID="welcome-privacy"
+          style={styles.privacyLink}
+          onPress={() => void openExternalUrl(PILSNER_LINKS.privacy)}
+        >
+          <Text style={styles.privacyLabel}>{t("sidebar.help.privacy")}</Text>
+        </Pressable>
         <Text style={styles.versionLabel}>{appVersionText}</Text>
       </ScrollView>
     </View>

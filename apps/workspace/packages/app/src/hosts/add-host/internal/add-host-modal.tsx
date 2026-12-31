@@ -36,6 +36,7 @@ import { getConnectionHelloRejection } from "@/utils/test-daemon-connection";
 import {
   canSwitchToForm,
   commitHost,
+  directUriUsesTls,
   editForm,
   editHost,
   editPort,
@@ -94,7 +95,15 @@ const styles = StyleSheet.create((theme) => ({
   portField: {
     width: 112,
   },
+  securityGroup: {
+    gap: theme.spacing[1],
+  },
+  securityHint: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+  },
   checkboxRow: {
+    minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[3],
@@ -726,27 +735,30 @@ function DirectFormFields({
         </View>
       </View>
 
-      <PressHighlight
-        ref={sslToggleRef}
-        style={styles.checkboxRow}
-        onPress={handleToggleUseTls}
-        disabled={isSaving}
-        accessibilityRole="checkbox"
-        accessibilityLabel={t("pairing.direct.fields.useSsl")}
-        accessibilityState={useTlsAccessibilityState}
-        aria-checked={input.useTls}
-        testID="direct-ssl-toggle"
-        {...tlsCheckboxKeyProps}
-      >
-        <View style={checkboxStyle}>
-          {input.useTls ? (
-            <View testID="direct-ssl-toggle-checked">
-              <ThemedCheck size={14} />
-            </View>
-          ) : null}
-        </View>
-        <Text style={styles.label}>{t("pairing.direct.fields.useSsl")}</Text>
-      </PressHighlight>
+      <View style={styles.securityGroup}>
+        <PressHighlight
+          ref={sslToggleRef}
+          style={styles.checkboxRow}
+          onPress={handleToggleUseTls}
+          disabled={isSaving}
+          accessibilityRole="checkbox"
+          accessibilityLabel={t("pairing.direct.security.label")}
+          accessibilityState={useTlsAccessibilityState}
+          aria-checked={input.useTls}
+          testID="direct-ssl-toggle"
+          {...tlsCheckboxKeyProps}
+        >
+          <View style={checkboxStyle}>
+            {input.useTls ? (
+              <View testID="direct-ssl-toggle-checked">
+                <ThemedCheck size={14} />
+              </View>
+            ) : null}
+          </View>
+          <Text style={styles.label}>{t("pairing.direct.security.label")}</Text>
+        </PressHighlight>
+        <ConnectionSecurityHint useTls={input.host.trim() ? input.useTls : null} />
+      </View>
 
       <Field label={t("pairing.direct.fields.password")}>
         <FormTextInput
@@ -772,6 +784,17 @@ function DirectFormFields({
         />
       </Field>
     </>
+  );
+}
+
+function ConnectionSecurityHint({ useTls }: { useTls: boolean | null }) {
+  const { t } = useTranslation();
+  if (useTls === null) return null;
+  return (
+    <Text style={styles.securityHint} accessibilityLiveRegion="polite" aria-live="polite"
+      testID="direct-security-hint">
+      {useTls ? t("pairing.direct.security.encrypted") : t("pairing.direct.security.unencrypted")}
+    </Text>
   );
 }
 
@@ -817,6 +840,8 @@ function DirectUriFields({
           onSubmitEditing={fieldEvents.onSubmit}
         />
       </Field>
+
+      <ConnectionSecurityHint useTls={directUriUsesTls(input.uri)} />
 
       {input.prompt ? (
         <Field label={t("pairing.hostPassword.title", { host: input.prompt.host })}>

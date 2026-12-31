@@ -29,6 +29,7 @@ import ArrowLeft from "lucide-react-native/icons/arrow-left";
 import ArrowRight from "lucide-react-native/icons/arrow-right";
 import Camera from "lucide-react-native/icons/camera";
 import ChevronDown from "lucide-react-native/icons/chevron-down";
+import ExternalLink from "lucide-react-native/icons/external-link";
 import Maximize from "lucide-react-native/icons/maximize";
 import Monitor from "lucide-react-native/icons/monitor";
 import MousePointer2 from "lucide-react-native/icons/mouse-pointer-2";
@@ -46,6 +47,7 @@ import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useToast } from "@/contexts/toast-context";
+import { openExternalUrl } from "@/utils/open-external-url";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -1735,6 +1737,23 @@ export function BrowserPane({
     setBrowserRoutingMode(browserId, "local");
   }, [browserId, setBrowserRoutingMode]);
 
+  const systemBrowserOrigin = (() => {
+    if (proxyState.effectiveRoutingMode !== "local" || !currentPageUrl) return null;
+    try {
+      const url = new URL(currentPageUrl);
+      // Start a fresh sign-in. Avoid exporting redirect data, tokens, or app-specific paths.
+      return url.protocol === "https:" && !url.username && !url.password ? url.origin : null;
+    } catch {
+      return null;
+    }
+  })();
+  const handleOpenSystemBrowser = useCallback(() => {
+    if (!systemBrowserOrigin) return;
+    void openExternalUrl(systemBrowserOrigin).catch(() => {
+      toast.error(t("workspace.browser.errors.openSystemBrowser"));
+    });
+  }, [systemBrowserOrigin, t, toast]);
+
   const setWebviewHostNode = useCallback((node: HTMLDivElement | null) => {
     webviewHostRef.current = node;
   }, []);
@@ -1814,6 +1833,14 @@ export function BrowserPane({
           refresh={refreshProfiles}
         />
         <View style={styles.chromeRight}>
+          <ToolbarButton
+            label={t("workspace.browser.controls.openSystemBrowser")}
+            disabled={!systemBrowserOrigin}
+            onPress={handleOpenSystemBrowser}
+            style={baseIconButtonStyle}
+          >
+            <ExternalLink size={16} color={theme.colors.foregroundMuted} />
+          </ToolbarButton>
           <DeviceSizeMenu
             selectedId={selectedDeviceSizeId}
             onSelect={handleSelectDeviceSize}

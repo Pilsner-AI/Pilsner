@@ -716,6 +716,7 @@ export const fr: TranslationResources = {
         browserUrl: "URL du navigateur",
         enterUrl: "Saisir une URL",
         openDevTools: "Ouvrir les outils de développement du navigateur",
+        openSystemBrowser: "Ouvrir le site dans le navigateur système",
         cancelSelector: "Annuler la sélection d’élément",
         annotateElement: "Annoter l’élément",
         screenshotElement: "Capturer l’élément",
@@ -738,6 +739,7 @@ export const fr: TranslationResources = {
       errors: {
         failedToLoad: "Impossible de charger la page",
         invalidUrl: "URL du navigateur invalide",
+        openSystemBrowser: "Impossible d’ouvrir le site dans le navigateur système",
         unsupportedProtocol: "URL bloquée, protocole non pris en charge : {{protocol}}",
       },
       routing: {
@@ -1463,6 +1465,7 @@ export const fr: TranslationResources = {
     help: {
       trigger: "Aide et assistance",
       sectionHelp: "Aide",
+      privacy: "Politique de confidentialité",
       diagnostics: "Lancer le diagnostic",
       shortcuts: "Raccourcis clavier",
       reportIssue: "Signaler un problème",
@@ -2446,6 +2449,11 @@ export const fr: TranslationResources = {
         optional: "Facultatif",
         useSsl: "Utiliser SSL",
         connectionUri: "URI de connexion",
+      },
+      security: {
+        label: "Chiffrer avec TLS",
+        encrypted: "TLS est activé. L’hôte doit accepter les connexions sécurisées.",
+        unencrypted: "Non chiffré. À utiliser uniquement sur cet appareil ou sur un réseau privé de confiance.",
       },
       modes: {
         form: "Formulaire",

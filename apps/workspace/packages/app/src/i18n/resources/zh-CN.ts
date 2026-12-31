@@ -710,6 +710,7 @@ export const zhCN: TranslationResources = {
         browserUrl: "浏览器 URL",
         enterUrl: "输入 URL",
         openDevTools: "打开浏览器开发者工具",
+        openSystemBrowser: "在系统浏览器中打开网站",
         cancelSelector: "取消元素选择器",
         annotateElement: "标注元素",
         screenshotElement: "截图元素",
@@ -732,6 +733,7 @@ export const zhCN: TranslationResources = {
       errors: {
         failedToLoad: "页面加载失败",
         invalidUrl: "浏览器 URL 无效",
+        openSystemBrowser: "无法在系统浏览器中打开网站",
         unsupportedProtocol: "已阻止不支持的浏览器 URL：{{protocol}}",
       },
       routing: {
@@ -1424,6 +1426,7 @@ export const zhCN: TranslationResources = {
     help: {
       trigger: "帮助与支持",
       sectionHelp: "帮助",
+      privacy: "隐私政策",
       diagnostics: "运行诊断",
       shortcuts: "键盘快捷键",
       reportIssue: "报告问题",
@@ -2367,6 +2370,11 @@ export const zhCN: TranslationResources = {
         optional: "可选",
         useSsl: "使用 SSL",
         connectionUri: "连接 URI",
+      },
+      security: {
+        label: "使用 TLS 加密",
+        encrypted: "TLS 已开启。主机必须支持安全连接。",
+        unencrypted: "未加密。仅在此设备或受信任的私有网络上使用。",
       },
       modes: {
         form: "表单",

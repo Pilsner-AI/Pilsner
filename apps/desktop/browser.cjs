@@ -1,7 +1,9 @@
-const { BrowserWindow, ClipboardItem, clipboard, nativeImage, session, webContents } = require("electron");
+const { BrowserWindow, ClipboardItem, clipboard, dialog, nativeImage, session, webContents } = require("electron");
 const { join } = require("node:path");
 const { mkdir } = require("node:fs/promises");
 const { installBrowserProxy } = require("./browser-proxy.cjs");
+const { showLinuxPasskeyPicker } = require("./browser-passkey-picker.cjs");
+const { installBrowserPasskeyChooser } = require("./browser-passkeys.cjs");
 
 const identifier = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const browserId = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -76,6 +78,21 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
     if (!sessions.has(value)) {
       const isolated = session.fromPartition(value);
       installBrowserWebviewSessionPermissions(isolated);
+      installBrowserPasskeyChooser(isolated, {
+        showMessageBox: (window, options) => dialog.showMessageBox(window, options),
+        showPicker: process.platform === "linux" ? showLinuxPasskeyPicker : undefined,
+        resolveRequest(frame, requireFocus) {
+          if (parseBrowserPartition(value)?.route !== "local" || !frame || frame.detached || frame.parent) return null;
+          const contents = webContents.fromFrame(frame);
+          if (!contents || contents.isDestroyed() || (requireFocus && !contents.isFocused()) ||
+              contents.session !== isolated || contents.mainFrame !== frame ||
+              guestPartitions.get(contents.id) !== value) return null;
+          const owner = guestOwners.get(contents.id);
+          if (!owner || owner.isDestroyed() || !allowedPartition(value, owner)) return null;
+          const window = BrowserWindow.fromWebContents(contents) ?? BrowserWindow.fromWebContents(owner);
+          return window && !window.isDestroyed() && (!requireFocus || window.isFocused()) ? { contents, window } : null;
+        },
+      });
       if (parseBrowserPartition(value)?.route === "host") {
         isolated.webRequest.onBeforeRequest((details, callback) => {
           try {

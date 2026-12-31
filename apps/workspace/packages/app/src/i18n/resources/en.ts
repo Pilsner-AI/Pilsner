@@ -709,6 +709,7 @@ export const en = {
         browserUrl: "Browser URL",
         enterUrl: "Enter URL",
         openDevTools: "Open browser dev tools",
+        openSystemBrowser: "Open site in system browser",
         cancelSelector: "Cancel element selector",
         annotateElement: "Annotate element",
         screenshotElement: "Screenshot element",
@@ -731,6 +732,7 @@ export const en = {
       errors: {
         failedToLoad: "Failed to load page",
         invalidUrl: "Invalid browser URL",
+        openSystemBrowser: "Could not open the site in your system browser",
         unsupportedProtocol: "Blocked unsupported browser URL: {{protocol}}",
       },
       routing: {
@@ -1445,6 +1447,7 @@ export const en = {
     help: {
       trigger: "Help and support",
       sectionHelp: "Help",
+      privacy: "Privacy policy",
       diagnostics: "Run diagnostics",
       shortcuts: "Keyboard shortcuts",
       reportIssue: "Report an issue",
@@ -2453,6 +2456,11 @@ export const en = {
         optional: "Optional",
         useSsl: "Use SSL",
         connectionUri: "Connection URI",
+      },
+      security: {
+        label: "Encrypt with TLS",
+        encrypted: "TLS is on. The host must accept secure connections.",
+        unencrypted: "Unencrypted. Use only on this device or a trusted private network.",
       },
       modes: {
         form: "Form",

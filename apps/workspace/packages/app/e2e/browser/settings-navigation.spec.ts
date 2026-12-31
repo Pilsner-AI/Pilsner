@@ -361,7 +361,8 @@ test.describe("Settings sidebar navigation", () => {
 
     await test.step("Form fields become a URI", async () => {
       await fillDirectHostAddress(page, "example.paseo.test", "7443");
-      await toggleDirectHostSsl(page);
+      await expectDirectHostSslEnabled(page);
+      await expect(page.getByTestId("direct-security-hint")).toContainText("TLS is on");
       await selectDirectConnectionMode(page, "URI");
       await expectDirectHostUriValue(page, "tcp://example.paseo.test:7443?ssl=true");
     });
@@ -425,12 +426,12 @@ test.describe("Settings sidebar navigation", () => {
       await expectDirectHostSslDisabled(page);
     });
 
-    await test.step("pasting https without a port defaults Port to 443", async () => {
+    await test.step("pasting a different HTTPS host defaults to 443 and clears the password", async () => {
       await pasteClipboardIntoDirectField(page, "Host", "https://tunnel.example.test");
       await expectDirectHostFormValues(page, {
         host: "tunnel.example.test",
         port: "443",
-        password: "my secret",
+        password: "",
       });
       await expectDirectHostSslEnabled(page);
     });
@@ -440,14 +441,14 @@ test.describe("Settings sidebar navigation", () => {
       await expectDirectHostFormValues(page, {
         host: "2001:1234::1",
         port: "443",
-        password: "my secret",
+        password: "",
       });
 
       await pasteIntoMiddleOfDirectHost(page, "example.com", 2, "sub:9000");
       await expectDirectHostFormValues(page, {
         host: "exsub:9000ample.com",
         port: "443",
-        password: "my secret",
+        password: "",
       });
     });
 
@@ -461,16 +462,18 @@ test.describe("Settings sidebar navigation", () => {
       await expectDirectHostSslDisabled(page);
     });
 
-    await test.step("clicking Use SSL after typing an https URL keeps SSL enabled", async () => {
+    await test.step("turning TLS off for a typed HTTPS host shows the warning", async () => {
       await expectDirectHostSslDisabled(page);
       await typeDirectHostCharacters(page, "https://typed.example.test:7443");
+      await expectDirectHostSslEnabled(page);
       await toggleDirectHostSsl(page);
       await expectDirectHostFormValues(page, {
         host: "typed.example.test",
         port: "7443",
         password: "",
       });
-      await expectDirectHostSslEnabled(page);
+      await expectDirectHostSslDisabled(page);
+      await expect(page.getByTestId("direct-security-hint")).toContainText("Unencrypted");
     });
 
     await test.step("pasting a host:port into Port fills Host and Port", async () => {

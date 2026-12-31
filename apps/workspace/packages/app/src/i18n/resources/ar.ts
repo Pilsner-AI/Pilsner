@@ -710,6 +710,7 @@ export const ar: TranslationResources = {
         browserUrl: "متصفح URL",
         enterUrl: "أدخل URL",
         openDevTools: "افتح أدوات تطوير المتصفح",
+        openSystemBrowser: "فتح الموقع في متصفح النظام",
         cancelSelector: "إلغاء محدد العنصر",
         annotateElement: "التعليق على العنصر",
         screenshotElement: "لقطة للعنصر",
@@ -732,6 +733,7 @@ export const ar: TranslationResources = {
       errors: {
         failedToLoad: "فشل تحميل الصفحة",
         invalidUrl: "متصفح غير صالح URL",
+        openSystemBrowser: "تعذر فتح الموقع في متصفح النظام",
         unsupportedProtocol: "متصفح محظور غير مدعوم URL:{{protocol}}",
       },
       routing: {
@@ -1438,6 +1440,7 @@ export const ar: TranslationResources = {
     help: {
       trigger: "المساعدة والدعم",
       sectionHelp: "المساعدة",
+      privacy: "سياسة الخصوصية",
       diagnostics: "تشغيل التشخيص",
       shortcuts: "اختصارات لوحة المفاتيح",
       reportIssue: "الإبلاغ عن مشكلة",
@@ -2408,6 +2411,11 @@ export const ar: TranslationResources = {
         optional: "خياري",
         useSsl: "استخدم طبقة المقابس الآمنة",
         connectionUri: "معرف URI للاتصال",
+      },
+      security: {
+        label: "تشفير باستخدام TLS",
+        encrypted: "TLS مفعّل. يجب أن يقبل المضيف الاتصالات الآمنة.",
+        unencrypted: "الاتصال غير مشفّر. استخدمه على هذا الجهاز أو على شبكة خاصة موثوقة فقط.",
       },
       modes: {
         form: "نموذج",

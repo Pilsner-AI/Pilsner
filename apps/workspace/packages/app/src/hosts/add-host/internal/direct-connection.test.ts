@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   canSwitchToForm,
   commitHost,
+  directUriUsesTls,
   editForm,
   editHost,
   editPort,
@@ -53,7 +54,7 @@ describe("opening Direct connection", () => {
     expect(openDirectConnection()).toEqual({
       mode: "form",
       host: "",
-      port: "6767",
+      port: "7878",
       useTls: false,
       password: "",
     });
@@ -78,7 +79,7 @@ describe("switching from Form to URI", () => {
 
   it("normalizes a pasted host:port or URL in Host", () => {
     expect(switchMode(form({ host: "myhost:7000" }), "uri")).toMatchObject({
-      uri: "tcp://myhost:7000",
+      uri: "tcp://myhost:7000?ssl=true",
     });
     expect(switchMode(form({ host: "http://myhost:7000/" }), "uri")).toMatchObject({
       uri: "tcp://myhost:7000",
@@ -94,13 +95,13 @@ describe("switching from Form to URI", () => {
   it("encodes a password with reserved characters", () => {
     const input = form({ host: "h", password: "a&b=c d" });
     const switched = switchMode(input, "uri");
-    expect(switched).toMatchObject({ uri: "tcp://h:6767?password=a%26b%3Dc+d" });
+    expect(switched).toMatchObject({ uri: "tcp://h:7878?ssl=true&password=a%26b%3Dc+d" });
     expect(switchMode(switched, "form")).toMatchObject({ password: "a&b=c d" });
   });
 
   it("keeps an invalid port as text so Connect reports it", () => {
     expect(switchMode(form({ host: "host", port: "abc" }), "uri")).toMatchObject({
-      uri: "tcp://host:abc",
+      uri: "tcp://host:abc?ssl=true",
     });
   });
 });
@@ -123,7 +124,7 @@ describe("switching from URI to Form", () => {
   it("parses a partial URI leniently", () => {
     expect(switchMode(uri("tcp://myhost"), "form")).toMatchObject({
       host: "myhost",
-      port: "6767",
+      port: "7878",
     });
     expect(switchMode(uri("myhost:70"), "form")).toMatchObject({ host: "myhost", port: "70" });
     expect(switchMode(uri("tcp://h:6767?pass"), "form")).toEqual({
@@ -181,20 +182,20 @@ describe("switching from URI to Form", () => {
 
 describe("typing in Host", () => {
   it("never hijacks manual character-by-character typing for host:port, URLs, or bare IPv6", () => {
-    for (const text of [
-      "host:7000",
-      "http://host:7000/",
-      "[::1]:7000",
-      "::1",
-      "2001:1234::1",
-      "fe80::1",
-      "tcp://h:7000?password=x",
-    ]) {
+    for (const [text, useTls] of [
+      ["host:7000", true],
+      ["http://host:7000/", false],
+      ["[::1]:7000", false],
+      ["::1", false],
+      ["2001:1234::1", true],
+      ["fe80::1", false],
+      ["tcp://h:7000?password=x", false],
+    ] as const) {
       expect(typeHost(openDirectConnection(), text)).toEqual({
         mode: "form",
         host: text,
-        port: "6767",
-        useTls: false,
+        port: "7878",
+        useTls,
         password: "",
       });
     }
@@ -205,8 +206,8 @@ describe("typing in Host", () => {
     expect(editHost(typedIpv6, "2001:1234")).toEqual({
       mode: "form",
       host: "2001:1234",
-      port: "6767",
-      useTls: false,
+      port: "7878",
+      useTls: true,
       password: "",
     });
 
@@ -214,7 +215,7 @@ describe("typing in Host", () => {
     expect(editHost(typedUrl, "http://sub.example.com")).toEqual({
       mode: "form",
       host: "http://sub.example.com",
-      port: "6767",
+      port: "7878",
       useTls: false,
       password: "",
     });
@@ -223,8 +224,8 @@ describe("typing in Host", () => {
     expect(editHost(typedHostPort, "my-example.com:6768")).toEqual({
       mode: "form",
       host: "my-example.com:6768",
-      port: "6767",
-      useTls: false,
+      port: "7878",
+      useTls: true,
       password: "",
     });
   });
@@ -241,14 +242,14 @@ describe("typing in Host", () => {
       mode: "form",
       host: "100.91.42.18",
       port: "6767",
-      useTls: false,
+      useTls: true,
       password: "",
     });
     expect(editHost(openDirectConnection(), "hetzner.tail8a2f.ts.net:6768")).toEqual({
       mode: "form",
       host: "hetzner.tail8a2f.ts.net",
       port: "6768",
-      useTls: false,
+      useTls: true,
       password: "",
     });
     expect(editHost(openDirectConnection(), "[::1]:6768")).toEqual({
@@ -295,7 +296,7 @@ describe("typing in Host", () => {
     });
   });
 
-  it("preserves unspecified fields and updates specified fields on paste", () => {
+  it("applies pasted settings without carrying a password across destinations", () => {
     const existing = form({
       host: "oldhost",
       port: "7000",
@@ -303,22 +304,22 @@ describe("typing in Host", () => {
       password: "saved-password",
     });
 
-    // host:port without scheme or password preserves SSL and password
+    // An unspecified scheme uses the new host default.
     expect(pasteDirectConnection(existing, "localhost:6768")).toEqual({
       mode: "form",
       host: "localhost",
       port: "6768",
-      useTls: true,
-      password: "saved-password",
+      useTls: false,
+      password: "",
     });
 
-    // http:// explicitly disables SSL while keeping password
+    // An explicit HTTP scheme does not carry over credentials either.
     expect(pasteDirectConnection(existing, "http://localhost:6768")).toEqual({
       mode: "form",
       host: "localhost",
       port: "6768",
       useTls: false,
-      password: "saved-password",
+      password: "",
     });
 
     // tcp:// without port or password keeps current port, clears stale password, and sets SSL from ?ssl=
@@ -349,6 +350,24 @@ describe("typing in Host", () => {
     });
   });
 
+  it("binds form passwords to their host, port and minimum transport security", () => {
+    const secure = form({ host: "work.example", port: "7878", password: "fixture" });
+    for (const edited of [
+      editHost(secure, "other.example", { allowSmartPaste: false }),
+      editHost(secure, "other.example:7878"),
+      editPort(secure, "different.example:7878"),
+      editPort(secure, "7443"),
+      editForm(secure, { useTls: false }),
+    ]) {
+      expect(edited).toMatchObject({ password: "" });
+      expect(resolveConnection(edited, LABELS)).not.toHaveProperty("password");
+    }
+    expect(editHost(secure, "WORK.EXAMPLE:7878")).toMatchObject({ password: "fixture" });
+    expect(editHost(secure, "tcp://new.example:7878?ssl=true&password=next")).toMatchObject({
+      password: "next",
+    });
+  });
+
   it("uses native selection range to distinguish full replacements from partial pastes", () => {
     const existingDomain = form({ host: "home.example.test", port: "6767" });
     expect(
@@ -372,7 +391,7 @@ describe("typing in Host", () => {
       mode: "form",
       host: "https://new.example.test",
       port: "6767",
-      useTls: false,
+      useTls: true,
       password: "",
     });
 
@@ -490,7 +509,7 @@ describe("typing in Host", () => {
       mode: "form",
       host: "100.91.42.18",
       port: "6767",
-      useTls: false,
+      useTls: true,
       password: "",
     });
     expect(editPort(openDirectConnection(), "https://myhost.ts.net:7443")).toEqual({
@@ -517,7 +536,7 @@ describe("typing in Host", () => {
     expect(editHost(openDirectConnection(), "localhost:70000")).toMatchObject({
       mode: "form",
       host: "localhost:70000",
-      port: "6767",
+      port: "7878",
     });
   });
 
@@ -550,6 +569,8 @@ describe("password prompt", () => {
       prompt: { host: "h:7000", password: "pw" },
     });
     expect(editUri(prompted, "tcp://h:70")).toMatchObject({ prompt: null });
+    const secured = editUri(prompted, "tcp://h:7000?ssl=true");
+    expect(editUri(secured, "tcp://h:7000")).toMatchObject({ prompt: null });
   });
 
   it("keeps the prompt while the URI is incomplete", () => {
@@ -636,5 +657,48 @@ describe("resolving the connection", () => {
     expect(uriHostLabel(relayWithPassword)).toBe("srv_abc");
     expect(uriHostLabel(OFFER_LINK)).toBe("srv_offer");
     expect(uriHostLabel("relay://invalid?password=top-secret")).toBeNull();
+  });
+});
+
+describe("transport defaults for a new direct connection", () => {
+  it.each([
+    ["service.example.test", true],
+    ["203.0.113.5", true],
+    ["010.0.0.1", true],
+    ["100.91.42.18", true],
+    ["[2001:db8::1]", true],
+    ["localhost", false],
+    ["192.168.0.40", false],
+    ["172.31.10.5", false],
+    ["172.32.10.5", true],
+    ["studio.local", false],
+    ["[fc00::1]", false],
+  ])("uses the expected transport for %s", (host, useTls) => {
+    const input = typeHost(openDirectConnection(), host);
+    expect(input).toMatchObject({ useTls });
+    expect(resolveConnection(input, LABELS)).toMatchObject({ useTls });
+  });
+
+  it("preserves deliberate choices for the same host, without carrying them to a new host", () => {
+    const plain = editForm(form({ host: "a.example.test" }), { useTls: false });
+    expect(resolveConnection(editPort(plain, "7443"), LABELS)).toMatchObject({ useTls: false });
+    expect(resolveConnection(editHost(plain, "b.example.test"), LABELS)).toMatchObject({ useTls: true });
+    expect(resolveConnection(pasteDirectConnection(plain, "b.example.test:7878")!, LABELS))
+      .toMatchObject({ useTls: true });
+  });
+
+  it("honors explicit WebSocket schemes and identifies deliberately unencrypted legacy tcp URIs", () => {
+    for (const [address, useTls] of [
+      ["ws://service.example.test:7878", false],
+      ["wss://192.168.0.40:7878", true],
+    ] as const) {
+      const input = pasteDirectConnection(openDirectConnection(), address)!;
+      expect(resolveConnection(input, LABELS)).toMatchObject({ useTls });
+    }
+    const legacy = "tcp://service.example.test:7878";
+    expect(directUriUsesTls(legacy)).toBe(false);
+    expect(resolveConnection(uri(legacy), LABELS)).toMatchObject({ useTls: false });
+    expect(directUriUsesTls(legacy + "?ssl=true")).toBe(true);
+    expect(directUriUsesTls(RELAY_LINK)).toBeNull();
   });
 });

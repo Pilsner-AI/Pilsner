@@ -5,6 +5,7 @@ import { StyleSheet } from "react-native-unistyles";
 import BookOpen from "lucide-react-native/icons/book-open";
 import LifeBuoy from "lucide-react-native/icons/life-buoy";
 import MessageSquare from "lucide-react-native/icons/message-square";
+import ShieldCheck from "lucide-react-native/icons/shield-check";
 import { Button } from "@/components/ui/button";
 import { openExternalUrl } from "@/utils/open-external-url";
 import { PILSNER_LINKS } from "@/utils/pilsner-links";
@@ -13,6 +14,7 @@ const links = [
   { name: "documentation", icon: BookOpen },
   { name: "support", icon: LifeBuoy },
   { name: "feedback", icon: MessageSquare },
+  { name: "privacy", icon: ShieldCheck },
 ] as const;
 
 export function CommunityLinks() {
