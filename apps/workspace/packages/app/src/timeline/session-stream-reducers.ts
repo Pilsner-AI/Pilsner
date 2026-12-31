@@ -1602,12 +1602,13 @@ export function processTimelineResponse(
   );
   sideEffects.push(...timelineResult.sideEffects);
 
-  // A gap recovery can be the first delivery of an unfinished reply.
-  // Never move history for a partial page or over a newer live overlay.
+  // An unchanged coverage cursor does not tell us whether the latest cached reply is live.
+  // Promote only the exact frontier the host marks, without replacing the rest of the page.
   const live = payload.pilsnerLiveAssistantSeq;
   const last = nextTail.at(-1);
+  let promotedLiveAssistant = false;
   if (
-    live !== undefined && !discard && payload.direction !== "before" && !payload.hasNewer &&
+    live !== undefined && payload.direction !== "before" && !payload.hasNewer &&
     nextHead.length === 0 && last?.kind === "assistant_message" &&
     payload.window.maxSeq === live && payload.endCursor?.seq === live &&
     nextCursor?.epoch === payload.epoch && nextCursor.endSeq === live &&
@@ -1615,6 +1616,7 @@ export function processTimelineResponse(
   ) {
     nextHead = [last];
     nextTail = nextTail.slice(0, -1);
+    promotedLiveAssistant = true;
   }
 
   // ------------------------------------------------------------------
@@ -1639,7 +1641,7 @@ export function processTimelineResponse(
     timelineResponseComplete;
 
   const initResolution: "resolve" | "reject" | null = shouldResolveDeferredInit ? "resolve" : null;
-  const commit = discard ? "discard" : "apply";
+  const commit = discard && !promotedLiveAssistant ? "discard" : "apply";
 
   return {
     commit,

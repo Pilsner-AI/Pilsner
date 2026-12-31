@@ -2,14 +2,16 @@
 
 Beta downloads are prereleases until the Community qualification record is complete.
 
-## 0.2.0-beta.3 - 2026-12-27
+## 0.2.0-beta.4 - 2026-12-30
 
-- Publish the corrected Linux beta archive from the Rust release build
+- Install the Linux x86-64 host and its browser workspace from one archive
+- Reload a conversation mid-reply without losing formatting or code blocks
 - Open a registered Git worktree, compare local branches with their remote, or start from a pull request
 - Keep a saved conversation when its first prompt fails, then retry from the chat
 
 ### Security
 
+- Update the archive and path matching dependencies used by the workspace
 - Review the exact commit and approve setup before a pull request workspace can run its first script
 - Limit subfolder diffs to the registered directory, including when a rename crosses that boundary
 
@@ -21,6 +23,7 @@ Beta downloads are prereleases until the Community qualification record is compl
 
 ### Improved
 
+- Refresh the browser editor and Node build tools
 - Refresh changed diff bodies without resending every file in a large review
 - Keep the Android Explorer width when reopening a workspace or unfolding a device
 

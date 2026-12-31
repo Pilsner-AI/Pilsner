@@ -1716,7 +1716,7 @@ describe("the turn footer changes together with its messages", () => {
     return createOwner({
       readTimeline: async () => ({
         agentId: AGENT_ID,
-        items: [item("reply-1", "Half", 4)],
+        items: [{ ...item("reply-1", "Half", 4), turnId: "turn-1" }],
         range: { epoch: "epoch-1", startSeq: 1, endSeq: 4 },
         hasOlder: false,
         ...(unsettledTurn ? { unsettledTurn } : {}),
@@ -1737,6 +1737,34 @@ describe("the turn footer changes together with its messages", () => {
     expect(timerStart()).toEqual(OPEN_TURN.startedAt);
     owner.applyTimelineResponse(catchUpPage({ replyThroughSeq: 8, reply: "Done." }));
     expect(footer()).toBe("settled");
+    owner.dispose();
+  });
+
+  it("first paint from cache: an authoritative live frontier wins over the earlier idle snapshot", async () => {
+    const owner = paintChat({ turnId: "turn-1", startedAt: OPEN_TURN.startedAt });
+    owner.replaceVisibleAgentIds("test", [AGENT_ID]);
+    await expect.poll(() => replies()).toEqual(["Half"]);
+    const cursor = { epoch: "epoch-1", seq: 4 };
+    const page = catchUpPage({ replyThroughSeq: 4, reply: "Half" });
+    owner.applyTimelineResponse({
+      ...page,
+      direction: "tail",
+      startCursor: cursor,
+      endCursor: cursor,
+      pilsnerLiveAssistantSeq: 4,
+      entries: page.entries.map((entry) => ({
+        ...entry,
+        seqStart: 4,
+        sourceSeqRanges: [{ startSeq: 4, endSeq: 4 }],
+        turnId: "turn-1",
+      })),
+    });
+
+    const session = useSessionStore.getState().sessions[SERVER_ID];
+    expect(session?.agentStreamHead.get(AGENT_ID)).toMatchObject([
+      { kind: "assistant_message", text: "Half", turnId: "turn-1" },
+    ]);
+    expect(replies()).toEqual(["Half"]);
     owner.dispose();
   });
 

@@ -495,6 +495,39 @@ describe("processTimelineResponse", () => {
     expect(result.sideEffects).toEqual([{ type: "flush_pending_updates" }]);
   });
 
+  it("recovers a live assistant row even when the resume page adds no sequence coverage", () => {
+    const payload: ProcessTimelineResponseInput["payload"] = {
+      ...baseTimelineInput.payload,
+      direction: "tail",
+      window: { minSeq: 1, maxSeq: 10, nextSeq: 11 },
+      startCursor: { seq: 1 },
+      endCursor: { seq: 10 },
+      entries: [makeTimelineEntry(10, "**Bold")],
+      pilsnerLiveAssistantSeq: 10,
+    };
+    const settled = processTimelineResponse({
+      ...baseTimelineInput,
+      payload: { ...payload, pilsnerLiveAssistantSeq: undefined },
+    });
+    const input = {
+      ...baseTimelineInput,
+      currentTail: settled.tail,
+      currentCursor: settled.cursor ?? undefined,
+    };
+    const recovered = processTimelineResponse({ ...input, payload });
+    expect(recovered.commit).toBe("apply");
+    expect(recovered.cursorChanged).toBe(false);
+    expect(recovered.tail).toEqual([]);
+    expect(recovered.head).toEqual(settled.tail);
+
+    for (const change of [{ pilsnerLiveAssistantSeq: undefined }, { pilsnerLiveAssistantSeq: 9 }, { hasNewer: true }]) {
+      const unchanged = processTimelineResponse({ ...input, payload: { ...payload, ...change } });
+      expect(unchanged.commit).toBe("discard");
+      expect(unchanged.head).toHaveLength(0);
+      expect(unchanged.tail).toBe(settled.tail);
+    }
+  });
+
   it("atomically replaces history when a resume tail leaves a middle gap", () => {
     const result = processTimelineResponse({
       ...baseTimelineInput,
