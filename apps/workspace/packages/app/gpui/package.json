@@ -8,7 +8,10 @@
   },
   "overrides": {
     "css-select@^5": "7.0.0",
-    "domutils@^4": "4.1.0"
+    "domutils@^4": "4.1.0",
+    "js-yaml@^4": "4.3.3",
+    "ws@^6": "6.2.9",
+    "ws@^7": "7.5.16"
   },
   "dependencies": {
     "@formatjs/intl-datetimeformat": "7.9.0",

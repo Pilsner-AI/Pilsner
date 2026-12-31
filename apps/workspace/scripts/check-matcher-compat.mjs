@@ -36,7 +36,7 @@ const additionalConfigs = [jestConfig, easConfig, expoConfig, cacheConfig];
 for (const load of [plugins, config, fingerprint, legacyMetro, expoModules, ...additionalConfigs,
   parent(jestConfig, "@expo/config-plugins"), parent(easConfig, "@expo/config-plugins"),
   parent(eas, "@expo/config-plugins")]) {
-  checkVersion(load, "glob", "14.0.9");
+  checkVersion(load, "glob", "15.0.14");
 }
 for (const load of [fingerprint, builder, universal, eslint, oclif]) {
   checkVersion(load, "minimatch", "11.0.31");

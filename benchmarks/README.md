@@ -186,7 +186,9 @@ and server packages for these frozen releases:
 | 0.21.3 | `78ce8ef31e010c3aaa8045b946b644d2a57e6db1` |
 | 0.20.1 | `ccec0727196aa4790a681349656ac01bdd51100e` |
 
-The current package fixtures use the `patched-transport-3` dependency track.
+The current package fixtures use the `patched-transport-4` dependency track.
+Both pinned references now use ws 8.23.4. Keep measurements from earlier
+tracks separate from new runs.
 They preserve the published Paseo and OpenCode SDK tarballs. The wrappers
 update the HTTP, WebSocket, MCP, Markdown, identity and utility dependencies.
 The runner checks actual resolution from the SDK and server, including
