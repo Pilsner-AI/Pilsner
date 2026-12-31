@@ -1,5 +1,13 @@
 # Workspace configuration
 
+Open **Project settings** for the project you want to change. Review the
+worktree setup commands and named scripts there, then save. Saving the
+configuration does not run setup. To test a setup change, commit it to
+the starting branch and create a new worktree from that branch. Use
+**Workspace scripts** to run a named task in an existing checkout.
+
+## Configure the file directly
+
 Put `pilsner.json` at the workspace root. Pilsner also reads `paseo.json` when
 there is no `pilsner.json`. If both files are present, `pilsner.json` supplies
 the entire configuration and the inventory reports a conflict. A malformed
