@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { defaultHostAppearance } from "@/hosts/appearance";
 import { parseHostTarget } from "@getpaseo/protocol/host-target";
+import { buildDaemonWebSocketUrl } from "@getpaseo/protocol/daemon-endpoints";
 import {
   createRemoteSshHostConnection,
   hostConnectionUri,
@@ -56,6 +57,38 @@ describe("orderHostsLocalFirst", () => {
 });
 
 describe("normalizeStoredHostProfile", () => {
+  it.each(["127.0.0.1:43171", "[::1]:43171", "localhost:43171"])(
+    "reconnects to the same TLS address and port after restoring %s",
+    (endpoint) => {
+      const connection = {
+        id: `direct:${endpoint}`,
+        type: "directTcp",
+        endpoint,
+        useTls: true,
+      } as const;
+      const host: HostProfile = {
+        ...makeHost("srv_tls"),
+        connections: [connection],
+        preferredConnectionId: connection.id,
+      };
+      const persisted = JSON.parse(
+        JSON.stringify(
+          writeHostRegistry([host], { hosts: [], connectionsByServerId: new Map() }),
+        ),
+      );
+      const restored = readHostRegistry(persisted).hosts[0];
+      expect(restored.preferredConnectionId).toBe(connection.id);
+      const restoredConnection = restored.connections[0];
+      expect(restoredConnection).toEqual(connection);
+      if (restoredConnection.type !== "directTcp") throw new Error("Expected direct TCP");
+      expect(
+        buildDaemonWebSocketUrl(restoredConnection.endpoint, {
+          useTls: restoredConnection.useTls ?? false,
+        }),
+      ).toBe(`wss://${endpoint}/ws`);
+    },
+  );
+
   it("loads direct TCP connections stored before TLS and password fields existed", () => {
     const profile = normalizeStoredHostProfile({
       serverId: "srv_old",

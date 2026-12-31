@@ -2,39 +2,33 @@
 
 Beta downloads are prereleases until the Community qualification record is complete.
 
-## 0.2.0-beta.4 - 2026-12-30
+## 0.2.0-beta.5 - 2026-12-31
 
-- Choose the Linux x86-64 or ARM64 archive for your host. Both include the browser workspace and require glibc 2.39 or newer
-- Reload a conversation mid-reply without losing formatting or code blocks
-- Open a registered Git worktree, compare local branches with their remote, or start from a pull request
-- Keep a saved conversation when its first prompt fails, then retry from the chat
+- Direct a swarm from the workspace menu and review what each agent did before the next step starts
+- Run an experiment on a connected machine, compare results and decide which measurements to keep
+- Dispatch a pinned measurement or agent request to a paired host with explicit permission from both sides
 
 ### Security
 
-- Update the archive and path matching dependencies used by the workspace
-- Review the exact commit and approve setup before a pull request workspace can run its first script
-- Limit subfolder diffs to the registered directory, including when a rename crosses that boundary
+- Prefer TLS for new public host connections and clear the entered password if the destination changes or encryption is disabled
+- Update WebSocket, YAML and file matching dependencies
 
 ### Added
 
-- Opt in to a fresh continuation prompt after a confirmed graceful Codex interruption on a trusted local Unix host
-- Automatically archive a clean, idle checkout after its exact pull request head merges, with manual restore
-- Pin a Hub trigger to the worker settings and revision validated when you deployed it
+- Set time, provider cost and concurrency limits in the visual workflow editor
+- Keep evidence with each attempt and record a reason when overriding a blocking evaluation
+- Review queued work, experiment results and agent requests across hosts in Needs you
 
 ### Improved
 
-- Refresh the browser editor and Node build tools
-- Refresh changed diff bodies without resending every file in a large review
-- Keep the Android Explorer width when reopening a workspace or unfolding a device
+- Reconnect to an existing run after an outage and check its receipt before retrying
+- Start new databases on the current schema while retaining upgrade and backup recovery for earlier betas
+- Follow step-by-step guides for Swarms and Research, with terminal commands available separately
 
 ### Fixed
 
-- Keep terminal and chat drafts separate when switching launch modes
-- Refresh paired host capabilities after restart and keep cached usage scoped to the active session
-- Keep pairing QR tiles inside narrow mobile sheets
-- Make Metro lazy-chunk warmup tolerate optional source-only routes
-- Increase the CLI Tokio worker stack for nested agent and worktree launches
-- Align the burst-stream regression fixture with terminal-frame normalization
+- Keep a captured photo with its original draft when you switch workspaces
+- Refuse a stale provider switch if the conversation changes while an attachment uploads
 
 ## 0.1.0 - 2026-12-25
 

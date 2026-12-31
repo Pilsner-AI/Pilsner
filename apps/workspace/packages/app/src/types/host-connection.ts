@@ -595,7 +595,9 @@ function normalizeStoredConnection(connection: StoredHostConnection): HostConnec
   if (connection.type === "routed") return connection;
   if (connection.type === "directTcp") {
     try {
-      const endpoint = normalizeLoopbackToLocalhost(normalizeHostPort(connection.endpoint));
+      const address = normalizeHostPort(connection.endpoint);
+      // TLS certificates identify the address used to connect, including loopback IPs.
+      const endpoint = connection.useTls ? address : normalizeLoopbackToLocalhost(address);
       const parsed = DirectTcpHostConnectionSchema.parse({
         id: `direct:${endpoint}`,
         type: "directTcp",
