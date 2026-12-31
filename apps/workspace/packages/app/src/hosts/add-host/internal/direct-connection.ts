@@ -44,6 +44,38 @@ export type ResolvedDirectConnection =
 
 const DEFAULT_PORT = "7878";
 
+/** Only recognizable local addresses default to plain WebSocket. Never infer locality from DNS. */
+function defaultTlsForHost(host: string): boolean {
+  const name = host.toLowerCase().replace(/\.$/, "");
+  if (!name || name === "localhost" || name.endsWith(".localhost") || name.endsWith(".local")) {
+    return false;
+  }
+  if (name.includes(":")) {
+    try {
+      const ipv6 = new URL(`http://[${name}]/`).hostname.replace(/^\[|\]$/g, "");
+      return ipv6 !== "::1" && !/^(?:f[cd][\da-f]{2}|fe[89ab][\da-f]):/.test(ipv6);
+    } catch {
+      return true;
+    }
+  }
+  if (!/^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/.test(name)) return true;
+  const [a, b, ...rest] = name.split(".").map(Number);
+  if ([a, b, ...rest].some((part) => part > 255)) return true;
+  return !(
+    a === 127 || a === 10 ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 169 && b === 254)
+  );
+}
+
+function tlsForFormAddress(input: DirectConnectionForm, host: string, explicit?: boolean): boolean {
+  if (explicit !== undefined) return explicit;
+  const previous = parseDirectConnectionAddress(input.host);
+  // A plain-WebSocket choice for one host must not carry over to another address.
+  return previous.host.toLowerCase() === host.toLowerCase() ? input.useTls : defaultTlsForHost(host);
+}
+
 export function openDirectConnection(): DirectConnectionForm {
   return { mode: "form", host: "", port: DEFAULT_PORT, useTls: false, password: "" };
 }
@@ -77,12 +109,28 @@ function commitDirectFormHost(input: DirectConnectionForm): DirectConnectionForm
   return committed && committed.mode === "form" ? committed : input;
 }
 
+function updateForm(
+  input: DirectConnectionForm,
+  fields: Partial<Omit<DirectConnectionForm, "mode">>,
+): DirectConnectionForm {
+  const next = { ...input, ...fields };
+  if (!input.password || fields.password !== undefined) return next;
+  // A password supplied for one destination must not follow an address edit or TLS downgrade.
+  const from = resolveDirectHostDraft(input);
+  const to = resolveDirectHostDraft(next);
+  if (from.host.toLowerCase() !== to.host.toLowerCase() || from.port !== to.port ||
+      (from.useTls && !to.useTls)) {
+    next.password = "";
+  }
+  return next;
+}
+
 export function editForm(
   input: DirectConnectionInput,
   fields: Partial<Omit<DirectConnectionForm, "mode" | "host">>,
 ): DirectConnectionInput {
   if (input.mode !== "form") return input;
-  return { ...commitDirectFormHost(input), ...fields };
+  return updateForm(commitDirectFormHost(input), fields);
 }
 
 /**
@@ -97,13 +145,12 @@ export function pasteDirectConnection(
   if (isPairingLink(text)) return { mode: "uri", uri: text.trim(), prompt: null };
   const parsed = parseDirectConnectionPaste(text);
   if (!parsed) return null;
-  return {
-    ...input,
+  return updateForm(input, {
     host: parsed.host,
     ...(parsed.port !== undefined ? { port: parsed.port } : {}),
-    ...(parsed.useTls !== undefined ? { useTls: parsed.useTls } : {}),
+    useTls: tlsForFormAddress(input, parsed.host, parsed.useTls),
     ...(parsed.password !== undefined ? { password: parsed.password } : {}),
-  };
+  });
 }
 
 export interface TextSelection {
@@ -134,7 +181,13 @@ export function editHost(
     const pasted = pasteDirectConnection(input, text);
     if (pasted) return pasted;
   }
-  return { ...input, host: text };
+  const address = parseDirectConnectionAddress(text);
+  const previous = parseDirectConnectionAddress(input.host);
+  const explicit = resolveDirectSchemeTls(address.scheme, address.sslParam);
+  const useTls = explicit ?? (previous.scheme || previous.sslParam !== null
+    ? defaultTlsForHost(address.host)
+    : tlsForFormAddress(input, address.host));
+  return updateForm(input, { host: text, useTls });
 }
 
 /** Updates Port in Form mode, smart-filling when a full host:port or URI is pasted into Port. */
@@ -151,14 +204,15 @@ export function editPort(
     const pasted = pasteDirectConnection(input, text);
     if (pasted) return pasted;
   }
-  return { ...commitDirectFormHost(input), port: text };
+  return updateForm(commitDirectFormHost(input), { port: text });
 }
 
 /** Editing the URI to point at another host drops the password typed for the previous one. */
 export function editUri(input: DirectConnectionInput, text: string): DirectConnectionInput {
   if (input.mode !== "uri") return input;
   const target = uriHostLabel(text);
-  const prompt = input.prompt && target && target !== input.prompt.host ? null : input.prompt;
+  const lostTls = directUriUsesTls(input.uri) === true && directUriUsesTls(text) !== true;
+  const prompt = input.prompt && (lostTls || (target && target !== input.prompt.host)) ? null : input.prompt;
   return { mode: "uri", uri: text, prompt };
 }
 
@@ -281,9 +335,17 @@ function uriToForm(uri: string): DirectConnectionForm {
     mode: "form",
     host: address.host,
     port,
-    useTls: resolveDirectSchemeTls(address.scheme, address.sslParam) ?? false,
+    useTls: resolveDirectSchemeTls(address.scheme, address.sslParam) ?? defaultTlsForHost(address.host),
     password: address.password ?? "",
   };
+}
+
+export function directUriUsesTls(uri: string): boolean | null {
+  try {
+    return parseConnectionUri(uri).useTls;
+  } catch {
+    return null;
+  }
 }
 
 export function uriHostLabel(uri: string): string | null {

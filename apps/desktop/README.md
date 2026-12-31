@@ -1,5 +1,28 @@
 # Pilsner desktop
 
+## Connect to a host
+
+In **Direct connection**, enter the host and port. For a public address,
+keep **Encrypt with TLS** on. If Pilsner shows **Unencrypted**, check the
+address and the host's TLS settings before sending a password. Changing
+the host or port, or turning off TLS, clears the previous password.
+Existing saved connections keep their settings.
+
+## Use a passkey on a website
+
+In the desktop **Browser**, use a local tab and open the site's HTTPS
+address. Choose the site's passkey sign-in option. Check the site name
+in the account chooser, then select your account and follow the
+authenticator prompt. Cancel returns you to the site without choosing a
+credential.
+
+If your passkey is only available in another browser, choose **Open site
+in system browser**. This opens the site's origin without copying a private
+link, a sign-in token or the tab's session. Sign in again there. The
+desktop browser pane is separate from the web and mobile clients.
+
+## Build from source
+
 Build the shared Rust engine addon and export the existing workspace renderer
 from the repository root after installing the workspace dependencies:
 

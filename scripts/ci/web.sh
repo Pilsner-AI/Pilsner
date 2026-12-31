@@ -61,6 +61,7 @@ case "$mode" in
                     src/components/markdown/streaming-rust.test.ts \
                     src/devices/paired-host-join-scanner.test.tsx src/devices/pilsner-pairing-invitation.test.ts \
                     src/devices/native-relay-access.test.tsx \
+                    src/hosts/add-host/internal/direct-connection.test.ts src/components/direct-connection-host.test.ts \
                     src/timeline/session-stream-reducers.test.ts src/timeline/viewed-timeline-sync.test.ts \
                     src/screens/settings/daemon-lifecycle.test.ts
             PILSNER_BROWSER_PATH=/usr/bin/chromium \
@@ -70,7 +71,8 @@ case "$mode" in
                     src/terminal/runtime/terminal-resize-repro.browser.test.ts
         )
         npm --prefix apps/workspace run build:desktop-main
-        node --test apps/desktop/scripts/test-stdio-bridge.cjs apps/desktop/scripts/test-renderer.cjs
+        node --test apps/desktop/scripts/test-stdio-bridge.cjs apps/desktop/scripts/test-renderer.cjs \
+            apps/desktop/scripts/test-browser-passkeys.cjs
         node apps/desktop/scripts/test-engine.cjs apps/desktop/resources/pilsner-client-engine.node \
             apps/workspace/packages/app/dist/pilsner-engine.wasm
         node apps/workspace/scripts/smoke-web.mjs

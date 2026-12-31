@@ -364,11 +364,11 @@ test("Add host draws its text fields as bordered inputs", async ({ page }) => {
   });
 });
 
-test("Space toggles the focused Use SSL checkbox in the direct host form", async ({ page }) => {
+test("Space toggles the focused TLS checkbox in the direct host form", async ({ page }) => {
   await gotoAppShell(page);
   await openSidebarAddHost(page);
   await selectHostConnectionType(page, "direct");
-  const checkbox = page.getByRole("checkbox", { name: "Use SSL", exact: true });
+  const checkbox = page.getByRole("checkbox", { name: "Encrypt with TLS", exact: true });
   const initial = await checkbox.isChecked();
   await checkbox.focus();
   await checkbox.press("Space");

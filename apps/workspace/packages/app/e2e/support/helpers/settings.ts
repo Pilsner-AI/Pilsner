@@ -531,7 +531,7 @@ export async function expectDirectHostFormValues(
 }
 
 export async function expectDirectHostSslEnabled(page: Page): Promise<void> {
-  await expect(page.getByRole("checkbox", { name: "Use SSL", exact: true })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Encrypt with TLS", exact: true })).toBeChecked();
   await expect(page.getByTestId("direct-ssl-toggle-checked")).toBeVisible();
 }
 
@@ -585,11 +585,11 @@ export async function pasteIntoMiddleOfDirectHost(
 }
 
 export async function toggleDirectHostSsl(page: Page): Promise<void> {
-  await page.getByRole("checkbox", { name: "Use SSL", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Encrypt with TLS", exact: true }).click();
 }
 
 export async function expectDirectHostSslDisabled(page: Page): Promise<void> {
-  await expect(page.getByRole("checkbox", { name: "Use SSL", exact: true })).not.toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Encrypt with TLS", exact: true })).not.toBeChecked();
   await expect(page.getByTestId("direct-ssl-toggle-checked")).toHaveCount(0);
 }
 

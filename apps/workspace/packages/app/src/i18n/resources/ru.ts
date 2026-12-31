@@ -715,6 +715,7 @@ export const ru: TranslationResources = {
         browserUrl: "URL браузера",
         enterUrl: "Введите URL",
         openDevTools: "Открыть инструменты разработчика браузера",
+        openSystemBrowser: "Открыть сайт в системном браузере",
         cancelSelector: "Отменить выбор элемента",
         annotateElement: "Добавить примечание к элементу",
         screenshotElement: "Сделать снимок элемента",
@@ -737,6 +738,7 @@ export const ru: TranslationResources = {
       errors: {
         failedToLoad: "Не удалось загрузить страницу",
         invalidUrl: "Недопустимый URL браузера",
+        openSystemBrowser: "Не удалось открыть сайт в системном браузере",
         unsupportedProtocol:
           "URL браузера с неподдерживаемым протоколом заблокирован: {{protocol}}",
       },
@@ -1453,6 +1455,7 @@ export const ru: TranslationResources = {
     help: {
       trigger: "Помощь и поддержка",
       sectionHelp: "Помощь",
+      privacy: "Политика конфиденциальности",
       diagnostics: "Запустить диагностику",
       shortcuts: "Сочетания клавиш",
       reportIssue: "Сообщить о проблеме",
@@ -2437,6 +2440,11 @@ export const ru: TranslationResources = {
         optional: "Необязательно",
         useSsl: "Использовать SSL",
         connectionUri: "URI подключения",
+      },
+      security: {
+        label: "Шифровать с помощью TLS",
+        encrypted: "TLS включён. Хост должен принимать защищённые подключения.",
+        unencrypted: "Без шифрования. Используйте только на этом устройстве или в доверенной частной сети.",
       },
       modes: {
         form: "Форма",

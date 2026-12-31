@@ -714,6 +714,7 @@ export const ptBR: TranslationResources = {
         browserUrl: "URL do navegador",
         enterUrl: "Inserir URL",
         openDevTools: "Abrir ferramentas de desenvolvedor do navegador",
+        openSystemBrowser: "Abrir site no navegador do sistema",
         cancelSelector: "Cancelar seletor de elemento",
         annotateElement: "Anotar elemento",
         screenshotElement: "Capturar elemento",
@@ -736,6 +737,7 @@ export const ptBR: TranslationResources = {
       errors: {
         failedToLoad: "Falha ao carregar página",
         invalidUrl: "URL de navegador inválida",
+        openSystemBrowser: "Não foi possível abrir o site no navegador do sistema",
         unsupportedProtocol: "URL de navegador sem suporte bloqueada: {{protocol}}",
       },
       routing: {
@@ -1460,6 +1462,7 @@ export const ptBR: TranslationResources = {
     help: {
       trigger: "Ajuda e suporte",
       sectionHelp: "Ajuda",
+      privacy: "Política de privacidade",
       diagnostics: "Executar diagnóstico",
       shortcuts: "Atalhos de teclado",
       reportIssue: "Relatar um problema",
@@ -2432,6 +2435,11 @@ export const ptBR: TranslationResources = {
         optional: "Opcional",
         useSsl: "Usar SSL",
         connectionUri: "URI da conexão",
+      },
+      security: {
+        label: "Criptografar com TLS",
+        encrypted: "O TLS está ativado. O host precisa aceitar conexões seguras.",
+        unencrypted: "Sem criptografia. Use apenas neste dispositivo ou em uma rede privada confiável.",
       },
       modes: {
         form: "Formulário",

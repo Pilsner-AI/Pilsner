@@ -715,6 +715,7 @@ export const ja: TranslationResources = {
         browserUrl: "ブラウザURL",
         enterUrl: "URLを入力",
         openDevTools: "ブラウザ開発ツールを開く",
+        openSystemBrowser: "システムブラウザーでサイトを開く",
         cancelSelector: "要素セレクターをキャンセル",
         annotateElement: "要素に注釈を付ける",
         screenshotElement: "要素のスクリーンショット",
@@ -737,6 +738,7 @@ export const ja: TranslationResources = {
       errors: {
         failedToLoad: "ページの読み込みに失敗しました",
         invalidUrl: "無効なブラウザURL",
+        openSystemBrowser: "システムブラウザーでサイトを開けませんでした",
         unsupportedProtocol: "サポートされていないブラウザURLをブロック: {{protocol}}",
       },
       routing: {
@@ -1447,6 +1449,7 @@ export const ja: TranslationResources = {
     help: {
       trigger: "ヘルプとサポート",
       sectionHelp: "ヘルプ",
+      privacy: "プライバシーポリシー",
       diagnostics: "診断を実行",
       shortcuts: "キーボードショートカット",
       reportIssue: "問題を報告",
@@ -2413,6 +2416,11 @@ export const ja: TranslationResources = {
         optional: "任意",
         useSsl: "SSLを使用",
         connectionUri: "接続URI",
+      },
+      security: {
+        label: "TLS で暗号化",
+        encrypted: "TLS はオンです。ホストは安全な接続に対応している必要があります。",
+        unencrypted: "暗号化されていません。このデバイスまたは信頼できるプライベートネットワークでのみ使用してください。",
       },
       modes: {
         form: "フォーム",

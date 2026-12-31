@@ -19,6 +19,7 @@ import {
 const SUPPORT_DESTINATION = /^https:\/\/pilsner\.app\/contact#support$/;
 const FEEDBACK_DESTINATION = /^https:\/\/pilsner\.app\/contact#feedback$/;
 const DOCS_DESTINATION = /^https:\/\/pilsner\.app\/docs$/;
+const PRIVACY_DESTINATION = /^https:\/\/pilsner\.app\/privacy$/;
 const CHANGELOG_DESTINATION = /^https:\/\/pilsner\.app\/changelog$/;
 // The name and the version are separate cells of a key/value row, so they meet with no space
 // between them in the row's text content.
@@ -161,6 +162,7 @@ test("keeps diagnostics available from Settings after globalizing the sheet", as
   await expectExternalPage(page, "community-links-documentation", DOCS_DESTINATION);
   await expectExternalPage(page, "community-links-support", SUPPORT_DESTINATION);
   await expectExternalPage(page, "community-links-feedback", FEEDBACK_DESTINATION);
+  await expectExternalPage(page, "community-links-privacy", PRIVACY_DESTINATION);
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expectDiagnosticReport(page);
 });
