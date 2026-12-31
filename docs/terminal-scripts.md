@@ -1,5 +1,19 @@
 # Workspace terminals and scripts
 
+## In the workspace
+
+Choose **Terminal** in a new workspace, or open **New tab** and choose
+**New terminal** alongside a conversation. Check the workspace and branch
+before running a command. The process runs on the selected host. Switch
+back to **Diff** to inspect files changed by a command.
+
+Use **Workspace scripts** for named tasks defined in
+[project settings](workspace-config.md). Open the script's terminal to
+follow its output. Closing a terminal can stop a running process; switch
+tabs instead if you want to come back to it.
+
+## From the CLI
+
 Use `pilsner terminal ls` in a registered directory, or give it
 `--workspace ID` or `--cwd PATH`. Use `--all` for all visible terminals.
 If two workspaces share a checkout, specify the workspace on creation.

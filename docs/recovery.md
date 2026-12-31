@@ -18,6 +18,10 @@ See [restart verification](evidence/restart-recovery-219.md).
 
 ## Importing another harness
 
+Choose **Import session** on **New workspace** to look for recent sessions
+on the connected host. See [the import guide](imports.md) for the picker,
+workspace scope, and options for sources that require a terminal.
+
 Pilsner imports Paseo into a fresh host with `pilsner import paseo`, and it can
 attach native Codex and OpenCode sessions without replaying a prompt. T3 Code
 threads are read from `userdata/statev2.sqlite` (or the legacy

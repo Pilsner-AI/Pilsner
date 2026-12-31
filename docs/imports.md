@@ -2,11 +2,24 @@
 
 Pilsner can bring existing conversations into its durable timeline without
 starting a provider, copying credentials, or changing the source installation.
+
+## Import a recent conversation
+
+1. Connect to the host that has the original session. Open **New workspace** and choose **Import session**. On compact screens the button is in the header.
+2. Check the host and workspace shown in the picker. Use the provider filter or search for a prompt if those controls are available.
+3. Choose the conversation to import. Check its timeline and working directory before sending a new message.
+
+The picker lists sessions the connected host can discover. If you need to
+import a complete Paseo snapshot, a T3 Code database or a portable file,
+use the terminal options below.
+
+## Terminal alternatives
+
 Run imports from a direct local owner connection in the registered checkout.
 Use an idempotency key when a client may lose its reply; retrying the same key
 does not create a second conversation.
 
-## Source matrix
+### Sources and commands
 
 | Harness | Mode | Example |
 | --- | --- | --- |
