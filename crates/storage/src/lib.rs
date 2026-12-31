@@ -12,8 +12,17 @@ mod backup;
 mod codex_history;
 mod mobile_push;
 pub use codex_history::{CodexHistoryCursor, SavedCodexTurn};
+pub use mobile_push::{
+    MobilePushClaim, MobilePushDisposition, MobilePushEvent, MobilePushFailure, MobilePushTransport,
+};
+mod agent_graph;
+mod capability_package;
+pub use capability_package::verify_capability_package_signature;
 mod diagnostics;
 mod directory;
+mod experiment;
+pub use experiment::{ManagedResearchOffer, PairedMeasurementClaim, PairedMeasurementReceipt};
+mod memory;
 mod project_clone;
 mod project_directory;
 mod project_icons;
@@ -43,6 +52,8 @@ mod checkout_edits;
 mod collaboration;
 mod creations;
 mod swarm;
+pub use swarm::{PairedAgentOutcome, PairedAgentReceipt, PairedAgentRequest, PairedAgentStage};
+mod swarm_receipt;
 pub use creations::CreationClaim;
 mod search;
 mod session_metadata;
@@ -57,7 +68,11 @@ mod wal_checkpoint;
 mod whole_turns;
 mod workspace_actions;
 pub use workspace_actions::MergedHead;
+mod projectless_workspace;
 mod workspace_labels;
+pub use projectless_workspace::ProjectlessWorkspace;
+mod workflow_attention;
+pub use workflow_attention::WorkflowAttention;
 mod worktree;
 use anyhow::{Context, Result, ensure};
 use pilsner_domain::id;
@@ -68,10 +83,13 @@ pub use wal_checkpoint::{CheckpointOutcome, WalCheckpoint};
 
 const HOST_SYNCHRONOUS: &str = "NORMAL";
 mod schema;
-use schema::{SCHEMA_VERSION, migrate_host};
+use schema::{SCHEMA_VERSION, initialize_host, migrate_host, validate_host_reader};
 use sha2::{Digest, Sha256};
 use std::{path::Path, time::Duration};
-pub use turns::{DispatchHead, LaunchSettings, SteerResult, TimelineHead, TurnWriteTiming, Window};
+pub use turns::{
+    DispatchHead, LaunchSettings, SteerResult, TimelineHead, TurnWriteTiming, Window,
+    swarm_queue_id, swarm_queue_message,
+};
 
 /// Add the JSON bytes to a SHA-256 digest without buffering the whole value.
 pub fn update_json_digest(
@@ -146,6 +164,15 @@ fn lower_hex(b: u8) -> bool {
 
 fn ensure_selected_id_free(db: &Connection, kind: &str, requested: &str) -> Result<()> {
     match kind {
+        "swarm_message" => {
+            ensure!(
+                requested
+                    .strip_prefix("msg_swarm_")
+                    .is_some_and(|id| id.len() == 32 && id.bytes().all(lower_hex)),
+                "invalid selected swarm queue identity"
+            );
+            ensure!(!db.prepare_cached("SELECT 1 FROM operations WHERE kind='swarm_message' AND resource_id=?1 UNION ALL SELECT 1 FROM queue WHERE id=?1 LIMIT 1")?.exists([requested])?, "selected swarm queue identity already used");
+        }
         "agent" => {
             ensure!(
                 valid_selected_agent_id(requested),
@@ -269,33 +296,39 @@ impl Store {
             (0..=SCHEMA_VERSION).contains(&version),
             "unsupported schema version {version}; use a newer Pilsner"
         );
-        if version == 0 {
-            ensure!(!existing, "unversioned host database; refusing to recreate");
-            let tables:i64=db.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",[],|r|r.get(0))?;
-            ensure!(tables == 0, "unrecognized database; refusing to overwrite");
-            let tx = db.transaction()?;
-            tx.execute_batch(include_str!("001-host.sql"))?;
-            tx.execute("INSERT INTO host VALUES(?1,1)", [id("srv")])?;
-            tx.commit()?;
-        }
-        let reader: i64 = db.query_row("SELECT min_reader FROM host", [], |r| r.get(0))?;
-        ensure!(reader <= SCHEMA_VERSION, "database needs reader {reader}");
         if version < SCHEMA_VERSION {
+            ensure!(
+                version != 0 || !existing,
+                "unversioned host database; refusing to recreate"
+            );
             let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let current: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
             ensure!(
-                (1..=SCHEMA_VERSION).contains(&current),
+                (version..=SCHEMA_VERSION).contains(&current),
                 "schema version changed while opening"
             );
-            if existing && current < SCHEMA_VERSION {
-                backup::before_upgrade(path, backups, current)
-                    .context("could not back up host before schema upgrade")?;
+            if current == 0 {
+                initialize_host(&tx, &id("srv"))?;
+            } else {
+                validate_host_reader(&tx)?;
+                if current < SCHEMA_VERSION {
+                    backup::before_upgrade(path, backups, current)
+                        .context("could not back up host before schema upgrade")?;
+                    migrate_host(&tx, current, SCHEMA_VERSION)?;
+                }
             }
-            migrate_host(&tx, current, SCHEMA_VERSION)?;
             tx.commit()?;
+        } else {
+            validate_host_reader(&db)?;
         }
         db.pragma_update(None, "journal_mode", "WAL")?;
         db.pragma_update(None, "synchronous", HOST_SYNCHRONOUS)?;
+        // Only this host writer can opt in. Never inherit a sender from a backup.
+        db.execute_batch(
+            "CREATE TEMP TABLE workflow_push_mode(
+            singleton INTEGER PRIMARY KEY CHECK(singleton=1), receipts INTEGER NOT NULL
+        ) STRICT;",
+        )?;
         Ok(Self(db))
     }
 
@@ -368,14 +401,14 @@ impl Store {
     pub fn workspaces(&self, archived: bool) -> Result<Vec<Workspace>> {
         let mut q = self
             .0
-            .prepare("SELECT * FROM workspaces WHERE archived=?1 ORDER BY rowid DESC")?;
+            .prepare("SELECT * FROM workspaces WHERE archived=?1 AND project_id IS NOT NULL ORDER BY rowid DESC")?;
         Ok(q.query_map([archived], records::workspace)?
             .collect::<rusqlite::Result<_>>()?)
     }
     pub fn workspace(&self, id: &str) -> Result<Workspace> {
         self.0
             .query_row(
-                "SELECT * FROM workspaces WHERE id=?1",
+                "SELECT * FROM workspaces WHERE id=?1 AND project_id IS NOT NULL",
                 [id],
                 records::workspace,
             )
@@ -424,7 +457,7 @@ impl Store {
             .query_row(
                 "UPDATE workspaces SET archived=?1, archived_at=CASE WHEN ?1 THEN
              coalesce(archived_at,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ELSE NULL END
-             WHERE id=?2 RETURNING archived_at",
+             WHERE id=?2 AND project_id IS NOT NULL RETURNING archived_at",
                 params![archived, id],
                 |row| row.get(0),
             )

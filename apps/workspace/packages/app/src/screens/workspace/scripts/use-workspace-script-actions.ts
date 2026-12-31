@@ -13,6 +13,7 @@ import {
   resolveWorkspaceScriptLink,
   type WorkspaceScriptLinkTarget,
 } from "@/utils/workspace-script-links";
+import { useWorkspaceScriptResult } from "./use-workspace-script-result";
 
 type WorkspaceScript = WorkspaceDescriptor["scripts"][number];
 
@@ -28,6 +29,8 @@ export interface WorkspaceScriptActions {
   resolveLocalLink: (script: WorkspaceScript) => WorkspaceScriptLinkTarget | null;
   isStartPending: boolean;
   isStopPending: boolean;
+  getScriptRun: ReturnType<typeof useWorkspaceScriptResult>["getRun"];
+  checkScriptRun: (scriptName: string, terminalId: string) => void;
   supportsTunnels: boolean;
   supportsScopedTunnelPicker: boolean;
   tunnelProvidersScriptName: string | null;
@@ -47,6 +50,7 @@ export interface UseWorkspaceScriptActionsInput {
   client: Pick<
     DaemonClient,
     | "startWorkspaceScript"
+    | "waitForWorkspaceScript"
     | "stopWorkspaceScript"
     | "killTerminal"
     | "listTunnelProviders"
@@ -78,9 +82,25 @@ export function useWorkspaceScriptActions({
 }: UseWorkspaceScriptActionsInput): WorkspaceScriptActions {
   const { t } = useTranslation();
   const toast = useToast();
-  const activeConnection = useHostRuntimeSnapshot(serverId)?.activeConnection ?? null;
+  const host = useHostRuntimeSnapshot(serverId);
+  const activeConnection = host?.activeConnection ?? null;
   const supportsScriptManagement = useSessionStore(
     (state) => state.sessions[serverId]?.serverInfo?.features?.workspaceScriptManagement === true,
+  );
+  const supportsWait = useSessionStore(
+    (state) => state.sessions[serverId]?.serverInfo?.features?.workspaceScriptWait === true,
+  );
+  const { getRun, wait, isCurrentScope } = useWorkspaceScriptResult({
+    client,
+    serverId,
+    workspaceId,
+    supportsWait,
+    connectionEpoch: host?.connectionEpoch,
+    connected: host?.connectionStatus === "online",
+  });
+  const checkScriptRun = useCallback(
+    (scriptName: string, terminalId: string) => wait(scriptName, terminalId, 5_000),
+    [wait],
   );
   // COMPAT(workspaceScriptTunnels): added in v0.19.0, remove gate after 2027-06-01.
   const supportsTunnels = useSessionStore(
@@ -148,6 +168,8 @@ export function useWorkspaceScriptActions({
   }, [client, refetchTunnelProviders, supportsScopedTunnelPicker, supportsTunnels]);
 
   const startScriptMutation = useMutation({
+    retry: false,
+    networkMode: "always",
     mutationFn: async (scriptName: string) => {
       if (!client) {
         throw new Error(t("common.errors.daemonClientUnavailable"));
@@ -156,9 +178,16 @@ export function useWorkspaceScriptActions({
       if (result.error) {
         throw new Error(result.error);
       }
-      return result;
+      if (result.workspaceId !== workspaceId || result.scriptName !== scriptName) {
+        throw new Error(t("workspace.scripts.states.startFailed", { scriptName }));
+      }
+      if (isCurrentScope() && result.terminalId) {
+        onScriptTerminalStarted?.(result.terminalId);
+        wait(scriptName, result.terminalId, 5_000);
+      }
     },
     onError: (error, scriptName) => {
+      if (!isCurrentScope()) return;
       toast.show(
         error instanceof Error
           ? error.message
@@ -167,11 +196,6 @@ export function useWorkspaceScriptActions({
           variant: "error",
         },
       );
-    },
-    onSuccess: (result) => {
-      if (result.terminalId) {
-        onScriptTerminalStarted?.(result.terminalId);
-      }
     },
   });
   const startScript = startScriptMutation.mutate;
@@ -404,6 +428,8 @@ export function useWorkspaceScriptActions({
       resolveLocalLink,
       isStartPending: startScriptMutation.isPending,
       isStopPending: stopScriptMutation.isPending,
+      getScriptRun: getRun,
+      checkScriptRun,
       supportsTunnels,
       supportsScopedTunnelPicker,
       tunnelProvidersScriptName,
@@ -427,6 +453,8 @@ export function useWorkspaceScriptActions({
       resolveLocalLink,
       startScriptMutation.isPending,
       stopScriptMutation.isPending,
+      getRun,
+      checkScriptRun,
       supportsTunnels,
       supportsScopedTunnelPicker,
       tunnelProvidersScriptName,

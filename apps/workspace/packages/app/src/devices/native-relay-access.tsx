@@ -12,6 +12,7 @@ import type {
   RelayReview,
 } from "./native-relay-link-contract";
 import { NativeRelayReader } from "./native-relay-reader";
+import { NativeRelayWorkspace } from "./native-relay-workspace";
 import { PairedHostJoinScanner } from "./paired-host-join-scanner";
 import { NATIVE_INVITATION_LIMIT as invitationLimit } from "./native-invitation";
 
@@ -27,7 +28,7 @@ export function NativeRelayAccess({
 }) {
   const { t } = useTranslation();
   const [registrations, setRegistrations] = useState<RelayRegistration[]>([]);
-  const [activeHost, setActiveHost] = useState<RelayRegistration | null>(null);
+  const [activeHost, setActiveHost] = useState<{ host: RelayRegistration; view: "agents" | "workspaces" } | null>(null);
   const [forgetHost, setForgetHost] = useState<RelayRegistration | null>(null);
   const [adding, setAdding] = useState(Boolean(initialInvitation));
   const [review, setReview] = useState<RelayReview | null>(null);
@@ -218,7 +219,8 @@ export function NativeRelayAccess({
   }
 
   if (activeHost) {
-    return <NativeRelayReader link={link} host={activeHost} onBack={() => setActiveHost(null)} />;
+    const props = { link, host: activeHost.host, onBack: () => setActiveHost(null) };
+    return activeHost.view === "agents" ? <NativeRelayReader {...props} /> : <NativeRelayWorkspace {...props} />;
   }
 
   return (
@@ -247,8 +249,12 @@ export function NativeRelayAccess({
                 </>
               ) : (
                 <View style={styles.actions}>
-                  <Button disabled={busy || !host.enabled} onPress={() => setActiveHost(host)}>
+                  <Button disabled={busy || !host.enabled} onPress={() => setActiveHost({ host, view: "agents" })}>
                     {t(`${key}.read`)}
+                  </Button>
+                  <Button variant="secondary" disabled={busy || !host.enabled}
+                    onPress={() => setActiveHost({ host, view: "workspaces" })}>
+                    {t(`${key}.workspaces`)}
                   </Button>
                   <Button
                     variant="secondary"

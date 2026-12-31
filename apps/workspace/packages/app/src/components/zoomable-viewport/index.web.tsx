@@ -296,7 +296,9 @@ export function ZoomableViewport({
     }),
     [fittedContent, transform],
   );
-  const controlsVisible = isHovered || isFocusWithin || hasTouchInput;
+  // Modal images open beneath a stationary pointer. Their actions must be
+  // usable before the first mouse move, including on a touch-only device.
+  const controlsVisible = Boolean(onPressOutsideContent) || isHovered || isFocusWithin || hasTouchInput;
   const handleFocus = useCallback(() => setIsFocusWithin(true), []);
   const handleBlur = useCallback(() => setIsFocusWithin(false), []);
   const handleMouseEnter = useCallback(() => setIsHovered(true), []);

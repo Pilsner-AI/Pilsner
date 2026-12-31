@@ -1,7 +1,8 @@
 #![cfg(unix)]
 
 use pilsner_terminal::{
-    CreateTerminal, ScriptInfo, TerminalClient, TerminalError, WorkerDescriptor, serve_worker,
+    CreateTerminal, ScriptInfo, ScriptRunResult, ScriptUnavailableReason, TerminalClient,
+    TerminalError, WorkerDescriptor, serve_worker,
 };
 use std::{
     collections::BTreeMap,
@@ -173,4 +174,121 @@ async fn real_worker_reconciles_workspace_scripts_and_replays_after_reconnect() 
         .await
         .unwrap()
         .unwrap();
+}
+
+#[tokio::test]
+async fn exact_wait_distinguishes_exit_signal_timeout_and_replacement() {
+    let dir = tempfile::tempdir().unwrap();
+    let record = dir.path().join("worker.json");
+    let (stop, wait) = oneshot::channel();
+    let worker = tokio::spawn({
+        let record = record.clone();
+        async move {
+            serve_worker(&record, async {
+                let _ = wait.await;
+            })
+            .await
+            .unwrap();
+        }
+    });
+    let descriptor = timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok(descriptor) = WorkerDescriptor::read(&record) {
+                break descriptor;
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let first = TerminalClient::connect(descriptor.clone()).await.unwrap();
+    let command = options(
+        dir.path(),
+        "while [ ! -f finish ]; do sleep 0.05; done; exit 23",
+    );
+    let run = first
+        .start_script_keyed("workspace", "job", None, command.clone(), Some("first"))
+        .await
+        .unwrap();
+    assert_eq!(
+        first
+            .wait_script("workspace", "job", &run.terminal_id, 0)
+            .await
+            .unwrap(),
+        ScriptRunResult::Pending
+    );
+    assert_eq!(
+        first
+            .wait_script("workspace", "job", &run.terminal_id, 20)
+            .await
+            .unwrap(),
+        ScriptRunResult::Timeout
+    );
+    let missing = ScriptRunResult::Unavailable {
+        reason: ScriptUnavailableReason::NotFound,
+    };
+    assert_eq!(
+        first
+            .wait_script("other", "job", &run.terminal_id, 0)
+            .await
+            .unwrap(),
+        missing
+    );
+    assert_eq!(
+        first
+            .wait_script("workspace", "other", &run.terminal_id, 0)
+            .await
+            .unwrap(),
+        missing
+    );
+    drop(first);
+    let reconnected = TerminalClient::connect(descriptor).await.unwrap();
+    std::fs::write(dir.path().join("finish"), "").unwrap();
+    assert_eq!(
+        reconnected
+            .wait_script("workspace", "job", &run.terminal_id, 2000)
+            .await
+            .unwrap(),
+        ScriptRunResult::Exited { exit_code: 23 }
+    );
+    let replay = reconnected
+        .start_script_keyed("workspace", "job", None, command.clone(), Some("first"))
+        .await
+        .unwrap();
+    assert_eq!(replay.terminal_id, run.terminal_id);
+
+    let signaled = reconnected
+        .start_script_keyed(
+            "workspace",
+            "job",
+            None,
+            options(dir.path(), "kill -TERM $$"),
+            Some("second"),
+        )
+        .await
+        .unwrap();
+    assert_ne!(signaled.terminal_id, run.terminal_id);
+    assert!(
+        matches!(reconnected.wait_script("workspace", "job", &signaled.terminal_id, 2000).await.unwrap(),
+        ScriptRunResult::Signaled { signal } if !signal.is_empty())
+    );
+    assert_eq!(
+        reconnected
+            .wait_script("workspace", "job", &run.terminal_id, 0)
+            .await
+            .unwrap(),
+        missing
+    );
+    let replay = reconnected
+        .start_script_keyed("workspace", "job", None, command, Some("first"))
+        .await
+        .unwrap();
+    assert_eq!(replay.terminal_id, run.terminal_id);
+    assert_eq!(reconnected.list().await.unwrap().len(), 1);
+    assert_eq!(
+        reconnected.list_scripts("workspace").await.unwrap()[0].terminal_id,
+        signaled.terminal_id
+    );
+    stop.send(()).unwrap();
+    worker.await.unwrap();
 }

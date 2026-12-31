@@ -988,6 +988,46 @@ describe("processTimelineResponse", () => {
     expect(result.cursor).toBeNull();
   });
 
+  it("replaces a cursorless cache when the first tail arrives after initialization ends", () => {
+    const result = processTimelineResponse({
+      ...baseTimelineInput,
+      currentTail: [makeAssistantItem("old cached rows")],
+      payload: {
+        ...baseTimelineInput.payload,
+        direction: "tail",
+        window: { minSeq: 1, maxSeq: 90, nextSeq: 91 },
+        startCursor: { seq: 90 },
+        endCursor: { seq: 90 },
+        entries: [makeTimelineEntry(90, "current authoritative tail")],
+        hasOlder: true,
+      },
+    });
+    expect(result.tail).toHaveLength(1);
+    expect(result.tail[0]).toMatchObject({ text: "current authoritative tail" });
+    expect(result.cursor).toMatchObject({ startSeq: 90, endSeq: 90 });
+    expect(result.older).toBe("available");
+    expect(result.initResolution).toBeNull();
+  });
+
+  it("settles after initialization when a complete tail covers deferred catch-up", () => {
+    const result = processTimelineResponse({
+      ...baseTimelineInput,
+      isInitializing: true,
+      hasActiveInitDeferred: true,
+      initRequestDirection: "after",
+      payload: {
+        ...baseTimelineInput.payload,
+        direction: "tail",
+        window: { minSeq: 1, maxSeq: 1, nextSeq: 2 },
+        startCursor: { seq: 1 },
+        endCursor: { seq: 1 },
+        entries: [makeTimelineEntry(1, "complete")],
+      },
+    });
+    expect(result.initResolution).toBe("resolve");
+    expect(result.clearInitializing).toBe(true);
+  });
+
   it("keeps a newer live assistant continuation when bootstrap ends on the same message", () => {
     const result = processTimelineResponse({
       ...baseTimelineInput,

@@ -12,6 +12,9 @@ pub(super) fn prepare<'a>(
     trigger: &Trigger,
     target: Option<&'a ReplyTarget>,
 ) -> std::result::Result<Option<OutputPolicy<'a>>, String> {
+    if trigger.run.fixed_schedule() {
+        return Ok(None);
+    }
     let unlimited = model::ReplyRule {
         max: None,
         required: false,

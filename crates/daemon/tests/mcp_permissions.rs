@@ -129,6 +129,81 @@ async fn mcp_permission_uses_resolved_policy_and_refuses_password_sessions() -> 
     .await??;
     let request = visible["permissions"][0]["request"]["id"].as_str().unwrap();
     let id = child["id"].as_str().unwrap();
+    // No enterprise rules are active yet. A password connection must still
+    // lack provider approval authority even for an exact, live request.
+    let status = visitor
+        .request("agent.status", json!({"agentId":id}))
+        .await?;
+    assert_eq!(status["snapshot"]["id"], id);
+    assert_eq!(status["snapshot"]["pendingPermissions"], json!([]));
+    for (method, args) in [
+        ("permission.list", json!({"id":id})),
+        (
+            "permission.resolve",
+            json!({"id":id,"requestId":request,"choice":"allow_once"}),
+        ),
+    ] {
+        let refusal = visitor.request(method, args).await.unwrap_err();
+        assert!(
+            refusal
+                .to_string()
+                .contains("unavailable on this connection"),
+            "{refusal:#}"
+        );
+    }
+    visitor
+        .send_session(json!({"type":"fetch_agents_request","requestId":"directory","scope":"active","sync":{}}))
+        .await?;
+    visitor
+        .send_session(json!({"type":"fetch_agent_request","requestId":"read","agentId":id}))
+        .await?;
+    visitor
+        .send_session(
+            json!({"type":"agent_permission_response","requestId":request,
+        "agentId":id,"response":{"behavior":"allow","selectedActionId":"allow_once"}}),
+        )
+        .await?;
+    timeout(Duration::from_secs(5), async {
+        let mut read = false;
+        let mut directory = false;
+        loop {
+            let frame = visitor.recv().await?;
+            let message = &frame["message"];
+            let payload = &message["payload"];
+            assert_ne!(message["type"], "agent_permission_request");
+            if message["type"] == "fetch_agents_response" {
+                let agent = payload["entries"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|row| row["agent"]["id"] == id)
+                    .expect("missing directory entry");
+                assert_eq!(agent["agent"]["pendingPermissions"], json!([]));
+                directory = true;
+            }
+            if message["type"] == "fetch_agent_response" {
+                assert_eq!(payload["agent"]["id"], id);
+                assert_eq!(payload["agent"]["pendingPermissions"], json!([]));
+                read = true;
+            }
+            if payload["requestId"] == request {
+                assert_eq!(message["type"], "error");
+                assert!(
+                    payload["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("unavailable on this connection")
+                );
+                assert!(read && directory);
+                return Ok::<_, anyhow::Error>(());
+            }
+        }
+    })
+    .await??;
+    assert_eq!(
+        owner.request("permission.list", json!({"id":id})).await?[0]["id"],
+        request
+    );
     *policy.target.lock().unwrap() = Some((
         id.to_owned(),
         child["workspaceId"].as_str().unwrap().to_owned(),

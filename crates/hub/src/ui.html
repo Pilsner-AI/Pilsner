@@ -27,6 +27,26 @@
 <section class="panel">
 <div class="bar"><div><p>01 / CONFIGURATION</p><h2>Triggers</h2></div><button type="button" class="quiet" id="refresh-triggers">Refresh</button></div>
 <label>Existing triggers<select id="trigger-list"><option value="">New trigger</option></select></label>
+<section id="research-dispatch" class="schedule-presets" aria-label="Manual Research dispatch" hidden>
+<button type="button" id="research-run-review">Review measurement request</button>
+<button type="button" id="research-offer-review" class="quiet">Review Swarm transfer</button>
+<div id="research-run-confirmation" hidden>
+<h3 tabindex="-1" id="research-run-heading">Queue one measurement?</h3>
+<p id="research-run-scope" class="status"></p>
+<p id="research-run-note">The owning host may start immediately if pickup is enabled. This uses one run from the schedule's limit.</p>
+<button type="button" id="research-run-confirm">Queue measurement</button>
+<button type="button" id="research-run-back" class="quiet">Cancel request</button>
+</div>
+<section id="research-offer" hidden aria-label="Swarm transfer">
+<h3 tabindex="-1" id="research-offer-heading">Swarm transfer ready</h3>
+<p id="research-offer-info" class="status"></p>
+<p>Open Swarms on this worker's host, paste the transfer into Hub Research measurement, and review the target. The worker needs an unused schedule limited to one run.</p>
+<button type="button" id="research-offer-copy">Copy Swarm transfer</button>
+<button type="button" class="quiet" id="research-offer-cancel">Cancel unused transfer</button>
+<label id="research-offer-fallback" hidden>Transfer code<input id="research-offer-code" readonly autocomplete="off" spellcheck="false"></label>
+</section>
+<p id="research-run-status" class="status" role="status"></p>
+</section>
 <button type="button" class="quiet" id="saved-schedule-review" hidden>Review saved schedule</button>
 <p id="saved-schedule-status" class="status" aria-live="polite"></p>
 <ol id="saved-schedule-occurrences" aria-label="Saved schedule occurrences" hidden></ol>
@@ -95,19 +115,147 @@
 <button type="button" id="schedule-insert" hidden>Add schedule to draft</button>
 </div>
 </details>
+<details id="experiment-trigger" class="schedule-presets">
+<summary>New Research trigger</summary>
+<p>Open a Research schedule in Pilsner, refresh Hub status, then choose Copy Hub target. Paste it here or enter the IDs below. Publishing does not enable pickup on the host.</p>
+<label>Saved Hub target<input id="experiment-trigger-import" autocomplete="off" spellcheck="false" maxlength="4096" placeholder="Paste the target copied from Schedules"></label>
+<button type="button" class="quiet" id="experiment-trigger-apply">Fill target fields</button>
+<form id="experiment-trigger-form">
+<div class="schedule-fields">
+<label>Research trigger slug<input id="experiment-trigger-name" required maxlength="64" pattern="[a-z][a-z0-9_\-]*" autocomplete="off"></label>
+<label>Research workspace ID<input id="experiment-trigger-workspace" required maxlength="512" autocomplete="off"></label>
+<label>Hub worker ID<input id="experiment-trigger-worker" required maxlength="36" autocomplete="off"></label>
+<label>Research schedule ID<input id="experiment-trigger-schedule" required maxlength="36" autocomplete="off"></label>
+<label>Research experiment ID<input id="experiment-trigger-experiment" required maxlength="128" autocomplete="off"></label>
+<label>Research target host ID<input id="experiment-trigger-host" required maxlength="36" autocomplete="off"></label>
+<label><span id="experiment-trigger-signal-label">Hub signal</span><select id="experiment-trigger-signal" aria-labelledby="experiment-trigger-signal-label">
+<option value="manual">Manual dispatch</option><option value="daily">Daily at a local time</option>
+<optgroup label="Direct messages">
+<option value="telegram.message">Telegram direct message</option>
+<option value="whatsapp.message">WhatsApp direct message</option>
+<option value="signal.message">Signal direct message</option>
+</optgroup>
+</select></label>
+<label id="experiment-trigger-connection-label" hidden>Research connection slug<input id="experiment-trigger-connection" autocomplete="off" maxlength="64" spellcheck="false"></label>
+<label id="experiment-trigger-senders-label" hidden>Authorized sender IDs<input id="experiment-trigger-senders" autocomplete="off" spellcheck="false" aria-describedby="experiment-trigger-sender-help"></label>
+<label id="experiment-trigger-time-label" hidden>Daily local time<input id="experiment-trigger-time" type="time" value="09:00"></label>
+<label id="experiment-trigger-zone-label" hidden>Daily time zone<input id="experiment-trigger-zone" value="UTC" maxlength="64" autocomplete="off"></label>
+<label>Research dispatch notification connection (optional)<input id="experiment-trigger-notify" autocomplete="off" maxlength="64" pattern="[a-z][a-z0-9_\-]*" aria-describedby="experiment-trigger-notify-help"></label>
+</div>
+<p id="experiment-trigger-notify-help" class="hint">Use a connection configured by your Hub operator. It receives the dispatch status and run reference.</p>
+<fieldset class="swarm-sources" id="experiment-trigger-notices">
+<legend>Additional Research notifications</legend>
+<label class="source-choice"><input type="checkbox" value="review_needed"> Review needed</label>
+<label class="source-choice"><input type="checkbox" value="budget_exhausted"> Budget exhausted</label>
+<label class="source-choice"><input type="checkbox" value="evaluator_blocked"> Evaluator blocked</label>
+</fieldset>
+<p id="experiment-trigger-sender-help" class="hint" hidden></p>
+<button type="submit" class="quiet" id="experiment-trigger-validate">Review Research trigger</button>
+</form>
+<p id="experiment-trigger-status" class="status" role="status"></p>
+<section id="experiment-trigger-review" aria-labelledby="experiment-trigger-review-title" hidden>
+<h3 id="experiment-trigger-review-title" tabindex="-1">Review Research trigger</h3>
+<dl id="experiment-trigger-facts"></dl>
+<ol id="experiment-trigger-occurrences" aria-label="Next Hub signals" hidden></ol>
+<p>The worker can claim only the saved experiment schedule. The owning host still checks its limits and pickup permissions. No message text or agent prompts are sent to the worker.</p>
+<div>
+<button type="button" id="experiment-trigger-publish">Publish Research trigger</button>
+<button type="button" class="quiet" id="experiment-trigger-cancel">Cancel Research review</button>
+</div>
+</section>
+</details>
+<section id="swarm-triggers" class="schedule-presets" aria-labelledby="swarm-triggers-heading">
+<h3 id="swarm-triggers-heading">Swarm triggers</h3>
+<p>Queue a saved Swarm schedule on its owning host. Publishing a trigger does not grant access, change its policy, or start a run.</p>
+<label for="swarm-trigger-list">Existing Swarm triggers</label>
+<select id="swarm-trigger-list"><option value="">Choose a Swarm trigger</option></select>
+<section id="swarm-dispatch" aria-label="Manual Swarm dispatch" hidden>
+<button type="button" id="swarm-run-review">Review one Swarm request</button>
+<section id="swarm-run-confirmation" class="scope-review" aria-labelledby="swarm-run-heading" hidden>
+<h4 tabindex="-1" id="swarm-run-heading">Queue one Swarm request?</h4>
+<dl id="swarm-run-scope" class="scope-facts"></dl>
+<p>Hub queues a request for the reviewed host and schedule. The host still checks pickup, policy and run limits. Any admitted run follows its normal dispatch and review in Swarms.</p>
+<button type="button" id="swarm-run-confirm">Queue Swarm request</button>
+<button type="button" id="swarm-run-back" class="quiet">Cancel Swarm request</button>
+</section>
+<p id="swarm-run-status" class="status" role="status"></p>
+</section>
+<section id="swarm-webhook" aria-label="Swarm webhook key" hidden>
+<button type="button" class="quiet" id="swarm-webhook-review">Review Swarm webhook key rotation</button>
+<section id="swarm-webhook-confirmation" class="scope-review" aria-labelledby="swarm-webhook-heading" hidden>
+<h4 tabindex="-1" id="swarm-webhook-heading">Rotate this Swarm webhook key?</h4>
+<dl id="swarm-webhook-scope" class="scope-facts"></dl>
+<p>Rotating invalidates the previous key for this trigger. Update the caller to use the new key. The saved Swarm and its local limits stay the same.</p>
+<button type="button" id="swarm-webhook-confirm">Rotate Swarm webhook key</button>
+<button type="button" class="quiet" id="swarm-webhook-cancel">Cancel key rotation</button>
+</section>
+<section id="swarm-webhook-result" class="scope-review" aria-labelledby="swarm-webhook-result-title" hidden>
+<h4 tabindex="-1" id="swarm-webhook-result-title">New Swarm webhook key</h4>
+<p>Send a POST to <code id="swarm-webhook-path"></code> on this Hub. Use the key in the <code>Authorization: Bearer</code> header.</p>
+<label>New key (shown once)<input id="swarm-webhook-secret" readonly autocomplete="off" spellcheck="false"></label>
+<button type="button" class="quiet" id="swarm-webhook-hide">Hide key</button>
+</section>
+<p id="swarm-webhook-status" class="status" role="status"></p>
+</section>
+<details id="swarm-trigger">
+<summary>New Swarm trigger</summary>
+<p>Paste the scope from Copy Swarm Hub target in Pilsner Schedules, or enter the exact values below.</p>
+<label>Saved Swarm Hub target<input id="swarm-trigger-import" autocomplete="off" spellcheck="false" maxlength="4096" placeholder="Paste the target copied from Schedules"></label>
+<button type="button" class="quiet" id="swarm-trigger-apply">Fill Swarm target fields</button>
+<form id="swarm-trigger-form">
+<div class="schedule-fields">
+<label>Swarm trigger name<input id="swarm-trigger-name" required maxlength="64" pattern="[a-z][a-z0-9_\-]*" autocomplete="off"></label>
+<label>Swarm workspace ID<input id="swarm-trigger-workspace" required maxlength="512" autocomplete="off"></label>
+<label>Swarm Hub worker UUID<input id="swarm-trigger-worker" required maxlength="36" autocomplete="off"></label>
+<label>Swarm schedule ID<input id="swarm-trigger-schedule" required maxlength="36" autocomplete="off"></label>
+<label>Swarm ID<input id="swarm-trigger-swarm" required maxlength="256" autocomplete="off"></label>
+<label>Swarm target host ID<input id="swarm-trigger-host" required maxlength="36" autocomplete="off"></label>
+<label>Swarm policy revision<input id="swarm-trigger-revision" required inputmode="numeric" maxlength="16" autocomplete="off"></label>
+<label>Swarm definition digest<input id="swarm-trigger-digest" required maxlength="64" autocomplete="off" spellcheck="false"></label>
+</div>
+<fieldset class="swarm-sources">
+<legend>Request sources</legend>
+<p>Manual requests are always available. Optional automatic requests use the same saved schedule and share its local run limit and expiry. The host must opt in before accepting requests.</p>
+<label class="source-choice"><input id="swarm-trigger-recurring" type="checkbox"> Recurring Hub interval</label>
+<label id="swarm-trigger-interval-label" hidden>Interval in seconds<input id="swarm-trigger-interval" inputmode="numeric" maxlength="6" value="3600" aria-describedby="swarm-trigger-interval-help"></label>
+<p id="swarm-trigger-interval-help" class="hint" hidden>Enter a whole number between 60 seconds and 604800 seconds (7 days).</p>
+<label class="source-choice"><input id="swarm-trigger-webhook" type="checkbox"> Authenticated webhook</label>
+</fieldset>
+<label>Swarm dispatch notification connection (optional)<input id="swarm-trigger-notify" autocomplete="off" maxlength="64" pattern="[a-z][a-z0-9_\-]*" aria-describedby="swarm-trigger-notify-help"></label>
+<p id="swarm-trigger-notify-help" class="hint">Use a connection configured by your Hub operator. It receives the dispatch status and run reference.</p>
+<fieldset class="swarm-sources" id="swarm-trigger-notices">
+<legend>Additional Swarm notifications</legend>
+<label class="source-choice"><input type="checkbox" value="review_needed"> Review needed</label>
+<label class="source-choice"><input type="checkbox" value="budget_exhausted"> Budget exhausted</label>
+<label class="source-choice"><input type="checkbox" value="evaluator_blocked"> Evaluator blocked</label>
+</fieldset>
+<button type="submit" class="quiet" id="swarm-trigger-validate">Review Swarm trigger</button>
+</form>
+<p id="swarm-trigger-status" class="status" role="status"></p>
+<section id="swarm-trigger-review" class="scope-review" aria-labelledby="swarm-trigger-review-title" hidden>
+<h4 id="swarm-trigger-review-title" tabindex="-1">Review Swarm trigger</h4>
+<dl id="swarm-trigger-facts" class="scope-facts"></dl>
+<p>This trigger can request only this saved Swarm schedule. Each manual request gets a separate review.</p>
+<button type="button" id="swarm-trigger-publish">Publish Swarm trigger</button>
+<button type="button" class="quiet" id="swarm-trigger-cancel">Cancel Swarm review</button>
+</section>
+</details>
+</section>
 <form id="trigger-editor">
 <label>Trigger name<input id="name" value="review" autocomplete="off" required pattern="[a-z][a-z0-9_-]*"></label>
 <div class="bar trigger-editor-views"><div><button type="button" class="quiet" id="trigger-view-form" aria-pressed="false">Form</button>
 <button type="button" class="quiet" id="trigger-view-yaml" aria-pressed="true">YAML</button></div></div>
+<p id="direct-message-entry" class="hint">To run an agent from a Telegram, WhatsApp, or Signal direct message, open Form and choose the service under Direct messages.</p>
 <section id="trigger-form-fields" aria-label="Trigger form" hidden>
 <p class="hint">Form edits one event. Edit advanced settings and comments in YAML.</p>
 <div class="schedule-fields">
 <label>Event<select id="form-source" aria-label="Event"></select></label>
-<label id="form-connection-label">Connection<input id="form-connection" autocomplete="off"></label>
+<p id="form-message-note" class="hint" hidden>Only direct <code>/pilsner</code> commands from the sender IDs below can start an agent. Group messages are ignored. These triggers cannot reply or give the agent chat access.</p>
+<label id="form-connection-label"><span id="form-connection-caption">Connection</span><input id="form-connection" aria-labelledby="form-connection-caption" autocomplete="off" spellcheck="false"><span id="form-message-connection-note" class="hint" hidden>Use the configured connection slug, not a token or phone number. Changing it clears the sender IDs and text filter.</span></label>
 <label id="form-audience-label">Audience<select id="form-audience" aria-label="Audience"><option value="everyone">Everyone</option><option value="specific">Specific people</option><option value="unchanged">Use authored rule</option></select></label>
-<label id="form-users-label"><span id="form-users-caption">User IDs</span><input id="form-users" autocomplete="off" placeholder="Separate entries with commas"></label>
+<label id="form-users-label"><span id="form-users-caption">User IDs</span><input id="form-users" aria-labelledby="form-users-caption" autocomplete="off" spellcheck="false" placeholder="Separate entries with commas"><span id="form-message-users-note" class="hint" hidden></span></label>
 <label id="form-resource-label"><span id="form-resource-caption">Repository</span><input id="form-resource" autocomplete="off"></label>
-<label id="form-contains-label">Text contains<input id="form-contains"></label>
+<label id="form-contains-label"><span id="form-contains-caption">Text contains</span><input id="form-contains"></label>
 <label>Target type<select id="form-target_kind"><option value="workspace">Workspace ID</option><option value="directory">Daemon and directory</option></select></label>
 <label id="form-workspace-label">Target workspace<input id="form-workspace" autocomplete="off"></label>
 <label id="form-daemon-label">Daemon<input id="form-daemon" autocomplete="off"></label>
@@ -116,13 +264,13 @@
 <label>Agent model<input id="form-model" autocomplete="off"></label>
 <label>Agent mode<input id="form-mode" autocomplete="off"></label>
 <label>Thinking option<input id="form-thinking" autocomplete="off"></label>
-<label>Continuation<select id="form-continuation"><option value="conversation">Same conversation</option><option value="key">Custom key</option><option value="new">New agent</option><option value="same_revision" hidden>Same revision (legacy)</option></select></label>
+<label>Continuation<select id="form-continuation" aria-label="Continuation"><option id="form-conversation-option" value="conversation">Same conversation</option><option id="form-key-option" value="key">Custom key</option><option value="new">New agent</option><option id="form-revision-option" value="same_revision" hidden>Same revision (legacy)</option></select></label>
 <label id="form-continuation-key-label">Continuation key<input id="form-continuation_key"></label>
 <label>Maximum runtime<input id="form-max_runtime" placeholder="90m"></label>
 <label>Idle timeout<input id="form-idle_timeout" placeholder="10m"></label>
 </div>
 <p class="hint" id="form-audience-note" aria-live="polite"></p>
-<fieldset class="trigger-tools">
+<fieldset id="form-tools" class="trigger-tools">
 <legend>Integration access</legend>
 <p class="hint">Allow this agent to read or post in specific channels. Changing access for a continuing session requires a new agent or continuation key.</p>
 <fieldset>
@@ -192,6 +340,9 @@ run:
 <label><input type="checkbox" value="discord">Discord</label>
 <label><input type="checkbox" value="slack">Slack</label>
 <label><input type="checkbox" value="linear">Linear</label>
+<label><input type="checkbox" value="telegram">Telegram</label>
+<label><input type="checkbox" value="whatsapp">WhatsApp</label>
+<label><input type="checkbox" value="signal">Signal</label>
 <label><input type="checkbox" value="schedule">Schedule</label>
 <label><input type="checkbox" value="webhook">Webhook</label>
 <label><input type="checkbox" value="manual">Manual</label>
@@ -204,6 +355,7 @@ run:
 <div id="runs-section">
 <h3>Runs</h3>
 <div class="activity-filters">
+<label>Review filter<select id="activity-attention"><option value="">All runs</option><option value="true">Needs attention</option></select></label>
 <label>Sort runs<select id="activity-sort"><option value="received_at">Date</option><option value="status">Status</option><option value="duration">Duration</option></select></label>
 <details class="activity-multi" id="filter">
 <summary>Status<span id="filter-count"></span></summary>
@@ -224,7 +376,7 @@ run:
 <label>Project<input id="activity-project" maxlength="64" placeholder="All projects" autocomplete="off"></label>
 <label>Worker name<input id="activity-worker" maxlength="64" placeholder="All workers" autocomplete="off"></label>
 </div>
-<div class="scroller" tabindex="0" role="region" aria-label="Run activity"><table><thead><tr><th>Trigger or workflow</th><th>Event</th><th>Workspace</th><th>Worker</th><th>Status</th><th>Completion reply</th><th>Duration</th><th>Created</th><th>Review</th></tr></thead><tbody id="runs"></tbody></table></div>
+<div class="scroller" tabindex="0" role="region" aria-label="Run activity"><table><thead><tr><th>Trigger or workflow</th><th>Event</th><th>Workspace</th><th>Worker</th><th>Status</th><th>Completion reply</th><th>Outcome notification</th><th>Duration</th><th>Created</th><th>Review</th></tr></thead><tbody id="runs"></tbody></table></div>
 <div class="activity-pages" role="group" aria-label="Run pages">
 <button type="button" class="quiet" id="runs-prev" disabled>Previous</button><span id="runs-page" aria-live="polite"></span><button type="button" class="quiet" id="runs-next" disabled>Next</button>
 </div>
@@ -236,6 +388,14 @@ run:
 <button type="button" class="quiet" id="run-detail-next">Next run</button>
 </div>
 <dl id="run-detail-fields" hidden></dl>
+<section id="notice-confirm" hidden aria-labelledby="notice-confirm-title">
+<h4 id="notice-confirm-title">Confirm notification action</h4>
+<p id="notice-confirm-description"></p>
+<div class="bar">
+<button type="button" id="notice-confirm-submit" aria-describedby="notice-confirm-description">Confirm notice action</button>
+<button type="button" class="quiet" id="notice-confirm-cancel">Cancel notice action</button>
+</div>
+</section>
 <section id="reply-reconcile" hidden aria-labelledby="reply-reconcile-title">
 <h4 id="reply-reconcile-title">Reconcile completion reply</h4>
 <p>Check the original thread for this run reference before recording delivery or sending again.</p>
@@ -248,6 +408,21 @@ run:
 <div class="bar">
 <button type="button" id="reply-confirm-submit" aria-describedby="reply-confirm-description">Confirm</button>
 <button type="button" class="quiet" id="reply-confirm-cancel">Cancel</button>
+</div>
+</div>
+</section>
+<section id="outcome-reconcile" hidden aria-labelledby="outcome-reconcile-title">
+<h4 id="outcome-reconcile-title">Reconcile outcome notification</h4>
+<p>Check the receiver for the exact delivery ID before recording delivery or sending again.</p>
+<div class="bar">
+<button type="button" class="quiet" id="outcome-delivered">Mark outcome delivered</button>
+<button type="button" class="quiet" id="outcome-retry">Retry outcome notification</button>
+</div>
+<div id="outcome-confirm" hidden>
+<p id="outcome-confirm-description"></p>
+<div class="bar">
+<button type="button" id="outcome-confirm-submit" aria-describedby="outcome-confirm-description">Confirm outcome action</button>
+<button type="button" class="quiet" id="outcome-confirm-cancel">Cancel outcome action</button>
 </div>
 </div>
 </section>

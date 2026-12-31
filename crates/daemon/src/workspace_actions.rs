@@ -75,11 +75,23 @@ pub(super) async fn directory(path: &Path, host: &Path) -> Result<PathBuf> {
         tokio::fs::metadata(&path).await?.is_dir(),
         "workspace path is not a directory"
     );
+    require_private_separation(&path, host)?;
+    Ok(path)
+}
+
+pub(super) fn require_private_separation(path: &Path, host: &Path) -> Result<()> {
     ensure!(
-        !path.starts_with(host) && !host.starts_with(&path),
+        !path.starts_with(host) && !host.starts_with(path),
         "workspace directory overlaps private host state"
     );
-    Ok(path)
+    Ok(())
+}
+
+pub(super) async fn require_readable_folder(path: &Path) -> Result<()> {
+    let _ = tokio::fs::read_dir(path)
+        .await
+        .context("workspace directory is not readable")?;
+    Ok(())
 }
 
 fn summary(w: &Workspace, fields: &Value) -> Value {

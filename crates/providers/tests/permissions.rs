@@ -300,6 +300,26 @@ async fn acp_uses_actual_ephemeral_option_and_never_escalates_to_allow_always() 
 }
 
 #[tokio::test]
+async fn acp_open_question_rejects_steer_without_losing_the_question() {
+    let cwd = TempDir::new().unwrap();
+    let (mut run, mut events) = observe(&cwd, Provider::Acp, "allow", Duration::from_secs(2)).await;
+    let question = requested(&mut events).await;
+    assert!(matches!(
+        run.control.steer("must not be sent".into()).await,
+        Err(ProviderError::Unsupported("steering"))
+    ));
+    run.control
+        .resolve_permission(question.id, PermissionChoice::AllowOnce)
+        .await
+        .unwrap();
+    assert_eq!(
+        resolved(&mut events).await.choice,
+        PermissionChoice::AllowOnce
+    );
+    assert_eq!(terminal(&mut run).await, ProviderEvent::Completed);
+}
+
+#[tokio::test]
 async fn timeout_duplicate_drop_stop_and_provider_exit_settle_fail_closed() {
     let cwd = TempDir::new().unwrap();
     for (scenario, reason) in [

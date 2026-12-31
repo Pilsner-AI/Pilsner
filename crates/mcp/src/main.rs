@@ -9,6 +9,7 @@ mod permissions;
 mod providers;
 mod schedules;
 mod scripts;
+mod swarm_parent;
 mod terminals;
 mod tools;
 mod voice;
@@ -231,6 +232,18 @@ impl Server {
                         .as_str()
                         .is_some_and(|name| self.disabled.allows(name))
                 });
+                if self.delegation_token.is_some()
+                    && self.agent_id.is_some()
+                    && self.workspace_id.is_some()
+                {
+                    listing["tools"].as_array_mut()?.extend(
+                        swarm_parent::definitions().into_iter().filter(|tool| {
+                            tool["name"]
+                                .as_str()
+                                .is_some_and(|name| self.disabled.allows(name))
+                        }),
+                    );
+                }
                 if self.speech.is_some() {
                     listing["tools"].as_array_mut()?.push(voice::definition());
                 }
@@ -240,7 +253,9 @@ impl Server {
                 let Some(name) = params["name"].as_str() else {
                     return Some(error(id.clone(), -32602, "tool name is required"));
                 };
-                if !self.disabled.allows(name) {
+                if !self.disabled.allows(name)
+                    || (swarm_parent::handles(name) && self.delegation_token.is_none())
+                {
                     return Some(error(id.clone(), -32602, "tool is disabled"));
                 }
                 let args = params
@@ -267,7 +282,7 @@ impl Server {
                     Ok(call) => call,
                     Err(msg) => return Some(error(id.clone(), -32602, msg)),
                 };
-                if call.method == "mcp.agent.create"
+                if (call.method == "mcp.agent.create" || swarm_parent::handles(name))
                     && let Some(token) = &self.delegation_token
                 {
                     call.args["delegationToken"] = json!(token);

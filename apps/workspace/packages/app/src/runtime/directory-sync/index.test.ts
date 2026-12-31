@@ -928,6 +928,41 @@ describe("DirectorySync session readiness", () => {
     directory.dispose();
   });
 
+  it("refreshes live owner requests on reconnect even when the client instance is reused", async () => {
+    const serverId = "owner-agent-reconnect";
+    const { client, directory } = createDirectory(serverId);
+    const store = useSessionStore.getState();
+    store.initializeSession(serverId, client as unknown as DaemonClient, 1);
+    store.updateSessionServerInfo(serverId, {
+      serverId,
+      hostname: null,
+      version: "test",
+      features: { workspaceMultiplicity: true, directorySync: true, toolPolicyEvaluation: true },
+    });
+    const fetch = async (mode: "changes" | "snapshot") => {
+      const done = client.holdAgentFetch();
+      const active = directory.refreshAgents();
+      done({
+        requestId: "agents",
+        entries: [],
+        pageInfo: { hasMore: false, nextCursor: null, prevCursor: null },
+        sync: { generation: "g", headSeq: 7, mode, removals: [] },
+      });
+      await active;
+      return (client.lastAgentOptions as { sync: unknown }).sync;
+    };
+    expect(await fetch("snapshot")).toEqual({});
+    expect(await fetch("changes")).toEqual({ generation: "g", afterSeq: 7 });
+    directory.connectionChanged({
+      client: client as unknown as DaemonClient,
+      status: "online",
+      source: { clientGeneration: 1, connectionEpoch: 2 },
+    });
+    expect(await fetch("snapshot")).toEqual({});
+    expect(await fetch("changes")).toEqual({ generation: "g", afterSeq: 7 });
+    directory.dispose();
+  });
+
   it("reconciles agent changes on top of the accepted cached baseline", async () => {
     const serverId = "cached-agent-changes";
     serverIds.add(serverId);

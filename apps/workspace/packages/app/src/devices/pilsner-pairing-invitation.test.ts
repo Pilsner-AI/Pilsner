@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPilsnerPairingInvitation } from "./pilsner-pairing-invitation";
+import { createPilsnerPairingQrImage } from "./pilsner-pairing-qr";
 
 const token = "pilsner-invite-v1.fixture";
 const offer = { url: token, relayEnabled: true };
@@ -60,5 +61,30 @@ describe("native pairing invitations", () => {
     await invitation.generate(async () => { throw new Error(token); });
     expect(invitation.getState()).toEqual({ phase: "error" });
     expect(invitation.getValidToken()).toBeNull();
+  });
+
+  it("uses a shorter advertised lifetime without extending the ten-minute limit", async () => {
+    vi.useFakeTimers();
+    const invitation = createPilsnerPairingInvitation();
+    await invitation.generate(async () => ({ ...offer, expiresInMs: 1000 }));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(invitation.getValidToken()).toBeNull();
+    await invitation.generate(async () => ({ ...offer, expiresInMs: 900_000 }));
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect(invitation.getValidToken()).toBeNull();
+  });
+
+  it("keeps every dark QR run inside a four-module quiet zone", () => {
+    const image = createPilsnerPairingQrImage(`${token}${"x".repeat(120)}`);
+    const runs = [...image.path.matchAll(/M(\d+) (\d+)h(\d+)v1h-\3z/g)].map((match) => ({
+      x: Number(match[1]),
+      y: Number(match[2]),
+      width: Number(match[3]),
+    }));
+    expect(runs.length).toBeGreaterThan(0);
+    expect(Math.min(...runs.map((run) => run.x))).toBeGreaterThanOrEqual(4);
+    expect(Math.min(...runs.map((run) => run.y))).toBeGreaterThanOrEqual(4);
+    expect(Math.max(...runs.map((run) => run.x + run.width))).toBeLessThanOrEqual(image.size - 4);
+    expect(Math.max(...runs.map((run) => run.y))).toBeLessThan(image.size - 4);
   });
 });

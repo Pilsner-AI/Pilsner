@@ -263,6 +263,18 @@ async fn activity(store: Store) {
     );
 
     for (filters, expected) in [
+        ("&needs_attention=true&limit=1", vec![new.as_str()]),
+        (
+            "&needs_attention=true&project=fixture-project&worker=fixture&trigger=new-workflow",
+            vec![new.as_str()],
+        ),
+        ("&needs_attention=true&worker=audit-only", vec![]),
+        ("&needs_attention=true&trigger=old-workflow", vec![]),
+        ("&needs_attention=true&status=succeeded", vec![]),
+        (
+            "&needs_attention=false&project=fixture-project",
+            vec![old.as_str(), new.as_str()],
+        ),
         (
             "&project=fixture-project&trigger=old-workflow",
             vec![old.as_str()],
@@ -293,6 +305,12 @@ async fn activity(store: Store) {
             .iter()
             .map(|row| {
                 assert!(row.get("sequence").is_none());
+                if filters.contains("needs_attention=true") {
+                    assert_eq!(row["status"], "failed");
+                    assert_eq!(row["trigger"], "new-workflow");
+                    assert_eq!(row["worker"], "fixture");
+                    assert!(value["next_cursor"].is_null());
+                }
                 row["run_id"].as_str().unwrap()
             })
             .collect::<Vec<_>>();

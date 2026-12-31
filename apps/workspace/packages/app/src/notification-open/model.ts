@@ -4,6 +4,9 @@ import { buildHostRootRoute } from "@/utils/host-routes";
 import type { NotificationOpenSource, NotificationTap } from "./source";
 
 export const WEB_NOTIFICATION_CLICK_EVENT = "paseo:web-notification-click";
+const MAX_TAP_AGE_MS = 24 * 60 * 60_000;
+const MAX_CLOCK_SKEW_MS = 5 * 60_000;
+const RECENT_TAP_LIMIT = 256;
 
 export type NotificationOpenTarget =
   | { kind: "agent"; serverId: string; agentId: string }
@@ -86,6 +89,7 @@ export function parseNotificationOpenTarget(data: unknown): NotificationOpenTarg
 
 interface NotificationOpenRouterDeps {
   source: NotificationOpenSource;
+  isHostRegistered: (serverId: string) => boolean;
   openAgent: (target: { serverId: string; agentId: string }) => void;
   openRoute: (route: string) => void;
   openTerminal: (target: Extract<NotificationOpenTarget, { kind: "terminal" }>) => void;
@@ -99,24 +103,45 @@ export function createNotificationOpenRouter(deps: NotificationOpenRouterDeps) {
   const handledIds = new Set<string>();
   let launchTaken = false;
   async function receive(tap: NotificationTap) {
-    if (handledIds.has(tap.id)) return;
-    handledIds.add(tap.id);
+    // A native notification ID may be reused for a later delivery.
+    const key = JSON.stringify([tap.id, tap.receivedAtMs]);
+    if (handledIds.has(key)) return;
+    handledIds.add(key);
+    if (handledIds.size > RECENT_TAP_LIMIT) {
+      const first = handledIds.values().next();
+      if (!first.done) handledIds.delete(first.value);
+    }
     await deps.whenReadyToNavigate();
+    try {
+      if (tap.receivedAtMs !== undefined) {
+        const age = Date.now() - tap.receivedAtMs;
+        if (!Number.isFinite(age) || age < -MAX_CLOCK_SKEW_MS || age > MAX_TAP_AGE_MS) return;
+      }
+      if (tap.activity) {
+        deps.openRoute("/needs-you");
+        return;
+      }
+      await openTarget(tap);
+    } finally {
+      deps.source.acknowledge(tap);
+    }
+  }
+  async function openTarget(tap: NotificationTap) {
     const target = parseNotificationOpenTarget(tap.data);
-    if (target?.kind === "agent") {
+    if (!target || !deps.isHostRegistered(target.serverId)) return;
+    if (target.kind === "agent") {
       deps.openAgent({ serverId: target.serverId, agentId: target.agentId });
-    } else if (target?.kind === "terminal") {
+    } else if (target.kind === "terminal") {
       deps.openTerminal(target);
-    } else if (target?.kind === "plugin") {
+    } else if (target.kind === "plugin") {
       if (deps.openPlugin) {
         await deps.openPlugin(target);
       } else {
         deps.openRoute(buildHostRootRoute(target.serverId));
       }
-    } else if (target?.kind === "host") {
+    } else if (target.kind === "host") {
       deps.openRoute(buildHostRootRoute(target.serverId));
     }
-    deps.source.acknowledge(tap);
   }
   return {
     start() {

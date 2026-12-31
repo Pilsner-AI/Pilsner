@@ -201,6 +201,43 @@ fn public_question(request: &PermissionRequest) -> bool {
     )
 }
 
+/// Project snapshots only after directory cursors and shared state are computed.
+/// Provider titles and descriptions can contain arguments or private paths.
+pub(super) fn hide_live_requests(frame: &mut Value) {
+    fn redact(value: &mut Value) {
+        if let Some(requests) = value
+            .get_mut("pendingPermissions")
+            .and_then(Value::as_array_mut)
+        {
+            requests.clear();
+        }
+    }
+    let Some(payload) = frame.get_mut("message").and_then(|m| m.get_mut("payload")) else {
+        return;
+    };
+    for path in [
+        "/agent",
+        "/final",
+        "/creation/agent",
+        "/snapshot/agent",
+        "/result/snapshot",
+    ] {
+        if let Some(agent) = payload.pointer_mut(path) {
+            redact(agent);
+        }
+    }
+    if let Some(rows) = payload.get_mut("agents").and_then(Value::as_array_mut) {
+        rows.iter_mut().for_each(redact);
+    }
+    if let Some(rows) = payload.get_mut("entries").and_then(Value::as_array_mut) {
+        for row in rows {
+            if let Some(agent) = row.get_mut("agent") {
+                redact(agent);
+            }
+        }
+    }
+}
+
 pub(super) fn broadcast_event(agent: &str, event: &PermissionEvent) -> Value {
     let mut frame = json!({"agentId":agent,"permission":event});
     if let PermissionEvent::Requested { request } = event {

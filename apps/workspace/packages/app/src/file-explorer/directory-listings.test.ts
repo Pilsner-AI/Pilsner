@@ -8,6 +8,7 @@ import {
 } from "./tree";
 import {
   DIRECTORY_LISTING_INVALIDATED,
+  type DirectoryListingOptions,
   invalidateExplorerDirectoryListings,
   loadExplorerDirectory,
 } from "./directory-listings";
@@ -53,13 +54,13 @@ function explorer() {
   };
   return {
     state: () => state,
-    load: (path: string, result: Promise<ExplorerDirectory>) =>
+    load: (path: string, result: Promise<ExplorerDirectory>, options?: DirectoryListingOptions) =>
       loadExplorerDirectory({
         path,
         updateState,
         listDirectory: () => result,
         fallbackError: "Directory listing failed",
-        options: { recordHistory: false, setCurrentPath: false },
+        options: { recordHistory: false, setCurrentPath: false, ...options },
       }),
     refresh: (retained: readonly string[]) =>
       invalidateExplorerDirectoryListings(updateState, retained),
@@ -67,6 +68,64 @@ function explorer() {
 }
 
 describe("directory listings across Refresh", () => {
+  it("drops an expanded folder removed from a fresh parent instead of failing Refresh", async () => {
+    const model = explorer();
+    await model.load("docs", Promise.resolve(directory("docs", ["OLD.md"])));
+    await model.load("docs/nested", Promise.resolve(directory("docs/nested", ["OLD.md"])));
+    await refreshExplorerDirectories({
+      hasWorkspaceScope: true,
+      expandedPaths: new Set([".", "docs", "docs/nested"]),
+      showHiddenFiles: true,
+      invalidateDirectoryListings: model.refresh,
+      requestDirectoryListing: (path, options) => model.load(path, path === "."
+        ? Promise.resolve(directory(".", []))
+        : Promise.reject(new Error("Directory not found")), options),
+    });
+    expect(model.state().lastError).toBeNull();
+    expect([...model.state().directories.keys()]).toEqual(["."]);
+  });
+
+  it("checks the parent again on a failed listing and keeps unrelated errors visible", async () => {
+    const model = explorer();
+    const root = (...folders: string[]): ExplorerDirectory => ({
+      path: ".",
+      entries: directory(".", folders).entries.map((entry) => ({
+        ...entry, path: entry.name, kind: "directory",
+      })),
+    });
+    await model.load("gone", Promise.resolve(directory("gone", ["old.md"])));
+    let rootReads = 0;
+    const removed: string[] = [];
+    await refreshExplorerDirectories({
+      hasWorkspaceScope: true,
+      expandedPaths: new Set([".", "gone", "restricted"]),
+      showHiddenFiles: true,
+      invalidateDirectoryListings: model.refresh,
+      removeExpandedDirectories: (paths) => removed.push(...paths),
+      requestDirectoryListing: (path, options) => {
+        const listing = path === "."
+          ? Promise.resolve(root(...(rootReads++ === 0 ? ["gone", "restricted"] : ["restricted"])))
+          : Promise.reject(new Error(path === "gone" ? "Directory not found" : "Access denied"));
+        return model.load(path, listing, options);
+      },
+    });
+    expect(removed).toEqual(["gone"]);
+    expect(model.state().directories.has("gone")).toBe(false);
+    expect(model.state().lastError).toBe("Access denied");
+  });
+
+  it("does not publish a superseded refresh's missing paths or status", async () => {
+    const model = explorer();
+    const retained = directory("docs", ["NEW.md"]);
+    const current = model.refresh([".", "docs"]);
+    const next = model.refresh([".", "docs"]);
+    await model.load("docs", Promise.resolve(retained));
+    expect(current.finish(new Set(["docs"]), "stale error")).toBe(false);
+    expect(next.finish(new Set(), null)).toBe(true);
+    expect(model.state().directories.get("docs")).toEqual(retained);
+    expect(model.state().lastError).toBeNull();
+  });
+
   it("ignores an earlier reply for a collapsed folder while the fresh root is loading", async () => {
     const model = explorer();
     const old = deferred<ExplorerDirectory>();
@@ -164,8 +223,8 @@ it.each([false, true])(
       expandedPaths: saved,
       showHiddenFiles: hidden,
       invalidateDirectoryListings: model.refresh,
-      requestDirectoryListing: (path) =>
-        model.load(path, Promise.resolve(path === "." ? root : fresh)),
+      requestDirectoryListing: (path, options) =>
+        model.load(path, Promise.resolve(path === "." ? root : fresh), options),
     });
     pending.resolve(directory(folder, ["OLD.md"]));
     const restored = await restoration;

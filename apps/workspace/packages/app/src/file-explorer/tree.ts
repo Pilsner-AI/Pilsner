@@ -1,6 +1,11 @@
 import type { ExplorerDirectory, ExplorerEntry } from "@/stores/session-store";
 import type { SortOption } from "@/stores/panel-store/state";
-import { DIRECTORY_LISTING_INVALIDATED, type DirectoryListingResult } from "./directory-listings";
+import {
+  DIRECTORY_LISTING_INVALIDATED,
+  type DirectoryListingOptions,
+  type DirectoryListingResult,
+  type DirectoryRefresh,
+} from "./directory-listings";
 import { filterVisibleExplorerEntries, isHiddenExplorerPath } from "./visibility";
 import { parentExplorerPath } from "@/utils/explorer-paths";
 
@@ -281,15 +286,17 @@ export async function refreshExplorerDirectories({
   showHiddenFiles,
   requestDirectoryListing,
   invalidateDirectoryListings,
+  removeExpandedDirectories,
 }: {
   hasWorkspaceScope: boolean;
   expandedPaths: Set<string>;
   showHiddenFiles: boolean;
   requestDirectoryListing: (
     path: string,
-    opts?: { recordHistory?: boolean; setCurrentPath?: boolean },
+    opts?: DirectoryListingOptions,
   ) => Promise<DirectoryListingResult>;
-  invalidateDirectoryListings: (retainedPaths: readonly string[]) => void;
+  invalidateDirectoryListings: (retainedPaths: readonly string[]) => DirectoryRefresh;
+  removeExpandedDirectories?: (paths: ReadonlySet<string>) => void;
 }): Promise<null> {
   if (!hasWorkspaceScope) {
     return null;
@@ -300,14 +307,57 @@ export async function refreshExplorerDirectories({
   if (!directoryPaths.includes(".")) {
     directoryPaths.unshift(".");
   }
-  invalidateDirectoryListings(directoryPaths);
-  await Promise.all(
-    directoryPaths.map((path) =>
-      requestDirectoryListing(path, {
-        recordHistory: false,
-        setCurrentPath: false,
+  const { generation, finish } = invalidateDirectoryListings(directoryPaths);
+  const children = new Map<string, string[]>();
+  for (const path of directoryPaths) {
+    if (path === ".") continue;
+    const parent = parentExplorerPath(path);
+    const entries = children.get(parent) ?? [];
+    entries.push(path);
+    children.set(parent, entries);
+  }
+  const missing = new Set<string>();
+  const failures = new Map<string, string>();
+  const load = (path: string) =>
+    requestDirectoryListing(path, {
+      recordHistory: false,
+      setCurrentPath: false,
+      refresh: { generation, onFailure: (error) => failures.set(path, error) },
+    });
+  const visit = async (path: string): Promise<void> => {
+    const listing = await load(path);
+    if (listing === DIRECTORY_LISTING_INVALIDATED) return;
+    if (!listing) {
+      if (path === "." || !failures.has(path)) return;
+      // A directory can disappear after the first parent reply. Confirm
+      // absence with a fresh listing rather than matching error strings.
+      const parent = await load(parentExplorerPath(path));
+      if (
+        parent &&
+        parent !== DIRECTORY_LISTING_INVALIDATED &&
+        !parent.entries.some((entry) => entry.path === path && entry.kind === "directory")
+      ) {
+        missing.add(path);
+        failures.delete(path);
+      }
+      return;
+    }
+    const listed = new Set(
+      listing.entries.filter((entry) => entry.kind === "directory").map((entry) => entry.path),
+    );
+    await Promise.all(
+      (children.get(path) ?? []).map((child) => {
+        if (!listed.has(child)) {
+          missing.add(child);
+          return;
+        }
+        return visit(child);
       }),
-    ),
-  );
+    );
+  };
+  await visit(".");
+  if (finish(missing, failures.values().next().value ?? null) && missing.size > 0) {
+    removeExpandedDirectories?.(missing);
+  }
   return null;
 }

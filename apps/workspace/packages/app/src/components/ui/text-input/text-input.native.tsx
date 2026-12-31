@@ -1,3 +1,4 @@
+// Modified for Pilsner: keep the iOS native editor's marked text in its own buffer.
 import React, {
   forwardRef,
   useCallback,
@@ -6,7 +7,10 @@ import React, {
   useReducer,
   useState,
 } from "react";
-import { Platform, TextInput } from "react-native";
+import {
+  codegenNativeCommands, Platform, StyleSheet, TextInput, useWindowDimensions,
+  type TextInputProps, type TextStyle,
+} from "react-native";
 import { KeyboardController } from "react-native-keyboard-controller";
 import { BottomSheetTextInput } from "@gorhom/bottom-sheet";
 import PasteInput, {
@@ -28,12 +32,37 @@ type NativeInput = (TextInput | PasteTextInputInstance) & {
   getNativeRef?(): unknown;
 };
 
+type Selection = { start: number; end: number };
+type NativeChange = Parameters<NonNullable<TextInputProps["onChange"]>>[0];
+const commands = codegenNativeCommands<{
+  setTextAndSelection: (view: React.ComponentRef<typeof TextInput>, count: number,
+    text: string, start: number, end: number) => void;
+}>({ supportedCommands: ["setTextAndSelection"] });
+
+// Geometry changes (for example the composer's measured height) must not write
+// text back. Only attributes that change the way the text is drawn belong here.
+const textAttributes = [
+  "color", "fontFamily", "fontSize", "fontStyle", "fontWeight", "fontVariant",
+  "letterSpacing", "lineHeight", "textAlign", "textDecorationColor",
+  "textDecorationLine", "textDecorationStyle", "textTransform", "writingDirection",
+] as const satisfies readonly (keyof TextStyle)[];
+
+function drawingKey(props: TextInputProps, fontScale: number): string {
+  const style = StyleSheet.flatten(props.style);
+  return JSON.stringify([
+    props.allowFontScaling, props.maxFontSizeMultiplier, props.multiline,
+    props.allowFontScaling === false ? 1 : fontScale,
+    ...textAttributes.map(attribute => style?.[attribute]),
+  ]);
+}
+
 export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextInputProps>(
   function EditingTextInputNative(allProps, ref) {
     const isInsideBottomSheet = useIsInsideBottomSheet();
     const {
       initialValue = "",
       onChangeText,
+      onChange,
       onPasteImages,
       onPasteError,
       variant = isInsideBottomSheet ? "bottom-sheet" : "default",
@@ -42,8 +71,13 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
       ...props
     } = allProps as EditingTextInputProps & { value?: unknown; defaultValue?: unknown };
     const inputRef = useRef<NativeInput | null>(null);
-    const initialTextRef = useRef(initialValue);
-    const textRef = useRef(initialTextRef.current);
+    const textRef = useRef(initialValue);
+    const ios = Platform.OS === "ios";
+    const { fontScale } = useWindowDimensions();
+    const drawing = ios ? drawingKey(props, fontScale) : "";
+    const iosValue = useRef({ drawing, seed: initialValue });
+    const iosEventCount = useRef(0);
+    const iosViewRevision = useRef(0);
     // Resetting the editor swaps the native input to reset intrinsic multiline
     // sizing. Text replacement (including an empty buffer) keeps the input mounted.
     // Until React commits that swap, `inputRef` still points at the doomed
@@ -66,6 +100,37 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
       inputRef.current = input;
       if (input) isAwaitingReplacementRef.current = false;
     }, []);
+
+    const writeText = useCallback((nextText: string, selection?: Selection) => {
+      textRef.current = nextText;
+      const input = inputRef.current;
+      if (ios) {
+        if (isAwaitingReplacementRef.current) {
+          // The next mount, not the old view, owns this buffer.
+          iosValue.current.seed = nextText;
+          return;
+        }
+        const native = input?.getNativeRef?.() ?? input;
+        if (native) {
+          commands.setTextAndSelection(native as React.ComponentRef<typeof TextInput>,
+            iosEventCount.current, nextText, selection?.start ?? -1, selection?.end ?? -1);
+        }
+        // iOS measures an empty default as placeholder text. Prime once even
+        // when the first edit came from the app instead of the keyboard.
+        if (!iosValue.current.seed && nextText) bumpTextRevision();
+        return;
+      }
+      if (input?.replaceText) {
+        input.replaceText(nextText, selection);
+        return;
+      }
+      if (nextText === "") {
+        input?.clear?.();
+        return;
+      }
+      input?.setNativeProps?.({ text: nextText, ...(selection ? { selection } : {}) });
+      if (selection) input?.setSelection?.(selection.start, selection.end);
+    }, [ios]);
 
     const setReplacementFocus = useCallback((autoFocus: boolean) => {
       setReplacement((current) => ({ ...current, autoFocus }));
@@ -97,22 +162,7 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
         },
         isFocused: () => inputRef.current?.isFocused?.() ?? false,
         getText: () => textRef.current,
-        replaceText: (nextText, selection) => {
-          textRef.current = nextText;
-          if (inputRef.current?.replaceText) {
-            inputRef.current.replaceText(nextText, selection);
-            return;
-          }
-          if (nextText === "") {
-            inputRef.current?.clear?.();
-            return;
-          }
-          inputRef.current?.setNativeProps?.({
-            text: nextText,
-            ...(selection ? { selection } : {}),
-          });
-          if (selection) inputRef.current?.setSelection?.(selection.start, selection.end);
-        },
+        replaceText: writeText,
         setSelection: (selection) => {
           if (inputRef.current?.setSelection) {
             inputRef.current.setSelection(selection.start, selection.end);
@@ -123,7 +173,11 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
         reset: () => {
           textRef.current = "";
           const autoFocus = inputRef.current?.isFocused?.() ?? false;
-          if (inputRef.current?.replaceText) {
+          if (ios) {
+            iosViewRevision.current += 1;
+            iosEventCount.current = 0;
+            iosValue.current.seed = "";
+          } else if (inputRef.current?.replaceText) {
             inputRef.current.replaceText("");
           } else {
             inputRef.current?.clear?.();
@@ -133,18 +187,28 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
         },
         getNativeRef: () => inputRef.current?.getNativeRef?.() ?? inputRef.current,
       }),
-      [setReplacementFocus],
+      [ios, setReplacementFocus, writeText],
     );
+
+    const handleNativeChange = useCallback((event: NativeChange) => {
+      if (ios) {
+        if (replacement.revision !== iosViewRevision.current) return;
+        iosEventCount.current = event.nativeEvent.eventCount;
+      }
+      onChange?.(event);
+    }, [ios, onChange, replacement.revision]);
 
     const handleChangeText = useCallback(
       (nextText: string) => {
+        // A queued callback from the removed editor cannot update a new draft.
+        if (ios && replacement.revision !== iosViewRevision.current) return;
         textRef.current = nextText;
         // Soft and hardware keyboards type without touching the app's root view.
         reportNativeUserActivity();
         onChangeText?.(nextText);
-        bumpTextRevision();
+        if (!ios || (!iosValue.current.seed && nextText)) bumpTextRevision();
       },
-      [onChangeText],
+      [ios, onChangeText, replacement.revision],
     );
     const handlePaste = useCallback(
       (error: string | null | undefined, files: PastedFile[]) => {
@@ -159,6 +223,11 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
 
     const autoFocus = replacement.revision === 0 ? props.autoFocus : replacement.autoFocus;
 
+    if (ios && (iosValue.current.drawing !== drawing || !iosValue.current.seed)) {
+      iosValue.current = { drawing, seed: textRef.current };
+    }
+    const defaultValue = ios ? iosValue.current.seed : textRef.current;
+
     if (onPasteImages || onPasteError) {
       return (
         <PasteInput
@@ -166,7 +235,8 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
           autoFocus={autoFocus}
           key={replacement.revision}
           ref={assignInputRef as React.Ref<PasteTextInputInstance>}
-          defaultValue={textRef.current}
+          defaultValue={defaultValue}
+          onChange={handleNativeChange}
           onChangeText={handleChangeText}
           onPaste={handlePaste}
         />
@@ -179,7 +249,8 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
           autoFocus={autoFocus}
           key={replacement.revision}
           ref={assignInputRef as unknown as React.Ref<never>}
-          defaultValue={textRef.current}
+          defaultValue={defaultValue}
+          onChange={handleNativeChange}
           onChangeText={handleChangeText}
         />
       );
@@ -190,7 +261,8 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
         autoFocus={autoFocus}
         key={replacement.revision}
         ref={assignInputRef as React.Ref<TextInput>}
-        defaultValue={textRef.current}
+        defaultValue={defaultValue}
+        onChange={handleNativeChange}
         onChangeText={handleChangeText}
       />
     );

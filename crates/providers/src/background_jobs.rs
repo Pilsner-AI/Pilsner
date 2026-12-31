@@ -16,6 +16,7 @@ pub(crate) struct Jobs {
     last: Option<Vec<ProviderJob>>,
     task_tools: BTreeMap<String, String>,
     monitors: BTreeSet<String>,
+    commands: BTreeMap<String, String>,
 }
 
 fn token(value: &Value) -> Option<&str> {
@@ -73,6 +74,7 @@ fn parse_rows(
                 id: id.into(),
                 kind: kind.into(),
                 description,
+                owned_command: None,
             });
         }
     }
@@ -99,6 +101,18 @@ pub(crate) fn claude_job_metadata(frame: &Value) -> bool {
 }
 
 impl Jobs {
+    pub(crate) fn has_jobs(&self) -> bool {
+        self.last.as_ref().is_some_and(|items| !items.is_empty())
+    }
+
+    pub(crate) fn has_stoppable_job(&self, id: &str) -> bool {
+        self.last.as_ref().is_some_and(|items| {
+            items
+                .iter()
+                .any(|job| job.id == id && job.owned_command.is_some())
+        })
+    }
+
     fn change(&mut self, items: Vec<ProviderJob>) -> Option<Vec<ProviderJob>> {
         if self.last.as_ref() == Some(&items) {
             return None;
@@ -110,6 +124,9 @@ impl Jobs {
     fn claude_snapshot(&mut self) -> Option<Vec<ProviderJob>> {
         let mut items = self.base.clone()?;
         for item in &mut items {
+            if let Some(tool) = self.task_tools.get(&item.id) {
+                item.owned_command = self.commands.get(tool).cloned();
+            }
             if item.kind == "shell"
                 && self
                     .task_tools
@@ -155,6 +172,21 @@ impl Jobs {
                 let mut changed = false;
                 for block in blocks {
                     changed |= self.monitor(block);
+                    if frame["parent_tool_use_id"].is_null()
+                        && block["type"] == "tool_use"
+                        && (block["name"] == "Monitor"
+                            || (block["name"] == "Bash"
+                                && block["input"]["run_in_background"] == true))
+                        && let Some(id) = token(&block["id"])
+                        && let Some(command) = block["input"]["command"].as_str().filter(|s| {
+                            !s.is_empty() && s.len() <= 1024 && !s.chars().any(char::is_control)
+                        })
+                        && self.commands.len() < LINKS
+                        && !self.commands.contains_key(id)
+                    {
+                        self.commands.insert(id.to_owned(), command.to_owned());
+                        changed = true;
+                    }
                 }
                 changed
             }
@@ -250,6 +282,7 @@ mod tests {
             id: id.into(),
             kind: kind.into(),
             description: description.map(str::to_owned),
+            owned_command: None,
         }
     }
 

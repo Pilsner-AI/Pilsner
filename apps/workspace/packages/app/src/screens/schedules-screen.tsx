@@ -16,6 +16,8 @@ import { MenuHeader } from "@/components/headers/menu-header";
 import { ExternalLink } from "@/components/ui/external-link";
 import { HostFilter } from "@/components/hosts/host-filter";
 import { ALL_HOSTS_OPTION_ID } from "@/components/hosts/host-picker";
+import { SwarmScheduleDetail } from "@/components/schedules/swarm-schedule-detail";
+import { ExperimentScheduleDetail } from "@/components/schedules/experiment-schedule-detail";
 import { ScheduleFormSheet } from "@/components/schedules/schedule-form-sheet";
 import { SchedulesTable, type ScheduleRowView } from "@/components/schedules/schedules-table";
 import { Button } from "@/components/ui/button";
@@ -72,10 +74,18 @@ function SchedulesScreenContent(): ReactElement {
   const { projects } = useProjects();
   const hosts = useHosts();
   const runtime = getHostRuntimeStore();
-  const runtimeVersion = useSyncExternalStore(
+  // Subscribe to the actual readiness bits. The React compiler can discard a
+  // version counter used only to invalidate a memo on a cold connection.
+  const readHostState = () => hosts.map(({ serverId }) => {
+    const snapshot = runtime.getSnapshot(serverId);
+    const info = snapshot?.client?.getLastServerInfoMessage();
+    const owner = snapshot?.connectionStatus === "online" && info?.serverId === serverId && info.swarmSchedules === 1;
+    return (snapshot?.hasEverLoadedAgentDirectory ? 1 : 0) | (owner ? 2 : 0);
+  }).join("");
+  const hostState = useSyncExternalStore(
     (onStoreChange) => runtime.subscribeAll(onStoreChange),
-    () => runtime.getVersion(),
-    () => runtime.getVersion(),
+    readHostState,
+    readHostState,
   );
 
   // Per-host agent-directory readiness from the runtime, not the aggregate agent
@@ -84,15 +94,12 @@ function SchedulesScreenContent(): ReactElement {
   // schedules "gone". `hasEverLoadedAgentDirectory` is true only once that
   // host's directory has loaded at least once.
   const agentDirReadyHosts = useMemo(() => {
-    void runtimeVersion;
-    const ready = new Set<string>();
-    for (const host of hosts) {
-      if (runtime.getSnapshot(host.serverId)?.hasEverLoadedAgentDirectory) {
-        ready.add(host.serverId);
-      }
-    }
-    return ready;
-  }, [hosts, runtime, runtimeVersion]);
+    return new Set(hosts.flatMap(({ serverId }, i) => Number(hostState[i]) & 1 ? [serverId] : []));
+  }, [hosts, hostState]);
+
+  const swarmScheduleOwnerHosts = useMemo(() => {
+    return new Set(hosts.flatMap(({ serverId }, i) => Number(hostState[i]) & 2 ? [serverId] : []));
+  }, [hosts, hostState]);
 
   const [form, setForm] = useState<FormState>({ mode: "closed" });
   const [selectedHost, setSelectedHost] = useState(ALL_HOSTS_OPTION_ID);
@@ -131,7 +138,9 @@ function SchedulesScreenContent(): ReactElement {
   // across hosts.
   const resolvedRows = useMemo(() => {
     const now = Date.now();
-    return schedules.map((schedule) => ({
+    return schedules.filter((schedule) => schedule.target.type !== "swarm" ||
+      (schedule.target.targetHostId === schedule.serverId && swarmScheduleOwnerHosts.has(schedule.serverId))
+    ).map((schedule) => ({
       schedule,
       resolved: resolveSchedule({
         schedule,
@@ -142,7 +151,7 @@ function SchedulesScreenContent(): ReactElement {
         agentDataLoaded: agentDirReadyHosts.has(schedule.serverId),
       }),
     }));
-  }, [schedules, agentsByKey, projectNameByCwd, agentDirReadyHosts]);
+  }, [schedules, agentsByKey, projectNameByCwd, agentDirReadyHosts, swarmScheduleOwnerHosts]);
 
   const visibleRows = useMemo<ScheduleRowView[]>(() => {
     const singleHost = hosts.length <= 1;
@@ -184,13 +193,18 @@ function SchedulesScreenContent(): ReactElement {
         onCreate={openCreate}
         onEdit={openEdit}
       />
-      <ScheduleFormSheet
+      {form.mode === "edit" && form.schedule.target.type === "swarm" ? (
+        swarmScheduleOwnerHosts.has(form.serverId) ? <SwarmScheduleDetail key={`${form.serverId}:${form.schedule.id}`}
+          serverId={form.serverId} schedule={form.schedule} onClose={closeForm} /> : null
+      ) : form.mode === "edit" && form.schedule.target.type === "experiment" ? (
+        <ExperimentScheduleDetail key={`${form.serverId}:${form.schedule.id}`} serverId={form.serverId} schedule={form.schedule} onClose={closeForm} />
+      ) : <ScheduleFormSheet
         serverId={form.mode === "edit" ? form.serverId : undefined}
         visible={form.mode === "create" || form.mode === "edit"}
         onClose={closeForm}
         mode={form.mode === "edit" ? "edit" : "create"}
         schedule={form.mode === "edit" ? form.schedule : undefined}
-      />
+      />}
     </View>
   );
 }
@@ -327,7 +341,7 @@ function SchedulesEmptyState({
       <CalendarClock size={styles.emptyIcon.width} color={styles.emptyIcon.color} />
       <View style={styles.emptyTextStack}>
         <Text style={styles.emptyTitle}>No active schedules</Text>
-        <Text style={styles.emptyDescription}>Schedules run agents on a cadence.</Text>
+        <Text style={styles.emptyDescription}>Schedules can run agents or built-in experiments, or queue saved Swarms.</Text>
         <ExternalLink href="https://pilsner.app/workflows" label="See docs" />
       </View>
       <Button variant="outline" leftIcon={Plus} onPress={onCreate} testID="schedules-empty-new">

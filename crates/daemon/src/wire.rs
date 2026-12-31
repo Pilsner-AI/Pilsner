@@ -1,12 +1,15 @@
 use super::*;
 use crate::access::Origin;
 use crate::dispatch::Discovery;
+mod agent_graph;
 pub(super) mod agent_resume;
 mod archive;
 mod attention;
 pub(super) mod background_work;
 mod branches;
 pub(super) mod browser_hosts;
+mod capability_package_trust;
+mod capability_worker;
 mod checkout;
 mod checkout_status;
 pub(super) mod client_presence;
@@ -19,6 +22,7 @@ mod directory_live;
 pub(super) mod directory_sync;
 mod directory_versions;
 mod editors;
+pub(crate) mod experiments;
 mod file_stream;
 mod finish;
 pub(super) mod forge;
@@ -26,20 +30,31 @@ mod forge_write;
 mod hello;
 #[cfg(unix)]
 pub(super) mod hub_execution;
+#[cfg(unix)]
+pub(super) mod hub_experiments;
+#[cfg(unix)]
+pub(super) mod hub_pickup;
 mod hub_status;
+#[cfg(unix)]
+pub(super) mod hub_swarm;
 mod labels;
 mod legacy_worktrees;
 mod lifecycle;
 mod local_merge;
 pub(super) mod managed;
+pub(super) mod memory;
 mod mobile_push;
 mod onboarding;
 mod paired_hosts;
+pub(crate) mod workflow_attention;
 pub(super) fn can_read_paired_hosts(host: &Host, principal: &crate::access::Principal) -> bool {
     paired_hosts::authorized(host, principal, true)
 }
+mod editor_tools;
 pub(crate) mod paired_queue;
 pub(crate) mod paired_read;
+mod paired_workspace_membership;
+pub(crate) mod paired_workspace_read;
 pub(super) mod pairing;
 mod password_management;
 mod project_clone;
@@ -55,9 +70,12 @@ mod questions;
 mod queue;
 mod repository_picker;
 mod schedules;
+mod script_wait;
 pub(crate) mod socket;
 mod stash;
 mod subscriptions;
+pub(crate) mod swarm;
+pub(crate) mod swarm_agent;
 mod timeline;
 pub(crate) use timeline::TurnFooter;
 mod tunnel_exposures;
@@ -261,10 +279,11 @@ pub(super) async fn automation_agent_snapshot(h: &Host, id: String) -> Result<Va
 }
 
 fn protocol_error(id: &Value, message: &str) -> Value {
-    session_frame(
-        "error",
-        json!({"requestId":id,"message":message,"error":message}),
-    )
+    let mut payload = json!({"message":message,"error":message});
+    if let Some(request_id) = id.as_str() {
+        payload["requestId"] = json!(request_id);
+    }
+    session_frame("error", payload)
 }
 
 fn subscription_error(m: &Value, message: &str) -> Value {
@@ -307,6 +326,9 @@ async fn reload_reply(h: &Host, principal: &access::Principal, m: &Value) -> Val
 }
 
 async fn send(ws: &mut WebSocket, mut frame: Value) -> Result<()> {
+    if !ws.provider_requests {
+        permissions::hide_live_requests(&mut frame);
+    }
     if !ws.waiting_status {
         directory::legacy_status(&mut frame);
     }
@@ -463,6 +485,7 @@ async fn authenticate(
         "workspaceSortTimes":true,
         "workspaceFileEditing":true,
         "fileByteWrites":true,
+        "fileUploadCancel":cfg!(unix),
         "fsEntryOps":true,
         "fsEntryDuplicate":true,
         "canonicalSubmittedPrompts":true,
@@ -490,6 +513,7 @@ async fn authenticate(
         "directorySync",
         "workspaceLabels",
         "workspaceScriptManagement",
+        "workspaceScriptWait",
         "workspacePinning",
         "workspaceMarkUnread",
         "timelineFreshnessCheck",
@@ -497,6 +521,7 @@ async fn authenticate(
         "agentForkContext",
         "agentForkContextCursor",
         "providerSwitching",
+        "providerSwitchOrigin",
         "providerSubagents",
         "providerSubagentNesting",
         "projectedSubagentTimeline",
@@ -577,14 +602,101 @@ async fn authenticate(
         .map(|lease| host.password_sessions.register(lease))
         .transpose()?;
     let mut info = json!({"status":"server_info","protocolVersion":1,"serverId":host.server_id,
+        "experimentLaunchReceipts":1,
+        "pairedSwarmPlacement":1,
+        "pairedSwarmRunCreation":1,
+        "experimentSweeps":1,
+        "swarmCommands":1,
         "hostname":"Pilsner","version":env!("CARGO_PKG_VERSION"),"localCredentialAuth":local,
         "passwordConfigured":configured,"capabilities":capabilities,"features":features});
     let actor = access::Principal {
         origin,
         session: session.as_deref().map(Into::into),
     };
+    editor_tools::advertise(host, &actor, local_owner, &mut info["features"]);
+    if workflow_attention::available(host, &actor, local_owner) {
+        info["workflowAttention"] = json!(1);
+    }
+    if experiments::bun_owner(&actor, local_owner) && crate::experiment_evaluator::bun_available() {
+        info["features"]["experimentBunEvaluator"] = json!(true);
+    }
+    if crate::projectless_workspace::supported(host, &actor, local_owner) {
+        info["features"]["pilsnerFolderWorkspaces"] = json!(true);
+    }
+    if experiments::schedule_owner(host, &actor) {
+        info["features"]["experimentSchedules"] = json!(true);
+    }
+    if local_owner && swarm::schedule::owner(host, &actor) {
+        info["swarmSchedules"] = json!(1);
+    }
+    #[cfg(unix)]
+    if hub_pickup::available(host, &actor, local_owner) {
+        info["hubExperimentPickup"] = json!(1);
+        info["swarmHubMeasurements"] = json!(1);
+        if hub_swarm::available(host, &actor, local_owner) {
+            info["swarmHubSchedules"] = json!(1);
+        }
+        if actor.origin == Origin::Local && paired_hosts::authorized(host, &actor, local_owner) {
+            info["pairedHubMeasurements"] = json!(1);
+        }
+    }
     if local_owner {
+        if swarm::managed_research_source(host, &actor, local_owner) {
+            info["managedResearchDestinations"] = json!(1);
+        }
+        if swarm::managed_hub_source(host, &actor, local_owner) {
+            info["managedHubResearchSource"] = json!(1);
+        }
+        if cfg!(unix)
+            && actor.origin == Origin::ManagedLocal
+            && actor.session.is_none()
+            && !host.remote_listener
+            && host.listen.ip().is_loopback()
+            && actor
+                .check(
+                    host.policy.as_ref(),
+                    "research.hub-placement.offer",
+                    &Value::Null,
+                )
+                .is_ok()
+        {
+            info["managedHubResearchOffer"] = json!(1);
+        }
+        if cfg!(unix)
+            && actor.origin == Origin::ManagedLocal
+            && actor.session.is_none()
+            && !host.remote_listener
+            && host.listen.ip().is_loopback()
+            && actor
+                .check(
+                    host.policy.as_ref(),
+                    "research.placement.offer",
+                    &Value::Null,
+                )
+                .is_ok()
+        {
+            info["managedResearchOffer"] = json!(1);
+        }
         info["features"]["agentMessageProvenance"] = json!(true);
+        if paired_hosts::routes::permitted(host, &actor, true) {
+            info["pairedSwarmMeasurements"] = json!(1);
+            info["pairedSwarmAgents"] = json!(1);
+        } else if swarm::managed_source(host, &actor, local_owner) {
+            info["managedSwarmDestinations"] = json!(1);
+            info["pairedSwarmAgents"] = json!(1);
+        }
+        if cfg!(unix)
+            && actor.origin == Origin::ManagedLocal
+            && actor.session.is_none()
+            && !host.remote_listener
+            && host.listen.ip().is_loopback()
+            && !*host.stop.borrow()
+            && actor
+                .check(host.policy.as_ref(), "swarm.placement.offer", &Value::Null)
+                .is_ok()
+        {
+            info["managedSwarmOffers"] = json!(1);
+        }
     }
     if grant.is_some()
         && local_owner
@@ -597,6 +709,10 @@ async fn authenticate(
     if mobile_push::authorized(host, &actor, mobile) {
         info["features"]["pushNotificationPreferences"] = json!(true);
         info["features"]["pushTokenRevocation"] = json!(true);
+        info["features"]["pilsnerNativePushTokens"] = json!(true);
+        if workflow_attention::available(host, &actor, local_owner) {
+            info["features"]["pilsnerWorkflowReviewPush"] = json!(true);
+        }
     }
     if tunnel_exposures::available(host, &actor, local_owner).await {
         info["features"]["tunnelExposures"] = Value::Bool(true);
@@ -630,6 +746,13 @@ async fn authenticate(
             );
         }
     }
+    if pairing::interact_available(host, &actor, local_owner) {
+        info["features"]["pilsnerInteractPairing"] = json!(true);
+    }
+    if paired_workspace_membership::available(host, &actor, local_owner) {
+        info["features"]["pairedWorkspaceMembership"] = json!(true);
+    }
+    info["features"]["workspaceAgentGraphLive"] = json!(true);
     info["features"]["terminal-size-ownership"] = json!(true);
     // A worker that survived an upgrade can still speak the older protocol.
     // Never start a PTY worker just to answer a client handshake.
@@ -779,6 +902,60 @@ async fn handle(
         .or_else(|| req.as_str())
         .map(str::to_owned)
         .unwrap_or_else(|| pilsner_domain::id("op"));
+    // An RPC can start a provider on this poll. Keep unrelated session
+    // handlers off that stack, including for requests from the local CLI.
+    if kind == "pilsner.request" {
+        let action = m["action"].as_str().context("missing action")?;
+        if action == "agent.delete" {
+            ensure!(
+                project_delete::valid_wire_id(req)
+                    && project_delete::valid_wire_id(&m["idempotencyKey"]),
+                "agent deletion requires a request ID and operation key"
+            );
+        }
+        let result = match action {
+            "daemon.stop" => json!({"stopping":true}),
+            "watch" => {
+                let id = super::dispatch::string(&m["args"], "id")?;
+                ensure!(
+                    watch.len() < 1024 || watch.contains(&id),
+                    "watch limit reached"
+                );
+                principal.check(h.policy.as_ref(), "agent.logs", &json!({"id":id}))?;
+                let aid = id.clone();
+                h.db.call(move |db| db.timeline_binding(&aid)).await?;
+                watch.insert(id);
+                json!({"subscribed":true})
+            }
+            _ => {
+                if let Some(kind) = schedules::mcp_kind(action) {
+                    schedules::mcp(h, principal, kind, &m["args"], key).await?
+                } else if workspace_actions::handles(action) {
+                    h.workspace_action(principal, action, m["args"].clone(), key)
+                        .await?
+                } else {
+                    h.dispatch(principal, action, m["args"].clone(), key)
+                        .await?
+                }
+            }
+        };
+        return Ok(session_frame(
+            "pilsner.response",
+            json!({"requestId":req,"result":result}),
+        ));
+    }
+    handle_session(h, principal, m, capabilities, kind, key).await
+}
+
+async fn handle_session(
+    h: &Arc<Host>,
+    principal: &access::Principal,
+    m: &Value,
+    capabilities: RequestCapabilities,
+    kind: &str,
+    key: String,
+) -> Result<Value> {
+    let req = &m["requestId"];
     let frame = |typ: &str, mut payload: Value| {
         payload["requestId"] = req.clone();
         session_frame(typ, payload)
@@ -1139,112 +1316,891 @@ async fn handle(
                 json!({"idempotencyKey": idempotency_key, "status": stored.status, "receiptId": stored.id}),
             ))
         }
-        "workspace.swarm.list.request" => {
+        "workspace.workflow.attention.request" => Ok(frame(
+            "workspace.workflow.attention.response",
+            workflow_attention::list(h, principal, capabilities.local_owner).await?,
+        )),
+        "workspace.swarm.list.request"
+        | "workspace.swarm.measurements.request"
+        | "workspace.swarm.hub-target.request"
+        | "workspace.swarm.managed-hub-target.request"
+        | "workspace.swarm.agents.request"
+        | "workspace.swarm.destinations.request"
+        | "workspace.swarm.research-destinations.request"
+        | "workspace.swarm.research-offers.request"
+        | "workspace.swarm.create.request"
+        | "workspace.swarm.inspect.request"
+        | "workspace.swarm.policy.update.request"
+        | "workspace.swarm.approval.decide.request"
+        | "workspace.swarm.node.request"
+        | "workspace.swarm.control.request" => {
+            Ok(match swarm::request(h, principal, capabilities, m).await {
+                Ok(payload) => frame(&kind.replace(".request", ".response"), payload),
+                Err(error) => frame(
+                    "rpc_error",
+                    json!({
+                        "requestType":kind,"code":"swarm_request_refused","error":error.to_string()
+                    }),
+                ),
+            })
+        }
+        "workspace.experiment.placement-offer.request"
+        | "workspace.experiment.hub-placement-offer.request" => Ok(
+            match experiments::manage_research_offer(h, principal, capabilities.local_owner, m)
+                .await
+            {
+                Ok(payload) => frame(&kind.replace(".request", ".response"), payload),
+                Err(_) => frame(
+                    "rpc_error",
+                    json!({"requestType":kind,"code":"research_offer_refused",
+                "error":"This Research placement offer is unavailable."}),
+                ),
+            },
+        ),
+        "workspace.experiment.list.request" => {
             principal.check(h.policy.as_ref(), kind, m)?;
             let workspace_id = m["workspaceId"]
                 .as_str()
-                .context("missing swarm workspace ID")?
+                .context("missing experiment workspace ID")?
                 .to_owned();
             let _ = collaboration_role_for(h, principal, capabilities, &workspace_id).await?;
-            let swarms = h.db.call(move |db| db.list_swarms(&workspace_id)).await?;
+            let (host, actor, request) = (Arc::clone(h), principal.clone(), m.clone());
+            let experiments =
+                h.db.call(move |db| {
+                    if actor.origin == access::Origin::Device {
+                        experiments::check_paired_workspace(
+                            db,
+                            &host,
+                            &actor,
+                            &request,
+                            &db.workspace(&workspace_id)?,
+                        )?;
+                    }
+                    db.list_experiments(&workspace_id)
+                })
+                .await?;
             Ok(frame(
-                "workspace.swarm.list.response",
-                json!({"workspaceId": m["workspaceId"], "swarms": swarms}),
+                "workspace.experiment.list.response",
+                json!({"workspaceId": m["workspaceId"], "experiments": experiments}),
             ))
         }
-        "workspace.swarm.create.request" => {
+        "workspace.experiment.create.request" => {
             principal.check(h.policy.as_ref(), kind, m)?;
-            let definition: pilsner_domain::swarm::SwarmDefinition =
+            let mut definition: pilsner_domain::experiment::ExperimentDefinition =
                 serde_json::from_value(m["definition"].clone())
-                    .context("invalid swarm definition")?;
+                    .context("invalid experiment definition")?;
+            let workspace =
+                h.db.call({
+                    let id = definition.workspace_id.clone();
+                    move |db| db.workspace(&id)
+                })
+                .await?;
+            let mut checked = m.clone();
+            checked["workspaceId"] = json!(workspace.id);
+            principal.check(h.policy.as_ref(), kind, &checked)?;
+            principal.check(
+                h.policy.as_ref(),
+                "workspace.get",
+                &json!({
+                    "id": workspace.id, "workspaceId": workspace.id,
+                    "projectId": workspace.project_id, "cwd": workspace.cwd
+                }),
+            )?;
             let role = collaboration_role_for(h, principal, capabilities, &definition.workspace_id)
                 .await?;
-            anyhow::ensure!(role.can_edit(), "swarm creation requires editor role");
-            let stored = h.db.call(move |db| db.create_swarm(&definition)).await?;
+            anyhow::ensure!(role.can_edit(), "experiment creation requires editor role");
+            if principal.origin == access::Origin::Device {
+                anyhow::ensure!(
+                    definition.topology == pilsner_domain::experiment::ExperimentHostTarget::Local
+                        && definition.target_host_id.as_deref() == Some(h.server_id.as_str())
+                        && definition.evaluator.command == "pilsner:source-bytes",
+                    "paired evaluator unavailable"
+                );
+                let (host, actor, request, workspace) = (
+                    Arc::clone(h),
+                    principal.clone(),
+                    m.clone(),
+                    workspace.clone(),
+                );
+                h.db.call(move |db| {
+                    experiments::check_paired_workspace(db, &host, &actor, &request, &workspace)
+                })
+                .await?;
+            }
+            if definition.topology == pilsner_domain::experiment::ExperimentHostTarget::Local
+                && let Some(expected) = &definition.target_host_id
+            {
+                anyhow::ensure!(
+                    expected == &h.server_id,
+                    "experiment destination host does not match this connection"
+                );
+            }
+            definition.owner_id = collaboration_actor_id(principal, capabilities)?;
+            experiments::check_bun_access(
+                principal,
+                capabilities.local_owner,
+                &h.server_id,
+                &definition,
+            )?;
+            if definition.topology == pilsner_domain::experiment::ExperimentHostTarget::Local {
+                experiments::validate_adapter(&definition)?;
+                definition.baseline_commit = crate::experiment_evaluator::pin_baseline(
+                    std::path::Path::new(&workspace.cwd),
+                    &definition.baseline_commit,
+                )
+                .await?;
+            }
+            let now = chrono::Utc::now().to_rfc3339();
+            definition.created_at.clone_from(&now);
+            definition.updated_at = now;
+            let (host, actor, request) = (Arc::clone(h), principal.clone(), m.clone());
+            let stored =
+                h.db.call(move |db| {
+                    let current = db.workspace(&definition.workspace_id)?;
+                    experiments::check_paired_workspace(db, &host, &actor, &request, &current)?;
+                    anyhow::ensure!(
+                        !current.archived && current.cwd == workspace.cwd,
+                        "experiment workspace changed"
+                    );
+                    db.create_experiment(&definition)
+                })
+                .await?;
             Ok(frame(
-                "workspace.swarm.create.response",
-                json!({"swarm": stored}),
+                "workspace.experiment.create.response",
+                json!({"experiment": stored}),
             ))
         }
-        "workspace.swarm.control.request" => {
+        "workspace.experiment.inspect.request" => {
             principal.check(h.policy.as_ref(), kind, m)?;
+            let selected_run = m
+                .get("runId")
+                .map(|v| {
+                    v.as_str()
+                        .filter(|id| !id.is_empty() && id.len() <= 256)
+                        .map(str::to_owned)
+                        .context("invalid experiment run ID")
+                })
+                .transpose()?;
+            let experiment_id = m["experimentId"]
+                .as_str()
+                .context("missing experiment ID")?
+                .to_owned();
+            let workspace_id =
+                h.db.call({
+                    let id = experiment_id.clone();
+                    move |db| db.experiment_workspace(&id)
+                })
+                .await?;
+            let _ = collaboration_role_for(h, principal, capabilities, &workspace_id).await?;
+            let (host, actor, request) = (Arc::clone(h), principal.clone(), m.clone());
+            let snapshot =
+                h.db.call(move |db| {
+                    let definition = db.experiment(&experiment_id)?;
+                    let has_paired_runs = db.has_paired_measurement_runs(&definition.id)?;
+                    if actor.origin == access::Origin::Device {
+                        experiments::check_paired_workspace(
+                            db,
+                            &host,
+                            &actor,
+                            &request,
+                            &db.workspace(&definition.workspace_id)?,
+                        )?;
+                    } else if has_paired_runs {
+                        experiments::authorize_destination_reviewer(
+                            db,
+                            host.policy.as_ref(),
+                            &actor,
+                            capabilities,
+                            &request,
+                            &db.workspace(&definition.workspace_id)?,
+                        )?;
+                    }
+                    if has_paired_runs {
+                        db.expire_paired_experiment(&definition.id)?;
+                    }
+                    let (runs, history) = experiments::research_runs(db, &actor, &definition.id)?;
+                    let run_id = if let Some(id) = selected_run {
+                        anyhow::ensure!(
+                            runs.iter().any(|r| r.id == id),
+                            "run does not belong to this experiment"
+                        );
+                        Some(id)
+                    } else {
+                        runs.first().map(|run| run.id.clone())
+                    };
+                    let review_reason = run_id
+                        .as_deref()
+                        .map(|id| db.experiment_review_reason(id))
+                        .transpose()?
+                        .flatten();
+                    let (attempts, metrics, artifacts) = if let Some(ref run_id) = run_id {
+                        (
+                            db.experiment_attempts(run_id)?,
+                            db.experiment_metrics(run_id)?,
+                            db.experiment_artifacts(run_id)?,
+                        )
+                    } else {
+                        (Vec::new(), Vec::new(), Vec::new())
+                    };
+                    Ok::<_, anyhow::Error>((
+                        definition,
+                        runs,
+                        attempts,
+                        metrics,
+                        artifacts,
+                        history,
+                        review_reason,
+                        run_id,
+                    ))
+                })
+                .await?;
+            Ok(frame(
+                "workspace.experiment.inspect.response",
+                json!({"definition": snapshot.0, "runs": snapshot.1, "attempts": snapshot.2, "metrics": snapshot.3, "artifacts": snapshot.4,
+                    "metricHistory": snapshot.5, "reviewReason": snapshot.6, "inspectedRunId":snapshot.7}),
+            ))
+        }
+        "workspace.experiment.control.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let experiment_id = m["experimentId"]
+                .as_str()
+                .context("missing experiment ID")?
+                .to_owned();
+            let action = m["action"]
+                .as_str()
+                .context("missing experiment action")?
+                .to_owned();
+            let workspace_id =
+                h.db.call({
+                    let id = experiment_id.clone();
+                    move |db| db.experiment_workspace(&id)
+                })
+                .await?;
+            let workspace =
+                h.db.call({
+                    let id = workspace_id.clone();
+                    move |db| db.workspace(&id)
+                })
+                .await?;
+            let mut checked = m.clone();
+            checked["workspaceId"] = json!(workspace.id);
+            principal.check(h.policy.as_ref(), kind, &checked)?;
+            principal.check(
+                h.policy.as_ref(),
+                "workspace.get",
+                &json!({
+                    "id": workspace.id, "workspaceId": workspace.id,
+                    "projectId": workspace.project_id, "cwd": workspace.cwd
+                }),
+            )?;
+            let role = collaboration_role_for(h, principal, capabilities, &workspace_id).await?;
+            anyhow::ensure!(role.can_edit(), "experiment control requires editor role");
+            let target = if m.get("targetHostId").is_some() {
+                let target = m["targetHostId"]
+                    .as_str()
+                    .context("invalid experiment host")?;
+                anyhow::ensure!(
+                    target == h.server_id,
+                    "experiment destination host does not match this connection"
+                );
+                Some(h.server_id.clone())
+            } else {
+                None
+            };
+            let receipt = if action == "launch" && target.is_some() {
+                let token =
+                    uuid::Uuid::parse_str(req.as_str().context("missing launch receipt key")?)
+                        .context("invalid launch receipt key")?;
+                anyhow::ensure!(!token.is_nil(), "invalid launch receipt key");
+                Some(format!("exprun_{token}"))
+            } else {
+                None
+            };
+            let requested_run = m["runId"].as_str().map(str::to_owned);
+            let revision = m["expectedRevision"].as_i64();
+            let host = Arc::clone(h);
+            let runtime = tokio::runtime::Handle::current();
+            let actor = principal.clone();
+            let request = m.clone();
+            let result =
+                h.db.call(move |db| {
+                    let definition = db.experiment(&experiment_id)?;
+                    anyhow::ensure!(
+                        definition.topology
+                            == pilsner_domain::experiment::ExperimentHostTarget::Local,
+                        "experiment topology requires a destination transport adapter"
+                    );
+                    if let Some(scheduled_host) = &definition.target_host_id {
+                        anyhow::ensure!(
+                            target.as_ref() == Some(scheduled_host),
+                            "experiment requires its recorded destination host"
+                        );
+                    } else {
+                        anyhow::ensure!(
+                            target.is_none(),
+                            "create a host-bound experiment before selecting a destination"
+                        );
+                    }
+                    let workspace = db.workspace(&workspace_id)?;
+                    experiments::check_paired_workspace(db, &host, &actor, &request, &workspace)?;
+                    anyhow::ensure!(!workspace.archived, "experiment workspace is archived");
+                    let now = chrono::Utc::now().to_rfc3339();
+                    if let Some(key) = &receipt
+                        && let Ok(previous) = db.experiment_run(key)
+                    {
+                        anyhow::ensure!(
+                            previous.experiment_id == definition.id,
+                            "experiment launch receipt already used"
+                        );
+                        return Ok(previous);
+                    }
+                    let starts = matches!(action.as_str(), "launch" | "resume" | "retry");
+                    let slot = if starts {
+                        experiments::validate_adapter(&definition)?;
+                        experiments::check_bun_access(
+                            &actor,
+                            capabilities.local_owner,
+                            &host.server_id,
+                            &definition,
+                        )?;
+                        if definition.evaluator.command.starts_with("python3 ") {
+                            anyhow::ensure!(
+                                capabilities.local_owner,
+                                "Python evaluation requires the destination host owner"
+                            );
+                        }
+                        Some(
+                            Arc::clone(&host.experiment_slots)
+                                .try_acquire_owned()
+                                .context("all experiment slots are busy")?,
+                        )
+                    } else {
+                        None
+                    };
+                    let run = if action == "launch" {
+                        let run_id = receipt.unwrap_or_else(|| pilsner_domain::id("exprun"));
+                        db.launch_local_experiment(
+                            &definition.id,
+                            &run_id,
+                            &pilsner_domain::id("expattempt"),
+                            &now,
+                        )?
+                        .0
+                    } else {
+                        let run_id = requested_run.context("select a run before controlling it")?;
+                        anyhow::ensure!(
+                            !run_id.starts_with("exprun_swarm_")
+                                || matches!(action.as_str(), "cancel" | "emergencyStop"),
+                            "control this experiment from its swarm"
+                        );
+                        if db.paired_measurement_receipt_for_run(&run_id)?.is_some() {
+                            anyhow::ensure!(
+                                actor.origin != access::Origin::Device
+                                    && matches!(action.as_str(), "cancel" | "emergencyStop"),
+                                "control this experiment from its paired swarm"
+                            );
+                        }
+                        let latest = db
+                            .experiment_runs(&definition.id)?
+                            .into_iter()
+                            .next()
+                            .context("no experiment run")?;
+                        anyhow::ensure!(latest.id == run_id, "stale experiment run");
+                        db.control_experiment(
+                            &run_id,
+                            revision.context("missing experiment revision")?,
+                            &action,
+                            &now,
+                        )?
+                    };
+                    if let Some(slot) = slot {
+                        let attempt = db
+                            .experiment_attempts(&run.id)?
+                            .pop()
+                            .context("missing experiment attempt")?;
+                        let claimed = db
+                            .claim_experiment_attempt(&run, &attempt.id)?
+                            .context("stale experiment attempt")?;
+                        // Hand off on the database actor so a disconnected launcher
+                        // cannot strand an accepted run before execution starts.
+                        let job = experiments::Job {
+                            principal: actor,
+                            capabilities,
+                            definition,
+                            run: claimed.clone(),
+                            attempt: attempt.id,
+                            cwd: workspace.cwd,
+                        };
+                        runtime.spawn(job.execute(host, slot));
+                        return Ok(claimed);
+                    }
+                    db.reconcile_swarm_experiment(&run.id, &now)?;
+                    Ok::<_, anyhow::Error>(run)
+                })
+                .await?;
+            Ok(frame(
+                "workspace.experiment.control.response",
+                json!({"experimentId": m["experimentId"], "accepted": true, "run": result}),
+            ))
+        }
+        "workspace.experiment.decision.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let run_id = m["runId"]
+                .as_str()
+                .context("missing experiment run ID")?
+                .to_owned();
+            let workspace_id =
+                h.db.call({
+                    let id = run_id.clone();
+                    move |db| db.experiment_run_workspace(&id)
+                })
+                .await?;
+            let role = collaboration_role_for(h, principal, capabilities, &workspace_id).await?;
+            anyhow::ensure!(role.can_edit(), "experiment decisions require editor role");
+            let record = pilsner_domain::experiment::ExperimentDecisionRecord {
+                id: pilsner_domain::id("expdecision"),
+                run_id,
+                decision: serde_json::from_value(serde_json::Value::String(
+                    m["decision"]
+                        .as_str()
+                        .context("missing experiment decision")?
+                        .to_owned(),
+                ))?,
+                reason: m["reason"]
+                    .as_str()
+                    .context("missing experiment decision reason")?
+                    .to_owned(),
+                actor_id: collaboration_actor_id(principal, capabilities)?,
+                idempotency_key: m["idempotencyKey"]
+                    .as_str()
+                    .context("missing experiment idempotency key")?
+                    .to_owned(),
+                created_at: chrono::Utc::now().to_rfc3339(),
+            };
+            let (host, actor, request) = (Arc::clone(h), principal.clone(), m.clone());
+            let decided =
+                h.db.call(move |db| {
+                    if actor.origin == access::Origin::Device {
+                        let workspace =
+                            db.workspace(&db.experiment_run_workspace(&record.run_id)?)?;
+                        experiments::check_paired_workspace(
+                            db, &host, &actor, &request, &workspace,
+                        )?;
+                    }
+                    let run = db.experiment_run(&record.run_id)?;
+                    let definition = db.experiment(&run.experiment_id)?;
+                    experiments::check_paired_measurement_decision(
+                        db,
+                        &host,
+                        &actor,
+                        capabilities,
+                        &request,
+                        &run,
+                        &record,
+                    )?;
+                    if run.status == pilsner_domain::experiment::ExperimentRunStatus::Paused
+                        && record.decision == pilsner_domain::experiment::ExperimentDecision::Keep
+                    {
+                        let issuer = host.pairing_issuer.borrow().clone();
+                        let workspace = db.workspace(&definition.workspace_id)?;
+                        experiments::check_swarm_dispatch_grant(
+                            db,
+                            issuer.as_deref(),
+                            &workspace,
+                            &record.run_id,
+                        )?;
+                    }
+                    if definition.sweep.is_some()
+                        && record.decision == pilsner_domain::experiment::ExperimentDecision::Keep
+                    {
+                        let attempts = db.experiment_attempts(&record.run_id)?;
+                        let result = attempts
+                            .iter()
+                            .find(|attempt| attempt.attempt == run.attempt_count)
+                            .and_then(|attempt| attempt.sweep_result.as_ref())
+                            .context("no completed parameter sweep to review")?;
+                        result.validate(&definition)?;
+                        anyhow::ensure!(
+                            result.selected > 0
+                                && request["sweepDigest"].as_str()
+                                    == Some(&result.trials[result.selected].digest),
+                            "confirm the exact winning candidate before keeping this sweep"
+                        );
+                    } else {
+                        anyhow::ensure!(
+                            request.get("sweepDigest").is_none(),
+                            "unexpected sweep digest"
+                        );
+                    }
+                    let decision = db.decide_experiment(&record)?;
+                    db.reconcile_swarm_experiment(&record.run_id, &record.created_at)?;
+                    Ok(decision)
+                })
+                .await?;
+            Ok(frame(
+                "workspace.experiment.decision.response",
+                json!({"decision": decided.0, "applied": decided.1}),
+            ))
+        }
+        "workspace.experiment.add_to_swarm.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let experiment_id = m["experimentId"]
+                .as_str()
+                .context("missing experiment ID")?
+                .to_owned();
             let swarm_id = m["swarmId"]
                 .as_str()
                 .context("missing swarm ID")?
                 .to_owned();
-            let action = m["action"]
-                .as_str()
-                .context("missing swarm action")?
-                .to_owned();
             let workspace_id =
                 h.db.call({
-                    let swarm_id = swarm_id.clone();
-                    move |db| db.swarm_workspace(&swarm_id)
+                    let id = experiment_id.clone();
+                    move |db| db.experiment_workspace(&id)
                 })
                 .await?;
             let role = collaboration_role_for(h, principal, capabilities, &workspace_id).await?;
-            anyhow::ensure!(role.can_edit(), "swarm control requires editor role");
-            let status = match action.as_str() {
-                "run" => {
-                    let now = chrono::Utc::now().to_rfc3339();
-                    let run = pilsner_domain::swarm::SwarmRun {
-                        id: pilsner_domain::id("swarmrun"),
-                        swarm_id: swarm_id.clone(),
-                        status: pilsner_domain::swarm::SwarmRunStatus::Queued,
-                        revision: 1,
-                        started_at: None,
-                        finished_at: None,
-                        spent_seconds: 0,
-                        spent_cents: 0,
-                        active_children: 0,
-                        created_at: now,
-                    };
-                    h.db.call(move |db| db.create_swarm_run(&run)).await?.status
-                }
-                "pause" => {
-                    h.db.call({
-                        let swarm_id = swarm_id.clone();
-                        move |db| {
-                            db.set_swarm_status(
-                                &swarm_id,
-                                pilsner_domain::swarm::SwarmRunStatus::Paused,
-                            )
-                        }
-                    })
-                    .await?
-                    .status
-                }
-                "resume" => {
-                    h.db.call({
-                        let swarm_id = swarm_id.clone();
-                        move |db| {
-                            db.set_swarm_status(
-                                &swarm_id,
-                                pilsner_domain::swarm::SwarmRunStatus::Running,
-                            )
-                        }
-                    })
-                    .await?
-                    .status
-                }
-                "cancel" => {
-                    h.db.call({
-                        let swarm_id = swarm_id.clone();
-                        move |db| {
-                            db.set_swarm_status(
-                                &swarm_id,
-                                pilsner_domain::swarm::SwarmRunStatus::Canceled,
-                            )
-                        }
-                    })
-                    .await?
-                    .status
-                }
-                _ => anyhow::bail!("invalid swarm action"),
-            };
+            anyhow::ensure!(
+                role.can_edit(),
+                "adding an experiment to a swarm requires editor role"
+            );
+            let requested_node_id = m["nodeId"].as_str().map(str::to_owned);
+            let destination = h.server_id.clone();
+            let node_id =
+                h.db.call(move |db| {
+                    db.attach_experiment_to_swarm(
+                        &swarm_id,
+                        &experiment_id,
+                        requested_node_id.as_deref(),
+                        &destination,
+                    )
+                })
+                .await?;
             Ok(frame(
-                "workspace.swarm.control.response",
-                json!({"swarmId": swarm_id, "accepted": true, "status": status}),
+                "workspace.experiment.add_to_swarm.response",
+                json!({"swarmId": m["swarmId"], "experimentId": m["experimentId"], "nodeId": node_id}),
+            ))
+        }
+        "workspace.experiment.metric.record.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let metric: pilsner_domain::experiment::ExperimentMetric =
+                serde_json::from_value(m["metric"].clone()).context("invalid experiment metric")?;
+            let workspace_id =
+                h.db.call({
+                    let id = metric.run_id.clone();
+                    move |db| db.experiment_run_workspace(&id)
+                })
+                .await?;
+            let role = collaboration_role_for(h, principal, capabilities, &workspace_id).await?;
+            anyhow::ensure!(
+                role.can_edit(),
+                "experiment metric publication requires editor role"
+            );
+            let stored =
+                h.db.call(move |db| db.record_experiment_metric(&metric))
+                    .await?;
+            Ok(frame(
+                "workspace.experiment.metric.record.response",
+                json!({"metric": stored}),
+            ))
+        }
+        "workspace.experiment.artifact.record.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let artifact: pilsner_domain::experiment::ExperimentArtifact =
+                serde_json::from_value(m["artifact"].clone())
+                    .context("invalid experiment artifact")?;
+            let workspace_id =
+                h.db.call({
+                    let id = artifact.run_id.clone();
+                    move |db| db.experiment_run_workspace(&id)
+                })
+                .await?;
+            let role = collaboration_role_for(h, principal, capabilities, &workspace_id).await?;
+            anyhow::ensure!(
+                role.can_edit(),
+                "experiment artifact publication requires editor role"
+            );
+            let stored =
+                h.db.call(move |db| db.record_experiment_artifact(&artifact))
+                    .await?;
+            Ok(frame(
+                "workspace.experiment.artifact.record.response",
+                json!({"artifact": stored}),
+            ))
+        }
+        "workspace.memory.access.request"
+        | "workspace.memory.create.request"
+        | "workspace.memory.search.request"
+        | "workspace.memory.promote.request"
+        | "workspace.memory.delete.request"
+        | "workspace.memory.compact.request"
+        | "workspace.memory.export.request"
+        | "workspace.memory.retention.preview.request"
+        | "workspace.memory.retention.apply.request" => {
+            let (response, payload) = memory::handle(h, principal, m, kind, capabilities).await?;
+            Ok(frame(response, payload))
+        }
+        "workspace.agent_graph.messages.list.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let workspace_id = m["workspaceId"]
+                .as_str()
+                .context("missing graph workspace ID")?
+                .to_owned();
+            let _ = collaboration_role_for(h, principal, capabilities, &workspace_id).await?;
+            let run_id = m["runId"].as_str().map(str::to_owned);
+            let limit = m["limit"]
+                .as_u64()
+                .map(|value| u32::try_from(value).context("graph subscription limit is too large"))
+                .transpose()?
+                .unwrap_or(100);
+            anyhow::ensure!(limit > 0, "graph subscription limit must be positive");
+            let messages = h
+                .db
+                .call(move |db| db.agent_graph_messages(&workspace_id, run_id.as_deref(), limit))
+                .await?;
+            Ok(frame(
+                "workspace.agent_graph.messages.list.response",
+                json!({"workspaceId": m["workspaceId"], "messages": messages}),
+            ))
+        }
+        "workspace.agent_graph.message.send.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let message: pilsner_domain::agent_graph::AgentGraphMessage =
+                serde_json::from_value(m["message"].clone()).context("invalid graph message")?;
+            let mut scoped = m.clone();
+            scoped["workspaceId"] = json!(message.workspace_id);
+            principal.check(h.policy.as_ref(), kind, &scoped)?;
+            let role =
+                collaboration_role_for(h, principal, capabilities, &message.workspace_id).await?;
+            anyhow::ensure!(
+                role.can_run_agent(),
+                "graph message sending requires an agent-capable role"
+            );
+            let actor = collaboration_actor_id(principal, capabilities)?;
+            anyhow::ensure!(
+                actor == message.sender_id || role.can_edit(),
+                "graph sender identity does not match the principal"
+            );
+            let events = h.events.clone();
+            let stored =
+                h.db.call(move |db| {
+                    let stored = db.create_agent_graph_message(&message)?;
+                    if stored.1 {
+                        let _ = events.send(json!({"agentGraphChanged":stored.0.workspace_id}));
+                    }
+                    Ok(stored)
+                })
+                .await?;
+            Ok(frame(
+                "workspace.agent_graph.message.send.response",
+                json!({"message": stored.0, "accepted": true}),
+            ))
+        }
+        "capability_packages.python.request" => Ok(frame(
+            "capability_packages.python.response",
+            serde_json::to_value(
+                capability_worker::dispatch(h, principal, capabilities, kind, m).await?,
+            )?,
+        )),
+        "capability_packages.signers.request" => Ok(frame(
+            "capability_packages.signers.response",
+            capability_package_trust::signers(h, principal, capabilities, kind, m).await?,
+        )),
+        "capability_packages.list.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let _ = collaboration_actor_id(principal, capabilities)?;
+            let enabled_only = m["enabledOnly"].as_bool().unwrap_or(false);
+            let workspace_id = m["workspaceId"].as_str().map(str::to_owned);
+            if let Some(workspace_id) = &workspace_id {
+                let _ = collaboration_role_for(h, principal, capabilities, workspace_id).await?;
+            } else {
+                anyhow::ensure!(
+                    capabilities.local_owner,
+                    "listing organization capability packages requires host admin"
+                );
+            }
+            let can_manage_signers = capability_worker::owner(principal, capabilities);
+            let packages =
+                h.db.call(move |db| {
+                    let packages = match workspace_id {
+                        Some(workspace_id) => {
+                            db.list_capability_packages_for_workspace(enabled_only, &workspace_id)
+                        }
+                        None => db.list_capability_packages(enabled_only),
+                    }?;
+                    packages
+                        .into_iter()
+                        .map(|package| capability_package_trust::present(db, package))
+                        .collect::<Result<Vec<_>>>()
+                })
+                .await?;
+            Ok(frame(
+                "capability_packages.list.response",
+                json!({"packages": packages, "canManageSigners": can_manage_signers}),
+            ))
+        }
+        "capability_packages.install.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let package: pilsner_domain::capability_package::CapabilityPackageManifest =
+                serde_json::from_value(m["package"].clone())
+                    .context("invalid capability package manifest")?;
+            anyhow::ensure!(
+                !capability_worker::reserved(&package.id)
+                    && !package
+                        .capabilities
+                        .iter()
+                        .any(|cap| cap == "worker:python"),
+                "use the Python package approval flow"
+            );
+            if let Some(workspace_id) = &package.workspace_id {
+                let role = collaboration_role_for(h, principal, capabilities, workspace_id).await?;
+                anyhow::ensure!(
+                    role.can_edit(),
+                    "capability package installation requires editor role"
+                );
+            } else {
+                anyhow::ensure!(
+                    capabilities.local_owner,
+                    "organization capability package installation requires host admin"
+                );
+            }
+            let stored =
+                h.db.call(move |db| {
+                    let package = db.install_capability_package(&package)?;
+                    capability_package_trust::present(db, package)
+                })
+                .await?;
+            Ok(frame(
+                "capability_packages.install.response",
+                json!({"package": stored}),
+            ))
+        }
+        "capability_packages.enable.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let id = m["id"]
+                .as_str()
+                .context("missing capability package ID")?
+                .to_owned();
+            let version = m["version"]
+                .as_str()
+                .context("missing capability package version")?
+                .to_owned();
+            let enabled = m["enabled"]
+                .as_bool()
+                .context("missing capability package enabled state")?;
+            anyhow::ensure!(
+                !capability_worker::reserved(&id)
+                    || capability_worker::owner(principal, capabilities),
+                "Python package changes require the local host owner"
+            );
+            let workspace_id = m["workspaceId"].as_str().map(str::to_owned);
+            if let Some(workspace_id) = &workspace_id {
+                let role = collaboration_role_for(h, principal, capabilities, workspace_id).await?;
+                anyhow::ensure!(
+                    role.can_edit(),
+                    "capability package changes require editor role"
+                );
+            } else {
+                anyhow::ensure!(
+                    capabilities.local_owner,
+                    "organization capability package changes require host admin"
+                );
+            }
+            let package =
+                h.db.call(move |db| {
+                    let package = db.set_capability_package_enabled(
+                        &id,
+                        &version,
+                        workspace_id.as_deref(),
+                        enabled,
+                    )?;
+                    capability_package_trust::present(db, package)
+                })
+                .await?;
+            Ok(frame(
+                "capability_packages.enable.response",
+                json!({"package": package}),
+            ))
+        }
+        "capability_packages.lock.get.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let workspace_id = m["workspaceId"]
+                .as_str()
+                .context("missing workspace ID")?
+                .to_owned();
+            let _ = collaboration_role_for(h, principal, capabilities, &workspace_id).await?;
+            let lock =
+                h.db.call(move |db| db.capability_package_lock(&workspace_id))
+                    .await?;
+            Ok(frame(
+                "capability_packages.lock.get.response",
+                json!({"lock": lock}),
+            ))
+        }
+        "capability_packages.lock.write.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let lock: pilsner_domain::capability_package::CapabilityPackageLock =
+                serde_json::from_value(m["lock"].clone())
+                    .context("invalid capability package lock")?;
+            let role =
+                collaboration_role_for(h, principal, capabilities, &lock.workspace_id).await?;
+            anyhow::ensure!(
+                role.can_edit(),
+                "capability package lock changes require editor role"
+            );
+            let expected = m["expectedRevision"].as_i64();
+            let host_owner = capability_worker::owner(principal, capabilities);
+            let stored =
+                h.db.call(move |db| {
+                    if !host_owner {
+                        let old = db.capability_package_lock(&lock.workspace_id)?;
+                        capability_worker::check_lock_edit(old.as_ref(), &lock)?;
+                    }
+                    db.write_capability_package_lock(&lock, expected)
+                })
+                .await?;
+            Ok(frame(
+                "capability_packages.lock.write.response",
+                json!({"lock": stored}),
+            ))
+        }
+        "capability_packages.rollback.request" => {
+            principal.check(h.policy.as_ref(), kind, m)?;
+            let id = m["id"]
+                .as_str()
+                .context("missing capability package ID")?
+                .to_owned();
+            let version = m["version"]
+                .as_str()
+                .context("missing capability package version")?
+                .to_owned();
+            anyhow::ensure!(
+                !capability_worker::reserved(&id)
+                    || capability_worker::owner(principal, capabilities),
+                "Python package rollback requires the local host owner"
+            );
+            let workspace_id = m["workspaceId"].as_str().map(str::to_owned);
+            if let Some(workspace_id) = &workspace_id {
+                let role = collaboration_role_for(h, principal, capabilities, workspace_id).await?;
+                anyhow::ensure!(
+                    role.can_edit(),
+                    "capability package rollback requires editor role"
+                );
+            } else {
+                anyhow::ensure!(
+                    capabilities.local_owner,
+                    "organization capability package rollback requires host admin"
+                );
+            }
+            let package =
+                h.db.call(move |db| {
+                    let package =
+                        db.rollback_capability_package(&id, &version, workspace_id.as_deref())?;
+                    capability_package_trust::present(db, package)
+                })
+                .await?;
+            Ok(frame(
+                "capability_packages.rollback.response",
+                json!({"package": package}),
             ))
         }
         "update_agent_request" => {
@@ -1298,42 +2254,15 @@ async fn handle(
             &kind.replace("request", "response"),
             h.configure_agent_wire(principal, m).await,
         )),
-        "pilsner.request" => {
-            let action = m["action"].as_str().context("missing action")?;
-            if action == "agent.delete" {
-                ensure!(
-                    project_delete::valid_wire_id(req)
-                        && project_delete::valid_wire_id(&m["idempotencyKey"]),
-                    "agent deletion requires a request ID and operation key"
-                );
-            }
-            let result = match action {
-                "daemon.stop" => json!({"stopping":true}),
-                "watch" => {
-                    let id = super::dispatch::string(&m["args"], "id")?;
-                    ensure!(
-                        watch.len() < 1024 || watch.contains(&id),
-                        "watch limit reached"
-                    );
-                    principal.check(h.policy.as_ref(), "agent.logs", &json!({"id":id}))?;
-                    let aid = id.clone();
-                    h.db.call(move |db| db.timeline_binding(&aid)).await?;
-                    watch.insert(id);
-                    json!({"subscribed":true})
-                }
-                _ => {
-                    if let Some(kind) = schedules::mcp_kind(action) {
-                        schedules::mcp(h, principal, kind, &m["args"], key).await?
-                    } else if workspace_actions::handles(action) {
-                        h.workspace_action(principal, action, m["args"].clone(), key)
-                            .await?
-                    } else {
-                        h.dispatch(principal, action, m["args"].clone(), key)
-                            .await?
-                    }
-                }
-            };
-            Ok(frame("pilsner.response", json!({"result":result})))
+        "workspace.folder.request" => {
+            ensure!(
+                project_delete::valid_wire_id(req),
+                "invalid folder request ID"
+            );
+            let result = h
+                .projectless_workspace_request(principal, m, capabilities.local_owner)
+                .await?;
+            Ok(frame("workspace.folder.response", json!({"result":result})))
         }
         "subscription.release.request" => Ok(frame(
             "subscription.release.response",
@@ -1351,7 +2280,10 @@ async fn handle(
         | "workspace.script.stop.request"
         | "start_workspace_script_request" => {
             let response = kind.replace("request", "response");
-            let mut payload = match h.script_action(principal, kind, m).await {
+            let mut payload = match h
+                .script_action(principal, kind, m, m["idempotencyKey"].as_str())
+                .await
+            {
                 Ok(data) => data,
                 Err(e) => json!({"workspaceId":m["workspaceId"],"error":format!("{e:#}")}),
             };
@@ -1883,8 +2815,26 @@ async fn collaboration_role_for(
     let membership =
         h.db.call(move |db| db.collaboration_membership(&workspace_id, &subject_id))
             .await?;
-    let membership =
-        membership.ok_or_else(|| anyhow::anyhow!("workspace collaboration membership required"))?;
+    live_collaboration_role(membership)
+}
+
+fn collaboration_role_in_store(
+    db: &pilsner_storage::Store,
+    principal: &access::Principal,
+    capabilities: RequestCapabilities,
+    workspace_id: &str,
+) -> Result<pilsner_domain::collaboration::CollaborationRole> {
+    if capabilities.local_owner {
+        return Ok(pilsner_domain::collaboration::CollaborationRole::Admin);
+    }
+    let subject_id = collaboration_actor_id(principal, capabilities)?;
+    live_collaboration_role(db.collaboration_membership(workspace_id, &subject_id)?)
+}
+
+fn live_collaboration_role(
+    membership: Option<pilsner_domain::collaboration::WorkspaceMembership>,
+) -> Result<pilsner_domain::collaboration::CollaborationRole> {
+    let membership = membership.context("workspace collaboration membership required")?;
     anyhow::ensure!(
         !membership.revoked,
         "workspace collaboration membership revoked"
@@ -1956,9 +2906,10 @@ pub(super) async fn session(
         origin,
         session: identity.as_deref().map(Into::into),
     };
+    ws.provider_requests = principal.can_review_provider_requests();
     let tailnet = ingress.is_some();
     let (_tunnel_owner, tunnel_lease) = tokio::sync::watch::channel(());
-    let mut push = mobile_push::Socket::default();
+    let mut push = mobile_push::Socket::new(password_lease.clone(), ingress.clone());
     let mut terminals: Option<TerminalBridge> = None;
     let mut files = pilsner_workspace_bridge::Session::default();
     let mut transfers = file_stream::Transfers::default();
@@ -1967,7 +2918,12 @@ pub(super) async fn session(
     let mut incoming = upload_frames::Uploads::default();
     let mut creations = creation::Requests::new();
     let mut waits = finish::Waits::default();
+    let mut script_waits = tokio::task::JoinSet::new();
+    let mut script_wait_ids = HashSet::new();
     let mut archives = archive::Archives::default();
+    let mut agent_graph = agent_graph::Socket::default();
+    let mut graph_tick = tokio::time::interval(Duration::from_millis(10));
+    graph_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut browser_host = browser_hosts::Socket::default();
     let mut browser_requests = tokio::task::JoinSet::new();
     let mut refresh = tokio::time::interval(Duration::from_secs(2));
@@ -2030,6 +2986,11 @@ pub(super) async fn session(
         ..Default::default()
     };
     let mut daemon_update = daemon_update::Operation::default();
+    let mut interact_pairing = pairing::InteractReview::default();
+    #[cfg(unix)]
+    let mut pickup_review = hub_pickup::Review::default();
+    #[cfg(unix)]
+    let mut swarm_review = hub_swarm::Review::default();
     loop {
         if password_lease
             .as_ref()
@@ -2184,6 +3145,14 @@ pub(super) async fn session(
                 let Some(Ok(frame))=result else{break};
                 if authorized("connect", &Value::Null).is_err() || send(&mut ws,frame).await.is_err(){break;}
             },
+            result=script_waits.join_next(),if !script_waits.is_empty()=>{
+                let Some(Ok((id, frame)))=result else{break};
+                script_wait_ids.remove(&id);
+                if authorized("connect",&Value::Null).is_err()
+                    || password_lease.as_ref().is_some_and(|lease| !matches!(lease.has_changed(),Ok(false)))
+                    || send(&mut ws,frame).await.is_err()
+                {break;}
+            },
             result=reloads.join_next(),if !reloads.is_empty()=>{
                 let Some(Ok(frame))=result else{break};
                 if authorized("connect", &Value::Null).is_err() || send(&mut ws,frame).await.is_err(){break;}
@@ -2245,6 +3214,7 @@ pub(super) async fn session(
                 } else if send(&mut ws,frame).await.is_err(){break;}
             },
             _=revalidate.tick()=>{
+                agent_graph.changed(None);
                 incoming.expire();
                 if authorized("connect",&Value::Null).is_err(){break;}
             },
@@ -2262,8 +3232,15 @@ pub(super) async fn session(
                 let Some(frame)=next else{break};
                 if output(&mut ws,frame).await.is_err(){break;}
             },
+            _=graph_tick.tick(),if agent_graph.pending()=>{
+                if agent_graph.drain(&h,&principal,request_caps,&mut ws).await.is_err(){break;}
+            },
             next=updates.recv()=>{
                 let Ok(ev)=next else{break};
+                if let Some(workspace)=ev["agentGraphChanged"].as_str(){
+                    agent_graph.changed(Some(workspace));
+                    continue;
+                }
                 if let Some(event)=ev.get("providerInstallationUpdate") {
                     if provider_installation_wire::deliver(&h,&principal,&mut subs,&mut ws,event).await.is_err(){break;}
                     continue;
@@ -2493,6 +3470,11 @@ pub(super) async fn session(
                             continue;
                         }
                         match m["type"].as_str() {
+                            Some(kind) if paired_workspace_membership::handles(kind) => {
+                                let reply=paired_workspace_membership::reply(&h,&principal,local_owner,m,text.len()).await;
+                                if send(&mut ws,reply).await.is_err(){break;}
+                                continue;
+                            }
                             Some(kind) if provider_installation_wire::handles(kind) => {
                                 let reply=provider_installation_wire::reply(&h,&principal,local_owner,&mut subs,m,text.len()).await;
                                 if send(&mut ws,reply).await.is_err(){break;}
@@ -2760,6 +3742,23 @@ pub(super) async fn session(
                                     && send(&mut ws,reply).await.is_err(){break;}
                                 continue;
                             }
+                            #[cfg(unix)]
+                            Some("schedule/swarm-hub-get" | "schedule/swarm-hub-set") => {
+                                let reply=swarm_review.reply(&h,&principal,local_owner,m,text.len()).await;
+                                if send(&mut ws,reply).await.is_err(){break;}
+                                continue;
+                            }
+                            #[cfg(unix)]
+                            Some("schedule/hub-get" | "schedule/hub-set") => {
+                                let reply=pickup_review.reply(&h,&principal,local_owner,m,text.len()).await;
+                                if send(&mut ws,reply).await.is_err(){break;}
+                                continue;
+                            }
+                            Some(pairing::INTERACT_REVIEW | pairing::INTERACT_CREATE) => {
+                                let reply = interact_pairing.reply(&h, &principal, local_owner, m, text.len()).await;
+                                if send(&mut ws,reply).await.is_err(){break;}
+                                continue;
+                            }
                             Some(pairing::REQUEST) => {
                                 let reply = if text.len() > 4096 || !pairing::valid_id(&m["requestId"]) {
                                     protocol_error(&Value::Null, "Invalid pairing invitation request")
@@ -2867,6 +3866,21 @@ pub(super) async fn session(
                                     let request = m.clone();
                                     project_requests.spawn(async move {
                                         editors::reply(&host, &principal, local_owner, &request).await
+                                    });
+                                }
+                                continue;
+                            }
+                            Some(editor_tools::REQUEST) => {
+                                if text.len() > 8192 || project_requests.len() >= 4 {
+                                    let reply = if text.len() > 8192 { editor_tools::invalid(m) }
+                                        else { editor_tools::busy(m) };
+                                    if send(&mut ws, reply).await.is_err() { break; }
+                                } else {
+                                    let host = h.clone();
+                                    let principal = principal.clone();
+                                    let request = m.clone();
+                                    project_requests.spawn(async move {
+                                        editor_tools::reply(&host, &principal, local_owner, &request).await
                                     });
                                 }
                                 continue;
@@ -2985,6 +3999,31 @@ pub(super) async fn session(
                             _ => {}
                         }
                         let (method,input)=if m["type"]=="pilsner.request"{(m["action"].as_str().unwrap_or(""),&m["args"])}else{(m["type"].as_str().unwrap_or(""),m)};
+                        if script_wait::handles(m) {
+                            let id = &m["requestId"];
+                            if !id.as_str().is_some_and(|id| !id.is_empty() && id.len()<=256) || text.len()>4096 {
+                                if send(&mut ws,protocol_error(id,"Invalid script wait request")).await.is_err(){break;}
+                            } else if script_wait_ids.len()>=4 || script_wait_ids.contains(id.as_str().unwrap_or_default()) {
+                                if send(&mut ws,protocol_error(id,"Script wait request limit reached or duplicate request ID")).await.is_err(){break;}
+                            } else {
+                                let h = h.clone();
+                                let principal = principal.clone();
+                                let request = m.clone();
+                                let id = id.as_str().unwrap_or_default().to_owned();
+                                script_wait_ids.insert(id.clone());
+                                script_waits.spawn(async move {
+                                    (id, script_wait::reply(&h,&principal,&request).await)
+                                });
+                            }
+                            continue;
+                        }
+                        if m["type"]=="file.upload.cancel" {
+                            // Only this socket's incomplete transfer can be discarded.
+                            if let Some(id)=m["requestId"].as_str().filter(|id| (1..=255).contains(&id.len())) {
+                                incoming.cancel(id);
+                            }
+                            continue;
+                        }
                         if m["type"]=="file.upload.request" {
                             let result=authorized(method,input).and_then(|_|uploads::announce(&mut incoming,m));
                             if let Err(e)=result {
@@ -2999,11 +4038,13 @@ pub(super) async fn session(
                         let resolves_resource = rpc && (agent_lifecycle::handles(method) || matches!(method, "agent.status" | "agent.update" | "agent.activity" | "agent.logs.resolve" | "agent.send.scoped" | "agent.reload")
                             || matches!(method, "agent.run" | "agent.import" | "agent.sessions" | "agent.delete" | "project.delete") || terminals::handles(method) || mcp_create::handles(method)
                             || mcp_actions::handles(method) || mcp_permissions::handles(method)
+                            || mcp_swarm_parent::handles(method)
                             || change_request_watches::handles(method)
                             || workspace_actions::handles(method) || schedules::mcp_resolves_resource(method));
                         // MCP schedule aliases use the same checks as graphical requests.
                         let policy_method = if rpc { schedules::mcp_kind(method).unwrap_or(method) } else { method };
-                        let resolved_on_wire = !rpc && matches!(method, "agent.detach.request" | "workspace.setup.run.request" | "refresh_agent_request" | "resume_agent_request" | "cancel_agent_request" | "import_agent_request" | "fetch_recent_provider_sessions_request" | "delete_agent_request" | "project.remove.request" | "project.remove.preview.request");
+                        // Swarm administration validates membership and revisions before consuming an approval.
+                        let resolved_on_wire = !rpc && (swarm::is_admin_change(m) || matches!(method, "agent.detach.request" | "workspace.setup.run.request" | "refresh_agent_request" | "resume_agent_request" | "cancel_agent_request" | "import_agent_request" | "fetch_recent_provider_sessions_request" | "delete_agent_request" | "project.remove.request" | "project.remove.preview.request"));
                         if !resolves_resource && !resolved_on_wire && let Err(e)=authorized(policy_method,input){
                             let frame=if !rpc && matches!(policy_method, CATALOG_GET | CATALOG_REFRESH) {
                                 catalog_error(policy_method,&m["requestId"],"forbidden","Provider catalog access is not allowed.")
@@ -3049,6 +4090,7 @@ pub(super) async fn session(
                         }
                         if kind=="agent_permission_response" {
                             let result:Result<()>=async {
+                                ensure!(principal.can_review_provider_requests(), "Provider approvals are unavailable on this connection.");
                                 let agent=super::dispatch::string(m,"agentId")?;
                                 let request=super::dispatch::string(m,"requestId")?.parse()?;
                                 let decision=permissions::response(m)?;
@@ -3128,6 +4170,12 @@ pub(super) async fn session(
                             if send(&mut ws,reply).await.is_err(){break;}
                             continue;
                         }
+                        if kind==agent_graph::SUBSCRIBE {
+                            let reply=agent_graph.subscribe(&h,&principal,request_caps,m).await
+                                .unwrap_or_else(|error|protocol_error(&m["requestId"],&error.to_string()));
+                            if send(&mut ws,reply).await.is_err(){break;}
+                            continue;
+                        }
                         if labels::handles(kind) {
                             let reply = subs.label_request(&h,m).await;
                             if send(&mut ws,reply).await.is_err(){break;}
@@ -3147,6 +4195,7 @@ pub(super) async fn session(
                                 routes.release(id);
                                 browser_host.release(id);
                                 subs.release(id);
+                                agent_graph.release(id);
                                 client_observation.release(id);
                                 presence.enable(subs.wants_alerts(),subs.wants_terminal_alerts());
                             }
@@ -3230,7 +4279,18 @@ pub(super) async fn session(
                                 ws.input_burst(m, |next| authorized("terminal_input",next).is_ok())
                             } else { None };
                             let frames=terminal_request(&h,&mut terminals,burst.as_ref().unwrap_or(m),capabilities["terminal_chunked_replay"]==true).await
-                                .unwrap_or_else(|e|vec![Frame::Json(protocol_error(&m["requestId"],&e.to_string()))]);
+                                .unwrap_or_else(|e| {
+                                    // No bridge means no subscription was created. A typed
+                                    // refusal lets the client retain every other live feed.
+                                    let error = if terminals.is_none() && m["requestId"].is_string()
+                                        && matches!(kind, "subscribe_terminals_request" | "subscribe_terminal_request") {
+                                        session_frame("rpc_error",json!({
+                                            "requestId":m["requestId"],"requestType":kind,
+                                            "code":"terminal_unavailable","error":e.to_string()
+                                        }))
+                                    } else { protocol_error(&m["requestId"], &e.to_string()) };
+                                    vec![Frame::Json(error)]
+                                });
                             for frame in frames{if output(&mut ws,frame).await.is_err(){return;}}
                             continue;
                         }
@@ -3285,6 +4345,12 @@ pub(super) async fn session(
                         }
                         let mut reply=match handle(&h,&principal,m,&mut watches,request_caps).await{
                             Ok(v)=>v,
+                            Err(e) if matches!(e.downcast_ref::<pilsner_terminal::TerminalError>(),
+                                Some(pilsner_terminal::TerminalError::NotFound(_))) => {
+                                let mut reply = protocol_error(&m["requestId"],&e.to_string());
+                                reply["message"]["payload"]["code"] = json!("TERMINAL_NOT_FOUND");
+                                reply
+                            }
                             Err(e)=>protocol_error(&m["requestId"],&e.to_string())
                         };
                         if kind=="workspace.setup.subscribe.request" && let Err(e)=authorized(kind,m) {

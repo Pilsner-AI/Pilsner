@@ -322,12 +322,97 @@ impl Routes {
     }
 }
 
+#[derive(Clone, Copy)]
+struct RouteCapabilities {
+    queue: bool,
+    experiments: bool,
+    memory: bool,
+    swarm_handoffs: bool,
+    package_inventory: bool,
+    sweeps: bool,
+    swarm: bool,
+    swarm_retry: bool,
+    swarm_dispatch: bool,
+    swarm_run_creation: bool,
+    swarm_draft_creation: bool,
+}
+
+impl RouteCapabilities {
+    fn permits_swarm(&self, message: &Value) -> bool {
+        self.swarm
+            && (message["action"] != "retry" || self.swarm_retry)
+            && (message["type"] != "workspace.swarm.node.request" || self.swarm_dispatch)
+            && (message["action"] != "run" || self.swarm_run_creation)
+            && (message["type"] != "workspace.swarm.draft.request" || self.swarm_draft_creation)
+    }
+
+    fn permits_experiment(&self, message: &Value) -> bool {
+        self.experiments
+            && (self.sweeps
+                || (message["definition"].get("sweep").is_none()
+                    && message.get("sweepDigest").is_none()))
+    }
+}
+
 struct Peer {
     host: Arc<Host>,
     actor: Principal,
     server: String,
     id: String,
     output: mpsc::Sender<Output>,
+}
+
+#[test]
+fn older_paired_hosts_only_receive_plain_experiments() {
+    let legacy = RouteCapabilities {
+        queue: false,
+        experiments: true,
+        memory: false,
+        swarm_handoffs: false,
+        package_inventory: false,
+        sweeps: false,
+        swarm: false,
+        swarm_retry: false,
+        swarm_dispatch: false,
+        swarm_run_creation: false,
+        swarm_draft_creation: false,
+    };
+    assert!(legacy.permits_experiment(&json!({"definition":{"id":"exp"}})));
+    assert!(!legacy.permits_experiment(&json!({"definition":{"sweep":{"path":"README.md"}}})));
+    assert!(!legacy.permits_experiment(&json!({"decision":"keep","sweepDigest":"a".repeat(64)})));
+    let previous = RouteCapabilities {
+        swarm: true,
+        ..legacy
+    };
+    assert!(previous.permits_swarm(&json!({"action":"resume"})));
+    assert!(!previous.permits_swarm(&json!({"action":"retry","nodeId":"one"})));
+    let dispatch = json!({"type":"workspace.swarm.node.request","operation":{"action":"dispatch"}});
+    assert!(!previous.permits_swarm(&dispatch));
+    let start = json!({"type":"workspace.swarm.control.request","action":"run"});
+    let draft = json!({"type":"workspace.swarm.draft.request"});
+    assert!(!previous.permits_swarm(&draft));
+    assert!(
+        RouteCapabilities {
+            swarm_draft_creation: true,
+            ..previous
+        }
+        .permits_swarm(&draft)
+    );
+    assert!(!previous.permits_swarm(&start));
+    assert!(
+        RouteCapabilities {
+            swarm_run_creation: true,
+            ..previous
+        }
+        .permits_swarm(&start)
+    );
+    assert!(
+        RouteCapabilities {
+            swarm_dispatch: true,
+            ..previous
+        }
+        .permits_swarm(&dispatch)
+    );
 }
 
 impl Peer {
@@ -346,7 +431,7 @@ impl Peer {
             .map_err(|_| OFFLINE)
     }
 
-    async fn connect(&self) -> Outcome<(LinkClient, bool)> {
+    async fn connect(&self) -> Outcome<(LinkClient, RouteCapabilities)> {
         let path = self.host.home.join("identities/links");
         let server = self.server.clone();
         let (registry, registration) = tokio::task::spawn_blocking(move || {
@@ -383,11 +468,70 @@ impl Peer {
         }
         let queue = link.host().scope == pilsner_host_links::Scope::Interact
             && status["pairedQueuePrompt"] == true;
-        Ok((link, queue))
+        let experiment = link.host().scope == pilsner_host_links::Scope::Interact
+            && status["pairedExperiments"] == true
+            && self
+                .actor
+                .check(
+                    self.host.policy.as_ref(),
+                    "hosts.route.experiment",
+                    &json!({"serverId": self.server}),
+                )
+                .is_ok();
+        let caps = RouteCapabilities {
+            queue,
+            experiments: experiment,
+            memory: link.host().scope == pilsner_host_links::Scope::Interact
+                && status["pairedSharedMemory"] == 1
+                && self
+                    .actor
+                    .check(
+                        self.host.policy.as_ref(),
+                        "hosts.route.memory",
+                        &json!({"serverId":self.server}),
+                    )
+                    .is_ok(),
+            swarm_handoffs: link.host().scope == pilsner_host_links::Scope::Interact
+                && status["pairedSwarmHandoffs"] == 1
+                && self
+                    .actor
+                    .check(
+                        self.host.policy.as_ref(),
+                        "hosts.route.swarm",
+                        &json!({"serverId":self.server}),
+                    )
+                    .is_ok(),
+            package_inventory: link.host().scope == pilsner_host_links::Scope::Interact
+                && status["pairedPackageInventory"] == 1
+                && self
+                    .actor
+                    .check(
+                        self.host.policy.as_ref(),
+                        "hosts.route.package_inventory",
+                        &json!({"serverId":self.server}),
+                    )
+                    .is_ok(),
+            sweeps: experiment && status["pairedExperimentSweeps"] == 1,
+            swarm_retry: status["pairedSwarmRetry"] == 1,
+            swarm_dispatch: status["pairedSwarmDispatch"] == 1,
+            swarm_run_creation: status["pairedSwarmRunCreation"] == 1,
+            swarm_draft_creation: status["pairedSwarmDraftCreation"] == 1,
+            swarm: link.host().scope == pilsner_host_links::Scope::Interact
+                && status["pairedSwarm"] == 1
+                && self
+                    .actor
+                    .check(
+                        self.host.policy.as_ref(),
+                        "hosts.route.swarm",
+                        &json!({"serverId":self.server}),
+                    )
+                    .is_ok(),
+        };
+        Ok((link, caps))
     }
 
     async fn serve(&self, mut input: mpsc::Receiver<Frame>) -> Outcome<()> {
-        let (mut link, queue) = timeout(Duration::from_secs(8), self.connect())
+        let (mut link, route) = timeout(Duration::from_secs(8), self.connect())
             .await
             .map_err(|_| OFFLINE)??;
         let observe = link.host().scope == pilsner_host_links::Scope::Observe;
@@ -425,7 +569,37 @@ impl Peer {
                 let caps = &frame["capabilities"];
                 waiting_status = caps["workspace_waiting_status"] == true;
                 reasoning_merge = caps["reasoning_merge_enum"] == true;
-                let mut reply = server_info(&self.server, &frame, queue)?;
+                let mut reply = server_info(&self.server, &frame, route.queue)?;
+                if route.experiments {
+                    reply["message"]["payload"]["experimentLaunchReceipts"] = json!(1);
+                }
+                if route.memory {
+                    reply["message"]["payload"]["pairedSharedMemory"] = json!(1);
+                }
+                if route.swarm_handoffs {
+                    reply["message"]["payload"]["pairedSwarmHandoffs"] = json!(1);
+                }
+                if route.package_inventory {
+                    reply["message"]["payload"]["pairedPackageInventory"] = json!(1);
+                }
+                if route.sweeps {
+                    reply["message"]["payload"]["experimentSweeps"] = json!(1);
+                }
+                if route.swarm {
+                    reply["message"]["payload"]["pairedSwarm"] = json!(1);
+                    if route.swarm_retry {
+                        reply["message"]["payload"]["pairedSwarmRetry"] = json!(1);
+                    }
+                    if route.swarm_dispatch {
+                        reply["message"]["payload"]["pairedSwarmDispatch"] = json!(1);
+                    }
+                    if route.swarm_run_creation {
+                        reply["message"]["payload"]["pairedSwarmRunCreation"] = json!(1);
+                    }
+                    if route.swarm_draft_creation {
+                        reply["message"]["payload"]["pairedSwarmDraftCreation"] = json!(1);
+                    }
+                }
                 reply["message"]["payload"]["features"]["pairedObserveRecovery"] = json!(observe);
                 reply["message"]["payload"]["features"]["binaryChunkingV1"] = json!(true);
                 reply["message"]["payload"]["features"]["frameCodecs"] = json!(["deflate-raw"]);
@@ -436,7 +610,7 @@ impl Peer {
                 decoder = Some(Decoder::with_limit(framing, MAX_INPUT));
                 continue;
             }
-            let Some(mut reply) = self.handle(&mut link, frame, queue).await? else {
+            let Some(mut reply) = self.handle(&mut link, frame, route).await? else {
                 continue;
             };
             self.check()?;
@@ -460,7 +634,7 @@ impl Peer {
         &self,
         link: &mut LinkClient,
         frame: Value,
-        queue: bool,
+        route: RouteCapabilities,
     ) -> Outcome<Option<Value>> {
         match frame["type"].as_str() {
             Some("ping") => return Ok(Some(json!({"type":"pong"}))),
@@ -487,8 +661,53 @@ impl Peer {
             }
             return Ok(Some(session_frame("pong", payload)));
         }
-        if kind == "send_agent_message_request" && queue {
+        if kind == "send_agent_message_request" && route.queue {
             return self.queue(link, m).await.map(Some);
+        }
+        if route.swarm_handoffs
+            && kind == "workspace.swarm.handoffs.request"
+            && let Ok(operation) = LinkOperation::swarm_handoffs(m.clone())
+        {
+            return self
+                .scoped_request(link, operation, kind, id)
+                .await
+                .map(Some);
+        }
+        if route.package_inventory
+            && kind == "workspace.packages.inventory.request"
+            && let Ok(operation) = LinkOperation::package_inventory(m.clone())
+        {
+            return self
+                .scoped_request(link, operation, kind, id)
+                .await
+                .map(Some);
+        }
+        if route.memory
+            && kind.starts_with("workspace.memory.")
+            && let Ok(operation) = LinkOperation::memory(m.clone())
+        {
+            return self
+                .scoped_request(link, operation, kind, id)
+                .await
+                .map(Some);
+        }
+        if kind.starts_with("workspace.experiment.")
+            && route.permits_experiment(m)
+            && let Ok(operation) = LinkOperation::experiment(m.clone())
+        {
+            return self
+                .scoped_request(link, operation, kind, id)
+                .await
+                .map(Some);
+        }
+        if route.permits_swarm(m)
+            && kind.starts_with("workspace.swarm.")
+            && let Ok(operation) = LinkOperation::swarm(m.clone())
+        {
+            return self
+                .scoped_request(link, operation, kind, id)
+                .await
+                .map(Some);
         }
         let Ok(operation) = LinkOperation::directory_read(m.clone()) else {
             return Ok(Some(
@@ -514,6 +733,58 @@ impl Peer {
             return Err(BAD_FRAME);
         }
         Ok(Some(reply))
+    }
+
+    async fn scoped_request(
+        &self,
+        link: &mut LinkClient,
+        op: LinkOperation,
+        kind: &str,
+        id: &Value,
+    ) -> Outcome<Value> {
+        let action = match &op {
+            LinkOperation::Experiment { .. } => "hosts.route.experiment",
+            LinkOperation::Memory { .. } => "hosts.route.memory",
+            LinkOperation::SwarmHandoffs { .. } => "hosts.route.swarm",
+            LinkOperation::PackageInventory { .. } => "hosts.route.package_inventory",
+            LinkOperation::Swarm { .. } => "hosts.route.swarm",
+            _ => return Err(BAD_FRAME),
+        };
+        if self
+            .actor
+            .check(
+                self.host.policy.as_ref(),
+                action,
+                &json!({"serverId": self.server, "requestType":kind}),
+            )
+            .is_err()
+        {
+            return Ok(DENIED.frame(kind, id));
+        }
+        let reply = match link.request(op).await {
+            Ok(reply) => reply,
+            Err(error) if error.is::<DeviceRevoked>() => return Err(DENIED),
+            Err(_) if !link.is_closed() => {
+                return Ok(Problem(
+                    "host_operation_failed",
+                    "The paired host did not confirm the workspace request.",
+                )
+                .frame(kind, id));
+            }
+            Err(_) => {
+                return Err(Problem(
+                    "host_outcome_unknown",
+                    "Request outcome unknown. Check the paired host before retrying.",
+                ));
+            }
+        };
+        if reply["type"] != "session"
+            || reply["message"]["payload"]["requestId"] != *id
+            || reply["message"]["type"] != kind.replace(".request", ".response")
+        {
+            return Err(BAD_FRAME);
+        }
+        Ok(reply)
     }
 
     async fn queue(&self, link: &mut LinkClient, m: &Value) -> Outcome<Value> {

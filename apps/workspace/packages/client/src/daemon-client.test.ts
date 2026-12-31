@@ -115,6 +115,12 @@ function createMockTransport() {
       preserveSent?: boolean;
       features?: Record<string, boolean>;
       skipServerInfo?: boolean;
+      pairedSwarmMeasurements?: number;
+      pairedSwarmAgents?: number;
+      managedSwarmDestinations?: number;
+      hubExperimentPickup?: 1;
+      swarmSchedules?: number;
+      swarmHubSchedules?: number;
     }) => {
       onOpen();
       if (!options?.preserveSent) {
@@ -135,6 +141,12 @@ function createMockTransport() {
               hostname: null,
               version: null,
               features: options?.features ?? { ownedSubscriptions: true },
+              pairedSwarmMeasurements: options?.pairedSwarmMeasurements,
+              pairedSwarmAgents: options?.pairedSwarmAgents,
+              managedSwarmDestinations: options?.managedSwarmDestinations,
+              hubExperimentPickup: options?.hubExperimentPickup,
+              swarmSchedules: options?.swarmSchedules,
+              swarmHubSchedules: options?.swarmHubSchedules,
             },
           },
         }),
@@ -527,6 +539,33 @@ test("Hub management requires daemon support before dispatching requests", async
     "Update the host to use Hub relationship management.",
   );
   expect(mock.sent).toEqual([]);
+});
+
+test("Hub experiment pickup uses an exact review request and does not leak host errors", async () => {
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test", clientId: "hub-experiment-pickup", transportFactory: () => mock.transport,
+    reconnect: { enabled: false },
+  });
+  clients.push(client);
+  await expect(client.getHubExperimentSchedule("sch_example")).rejects.toThrow("unavailable");
+  const connecting = client.connect();
+  mock.triggerOpen({ hubExperimentPickup: 1 });
+  await connecting;
+  const read = client.getHubExperimentSchedule("sch_example", "review-id");
+  expect(parseSentFrame(mock.sent[0])).toEqual({ type: "schedule/hub-get", requestId: "review-id", scheduleId: "sch_example" });
+  const status = {
+    requestId: "review-id", scheduleId: "sch_example", workspaceId: "workspace", experimentId: "experiment",
+    targetHostId: client.getLastServerInfoMessage()!.serverId, workerId: "worker",
+    hubOrigin: "https://hub.example.test", enabled: false, health: "disabled", reviewExpiresAt: 1_900_000_000,
+  };
+  mock.triggerMessage(wrapSessionMessage({ type: "schedule/hub-get/response", payload: status }));
+  await expect(read).resolves.toEqual(status);
+  const set = client.setHubExperimentSchedule({ scheduleId: "sch_example", enabled: true, reviewedRequestId: (await read).requestId });
+  const { requestId } = parseSentFrame(mock.sent[1]);
+  expect(parseSentFrame(mock.sent[1])).toEqual({ type: "schedule/hub-set", requestId, scheduleId: "sch_example", enabled: true, reviewedRequestId: "review-id" });
+  mock.triggerMessage(wrapSessionMessage({ type: "schedule/hub-set/response", payload: { requestId, error: "private host detail" } }));
+  await expect(set).rejects.toThrow(/^Could not confirm the Hub experiment pickup change\.$/);
 });
 
 test("Pilsner Hub changes require a reviewed status without sending unsupported credentials", async () => {
@@ -1603,6 +1642,273 @@ test("allows callers to disable default client capabilities", async () => {
   expect(hello.capabilities[CLIENT_CAPS.projectUpdates]).toBe(false);
 });
 
+test("replays a keyed script start only with the original identity on capable hosts", async () => {
+  for (const supported of [false, true]) {
+    const mock = createMockTransport();
+    const client = new DaemonClient({
+      url: "ws://test", clientId: "script-start", transportFactory: () => mock.transport,
+      reconnect: { enabled: false },
+    });
+    clients.push(client);
+    const connecting = client.connect();
+    mock.triggerOpen({ features: supported ? { workspaceScriptWait: true } : {} });
+    await connecting;
+    for (const index of [0, 1]) {
+      const input = { workspaceId: "ws", scriptName: "check", requestId: "same-run" };
+      const start = client.startWorkspaceScript(input.workspaceId, input.scriptName, input.requestId);
+      expect(parseSentFrame(mock.sent[index])).toEqual({
+        type: "start_workspace_script_request",
+        ...input,
+        ...(supported ? { idempotencyKey: input.requestId } : {}),
+      });
+      mock.triggerMessage(JSON.stringify({
+        type: "session",
+        message: {
+          type: "start_workspace_script_response",
+          payload: { ...input, terminalId: "87fe2d6f-62cd-424c-9a4a-602567e600d6", error: null },
+        },
+      }));
+      await expect(start).resolves.toMatchObject(input);
+    }
+  }
+});
+
+test("checks an exact workspace script run only on hosts that advertise waiting", async () => {
+  const target = {
+    workspaceId: "workspace-1",
+    scriptName: "dev preview",
+    terminalId: "87fe2d6f-62cd-424c-9a4a-602567e600d6",
+    timeoutMs: 5000,
+  };
+  for (const supported of [false, true]) {
+    const mock = createMockTransport();
+    const client = new DaemonClient({
+      url: "ws://test", clientId: "script-wait", transportFactory: () => mock.transport,
+      reconnect: { enabled: false },
+    });
+    clients.push(client);
+    const connecting = client.connect();
+    mock.triggerOpen({ features: supported ? { workspaceScriptWait: true } : {} });
+    await connecting;
+    const reply = client.waitForWorkspaceScript(target, { requestId: "wait-1" });
+    if (!supported) {
+      await expect(reply).rejects.toMatchObject({ code: "unsupported_capability" });
+      expect(mock.sent).toEqual([]);
+      continue;
+    }
+    expect(parseSentFrame(mock.sent[0])).toEqual({
+      type: "workspace.script.wait.request", requestId: "wait-1", ...target,
+    });
+    const respond = (requestId: string, terminalId: string, result: unknown) => {
+      mock.triggerMessage(JSON.stringify({
+        type: "session",
+        message: {
+          type: "workspace.script.wait.response",
+          payload: {
+            requestId, workspaceId: target.workspaceId, scriptName: target.scriptName, terminalId,
+            result,
+          },
+        },
+      }));
+    };
+    respond("wait-1", target.terminalId, { status: "timeout" });
+    await expect(reply).resolves.toMatchObject({ result: { status: "timeout" } });
+    const mismatched = client.waitForWorkspaceScript(target, { requestId: "wait-2" });
+    respond("wait-2", "d01cc2d5-6bbe-4ac4-a6d0-bbfbce22f603", { status: "exited", exitCode: 0 });
+    await expect(mismatched).rejects.toThrow("does not match the requested run");
+  }
+});
+
+test("runs only advertised editor actions and binds the result to the selected file", async () => {
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test", clientId: "editor", transportFactory: () => mock.transport,
+    reconnect: { enabled: false },
+  });
+  clients.push(client);
+  const connecting = client.connect();
+  mock.triggerOpen({ features: { pilsnerEditorHover: true } });
+  await connecting;
+  const target = { workspaceId: "ws1", path: "src/example.c" };
+  await expect(client.runWorkspaceEditorAction({ ...target, action: { kind: "debugNative", revision: "sha256:" + "a".repeat(64) } }))
+    .resolves.toEqual({ status: "unavailable" });
+  expect(mock.sent).toEqual([]);
+  const action = { kind: "hover", line: 1, column: 2 } as const;
+  for (const path of [target.path, "other.c"]) {
+    const result = client.runWorkspaceEditorAction({ ...target, action });
+    const request = parseSentFrame(mock.sent.at(-1));
+    expect(request).toEqual({
+      type: "workspace.editor.action.request", requestId: expect.any(String), ...target, action,
+    });
+    mock.triggerMessage(JSON.stringify({
+      type: "session",
+      message: {
+        type: "workspace.editor.action.response",
+        payload: {
+          requestId: request.requestId, ...target, path, action,
+          result: { status: "hover", text: "int example" },
+        },
+      },
+    }));
+    if (path === target.path) await expect(result).resolves.toEqual({ status: "hover", text: "int example" });
+    else await expect(result).rejects.toThrow("does not match the requested action");
+  }
+});
+
+test("accepts a breakpoint hit only for the requested source path and line", async () => {
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test", clientId: "breakpoint", transportFactory: () => mock.transport,
+    reconnect: { enabled: false },
+  });
+  clients.push(client);
+  const connecting = client.connect();
+  mock.triggerOpen({ features: { pilsnerEditorNativeSourceBreakpoint: true, pilsnerEditorNativeDebug: true } });
+  await connecting;
+  const source = { path: "src/main.rs", line: 15 };
+  const action = { kind: "debugNativeBreakpoint", revision: "sha256:" + "a".repeat(64), source } as const;
+  for (const scenario of ["hit", "wrongEcho", "wrongStop", "exitWithStop", "instructionOnly"] as const) {
+    const fields = { workspaceId: "ws1", path: "program.elf" };
+    const requested = scenario === "instructionOnly"
+      ? { kind: "debugNative" as const, revision: action.revision } : action;
+    const pending = client.runWorkspaceEditorAction({ ...fields, action: requested });
+    const request = parseSentFrame(mock.sent.at(-1));
+    expect(request).toMatchObject({ ...fields, action: requested });
+    const result = {
+      status: "debugged", entry: "0x400000", stepped: "0x400009",
+      step: scenario === "exitWithStop" ? "breakpointExited" : "breakpointHit",
+      locations: { stepped: scenario === "wrongStop" ? { ...source, line: 16 } : source },
+      output: "", exit: { kind: "exited", code: 42 },
+    };
+    mock.triggerMessage(JSON.stringify({
+      type: "session", message: { type: "workspace.editor.action.response", payload: {
+        requestId: request.requestId, ...fields, result,
+        action: scenario === "wrongEcho" ? { ...action, source: { ...source, path: "other/main.rs" } } : requested,
+      } },
+    }));
+    if (scenario === "hit") await expect(pending).resolves.toEqual(result);
+    else await expect(pending).rejects.toThrow("does not match the requested action");
+  }
+});
+
+test("sends the exact experiment target only on a host that advertises scheduling", async () => {
+  const options = {
+    requestId: "bounded-experiment", maxRuns: 3,
+    cadence: { type: "every", everyMs: 60_000 },
+    target: { type: "experiment", workspaceId: "ws_1", experimentId: "exp_1", targetHostId: "srv_test_1" },
+  } as const;
+  for (const supported of [false, true]) {
+    const mock = createMockTransport();
+    const client = new DaemonClient({
+      url: "ws://test", clientId: "experiment-schedule", transportFactory: () => mock.transport,
+      reconnect: { enabled: false },
+    });
+    clients.push(client);
+    const connecting = client.connect();
+    mock.triggerOpen({ features: supported ? { experimentSchedules: true } : {} });
+    await connecting;
+    const reply = client.scheduleCreate(options);
+    if (!supported) {
+      await expect(reply).rejects.toThrow("does not support experiment schedules");
+      expect(mock.sent).toEqual([]);
+      continue;
+    }
+    const request = parseSentFrame(mock.sent[0]);
+    expect(request).toEqual({ type: "schedule/create", ...options });
+    respondToScheduleRequest(mock, request);
+    await expect(reply).resolves.toMatchObject({ requestId: options.requestId, error: null });
+  }
+});
+
+test("only sends the reviewed Swarm target and limits to the advertised host", async () => {
+  const options = {
+    requestId: "bounded-swarm", maxRuns: 4, expiresIn: "7d",
+    cadence: { type: "every", everyMs: 3_600_000 },
+    target: { type: "swarm", workspaceId: "ws_1", swarmId: "workflow", targetHostId: "srv_test_1",
+      policyRevision: 3, definitionDigest: "ab".repeat(32) },
+  } as const;
+  for (const supported of [false, true]) {
+    const mock = createMockTransport();
+    const client = new DaemonClient({
+      url: "ws://test", clientId: "swarm-schedule", transportFactory: () => mock.transport,
+      reconnect: { enabled: false },
+    });
+    clients.push(client);
+    const connecting = client.connect();
+    mock.triggerOpen(supported ? { swarmSchedules: 1 } : {});
+    await connecting;
+    const reply = client.scheduleCreate(options);
+    if (!supported) {
+      await expect(reply).rejects.toThrow("does not support Swarm schedules");
+      expect(mock.sent).toEqual([]);
+      continue;
+    }
+    const request = parseSentFrame(mock.sent[0]);
+    expect(request).toEqual({ type: "schedule/create", ...options });
+    respondToScheduleRequest(mock, request);
+    await expect(reply).resolves.toMatchObject({ requestId: options.requestId, error: null });
+  }
+});
+
+test("gates exact Hub Swarm pickup changes on a supported live connection", async () => {
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test", clientId: "swarm-hub", transportFactory: () => mock.transport, reconnect: { enabled: false },
+  });
+  clients.push(client);
+  const options = { scheduleId: "fixed", requestId: "change", reviewedRequestId: "read",
+    enabled: true, trigger: "release-check", revision: 3 };
+  await expect(client.setHubSwarmSchedule(options)).rejects.toThrow("on this connection");
+  expect(mock.sent).toEqual([]);
+  const connecting = client.connect();
+  mock.triggerOpen({ swarmHubSchedules: 1 });
+  await connecting;
+
+  const read = client.getHubSwarmSchedule("fixed", "read");
+  expect(parseSentFrame(mock.sent.at(-1))).toEqual({ type: "schedule/swarm-hub-get", scheduleId: "fixed", requestId: "read" });
+  const status = { requestId: "read", scheduleId: "fixed", targetHostId: "srv_test_1",
+    swarmId: "swarm", workspaceId: "workspace", policyRevision: 4, definitionDigest: "a".repeat(64),
+    hubOrigin: "https://hub.example.test", workerId: "worker", enabled: false, runnable: true, runCount: 0,
+    maxRuns: 3, expiresAt: "2027-01-01T12:00:00Z", reviewExpiresAt: 1_799_000_000, health: "disabled" };
+  mock.triggerMessage(wrapSessionMessage({ type: "schedule/swarm-hub-get/response", payload: status }));
+  await expect(read).resolves.toEqual(status);
+
+  const change = client.setHubSwarmSchedule(options);
+  expect(parseSentFrame(mock.sent.at(-1))).toEqual({ type: "schedule/swarm-hub-set", ...options });
+  mock.triggerMessage(wrapSessionMessage({ type: "schedule/swarm-hub-set/response", payload: {
+    ...status, requestId: "change", enabled: true, health: "ready", trigger: "release-check", revision: 4,
+  } }));
+  await expect(change).rejects.toThrow("Could not confirm");
+});
+
+test("requests managed Swarm destinations only with both capabilities and on the connected workspace", async () => {
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test", clientId: "scoped-placement", transportFactory: () => mock.transport, reconnect: { enabled: false },
+  });
+  clients.push(client);
+  await expect(client.listSwarmDestinations("workspace")).rejects.toThrow("unavailable");
+  expect(mock.sent).toEqual([]);
+  const connecting = client.connect();
+  mock.triggerOpen({ pairedSwarmAgents: 1 });
+  await connecting;
+  await expect(client.listSwarmDestinations("workspace")).rejects.toThrow("unavailable");
+  expect(mock.sent).toEqual([]);
+  mock.triggerOpen({ managedSwarmDestinations: 1, pairedSwarmAgents: 1 });
+  const result = client.listSwarmDestinations("workspace", "read");
+  expect(parseSentFrame(mock.sent.at(-1))).toEqual({
+    type: "workspace.swarm.destinations.request", workspaceId: "workspace", requestId: "read",
+  });
+  const payload = { workspaceId: "workspace", requestId: "read",
+    items: [{ serverId: "host", registrationId: "registration", label: "Scoped host" }] };
+  const reply = (value: typeof payload) => mock.triggerMessage(wrapSessionMessage({
+    type: "workspace.swarm.destinations.response", payload: value,
+  }));
+  reply({ ...payload, workspaceId: "wrong" });
+  reply(payload);
+  await expect(result).resolves.toEqual(payload);
+});
+
 test("sends new-agent run options when creating schedules", async () => {
   const logger = createMockLogger();
   const mock = createMockTransport();
@@ -1984,6 +2290,38 @@ test("registers a push token with or without notification preferences", async ()
     type: "register_push_token",
     token: "ExponentPushToken[with-prefs]",
     preferences,
+  });
+
+  const optedIn = {
+    ...preferences,
+    events: { ...preferences.events, workflowReview: true },
+  };
+  const token = "fcm:workflow-device";
+  const serverInfo = client.getLastServerInfoMessage()!;
+  function advertiseWorkflowReview(enabled: boolean) {
+    mock.triggerMessage(wrapSessionMessage({
+      type: "status",
+      payload: {
+        ...serverInfo,
+        features: { ...serverInfo.features, pilsnerWorkflowReviewPush: enabled },
+      },
+    }));
+  }
+  client.registerPushToken(token, optedIn);
+  expect(parseSentFrame(mock.sent.at(-1))).toEqual({
+    type: "register_push_token", token, preferences,
+  });
+
+  advertiseWorkflowReview(true);
+  client.registerPushToken(token, optedIn);
+  expect(parseSentFrame(mock.sent.at(-1))).toEqual({
+    type: "register_push_token", token, preferences: optedIn,
+  });
+
+  advertiseWorkflowReview(false);
+  client.registerPushToken(token, optedIn);
+  expect(parseSentFrame(mock.sent.at(-1))).toEqual({
+    type: "register_push_token", token, preferences,
   });
 });
 
@@ -9744,6 +10082,42 @@ test("uploadFile stops sending chunks when the connection closes between sends",
   ).toBe(false);
 });
 
+test.each([false, true])("uploadFile stops before FileEnd and releases a supported reservation (%s)", async (supported) => {
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "upload-aborted",
+    logger: createMockLogger(),
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  clients.push(client);
+  const connection = client.connect();
+  mock.triggerOpen({ features: supported ? { fileUploadCancel: true } : {} });
+  await connection;
+  const controller = new AbortController();
+  const report = vi.fn(() => controller.abort());
+  await expect(client.uploadFile({
+    fileName: "test.bin",
+    mimeType: "application/octet-stream",
+    bytes: new Uint8Array(128),
+    chunkSize: 64,
+    signal: controller.signal,
+    onProgress: report,
+  })).rejects.toMatchObject({ name: "AbortError" });
+  expect(report.mock.calls).toEqual([[64, 128]]);
+  const requests = mock.sent.filter((frame) => typeof frame === "string").map(parseSentFrame);
+  expect(requests).toHaveLength(supported ? 2 : 1);
+  if (supported) {
+    expect(requests[1]).toEqual({ type: "file.upload.cancel", requestId: requests[0].requestId });
+  }
+  expect(mock.sent.filter((frame) => typeof frame !== "string").map(assertUint8Array)
+    .map(decodeFileTransferFrame).map((frame) => frame.opcode)).toEqual([
+    FileTransferOpcode.FileBegin,
+    FileTransferOpcode.FileChunk,
+  ]);
+});
+
 test("uploadFile outlives the 60s RPC deadline while chunks are still streaming", async () => {
   vi.useFakeTimers();
   try {
@@ -12227,6 +12601,67 @@ test("disposing a route before its deferred close does not reopen it on origin r
   expect(closed).toHaveBeenCalledTimes(1);
 });
 
+test("managed Swarm changes stay on the active connection and correlate the exact attempt without tracing codes", async () => {
+  const mock = createMockTransport();
+  const recorder = createTraceRecorder();
+  const client = new DaemonClient({ url: "ws://fixture", clientId: "admin", transportFactory: () => mock.transport,
+    reconnect: { enabled: false }, logger: createMockLogger(), trace: recorder.trace });
+  clients.push(client);
+  const approval = "test_Ab9-".repeat(4) + "1234567";
+  const policy = { hostAllowlist: [], providerAllowlist: [], externalDestinations: [], networkAllowed: false, requireTwoPersonR3: true };
+  const update = { swarmId: "swarm", requestId: "policy", expectedPolicyRevision: 5, policy, approval };
+  const change = { swarmId: "swarm", runId: "run", nodeId: "node", attemptId: "attempt", requestId: "override",
+    expectedRunRevision: 8, expectedPolicyRevision: 5, idempotencyKey: "decision", approval };
+  const override = { ...change, action: "override" as const, evaluationId: "eval", reason: "Independent review" };
+  const connecting = client.connect();
+  await expect(client.updateSwarmPolicy(update)).rejects.toThrow("Transport not connected");
+  await expect(client.commandSwarmNode(override)).rejects.toThrow("Transport not connected");
+  mock.triggerOpen();
+  await connecting;
+  await expect(client.commandSwarmNode({ ...change, action: "dispatch" })).rejects.toThrow("only accompany");
+  expect(JSON.stringify(mock.sent)).not.toContain(approval);
+  const saved = client.updateSwarmPolicy(update);
+  expect(parseSentFrame(mock.sent.at(-1))).toEqual({ type: "workspace.swarm.policy.update.request", ...update });
+  for (const swarmId of ["other", "swarm"]) {
+    mock.triggerMessage(wrapSessionMessage({ type: "workspace.swarm.policy.update.response",
+      payload: { requestId: "policy", swarmId, policy, policyRevision: 6 } }));
+  }
+  await expect(saved).resolves.toMatchObject({ swarmId: "swarm", policyRevision: 6 });
+  const decision = client.commandSwarmNode(override);
+  expect(parseSentFrame(mock.sent.at(-1))).toEqual({ type: "workspace.swarm.node.request", ...change,
+    operation: { action: "override", evaluationId: "eval", reason: "Independent review" } });
+  for (const attemptId of ["unrelated", "attempt"]) {
+    mock.triggerMessage(wrapSessionMessage({ type: "workspace.swarm.node.response",
+      payload: { requestId: "override", swarmId: "swarm", runId: "run", nodeId: "node", attemptId, revision: 9, policyRevision: 5, accepted: true } }));
+  }
+  await expect(decision).resolves.toMatchObject({ attemptId: "attempt", revision: 9 });
+  expect(JSON.stringify(recorder.records)).not.toContain(approval);
+});
+
+test("discovers paired measurements only on the capable source and correlates the workspace and host", async () => {
+  const mock = createMockTransport();
+  const client = new DaemonClient({ url: "ws://origin", clientId: "owner", transportFactory: () => mock.transport,
+    reconnect: { enabled: false }, logger: createMockLogger() });
+  clients.push(client);
+  await expect(client.listSwarmMeasurements("workspace", "destination")).rejects.toThrow("unavailable");
+  expect(mock.sent).toHaveLength(0);
+  const connecting = client.connect();
+  mock.triggerOpen({ pairedSwarmMeasurements: 1 });
+  await connecting;
+  const promise = client.listSwarmMeasurements("workspace", "destination", "discovery-1");
+  expect(parseSentFrame(mock.sent.at(-1))).toEqual({
+    type: "workspace.swarm.measurements.request", workspaceId: "workspace", serverId: "destination", requestId: "discovery-1",
+  });
+  const item = { workspaceId: "destination-workspace", experimentId: "exp", title: "Rust check", baselineCommit: "f".repeat(40), binding: "a".repeat(64) };
+  const payload = { workspaceId: "workspace", serverId: "destination", requestId: "discovery-1", registrationId: "registration", items: [item] };
+  const send = (value: typeof payload) => mock.triggerMessage(wrapSessionMessage({ type: "workspace.swarm.measurements.response", payload: value }));
+  send({ ...payload, requestId: "wrong-request" });
+  send({ ...payload, serverId: "wrong-host" });
+  send({ ...payload, workspaceId: "wrong-source-workspace" });
+  send(payload);
+  await expect(promise).resolves.toEqual(payload);
+});
+
 test("paired host peers expose the saved directory and reject unsupported operations before sending", async () => {
   const mock = createMockTransport();
   const client = new DaemonClient({
@@ -13047,6 +13482,48 @@ describe("agent queue RPCs and observation", () => {
   });
 });
 
+
+test("Interact invitations stay private on success, bad replies and RPC errors", async () => {
+  const mock = createMockTransport();
+  const logger = createMockLogger();
+  const { trace, records } = createTraceRecorder();
+  const client = new DaemonClient({
+    url: "ws://origin", clientId: "fixture-pairing", transportFactory: () => mock.transport,
+    reconnect: { enabled: false }, logger, trace,
+  });
+  clients.push(client);
+  const connected = client.connect();
+  mock.triggerOpen({ features: { pilsnerInteractPairing: true } });
+  await connected;
+  const raw = vi.fn();
+  const listener = vi.fn();
+  client.subscribeRawMessages(raw);
+  client.on("daemon.interact_pairing.create.response", listener);
+  const invitation = "pilsner-invite-v1.fixtureOnly";
+  const fields = { serverId: "srv_test_1", reviewId: "review", scope: "interact", expiresInMs: 600_000, invitation };
+  const create = () => client.createInteractPairing(fields.serverId, fields.reviewId);
+  const lastId = () => parseSentFrame(mock.sent.at(-1)).requestId;
+  const reply = (extra: Record<string, unknown>) => mock.triggerMessage(wrapSessionMessage({
+    type: "daemon.interact_pairing.create.response", payload: { ...fields, requestId: lastId(), ...extra },
+  }));
+  const pending = create();
+  reply({ requestId: "unrelated", invitation: "pilsner-invite-v1.other" });
+  reply({});
+  await expect(pending).resolves.toMatchObject(fields);
+  reply({ requestId: null, invitation: "bad " + invitation });
+  const malformed = create();
+  reply({ invitation: "bad " + invitation });
+  await expect(malformed).rejects.toMatchObject({ code: "invalid_response" });
+  const denied = create();
+  mock.triggerMessage(wrapSessionMessage({
+    type: "rpc_error", payload: { requestId: lastId(), requestType: "daemon.interact_pairing.create.request", error: invitation },
+  }));
+  await expect(denied).rejects.toThrow("Interact pairing unavailable.");
+  expect(raw).not.toHaveBeenCalled();
+  expect(listener).not.toHaveBeenCalled();
+  expect(logger.warn).not.toHaveBeenCalled();
+  expect(JSON.stringify(records)).not.toContain(invitation);
+});
 
 test("private question inspection requires the negotiated feature", async () => {
   const mock = createMockTransport();

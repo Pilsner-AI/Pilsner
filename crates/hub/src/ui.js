@@ -10,6 +10,9 @@ let runDetailVersion = 0;
 let selectedRunEntry = null;
 let replyControls = null;
 let pendingReplyAction = null;
+let outcomeControls = null;
+let pendingOutcomeAction = null;
+let pendingNoticeAction = null;
 let activityEntryCounter = 0;
 let activityHistoryVersion = 0;
 const activityEntries = new Map();
@@ -31,6 +34,7 @@ const linkFields = [
   ["range", "activity-range", "all", ["all", "24h", "7d", "30d"]],
   ["dir", "activity-direction", "desc", ["desc", "asc"]],
   ["sort", "activity-sort", "received_at", ["received_at", "status", "duration"]],
+  ["needs_attention", "activity-attention", "", ["", "true"]],
   ["status", "filter", "", null],
   ["reason", "activity-reason", "", ["", "no_trigger_for_source", "trigger_filters_rejected"]],
 ];
@@ -56,7 +60,7 @@ async function request(path, options = {}) {
   if (response.status === 204) return null;
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
-    throw new Error(data.error ?? response.statusText);
+    throw Object.assign(new Error(data.error ?? response.statusText), {status: response.status});
   }
   if (response.headers.get("content-type")?.includes("json")) return response.json();
   return null;
@@ -68,15 +72,19 @@ const handle = (id, event, fn, status) => field(id).addEventListener(event, asyn
   try { await fn(); } catch (error) { text(status, error.message); }
 });
 
-async function listTriggers() {
+async function listTriggers({preserveDraft = false} = {}) {
   const version = accessVersion;
   const received = await request(withinOrg("/triggers"));
   if (version !== accessVersion) return;
-  entries = received;
+  entries = received.filter(row => !row.swarm_schedule && !row.manual_swarm);
+  listSwarmTriggers(received.filter(row => row.swarm_schedule || row.manual_swarm));
   const choose = field("trigger-list");
+  const selected = choose.value;
   choose.replaceChildren(new Option("New trigger", ""), ...entries.map((t) => new Option(t.name + " / revision " + t.version, t.name)));
   const current = entries.find((entry) => entry.name === field("name").value);
-  if (current) {
+  if (preserveDraft) {
+    if (entries.some(entry => entry.name === selected)) choose.value = selected;
+  } else if (current) {
     choose.value = current.name;
     field("yaml").value = current.authored;
     editingRevision = current.version;
@@ -115,7 +123,7 @@ const replyStates = new Map([
   ["sending", ["Sending", "Hub is attempting delivery."]],
   ["sent", ["Sent", "Delivery is recorded as sent."]],
   ["failed", ["Failed", "Delivery failed. Hub will not retry it."]],
-  ["uncertain", ["Delivery unconfirmed", "The service may have received the reply. Hub will not retry it."]],
+  ["uncertain", ["Delivery unconfirmed", "The service may have received the reply. Hub will not retry it automatically."]],
 ]);
 
 function completionReply(row) {
@@ -130,7 +138,7 @@ function completionReply(row) {
   const retry = row.reply_state === "ready" && Number.isSafeInteger(attempts) && attempts > 0;
   summary.textContent = retry ? "Retry queued" : label;
   const message = document.createElement("p");
-  message.textContent = retry ? "Hub queued another attempt after a definite delivery failure." : explanation;
+  message.textContent = retry ? "Hub queued another delivery attempt." : explanation;
   detail.append(summary, message);
   if (Number.isSafeInteger(attempts) && attempts >= 0) {
     const count = document.createElement("p");
@@ -143,6 +151,19 @@ function completionReply(row) {
     detail.append(reference);
   }
   return detail;
+}
+
+const noticeLabels = {review_needed:"Review needed", budget_exhausted:"Budget exhausted", evaluator_blocked:"Evaluator blocked"};
+const selectedNotices = (container) =>
+  [...field(container).querySelectorAll("input:checked")].map(input => input.value);
+const reviewNotices = (kinds) => kinds.map(kind => noticeLabels[kind]).join(", ");
+
+function outcomeDelivery(delivery, attempts) {
+  if (delivery == null) return "No notification queued";
+  const state = replyStates.get(delivery);
+  if (!state) return "Status unavailable";
+  const label = delivery === "ready" && attempts > 0 ? "Retry queued" : state[0];
+  return Number.isSafeInteger(attempts) ? label + " (send attempts: " + attempts + ")" : label;
 }
 
 const reasons = {
@@ -216,6 +237,7 @@ function hideRunDetail(restoreFocus = false) {
   runDetailVersion++;
   field("run-detail").hidden = true;
   showReplyControls(null);
+  showOutcomeControls(null);
   field("run-detail-fields").replaceChildren();
   text("run-detail-status", "");
   if (restoreFocus && entry) (runControl(entry.id) ?? field("refresh-activity")).focus();
@@ -347,7 +369,52 @@ function showWorkflowSteps(sequence) {
   return progress;
 }
 
+function clearNoticeAction() {
+  pendingNoticeAction = null;
+  field("notice-confirm").hidden = true;
+  text("notice-confirm-description", "");
+}
+
+function noticeDelivery(notice) {
+  const receipt = document.createElement("div");
+  receipt.textContent = outcomeDelivery(notice.delivery, notice.attempts);
+  if (!notice.delivery_id) return receipt;
+  const reference = document.createElement("code");
+  reference.textContent = notice.delivery_id;
+  receipt.append(document.createElement("br"), reference);
+  const label = noticeLabels[notice.kind];
+  if (!label || notice.delivery !== "uncertain" || !notice.reconciliation ||
+      !Number.isSafeInteger(notice.attempts) || notice.attempts < 1) return receipt;
+  const controls = document.createElement("div");
+  controls.className = "notice-actions";
+  for (const action of ["delivered", "retry"]) {
+    if (action === "retry" && !notice.reconciliation.can_retry) continue;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "quiet";
+    button.textContent = action === "retry" ? "Retry notice" : "Mark notice delivered";
+    button.setAttribute("aria-label", button.textContent + ": " + label);
+    button.addEventListener("click", () => {
+      if (!button.isConnected || field("notice-confirm-submit").disabled) return;
+      pendingReplyAction = pendingOutcomeAction = null;
+      field("reply-confirm").hidden = field("outcome-confirm").hidden = true;
+      pendingNoticeAction = { notice, action, button };
+      text("notice-confirm-description", label + ". Delivery ID " + notice.delivery_id +
+        ". Attempt " + notice.attempts + ". " + (action === "retry"
+          ? "Check the receiver first. Retrying uses this same ID and could deliver the notice twice."
+          : "Confirm that the receiver recorded this ID. Hub will not send the notice again."));
+      field("notice-confirm").hidden = false;
+      field("notice-confirm-submit").focus();
+    });
+    controls.append(button);
+  }
+  receipt.append(controls);
+  return receipt;
+}
+
 function showReplyControls(run) {
+  clearNoticeAction();
+  field("notice-confirm-submit").disabled = field("notice-confirm-cancel").disabled = false;
   replyControls = run?.reply_reconciliation && Number.isSafeInteger(run.reply_attempts) ? {
     attempts: run.reply_attempts,
     retry: run.reply_reconciliation.can_retry,
@@ -361,8 +428,91 @@ function showReplyControls(run) {
   }
 }
 
+function showOutcomeControls(run) {
+  const outcome = run?.workflow_outcome;
+  outcomeControls = outcome?.reconciliation && typeof outcome.delivery_id === "string"
+    && Number.isSafeInteger(outcome.attempts) ? {
+      attempts: outcome.attempts, id: outcome.delivery_id, retry: outcome.reconciliation.can_retry,
+    } : null;
+  pendingOutcomeAction = null;
+  field("outcome-reconcile").hidden = !outcomeControls;
+  field("outcome-retry").hidden = !outcomeControls?.retry;
+  field("outcome-confirm").hidden = true;
+  for (const id of ["outcome-delivered", "outcome-retry", "outcome-confirm-submit", "outcome-confirm-cancel"]) {
+    field(id).disabled = false;
+  }
+}
+
+function confirmOutcomeAction(action) {
+  if (!outcomeControls || (action === "retry" && !outcomeControls.retry)) return;
+  clearNoticeAction();
+  pendingReplyAction = null;
+  field("reply-confirm").hidden = true;
+  pendingOutcomeAction = action;
+  text("outcome-confirm-description", action === "delivered"
+    ? "Confirm that the receiver recorded this outcome delivery ID. Hub will not send it again."
+    : "Confirm that you checked the receiver and could not verify delivery. A retry keeps the same delivery ID, but the receiver could process it twice.");
+  field("outcome-confirm").hidden = false;
+  field("outcome-confirm-submit").focus();
+}
+
+async function reconcileNotice() {
+  const pending = pendingNoticeAction, entry = selectedRunEntry;
+  if (!pending || !entry || !pending.button.isConnected || field("notice-confirm-submit").disabled) return;
+  const { notice, action } = pending;
+  const version = runDetailVersion, access = accessVersion;
+  field("notice-confirm-submit").disabled = field("notice-confirm-cancel").disabled = true;
+  let message;
+  try {
+    await request(runPath(entry.id) + "/notice-reconciliation", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action, kind: notice.kind, delivery_id: notice.delivery_id, expected_attempts: notice.attempts }),
+    });
+    message = noticeLabels[notice.kind] + (action === "retry" ? ": retry queued." : ": recorded as delivered.");
+  } catch (error) {
+    message = error instanceof TypeError ? "Could not confirm the notice action. Check the receiver before retrying." : error.message;
+  }
+  if (version !== runDetailVersion || access !== accessVersion) return;
+  await loadRunDetail(entry);
+  if (selectedRunEntry === entry && access === accessVersion && !field("run-detail-fields").hidden) {
+    text("run-detail-status", message);
+    field("run-detail-title").focus();
+    loadActivityPage("runs").catch(() => {});
+  }
+}
+
+async function reconcileOutcome() {
+  const entry = selectedRunEntry, controls = outcomeControls, action = pendingOutcomeAction;
+  if (!entry || !controls || !action || field("outcome-confirm-submit").disabled) return;
+  const version = runDetailVersion, access = accessVersion;
+  for (const id of ["outcome-delivered", "outcome-retry", "outcome-confirm-submit", "outcome-confirm-cancel"]) {
+    field(id).disabled = true;
+  }
+  let message;
+  try {
+    await request(runPath(entry.id) + "/outcome-reconciliation", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action, delivery_id: controls.id, expected_attempts: controls.attempts }),
+    });
+    message = action === "retry" ? "Another outcome delivery attempt was queued." : "Outcome notification recorded as delivered.";
+  } catch (error) {
+    message = error instanceof TypeError
+      ? "The outcome action could not be confirmed. Check its current status."
+      : error.message;
+  }
+  if (version !== runDetailVersion || access !== accessVersion) return;
+  await loadRunDetail(entry);
+  if (selectedRunEntry === entry && access === accessVersion && !field("run-detail-fields").hidden) {
+    text("run-detail-status", message);
+    loadActivityPage("runs").catch(() => {});
+  }
+}
+
 function confirmReplyAction(action) {
   if (!replyControls || (action === "retry" && !replyControls.retry)) return;
+  clearNoticeAction();
+  pendingOutcomeAction = null;
+  field("outcome-confirm").hidden = true;
   pendingReplyAction = action;
   text("reply-confirm-description", action === "delivered"
     ? "Confirm that you found this reply in the original thread. Hub will record it as sent."
@@ -394,11 +544,16 @@ async function reconcileReply() {
   await loadRunDetail(entry);
   if (selectedRunEntry === entry && access === accessVersion && !field("run-detail-fields").hidden) {
     text("run-detail-status", message);
+    if (field("activity-attention").value) {
+      loadActivityPage("runs").catch(() => {}); // Keep the resolved detail open while the list updates.
+    }
   }
 }
 
 function showRunDetail(run) {
   const stamp = (value) => new Date(value).toLocaleString();
+  const swarmAdmission = run.swarm_schedule && typeof run.swarm_run_id === "string"
+    ? run.swarm_run_id : null;
   let session = null;
   if (/^pilsner:\/\/h\/srv_[a-f\d]{32}\/agent\/agt_[a-f\d]{32}$/i.test(run.session_url ?? "")) {
     session = document.createElement("a");
@@ -409,7 +564,18 @@ function showRunDetail(run) {
     ["Run", run.run_id], ...(run.project_slug ? [["Project", run.project_slug]] : []),
     [run.project_slug ? "Workflow" : "Trigger", run.trigger], ["Revision", run.revision],
     ["Source", run.source], ["Workspace", run.workspace], ["Worker", run.worker ?? "Unassigned"],
-    ["Status", run.status], ...(run.sequence ? [["Workflow steps", showWorkflowSteps(run.sequence)]] : []),
+    [run.workflow_outcome || run.swarm_schedule ? "Dispatch status" : "Status", run.status],
+    ...(run.sequence ? [["Workflow steps", showWorkflowSteps(run.sequence)]] : []),
+    ...(run.workflow_outcome ? [
+      ["Workflow outcome", run.workflow_outcome.status ??
+        (Date.now() >= run.workflow_outcome.expires_ms ? "Reporting window expired" : "Awaiting worker report")],
+      ...(run.workflow_outcome.delivery ? [["Outcome notification", outcomeDelivery(run.workflow_outcome.delivery, run.workflow_outcome.attempts)],
+        ["Outcome delivery ID", run.workflow_outcome.delivery_id]] : []),
+    ] : []),
+    ...(run.workflow_notices ?? []).map(notice => [noticeLabels[notice.kind] ?? "Workflow notification",
+      noticeDelivery(notice)]),
+    ...(run.swarm_schedule ? [["Tracks", "Follow detailed execution and review in Pilsner Swarms."],
+      ...(swarmAdmission ? [["Swarm run", swarmAdmission]] : [])] : []),
     ...(session ? [["Agent session", session]] : []),
     ["Duration", formatRunDuration(run.duration_ms)], ["Attempts", run.attempts], ["Created", stamp(run.created_ms)],
     ["Updated", stamp(run.status_changed_ms)], ["Deadline", stamp(run.deadline_ms)],
@@ -428,6 +594,7 @@ function showRunDetail(run) {
   }));
   fields.hidden = false;
   showReplyControls(run);
+  showOutcomeControls(run);
 }
 
 async function loadRunDetail(entry) {
@@ -435,6 +602,7 @@ async function loadRunDetail(entry) {
   const version = ++runDetailVersion;
   field("run-detail").hidden = false;
   showReplyControls(null);
+  showOutcomeControls(null);
   field("run-detail-fields").hidden = true;
   field("run-detail-fields").replaceChildren();
   field("retry-run-detail").hidden = true;
@@ -489,6 +657,7 @@ function pageQuery(view, cursor) {
     dir: field("activity-direction").value, cursor, q: activitySearch };
   if (view === "runs") {
     filters.sort = field("activity-sort").value;
+    filters.needs_attention = field("activity-attention").value;
     filters.status = checkedValues("filter").join(",");
     filters.trigger = field("activity-trigger").value.trim();
     filters.project = field("activity-project").value.trim();
@@ -523,12 +692,15 @@ async function loadActivityPage(view, position = activityPages[view].position) {
     page.loaded = true;
     const rows = activity[view];
     if (view === "runs") {
-      fillTable("runs", rows, [row => row.project_slug ? row.project_slug + " / " + row.trigger : row.trigger, "source", "workspace", row => row.worker ?? "Unassigned", "status", completionReply, row => formatRunDuration(row.duration_ms), "created_ms"], runReviewButton);
+      fillTable("runs", rows, [row => row.project_slug ? row.project_slug + " / " + row.trigger : row.trigger, "source", "workspace", row => row.worker ?? "Unassigned", "status", completionReply, row => outcomeDelivery(row.outcome_delivery?.state, row.outcome_delivery?.attempts), row => formatRunDuration(row.duration_ms), "created_ms"], runReviewButton);
     } else {
       fillTable("unmatched", rows.map(row => ({ ...row, reason: explain(row.reason)[0] })),
         ["source", "reason", "received_ms"], reviewButton);
     }
-    text(view + "-status", rows.length ? "" : "No " + (view === "runs" ? "runs" : "unmatched events") + " on this page.");
+    const empty = view === "runs"
+      ? "No runs " + (field("activity-attention").value ? "need attention " : "") + "on this page."
+      : "No unmatched events on this page.";
+    text(view + "-status", rows.length ? "" : empty);
     return true;
   } catch (error) {
     if (version !== page.version) return false;
@@ -548,11 +720,13 @@ async function refreshActivity() {
   if (version !== accessVersion) return;
   if (results.every(result => result.status === "rejected")) throw results[0].reason;
 }
+let directConnections = {};
 async function open() {
   const version = accessVersion;
-  const results = await Promise.allSettled([listTriggers(), refreshActivity()]);
+  const results = await Promise.allSettled([listTriggers(), refreshActivity(), request(withinOrg("/direct-connections"))]);
   if (version !== accessVersion) return;
-  const successes = results.filter(({ status }) => status === "fulfilled").length;
+  directConnections = results[2].status === "fulfilled" ? results[2].value : {};
+  const successes = results.slice(0,2).filter(({ status }) => status === "fulfilled").length;
   if (!successes) throw results[0].reason;
   text("access-status", successes === 2 ? "Organization open." : "Organization open; key has limited access.");
   if (linkedRun?.organization === field("org").value.trim() && results[1].status === "fulfilled") {
@@ -576,12 +750,150 @@ handle("trigger-list","change",async () => {
   text("editor-status","");
 },"editor-status");
 function clearSavedSchedule() {
+  resetResearchDispatch();
   savedScheduleVersion++;
   field("saved-schedule-review").hidden = !field("trigger-list").value;
   field("saved-schedule-occurrences").hidden = true;
   field("saved-schedule-occurrences").replaceChildren();
   text("saved-schedule-status", "");
 }
+
+let pendingResearchRequest = null;
+function selectedResearch() {
+  return entries.find(row => row.name === field("trigger-list").value && row.enabled && row.manual_research);
+}
+function resetResearchDispatch() {
+  clearTimeout(pendingResearchRequest?.timer);
+  pendingResearchRequest = null;
+  field("research-dispatch").hidden = !selectedResearch();
+  field("research-run-confirmation").hidden = true;
+  field("research-run-review").hidden = false;
+  field("research-offer-review").hidden = false;
+  field("research-offer").hidden = true;
+  field("research-offer-fallback").hidden = true;
+  field("research-offer-code").value = "";
+  text("research-offer-info", "");
+  field("research-run-confirm").disabled = false;
+  field("research-run-back").disabled = false;
+  text("research-run-scope", "");
+  text("research-run-status", "");
+}
+function reviewResearchRequest(transfer) {
+  const row = selectedResearch();
+  if (!row || pendingResearchRequest) return;
+  const review = row.manual_research;
+  const target = review.target;
+  pendingResearchRequest = {row, org: org(), delivery: crypto.randomUUID(), transfer};
+  text("research-run-heading", transfer ? "Reserve one Swarm measurement?" : "Queue one measurement?");
+  text("research-run-note", transfer
+    ? "Only this worker can claim the transfer. It expires in at most ten minutes. Nothing starts until a host owner confirms dispatch in Swarms."
+    : "The owning host may start immediately if pickup is enabled. This uses one run from the schedule's limit.");
+  text("research-run-confirm", transfer ? "Create Swarm transfer" : "Queue measurement");
+  field("research-offer-review").hidden = true;
+  text("research-run-scope", [
+    "Saved trigger: " + row.name + " / revision " + row.version,
+    "Workspace: " + review.workspace, "Worker: " + target.worker, "Schedule: " + target.schedule_id,
+    "Experiment: " + target.experiment_id, "Host: " + target.target_host_id,
+    ...(row.notify ? ["Dispatch notification connection: " + row.notify] : []),
+  ].join("\n"));
+  field("research-run-review").hidden = true;
+  field("research-run-confirmation").hidden = false;
+  field("research-run-heading").focus();
+}
+handle("research-run-review", "click", () => reviewResearchRequest(false), "research-run-status");
+handle("research-offer-review", "click", () => reviewResearchRequest(true), "research-run-status");
+handle("research-run-back", "click", () => {
+  const transfer = pendingResearchRequest?.transfer;
+  resetResearchDispatch();
+  field(transfer ? "research-offer-review" : "research-run-review").focus();
+}, "research-run-status");
+handle("research-run-confirm", "click", async () => {
+  const pending = pendingResearchRequest;
+  if (!pending || pending.row !== selectedResearch() || pending.org !== org() || field("research-run-confirm").disabled) return;
+  field("research-run-confirm").disabled = true;
+  field("research-run-back").disabled = true;
+  const path = withinOrg("/triggers/" + encodeURIComponent(pending.row.name) + (pending.transfer ? "/swarm-offer" : "/dispatch"));
+  try {
+    const receipt = await request(path, {method: "POST", headers: {"content-type": "application/json"},
+      body: JSON.stringify({delivery_key: pending.delivery, reviewed_research: pending.row.manual_research})});
+    if (pending !== pendingResearchRequest) return;
+    if (pending.transfer) {
+      showResearchOffer(pending, receipt?.offer);
+      await refreshActivity().catch(() => {});
+      return;
+    }
+    if (receipt?.run_ids?.length !== 1) throw new Error();
+    field("research-run-confirmation").hidden = true;
+    text("research-run-status", "Measurement queued. Hub run: " + receipt.run_ids[0] + ". Refresh triggers to request another.");
+    await refreshActivity().catch(() => {});
+  } catch {
+    if (pending !== pendingResearchRequest) return;
+    field("research-run-confirm").disabled = false;
+    field("research-run-back").disabled = false;
+    text("research-run-status", "Request not confirmed. Check activity or retry this same request. If the trigger changed, refresh and review again.");
+  }
+}, "research-run-status");
+function showResearchOffer(pending, offer) {
+  const {target, workspace, revision} = pending.row.manual_research;
+  const remaining = offer?.expires_ms - Date.now();
+  if (!offer || offer.workspace !== workspace || offer.trigger !== pending.row.name || offer.revision !== revision ||
+      !Number.isSafeInteger(offer.expires_ms) || remaining <= 0 || remaining > 615000 ||
+      typeof offer.run_id !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(offer.run_id) ||
+      Object.keys(target).some(key => target[key] !== offer.target?.[key])) throw new Error();
+  pending.offer = offer;
+  pending.code = "pilsner-swarm-research-v1:" + JSON.stringify({
+    hubOrigin:location.origin, runId:offer.run_id, workspaceId:workspace, workerId:target.worker,
+    scheduleId:target.schedule_id, trigger:offer.trigger, revision, expiresMs:offer.expires_ms,
+    experimentId:target.experiment_id, hostId:target.target_host_id,
+  });
+  field("research-run-confirmation").hidden = true;
+  field("research-offer").hidden = false;
+  field("research-offer-copy").disabled = false;
+  field("research-offer-cancel").disabled = false;
+  field("research-offer-heading").focus();
+  text("research-offer-info", offer.trigger + " / revision " + revision + " · Expires " + new Date(offer.expires_ms).toLocaleString());
+  text("research-run-status", "");
+  pending.timer = setTimeout(() => {
+    if (pendingResearchRequest !== pending) return;
+    resetResearchDispatch();
+    text("research-run-status", "Transfer expired. Review a new transfer if this step is still needed.");
+  }, remaining);
+}
+
+handle("research-offer-copy", "click", async () => {
+  const pending = pendingResearchRequest;
+  if (!pending?.code || pending.org !== org() || pending.row !== selectedResearch() || Date.now() >= pending.offer.expires_ms) return;
+  try {
+    await navigator.clipboard.writeText(pending.code);
+    if (pending === pendingResearchRequest) text("research-run-status", "Copied. Paste this transfer in Swarms on the registered host.");
+  } catch {
+    if (pending !== pendingResearchRequest) return;
+    field("research-offer-fallback").hidden = false;
+    field("research-offer-code").value = pending.code;
+    field("research-offer-code").select();
+    text("research-run-status", "Select and copy the transfer code.");
+  }
+}, "research-run-status");
+
+handle("research-offer-cancel", "click", async () => {
+  const pending = pendingResearchRequest;
+  if (!pending?.offer || pending.org !== org() || pending.row !== selectedResearch()) return;
+  field("research-offer-copy").disabled = true;
+  field("research-offer-cancel").disabled = true;
+  try {
+    await request(withinOrg("/triggers/" + encodeURIComponent(pending.row.name) + "/swarm-offer/cancel"),
+      {method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({offer:pending.offer})});
+    if (pending !== pendingResearchRequest) return;
+    resetResearchDispatch();
+    text("research-run-status", "Unused Swarm transfer canceled.");
+    field("research-offer-review").focus();
+    await refreshActivity().catch(() => {});
+  } catch {
+    if (pending !== pendingResearchRequest) return;
+    field("research-offer-cancel").disabled = false;
+    text("research-run-status", "Cancellation not confirmed. Check Activity. If already claimed, stop the run in Swarms.");
+  }
+}, "research-run-status");
 for (const id of ["org", "token"]) field(id).addEventListener("input", clearSavedSchedule);
 handle("saved-schedule-review","click",async () => {
   clearSavedSchedule();
@@ -721,15 +1033,549 @@ handle("schedule-insert","click",async () => {
   text("schedule-status", "Schedule added to the draft. Save the trigger when ready.");
   editor.focus();
 },"schedule-status");
-handle("refresh-triggers","click",listTriggers,"editor-status");
+handle("refresh-triggers","click",async () => { closeForm(); resetSwarmWebhook(); await listTriggers(); },"editor-status");
+
+const swarmTrigger = (key) => field("swarm-trigger-" + key);
+const swarmInputKeys = {
+  workspace: "workspaceId", worker: "workerId", schedule: "scheduleId", swarm: "swarmId",
+  host: "targetHostId", revision: "policyRevision", digest: "definitionDigest",
+};
+let swarmEntries = [];
+let swarmDraftVersion = 0;
+let swarmDraftReview = null;
+let swarmPublishing = false;
+let swarmRequest = null;
+let swarmWebhookReview = null;
+
+function showSwarmScope(id, trigger, workspace, target, version, sources, notify, notices) {
+  const facts = [
+    ["Organization", decodeURIComponent(org())], ["Trigger", trigger], ["Hub revision", version],
+    ["Workspace", workspace], ["Hub worker", target.worker], ["Schedule", target.schedule_id],
+    ["Swarm", target.swarm_id], ["Target host", target.target_host_id], ["Policy revision", target.policy_revision],
+    ["Definition", target.definition_digest],
+    ...(sources ? [["Request sources", sources.join("; ")]] : []),
+    ...(notify ? [["Dispatch notification connection", notify]] : []),
+    ...(notices?.length ? [["Additional notifications", reviewNotices(notices)]] : []),
+  ];
+  field(id).replaceChildren(...facts.flatMap(([label, value]) => {
+    const term = document.createElement("dt"), definition = document.createElement("dd");
+    term.textContent = label;
+    definition.textContent = value;
+    return [term, definition];
+  }));
+}
+
+function swarmTarget(values) {
+  const revision = String(values.policyRevision);
+  if (!values.workspaceId || new TextEncoder().encode(values.workspaceId).length > 512 ||
+      /[\p{Cc}]/u.test(values.workspaceId)) throw new Error("Enter the exact Swarm workspace ID.");
+  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(values.workerId)) throw new Error("Enter the Hub worker UUID.");
+  if (!/^sch_[0-9a-f]{32}$/.test(values.scheduleId)) throw new Error("Enter the exact saved Swarm schedule ID.");
+  if (!/^swarm_[A-Za-z0-9._-]{1,250}$/.test(values.swarmId)) throw new Error("Enter the exact saved Swarm ID.");
+  if (!/^srv_[0-9a-f]{32}$/.test(values.targetHostId)) throw new Error("Enter the exact Swarm target host ID.");
+  if (!/^[1-9]\d*$/.test(revision) || !Number.isSafeInteger(Number(revision))) throw new Error("Enter a positive Swarm policy revision.");
+  if (!/^[0-9a-f]{64}$/.test(values.definitionDigest)) throw new Error("Enter the exact 64-character lowercase hex definition digest.");
+  return {
+    worker: values.workerId, schedule_id: values.scheduleId, swarm_id: values.swarmId,
+    target_host_id: values.targetHostId, policy_revision: Number(revision), definition_digest: values.definitionDigest,
+  };
+}
+
+function clearSwarmDraftReview() {
+  resetSwarmWebhook();
+  ++swarmDraftVersion;
+  swarmDraftReview = null;
+  swarmTrigger("review").hidden = true;
+  swarmTrigger("facts").replaceChildren();
+  text("swarm-trigger-status", "");
+}
+
+function readSwarmDraft() {
+  if (swarmTrigger("import").value.trim()) throw new Error("Apply or clear the pasted Swarm target first.");
+  const name = swarmTrigger("name").value.trim();
+  if (!/^[a-z][a-z0-9_-]{0,63}$/.test(name)) throw new Error("Enter a lowercase Swarm trigger name.");
+  const values = Object.fromEntries(Object.entries(swarmInputKeys).map(([field, key]) => [key, swarmTrigger(field).value.trim()]));
+  const sources = {"manual.run": {}};
+  const labels = ["Manual request"];
+  if (swarmTrigger("recurring").checked) {
+    const raw = swarmTrigger("interval").value.trim(), seconds = Number(raw);
+    if (!/^\d+$/.test(raw) || seconds < 60 || seconds > 604800) {
+      throw new Error("Enter a whole-number interval from 60 to 604800 seconds.");
+    }
+    sources["schedule.tick"] = {every_seconds: seconds};
+    labels.push("Recurring Hub interval: every " + seconds + " seconds");
+  }
+  if (swarmTrigger("webhook").checked) {
+    sources["webhook.received"] = {};
+    labels.push("Authenticated webhook");
+  }
+  return {name, workspace: values.workspaceId, target: swarmTarget(values), sources, labels,
+    notify: swarmTrigger("notify").value.trim(), notices: selectedNotices("swarm-trigger-notices")};
+}
+
+function paintSwarmSources() {
+  const enabled = swarmTrigger("recurring").checked;
+  swarmTrigger("interval-label").hidden = !enabled;
+  swarmTrigger("interval-help").hidden = !enabled;
+  swarmTrigger("interval").disabled = !enabled;
+}
+paintSwarmSources();
+swarmTrigger("recurring").addEventListener("change", paintSwarmSources);
+swarmTrigger("import").addEventListener("input", clearSwarmDraftReview);
+swarmTrigger("form").addEventListener("input", clearSwarmDraftReview);
+field("swarm-trigger").addEventListener("toggle", () => { if (!field("swarm-trigger").open) clearSwarmDraftReview(); });
+handle("swarm-trigger-apply", "click", () => {
+  clearSwarmDraftReview();
+  const prefix = "pilsner-swarm-v1:";
+  const raw = swarmTrigger("import").value.trim();
+  const invalid = "Paste a target from Copy Swarm Hub target in Pilsner Schedules.";
+  let values;
+  try { if (raw.startsWith(prefix) && raw.length <= 4096) values = JSON.parse(raw.slice(prefix.length)); }
+  catch { throw new Error(invalid); }
+  const keys = ["hubOrigin", ...Object.values(swarmInputKeys)];
+  if (!values || typeof values !== "object" || Object.keys(values).length !== keys.length ||
+      !keys.every(key => Object.hasOwn(values, key) && (key === "policyRevision"
+        ? Number.isSafeInteger(values[key]) : typeof values[key] === "string" && values[key] === values[key].trim()))) {
+    throw new Error(invalid);
+  }
+  if (values.hubOrigin !== location.origin) throw new Error("That Swarm schedule belongs to another Hub.");
+  swarmTarget(values);
+  for (const [field, key] of Object.entries(swarmInputKeys)) swarmTrigger(field).value = values[key];
+  swarmTrigger("import").value = "";
+  text("swarm-trigger-status", "Target filled. Name the trigger and review its scope.");
+  swarmTrigger("name").focus();
+}, "swarm-trigger-status");
+
+handle("swarm-trigger-form", "submit", async () => {
+  if (swarmPublishing) return;
+  clearSwarmDraftReview();
+  const version = swarmDraftVersion;
+  const draft = readSwarmDraft();
+  const path = withinOrg("/triggers/" + encodeURIComponent(draft.name));
+  const body = JSON.stringify({
+    name: draft.name, on: draft.sources,
+    run: {target: {workspace: draft.workspace}, swarm_schedule: draft.target,
+      ...(draft.notify ? {notify: draft.notify} : {}),
+      ...(draft.notices.length ? {notify_events: draft.notices} : {})},
+  });
+  text("swarm-trigger-status", "Validating the Swarm trigger...");
+  try {
+    await request(path + "/validate", {method: "POST", body});
+    if (version !== swarmDraftVersion) return;
+    swarmDraftReview = {draft, body, path};
+    showSwarmScope("swarm-trigger-facts", draft.name, draft.workspace, draft.target, "1 (new trigger)", draft.labels, draft.notify, draft.notices);
+    swarmTrigger("review").hidden = false;
+    text("swarm-trigger-status", "Validated. Review the exact scope before publishing.");
+    swarmTrigger("review-title").focus();
+  } catch (error) {
+    if (version === swarmDraftVersion) text("swarm-trigger-status", error.message);
+  }
+}, "swarm-trigger-status");
+handle("swarm-trigger-cancel", "click", () => {
+  clearSwarmDraftReview();
+  swarmTrigger("validate").focus();
+}, "swarm-trigger-status");
+handle("swarm-trigger-publish", "click", async () => {
+  if (!swarmDraftReview || swarmPublishing) return;
+  const reviewed = swarmDraftReview;
+  clearSwarmDraftReview();
+  if (JSON.stringify(readSwarmDraft()) !== JSON.stringify(reviewed.draft)) throw new Error("The scope changed. Review it again before publishing.");
+  const version = swarmDraftVersion;
+  swarmPublishing = true;
+  swarmTrigger("validate").disabled = true;
+  text("swarm-trigger-status", "Publishing the reviewed Swarm trigger...");
+  try {
+    const result = await request(reviewed.path, {method: "PUT", headers: {"if-match": "0"}, body: reviewed.body});
+    if (version !== swarmDraftVersion) return;
+    if (result?.version !== 1) throw new Error("Hub did not confirm a new revision. Refresh triggers before retrying.");
+    swarmTrigger("form").reset();
+    paintSwarmSources();
+    text("swarm-trigger-status", "Swarm trigger published as revision 1.");
+    try {
+      await listTriggers({preserveDraft: true});
+      if (version !== swarmDraftVersion) return;
+      swarmTrigger("list").value = reviewed.draft.name;
+      resetSwarmRequest();
+      swarmTrigger("list").focus();
+    } catch {
+      if (version === swarmDraftVersion) text("swarm-trigger-status", "Swarm trigger published as revision 1. Refresh to update the list.");
+    }
+  } catch (error) {
+    if (version === swarmDraftVersion) text("swarm-trigger-status", error.message);
+  } finally {
+    swarmPublishing = false;
+    swarmTrigger("validate").disabled = false;
+  }
+}, "swarm-trigger-status");
+
+function selectedSwarmTrigger() {
+  return swarmEntries.find(row => row.name === swarmTrigger("list").value);
+}
+
+function resetSwarmRequest() {
+  resetSwarmWebhook();
+  swarmRequest = null;
+  const row = selectedSwarmTrigger();
+  field("swarm-dispatch").hidden = !row;
+  field("swarm-run-review").hidden = !row?.enabled || !row.manual_swarm;
+  field("swarm-run-confirmation").hidden = true;
+  field("swarm-run-confirm").disabled = false;
+  field("swarm-run-back").disabled = false;
+  field("swarm-run-scope").replaceChildren();
+  text("swarm-run-status", row && !row.enabled ? "This Swarm trigger is disabled." : "");
+}
+
+function listSwarmTriggers(next) {
+  swarmEntries = next;
+  const list = swarmTrigger("list");
+  const previous = list.value;
+  list.replaceChildren(new Option("Choose a Swarm trigger", ""), ...next.map(row =>
+    new Option(row.name + " / revision " + row.version + (row.enabled ? "" : " (disabled)"), row.name)));
+  if (next.some(row => row.name === previous)) list.value = previous;
+  resetSwarmRequest();
+}
+
+handle("swarm-trigger-list", "change", resetSwarmRequest, "swarm-run-status");
+handle("swarm-run-review", "click", () => {
+  const row = selectedSwarmTrigger();
+  if (!row?.enabled || !row.manual_swarm || row.version !== row.manual_swarm.revision || swarmRequest) return;
+  resetSwarmWebhook();
+  swarmRequest = {row, access: accessVersion, delivery: crypto.randomUUID()};
+  showSwarmScope("swarm-run-scope", row.name, row.manual_swarm.workspace, row.manual_swarm.target, row.version, ["Manual request"], row.notify);
+  text("swarm-run-status", "");
+  field("swarm-run-review").hidden = true;
+  field("swarm-run-confirmation").hidden = false;
+  field("swarm-run-heading").focus();
+}, "swarm-run-status");
+
+function resetSwarmWebhook() {
+  swarmWebhookReview = null;
+  const row = selectedSwarmTrigger();
+  field("swarm-webhook").hidden = !row?.enabled || row.swarm_webhook !== true || !row.manual_swarm;
+  field("swarm-webhook-review").hidden = false;
+  field("swarm-webhook-confirmation").hidden = true;
+  field("swarm-webhook-confirm").disabled = false;
+  field("swarm-webhook-cancel").disabled = false;
+  field("swarm-webhook-scope").replaceChildren();
+  field("swarm-webhook-result").hidden = true;
+  field("swarm-webhook-secret").value = "";
+  text("swarm-webhook-path", "");
+  text("swarm-webhook-status", "");
+}
+window.addEventListener("pagehide", resetSwarmWebhook);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) resetSwarmWebhook();
+});
+handle("swarm-webhook-review", "click", () => {
+  const row = selectedSwarmTrigger();
+  if (!row?.enabled || row.swarm_webhook !== true || !row.manual_swarm || row.version !== row.manual_swarm.revision) return;
+  resetSwarmRequest();
+  swarmWebhookReview = {row, access: accessVersion};
+  showSwarmScope("swarm-webhook-scope", row.name, row.manual_swarm.workspace, row.manual_swarm.target,
+    row.version, ["Authenticated webhook"]);
+  field("swarm-webhook-review").hidden = true;
+  field("swarm-webhook-confirmation").hidden = false;
+  field("swarm-webhook-heading").focus();
+}, "swarm-webhook-status");
+for (const id of ["swarm-webhook-cancel", "swarm-webhook-hide"]) handle(id, "click", () => {
+  resetSwarmWebhook();
+  field("swarm-webhook-review").focus();
+}, "swarm-webhook-status");
+handle("swarm-webhook-confirm", "click", async () => {
+  const pending = swarmWebhookReview;
+  if (!pending || pending.row !== selectedSwarmTrigger() || pending.access !== accessVersion ||
+      field("swarm-webhook-confirm").disabled) return;
+  field("swarm-webhook-confirm").disabled = true;
+  field("swarm-webhook-cancel").disabled = true;
+  const escapedName = encodeURIComponent(pending.row.name);
+  const endpoint = withinOrg("/triggers/" + escapedName + "/webhook");
+  const expectedPath = "/hooks/" + org() + "/" + escapedName;
+  try {
+    const result = await request(endpoint, {method: "POST", cache: "no-store", headers: {"if-match": String(pending.row.version)}});
+    if (pending !== swarmWebhookReview) return;
+    if (result?.path !== expectedPath || !/^[0-9a-f]{64}$/.test(result?.secret ?? "")) throw new Error();
+    resetSwarmWebhook();
+    field("swarm-webhook-review").hidden = true;
+    text("swarm-webhook-path", expectedPath);
+    field("swarm-webhook-secret").value = result.secret;
+    field("swarm-webhook-result").hidden = false;
+    field("swarm-webhook-result-title").focus();
+  } catch (error) {
+    if (pending !== swarmWebhookReview) return;
+    resetSwarmWebhook();
+    field("swarm-webhook-review").hidden = true;
+    text("swarm-webhook-status", error.status === 409
+      ? "Swarm trigger changed. Refresh triggers and review key rotation again."
+      : "Rotation not confirmed. Refresh triggers and review again before requesting another key.");
+    field("refresh-triggers").focus();
+  }
+}, "swarm-webhook-status");
+handle("swarm-run-back", "click", () => {
+  resetSwarmRequest();
+  field("swarm-run-review").focus();
+}, "swarm-run-status");
+handle("swarm-run-confirm", "click", async () => {
+  const pending = swarmRequest;
+  const button = field("swarm-run-confirm");
+  if (!pending || pending.row !== selectedSwarmTrigger() || pending.access !== accessVersion || button.disabled) return;
+  button.disabled = true;
+  field("swarm-run-back").disabled = true;
+  const path = withinOrg("/triggers/" + encodeURIComponent(pending.row.name) + "/dispatch");
+  try {
+    const receipt = await request(path, {method: "POST", headers: {"content-type": "application/json"},
+      body: JSON.stringify({delivery_key: pending.delivery, reviewed_swarm: pending.row.manual_swarm})});
+    if (pending !== swarmRequest) return;
+    if (receipt?.run_ids?.length !== 1 || typeof receipt.run_ids[0] !== "string") throw new Error();
+    resetSwarmRequest();
+    field("swarm-run-review").hidden = true;
+    text("swarm-run-status", "Swarm request queued in Hub. Hub run: " + receipt.run_ids[0] +
+      ". Follow host admission in Activity. Refresh triggers to request another.");
+    swarmTrigger("list").focus();
+    await refreshActivity().catch(() => {});
+  } catch (error) {
+    if (pending !== swarmRequest) return;
+    if (error.status === 409) {
+      resetSwarmRequest();
+      field("swarm-run-review").hidden = true;
+      text("swarm-run-status", "Swarm trigger changed. Refresh triggers and review it again.");
+      field("refresh-triggers").focus();
+      return;
+    }
+    button.disabled = false;
+    field("swarm-run-back").disabled = false;
+    text("swarm-run-status", "Request not confirmed. Check Activity or retry this same request.");
+    button.focus();
+  }
+}, "swarm-run-status");
+
+const experimentTrigger = (key) => field("experiment-trigger-" + key);
+let experimentReview = null;
+let experimentVersion = 0;
+let experimentPublishing = false;
+
+function clearExperimentReview() {
+  ++experimentVersion;
+  experimentReview = null;
+  experimentTrigger("review").hidden = true;
+  experimentTrigger("facts").replaceChildren();
+  experimentTrigger("occurrences").replaceChildren();
+  text("experiment-trigger-status", "");
+}
+
+function validateResearchTarget(draft) {
+  if (!draft.workspace || new TextEncoder().encode(draft.workspace).length > 512 || /[\p{Cc}]/u.test(draft.workspace)) throw new Error("Enter the exact Research workspace ID.");
+  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(draft.worker)) throw new Error("Enter the Hub worker UUID.");
+  if (!/^sch_[0-9a-f]{32}$/.test(draft.schedule_id)) throw new Error("Enter the exact saved Research schedule ID.");
+  if (!/^[A-Za-z0-9._-]{1,128}$/.test(draft.experiment_id)) throw new Error("Enter the exact Research experiment ID.");
+  if (!/^srv_[0-9a-f]{32}$/.test(draft.target_host_id)) throw new Error("Enter the exact Research target host ID.");
+}
+
+experimentTrigger("import").addEventListener("input", clearExperimentReview);
+handle("experiment-trigger-apply", "click", async () => {
+  clearExperimentReview();
+  const prefix = "pilsner-research-v1:";
+  const raw = experimentTrigger("import").value.trim();
+  const invalid = "Paste a target from Copy Hub target in Pilsner Schedules.";
+  let value;
+  try {
+    if (raw.startsWith(prefix) && raw.length <= 4096) value = JSON.parse(raw.slice(prefix.length));
+  } catch { throw new Error(invalid); }
+  const keys = ["hubOrigin", "workerId", "workspaceId", "scheduleId", "experimentId", "targetHostId"];
+  if (!value || Object.keys(value).length !== keys.length || !keys.every(key =>
+      typeof value[key] === "string" && value[key].trim() === value[key])) throw new Error(invalid);
+  if (value.hubOrigin !== location.origin) throw new Error("That schedule belongs to another Hub.");
+  validateResearchTarget({workspace:value.workspaceId, worker:value.workerId, schedule_id:value.scheduleId,
+    experiment_id:value.experimentId, target_host_id:value.targetHostId});
+  for (const [key, val] of Object.entries({workspace:value.workspaceId, worker:value.workerId,
+      schedule:value.scheduleId, experiment:value.experimentId, host:value.targetHostId})) {
+    experimentTrigger(key).value = val;
+  }
+  experimentTrigger("import").value = "";
+  text("experiment-trigger-status", "Target filled. Choose a name and signal, then review the trigger.");
+  experimentTrigger("name").focus();
+}, "experiment-trigger-status");
+
+function readExperimentTrigger() {
+  if (experimentTrigger("import").value.trim()) throw new Error("Apply or clear the pasted target first.");
+  const read = (key) => experimentTrigger(key).value.trim();
+  const draft = {
+    name: read("name"), workspace: read("workspace"), worker: read("worker"),
+    schedule_id: read("schedule"), experiment_id: read("experiment"), target_host_id: read("host"),
+    signal: read("signal"), notify: read("notify"), notices: selectedNotices("experiment-trigger-notices"),
+  };
+  if (draft.signal === "daily") Object.assign(draft, {time: read("time"), timezone: read("zone")});
+  if (directMessageSources.has(draft.signal)) {
+    draft.connection = read("connection");
+    draft.senders = read("senders").split(",").map(id => id.trim());
+    if (!/^[a-z][a-z0-9_-]{0,63}$/.test(draft.connection) || !draft.senders.every(Boolean) || draft.senders.length > 128) {
+      throw new Error("Enter a configured connection and 1 to 128 exact sender IDs.");
+    }
+  }
+  if (!/^[a-z][a-z0-9_-]{0,63}$/.test(draft.name)) throw new Error("Enter a lowercase Research trigger name.");
+  validateResearchTarget(draft);
+  if ((!directMessageSources.has(draft.signal) && !["manual", "daily"].includes(draft.signal)) || (draft.signal === "daily" && (!draft.time || !draft.timezone))) {
+    throw new Error("Choose a Hub signal and enter its time and time zone if scheduled.");
+  }
+  return draft;
+}
+
+function showExperimentReview(draft, occurrences) {
+  const direct = directMessageSources.get(draft.signal);
+  const facts = [
+    ["Organization", decodeURIComponent(org())], ["Trigger", draft.name], ["Workspace", draft.workspace],
+    ["Hub worker", draft.worker], ["Research schedule", draft.schedule_id], ["Experiment", draft.experiment_id],
+    ["Target host", draft.target_host_id], ["Hub signal", direct ? direct[0] + " direct message" :
+      draft.signal === "daily" ? `Daily at ${draft.time} (${draft.timezone})` : "Manual dispatch"],
+  ];
+  if (direct) facts.push(["Connection", draft.connection], ["Authorized senders", draft.senders.join(", ")],
+    ["Command for revision 1", "/pilsner research " + draft.name + " 1"]);
+  if (draft.notify) facts.push(["Dispatch notification connection", draft.notify]);
+  if (draft.notices.length) facts.push(["Additional notifications", reviewNotices(draft.notices)]);
+  experimentTrigger("facts").replaceChildren(...facts.flatMap(([label, value]) => {
+    const term = document.createElement("dt");
+    const definition = document.createElement("dd");
+    term.textContent = label;
+    definition.textContent = value;
+    return [term, definition];
+  }));
+  const times = experimentTrigger("occurrences");
+  times.replaceChildren(...occurrences.slice(0, 5).map(({local, utc}) => {
+    const item = document.createElement("li");
+    const time = document.createElement("time");
+    time.dateTime = utc;
+    time.textContent = local.replace("T", " ") + " (" + utc.replace("T", " ") + ")";
+    item.append(time);
+    return item;
+  }));
+  times.hidden = !occurrences.length;
+  experimentTrigger("review").hidden = false;
+  experimentTrigger("review-title").focus();
+}
+
+handle("experiment-trigger-form", "submit", async () => {
+  if (experimentPublishing) return;
+  clearExperimentReview();
+  const version = experimentVersion;
+  const draft = readExperimentTrigger();
+  const path = withinOrg("/triggers/" + encodeURIComponent(draft.name));
+  let events = {"manual.run": {}};
+  let occurrences = [];
+  text("experiment-trigger-status", "Validating the Research trigger...");
+  try {
+    if (draft.signal === "daily") {
+      const preview = await request(withinOrg("/schedule-presets/preview"), {
+        method: "POST", headers: {"content-type": "application/json"},
+        body: JSON.stringify({preset: "daily", time: draft.time, timezone: draft.timezone}),
+      });
+      if (version !== experimentVersion) return;
+      const {start, timezone, rule} = preview.recurrence;
+      events = {"schedule.tick": {recurrence: {start, timezone, rule}}};
+      occurrences = preview.occurrences;
+    } else if (directMessageSources.has(draft.signal)) {
+      events = {[draft.signal]: {connection: draft.connection, filters: {from_users: draft.senders}}};
+    }
+    const yaml = JSON.stringify({
+      name: draft.name, on: events,
+      run: {
+        target: {workspace: draft.workspace},
+        experiment_schedule: {worker: draft.worker, schedule_id: draft.schedule_id,
+          experiment_id: draft.experiment_id, target_host_id: draft.target_host_id},
+        ...(draft.notify ? {notify: draft.notify} : {}),
+        ...(draft.notices.length ? {notify_events: draft.notices} : {}),
+      },
+    }, null, 2);
+    await request(path + "/validate", {method: "POST", body: yaml});
+    if (version !== experimentVersion) return;
+    experimentReview = {snapshot: JSON.stringify(draft), yaml, path};
+    showExperimentReview(draft, occurrences);
+    text("experiment-trigger-status", "Validated. Review the exact target before publishing.");
+  } catch (error) {
+    if (version === experimentVersion) text("experiment-trigger-status", error.message);
+  }
+}, "experiment-trigger-status");
+
+handle("experiment-trigger-publish", "click", async () => {
+  if (!experimentReview || experimentPublishing) return;
+  const reviewed = experimentReview;
+  clearExperimentReview();
+  if (JSON.stringify(readExperimentTrigger()) !== reviewed.snapshot) throw new Error("The target changed. Review it again before publishing.");
+  const version = experimentVersion;
+  experimentPublishing = true;
+  experimentTrigger("validate").disabled = true;
+  text("experiment-trigger-status", "Publishing the reviewed Research trigger...");
+  try {
+    const result = await request(reviewed.path, {method: "PUT", headers: {"if-match": "0"}, body: reviewed.yaml});
+    if (version !== experimentVersion) return;
+    if (result?.version !== 1) throw new Error("Hub did not confirm the new revision. Refresh triggers before trying again.");
+    experimentTrigger("form").reset();
+    updateExperimentSignal();
+    text("experiment-trigger-status", "Research trigger published as revision 1.");
+    try {
+      await listTriggers({preserveDraft: true});
+    } catch {
+      if (version === experimentVersion) text("experiment-trigger-status", "Research trigger published as revision 1. Refresh to update the list.");
+    }
+  } catch (error) {
+    if (version === experimentVersion) text("experiment-trigger-status", error.message);
+  } finally {
+    experimentPublishing = false;
+    experimentTrigger("validate").disabled = false;
+  }
+}, "experiment-trigger-status");
+
+function updateExperimentSignal() {
+  const daily = experimentTrigger("signal").value === "daily";
+  const direct = directMessageSources.get(experimentTrigger("signal").value);
+  for (const key of ["connection", "senders"]) {
+    experimentTrigger(key + "-label").hidden = !direct;
+    experimentTrigger(key).required = Boolean(direct);
+  }
+  experimentTrigger("sender-help").hidden = !direct;
+  experimentTrigger("sender-help").textContent = direct ?
+    direct[1] + ": " + direct[2] + " Only the exact command shown at review can request this saved schedule." : "";
+  for (const key of ["time", "zone"]) {
+    experimentTrigger(key + "-label").hidden = !daily;
+    experimentTrigger(key).required = daily;
+  }
+}
+experimentTrigger("form").addEventListener("input", (event) => {
+  if (event.target === experimentTrigger("signal")) {
+    experimentTrigger("connection").value = directConnections[event.target.value] ?? "";
+  }
+  if (event.target === experimentTrigger("signal") || event.target === experimentTrigger("connection")) {
+    experimentTrigger("senders").value = "";
+  }
+  clearExperimentReview();
+  updateExperimentSignal();
+});
+handle("experiment-trigger-cancel", "click", () => {
+  clearExperimentReview();
+  experimentTrigger("validate").focus();
+}, "experiment-trigger-status");
+field("experiment-trigger").addEventListener("toggle", () => {
+  if (!field("experiment-trigger").open) clearExperimentReview();
+});
+for (const id of ["org", "token"]) field(id).addEventListener("input", () => {
+  clearExperimentReview();
+  experimentTrigger("import").value = "";
+  experimentTrigger("form").reset();
+  updateExperimentSignal();
+});
+
 const formFields = ["source", "connection", "audience", "users", "resource", "contains", "target_kind",
   "workspace", "daemon", "cwd", "provider", "model", "mode", "thinking", "continuation",
   "continuation_key", "prompt", "max_runtime", "idle_timeout"];
 const formProviders = ["slack", "discord"];
+const directMessageSources = new Map([
+  ["telegram.message", ["Telegram", "Telegram user IDs", "Enter positive numeric user IDs, separated by commas."]],
+  ["whatsapp.message", ["WhatsApp", "WhatsApp sender numbers", "Use digits with the country code and separate entries with commas. Omit the plus sign and punctuation."]],
+  ["signal.message", ["Signal", "Signal account UUIDs", "Use lowercase account UUIDs with hyphens, separated by commas."]],
+]);
 const formInput = (key) => field("form-" + key);
 let formDraft = null;
 let formDirty = false;
 let formVersion = 0;
+let lastFormSource = "";
 const formActive = () => !field("trigger-form-fields").hidden;
 const formRequest = (yaml, fields) => request(withinOrg("/trigger-form"), {
   method: "POST", headers: {"content-type":"application/json"}, body: JSON.stringify({yaml, fields}),
@@ -738,25 +1584,50 @@ const formRequest = (yaml, fields) => request(withinOrg("/trigger-form"), {
 function formView(active) {
   field("trigger-form-fields").hidden = !active;
   field("trigger-yaml-label").hidden = active;
+  field("direct-message-entry").hidden = active;
   field("trigger-view-form").setAttribute("aria-pressed", String(active));
   field("trigger-view-yaml").setAttribute("aria-pressed", String(!active));
 }
 
 function renderForm() {
   const source = formInput("source").value;
-  const service = source.split(".")[0], named = ["github","slack","discord","linear"].includes(service);
+  const service = source.split(".")[0], named = resourceKeyForForm(source);
+  const direct = directMessageSources.get(source);
   const actor = named || service === "manual";
   const everyone = formInput("audience").value === "everyone";
-  field("form-connection-label").hidden = !named;
-  field("form-audience-label").hidden = !actor;
-  field("form-users-label").hidden = !actor || formInput("audience").value !== "specific";
+  field("form-connection-label").hidden = !named && !direct;
+  field("form-audience-label").hidden = Boolean(direct) || !actor;
+  field("form-users-label").hidden = !direct && (!actor || formInput("audience").value !== "specific");
   field("form-resource-label").hidden = !named;
-  field("form-contains-label").hidden = !named;
+  field("form-contains-label").hidden = !named && !direct;
+  field("form-message-note").hidden = !direct;
+  field("form-message-connection-note").hidden = !direct;
+  field("form-message-users-note").hidden = !direct;
+  text("form-connection-caption", direct ? direct[0] + " connection slug" : "Connection");
+  text("form-message-users-note", direct ? direct[2] + " Enter 1 to 128 approved senders." : "");
+  text("form-contains-caption", direct ? "Command text contains (optional)" : "Text contains");
   const resources = {github: "Repository", slack: "Slack workspace", discord: "Server ID", linear: "Linear project"};
   text("form-resource-caption", resources[service] ?? "Resource");
-  text("form-users-caption", service === "github" ? "GitHub logins" : "User IDs");
+  text("form-users-caption", direct?.[1] ?? (service === "github" ? "GitHub logins" : "User IDs"));
+  for (const [key, description] of [["connection", "connection"], ["users", "users"]]) {
+    const input = formInput(key);
+    if (direct) {
+      input.setAttribute("aria-required", "true");
+      input.setAttribute("aria-describedby", "form-message-" + description + "-note");
+    } else {
+      input.removeAttribute("aria-required");
+      input.removeAttribute("aria-describedby");
+    }
+  }
   text("form-audience-note", everyone && ["linear.comment_created","linear.issue_assigned"].includes(source)
     ? "Everyone matches no users for this Linear event. Use Specific people and enter their Linear UUIDs." : "");
+  field("form-tools").hidden = Boolean(direct);
+  text("form-conversation-option", direct ? "Continue for the same sender" : "Same conversation");
+  for (const option of ["key", "revision"]) {
+    const control = field("form-" + option + "-option");
+    control.disabled = Boolean(direct);
+    control.hidden = Boolean(direct) || option === "revision";
+  }
   const directory = formInput("target_kind").value === "directory";
   field("form-workspace-label").hidden = directory;
   field("form-daemon-label").hidden = !directory;
@@ -771,7 +1642,15 @@ async function loadForm() {
   const editor = field("yaml"), yaml = editor.value, version = ++formVersion;
   const result = await formRequest(yaml);
   if (editor.value !== yaml || version !== formVersion) return;
-  formInput("source").replaceChildren(...result.sources.map(source => new Option(source, source)));
+  const directOptions = result.sources.filter(source => directMessageSources.has(source));
+  const otherOptions = result.sources.filter(source => !directMessageSources.has(source));
+  formInput("source").replaceChildren(...otherOptions.map(source => new Option(source, source)));
+  if (directOptions.length) {
+    const group = document.createElement("optgroup");
+    group.label = "Direct messages";
+    group.append(...directOptions.map(source => new Option(directMessageSources.get(source)[0] + " direct message", source)));
+    formInput("source").append(group);
+  }
   for (const key of formFields) {
     formInput(key).value = key === "users" ? result.fields.users.join(", ") : result.fields[key];
   }
@@ -791,8 +1670,9 @@ async function loadForm() {
       formInput(provider + "-" + action).checked = grant?.actions.includes(action) ?? false;
     }
   }
+  lastFormSource = result.fields.source;
   formDraft = yaml;
-  formDirty = false;
+  formDirty = field("name").value.trim() !== result.fields.name;
   renderForm();
   formView(true);
 }
@@ -802,10 +1682,15 @@ async function applyForm() {
   const editor = field("yaml"), yaml = editor.value, version = formVersion;
   if (formDraft !== yaml) throw new Error("The YAML draft changed. Open Form again.");
   const fields = Object.fromEntries(formFields.map(key => [key, formInput(key).value]));
-  fields.users = fields.users.split(",").map(value => value.trim()).filter(Boolean);
+  fields.name = field("name").value.trim();
+  if (field("trigger-list").value && field("trigger-list").value !== fields.name) {
+    throw new Error("Choose New trigger to save under a different name.");
+  }
+  fields.users = fields.users.split(",").map(value => value.trim());
+  if (!directMessageSources.has(fields.source)) fields.users = fields.users.filter(Boolean);
   fields.tools = {};
   for (const provider of formProviders) {
-    if (!formInput(provider + "-enabled").checked) continue;
+    if (directMessageSources.has(fields.source) || !formInput(provider + "-enabled").checked) continue;
     fields.tools[provider] = {
       connection: formInput(provider + "-connection").value,
       channels: formInput(provider + "-channels").value.split(",").map(id => id.trim()).filter(Boolean),
@@ -820,24 +1705,49 @@ async function applyForm() {
   scheduleAgentChoices();
 }
 
-handle("trigger-view-form","click",async () => { await loadForm(); text("editor-status",""); },"editor-status");
-handle("trigger-view-yaml","click",async () => { await applyForm(); ++formVersion; formView(false); },"editor-status");
+handle("trigger-view-form","click",async () => { if (!formActive()) { await loadForm(); text("editor-status",""); } },"editor-status");
+handle("trigger-view-yaml","click",async () => { await applyForm(); closeForm(); },"editor-status");
 handle("trigger-form-apply","click",async () => { await applyForm(); text("editor-status","Form applied to the draft."); },"editor-status");
+field("name").addEventListener("input", () => {
+  if (formActive()) {
+    formDirty = true;
+    ++formVersion;
+  }
+});
 field("trigger-form-fields").addEventListener("input", (event) => {
   formDirty = true;
   ++formVersion;
   if (event.target === formInput("source")) {
+    const source = formInput("source").value, direct = directMessageSources.has(source);
     for (const key of ["connection","resource","contains","users"]) formInput(key).value = "";
-    formInput("audience").value = resourceKeyForForm(formInput("source").value) ? "everyone" : "unchanged";
-    if (formInput("source").value === "linear.issue_entered_scope") formInput("audience").value = "unchanged";
+    if (direct) formInput("connection").value = directConnections[source] ?? "";
+    formInput("audience").value = direct ? "specific" :
+      resourceKeyForForm(source) && source !== "linear.issue_entered_scope" ? "everyone" : "unchanged";
+    if (direct || directMessageSources.has(lastFormSource)) {
+      formInput("continuation").value = "new";
+      formInput("continuation_key").value = "";
+      for (const provider of formProviders) {
+        formInput(provider + "-enabled").checked = false;
+        formInput(provider + "-connection").value = "";
+        formInput(provider + "-channels").value = "";
+        for (const action of ["read", "post"]) formInput(provider + "-" + action).checked = false;
+      }
+    }
+    lastFormSource = source;
+  } else if (event.target === formInput("connection") && directMessageSources.has(lastFormSource)) {
+    for (const key of ["contains","users"]) formInput(key).value = "";
   }
   renderForm();
 });
 const resourceKeyForForm = (source) => /^(github|slack|discord|linear)\./.test(source);
-for (const id of ["trigger-list", "org", "token"]) field(id).addEventListener(id === "trigger-list" ? "change" : "input", () => {
+function closeForm() {
   ++formVersion;
   formView(false);
-});
+}
+
+for (const id of ["trigger-list", "org", "token"]) {
+  field(id).addEventListener(id === "trigger-list" ? "change" : "input", closeForm);
+}
 let agentChoiceGeneration = 0;
 let agentChoiceTimer;
 let agentChoices = null;
@@ -987,7 +1897,7 @@ function setActivityChoices(id, values) {
 }
 function appliesToActivityLink(name) {
   const views = visibleViews();
-  if (["sort", "status"].includes(name)) return views.includes("runs");
+  if (["sort", "status", "needs_attention"].includes(name)) return views.includes("runs");
   if (name === "reason") return views.includes("unmatched");
   return true;
 }
@@ -1048,6 +1958,7 @@ function changeActivityFilter(id, views) {
 for (const [id, views] of [
   ["activity-view", ["runs", "unmatched"]], ["activity-direction", ["runs", "unmatched"]],
   ["activity-sort", ["runs"]],
+  ["activity-attention", ["runs"]],
   ["activity-range", ["runs", "unmatched"]],
   ["activity-trigger", ["runs"]], ["activity-project", ["runs"]], ["activity-worker", ["runs"]],
   ["activity-reason", ["unmatched"]],
@@ -1087,6 +1998,23 @@ for (const view of ["runs", "unmatched"]) {
 }
 function clearActivity() {
   accessVersion++;
+  directConnections = {};
+  entries = [];
+  listSwarmTriggers([]);
+  clearSwarmDraftReview();
+  swarmTrigger("form").reset();
+  paintSwarmSources();
+  swarmTrigger("import").value = "";
+  editingRevision = 0;
+  field("trigger-list").replaceChildren(new Option("New trigger", ""));
+  field("name").value = "review";
+  field("yaml").value = initialYaml;
+  formDraft = null;
+  for (const key of formFields) formInput(key).value = "";
+  text("editor-status", "");
+  clearSchedule();
+  scheduleAgentChoices();
+  resetResearchDispatch();
   clearPrivateActivityFilters();
   clearActivityNavigation();
   closeEvent();
@@ -1125,6 +2053,21 @@ handle("reply-confirm-cancel", "click", () => {
   const focus = pendingReplyAction === "retry" ? "reply-retry" : "reply-delivered";
   pendingReplyAction = null;
   field("reply-confirm").hidden = true;
+  field(focus).focus();
+}, "run-detail-status");
+handle("outcome-delivered", "click", () => confirmOutcomeAction("delivered"), "run-detail-status");
+handle("outcome-retry", "click", () => confirmOutcomeAction("retry"), "run-detail-status");
+handle("outcome-confirm-submit", "click", reconcileOutcome, "run-detail-status");
+handle("notice-confirm-submit", "click", reconcileNotice, "run-detail-status");
+handle("notice-confirm-cancel", "click", () => {
+  const button = pendingNoticeAction?.button;
+  clearNoticeAction();
+  button?.focus();
+}, "run-detail-status");
+handle("outcome-confirm-cancel", "click", () => {
+  const focus = pendingOutcomeAction === "retry" ? "outcome-retry" : "outcome-delivered";
+  pendingOutcomeAction = null;
+  field("outcome-confirm").hidden = true;
   field(focus).focus();
 }, "run-detail-status");
 handle("replay-event","click",async () => {

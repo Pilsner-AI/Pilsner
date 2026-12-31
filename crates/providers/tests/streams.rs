@@ -32,6 +32,180 @@ fn codex_frames(cwd: &Path) -> Vec<serde_json::Value> {
 }
 
 #[tokio::test]
+async fn opencode_v2_uses_a_private_turn_and_preserves_resume_and_prompt() {
+    let dir = TempDir::new().unwrap();
+    let mut request = request(Provider::OpenCode, dir.path(), "--fixture-prompt");
+    request
+        .env
+        .insert("OPENCODE_VERSION_FIXTURE".into(), "opencode v2.7.0".into());
+    request.session_id = Some("ses_saved".into());
+    request.model = Some("fixture/plain".into());
+    let mut run = launch(request.clone()).await.unwrap();
+    let mut events = Vec::new();
+    while let Some(event) = timeout(Duration::from_secs(5), run.events.recv())
+        .await
+        .unwrap()
+    {
+        events.push(event);
+    }
+    assert_eq!(events.last(), Some(&ProviderEvent::Completed));
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, ProviderEvent::TextDelta { text } if text == "v2 reply"))
+    );
+
+    let mut incomplete = request.clone();
+    incomplete
+        .env
+        .insert("OPENCODE_INCOMPLETE_TEXT".into(), "1".into());
+    let mut run = launch(incomplete).await.unwrap();
+    let terminal = timeout(Duration::from_secs(5), async {
+        loop {
+            let event = run.events.recv().await.expect("terminal event");
+            if event.is_terminal() {
+                return event;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(matches!(terminal, ProviderEvent::Failed { .. }));
+
+    request.args.push("--server=http://127.0.0.1:1".into());
+    assert!(matches!(
+        launch(request).await,
+        Err(pilsner_providers::ProviderError::Unsupported(
+            "OpenCode turns with conflicting startup arguments"
+        ))
+    ));
+}
+
+#[tokio::test]
+async fn opencode_v2_eof_requires_completion_of_the_latest_owned_work() {
+    let dir = TempDir::new().unwrap();
+    for sequence in [
+        "new-step",
+        "new-tool",
+        "new-incomplete-text",
+        "foreign-part",
+        "tool-finish",
+        "duplicate-finish",
+        "new-success",
+    ] {
+        let mut request = request(Provider::OpenCode, dir.path(), "--fixture-prompt");
+        request.session_id = Some("ses_saved".into());
+        request.model = Some("fixture/plain".into());
+        request
+            .env
+            .insert("OPENCODE_VERSION_FIXTURE".into(), "opencode v2.7.0".into());
+        request
+            .env
+            .insert("OPENCODE_SEQUENCE".into(), sequence.into());
+        let mut run = launch(request).await.unwrap();
+        let terminal = timeout(Duration::from_secs(5), async {
+            loop {
+                let event = run.events.recv().await.expect("terminal event");
+                if event.is_terminal() {
+                    return event;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        if sequence == "new-success" {
+            assert_eq!(terminal, ProviderEvent::Completed);
+        } else {
+            assert!(
+                matches!(terminal, ProviderEvent::Failed { .. }),
+                "{sequence}: {terminal:?}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn opencode_v2_applies_plan_only_to_the_standalone_turn() {
+    let dir = TempDir::new().unwrap();
+    let mut request = request(Provider::OpenCode, dir.path(), "--fixture-prompt");
+    request.session_id = Some("ses_saved".into());
+    request.model = Some("fixture/plain".into());
+    request.retain_native_background = true;
+    request.args.extend(["--agent".into(), "plan".into()]);
+    request
+        .env
+        .insert("OPENCODE_VERSION_FIXTURE".into(), "opencode v2.7.0".into());
+    request
+        .env
+        .insert("OPENCODE_EXPECT_MODE".into(), "plan".into());
+    let mut run = launch(request).await.unwrap();
+    timeout(Duration::from_secs(5), async {
+        loop {
+            let event = run.events.recv().await.expect("terminal event");
+            if event.is_terminal() {
+                assert_eq!(event, ProviderEvent::Completed);
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn opencode_does_not_start_a_turn_for_an_unrecognized_version() {
+    let dir = TempDir::new().unwrap();
+    let mut request = request(Provider::OpenCode, dir.path(), "must not run");
+    request.env.insert(
+        "OPENCODE_VERSION_FIXTURE".into(),
+        "v2.7.0 wrapper banner".into(),
+    );
+    assert!(matches!(
+        launch(request).await,
+        Err(pilsner_providers::ProviderError::Unsupported(
+            "the OpenCode CLI version for starting a turn"
+        ))
+    ));
+}
+
+#[tokio::test]
+async fn opencode_running_question_cannot_receive_native_steering() {
+    let dir = TempDir::new().unwrap();
+    let mut request = request(Provider::OpenCode, dir.path(), "hello");
+    request
+        .env
+        .insert("OPENCODE_OPEN_QUESTION_FIXTURE".into(), "1".into());
+    let mut run = launch(request).await.unwrap();
+    timeout(Duration::from_secs(3), async {
+        loop {
+            let event = run.events.recv().await.unwrap();
+            if matches!(event, ProviderEvent::Native { ref kind, .. } if kind == "tool_use") {
+                break;
+            }
+            assert!(!event.is_terminal(), "{event:?}");
+        }
+    })
+    .await
+    .unwrap();
+    assert!(matches!(
+        run.control.steer("must not be sent".into()).await,
+        Err(pilsner_providers::ProviderError::Unsupported("steering"))
+    ));
+    std::fs::write(dir.path().join("finish-question"), []).unwrap();
+    timeout(Duration::from_secs(3), async {
+        while let Some(event) = run.events.recv().await {
+            if event.is_terminal() {
+                assert_eq!(event, ProviderEvent::Completed);
+                return;
+            }
+        }
+        panic!("OpenCode fixture did not complete");
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn opencode_checks_variants_before_running_and_omits_default_on_resume() {
     let dir = TempDir::new().unwrap();
     let prompt_log = dir.path().join("prompts");

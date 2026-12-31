@@ -8,7 +8,10 @@ const native = requireOptionalNativeModule<{
 export const nativeRelayLink: RelayLink | null =
   typeof native?.link === "function"
     ? async (request) => {
-        const write = request.op === "queue" || request.op === "join";
+        const wireType = "request" in request ? (request.request as { type: string }).type : "";
+        const write = request.op === "queue" || request.op === "join" || (request.op !== "memory" &&
+          request.op !== "packageInventory" && request.op !== "swarmHandoffs" && wireType !== "" &&
+          !wireType.endsWith(".list.request") && !wireType.endsWith(".inspect.request"));
         const fallback = { ok: false, error: write ? "uncertain" : "unavailable" } as const;
         try {
           const input = new TextEncoder().encode(JSON.stringify(request));

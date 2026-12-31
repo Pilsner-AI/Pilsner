@@ -13,6 +13,7 @@ import { StyleSheet } from "react-native-unistyles";
 import type { CheckoutWorktree, TerminalProfile } from "@getpaseo/protocol/messages";
 import { Combobox, type ComboboxOption, type ComboboxProps } from "@/components/ui/combobox";
 import { HostPicker } from "@/components/hosts/host-picker";
+import { Button } from "@/components/ui/button";
 import { HostStatusIcon } from "@/hosts/host-status-icon";
 import type { LaunchTarget } from "@/new-workspace-launch/target";
 import type { HostProjectListItem } from "@/projects/host-projects";
@@ -85,6 +86,7 @@ export interface NewWorkspaceFormProps {
     supportsWorkspaceMultiplicity: boolean;
     onSelect: (id: string) => void;
     onAddProject: () => void;
+    onOpenFolders?: () => void;
   };
   host: PickerControl & {
     allHosts: HostProfile[];
@@ -151,8 +153,9 @@ function useProjectPicker(
   project: NewWorkspaceFormProps["project"],
   isPending: boolean,
 ): { renderOption: RenderOption; footer: ReactNode } {
+  const { t } = useTranslation();
   const { projectByOptionId, iconDataByProjectViewKey, selectedServerId } = project;
-  const { supportsWorkspaceMultiplicity, onAddProject } = project;
+  const { supportsWorkspaceMultiplicity, onAddProject, onOpenFolders } = project;
   const renderOption = useCallback<RenderOption>(
     (row) => {
       const item = projectByOptionId.get(row.option.id);
@@ -174,7 +177,12 @@ function useProjectPicker(
       supportsWorkspaceMultiplicity,
     ],
   );
-  const footer = useMemo(() => <AddProjectOption onPress={onAddProject} />, [onAddProject]);
+  const footer = useMemo(() => (
+    <View>
+      <AddProjectOption onPress={onAddProject} />
+      {onOpenFolders ? <Button variant="ghost" onPress={onOpenFolders}>{t("folderWorkspaces.heading")}</Button> : null}
+    </View>
+  ), [onAddProject, onOpenFolders, t]);
   return { renderOption, footer };
 }
 

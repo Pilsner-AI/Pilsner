@@ -36,7 +36,6 @@ import {
   SIDEBAR_RESIZE_FAIL_OFFSET,
 } from "@/components/sidebar-resize-handle-layout";
 import {
-  leadingLineGap,
   SIDEBAR_CONTENT_END_INSET,
   trailingRailMargin,
 } from "@/components/sidebar/sidebar-metrics";
@@ -47,7 +46,6 @@ import { SidebarSelectionHost } from "@/sidebar-selection";
 import {
   SidebarNavRows,
   useOpenNewWorkspace,
-  useVisibleSidebarNavItems,
 } from "@/components/sidebar/sidebar-nav-rows";
 import { SidebarFooterIconHighlight } from "@/components/sidebar/sidebar-footer-icon-highlight";
 import { SidebarHelpMenu } from "@/components/sidebar/sidebar-help-menu";
@@ -382,18 +380,11 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
     ],
   );
 
-  const hasDesktopNavRows = useVisibleSidebarNavItems().length > 0;
-  let desktopTopScrimHeight = 0;
-  if (!isCompactLayout) {
-    desktopTopScrimHeight = hasDesktopNavRows ? SPACING[2] : SPACING[4];
-  }
+  const desktopTopScrimHeight = isCompactLayout ? 0 : SPACING[2];
 
   const renderSidebarContent = useCallback(
     (phoneListTop: ReactNode) => {
-      let listLeading = phoneListTop;
-      if (!isCompactLayout) {
-        listLeading = hasDesktopNavRows ? undefined : desktopListTopGapNode;
-      }
+      const listLeading = isCompactLayout ? phoneListTop : undefined;
       return (
         <>
           {!isCompactLayout ? <DesktopSidebarNavRows onBeforeNavigate={closeSidebar} /> : null}
@@ -439,7 +430,6 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
       handleOpenProject,
       handleSchedules,
       handleSettings,
-      hasDesktopNavRows,
       isCompactLayout,
       labels,
       openImportSession,
@@ -499,8 +489,6 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
 type SidebarWorkspaceListProps = React.ComponentProps<typeof SidebarWorkspaceList>;
 
 function DesktopSidebarNavRows({ onBeforeNavigate }: { onBeforeNavigate: () => void }) {
-  const hasNavRows = useVisibleSidebarNavItems().length > 0;
-  if (!hasNavRows) return null;
   return (
     <SidebarNavScroll>
       <SidebarNavRows style={styles.sidebarHeaderGroup} onBeforeNavigate={onBeforeNavigate} />
@@ -1014,12 +1002,6 @@ function SidebarNavScroll({ children }: { children: ReactNode }) {
   );
 }
 
-function DesktopListTopGap() {
-  return <View style={styles.desktopListTopGap} aria-hidden />;
-}
-
-const desktopListTopGapNode = <DesktopListTopGap />;
-
 const styles = StyleSheet.create((theme) => ({
   // The rows start flush: the chrome row or top band above them gives the inset.
   sidebarHeaderGroup: {
@@ -1042,11 +1024,6 @@ const styles = StyleSheet.create((theme) => ({
   }),
   sidebarDragArea: {
     position: "relative",
-  },
-  // Placed inside the scroll content rather than on the top chrome so scrolled rows pass
-  // smoothly behind the top EdgeFade instead of clipping below a dead margin gap.
-  desktopListTopGap: {
-    height: leadingLineGap(HEADER_INNER_HEIGHT, iconSizeFor("md")),
   },
   desktopChromeRow: {
     position: "relative",

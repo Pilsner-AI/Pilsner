@@ -76,6 +76,7 @@ export interface HostPickerHost {
 export interface HostPickerOptionProps {
   serverId: string;
   label: string;
+  hint?: string;
   appearance: HostAppearance;
   selected?: boolean;
   active: boolean;
@@ -86,6 +87,7 @@ export interface HostPickerOptionProps {
 export function HostPickerOption({
   serverId,
   label,
+  hint,
   appearance,
   selected,
   active,
@@ -116,7 +118,7 @@ export function HostPickerOption({
         highlightStyle={styles.rowHighlighted}
         style={[styles.hostRow, (hovered || active) && styles.rowHighlighted]}
         accessibilityRole={rowAccessibility ? undefined : "button"}
-        accessibilityLabel={label}
+        accessibilityLabel={hint ? label + ", " + hint : label}
       >
         <View style={styles.leadingRailSlot}>
           <HostStatusDot serverId={serverId} />
@@ -133,7 +135,9 @@ export function HostPickerOption({
               {label}
             </Text>
           </View>
-          <HostConnectionLine serverId={serverId} />
+          {hint ? (
+            <Text style={styles.hostHint} numberOfLines={1}>{hint}</Text>
+          ) : <HostConnectionLine serverId={serverId} />}
         </View>
         <View style={styles.hostTrailing}>
           <HostLatencyLabel serverId={serverId} />
@@ -294,6 +298,7 @@ export interface HostPickerProps {
   desktopMinWidth?: number;
   addHostTestID?: string;
   hostOptionTestID?: (serverId: string) => string;
+  hostHint?: (serverId: string) => string | undefined;
   children: ReactNode;
 }
 
@@ -317,6 +322,7 @@ export function HostPicker({
   desktopMinWidth = DEFAULT_DESKTOP_MIN_WIDTH,
   addHostTestID,
   hostOptionTestID,
+  hostHint,
   children,
 }: HostPickerProps): ReactElement {
   const { t } = useTranslation();
@@ -436,6 +442,7 @@ export function HostPicker({
         <HostPickerOption
           serverId={option.id}
           label={option.label}
+          hint={hostHint?.(option.id)}
           appearance={appearance}
           selected={selected}
           active={active}
@@ -448,6 +455,7 @@ export function HostPicker({
       addHostTestID,
       appearanceByServerId,
       firstActionOptionId,
+      hostHint,
       hostOptionTestID,
       manageHostsAction,
       orderedHosts.length,
@@ -506,6 +514,7 @@ const styles = StyleSheet.create((theme) => ({
     minWidth: 0,
     gap: 2,
   },
+  hostHint: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
   hostHeaderRow: {
     flexDirection: "row",
     alignItems: "center",

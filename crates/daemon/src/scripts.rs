@@ -117,6 +117,7 @@ impl Host {
         principal: &Principal,
         method: &str,
         m: &Value,
+        operation_key: Option<&str>,
     ) -> Result<Value> {
         let id = string(m, "workspaceId")?;
         let mut result = json!({"workspaceId":id,"requestId":m["requestId"],"error":null});
@@ -131,6 +132,7 @@ impl Host {
             ensure!(!w.archived, "workspace is archived");
             let ctx = json!({"workspaceId":id,"scriptName":name,"cwd":w.cwd});
             let monitor_supported;
+            let mut started = None;
             if method == "workspace.script.stop.request" {
                 principal.check(self.policy.as_ref(), "terminal.close", &ctx)?;
                 let terminal = self.terminal().await?;
@@ -198,8 +200,9 @@ impl Host {
                 let terminal = self.terminal().await?;
                 monitor_supported = terminal.supports_script_inventory();
                 let live = terminal.list_scripts(&id).await?;
+                let key = operation_key.filter(|_| terminal.supports_script_wait());
                 ensure!(
-                    !live.iter().any(|r| r.name == name && r.running),
+                    key.is_some() || !live.iter().any(|r| r.name == name && r.running),
                     "script is already running"
                 );
                 let (port, env) = ports.environment(&w, spec, &name, &live)?;
@@ -209,7 +212,7 @@ impl Host {
                     ("/bin/sh", "-c")
                 };
                 let info = terminal
-                    .start_script(
+                    .start_script_keyed(
                         &id,
                         &name,
                         port,
@@ -222,9 +225,11 @@ impl Host {
                             rows: 24,
                             cols: 100,
                         },
+                        key,
                     )
                     .await?;
                 result["terminalId"] = json!(info.terminal_id);
+                started = Some(info);
             }
             result["scriptName"] = json!(name);
             if monitor_supported {
@@ -234,9 +239,17 @@ impl Host {
             }
             // Capture the exact outcome before another launch can replace the
             // terminal registered for this name.
-            let (inventory, outcome) = self
+            let (inventory, mut outcome) = self
                 .script_inventory_for(principal, &id, Some(&name))
                 .await?;
+            if let Some(info) = started
+                && outcome["terminalId"] != info.terminal_id
+            {
+                // An idempotent replay can refer to a terminal that was already replaced.
+                outcome = json!({"scriptName":name,"terminalId":info.terminal_id,
+                    "type":if info.port.is_some() {"service"} else {"script"},
+                    "lifecycle":"stopped","health":null,"port":null,"exitCode":null});
+            }
             result["script"] = outcome;
             inventory
         } else {

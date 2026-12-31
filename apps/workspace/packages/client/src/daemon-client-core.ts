@@ -1,4 +1,5 @@
 // Pilsner: route supported history pages through the shared Rust engine.
+import { sameHubMeasurementPin, type SwarmHubTargetRequest } from "@getpaseo/protocol/swarm";
 import { scheduleAgentGuid } from "@getpaseo/protocol/schedule/agent-id";
 import { canProject, project as projectInWorker } from "./pilsner-projection.js";
 import {
@@ -58,12 +59,17 @@ import type {
   CollaborationMembership,
   CollaborationPresence,
   CollaborationRole,
+  PairedWorkspaceSelection,
+  WorkspacePairedDevices,
 } from "@getpaseo/protocol/collaboration";
 import type { WirePath } from "@getpaseo/protocol/validation/unknown-variants";
 import type { LocalSpeechModel } from "@getpaseo/protocol/speech/rpc-schemas";
 import { CLIENT_CAPS, type ClientCapability } from "@getpaseo/protocol/client-capabilities";
 import type { AgentAttentionNotificationPayload } from "@getpaseo/protocol/agent-attention-notification";
-import type { NotificationPreferences } from "@getpaseo/protocol/notification-preferences";
+import {
+  notificationPreferencesForPushRegistration,
+  type NotificationPreferencesInput,
+} from "@getpaseo/protocol/notification-preferences";
 import { MAX_WEBSOCKET_MESSAGE_BYTES } from "@getpaseo/protocol/websocket-message-limit";
 import type {
   AgentRefreshedStatusPayloadSchema,
@@ -76,6 +82,12 @@ import type {
   AgentActiveTurnBehavior,
   ServerInfoStatusPayload,
   TerminalDefaultColors,
+  WorkspaceScriptWaitRequest,
+  WorkspaceScriptWaitResponse,
+  WorkspaceEditorActionRequest,
+  FolderWorkspaceOperation,
+  FolderWorkspaceResult,
+  WorkspaceEditorActionResult,
 } from "@getpaseo/protocol/messages";
 import type { DaemonProtocolCodec, OutboundValidationResult } from "./daemon-protocol-codec.js";
 import { leanProtocolCodec } from "./daemon-protocol-codec-lean.js";
@@ -577,6 +589,8 @@ function resolveConnectionAuth(
 
 const QUESTION_INSPECT_REQUEST = "permission.question.inspect.request";
 const QUESTION_INSPECT_RESPONSE = "permission.question.inspect.response";
+const INTERACT_CREATE_REQUEST = "daemon.interact_pairing.create.request";
+const INTERACT_CREATE_RESPONSE = "daemon.interact_pairing.create.response";
 
 export type { PermissionQuestion } from "@getpaseo/protocol/messages";
 
@@ -595,9 +609,17 @@ function questionLookupError(code: string | undefined): Error {
   }
 }
 
-function isQuestionLookupReply(input: unknown): boolean {
-  const envelope = input as { type?: unknown; message?: { type?: unknown } } | null;
-  return envelope?.type === "session" && envelope.message?.type === QUESTION_INSPECT_RESPONSE;
+function privateReplyType(input: unknown) {
+  const envelope = input as { type?: unknown; message?: { type?: unknown; payload?: { requestType?: unknown } } } | null;
+  if (envelope?.type !== "session") return undefined;
+  const message = envelope.message;
+  if (message?.type === QUESTION_INSPECT_RESPONSE) return QUESTION_INSPECT_REQUEST;
+  if (message?.type === INTERACT_CREATE_RESPONSE) return INTERACT_CREATE_REQUEST;
+  if (message?.type === "rpc_error") {
+    const type = message.payload?.requestType;
+    if (type === QUESTION_INSPECT_REQUEST || type === INTERACT_CREATE_REQUEST) return type;
+  }
+  return undefined;
 }
 
 function extractCorrelatedResponseIdentity(input: unknown): CorrelatedResponseIdentity | null {
@@ -810,6 +832,7 @@ export interface SendMessageOptions {
 
 export interface SwitchAgentProviderOptions {
   provider: AgentProvider;
+  expectedOrigin?: AgentProviderSwitchRequest["expectedOrigin"];
   model?: string | null;
   modeId?: string | null;
   thinkingOptionId?: string | null;
@@ -978,6 +1001,9 @@ export interface FileUploadInput {
   modifiedAt?: string;
   requestId?: string;
   chunkSize?: number;
+  signal?: AbortSignal;
+  /** Bytes submitted to the transport. Completion still requires the server response. */
+  onProgress?: (sent: number, total: number) => void;
 }
 export type FileUploadResult = FileUploadResponse["payload"];
 type FileDownloadTokenPayload = FileDownloadTokenResponse["payload"];
@@ -1279,7 +1305,7 @@ type ProjectListRequest = Extract<SessionInboundMessage, { type: "project.list.r
 export type ProjectListOptions = Omit<ProjectListRequest, "type" | "requestId"> & {
   requestId?: string;
 };
-export interface CreateScheduleOptions {
+interface AgentScheduleOptions {
   prompt: string;
   name?: string | null;
   cadence: {
@@ -1317,6 +1343,25 @@ export interface CreateScheduleOptions {
   runOnCreate?: boolean;
   requestId?: string;
 }
+
+export type CreateScheduleOptions = AgentScheduleOptions | {
+  target: import("@getpaseo/protocol/schedule/types").ExperimentScheduleTarget;
+  cadence: import("@getpaseo/protocol/schedule/types").ScheduleCadence;
+  maxRuns: number;
+  prompt?: never;
+  name?: string | null;
+  requestId?: string;
+  expiresAt?: string;
+  runOnCreate?: boolean;
+} | (import("@getpaseo/protocol/schedule/types").SwarmScheduleExpiry & {
+  target: import("@getpaseo/protocol/schedule/types").SwarmScheduleTarget;
+  cadence: import("@getpaseo/protocol/schedule/types").ScheduleCadence;
+  maxRuns: number;
+  prompt?: never;
+  name?: string | null;
+  requestId?: string;
+  runOnCreate?: false;
+});
 export interface InspectScheduleOptions {
   id: string;
   requestId?: string;
@@ -3139,6 +3184,7 @@ export class DaemonClientCore {
       string,
       unknown
     >;
+    connectedOnly?: boolean;
     timeout?: number;
     signal?: AbortSignal;
     selectPayload?: (payload: CorrelatedResponsePayload<TResponseType>) => TResult | null;
@@ -3251,11 +3297,17 @@ export class DaemonClientCore {
     });
   }
 
-  registerPushToken(token: string, preferences?: NotificationPreferences): void {
+  registerPushToken(token: string, preferences?: NotificationPreferencesInput): void {
+    const wirePreferences = preferences === undefined
+      ? undefined
+      : notificationPreferencesForPushRegistration(
+          preferences,
+          this.lastServerInfoMessage?.features?.pilsnerWorkflowReviewPush === true,
+        );
     this.sendSessionMessage({
       type: "register_push_token",
       token,
-      ...(preferences !== undefined ? { preferences } : {}),
+      ...(wirePreferences !== undefined ? { preferences: wirePreferences } : {}),
     });
   }
 
@@ -3944,6 +3996,25 @@ export class DaemonClientCore {
     });
   }
 
+  async listPairedWorkspaceDevices(workspaceId: string): Promise<WorkspacePairedDevices> {
+    return this.sendCorrelatedSessionRequest({
+      message: { type: "workspace.collaboration.paired_devices.list.request", workspaceId },
+      responseType: "workspace.collaboration.paired_devices.list.response",
+      connectedOnly: true,
+    });
+  }
+
+  async changePairedWorkspaceMembership(
+    workspaceId: string,
+    selection: PairedWorkspaceSelection,
+  ): Promise<{ requestId: string; membership: CollaborationMembership }> {
+    return this.sendCorrelatedSessionRequest({
+      message: { type: "workspace.collaboration.paired_devices.change.request", workspaceId, selection },
+      responseType: "workspace.collaboration.paired_devices.change.response",
+      connectedOnly: true,
+    });
+  }
+
   async createCollaborationInvite(
     workspaceId: string,
     role: CollaborationRole,
@@ -3994,8 +4065,9 @@ export class DaemonClientCore {
     },
     requestId?: string,
   ): Promise<{ requestId: string; membership: CollaborationMembership }> {
-    return this.sendNamespacedCorrelatedSessionRequest<"workspace.collaboration.membership.response">({
+    return this.sendCorrelatedSessionRequest({
       requestId,
+      responseType: "workspace.collaboration.membership.response",
       message: { type: "workspace.collaboration.membership.update.request", ...input },
     });
   }
@@ -4004,8 +4076,9 @@ export class DaemonClientCore {
     input: { workspaceId: string; subjectId: string; expectedRevision: number },
     requestId?: string,
   ): Promise<{ requestId: string; membership: CollaborationMembership }> {
-    return this.sendNamespacedCorrelatedSessionRequest<"workspace.collaboration.membership.response">({
+    return this.sendCorrelatedSessionRequest({
       requestId,
+      responseType: "workspace.collaboration.membership.response",
       message: { type: "workspace.collaboration.membership.revoke.request", ...input },
     });
   }
@@ -4049,16 +4122,398 @@ export class DaemonClientCore {
     });
   }
 
+  async listWorkflowAttention(signal?: AbortSignal) {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.workflow.attention.response">({
+      message: { type: "workspace.workflow.attention.request" }, connectedOnly: true, signal, timeout: 10_000,
+    });
+  }
+
   async listSwarms(workspaceId: string, requestId?: string): Promise<{ requestId: string; workspaceId: string; swarms: import("@getpaseo/protocol/swarm").SwarmDefinition[] }> {
     return this.sendNamespacedCorrelatedSessionRequest<"workspace.swarm.list.response">({ requestId, message: { type: "workspace.swarm.list.request", workspaceId } });
+  }
+
+  async listSwarmMeasurements(workspaceId: string, serverId: string, requestId?: string): Promise<import("@getpaseo/protocol/swarm").PairedSwarmMeasurements> {
+    if (!this.isConnected || this.lastServerInfoMessage?.pairedSwarmMeasurements !== 1) {
+      throw new Error("Paired measurement discovery is unavailable on this connection.");
+    }
+    return this.sendCorrelatedSessionRequest({
+      requestId, connectedOnly: true,
+      message: { type: "workspace.swarm.measurements.request", workspaceId, serverId },
+      responseType: "workspace.swarm.measurements.response",
+      // The envelope identifies the source workspace. Offers belong to the destination.
+      selectPayload: (payload) => payload.workspaceId === workspaceId && payload.serverId === serverId ? payload : null,
+    });
+  }
+
+  async resolveSwarmHubTarget({ requestId, workspaceId, hostId, experimentId, hubMeasurement }: SwarmHubTargetRequest) {
+    const info = this.lastServerInfoMessage;
+    const transport = this.transport;
+    const managed = info?.managedHubResearchSource === 1;
+    if (!this.isConnected || !transport || !info || (!managed && info.pairedHubMeasurements !== 1) ||
+        ("pairedSwarm" in info && info.pairedSwarm === 1) || hostId === info.serverId ||
+        hubMeasurement.expiresMs <= Date.now()) {
+      throw new Error("Paired Hub Research review is unavailable on this connection.");
+    }
+    const result = managed
+      ? await this.sendCorrelatedSessionRequest({
+          requestId, connectedOnly: true, timeout: 10_000,
+          message: { type: "workspace.swarm.managed-hub-target.request", workspaceId, hostId, experimentId, hubMeasurement },
+          responseType: "workspace.swarm.managed-hub-target.response",
+        })
+      : await this.sendCorrelatedSessionRequest({
+      requestId, connectedOnly: true, timeout: 10_000,
+      message: { type: "workspace.swarm.hub-target.request", workspaceId, hostId, experimentId, hubMeasurement },
+      responseType: "workspace.swarm.hub-target.response",
+    });
+    if (!this.isConnected || this.transport !== transport || this.lastServerInfoMessage !== info ||
+        !!result.managed !== managed || result.workspaceId !== workspaceId || result.hostId !== hostId || result.experimentId !== experimentId ||
+        !sameHubMeasurementPin(result.hubMeasurement, hubMeasurement) || hubMeasurement.expiresMs <= Date.now()) {
+      throw new Error("The paired Hub transfer no longer matches this review.");
+    }
+    return result;
+  }
+
+  async listSwarmDestinations(workspaceId: string, requestId?: string): Promise<import("@getpaseo/protocol/swarm").SwarmDestinations> {
+    const info = this.lastServerInfoMessage;
+    const transport = this.transport;
+    if (!this.isConnected || info?.managedSwarmDestinations !== 1 || info.pairedSwarmAgents !== 1 ||
+        ("pairedSwarm" in info && info.pairedSwarm === 1)) {
+      throw new Error("Scoped Swarm destinations are unavailable on this connection.");
+    }
+    const result = await this.sendCorrelatedSessionRequest({
+      requestId, connectedOnly: true, timeout: 10_000,
+      message: { type: "workspace.swarm.destinations.request", workspaceId },
+      responseType: "workspace.swarm.destinations.response",
+      selectPayload: (payload) => payload.workspaceId === workspaceId ? payload : null,
+    });
+    if (!this.isConnected || this.transport !== transport || this.lastServerInfoMessage !== info) {
+      throw new Error("The Swarm destination review no longer matches this connection.");
+    }
+    return result;
+  }
+
+  async listSwarmAgents(workspaceId: string, serverId: string, requestId?: string): Promise<import("@getpaseo/protocol/swarm").PairedSwarmAgents> {
+    const info = this.lastServerInfoMessage;
+    if (!this.isConnected || info?.pairedSwarmAgents !== 1 || ("pairedSwarm" in info && info.pairedSwarm === 1)) {
+      throw new Error("Paired agent discovery is unavailable on this connection.");
+    }
+    return this.sendCorrelatedSessionRequest({
+      requestId, connectedOnly: true,
+      message: { type: "workspace.swarm.agents.request", workspaceId, serverId },
+      responseType: "workspace.swarm.agents.response",
+      selectPayload: (payload) => payload.workspaceId === workspaceId && payload.serverId === serverId ? payload : null,
+    });
+  }
+
+  async listManagedResearchDestinations(workspaceId: string) {
+    const info = this.lastServerInfoMessage;
+    const transport = this.transport;
+    if (!this.isConnected || !transport || info?.managedResearchDestinations !== 1) {
+      throw new Error("Managed Research placement is unavailable on this connection.");
+    }
+    const response = await this.sendCorrelatedSessionRequest({
+      connectedOnly: true, timeout: 10_000,
+      message: { type: "workspace.swarm.research-destinations.request", workspaceId },
+      responseType: "workspace.swarm.research-destinations.response",
+      selectPayload: (payload) => payload.workspaceId === workspaceId ? payload : null,
+    });
+    if (!this.isConnected || this.transport !== transport || this.lastServerInfoMessage !== info) {
+      throw new Error("The Research destination review no longer matches this connection.");
+    }
+    return response;
+  }
+
+  async listManagedResearchOffers(workspaceId: string, serverId: string) {
+    const info = this.lastServerInfoMessage;
+    const transport = this.transport;
+    if (!this.isConnected || !transport || info?.managedResearchDestinations !== 1 || serverId === info.serverId) {
+      throw new Error("Managed Research placement is unavailable on this connection.");
+    }
+    const response = await this.sendCorrelatedSessionRequest({
+      connectedOnly: true, timeout: 10_000,
+      message: { type: "workspace.swarm.research-offers.request", workspaceId, serverId },
+      responseType: "workspace.swarm.research-offers.response",
+      selectPayload: (payload) => payload.workspaceId === workspaceId && payload.serverId === serverId ? payload : null,
+    });
+    if (!this.isConnected || this.transport !== transport || this.lastServerInfoMessage !== info) {
+      throw new Error("The Research offer no longer matches this connection.");
+    }
+    return response;
+  }
+
+  async manageResearchOffer(input: import("@getpaseo/protocol/swarm").ManageResearchOfferInput,
+    hub?: true | SwarmHubTargetRequest["hubMeasurement"]) {
+    const info = this.lastServerInfoMessage;
+    const transport = this.transport;
+    if (!this.isConnected || !transport || (hub ? info?.managedHubResearchOffer : info?.managedResearchOffer) !== 1 ||
+        hub === true && input.action === "offer") {
+      throw new Error("Managed Research offers are unavailable on this connection.");
+    }
+    const result = hub ? await this.sendCorrelatedSessionRequest({
+      connectedOnly: true, timeout: 10_000,
+      message: { type: "workspace.experiment.hub-placement-offer.request", ...input,
+        ...(hub === true ? {} : { hubMeasurement: hub }) },
+      responseType: "workspace.experiment.hub-placement-offer.response",
+    }) : await this.sendCorrelatedSessionRequest({
+      connectedOnly: true, timeout: 10_000,
+      message: { type: "workspace.experiment.placement-offer.request", ...input },
+      responseType: "workspace.experiment.placement-offer.response",
+    });
+    if (!this.isConnected || this.transport !== transport || this.lastServerInfoMessage !== info ||
+        !result.binding || (input.action === "offer" ? (result.status !== "offered" || result.expiresMs !== input.expiresMs)
+          : (result.status !== "revoked" || result.binding !== input.binding))) {
+      throw new Error("The Research offer confirmation did not match this request.");
+    }
+    return { ...result, binding: result.binding };
+  }
+
+  async listOwnedResearchOffers(workspaceId: string, experimentId: string, hub = false) {
+    const info = this.lastServerInfoMessage;
+    const transport = this.transport;
+    if (!this.isConnected || !transport || (hub ? info?.managedHubResearchOffer : info?.managedResearchOffer) !== 1) {
+      throw new Error("Managed Research offers are unavailable on this connection.");
+    }
+    const result = hub ? await this.sendCorrelatedSessionRequest({
+      connectedOnly: true, timeout: 10_000,
+      message: { type: "workspace.experiment.hub-placement-offer.request", action: "list", workspaceId, experimentId },
+      responseType: "workspace.experiment.hub-placement-offer.response",
+    }) : await this.sendCorrelatedSessionRequest({
+      connectedOnly: true, timeout: 10_000,
+      message: { type: "workspace.experiment.placement-offer.request", action: "list", workspaceId, experimentId },
+      responseType: "workspace.experiment.placement-offer.response",
+    });
+    if (!this.isConnected || this.transport !== transport || this.lastServerInfoMessage !== info ||
+        result.status !== "listed" || result.workspaceId !== workspaceId || result.experimentId !== experimentId ||
+        !result.offers || new Set(result.offers.map(({ binding }) => binding)).size !== result.offers.length) {
+      throw new Error("The Research offer list did not match the current experiment.");
+    }
+    return result.offers;
   }
 
   async createSwarm(definition: import("@getpaseo/protocol/swarm").SwarmDefinition, requestId?: string): Promise<{ requestId: string; swarm: import("@getpaseo/protocol/swarm").SwarmDefinition }> {
     return this.sendNamespacedCorrelatedSessionRequest<"workspace.swarm.create.response">({ requestId, message: { type: "workspace.swarm.create.request", definition } });
   }
 
-  async controlSwarm(input: { swarmId: string; action: "run" | "pause" | "resume" | "cancel"; requestId?: string }): Promise<{ requestId: string; swarmId: string; accepted: boolean; status: import("@getpaseo/protocol/swarm").SwarmRun["status"] }> {
-    return this.sendNamespacedCorrelatedSessionRequest<"workspace.swarm.control.response">({ requestId: input.requestId, message: { type: "workspace.swarm.control.request", swarmId: input.swarmId, action: input.action } });
+  async controlSwarm({ requestId, ...input }: import("@getpaseo/protocol/swarm").SwarmControlInput) {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.swarm.control.response">({
+      requestId, message: { type: "workspace.swarm.control.request", ...input },
+    });
+  }
+
+  async inspectSwarm(swarmId: string, requestId?: string, runId?: string): Promise<import("@getpaseo/protocol/swarm").SwarmInspect> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.swarm.inspect.response">({
+      requestId, message: { type: "workspace.swarm.inspect.request", swarmId, runId },
+    });
+  }
+
+  async reviewSwarmChange(swarmId: string, adminReview: import("@getpaseo/protocol/swarm").SwarmAdminReview): Promise<string> {
+    const runId = adminReview.action === "override" ? adminReview.runId : undefined;
+    const reply = await this.sendNamespacedCorrelatedSessionRequest<"workspace.swarm.inspect.response">({
+      connectedOnly: true,
+      message: { type: "workspace.swarm.inspect.request", swarmId, runId, adminReview },
+      selectPayload: (payload) => payload.swarm.id === swarmId && (!runId || runId === payload.runId) ? payload : null,
+    });
+    if (!reply.approvalResource || reply.policyRevision !== adminReview.expectedPolicyRevision ||
+        (adminReview.action === "override" &&
+          !reply.runs.some((run) => run.id === runId && run.revision === adminReview.expectedRunRevision))) {
+      throw new Error("Refresh the swarm before requesting approval.");
+    }
+    return reply.approvalResource;
+  }
+
+  async getSwarmHandoffs({ requestId, ...input }: import("@getpaseo/protocol/swarm").SwarmHandoffQuery) {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.swarm.handoffs.response">({
+      requestId, message: { type: "workspace.swarm.handoffs.request", ...input },
+    });
+  }
+
+  async updateSwarmPolicy({ requestId, ...input }: import("@getpaseo/protocol/swarm").SwarmPolicyUpdateInput) {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.swarm.policy.update.response">({
+      connectedOnly: input.approval !== undefined,
+      requestId, message: { type: "workspace.swarm.policy.update.request", ...input },
+      selectPayload: (reply) => reply.swarmId === input.swarmId ? reply : null,
+    });
+  }
+
+  async decideSwarmApproval({ requestId, ...input }: import("@getpaseo/protocol/swarm").SwarmApprovalInput) {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.swarm.approval.decide.response">({
+      requestId, message: { type: "workspace.swarm.approval.decide.request", ...input },
+    });
+  }
+
+  async commandSwarmNode(input: import("@getpaseo/protocol/swarm").SwarmNodeCommand) {
+    const { requestId, swarmId, runId, nodeId, attemptId, expectedRunRevision, expectedPolicyRevision, idempotencyKey, approval, ...operation } = input;
+    if (approval !== undefined && operation.action !== "override") {
+      throw new Error("An approval can only accompany an evaluation override.");
+    }
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.swarm.node.response">({
+      connectedOnly: approval !== undefined,
+      requestId, message: { type: "workspace.swarm.node.request", swarmId, runId, nodeId, attemptId,
+        expectedRunRevision, expectedPolicyRevision, idempotencyKey, operation, approval },
+      selectPayload: (reply) => reply.swarmId === swarmId && reply.runId === runId &&
+        reply.nodeId === nodeId && reply.attemptId === attemptId && reply.policyRevision === expectedPolicyRevision
+        ? reply : null,
+    });
+  }
+
+  async listExperiments(workspaceId: string, requestId?: string): Promise<{ requestId: string; workspaceId: string; experiments: import("@getpaseo/protocol/experiment").ExperimentDefinition[] }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.experiment.list.response">({ requestId, message: { type: "workspace.experiment.list.request", workspaceId } });
+  }
+  async createExperiment(definition: import("@getpaseo/protocol/experiment").ExperimentDefinition, requestId?: string): Promise<{ requestId: string; experiment: import("@getpaseo/protocol/experiment").ExperimentDefinition }> {
+    const info = this.lastServerInfoMessage;
+    if (definition.sweep && (!info || !("experimentSweeps" in info) || info.experimentSweeps !== 1)) {
+      throw new Error("This host does not support parameter sweeps");
+    }
+    const reply = await this.sendNamespacedCorrelatedSessionRequest<"workspace.experiment.create.response">({
+      requestId, message: { type: "workspace.experiment.create.request", definition },
+    });
+    const saved = reply.experiment.sweep;
+    if (definition.sweep && (!saved || saved.path !== definition.sweep.path || saved.find !== definition.sweep.find ||
+        JSON.stringify(saved.replacements) !== JSON.stringify(definition.sweep.replacements))) {
+      throw new Error("The selected host did not confirm this parameter sweep");
+    }
+    return reply;
+  }
+  async inspectExperiment(experimentId: string, requestId?: string): Promise<import("@getpaseo/protocol/experiment").ExperimentSnapshot & { requestId: string }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.experiment.inspect.response">({ requestId, message: { type: "workspace.experiment.inspect.request", experimentId } });
+  }
+
+  async inspectExperimentRun(experimentId: string, runId: string, requestId?: string) {
+    const snapshot = await this.sendNamespacedCorrelatedSessionRequest<"workspace.experiment.inspect.response">({
+      requestId, message: { type: "workspace.experiment.inspect.request", experimentId, runId },
+    });
+    if (snapshot.definition.id !== experimentId || snapshot.inspectedRunId !== runId ||
+        !snapshot.runs.some(run => run.id === runId && run.experimentId === experimentId) ||
+        [...snapshot.attempts, ...snapshot.metrics, ...snapshot.artifacts].some(item => item.runId !== runId)) {
+      throw new Error("The host did not return the selected experiment run");
+    }
+    return snapshot;
+  }
+  async controlExperiment(input: { experimentId: string; action: "launch" | "pause" | "resume" | "cancel" | "retry" | "emergencyStop"; targetHostId?: string; requestId?: string; runId?: string; expectedRevision?: number }): Promise<{ requestId: string; experimentId: string; accepted: boolean; run: import("@getpaseo/protocol/experiment").ExperimentRun }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.experiment.control.response">({ requestId: input.requestId, message: { type: "workspace.experiment.control.request", experimentId: input.experimentId, action: input.action, targetHostId: input.targetHostId, runId: input.runId, expectedRevision: input.expectedRevision } });
+  }
+  async decideExperiment(input: { runId: string; decision: "keep" | "discard" | "crash"; reason: string; idempotencyKey: string; sweepDigest?: string; requestId?: string }): Promise<{ requestId: string; decision: import("@getpaseo/protocol/experiment").ExperimentDecisionRecord; applied: boolean }> {
+    const { requestId, ...review } = input;
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.experiment.decision.response">({
+      requestId, message: { type: "workspace.experiment.decision.request", ...review },
+    });
+  }
+  async addExperimentToSwarm(input: { experimentId: string; swarmId: string; nodeId?: string; requestId?: string }): Promise<{ requestId: string; swarmId: string; experimentId: string; nodeId: string }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.experiment.add_to_swarm.response">({ requestId: input.requestId, message: { type: "workspace.experiment.add_to_swarm.request", experimentId: input.experimentId, swarmId: input.swarmId, nodeId: input.nodeId } });
+  }
+  async recordExperimentMetric(metric: import("@getpaseo/protocol/experiment").ExperimentMetric, requestId?: string): Promise<{ requestId: string; metric: import("@getpaseo/protocol/experiment").ExperimentMetric }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.experiment.metric.record.response">({ requestId, message: { type: "workspace.experiment.metric.record.request", metric } });
+  }
+  async recordExperimentArtifact(artifact: import("@getpaseo/protocol/experiment").ExperimentArtifact, requestId?: string): Promise<{ requestId: string; artifact: import("@getpaseo/protocol/experiment").ExperimentArtifact }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.experiment.artifact.record.response">({ requestId, message: { type: "workspace.experiment.artifact.record.request", artifact } });
+  }
+  async createMemory(record: import("@getpaseo/protocol/memory").MemoryRecord, requestId?: string): Promise<{ requestId: string; record: import("@getpaseo/protocol/memory").MemoryRecord }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.memory.create.response">({ requestId, message: { type: "workspace.memory.create.request", record } });
+  }
+  async searchMemory(input: { workspaceId: string; query: string; limit?: number; requestId?: string }): Promise<{ requestId: string; workspaceId: string; hits: import("@getpaseo/protocol/memory").MemorySearchHit[] }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.memory.search.response">({ requestId: input.requestId, message: { type: "workspace.memory.search.request", workspaceId: input.workspaceId, query: input.query, limit: input.limit } });
+  }
+  async promoteMemory(memoryId: string, requestId?: string): Promise<{ requestId: string; record: import("@getpaseo/protocol/memory").MemoryRecord }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.memory.promote.response">({ requestId, message: { type: "workspace.memory.promote.request", memoryId } });
+  }
+  async deleteMemory(memoryId: string, expectedRevision: number, requestId?: string): Promise<{ requestId: string; memoryId: string; deleted: boolean }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.memory.delete.response">({ requestId, message: { type: "workspace.memory.delete.request", memoryId, expectedRevision } });
+  }
+  async compactMemory(input: { record: import("@getpaseo/protocol/memory").MemoryRecord; expectedRevision: number; requestId?: string }): Promise<{ requestId: string; record: import("@getpaseo/protocol/memory").MemoryRecord }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.memory.compact.response">({ requestId: input.requestId, message: { type: "workspace.memory.compact.request", record: input.record, expectedRevision: input.expectedRevision } });
+  }
+  async getSharedMemoryAccess(workspaceId: string, requestId?: string) {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.memory.shared.access.response">({
+      requestId, message: { type: "workspace.memory.shared.access.request", workspaceId },
+    });
+  }
+  async searchSharedMemory({ requestId, workspaceId, query, limit }: {
+    requestId?: string; workspaceId: string; query: string; limit?: number;
+  }) {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.memory.shared.search.response">({
+      requestId, message: { type: "workspace.memory.shared.search.request", workspaceId, query, limit },
+    });
+  }
+  async exportSharedMemory({ requestId, workspaceId, exportGrant }: {
+    requestId?: string; workspaceId: string;
+    exportGrant: import("@getpaseo/protocol/memory").SharedMemoryExportGrant;
+  }) {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.memory.shared.export.response">({
+      requestId, message: { type: "workspace.memory.shared.export.request", workspaceId, exportGrant },
+    });
+  }
+  async getMemoryAccess(workspaceId: string, requestId?: string) {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.memory.access.response">({
+      requestId,
+      message: { type: "workspace.memory.access.request", workspaceId },
+    });
+  }
+  async exportMemory(input: {
+    workspaceId: string;
+    scope: import("@getpaseo/protocol/memory").MemoryExportScope;
+    requestId?: string;
+  }) {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.memory.export.response">({
+      requestId: input.requestId,
+      message: { type: "workspace.memory.export.request", workspaceId: input.workspaceId, scope: input.scope },
+    });
+  }
+  async previewMemoryRetention(input: { workspaceId: string; before: string; requestId?: string }) {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.memory.retention.preview.response">({
+      requestId: input.requestId,
+      message: { type: "workspace.memory.retention.preview.request", workspaceId: input.workspaceId, before: input.before },
+    });
+  }
+  async applyMemoryRetention(input: { workspaceId: string; previewToken: string; requestId?: string }) {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.memory.retention.apply.response">({
+      requestId: input.requestId,
+      message: { type: "workspace.memory.retention.apply.request", workspaceId: input.workspaceId, previewToken: input.previewToken },
+    });
+  }
+  async listAgentGraphMessages(input: { workspaceId: string; runId?: string; limit?: number; requestId?: string }): Promise<{ requestId: string; workspaceId: string; messages: import("@getpaseo/protocol/agent-graph").AgentGraphMessage[] }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.agent_graph.messages.list.response">({ requestId: input.requestId, message: { type: "workspace.agent_graph.messages.list.request", workspaceId: input.workspaceId, runId: input.runId, limit: input.limit } });
+  }
+  async sendAgentGraphMessage(message: import("@getpaseo/protocol/agent-graph").AgentGraphMessage, requestId?: string): Promise<{ requestId: string; message: import("@getpaseo/protocol/agent-graph").AgentGraphMessage; accepted: boolean }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.agent_graph.message.send.response">({ requestId, message: { type: "workspace.agent_graph.message.send.request", message } });
+  }
+  async subscribeAgentGraph(input: { workspaceId: string; runId?: string; after?: string; limit?: number; requestId?: string }): Promise<{ requestId: string; subscriptionId: string; workspaceId: string; cursor: string; messages: import("@getpaseo/protocol/agent-graph").AgentGraphMessage[] }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.agent_graph.subscribe.response">({ requestId: input.requestId, message: { type: "workspace.agent_graph.subscribe.request", workspaceId: input.workspaceId, runId: input.runId, after: input.after, limit: input.limit } });
+  }
+  async releaseAgentGraphSubscription(subscriptionId: string): Promise<void> {
+    if (!this.isConnected) return;
+    await this.sendCorrelatedSessionRequest({
+      message: { type: "subscription.release.request", subscriptionId },
+      responseType: "subscription.release.response",
+    });
+  }
+  async getWorkspacePackageInventory(workspaceId: string, requestId?: string) {
+    return this.sendNamespacedCorrelatedSessionRequest<"workspace.packages.inventory.response">({
+      requestId, message: { type: "workspace.packages.inventory.request", workspaceId },
+    });
+  }
+  async listCapabilityPackages(enabledOnly = false, requestId?: string, workspaceId?: string) { return this.sendNamespacedCorrelatedSessionRequest<"capability_packages.list.response">({ requestId, message: { type: "capability_packages.list.request", enabledOnly, workspaceId } }); }
+  async installCapabilityPackage(pkg: import("@getpaseo/protocol/capability-package").CapabilityPackageManifest, requestId?: string) { return this.sendNamespacedCorrelatedSessionRequest<"capability_packages.install.response">({ requestId, message: { type: "capability_packages.install.request", package: pkg } }); }
+  async capabilityPackageSigners(
+    operation: import("@getpaseo/protocol/capability-package").CapabilityPackageSignerOperation,
+    workspaceId?: string,
+  ) {
+    return this.sendNamespacedCorrelatedSessionRequest<"capability_packages.signers.response">({
+      message: { type: "capability_packages.signers.request", operation, workspaceId },
+    });
+  }
+  async setCapabilityPackageEnabled(input: { id: string; version: string; workspaceId?: string; enabled: boolean; requestId?: string }): Promise<{ requestId: string; package: import("@getpaseo/protocol/capability-package").CapabilityPackageManifest }> { return this.sendNamespacedCorrelatedSessionRequest<"capability_packages.enable.response">({ requestId: input.requestId, message: { type: "capability_packages.enable.request", id: input.id, version: input.version, workspaceId: input.workspaceId, enabled: input.enabled } }); }
+  async getCapabilityPackageLock(workspaceId: string, requestId?: string): Promise<{ requestId: string; lock: import("@getpaseo/protocol/capability-package").CapabilityPackageLock | null }> { return this.sendNamespacedCorrelatedSessionRequest<"capability_packages.lock.get.response">({ requestId, message: { type: "capability_packages.lock.get.request", workspaceId } }); }
+  async writeCapabilityPackageLock(input: { lock: import("@getpaseo/protocol/capability-package").CapabilityPackageLock; expectedRevision?: number; requestId?: string }): Promise<{ requestId: string; lock: import("@getpaseo/protocol/capability-package").CapabilityPackageLock }> { return this.sendNamespacedCorrelatedSessionRequest<"capability_packages.lock.write.response">({ requestId: input.requestId, message: { type: "capability_packages.lock.write.request", lock: input.lock, expectedRevision: input.expectedRevision } }); }
+  async rollbackCapabilityPackage(input: { id: string; version: string; workspaceId?: string; requestId?: string }): Promise<{ requestId: string; package: import("@getpaseo/protocol/capability-package").CapabilityPackageManifest }> { return this.sendNamespacedCorrelatedSessionRequest<"capability_packages.rollback.response">({ requestId: input.requestId, message: { type: "capability_packages.rollback.request", id: input.id, version: input.version, workspaceId: input.workspaceId } }); }
+  async runPythonPackage(input: {
+    workspaceId: string;
+    packageId: string;
+    version: string;
+    operation: import("@getpaseo/protocol/capability-package").PythonPackageOperation;
+  }): Promise<{ requestId: string; digest: string; lockRevision: number; resultJson: string | null }> {
+    return this.sendNamespacedCorrelatedSessionRequest<"capability_packages.python.response">({
+      message: { type: "capability_packages.python.request", ...input },
+    });
   }
 
   async createProjectDirectory(
@@ -4121,9 +4576,18 @@ export class DaemonClientCore {
         type: "start_workspace_script_request",
         workspaceId,
         scriptName,
+        ...this.scriptStartReceipt(requestId),
       },
+      connectedOnly: true,
       responseType: "start_workspace_script_response",
     });
+  }
+
+  private scriptStartReceipt(requestId?: string) {
+    // A wire retry must have the same operation identity as the original start.
+    return this.getLastServerInfoMessage()?.features?.workspaceScriptWait === true
+      ? { idempotencyKey: this.createRequestId(requestId) }
+      : {};
   }
 
   async listWorkspaceScripts(
@@ -4148,7 +4612,8 @@ export class DaemonClientCore {
   > {
     return this.sendCorrelatedSessionRequest({
       requestId,
-      message: { type: "workspace.script.start.request", workspaceId, scriptName },
+      message: { type: "workspace.script.start.request", workspaceId, scriptName, ...this.scriptStartReceipt(requestId) },
+      connectedOnly: true,
       responseType: "workspace.script.start.response",
     });
   }
@@ -4165,6 +4630,119 @@ export class DaemonClientCore {
       message: { type: "workspace.script.stop.request", workspaceId, scriptName },
       responseType: "workspace.script.stop.response",
     });
+  }
+
+  /** Observe one exact run without creating a script or sending terminal input. */
+  async waitForWorkspaceScript(
+    input: Omit<WorkspaceScriptWaitRequest, "type" | "requestId">,
+    options?: { requestId?: string; signal?: AbortSignal },
+  ): Promise<WorkspaceScriptWaitResponse> {
+    if (!this.isConnected) throw this.unavailableError();
+    if (this.getLastServerInfoMessage()?.features?.workspaceScriptWait !== true) {
+      throw Object.assign(new Error("Update the daemon to check workspace script results"), {
+        code: "unsupported_capability",
+      });
+    }
+    const { workspaceId, scriptName, terminalId, timeoutMs } = input;
+    const result = await this.sendCorrelatedSessionRequest({
+      requestId: options?.requestId,
+      signal: options?.signal,
+      connectedOnly: true,
+      timeout: 12_000,
+      message: {
+        type: "workspace.script.wait.request",
+        workspaceId,
+        scriptName,
+        terminalId,
+        ...(timeoutMs === undefined ? {} : { timeoutMs }),
+      },
+      responseType: "workspace.script.wait.response",
+    });
+    if (
+      result.workspaceId !== workspaceId ||
+      result.scriptName !== scriptName ||
+      result.terminalId !== terminalId
+    ) {
+      throw new Error("Workspace script wait response does not match the requested run");
+    }
+    return result;
+  }
+
+  /** Run one bounded editor action over a file in this host's workspace. */
+  async runWorkspaceEditorAction(
+    input: Omit<WorkspaceEditorActionRequest, "type" | "requestId">,
+    signal?: AbortSignal,
+  ): Promise<WorkspaceEditorActionResult> {
+    if (!this.isConnected) throw this.unavailableError();
+    const features = this.getLastServerInfoMessage()?.features;
+    const { workspaceId, path, action } = input;
+    const supported = action.kind === "hover" ? features?.pilsnerEditorHover
+      : action.kind === "debugNativeLine" ? features?.pilsnerEditorNativeSourceStep
+      : action.kind === "debugNativeBreakpoint" ? features?.pilsnerEditorNativeSourceBreakpoint
+      : features?.pilsnerEditorNativeDebug;
+    if (!supported) return { status: "unavailable" };
+    const reply = await this.sendCorrelatedSessionRequest({
+      signal,
+      connectedOnly: true,
+      timeout: 12_000,
+      message: { type: "workspace.editor.action.request", workspaceId, path, action },
+      responseType: "workspace.editor.action.response",
+    });
+    if (
+      reply.workspaceId !== workspaceId ||
+      reply.path !== path ||
+      reply.action.kind !== action.kind ||
+      (reply.action.kind === "hover" && action.kind === "hover" &&
+        (reply.action.line !== action.line || reply.action.column !== action.column)) ||
+      (reply.action.kind !== "hover" && action.kind !== "hover" &&
+        reply.action.revision !== action.revision) ||
+      (reply.action.kind === "debugNativeBreakpoint" && action.kind === "debugNativeBreakpoint" &&
+        (reply.action.source.path !== action.source.path || reply.action.source.line !== action.source.line)) ||
+      (reply.result.status === "hover" && action.kind !== "hover") ||
+      (reply.result.status === "debugged" &&
+        (action.kind === "hover" ||
+          (action.kind === "debugNative" && reply.result.step !== undefined && reply.result.step !== "instruction") ||
+          (action.kind === "debugNativeLine" &&
+            !["instruction", "sourceLine", "sourceBoundary"].includes(reply.result.step ?? "")) ||
+          (action.kind === "debugNativeBreakpoint" &&
+            (!reply.result.step?.startsWith("breakpoint") ||
+              (["breakpointExited", "breakpointUnmapped"].includes(reply.result.step) &&
+                (reply.result.registers !== undefined || reply.result.locations?.stepped !== undefined)) ||
+              (reply.result.step === "breakpointHit" &&
+                (reply.result.locations?.stepped?.path !== action.source.path ||
+                  reply.result.locations.stepped.line !== action.source.line))))))
+    ) {
+      throw new Error("Editor response does not match the requested action");
+    }
+    return reply.result;
+  }
+
+  async requestFolderWorkspace(
+    operation: FolderWorkspaceOperation,
+    signal?: AbortSignal,
+  ): Promise<FolderWorkspaceResult> {
+    if (!this.isConnected) throw this.unavailableError();
+    if (this.getLastServerInfoMessage()?.features?.pilsnerFolderWorkspaces !== true) {
+      throw new Error("Folder workspaces are unavailable on this host");
+    }
+    const { result } = await this.sendCorrelatedSessionRequest({
+      signal,
+      connectedOnly: true,
+      timeout: 15_000,
+      message: { type: "workspace.folder.request", operation },
+      responseType: "workspace.folder.response",
+    });
+    const matching = operation.kind === "list"
+      ? result.kind === "list" && result.workspaces.every((workspace) => workspace.archived === operation.archived)
+      : operation.kind === "files" || operation.kind === "read"
+        ? (result.kind === "files" || result.kind === "read") && result.kind === operation.kind &&
+          result.workspaceId === operation.workspaceId && result.path === operation.path
+        : result.kind === "workspace" && (operation.kind === "create"
+          ? result.workspace.cwd === operation.cwd
+          : result.workspace.id === operation.workspaceId &&
+            result.workspace.archived === (operation.kind === "archive"));
+    if (!matching) throw new Error("Folder workspace response does not match the request");
+    return result;
   }
 
   private requireWorkspaceScriptTunnels(): void {
@@ -5395,7 +5973,10 @@ export class DaemonClientCore {
     options: SwitchAgentProviderOptions,
   ): Promise<SwitchAgentProviderResult> {
     if (this.lastServerInfoMessage?.features?.providerSwitching !== true) {
-      throw new Error("Update the Paseo host to switch providers in an existing chat.");
+      throw new Error("Update the Pilsner host to switch providers in an existing chat.");
+    }
+    if (options.expectedOrigin && this.lastServerInfoMessage.features.providerSwitchOrigin !== true) {
+      throw new Error("Update the host to verify the provider and workspace of this draft.");
     }
     // An older host drops the field and switches right away, so require the queue.
     if (options.activeTurnBehavior === "queue") this.assertAgentMessageQueueSupported();
@@ -5403,6 +5984,7 @@ export class DaemonClientCore {
     const messageId = options.messageId ?? crypto.randomUUID();
     const message = this.codec.parseInbound({
       type: "agent.provider.switch.request",
+      ...(options.expectedOrigin ? { expectedOrigin: options.expectedOrigin } : {}),
       requestId,
       agentId,
       provider: options.provider,
@@ -7066,6 +7648,7 @@ export class DaemonClientCore {
     uploadTransport: DaemonTransport | null;
     isSettled: () => boolean;
     responsePromise: Promise<FileUploadResult>;
+    onProgress?: FileUploadInput["onProgress"];
     sendFrame: (frame: Uint8Array) => Promise<unknown>;
   }): Promise<boolean> {
     const { bytes, chunkSize, requestId, uploadTransport, isSettled, responsePromise, sendFrame } =
@@ -7092,6 +7675,8 @@ export class DaemonClientCore {
           payload: chunk,
         }),
       );
+      if (isSettled()) return true;
+      params.onProgress?.(chunkEnd, bytes.byteLength);
       if (!unpaced) continue;
       unpacedBytesSinceFlush += chunk.byteLength;
       if (unpacedBytesSinceFlush < unpacedFlushWindowBytes || chunkEnd >= bytes.byteLength) {
@@ -7115,7 +7700,12 @@ export class DaemonClientCore {
       throw new Error("File bytes are required.");
     }
     // The file frames bypass the send queue, so start only on an open connection.
-    await this.whenConnected();
+    if (input.signal) {
+      if (input.signal.aborted) throw this.toRequestAbortError(input.signal);
+      if (!this.isConnected) throw this.unavailableError();
+    } else {
+      await this.whenConnected();
+    }
     const uploadTransport = this.transport;
     const resolvedRequestId = this.createRequestId(input.requestId);
     const modifiedAt = input.modifiedAt ?? new Date().toISOString();
@@ -7134,6 +7724,7 @@ export class DaemonClientCore {
       },
       responseType: "file.upload.response",
       timeout: 0,
+      signal: input.signal,
       options: { skipQueue: true },
     });
 
@@ -7148,8 +7739,24 @@ export class DaemonClientCore {
         return undefined;
       },
     );
-    const sendFrame = (frame: Uint8Array) =>
-      Promise.race([this.sendBinaryFrame(frame), responsePromise]);
+    const sendFrame = (frame: Uint8Array) => {
+      if (input.signal?.aborted) throw this.toRequestAbortError(input.signal);
+      this.assertUploadTransportConnected(uploadTransport);
+      return Promise.race([this.sendBinaryFrame(frame), responsePromise]);
+    };
+    // The reservation belongs to this socket. A reconnect already dropped it.
+    const releaseUpload = () => {
+      if (settled || this.transport !== uploadTransport || !this.isConnected ||
+          this.getLastServerInfoMessage()?.features?.fileUploadCancel !== true) return;
+      try {
+        void this.sendSessionMessageStrict({
+          type: "file.upload.cancel", requestId: resolvedRequestId,
+        }).catch(() => undefined);
+      } catch {
+        // The transport may have closed. Do not queue a cancellation on a replacement.
+      }
+    };
+    input.signal?.addEventListener("abort", releaseUpload, { once: true });
     try {
       await sendFrame(
         encodeFileTransferFrame({
@@ -7166,6 +7773,7 @@ export class DaemonClientCore {
       );
 
       if (settled) return await responsePromise;
+      if (bytes.byteLength === 0) input.onProgress?.(0, 0);
       const settledDuringChunks = await this.streamUploadFileChunks({
         bytes,
         chunkSize: input.chunkSize ?? 128 * 1024,
@@ -7173,6 +7781,7 @@ export class DaemonClientCore {
         uploadTransport,
         isSettled: () => settled,
         responsePromise,
+        onProgress: input.onProgress,
         sendFrame,
       });
       if (settledDuringChunks) return await responsePromise;
@@ -7189,6 +7798,8 @@ export class DaemonClientCore {
         error instanceof Error ? error : new Error(String(error)),
       );
       throw error;
+    } finally {
+      input.signal?.removeEventListener("abort", releaseUpload);
     }
 
     if (settled) return await responsePromise;
@@ -7580,6 +8191,36 @@ export class DaemonClientCore {
       responseType: "daemon.get_pairing_offer.response",
       timeout: options?.timeout,
     });
+  }
+
+  async reviewInteractPairing(serverId: string) {
+    if (this.lastServerInfoMessage?.features?.pilsnerInteractPairing !== true) {
+      throw new Error("Interact pairing unavailable.");
+    }
+    const review = await this.sendCorrelatedSessionRequest({
+      message: { type: "daemon.interact_pairing.review.request", serverId, scope: "interact" },
+      responseType: "daemon.interact_pairing.review.response",
+      connectedOnly: true,
+    });
+    if (review.serverId !== serverId || review.scope !== "interact") {
+      throw new Error("Interact pairing review changed.");
+    }
+    return review;
+  }
+
+  async createInteractPairing(serverId: string, reviewId: string) {
+    if (this.lastServerInfoMessage?.features?.pilsnerInteractPairing !== true) {
+      throw new Error("Interact pairing unavailable.");
+    }
+    const offer = await this.sendCorrelatedSessionRequest({
+      message: { type: "daemon.interact_pairing.create.request", serverId, reviewId, scope: "interact" },
+      responseType: "daemon.interact_pairing.create.response",
+      connectedOnly: true,
+    });
+    if (offer.serverId !== serverId || offer.reviewId !== reviewId || offer.scope !== "interact") {
+      throw new Error("Interact pairing review changed.");
+    }
+    return offer;
   }
 
   async collectDiagnostics(requestId?: string): Promise<DiagnosticsPayload> {
@@ -8681,6 +9322,13 @@ export class DaemonClientCore {
     this.sendSessionMessage({ type: "terminal_input", terminalId, message });
   }
 
+  /** Submits one input on the current transport. Never holds it for a reconnect. */
+  async submitTerminalInput(terminalId: string, message: TerminalInput["message"]): Promise<void> {
+    if (!this.isConnected || !this.transport) throw this.unavailableError();
+    const payload = this.codec.parseInbound({ type: "terminal_input", terminalId, message });
+    await this.sendSessionPayload(payload);
+  }
+
   async killTerminal(terminalId: string, requestId?: string): Promise<KillTerminalPayload> {
     const resolvedRequestId = this.createRequestId(requestId);
     const message = this.codec.parseInbound({
@@ -8739,22 +9387,33 @@ export class DaemonClientCore {
 
   async scheduleCreate(options: CreateScheduleOptions): Promise<ScheduleCreatePayload> {
     const { target } = options;
+    if (target.type === "experiment" && this.lastServerInfoMessage?.features?.experimentSchedules !== true) {
+      throw new Error("This connection does not support experiment schedules");
+    }
+    if (target.type === "swarm") {
+      const serverInfo = this.getLastServerInfoMessage();
+      if (serverInfo?.swarmSchedules !== 1 || serverInfo.serverId !== target.targetHostId) {
+        throw new Error("This connection does not support Swarm schedules for the selected host");
+      }
+    }
     return this.sendCorrelatedSessionRequest({
       requestId: options.requestId,
       message: {
         type: "schedule/create",
-        prompt: options.prompt,
+        ...(options.prompt !== undefined ? { prompt: options.prompt } : {}),
         cadence: options.cadence,
         target:
-          target.type === "new-agent"
-            ? target
-            : { ...target, agentId: scheduleAgentGuid(target.agentId) },
+          target.type === "agent" || target.type === "self"
+            ? { ...target, agentId: scheduleAgentGuid(target.agentId) }
+            : target,
         ...(options.name ? { name: options.name } : {}),
         ...(typeof options.maxRuns === "number" ? { maxRuns: options.maxRuns } : {}),
         ...(options.expiresAt ? { expiresAt: options.expiresAt } : {}),
+        ...("expiresIn" in options && options.expiresIn ? { expiresIn: options.expiresIn } : {}),
         ...(typeof options.runOnCreate === "boolean" ? { runOnCreate: options.runOnCreate } : {}),
       },
       responseType: "schedule/create/response",
+      ...(target.type === "swarm" ? { options: { skipQueue: true } } : {}),
     });
   }
 
@@ -8795,6 +9454,87 @@ export class DaemonClientCore {
       },
       responseType: "schedule/logs/response",
     });
+  }
+
+  async getHubExperimentSchedule(scheduleId: string, requestId?: string) {
+    const info = this.lastServerInfoMessage;
+    if (!this.isConnected || info?.hubExperimentPickup !== 1) {
+      throw new Error("Hub experiment pickup is unavailable on this connection.");
+    }
+    const result = await this.sendCorrelatedSessionRequest({
+      requestId, connectedOnly: true,
+      message: { type: "schedule/hub-get", scheduleId },
+      responseType: "schedule/hub-get/response",
+    });
+    if ("error" in result || result.scheduleId !== scheduleId || result.targetHostId !== info.serverId) {
+      throw new Error("Could not check Hub experiment pickup.");
+    }
+    return result;
+  }
+
+  async setHubExperimentSchedule({ scheduleId, enabled, reviewedRequestId, allowPairedTransfers }: {
+    scheduleId: string;
+    enabled: boolean;
+    reviewedRequestId: string;
+    allowPairedTransfers?: true;
+  }) {
+    const info = this.lastServerInfoMessage;
+    if (!this.isConnected || info?.hubExperimentPickup !== 1 || !reviewedRequestId ||
+        (allowPairedTransfers && (!enabled || info.pairedHubMeasurements !== 1))) {
+      throw new Error("Review Hub experiment pickup on this connection first.");
+    }
+    const result = await this.sendCorrelatedSessionRequest({
+      connectedOnly: true,
+      message: { type: "schedule/hub-set", scheduleId, enabled, reviewedRequestId,
+        ...(allowPairedTransfers ? { allowPairedTransfers } : {}),
+      },
+      responseType: "schedule/hub-set/response",
+    });
+    if ("error" in result || result.scheduleId !== scheduleId || result.targetHostId !== info.serverId ||
+        result.enabled !== enabled || result.allowPairedTransfers !== allowPairedTransfers) {
+      throw new Error("Could not confirm the Hub experiment pickup change.");
+    }
+    return result;
+  }
+
+  async getHubSwarmSchedule(scheduleId: string, requestId?: string) {
+    const info = this.lastServerInfoMessage;
+    if (!this.isConnected || info?.swarmHubSchedules !== 1) {
+      throw new Error("Hub Swarm pickup is unavailable on this connection.");
+    }
+    const result = await this.sendCorrelatedSessionRequest({
+      requestId, connectedOnly: true,
+      message: { type: "schedule/swarm-hub-get", scheduleId },
+      responseType: "schedule/swarm-hub-get/response",
+    });
+    if ("error" in result || result.scheduleId !== scheduleId || result.targetHostId !== info.serverId) {
+      throw new Error("Could not check Hub Swarm pickup.");
+    }
+    return result;
+  }
+
+  async setHubSwarmSchedule({ scheduleId, enabled, reviewedRequestId, trigger, revision, requestId }: {
+    scheduleId: string;
+    enabled: boolean;
+    reviewedRequestId: string;
+    trigger: string;
+    revision: number;
+    requestId?: string;
+  }) {
+    const info = this.lastServerInfoMessage;
+    if (!this.isConnected || info?.swarmHubSchedules !== 1 || !reviewedRequestId) {
+      throw new Error("Review Hub Swarm pickup on this connection first.");
+    }
+    const result = await this.sendCorrelatedSessionRequest({
+      requestId, connectedOnly: true,
+      message: { type: "schedule/swarm-hub-set", scheduleId, enabled, reviewedRequestId, trigger, revision },
+      responseType: "schedule/swarm-hub-set/response",
+    });
+    if ("error" in result || result.scheduleId !== scheduleId || result.targetHostId !== info.serverId ||
+        result.enabled !== enabled || (enabled && (result.trigger !== trigger || result.revision !== revision))) {
+      throw new Error("Could not confirm the Hub Swarm pickup change.");
+    }
+    return result;
   }
 
   async schedulePause(options: InspectScheduleOptions): Promise<SchedulePausePayload> {
@@ -9156,9 +9896,8 @@ export class DaemonClientCore {
           ? parsedJson.type
           : "unknown";
       const msgType = responseIdentity?.responseType ?? envelopeType;
-      const privateReply = isQuestionLookupReply(parsedJson) ||
-        (responseIdentity?.responseType === "rpc_error" &&
-          this.hasQuestionLookupWaiter(responseIdentity.requestId));
+      const privateReply = privateReplyType(parsedJson) ??
+        (responseIdentity?.responseType === "rpc_error" ? this.privateWaiterType(responseIdentity.requestId) : undefined);
       if (!privateReply) {
         this.logger.warn({ msgType, error: parsed.error.message }, "Message validation failed");
       }
@@ -9166,7 +9905,7 @@ export class DaemonClientCore {
         this.rejectWaitersForRequestId(
           responseIdentity.requestId,
           new DaemonProtocolError(responseIdentity),
-          privateReply ? QUESTION_INSPECT_REQUEST : undefined,
+          privateReply,
         );
       }
       return;
@@ -9175,6 +9914,16 @@ export class DaemonClientCore {
     this.consecutiveLivenessFailures = 0;
     if (parsed.data.type === "session") {
       const message = parsed.data.message;
+      if (message.type === INTERACT_CREATE_RESPONSE) {
+        // Deliver the bearer code only to the request that explicitly created it.
+        if (this.isConnected && this.lastServerInfoMessage?.features?.pilsnerInteractPairing === true) {
+          this.resolveWaiters(message, {
+            requestId: message.payload.requestId,
+            requestType: INTERACT_CREATE_REQUEST,
+          });
+        }
+        return;
+      }
       if (message.type === QUESTION_INSPECT_RESPONSE) {
         // Private data is visible only to the lookup that requested it.
         const requestId = message.payload?.requestId;
@@ -9183,19 +9932,23 @@ export class DaemonClientCore {
           this.isConnected &&
           this.lastServerInfoMessage?.features?.pilsnerGraphicalQuestions === true
         ) {
-          this.resolveWaiters(message, requestId);
+          this.resolveWaiters(message, { requestId, requestType: QUESTION_INSPECT_REQUEST });
         }
         return;
       }
-      if (message.type === "rpc_error" &&
-          (message.payload.requestType === QUESTION_INSPECT_REQUEST ||
-           this.hasQuestionLookupWaiter(message.payload.requestId))) {
-        this.rejectWaitersForRequestId(
-          message.payload.requestId,
-          questionLookupError(message.payload.code),
-          QUESTION_INSPECT_REQUEST,
-        );
-        return;
+      if (message.type === "rpc_error" || message.type === "error") {
+        const id = message.payload.requestId;
+        const type = privateReplyType(parsed.data) ?? (typeof id === "string" ? this.privateWaiterType(id) : undefined);
+        if (type && typeof id === "string") {
+          this.rejectWaitersForRequestId(
+            id,
+            type === QUESTION_INSPECT_REQUEST
+              ? questionLookupError(message.type === "rpc_error" ? message.payload.code : undefined)
+              : new Error("Interact pairing unavailable."),
+            type,
+          );
+          return;
+        }
       }
       if (message.type === "error" && typeof message.payload.requestId === "string") {
         this.rejectWaitersForRequestId(
@@ -9741,10 +10494,13 @@ export class DaemonClientCore {
     this.owned.receive(consumerMessage);
   }
 
-  private resolveWaiters(msg: SessionOutboundMessage, privateQuestionId?: string): void {
+  private resolveWaiters(
+    msg: SessionOutboundMessage,
+    privateReply?: { requestId: string; requestType: SessionInboundMessage["type"] },
+  ): void {
     for (const waiter of Array.from(this.waiters)) {
-      if (privateQuestionId !== undefined &&
-          (waiter.requestId !== privateQuestionId || waiter.requestType !== QUESTION_INSPECT_REQUEST)) {
+      if (privateReply &&
+          (waiter.requestId !== privateReply.requestId || waiter.requestType !== privateReply.requestType)) {
         continue;
       }
       try {
@@ -9761,10 +10517,14 @@ export class DaemonClientCore {
     }
   }
 
-  private hasQuestionLookupWaiter(requestId: string): boolean {
-    return Array.from(this.waiters).some(
-      (waiter) => waiter.requestId === requestId && waiter.requestType === QUESTION_INSPECT_REQUEST,
-    );
+  private privateWaiterType(requestId: string) {
+    for (const waiter of this.waiters) {
+      if (waiter.requestId === requestId &&
+          (waiter.requestType === QUESTION_INSPECT_REQUEST || waiter.requestType === INTERACT_CREATE_REQUEST)) {
+        return waiter.requestType;
+      }
+    }
+    return undefined;
   }
 
   private rejectWaitersForRequestId(

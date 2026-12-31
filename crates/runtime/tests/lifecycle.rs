@@ -129,6 +129,71 @@ async fn stop_holds_existing_prompts_and_new_admission_resumes_in_order() {
 }
 
 #[tokio::test]
+async fn exact_interrupt_leaves_the_next_turn_running_and_never_holds_the_queue() {
+    let dir = TempDir::new().unwrap();
+    let log = dir.path().join("exact-interrupt.jsonl");
+    let mut request = template(dir.path());
+    request.env.insert(
+        "CODEX_CONTROLS_LOG".into(),
+        log.to_string_lossy().into_owned(),
+    );
+    let (sink, mut events) = mpsc::channel(32);
+    let runtime = AgentRuntime::spawn_durable(request, sink);
+    let first = runtime
+        .send("hold".into(), SendBehavior::Queue)
+        .await
+        .unwrap();
+    wait_for(&mut events, |event| matches!(event, RuntimeEvent::Provider { id, event: ProviderEvent::TextDelta { .. } } if *id == first)).await;
+    let sibling = runtime
+        .send("hold".into(), SendBehavior::Queue)
+        .await
+        .unwrap();
+    assert!(!runtime.interrupt_exact(sibling).await.unwrap());
+    assert!(runtime.interrupt_exact(first).await.unwrap());
+    wait_for(&mut events, |event| matches!(event, RuntimeEvent::Provider { id, event: ProviderEvent::Cancelled } if *id == first)).await;
+    wait_for(&mut events, |event| matches!(event, RuntimeEvent::Provider { id, event: ProviderEvent::TextDelta { .. } } if *id == sibling)).await;
+    assert!(!runtime.interrupt_exact(first).await.unwrap());
+    let snapshot = runtime.snapshot().await.unwrap();
+    assert_eq!(snapshot.active_turn, Some(sibling));
+    assert!(!snapshot.held);
+    assert!(runtime.steer_active("finish sibling".into()).await.unwrap());
+    wait_for(&mut events, |event| matches!(event, RuntimeEvent::Provider { id, event: ProviderEvent::Completed } if *id == sibling)).await;
+    let log = std::fs::read_to_string(log).unwrap();
+    let interrupt: Vec<_> = log
+        .lines()
+        .filter(|line| line.contains("\"turn/interrupt\""))
+        .collect();
+    assert_eq!(interrupt.len(), 1);
+    assert!(
+        interrupt[0].contains("synthetic-thread") && interrupt[0].contains("\"turnId\": \"t1\"")
+    );
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn exact_interrupt_timeout_does_not_kill_the_provider() {
+    let dir = TempDir::new().unwrap();
+    let mut request = template(dir.path());
+    request.timeout = Some(Duration::from_secs(9));
+    let (sink, mut events) = mpsc::channel(32);
+    let runtime = AgentRuntime::spawn_durable(request, sink);
+    let turn = runtime
+        .send("hang".into(), SendBehavior::Queue)
+        .await
+        .unwrap();
+    wait_for(&mut events, |event| matches!(event, RuntimeEvent::Provider { id, event: ProviderEvent::TextDelta { .. } } if *id == turn)).await;
+    assert!(matches!(
+        runtime.interrupt_exact(turn).await,
+        Err(RuntimeError::Provider(
+            pilsner_providers::ProviderError::Timeout
+        ))
+    ));
+    assert_eq!(runtime.snapshot().await.unwrap().active_turn, Some(turn));
+    assert!(!runtime.snapshot().await.unwrap().held);
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn durable_steer_reports_rejection_or_lost_ack_without_internal_replay() {
     for guidance in ["reject-steer", "lost-steer"] {
         let dir = TempDir::new().unwrap();

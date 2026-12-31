@@ -18,6 +18,33 @@ run:
   prompt: "private fixture"
 "#;
 
+#[test]
+fn sqlite_v30_upgrade_preserves_existing_receipts_without_creating_outcomes() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("hub.sqlite");
+    let store = Store::open(&path, BOOTSTRAP).unwrap();
+    let expected = seed(&store);
+    drop(store);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "DROP TABLE workflow_notices; DROP TABLE workflow_outcomes; PRAGMA user_version=30;",
+    )
+    .unwrap();
+    let upgraded = Store::open(&path, BOOTSTRAP).unwrap();
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+            .unwrap(),
+        32
+    );
+    verify(&upgraded, expected);
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM workflow_outcomes", [], |row| row
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}
+
 #[derive(Serialize, Deserialize)]
 struct Expected {
     worker: NewCredential,
@@ -156,7 +183,7 @@ fn sqlite_cli_snapshots_live_wal_and_restores_before_migration() {
     let state = seed(&store);
     let raw = rusqlite::Connection::open(&path).unwrap();
     // Simulate a snapshot taken just before a 21 -> 22 upgrade.
-    raw.execute_batch("DROP INDEX runs_conversation; ALTER TABLE runs DROP COLUMN conversation_key; PRAGMA user_version=21;").unwrap();
+    raw.execute_batch("DROP TABLE workflow_notices; DROP TABLE workflow_outcomes; DROP INDEX runs_conversation; DROP INDEX hub_swarm_schedule_jobs; ALTER TABLE runs DROP COLUMN swarm_schedule; ALTER TABLE runs DROP COLUMN experiment_schedule; ALTER TABLE runs DROP COLUMN conversation_key; PRAGMA user_version=21;").unwrap();
     assert!(
         fs::metadata(tmp.path().join("hub.sqlite-wal"))
             .unwrap()
@@ -212,7 +239,7 @@ fn sqlite_cli_snapshots_live_wal_and_restores_before_migration() {
     assert_eq!(version(&snapshot), 21);
     assert_eq!(version(&dest), 21);
     let restored = Store::open(&dest, BOOTSTRAP).unwrap();
-    assert_eq!(version(&dest), 28);
+    assert_eq!(version(&dest), 32);
     assert_eq!(version(&path), 21);
     verify(&restored, state);
 
@@ -244,7 +271,7 @@ fn postgres_backup_seed_v21() {
     postgres::Client::connect(&dsn, postgres::NoTls)
         .unwrap()
         .batch_execute(
-            "DROP INDEX runs_conversation; ALTER TABLE runs DROP COLUMN conversation_key;
+            "DROP TABLE workflow_notices; DROP TABLE workflow_outcomes; DROP INDEX runs_conversation; DROP INDEX hub_swarm_schedule_jobs; ALTER TABLE runs DROP COLUMN swarm_schedule; ALTER TABLE runs DROP COLUMN experiment_schedule; ALTER TABLE runs DROP COLUMN conversation_key;
          UPDATE pilsner_hub_schema_version SET version=21 WHERE singleton=TRUE;",
         )
         .unwrap();
@@ -274,6 +301,6 @@ fn postgres_backup_restores_leases_receipts_and_migrates() {
     };
     assert_eq!(version(&mut raw), 21);
     let store = Store::open_postgres(&dsn, BOOTSTRAP).unwrap();
-    assert_eq!(version(&mut raw), 28);
+    assert_eq!(version(&mut raw), 32);
     verify(&store, state);
 }

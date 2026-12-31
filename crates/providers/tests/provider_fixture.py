@@ -423,6 +423,47 @@ elif provider in ("pi", "omp"):
             out({"type": "response", "id": req["id"], "command": "get_session_stats", "success": True,
                  "data": {"tokens": {"input": 300, "output": 120, "cacheRead": 120, "total": 540}, "cost": 0.02, "contextUsage": {"tokens": 77, "contextWindow": 200000}}})
 elif provider == "opencode":
+    if argv[-1:] == ["--version"]:
+        assert not any(arg == "--" or arg == "--server" or arg.startswith("--server=") for arg in argv[:-1]), argv
+        assert "--agent" not in argv, argv
+        print(os.environ.get("OPENCODE_VERSION_FIXTURE", "1.19.6"))
+        sys.exit(0)
+    if os.environ.get("OPENCODE_VERSION_FIXTURE") == "opencode v2.7.0":
+        mode = os.environ.get("OPENCODE_EXPECT_MODE")
+        assert argv == ["--standalone", "run", "--format", "json", *(["--agent", mode] if mode else []), "--session", "ses_saved",
+                        "--model", "fixture/plain", "--", "--fixture-prompt"], argv
+        assert os.environ["PWD"] == os.getcwd()
+        sequence = os.environ.get("OPENCODE_SEQUENCE")
+        if sequence:
+            def step(kind, **fields):
+                out({"type": kind, "sessionID": "ses_saved", "part": {"sessionID": "ses_saved", **fields}})
+            step("step_start")
+            step("text", text="earlier reply", time={"end": 10})
+            if sequence != "new-tool":
+                step("step_finish", id="prt_earlier", reason="stop", cost=0)
+            if sequence == "new-tool":
+                step("tool_use", state={"status": "running"})
+            elif sequence == "new-incomplete-text":
+                step("text", text="unfinished")
+            elif sequence == "foreign-part":
+                step("step_start")
+                step("step_finish", id="prt_wrong", reason="stop", sessionID="ses_other")
+            elif sequence == "tool-finish":
+                step("step_finish", id="prt_tools", reason="tool-calls")
+            elif sequence == "duplicate-finish":
+                step("step_start")
+                step("step_finish", id="prt_earlier", reason="stop", cost=0)
+            else:
+                step("step_start")
+                if sequence == "new-success":
+                    step("text", text="final reply", time={"end": 20})
+                    step("step_finish", id="prt_final", reason="stop", cost=0)
+            sys.exit(0)
+        part = {"text": "v2 reply", "sessionID": "ses_saved"}
+        if not os.environ.get("OPENCODE_INCOMPLETE_TEXT"):
+            part["time"] = {"end": 100}
+        out({"type": "text", "sessionID": "ses_saved", "part": part})
+        sys.exit(0)
     scenario = os.environ.get("OPENCODE_VARIANT_FIXTURE")
     if scenario:
         import pathlib
@@ -455,6 +496,20 @@ elif provider == "opencode":
         sys.exit(0)
     assert argv == ["run", "--format", "json", "--dir", os.getcwd(), "--", "hello"]
     out({"type": "step_start", "sessionID": "oc123"})
+    if os.environ.get("OPENCODE_OPEN_QUESTION_FIXTURE"):
+        from pathlib import Path
+        import select
+        import time
+
+        out({"type": "tool_use", "sessionID": "oc123", "part": {
+            "sessionID": "oc123", "tool": "question", "state": {"status": "running"},
+        }})
+        deadline = time.monotonic() + 3
+        while not Path("finish-question").exists():
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        if select.select([sys.stdin], [], [], 0)[0]:
+            assert os.read(sys.stdin.fileno(), 4096) == b"", "unexpected steering frame"
     if os.environ.get("FIXTURE_USAGE"):
         part = {"id": "s1", "cost": 0.01, "tokens": {"input": 20, "output": 3, "reasoning": 2, "cache": {"read": 50, "write": 1}}}
         for session in ["oc123", "oc123", "foreign"]:

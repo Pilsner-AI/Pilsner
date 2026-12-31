@@ -7,6 +7,7 @@ export {
   getFailedStartupSettings,
   getStagedProviderSwitch,
   isStagedProviderSwitchInFlight,
+  providerSwitchDraftBlocked,
   settleCommittedProviderSwitch,
   settleStagedProviderSwitch,
   toStagedProviderSwitch,

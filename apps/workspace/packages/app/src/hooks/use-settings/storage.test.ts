@@ -1,3 +1,4 @@
+// Modified for Pilsner: cover persistence of the workflow review opt-in.
 import { describe, expect, it } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
 import { DEFAULT_NOTIFICATION_PREFERENCES } from "@getpaseo/protocol/notification-preferences";
@@ -1328,6 +1329,7 @@ describe("notification preferences storage", () => {
         agentFinished: true,
         terminalNeedsInput: false,
         terminalFinished: true,
+        workflowReview: true,
       },
       plugins: {
         enabled: true,

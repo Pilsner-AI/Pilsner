@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 const DELEGATED_MESSAGE_KIND: &str = "msg_delegated";
+const SWARM_MESSAGE_KIND: &str = "msg_swarm";
 
 fn message_kind(delegated: bool) -> &'static str {
     if delegated {
@@ -17,6 +18,11 @@ fn message_kind(delegated: bool) -> &'static str {
 
 fn delegated_message(id: &str) -> bool {
     id.strip_prefix(DELEGATED_MESSAGE_KIND)
+        .is_some_and(|rest| rest.starts_with('_'))
+}
+
+pub fn swarm_queue_message(id: &str) -> bool {
+    id.strip_prefix(SWARM_MESSAGE_KIND)
         .is_some_and(|rest| rest.starts_with('_'))
 }
 
@@ -772,7 +778,14 @@ impl Store {
             ),
             "missing delegated completion trigger"
         );
-        self.enqueue_inner(agent, key, prompt, Some(key), (parts, None, true), None)
+        self.enqueue_inner(
+            agent,
+            key,
+            prompt,
+            Some(key),
+            (parts, None, DELEGATED_MESSAGE_KIND),
+            None,
+        )
     }
 
     pub fn enqueue_with_intent(
@@ -784,7 +797,55 @@ impl Store {
         parts: &PromptParts,
         intent: Option<&str>,
     ) -> Result<(String, bool)> {
-        self.enqueue_inner(agent, key, prompt, client_id, (parts, intent, false), None)
+        self.enqueue_inner(agent, key, prompt, client_id, (parts, intent, "msg"), None)
+    }
+
+    pub fn enqueue_swarm_turn(
+        &mut self,
+        agent: &str,
+        key: &str,
+        prompt: &str,
+    ) -> Result<(String, bool)> {
+        self.enqueue_inner(
+            agent,
+            key,
+            prompt,
+            None,
+            (&PromptParts::default(), Some("queue"), SWARM_MESSAGE_KIND),
+            None,
+        )
+    }
+
+    pub fn swarm_queue_receipt(&self, key: &str) -> Result<Option<String>> {
+        let value: Option<String> = self
+            .0
+            .prepare_cached(
+                "SELECT resource_id FROM operations WHERE kind='swarm_message' AND key=?1",
+            )?
+            .query_row([key], |row| row.get(0))
+            .optional()?;
+        Ok(value.filter(|id| swarm_queue_message(id)))
+    }
+
+    /// Restart grants are intentionally not transferable, even to the owner.
+    pub(crate) fn withdraw_swarm_after_restart(
+        &mut self,
+        agent: &str,
+        message: &str,
+    ) -> Result<()> {
+        ensure!(swarm_queue_message(message), "not a scoped swarm turn");
+        let tx = self.0.transaction()?;
+        if tx.execute(
+            "DELETE FROM queue WHERE agent_id=?1 AND id=?2 AND dispatch='pending'",
+            params![agent, message],
+        )? == 1
+        {
+            tx.execute("UPDATE send_outcomes SET state='withdrawn' WHERE agent_id=?1 AND message_id=?2 AND state='queued'",
+                params![agent,message])?;
+            settle_unclaimed(&tx, agent, false)?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn enqueue_with_intent_timed(
@@ -802,7 +863,7 @@ impl Store {
             key,
             prompt,
             client_id,
-            (parts, intent, false),
+            (parts, intent, "msg"),
             Some(&mut timing),
         )?;
         Ok((result, timing))
@@ -814,13 +875,31 @@ impl Store {
         key: &str,
         prompt: &str,
         client_id: Option<&str>,
-        (parts, intent, delegated): (&PromptParts, Option<&str>, bool),
+        (parts, intent, message_prefix): (&PromptParts, Option<&str>, &str),
         timing: Option<&mut TurnWriteTiming>,
     ) -> Result<(String, bool)> {
         let body = prompt_receipt_body(agent, prompt, client_id, parts, intent)?;
         let started = timing.is_some().then(Instant::now);
         let tx = self.0.transaction()?;
-        let (id, new) = receipt(&tx, "message", key, &body, message_kind(delegated))?;
+        let selected = (message_prefix == SWARM_MESSAGE_KIND).then(|| swarm_queue_id(key));
+        let (id, new) = creation_receipt(
+            &tx,
+            if selected.is_some() {
+                "swarm_message"
+            } else {
+                "message"
+            },
+            CreationIdentity {
+                key,
+                requested: selected.as_deref(),
+            },
+            &body,
+            message_prefix,
+        )?;
+        ensure!(
+            swarm_queue_message(&id) == (message_prefix == SWARM_MESSAGE_KIND),
+            "queue receipt belongs to another submission path"
+        );
         if new {
             if let Some(client) = client_id {
                 ensure!(!tx.prepare("SELECT 1 FROM queue WHERE agent_id=?1 AND coalesce(client_id,id)=?2 AND dispatch!='imported'")?.exists(params![agent,client])?,"client message already queued");
@@ -974,8 +1053,8 @@ impl Store {
         // An owner can discard the entry or write a new prompt. Editing or
         // promoting this entry cannot stand in for the original delegation.
         ensure!(
-            change == "remove" || !delegated_message(msg),
-            "delegated prompts can only be discarded"
+            change == "remove" || (!delegated_message(msg) && !swarm_queue_message(msg)),
+            "scoped prompts can only be discarded"
         );
         let tx = self.0.transaction()?;
         ensure!(
@@ -1042,7 +1121,7 @@ impl Store {
     pub fn next_dispatch(&self, agent: &str) -> Result<Option<DispatchHead>> {
         Ok(self.0.prepare_cached(
             "SELECT id,provider_switch,EXISTS(SELECT 1 FROM queue_images WHERE message_id=q.id),
-               sender IS NOT NULL OR turn_trigger IS NOT NULL
+               sender IS NOT NULL OR turn_trigger IS NOT NULL OR substr(q.id,1,10)='msg_swarm_'
              FROM queue q WHERE agent_id=?1 AND held=0 AND dispatch='pending' ORDER BY ordinal LIMIT 1"
         )?.query_row([agent], |r| Ok(DispatchHead {
             id: r.get(0)?, target: optional_json(r, 1)?, has_images: r.get(2)?, attributed: r.get(3)?
@@ -1068,32 +1147,40 @@ impl Store {
     }
     pub fn claim(&mut self, agent: &str) -> Result<Option<(String, Event)>> {
         Ok(self
-            .claim_inner(agent, false, None, false)?
+            .claim_inner(agent, false, None, "msg")?
             .map(|p| (p.text, p.event)))
     }
     pub fn claim_with_parts(&mut self, agent: &str) -> Result<Option<ClaimedPrompt>> {
-        self.claim_inner(agent, true, None, false)
+        self.claim_inner(agent, true, None, "msg")
     }
     pub fn claim_authorized(
         &mut self,
         agent: &str,
         expected: &str,
     ) -> Result<Option<ClaimedPrompt>> {
-        self.claim_inner(agent, true, Some(expected), false)
+        self.claim_inner(agent, true, Some(expected), "msg")
     }
     pub fn claim_delegated(
         &mut self,
         agent: &str,
         expected: &str,
     ) -> Result<Option<ClaimedPrompt>> {
-        self.claim_inner(agent, true, Some(expected), true)
+        self.claim_inner(agent, true, Some(expected), DELEGATED_MESSAGE_KIND)
+    }
+
+    pub fn claim_swarm_turn(
+        &mut self,
+        agent: &str,
+        expected: &str,
+    ) -> Result<Option<ClaimedPrompt>> {
+        self.claim_inner(agent, true, Some(expected), SWARM_MESSAGE_KIND)
     }
     fn claim_inner(
         &mut self,
         agent: &str,
         accept_parts: bool,
         expected: Option<&str>,
-        delegated: bool,
+        message_prefix: &str,
     ) -> Result<Option<ClaimedPrompt>> {
         let tx = self.0.transaction()?;
         if tx
@@ -1131,8 +1218,9 @@ impl Store {
             "queue head changed during authorization"
         );
         ensure!(
-            delegated_message(&msg) == delegated,
-            "queued prompt requires its original delegation"
+            delegated_message(&msg) == (message_prefix == DELEGATED_MESSAGE_KIND)
+                && swarm_queue_message(&msg) == (message_prefix == SWARM_MESSAGE_KIND),
+            "queued prompt requires its original scope"
         );
         let parts = PromptParts {
             attachments: serde_json::from_str(&attachments)?,
@@ -1269,8 +1357,8 @@ impl Store {
         strict: bool,
     ) -> Result<(String, String, Option<Value>)> {
         ensure!(
-            !delegated_message(msg),
-            "delegated prompts cannot steer another turn"
+            !delegated_message(msg) && !swarm_queue_message(msg),
+            "scoped prompts cannot steer another turn"
         );
         let tx = self.0.transaction()?;
         let (text,client,sender):(String,String,Option<String>)=tx.query_row(
@@ -1597,6 +1685,13 @@ impl Store {
         .collect::<rusqlite::Result<_>>()?)
     }
     pub fn recover(&mut self) -> Result<usize> {
+        // Native children belong to provider processes from the previous
+        // host lifetime. Startup has not launched any replacements yet.
+        self.0.execute(
+            "UPDATE provider_children SET status='canceled',updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+             WHERE status='running'",
+            [],
+        )?;
         self.0.execute(
             "UPDATE rewinds SET status='unknown' WHERE status='pending'",
             [],
@@ -1746,6 +1841,87 @@ impl Store {
         )
         .optional()?
         .context("agent busy, missing or in an archived workspace")
+    }
+}
+
+pub fn swarm_queue_id(key: &str) -> String {
+    format!(
+        "{SWARM_MESSAGE_KIND}_{}",
+        base16ct::lower::encode_string(&Sha256::digest(key.as_bytes())[..16])
+    )
+}
+
+#[cfg(test)]
+mod swarm_queue_tests {
+    use super::*;
+
+    #[test]
+    fn swarm_message_replay_and_withdrawal_are_exact() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("host.db");
+        let mut db = Store::open(&path)?;
+        db.0.execute("INSERT INTO projects(id,name,root,kind) VALUES('fixture-project','Fixture',?1,'directory')", [directory.path().to_string_lossy().as_ref()])?;
+        db.0.execute("INSERT INTO workspaces(id,project_id,name,cwd,kind) VALUES('fixture-workspace','fixture-project','Fixture',?1,'directory')", [directory.path().to_string_lossy().as_ref()])?;
+        db.0.execute("INSERT INTO agents(id,workspace_id,provider,title,status,background) VALUES('fixture-agent','fixture-workspace','mock','Fixture','idle',0)", [])?;
+        let key = "swarm-agent-v1:attempt";
+        let (neighbor, _) = db.enqueue_with_intent(
+            "fixture-agent",
+            key,
+            "another owner's work",
+            None,
+            &PromptParts::default(),
+            Some("queue"),
+        )?;
+        let (message, first) = db.enqueue_swarm_turn("fixture-agent", key, "exact swarm prompt")?;
+        assert!(first);
+        assert_eq!(message, swarm_queue_id(key));
+        assert!(
+            db.enqueue_swarm_turn("fixture-agent", key, "switched prompt")
+                .is_err()
+        );
+        assert!(
+            db.update_pending("fixture-agent", &message, "edit", Some("injected"))
+                .is_err()
+        );
+        assert!(
+            db.update_pending("fixture-agent", &message, "promote", None)
+                .is_err()
+        );
+        assert!(db.claim_swarm_turn("fixture-agent", &message).is_err());
+        db.claim_authorized("fixture-agent", &neighbor)?
+            .context("neighbor claim")?;
+        db.record("fixture-agent", "completed", json!({}))?;
+        assert!(db.claim_authorized("fixture-agent", &message).is_err());
+        assert!(
+            db.next_dispatch("fixture-agent")?
+                .is_some_and(|head| head.attributed)
+        );
+        drop(db);
+
+        let mut db = Store::open(&path)?;
+        assert_eq!(
+            db.swarm_queue_receipt(key)?.as_deref(),
+            Some(message.as_str())
+        );
+        assert_eq!(
+            db.enqueue_swarm_turn("fixture-agent", key, "exact swarm prompt")?,
+            (message.clone(), false)
+        );
+        db.update_pending("fixture-agent", &message, "remove", None)?;
+        assert_eq!(
+            db.send_outcome("fixture-agent", &message)?.as_deref(),
+            Some("withdrawn")
+        );
+        assert_eq!(
+            db.send_outcome("fixture-agent", &neighbor)?.as_deref(),
+            Some("completed")
+        );
+        assert_eq!(
+            db.enqueue_swarm_turn("fixture-agent", key, "exact swarm prompt")?,
+            (message, false)
+        );
+        assert!(db.next_dispatch("fixture-agent")?.is_none());
+        Ok(())
     }
 }
 

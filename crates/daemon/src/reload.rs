@@ -149,6 +149,10 @@ impl Host {
                 next.mobile_push_delivery != current.mobile_push_delivery,
             ),
             (
+                "mobilePushTransport",
+                next.mobile_push_transport != current.mobile_push_transport,
+            ),
+            (
                 "idleRuntimeCleanup",
                 next.idle_runtime_cleanup != current.idle_runtime_cleanup,
             ),
@@ -194,6 +198,18 @@ impl Host {
         if current.tools != next.tools || current.providers != next.providers {
             self.child_launches.invalidate();
         }
+        if current.mobile_push_delivery != next.mobile_push_delivery
+            || current.mobile_push_transport != next.mobile_push_transport
+            || changed
+        {
+            let transport = next.workflow_push_transport(!self.remote_listener);
+            self.db
+                .call(move |db| {
+                    db.clear_pending_mobile_push()?;
+                    db.set_workflow_push_transport(transport)
+                })
+                .await?;
+        }
         self.child_delegations.update(&next);
         *current = next;
         self.publish_idle_runtime_cleanup(current.idle_runtime_cleanup);
@@ -201,6 +217,8 @@ impl Host {
             matches!(
                 *key,
                 "idleRuntimeCleanup"
+                    | "mobilePushDelivery"
+                    | "mobilePushTransport"
                     | "agentProfiles"
                     | "terminalProfiles"
                     | "providers"

@@ -1,40 +1,16 @@
 // Bundled into the terminal WebView as well as the app: keep this module dependency-free.
-const DANGEROUS_NON_WINDOWS_PATH_CHARS = /[`$|&>~#!^*;<]/g;
-
-function escapeNonWindowsPath(path: string): string {
-  let nextPath = path;
-  if (nextPath.includes("\\")) {
-    nextPath = nextPath.replace(/\\/g, "\\\\");
-  }
-
-  nextPath = nextPath.replace(DANGEROUS_NON_WINDOWS_PATH_CHARS, "");
-
-  if (nextPath.includes("'") && nextPath.includes('"')) {
-    return `$'${nextPath.replace(/'/g, "\\'")}'`;
-  }
-  if (nextPath.includes("'")) {
-    return `'${nextPath.replace(/'/g, "\\'")}'`;
-  }
-  return `'${nextPath}'`;
-}
-
-function escapeWindowsPath(path: string): string {
-  if (!path.includes(" ")) {
-    return path;
-  }
-  return `"${path}"`;
-}
-
 const WINDOWS_PATH = /^(?:[A-Za-z]:[\\/]|\\\\)/;
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f-\u009f]/;
+const WINDOWS_SHELL_SYNTAX = /["'%!$`^&|<>()]/;
 
-/** Quotes a path for the shell of the machine it belongs to, identified by the path's shape. */
-export function prepareTerminalPath(path: string): string {
+/** Quotes one literal path, or refuses it when the input could be interpreted by the shell. */
+export function prepareTerminalPath(path: string): string | null {
+  if (!path || CONTROL_CHARACTERS.test(path)) return null;
   if (WINDOWS_PATH.test(path)) {
-    return escapeWindowsPath(path);
+    // CMD and PowerShell disagree on expansion inside quotes. Require a portable path.
+    if (WINDOWS_SHELL_SYNTAX.test(path)) return null;
+    return path.includes(" ") ? '"' + path + '"' : path;
   }
-  return escapeNonWindowsPath(path);
-}
-
-export function prepareDroppedPathsForTerminal(paths: readonly string[]): string {
-  return paths.map(prepareTerminalPath).join(" ");
+  // End the quoted word briefly to produce a literal apostrophe, then continue it.
+  return "'" + path.replace(/'/g, "'\"'\"'") + "'";
 }

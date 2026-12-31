@@ -119,6 +119,8 @@ impl Call {
             hosts::prepare(input)?
         } else if permissions::handles(name) {
             permissions::prepare(name, input, workspace, agent)?
+        } else if super::swarm_parent::handles(name) {
+            super::swarm_parent::prepare(name, input, workspace, agent)?
         } else if activity::handles(name) {
             if name == "set_agent_mode" {
                 reply = Reply::Mode;

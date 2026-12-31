@@ -125,6 +125,7 @@ async fn file_diff(root: &Path, blocked: &[PathBuf], reference: &str, path: &str
     let sha = resolve(root, reference).await?;
     let mut command = vec![
         "show",
+        "--root",
         "--format=",
         "--no-show-signature",
         "--no-notes",
@@ -524,6 +525,7 @@ async fn records(
         &[
             "log",
             &limit,
+            "--root",
             "--diff-merges=first-parent",
             "--no-ext-diff",
             "--no-textconv",
@@ -692,6 +694,46 @@ mod tests {
         run(root, &["add", "--", path])?;
         run(root, &["commit", "--quiet", "-m", subject])?;
         run(root, &["rev-parse", "HEAD"])
+    }
+
+    #[tokio::test]
+    async fn shows_initial_commit_files_when_git_config_hides_root_diffs() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        init(root)?;
+        run(root, &["config", "log.showRoot", "false"])?;
+        let initial = run(root, &["rev-parse", "HEAD"])?;
+        commit(root, "second.txt", b"later\n", "Second")?;
+
+        let result = list(root, &[], None).await?;
+        assert_eq!(result["commits"][1]["sha"], initial);
+        assert_eq!(
+            result["commits"][1]["files"],
+            json!([{"path":"base.txt","additions":1,"deletions":0,"status":"added"}])
+        );
+        let initial_file = file_diff(root, &[], &initial, "base.txt").await?;
+        assert_eq!(
+            initial_file["hunks"][0]["lines"][1],
+            json!({"type":"add","content":"base"})
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn preserves_empty_context_in_a_commit_file() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        init(root)?;
+        commit(root, "notes.txt", b"before\n\nold\nafter\n", "Before")?;
+        let revised = commit(root, "notes.txt", b"before\n\nnew\nafter\n", "Revised")?;
+        run(root, &["config", "diff.suppressBlankEmpty", "true"])?;
+
+        let file = file_diff(root, &[], &revised, "notes.txt").await?;
+        assert_eq!(
+            file["hunks"][0]["lines"][2],
+            json!({"type":"context","content":""})
+        );
+        Ok(())
     }
 
     #[tokio::test]

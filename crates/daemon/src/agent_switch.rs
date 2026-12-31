@@ -138,12 +138,24 @@ impl Host {
         let grants = self.grants.clone();
         let principal = actor.clone();
         let client_id = key.clone();
+        let expected = m.get("expectedOrigin").cloned();
         let (agent, new, pending) = self
             .db
             .call(move |db| {
                 let id = &before.id;
                 let agent = db.agent(id)?;
                 if !db.has_message_receipt(&key)? {
+                    if let Some(origin) = &expected {
+                        let workspace = db.workspace(&agent.workspace_id)?;
+                        ensure!(
+                            !agent.archived
+                                && !workspace.archived
+                                && origin["provider"] == agent.provider
+                                && origin["workspaceId"] == workspace.id
+                                && origin["cwd"] == workspace.cwd,
+                            "the provider or workspace changed; review the draft before sending"
+                        );
+                    }
                     db.queue_revision(id)?;
                     ensure!(
                         queued || matches!(agent.status.as_str(), "idle" | "error"),
@@ -214,7 +226,7 @@ impl Host {
     // The worker dispatch gate remains held across preflight, claim and rebind.
     // Never consult a provider or wait for discovery on the SQLite actor.
     pub(super) async fn authorized_claim(
-        &self,
+        self: &Arc<Self>,
         id: &str,
         worker: &Worker,
     ) -> Result<
@@ -226,17 +238,28 @@ impl Host {
     > {
         let aid = id.to_owned();
         let grants = self.grants.clone();
+        let queue_host = Arc::clone(self);
         let Some((head, authority, current)) = self
             .db
             .call(move |db| {
-                let Some(head) = db.next_dispatch(&aid)? else {
-                    return Ok(None);
-                };
-                let actor = grants
-                    .take(&aid, &head.id)
-                    .context("queued prompt requires fresh authorization")?;
-                let current = db.agent(&aid)?;
-                Ok(Some((head, actor, current)))
+                loop {
+                    let Some(head) = db.next_dispatch(&aid)? else {
+                        return Ok(None);
+                    };
+                    let actor = grants.take(&aid, &head.id);
+                    if pilsner_storage::swarm_queue_message(&head.id)
+                        && actor
+                            .as_ref()
+                            .is_none_or(|authority| authority.swarm.is_none())
+                    {
+                        db.update_pending(&aid, &head.id, "remove", None)?;
+                        queue_host.queue_changed(&aid);
+                        continue;
+                    }
+                    let actor = actor.context("queued prompt requires fresh authorization")?;
+                    let current = db.agent(&aid)?;
+                    return Ok(Some((head, actor, current)));
+                }
             })
             .await?
         else {
@@ -244,10 +267,13 @@ impl Host {
         };
         let actor = authority.principal;
         let delegation = authority.delegation;
-        let mode_revision = if head
-            .target
-            .as_ref()
-            .is_some_and(|t| t["sessionModeOnly"] == true)
+        let swarm = authority.swarm;
+        let is_swarm = swarm.is_some();
+        let mode_revision = if is_swarm
+            || head
+                .target
+                .as_ref()
+                .is_some_and(|t| t["sessionModeOnly"] == true)
         {
             Some(self.config.read().await.launch_revision.clone())
         } else {
@@ -267,14 +293,20 @@ impl Host {
             let effective = scope(&current, &template);
             (template, effective)
         };
-        if delegation.is_none()
+        if !is_swarm
+            && delegation.is_none()
             && !head.attributed
             && self.delegation_local(&actor)
             && head.target.is_none()
         {
             let scopes = self.child_delegations.targets(&current);
-            if !scopes.is_empty() {
-                let (token, launch) = self.child_launches.issue(&current, scopes);
+            let workspace = current.workspace_id.clone();
+            let parent_review = self
+                .db
+                .call(move |db| db.swarm_parent_review_enabled(&workspace))
+                .await?;
+            if !scopes.is_empty() || parent_review {
+                let (token, launch) = self.child_launches.issue(&current, scopes, parent_review);
                 template = self.launch_settings(&current, Some(&token)).await?.0;
                 delegation_launch = Some(launch);
             }
@@ -296,24 +328,77 @@ impl Host {
             None
         };
         let child_delegations = self.child_delegations.clone();
+        let host = Arc::clone(self);
+        let adapter = template.provider;
+        // Rebinding does not launch a provider. Refuse a swarm entry before
+        // claiming it if rebinding would discard existing native jobs.
+        if is_swarm {
+            template.retain_native_background = false;
+        }
+        let swarm_bound = if is_swarm {
+            worker
+                .runtime
+                .rebind_idle_preserving_jobs(template.clone())
+                .await
+                .is_ok()
+        } else {
+            true
+        };
         let claim = self
             .db
             .call(move |db| {
-                principal.check(policy.as_ref(), "agent.turn", &checked)?;
-                if let Some((grant, child)) = delegation {
+                if let Some(grant) = swarm {
+                    if db
+                        .next_dispatch(&aid)?
+                        .is_none_or(|pending| pending.id != head.id)
+                    {
+                        return Ok(None);
+                    }
+                    if !swarm_bound
+                        || grant
+                            .validate(db, &host, &principal, &aid, adapter)
+                            .and_then(|_| principal.check(policy.as_ref(), "agent.turn", &checked))
+                            .is_err()
+                    {
+                        db.update_pending(&aid, &head.id, "remove", None)?;
+                        host.queue_changed(&aid);
+                        return Ok(None);
+                    }
+                    db.claim_swarm_turn(&aid, &head.id)
+                } else if let Some((grant, child)) = delegation {
+                    principal.check(policy.as_ref(), "agent.turn", &checked)?;
                     child_delegations.with_grant(&grant, || {
                         grant.scope.check_child(db, &child)?;
                         grant.scope.check_policy(&principal, policy.as_ref())?;
                         db.claim_delegated(&aid, &head.id)
                     })
                 } else {
+                    principal.check(policy.as_ref(), "agent.turn", &checked)?;
                     db.claim_authorized(&aid, &head.id)
                 }
             })
             .await?;
         drop(settings);
-        let Some(claim) = claim else { return Ok(None) };
-        worker.runtime.rebind_idle(template).await?;
+        let Some(claim) = claim else {
+            if is_swarm {
+                worker.wake.notify_one();
+            }
+            return Ok(None);
+        };
+        // Cross-turn provider processes carry local owner context. A delegated
+        // or remote caller always gets a new process for its authorized turn.
+        template.retain_native_background &= !head.attributed
+            && delegation_launch.is_none()
+            && matches!(
+                actor.origin,
+                access::Origin::Local
+                    | access::Origin::ManagedLocal
+                    | access::Origin::RecoveryLocal
+            )
+            && actor.session.is_none();
+        if !is_swarm {
+            worker.runtime.rebind_idle(template).await?;
+        }
         worker.set_scope(effective);
         Ok(Some((claim, actor, delegation_launch)))
     }

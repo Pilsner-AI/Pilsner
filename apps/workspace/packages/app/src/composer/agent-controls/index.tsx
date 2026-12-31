@@ -27,6 +27,7 @@ import { useDraftProviderOptions } from "@/hooks/use-draft-provider-options";
 import {
   clearStagedProviderSwitch,
   isStagedProviderSwitchInFlight,
+  providerSwitchDraftBlocked,
   type StagedProviderSwitch,
   useStagedProviderSwitch,
   useStagedProviderSwitchStore,
@@ -376,7 +377,8 @@ function pickDesktopModel({
 
 type AgentControlsSlice = {
   provider: string;
-  cwd: string | null;
+  cwd: string;
+  workspaceId?: string;
   runtimeModelId: string | null;
   model: string | null | undefined;
   options: ProviderOptions | undefined;
@@ -397,6 +399,7 @@ function selectAgentControlsSlice(
   return {
     provider: currentAgent.provider,
     cwd: currentAgent.cwd,
+    workspaceId: currentAgent.workspaceId,
     runtimeModelId: currentAgent.runtimeInfo?.model ?? null,
     model: currentAgent.model,
     options: currentAgent.options,
@@ -1038,17 +1041,6 @@ function useAgentOptionControls(
   );
 }
 
-function resolveActiveStagedSwitch(
-  supportsProviderSwitching: boolean,
-  rawStagedSwitch: StagedProviderSwitch | null,
-  liveProvider: string | undefined,
-): StagedProviderSwitch | null {
-  if (!supportsProviderSwitching || !rawStagedSwitch || !liveProvider) {
-    return null;
-  }
-  return rawStagedSwitch.provider !== liveProvider ? rawStagedSwitch : null;
-}
-
 function resolveDraftTargetModelId(
   modelId: string,
   preferredModel: string | undefined,
@@ -1196,11 +1188,10 @@ export const AgentControls = memo(function AgentControls({
     (state) => state.sessions[serverId]?.serverInfo?.features?.providerSwitching === true,
   );
   const rawStagedSwitch = useStagedProviderSwitch(serverId, agentId);
-  const activeStagedSwitch = resolveActiveStagedSwitch(
-    supportsProviderSwitching,
-    rawStagedSwitch,
-    agent?.provider,
-  );
+  const activeStagedSwitch = providerSwitchDraftBlocked(rawStagedSwitch, {
+    supportsSwitching: supportsProviderSwitching,
+    agent,
+  }) ? null : rawStagedSwitch;
   const toast = useToast();
   const liveModeControl = useLiveAgentModeControl(serverId, agentId);
 
@@ -1397,7 +1388,7 @@ export const AgentControls = memo(function AgentControls({
 
   const handleSelectProviderAndModel = useCallback(
     (nextProvider: string, modelId: string) => {
-      if (!agentProvider) return;
+      if (!agent || !agentProvider) return;
       if (nextProvider === agentProvider && !isStagedProviderSwitchInFlight(serverId, agentId)) {
         clearStagedProviderSwitch(serverId, agentId);
         const liveModelId = agent?.runtimeModelId ?? agent?.model ?? null;
@@ -1410,17 +1401,19 @@ export const AgentControls = memo(function AgentControls({
       useStagedProviderSwitchStore.getState().stage(
         serverId,
         agentId,
-        buildStagedProviderSwitchDraft({
-          nextProvider,
-          modelId,
-          snapshotEntries,
-          providerPreferences: preferences.providerPreferences,
-        }),
+        {
+          ...buildStagedProviderSwitchDraft({
+            nextProvider,
+            modelId,
+            snapshotEntries,
+            providerPreferences: preferences.providerPreferences,
+          }),
+          origin: { provider: agent.provider, cwd: agent.cwd, workspaceId: agent.workspaceId },
+        },
       );
     },
     [
-      agent?.model,
-      agent?.runtimeModelId,
+      agent,
       agentId,
       agentProvider,
       applyLiveModel,
@@ -1444,7 +1437,7 @@ export const AgentControls = memo(function AgentControls({
 
   const handleStageAgentProfileSwitch = useCallback(
     (resolved: MaterializedAgentProfile) => {
-      if (!supportsProviderSwitching) return;
+      if (!supportsProviderSwitching || !agent) return;
       const nextEntry = resolveProviderSnapshotEntry(snapshotEntries, resolved.provider);
       const modeIds = resolveSnapshotModeIds(nextEntry);
       const validModeId =
@@ -1457,13 +1450,14 @@ export const AgentControls = memo(function AgentControls({
         modeId: validModeId,
         thinkingOptionId: resolved.thinkingOptionId ?? null,
         providerOptions: resolved.options ? { ...resolved.options } : {},
+        origin: { provider: agent.provider, cwd: agent.cwd, workspaceId: agent.workspaceId },
       });
       stagedDraftOptions.applyProfile({
         provider: resolved.provider,
         options: resolved.options ?? {},
       });
     },
-    [agentId, serverId, snapshotEntries, stagedDraftOptions, supportsProviderSwitching],
+    [agent, agentId, serverId, snapshotEntries, stagedDraftOptions, supportsProviderSwitching],
   );
 
   const handleClearStagedSwitchOnProfile = useCallback(() => {

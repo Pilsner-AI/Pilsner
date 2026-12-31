@@ -34,7 +34,7 @@ pub(crate) fn check_sync_row(row: &Row<'_>, count: usize, bytes: &mut usize) -> 
 #[derive(Clone, Default, Serialize)]
 pub struct TerminalPriorities {
     workspaces: BTreeMap<String, (u8, Option<u64>, u32)>,
-    native_jobs: BTreeMap<String, (u64, u32)>,
+    native_jobs: BTreeMap<String, (u64, u32, bool)>,
 }
 
 impl TerminalPriorities {
@@ -69,10 +69,19 @@ impl TerminalPriorities {
     }
 
     pub fn add_agent_waits(&mut self, agent_id: &str, at: u64, count: u32) {
+        self.agent_jobs(agent_id, at, count, false);
+    }
+
+    pub fn add_agent_background_processes(&mut self, agent_id: &str, at: u64, count: u32) {
+        self.agent_jobs(agent_id, at, count, true);
+    }
+
+    fn agent_jobs(&mut self, agent_id: &str, at: u64, count: u32, running: bool) {
         if count > 0 {
             let item = self.native_jobs.entry(agent_id.to_owned()).or_default();
             item.0 = item.0.max(at);
             item.1 = item.1.saturating_add(count);
+            item.2 |= running;
         }
     }
 }
@@ -264,6 +273,7 @@ const BASE: &str = "
          ),
          native_waits AS MATERIALIZED (
             SELECT a.workspace_id, sum(json_extract(n.value,'$[1]')) AS total,
+                   max(json_extract(n.value,'$[2]')) AS running,
                    strftime('%Y-%m-%dT%H:%M:%fZ',max(json_extract(n.value,'$[0]'))/1000.0,'unixepoch') AS changed_at
             FROM json_each(?8,'$.native_jobs') n JOIN agents a ON a.id=n.key
                 JOIN workspaces w ON w.id=a.workspace_id
@@ -298,7 +308,7 @@ const BASE: &str = "
                 FROM agents a WHERE a.workspace_id=w.id AND a.archived=0 AND a.internal=0
                      AND (w.background OR NOT a.background)
                 UNION ALL SELECT t.priority,t.changed_at WHERE t.priority IS NOT NULL
-                UNION ALL SELECT 3,n.changed_at WHERE n.total IS NOT NULL
+                UNION ALL SELECT CASE WHEN n.running THEN 2 ELSE 3 END,n.changed_at WHERE n.total IS NOT NULL
             ) ORDER BY priority,changed_at DESC LIMIT 1) AS winner,
            lower(w.name) AS name_sort, lower(w.project_id) AS project_sort,p.custom_name AS project_override,
            p.custom_icon_revision, coalesce(h.total,0) AS heartbeat_count,

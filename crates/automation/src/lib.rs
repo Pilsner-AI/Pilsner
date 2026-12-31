@@ -4,12 +4,20 @@ mod cadence;
 mod edits;
 mod heartbeats;
 mod history;
+mod hub_swarms;
+mod hub_workflow_outcomes;
+mod schema_legacy;
+pub use hub_swarms::{HubSwarmRequest, HubSwarmReservation};
+pub use hub_workflow_outcomes::HubWorkflowOutcome;
 pub mod imports;
 pub mod local_cli;
 pub use cadence::interval_cron;
 pub use edits::NewAgentEdit;
 pub use heartbeats::BackgroundHeartbeat;
-pub use history::{Invocation, Limits, Run};
+pub use history::{
+    HubExperimentInvocation, Invocation, Limits, Run, hub_experiment_key,
+    scheduled_experiment_run_id,
+};
 
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
@@ -27,7 +35,8 @@ use std::{
 };
 use uuid::Uuid;
 
-const SCHEMA_VERSION: i64 = 5;
+const SCHEMA_VERSION: i64 = 10;
+const SWARM_DISPATCH: &str = "swarm.schedule.dispatch";
 const MAX_JOBS: i64 = 1000;
 const MISSED_AFTER: i64 = 15;
 
@@ -85,6 +94,18 @@ impl Trigger {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Target {
+    Swarm {
+        swarm_id: String,
+        workspace_id: String,
+        target_host_id: String,
+        policy_revision: i64,
+        definition_digest: String,
+    },
+    Experiment {
+        experiment_id: String,
+        workspace_id: String,
+        target_host_id: String,
+    },
     Agent {
         id: String,
     },
@@ -121,15 +142,63 @@ impl Spec {
         fn nonempty(s: &str, max: usize) -> bool {
             !s.trim().is_empty() && s.len() <= max && !s.contains('\0')
         }
+        let name_limit = if matches!(self.target, Target::Swarm { .. }) {
+            256
+        } else {
+            128
+        };
         ensure!(
-            nonempty(&self.name, 128) || self.name.is_empty(),
-            "invalid schedule name (128 byte limit)"
+            nonempty(&self.name, name_limit) || self.name.is_empty(),
+            "invalid schedule name ({name_limit} byte limit)"
         );
         ensure!(
-            nonempty(&self.prompt, 32 * 1024),
+            if matches!(
+                &self.target,
+                Target::Experiment { .. } | Target::Swarm { .. }
+            ) {
+                self.prompt.is_empty()
+            } else {
+                nonempty(&self.prompt, 32 * 1024)
+            },
             "invalid prompt (32 KiB limit)"
         );
         match &self.target {
+            Target::Swarm {
+                swarm_id,
+                workspace_id,
+                target_host_id,
+                policy_revision,
+                definition_digest,
+            } => {
+                ensure!(
+                    [swarm_id, workspace_id, target_host_id]
+                        .iter()
+                        .all(|id| nonempty(id, 256))
+                        && *policy_revision > 0
+                        && lower_hex(definition_digest, 64),
+                    "invalid swarm schedule target"
+                );
+                ensure!(
+                    !matches!(&self.trigger, Trigger::Heartbeat {seconds} if *seconds < 60),
+                    "swarm schedules must be at least one minute apart"
+                );
+            }
+            Target::Experiment {
+                experiment_id,
+                workspace_id,
+                target_host_id,
+            } => {
+                ensure!(
+                    [experiment_id, workspace_id, target_host_id]
+                        .iter()
+                        .all(|id| nonempty(id, 256)),
+                    "invalid experiment schedule target"
+                );
+                ensure!(
+                    !matches!(&self.trigger, Trigger::Heartbeat {seconds} if *seconds < 60),
+                    "experiment schedules must be at least one minute apart"
+                );
+            }
             Target::Agent { id } => ensure!(nonempty(id, 256), "invalid agent ID"),
             Target::Workspace {
                 id,
@@ -186,6 +255,25 @@ impl Spec {
             &self.name
         };
         match &self.target {
+            Target::Swarm {
+                swarm_id,
+                workspace_id,
+                target_host_id,
+                policy_revision,
+                definition_digest,
+            } => (
+                SWARM_DISPATCH,
+                json!({"swarmId":swarm_id,"workspaceId":workspace_id,"targetHostId":target_host_id,
+                    "policyRevision":policy_revision,"definitionDigest":definition_digest}),
+            ),
+            Target::Experiment {
+                experiment_id,
+                workspace_id,
+                target_host_id,
+            } => (
+                "experiment.schedule.dispatch",
+                json!({"experimentId":experiment_id,"workspaceId":workspace_id,"targetHostId":target_host_id}),
+            ),
             Target::Agent { id } => ("agent.send", json!({"id":id,"prompt":self.prompt})),
             Target::Workspace {
                 id,
@@ -318,7 +406,7 @@ impl Store {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version: i64 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
         ensure!(
-            version <= SCHEMA_VERSION,
+            (0..=SCHEMA_VERSION).contains(&version),
             "automation database requires a newer version"
         );
         if (1..SCHEMA_VERSION).contains(&version) {
@@ -326,38 +414,21 @@ impl Store {
                 .context("could not preserve automation ledger before upgrading")?;
         }
         if version == 0 {
-            tx.execute_batch(
-                "CREATE TABLE schedules(
-                    id TEXT PRIMARY KEY, spec TEXT NOT NULL, enabled INTEGER NOT NULL,
-                    next_at INTEGER, last_run TEXT, last_status TEXT, last_attempt_at INTEGER
-                 );
-                 CREATE INDEX schedules_next ON schedules(enabled,next_at,id);
-                 PRAGMA user_version=1;",
+            let empty: bool = tx.query_row(
+                "SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*')",
+                [],
+                |row| row.get(0),
             )?;
+            ensure!(empty, "unversioned automation database is not empty");
+            tx.execute_batch(include_str!("schema-v10.sql"))?;
+        } else if version < SCHEMA_VERSION {
+            schema_legacy::upgrade(&tx, version)?;
         }
-        if version < 2 {
-            tx.execute_batch(
-                "CREATE TABLE imported_schedules(
-                   host_id TEXT NOT NULL, source_id TEXT NOT NULL, review_key TEXT NOT NULL,
-                   schedule_id TEXT NOT NULL UNIQUE, PRIMARY KEY(host_id,source_id)
-                 );
-                 PRAGMA user_version=2;",
-            )?;
-        }
-        if version < 3 {
-            tx.execute_batch(include_str!("003-history.sql"))?;
-        }
-        if version < 4 {
-            tx.execute_batch(
-                "CREATE TABLE schedule_edit_receipts(
-                    request_key TEXT PRIMARY KEY, digest BLOB NOT NULL
-                 );
-                 PRAGMA user_version=4;",
-            )?;
-        }
-        if version < 5 {
-            tx.execute_batch(include_str!("005-heartbeats.sql"))?;
-        }
+        ensure!(
+            tx.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?
+                == SCHEMA_VERSION,
+            "incomplete automation schema initialization"
+        );
         tx.commit()?;
         Ok(Self { db, dir })
     }
@@ -452,6 +523,28 @@ impl Store {
             "invalid schedule name (128 byte limit)"
         );
         spec.validate()?;
+        if matches!(&spec.target, Target::Experiment { .. }) {
+            ensure!(
+                requested_limits
+                    .resolve(now)?
+                    .max_runs
+                    .is_some_and(|limit| (1..=32).contains(&limit)),
+                "experiment schedules require 1 to 32 invocations"
+            );
+        }
+        if matches!(&spec.target, Target::Swarm { .. }) {
+            let limits = requested_limits.resolve(now)?;
+            ensure!(
+                limits
+                    .max_runs
+                    .is_some_and(|limit| (1..=32).contains(&limit)),
+                "swarm schedules require 1 to 32 invocations"
+            );
+            ensure!(
+                limits.expires_at.is_some(),
+                "swarm schedules require a deadline"
+            );
+        }
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -484,6 +577,15 @@ impl Store {
         }
         let limits = requested_limits.resolve(now)?;
         limits.validate(now)?;
+        if matches!(spec.target, Target::Swarm { .. }) {
+            let first = spec.trigger.next(now)?;
+            ensure!(
+                limits
+                    .expires_at
+                    .is_some_and(|end| first < end && end <= now.saturating_add(30 * 86400)),
+                "Swarm schedules must expire after the first run and within 30 days"
+            );
+        }
         if let Some(current) = existing {
             if let (Trigger::Cron { expression }, Trigger::ZonedCron { timezone, .. }) =
                 (&spec.trigger, current.spec.trigger)
@@ -560,6 +662,14 @@ impl Store {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let mut schedule = get(&tx, id)?;
+        ensure!(
+            !matches!(schedule.spec.target, Target::Experiment { .. }),
+            "experiment schedules cannot be edited"
+        );
+        ensure!(
+            !matches!(schedule.spec.target, Target::Swarm { .. }),
+            "swarm schedules cannot be edited"
+        );
         ensure!(!schedule.enabled, "pause the schedule before editing");
         if let Some(name) = name {
             ensure!(
@@ -652,7 +762,7 @@ impl Store {
             .truncate(false)
             .open(path)?;
         lock.try_lock()
-            .map_err(|e| anyhow::anyhow!("{filename}: {e}"))?;
+            .with_context(|| format!("Cannot acquire {filename}"))?;
         Ok(ScheduleLock(lock))
     }
 
@@ -695,18 +805,63 @@ impl Store {
     }
 
     pub async fn tick(&mut self, cli: &LocalCli, now: i64) -> Result<Option<Receipt>> {
-        let _dispatch = match self.lock("dispatch.lock") {
-            Ok(lock) => lock,
-            Err(error) => return Err(error),
+        let Some(run) = self.begin_due(now, None)? else {
+            return Ok(None);
         };
+        self.dispatch(cli, &run.schedule, run.key, run.dispatch_token.as_deref())
+            .await
+            .map(Some)
+    }
+
+    /// The embedded host only services Swarms. Existing prompts and Research
+    /// jobs remain with the standalone scheduler. Never migrate an idle home.
+    pub fn due_swarm(home: &Path, started: i64, now: i64) -> Result<Option<(Self, Invocation)>> {
+        let dir = home.join("automation");
+        let path = dir.join("schedules.db");
+        if !dir.symlink_metadata().is_ok_and(|m| m.is_dir())
+            || !path.symlink_metadata().is_ok_and(|m| m.is_file())
+        {
+            return Ok(None);
+        }
+        let db = Connection::open_with_flags(
+            &path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        db.busy_timeout(Duration::from_millis(250))?;
+        db.pragma_update(None, "trusted_schema", false)?;
+        let version = db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?;
+        if !(7..=SCHEMA_VERSION).contains(&version) {
+            return Ok(None);
+        }
+        let due: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM schedules WHERE enabled=1 AND next_at<=?1
+             AND json_extract(spec,'$.target.kind')='swarm')",
+            [now],
+            |row| row.get(0),
+        )?;
+        if !due {
+            return Ok(None);
+        }
+        drop(db);
+        let mut store = Self::open(home)?;
+        Ok(store.begin_due(now, Some(started))?.map(|run| (store, run)))
+    }
+
+    fn begin_due(&mut self, now: i64, swarm_since: Option<i64>) -> Result<Option<Invocation>> {
+        let lock = self.lock("dispatch.lock")?;
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         mark_uncertain(&tx)?;
-        let id = tx.query_row(
-            "SELECT id FROM schedules WHERE enabled=1 AND next_at<=?1 ORDER BY next_at,id LIMIT 1",
-            [now], |r| r.get::<_, String>(0)
-        ).optional()?;
+        let id = tx
+            .query_row(
+                "SELECT id FROM schedules WHERE enabled=1 AND next_at<=?1
+             AND (?2 IS NULL OR json_extract(spec,'$.target.kind')='swarm')
+             ORDER BY next_at,id LIMIT 1",
+                params![now, swarm_since],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?;
         let Some(id) = id else {
             tx.commit()?;
             return Ok(None);
@@ -720,7 +875,8 @@ impl Store {
             tx.commit()?;
             return Ok(None);
         }
-        let missed = job.next_at.context("due schedule missing next time")? < now - MISSED_AFTER;
+        let due = job.next_at.context("due schedule missing next time")?;
+        let missed = due < now - MISSED_AFTER || swarm_since.is_some_and(|started| due <= started);
         tx.execute(
             "UPDATE schedules SET next_at=?1 WHERE id=?2",
             params![job.spec.trigger.next(now)?, id],
@@ -736,11 +892,15 @@ impl Store {
             job.next_at.context("due schedule missing next time")?,
             now,
             &key,
+            Reservation::Local(token.as_deref()),
         )?;
         tx.commit()?;
-        self.dispatch(cli, &job, key, token.as_deref())
-            .await
-            .map(Some)
+        Ok(Some(Invocation {
+            schedule: job,
+            key,
+            dispatch_token: token,
+            _lock: lock,
+        }))
     }
 
     async fn dispatch(
@@ -776,9 +936,16 @@ impl Store {
     }
 }
 
+fn lower_hex(value: &str, len: usize) -> bool {
+    value.len() == len
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 fn mark_uncertain(tx: &Connection) -> Result<()> {
     tx.execute(
-        "UPDATE schedule_runs SET status='unknown' WHERE status='started'",
+        "UPDATE schedule_runs SET status='unknown',swarm_dispatch_token_hash=NULL WHERE status='started'",
         [],
     )?;
     tx.execute(
@@ -788,10 +955,35 @@ fn mark_uncertain(tx: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn reserve(tx: &Connection, schedule: &Schedule, due: i64, now: i64, key: &str) -> Result<()> {
+enum Reservation<'a> {
+    Local(Option<&'a str>),
+    Hub,
+}
+
+fn reserve(
+    tx: &Connection,
+    schedule: &Schedule,
+    due: i64,
+    now: i64,
+    key: &str,
+    source: Reservation<'_>,
+) -> Result<()> {
     ensure!(!schedule.completed(now), "schedule has completed");
+    let swarm_token = if let Reservation::Local(token) = source
+        && matches!(schedule.spec.target, Target::Swarm { .. })
+    {
+        Some(history::token_hash(
+            token.context("missing swarm dispatch token")?,
+        ))
+    } else {
+        None
+    };
     let id = &schedule.id;
-    tx.execute("INSERT INTO schedule_runs(invocation,schedule_id,scheduled_for,started,status) VALUES(?1,?2,?3,?4,'started')",params![key,id,due,now])?;
+    tx.execute(
+        "INSERT INTO schedule_runs(invocation,schedule_id,scheduled_for,started,status,swarm_dispatch_token_hash)
+         VALUES(?1,?2,?3,?4,'started',?5)",
+        params![key, id, due, now, swarm_token],
+    )?;
     tx.execute(
         "UPDATE schedules SET last_run=?1,last_status='started',last_attempt_at=?2,updated_at=?2,run_count=run_count+1,
          enabled=CASE WHEN run_count+1>=max_runs THEN 0 ELSE enabled END,

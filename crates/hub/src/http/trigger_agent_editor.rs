@@ -16,6 +16,9 @@ pub(super) async fn edit(
     background(move || {
         s.store.require(&org, bearer(&headers)?, "configure")?;
         let original = Trigger::parse_document(&draft.yaml, None).map_err(Fault::Invalid)?;
+        if original.run.fixed_schedule() {
+            return Err(Fault::Invalid("Fixed schedule triggers do not run an agent.".into()));
+        }
         let authored = original.run.agent.static_agent().ok_or_else(|| {
             Fault::Invalid("Edit named agent choices in YAML.".into())
         })?;

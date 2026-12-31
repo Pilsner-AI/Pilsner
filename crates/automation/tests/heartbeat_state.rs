@@ -167,6 +167,10 @@ fn v4_ledger(home: &TempDir) -> anyhow::Result<String> {
          ALTER TABLE schedules DROP COLUMN heartbeat_agent;
          ALTER TABLE schedules DROP COLUMN heartbeat_name;
          ALTER TABLE schedules DROP COLUMN heartbeat_generation;
+         ALTER TABLE schedule_runs DROP COLUMN experiment_run_id;
+         ALTER TABLE schedule_runs DROP COLUMN swarm_run_id;
+         ALTER TABLE schedule_runs DROP COLUMN swarm_dispatch_token_hash;
+         DROP TABLE hub_workflow_outcomes; DROP TABLE hub_swarm_reports;
          PRAGMA user_version=4;",
     )?;
     Ok(job.id)
@@ -199,7 +203,7 @@ fn reads_v4_without_upgrade_and_snapshots_before_migrating_from_wal() -> anyhow:
     let mut new = Store::open(home.path())?;
     assert_eq!(
         db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?,
-        5
+        10
     );
     assert_eq!(
         Store::active_heartbeats(home.path(), START)?.as_slice(),

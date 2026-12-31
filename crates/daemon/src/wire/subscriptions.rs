@@ -484,6 +484,9 @@ impl Subscriptions {
                 .filter_map(|(sub, agents)| agents.get(id).map(|p| (sub, p)))
         };
         if let Some(event) = ev.get("permission") {
+            if !principal.can_review_provider_requests() {
+                return Ok(());
+            }
             let provider = selected().next().map(|(_, head)| head.provider.clone());
             let resolution = event["type"] == "resolved";
             let kind = if resolution {

@@ -1,11 +1,29 @@
+// Modified for Pilsner: add explicit review actions for selected local image bytes.
 import { useOverlayRegistration, type KeyboardInputEvent } from "@/keyboard";
 import { Modal } from "@/components/ui/modal";
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Pressable, Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import X from "lucide-react-native/icons/x";
+import Copy from "lucide-react-native/icons/copy";
+import Download from "lucide-react-native/icons/download";
 import { useTranslation } from "react-i18next";
+import {
+  canReviewImage,
+  runImageReviewAction,
+  type ImageReviewAction,
+  type ImageReviewResult,
+  type ImageReviewTarget,
+} from "@/attachments/image-review";
 import type { AttachmentMetadata } from "@/attachments/types";
 import {
   type AttachmentPreviewUrl,
@@ -21,8 +39,17 @@ import { useGlobalOverlayLayer } from "@/lib/overlay-root";
 import { WindowSafeArea } from "@/window-layout";
 
 export type ImageLightboxSource =
-  | { type: "attachment"; metadata: AttachmentMetadata }
-  | { type: "uri"; uri: string; contentSize?: ViewportSize };
+  | {
+      type: "attachment";
+      metadata: AttachmentMetadata;
+      review?: ImageReviewTarget;
+    }
+  | {
+      type: "uri";
+      uri: string;
+      contentSize?: ViewportSize;
+      review?: ImageReviewTarget;
+    };
 
 interface AttachmentLightboxProps {
   source: ImageLightboxSource | null;
@@ -73,17 +100,83 @@ export function AttachmentLightbox({ source, onClose }: AttachmentLightboxProps)
     onKeyDown: handleOverlayKeyDown,
   });
 
-  const actions = useMemo(
-    () => [
-      {
-        icon: X,
-        label: t("message.attachments.closeImage"),
-        onPress: onClose,
-        testID: "attachment-lightbox-close",
-      },
-    ],
-    [onClose, t],
+  const review = source?.review;
+  const reviewable = open && !failed && url !== null && review && canReviewImage(review.metadata);
+  const activeRequest = useRef<AbortController | null>(null);
+  const [feedback, setFeedback] = useState<{
+    source: ImageLightboxSource;
+    action: ImageReviewAction;
+    result: ImageReviewResult | "pending";
+  } | null>(null);
+  useLayoutEffect(() => {
+    if (!open) return;
+    return () => {
+      activeRequest.current?.abort();
+      activeRequest.current = null;
+    };
+  }, [open, source, url, failed]);
+
+  const runReview = useCallback(
+    (action: ImageReviewAction) => {
+      if (!source || !review || !reviewable || activeRequest.current) return;
+      const controller = new AbortController();
+      activeRequest.current = controller;
+      setFeedback({ source, action, result: "pending" });
+      void runImageReviewAction(
+        action,
+        review,
+        controller.signal,
+        () => activeRequest.current === controller,
+      ).then((result) => {
+        if (activeRequest.current !== controller) return;
+        activeRequest.current = null;
+        setFeedback({ source, action, result });
+      });
+    },
+    [source, review, reviewable],
   );
+
+  const actions = [
+    ...(reviewable
+      ? [
+          {
+            icon: Copy,
+            label: t("message.attachments.copyImage"),
+            onPress: () => runReview("copy"),
+            testID: "attachment-lightbox-copy",
+          },
+          {
+            icon: Download,
+            label: t("message.attachments.saveImage"),
+            onPress: () => runReview("save"),
+            testID: "attachment-lightbox-save",
+          },
+        ]
+      : []),
+    {
+      icon: X,
+      label: t("message.attachments.closeImage"),
+      onPress: onClose,
+      testID: "attachment-lightbox-close",
+    },
+  ];
+  const status = feedback?.source === source ? feedback : null;
+  const statusText =
+    status?.result === "unavailable"
+      ? t("message.attachments.imageReviewUnavailable")
+      : status?.result === "unsupported"
+      ? status.action === "copy"
+        ? t("message.attachments.imageCopyUnsupported")
+        : t("message.attachments.imageSaveUnsupported")
+      : status?.result === "failed"
+      ? status.action === "copy"
+        ? t("message.attachments.imageCopyFailed")
+        : t("message.attachments.imageSaveFailed")
+      : status?.result === "done"
+      ? status.action === "copy"
+        ? t("message.attachments.imageCopied")
+        : t("message.attachments.imageSaved")
+      : null;
 
   const handleImageError = useCallback(() => setErrored(true), []);
 
@@ -123,6 +216,13 @@ export function AttachmentLightbox({ source, onClose }: AttachmentLightboxProps)
                     testID="attachment-lightbox"
                     uri={url}
                   />
+                ) : null}
+                {statusText ? (
+                  <View pointerEvents="none" style={styles.feedback}>
+                    <Text accessibilityRole="alert" style={styles.errorText}>
+                      {statusText}
+                    </Text>
+                  </View>
                 ) : null}
               </LightboxImageArea>
             </View>
@@ -186,6 +286,14 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     width: "100%",
     alignSelf: "center",
+  },
+  feedback: {
+    position: "absolute",
+    bottom: theme.spacing[4],
+    maxWidth: "90%",
+    padding: theme.spacing[2],
+    borderRadius: theme.borderRadius.md,
+    backgroundColor: theme.colors.surface2,
   },
   errorText: {
     color: theme.colors.foregroundMuted,

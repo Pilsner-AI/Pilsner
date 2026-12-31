@@ -13,6 +13,10 @@ serde_json.workspace = true
 rusqlite.workspace = true
 sha2.workspace = true
 base16ct.workspace = true
+ed25519-dalek = "3.0.0"
 pilsner-domain = {path="../domain"}
 pilsner-client-engine = {path="../client-engine"}
 tempfile.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }

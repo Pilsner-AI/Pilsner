@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { View, Text, type PressableStateCallbackType } from "react-native";
+import { View, Text, TextInput, type PressableStateCallbackType } from "react-native";
 import { useIsFocused } from "expo-router/react-navigation";
 import MoreHorizontal from "lucide-react-native/icons/ellipsis";
 import Pencil from "lucide-react-native/icons/pencil";
@@ -22,6 +22,7 @@ import { usePluginShortcutSections } from "@/plugins/shortcuts";
 import { useInstalledPlugins } from "@/plugins/registry";
 import {
   buildShortcutSections,
+  filterShortcutHelpSections,
   type ShortcutRow as ShortcutRowModel,
   type ShortcutSection,
 } from "@/core-actions";
@@ -385,6 +386,9 @@ function ShortcutRow({
 export function KeyboardShortcutsSection() {
   const { t } = useTranslation();
   const hardwareKeyboardPresent = useHardwareKeyboardPresent();
+  const shortcutOs = getShortcutOs();
+  const [search, setSearch] = useState("");
+  const searchInputRef = useRef<TextInput>(null);
   const [capturingBindingId, setCapturingBindingId] = useState<string | null>(null);
   const [capturedCombos, setCapturedCombos] = useState<string[]>([]);
   const [heldModifiers, setHeldModifiers] = useState<string | null>(null);
@@ -409,8 +413,12 @@ export function KeyboardShortcutsSection() {
     [bindings, pluginSections, t],
   );
   const menuNames = useMemo(
-    () => menuNamesByRow(sections.flatMap(rowsOfSection), getShortcutOs()),
-    [sections],
+    () => menuNamesByRow(sections.flatMap(rowsOfSection), shortcutOs),
+    [sections, shortcutOs],
+  );
+  const visibleSections = useMemo(
+    () => filterShortcutHelpSections({ sections, query: search, shortcutOs }),
+    [sections, search, shortcutOs],
   );
   const capturingBinding = findBinding(bindings, capturingBindingId);
   const labelForAction = useMemo(() => actionLabeler(sections, actions), [sections, actions]);
@@ -520,19 +528,56 @@ export function KeyboardShortcutsSection() {
   if (!hardwareKeyboardPresent) return null;
 
   const resetAllButton = hasOverrides ? (
-    <Button variant="ghost" onPress={handleResetAll}>
+    <Button variant="ghost" onPress={handleResetAll} disabled={capturing}>
       {t("settings.shortcuts.actions.resetAll")}
     </Button>
   ) : undefined;
 
   return (
     <>
-      {sections.map(function (section, sectionIndex) {
+      <SettingsSection title={t("settings.shortcuts.dialogTitle")} trailing={resetAllButton}>
+        <View style={styles.searchRow}>
+          <TextInput
+            ref={searchInputRef}
+            value={search}
+            onChangeText={setSearch}
+            placeholder={t("settings.shortcuts.searchPlaceholder")}
+            accessibilityLabel={t("settings.shortcuts.searchPlaceholder")}
+            autoCapitalize="none"
+            autoCorrect={false}
+            editable={!capturing}
+            testID="shortcut-search"
+            style={styles.searchInput}
+          />
+          {search ? (
+            <Button
+              variant="ghost"
+              accessibilityLabel={t("shell.commandCenter.clearSearch")}
+              onPress={() => {
+                searchInputRef.current?.focus();
+                setSearch("");
+              }}
+              disabled={capturing}
+            >
+              {t("shell.commandCenter.clearSearch")}
+            </Button>
+          ) : null}
+        </View>
+        <Text
+          role="status"
+          accessibilityLiveRegion="polite"
+          style={styles.searchStatus}
+        >
+          {search.trim() && visibleSections.length === 0
+            ? t("common.empty.noResults")
+            : null}
+        </Text>
+      </SettingsSection>
+      {visibleSections.map(function (section) {
         return (
           <SettingsSection
             key={section.id}
             title={section.title}
-            trailing={sectionIndex === 0 ? resetAllButton : undefined}
           >
             <SettingsCard>
               {section.rows.map(function (row) {
@@ -579,6 +624,27 @@ export function KeyboardShortcutsSection() {
 }
 
 const styles = StyleSheet.create((theme) => ({
+  searchRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[2],
+  },
+  searchInput: {
+    flex: 1,
+    minWidth: 0,
+    color: theme.colors.foreground,
+    backgroundColor: theme.colors.surface1,
+    borderColor: theme.colors.border,
+    borderWidth: theme.borderWidth[1],
+    borderRadius: theme.borderRadius.lg,
+    fontSize: theme.fontSize.base,
+    paddingHorizontal: theme.spacing[3],
+    paddingVertical: theme.spacing[2],
+  },
+  searchStatus: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.base,
+  },
   rowCapturing: {
     backgroundColor: theme.colors.surface2,
   },

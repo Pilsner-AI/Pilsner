@@ -670,6 +670,789 @@ fn test_conn(service: Service, connection: &str, endpoint: String) -> Connection
     }
 }
 
+#[test]
+fn sqlite_typed_workflow_notices_are_subscribed_scoped_and_durable() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("hub.sqlite");
+    typed_workflow_notices(|| Store::open(&path, BOOTSTRAP).unwrap());
+}
+
+#[test]
+#[ignore = "requires an isolated PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
+fn postgres_typed_workflow_notices_are_subscribed_scoped_and_durable() {
+    let dsn = std::env::var("PILSNER_TEST_POSTGRES_URL").expect("set isolated database URL");
+    typed_workflow_notices(|| Store::open_postgres(&dsn, BOOTSTRAP).unwrap());
+}
+
+fn typed_workflow_notices(open: impl Fn() -> Store) {
+    use crate::store::{
+        ClaimFeatures, Fault, ReplyReconciliation, workflow_notices::ReconcileNotice,
+    };
+    use pilsner_domain::hub_outcome::{
+        NoticeReport, OutcomeReport, WorkflowNotice, WorkflowOutcome,
+    };
+    let hub = open();
+    let org = format!("notice-{}", Uuid::new_v4().simple());
+    hub.create_org(&org, "Fixture").unwrap();
+    let worker = hub
+        .enroll(&org, "worker", ["workspace".into()].into())
+        .unwrap();
+    let schedule = format!("sch_{}", Uuid::new_v4().simple());
+    let doc = json!({
+        "name":"measure","on":{"manual.run":{}},"run":{
+            "target":{"workspace":"workspace"}, "notify":"receiver",
+            "notify_events":["review_needed","budget_exhausted"],
+            "experiment_schedule":{"worker":worker.id,"schedule_id":schedule,
+               "experiment_id":"fixture","target_host_id":format!("srv_{}",Uuid::new_v4().simple())}
+        }
+    })
+    .to_string();
+    hub.save_trigger(&org, "measure", &doc, Some(0)).unwrap();
+    let review = hub
+        .list_triggers(&org)
+        .unwrap()
+        .remove(0)
+        .manual_research
+        .unwrap();
+    let run_id = hub
+        .dispatch_research(&org, "measure", "fixture", review)
+        .unwrap()
+        .run_ids
+        .remove(0);
+    let run = Uuid::parse_str(&run_id).unwrap();
+    let now = now_ms();
+    let local = format!("exprun_schedule_{}", "a".repeat(64));
+    let send = |db: &Store, token: &str, receipt: &str, notice, at| {
+        db.record_workflow_notice(
+            &worker.id,
+            token,
+            run,
+            NoticeReport {
+                local_run_id: receipt.into(),
+                notice,
+            },
+            at,
+        )
+    };
+    let review = WorkflowNotice::ReviewNeeded;
+    let budget = WorkflowNotice::BudgetExhausted;
+    assert!(matches!(
+        send(&hub, &worker.token, &local, review, now),
+        Err(Fault::NotFound)
+    ));
+    let job = hub
+        .claim_job(
+            &worker.id,
+            &worker.token,
+            now,
+            None,
+            ClaimFeatures {
+                experiment_schedules: vec![schedule],
+                experiment_only: true,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .unwrap();
+    hub.report(
+        &worker.id,
+        &run_id,
+        &worker.token,
+        Report {
+            lease_token: job.lease_token,
+            status: "succeeded".into(),
+            output: Some(json!({"experimentRunId":local})),
+            agent_id: None,
+            session_available: false,
+        },
+        now,
+    )
+    .unwrap();
+    assert!(matches!(
+        send(&hub, "wrong", &local, review, now),
+        Err(Fault::Unauthorized)
+    ));
+    assert!(matches!(
+        send(&hub, &worker.token, "wrong", review, now),
+        Err(Fault::Invalid(_))
+    ));
+    send(
+        &hub,
+        &worker.token,
+        &local,
+        WorkflowNotice::EvaluatorBlocked,
+        now,
+    )
+    .unwrap();
+    let other = open();
+    assert!(
+        other
+            .claim_workflow_notice(&org, "receiver", now)
+            .unwrap()
+            .is_none()
+    );
+    for db in [&hub, &other] {
+        send(db, &worker.token, &local, review, now).unwrap();
+    }
+    assert!(
+        other
+            .claim_workflow_notice(&org, "wrong", now)
+            .unwrap()
+            .is_none()
+    );
+    let notice = other
+        .claim_workflow_notice(&org, "receiver", now)
+        .unwrap()
+        .unwrap();
+    assert_eq!(notice.status, "review_needed");
+    let id = notice.reply_id.as_deref().unwrap();
+    assert_ne!(id, run_id);
+    let mut config = test_conn(
+        Service::Notification,
+        "receiver",
+        "http://127.0.0.1:1".into(),
+    );
+    config.org = org.clone();
+    let sender = ReplyWorker::configure(vec![config], |_| Some("fixture-token".into())).unwrap();
+    let request = sender.senders[0]
+        .request(&sender.client, &notice, None)
+        .unwrap()
+        .build()
+        .unwrap();
+    let body =
+        serde_json::from_slice::<Value>(request.body().unwrap().as_bytes().unwrap()).unwrap();
+    assert_eq!(
+        body,
+        json!({"event":"workflow.run.notice","version":1,"run_id":run_id,"status":"review_needed"})
+    );
+    assert_eq!(request.headers()["idempotency-key"], id);
+    assert!(hub.can_send_workflow_notice(&notice, now).unwrap());
+    assert!(
+        other
+            .claim_workflow_notice(&org, "receiver", now)
+            .unwrap()
+            .is_none()
+    );
+    hub.finish_reply(&notice, "uncertain", now).unwrap();
+    assert!(
+        open()
+            .claim_workflow_notice(&org, "receiver", now + 1)
+            .unwrap()
+            .is_none()
+    );
+    let reader = hub.issue_key(&org, vec!["activity".into()]).unwrap();
+    let scopes = vec!["activity".into(), "dispatch".into()];
+    let operator = hub.issue_key(&org, scopes.clone()).unwrap();
+    let retired = hub.issue_key(&org, scopes).unwrap();
+    hub.revoke_key(&org, &retired.id).unwrap();
+    let detail = |db: &Store, token: &str| {
+        serde_json::to_value(db.activity_run(&org, token, &run_id).unwrap()).unwrap()
+    };
+    let review_id = Uuid::parse_str(id).unwrap();
+    assert_eq!(
+        detail(&other, &reader.token)["workflow_notices"],
+        json!([{"kind":"review_needed","delivery":"uncertain","delivery_id":review_id,"attempts":1}])
+    );
+    assert_eq!(
+        detail(&other, &operator.token)["workflow_notices"][0]["reconciliation"],
+        json!({"can_retry":true})
+    );
+    let reconcile = |token: &str, kind, delivery_id, expected_attempts, action, at| {
+        other.reconcile_workflow_notice(
+            &org,
+            token,
+            run,
+            ReconcileNotice {
+                kind,
+                delivery_id,
+                expected_attempts,
+                action,
+            },
+            at,
+        )
+    };
+    let retry = ReplyReconciliation::Retry;
+    let delivered = ReplyReconciliation::Delivered;
+    assert!(matches!(
+        reconcile(&retired.token, review, review_id, 1, retry, now),
+        Err(Fault::Unauthorized)
+    ));
+    assert!(matches!(
+        reconcile(&reader.token, review, review_id, 1, retry, now),
+        Err(Fault::Forbidden)
+    ));
+    assert!(matches!(
+        reconcile(&operator.token, review, run, 1, retry, now),
+        Err(Fault::NotFound)
+    ));
+    assert!(matches!(
+        reconcile(&operator.token, budget, review_id, 1, retry, now),
+        Err(Fault::NotFound)
+    ));
+    let wrong_run = other.reconcile_workflow_notice(
+        &org,
+        &operator.token,
+        Uuid::new_v4(),
+        ReconcileNotice {
+            kind: review,
+            delivery_id: review_id,
+            expected_attempts: 1,
+            action: retry,
+        },
+        now,
+    );
+    assert!(matches!(wrong_run, Err(Fault::NotFound)));
+    assert!(matches!(
+        reconcile(&operator.token, review, review_id, 2, retry, now),
+        Err(Fault::Conflict(_))
+    ));
+    assert!(matches!(
+        reconcile(
+            &operator.token,
+            review,
+            review_id,
+            1,
+            retry,
+            now + 86_400_001
+        ),
+        Err(Fault::Conflict(_))
+    ));
+    reconcile(&operator.token, review, review_id, 1, retry, now).unwrap();
+    assert!(matches!(
+        reconcile(&operator.token, review, review_id, 1, delivered, now),
+        Err(Fault::Conflict(_))
+    ));
+    let retried = hub
+        .claim_workflow_notice(&org, "receiver", now)
+        .unwrap()
+        .unwrap();
+    assert_eq!(retried.reply_id, notice.reply_id);
+    assert_eq!(retried.attempts, 2);
+    assert_ne!(retried.generation, notice.generation);
+    hub.finish_reply(&retried, "uncertain", now).unwrap();
+    assert!(matches!(
+        reconcile(&operator.token, review, review_id, 1, retry, now),
+        Err(Fault::Conflict(_))
+    ));
+    hub.record_workflow_outcome(
+        &worker.id,
+        &worker.token,
+        run,
+        OutcomeReport {
+            local_run_id: local.clone(),
+            outcome: WorkflowOutcome::Completed,
+        },
+        now,
+    )
+    .unwrap();
+    assert_eq!(
+        detail(&other, &operator.token)["workflow_notices"][0]["reconciliation"],
+        json!({"can_retry":false})
+    );
+    assert!(matches!(
+        reconcile(&operator.token, review, review_id, 2, retry, now),
+        Err(Fault::Conflict(_))
+    ));
+    reconcile(&operator.token, review, review_id, 2, delivered, now).unwrap();
+    send(&hub, &worker.token, &local, budget, now).unwrap();
+    let second = hub
+        .claim_workflow_notice(&org, "receiver", now)
+        .unwrap()
+        .unwrap();
+    let budget_id = Uuid::parse_str(second.reply_id.as_deref().unwrap()).unwrap();
+    assert_ne!(budget_id, review_id);
+    assert!(matches!(
+        send(&hub, &worker.token, &local, budget, now + 86_400_001),
+        Err(Fault::NotFound)
+    ));
+    let notices = detail(&hub, &reader.token)["workflow_notices"].clone();
+    assert_eq!(
+        notices,
+        json!([
+            {"kind":"budget_exhausted","delivery":"sending","delivery_id":budget_id,"attempts":1},
+            {"kind":"review_needed","delivery":"sent","delivery_id":review_id,"attempts":2}
+        ])
+    );
+    hub.revoke_worker(&org, &worker.id).unwrap();
+    assert!(!hub.can_send_workflow_notice(&second, now).unwrap());
+    hub.finish_reply(&second, "uncertain", now).unwrap();
+    assert_eq!(
+        detail(&other, &operator.token)["workflow_notices"][0]["reconciliation"],
+        json!({"can_retry":false})
+    );
+    assert!(matches!(
+        reconcile(&operator.token, budget, budget_id, 1, retry, now),
+        Err(Fault::Conflict(_))
+    ));
+    assert!(matches!(
+        send(&other, &worker.token, &local, budget, now),
+        Err(Fault::Unauthorized)
+    ));
+}
+
+#[tokio::test]
+async fn sqlite_fixed_dispatch_notifications_are_minimal_durable_deduplicated_and_revocable() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("hub.sqlite");
+    fixed_dispatch_notification_journey(|| Store::open(&path, BOOTSTRAP).unwrap()).await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL database and PILSNER_TEST_POSTGRES_URL"]
+async fn postgres_fixed_dispatch_notifications_are_minimal_durable_deduplicated_and_revocable() {
+    let dsn = std::env::var("PILSNER_TEST_POSTGRES_URL").expect("set isolated database URL");
+    fixed_dispatch_notification_journey(|| Store::open_postgres(&dsn, BOOTSTRAP).unwrap()).await;
+}
+
+async fn fixed_dispatch_notification_journey(open: impl Fn() -> Store) {
+    use crate::{
+        model::Trigger,
+        store::{ReplyReconciliation, swarm_schedule::Claim},
+    };
+    use pilsner_domain::swarm::HubSwarmSchedule;
+
+    let hub = open();
+    hub.create_org("demo", "Fixture").unwrap();
+    let enrolled = hub
+        .enroll("demo", "scheduler", ["fixture".into()].into())
+        .unwrap();
+    let target = HubSwarmSchedule {
+        worker: Uuid::parse_str(&enrolled.id).unwrap(),
+        schedule_id: format!("sch_{}", "a".repeat(32)),
+        swarm_id: format!("swarm_{}", "b".repeat(32)),
+        target_host_id: format!("srv_{}", "c".repeat(32)),
+        policy_revision: 3,
+        definition_digest: "d".repeat(64),
+    };
+    let mut document = json!({
+        "name": "dispatch", "on": {"manual.run": {}},
+        "run": {
+            "target":{"workspace":"fixture"}, "swarm_schedule": target, "notify": "receiver",
+            "notify_events": ["budget_exhausted", "evaluator_blocked"]
+        }
+    });
+    let mut invalid = document.clone();
+    invalid["run"]["notify"] = json!("https://receiver.invalid");
+    assert!(Trigger::parse("dispatch", &invalid.to_string()).is_err());
+    hub.save_trigger("demo", "dispatch", &document.to_string(), Some(0))
+        .unwrap();
+    let dispatch = |delivery: &str| {
+        let review = hub
+            .list_triggers("demo")
+            .unwrap()
+            .into_iter()
+            .find_map(|row| row.manual_swarm)
+            .unwrap();
+        hub.dispatch_swarm("demo", "dispatch", delivery, review)
+            .unwrap()
+    };
+    let report = |revision, receipt: &str, failed: bool| {
+        let job = hub
+            .claim_swarm_schedule(
+                &enrolled.id,
+                &enrolled.token,
+                Claim {
+                    trigger: "dispatch".into(),
+                    revision,
+                    workspace: "fixture".into(),
+                    target: target.clone(),
+                },
+                now_ms(),
+            )
+            .unwrap()
+            .unwrap();
+        let job = serde_json::to_value(job).unwrap();
+        assert_eq!(job["run_id"], receipt);
+        let report = Report {
+            lease_token: job["lease_token"].as_str().unwrap().into(),
+            status: if failed { "interrupted" } else { "succeeded" }.into(),
+            output: Some(if failed {
+                json!({"reason":"Host refused the Swarm schedule"})
+            } else {
+                json!({"swarmRunId":format!("swarmrun_{}", "e".repeat(32))})
+            }),
+            agent_id: None,
+            session_available: false,
+        };
+        assert!(
+            hub.report(&enrolled.id, receipt, "wrong-key", report.clone(), now_ms())
+                .is_err()
+        );
+        for _ in 0..2 {
+            hub.report(
+                &enrolled.id,
+                receipt,
+                &enrolled.token,
+                report.clone(),
+                now_ms(),
+            )
+            .unwrap();
+        }
+    };
+    let receipt = dispatch("one");
+    let run = &receipt.run_ids[0];
+    assert_eq!(dispatch("one").run_ids, receipt.run_ids);
+    assert_eq!(reply_state(&hub, run)["reply_state"], "waiting");
+    assert!(
+        hub.claim_reply("demo", "receiver", Service::Notification, now_ms())
+            .unwrap()
+            .is_none()
+    );
+    report(1, run, false);
+    assert_eq!(reply_state(&hub, run)["reply_state"], "ready");
+    assert!(
+        hub.claim_reply("other", "receiver", Service::Notification, now_ms())
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        hub.claim_reply("demo", "wrong", Service::Notification, now_ms())
+            .unwrap()
+            .is_none()
+    );
+
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let state = seen.clone();
+    let mock = Router::new().fallback(
+        move |uri: Uri, headers: HeaderMap, Json(body): Json<Value>| {
+            let state = state.clone();
+            async move {
+                assert_eq!(uri.path(), "/notification");
+                assert_eq!(headers["authorization"], "Bearer fixture-token");
+                let mut seen = state.lock().unwrap();
+                seen.push((
+                    headers["idempotency-key"].to_str().unwrap().to_owned(),
+                    body,
+                ));
+                match seen.len() {
+                    1 => StatusCode::TOO_MANY_REQUESTS,
+                    2 | 4 => StatusCode::BAD_GATEWAY,
+                    _ => StatusCode::NO_CONTENT,
+                }
+            }
+        },
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let connection = test_conn(
+        Service::Notification,
+        "receiver",
+        format!("http://{}/notification", listener.local_addr().unwrap()),
+    );
+    let task = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+    let sender =
+        ReplyWorker::configure(vec![connection], |_| Some("fixture-token".into())).unwrap();
+    let reopened = open();
+    let now = now_ms();
+    sender
+        .tick_with_clock(&reopened, move || now)
+        .await
+        .unwrap();
+    sender
+        .tick_with_clock(&reopened, move || now + 1_999)
+        .await
+        .unwrap();
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    sender
+        .tick_with_clock(&reopened, move || now + 2_000)
+        .await
+        .unwrap();
+    sender
+        .tick_with_clock(&reopened, move || now + 5_000)
+        .await
+        .unwrap();
+    assert_eq!(seen.lock().unwrap().len(), 2);
+    assert_eq!(reply_state(&reopened, run)["reply_state"], "uncertain");
+    let reader = hub.issue_key("demo", vec!["activity".into()]).unwrap();
+    assert!(
+        hub.reconcile_reply(
+            "demo",
+            &reader.token,
+            run,
+            2,
+            ReplyReconciliation::Retry,
+            now
+        )
+        .is_err()
+    );
+    let operator = hub
+        .issue_key("demo", vec!["activity".into(), "dispatch".into()])
+        .unwrap();
+    hub.reconcile_reply(
+        "demo",
+        &operator.token,
+        run,
+        2,
+        ReplyReconciliation::Retry,
+        now,
+    )
+    .unwrap();
+    sender
+        .tick_with_clock(&reopened, move || now + 5_001)
+        .await
+        .unwrap();
+    assert_eq!(reply_state(&reopened, run)["reply_state"], "sent");
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![
+            (
+                run.clone(),
+                json!({
+                    "event":"workflow.dispatch.terminal", "version":1, "run_id":run, "status":"succeeded"
+                })
+            );
+            3
+        ]
+    );
+
+    use pilsner_domain::hub_outcome::{OutcomeReport, WorkflowKind, WorkflowOutcome};
+    let accepted = Uuid::parse_str(run).unwrap();
+    let pending = reopened
+        .pending_workflow_outcomes(&enrolled.id, &enrolled.token, None, now)
+        .unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].run_id, accepted);
+    assert_eq!(pending[0].kind, WorkflowKind::Swarm);
+    assert!(
+        reopened
+            .pending_workflow_outcomes(&enrolled.id, &enrolled.token, Some(accepted), now)
+            .unwrap()
+            .is_empty()
+    );
+    let submit = |token: &str, local: &str, result, at| {
+        reopened.record_workflow_outcome(
+            &enrolled.id,
+            token,
+            accepted,
+            OutcomeReport {
+                local_run_id: local.into(),
+                outcome: result,
+            },
+            at,
+        )
+    };
+    let local = &pending[0].local_run_id;
+    assert!(submit("wrong-token", local, WorkflowOutcome::Completed, now).is_err());
+    assert!(
+        submit(
+            &enrolled.token,
+            "wrong-run",
+            WorkflowOutcome::Completed,
+            now
+        )
+        .is_err()
+    );
+    assert!(submit(&enrolled.token, local, WorkflowOutcome::Discarded, now).is_err());
+    assert!(
+        submit(
+            &enrolled.token,
+            local,
+            WorkflowOutcome::Completed,
+            now + 86_400_001
+        )
+        .is_err()
+    );
+    for _ in 0..2 {
+        submit(&enrolled.token, local, WorkflowOutcome::Completed, now).unwrap();
+    }
+    assert!(submit(&enrolled.token, local, WorkflowOutcome::Failed, now).is_err());
+    assert!(
+        reopened
+            .pending_workflow_outcomes(&enrolled.id, &enrolled.token, None, now)
+            .unwrap()
+            .is_empty()
+    );
+    sender
+        .tick_with_clock(&reopened, move || now + 5_002)
+        .await
+        .unwrap();
+    let outcome_id = {
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 4);
+        assert_ne!(&seen[3].0, run);
+        assert_eq!(
+            seen[3].1,
+            json!({
+                "event":"workflow.run.terminal", "version":1, "run_id":run, "status":"completed"
+            })
+        );
+        Uuid::parse_str(&seen[3].0).unwrap()
+    };
+    let detail =
+        serde_json::to_value(reopened.activity_run("demo", &reader.token, run).unwrap()).unwrap();
+    assert_eq!(detail["status"], "succeeded");
+    assert_eq!(detail["workflow_outcome"]["status"], "completed");
+    assert_eq!(detail["workflow_outcome"]["delivery"], "uncertain");
+    assert_eq!(
+        detail["workflow_outcome"]["delivery_id"],
+        outcome_id.to_string()
+    );
+    assert!(detail["workflow_outcome"]["reconciliation"].is_null());
+    assert!(!detail["workflow_outcome"].to_string().contains(local));
+    assert_eq!(detail["reply_state"], "sent");
+
+    use crate::store::{Fault, workflow_outcomes::ReconcileOutcome};
+    let reconcile = |token: &str, delivery_id, expected_attempts, action, at| {
+        reopened.reconcile_workflow_outcome(
+            "demo",
+            token,
+            accepted,
+            ReconcileOutcome {
+                delivery_id,
+                expected_attempts,
+                action,
+            },
+            at,
+        )
+    };
+    let retry = ReplyReconciliation::Retry;
+    let retired = hub
+        .issue_key("demo", vec!["activity".into(), "dispatch".into()])
+        .unwrap();
+    hub.revoke_key("demo", &retired.id).unwrap();
+    assert!(matches!(
+        reconcile(&retired.token, outcome_id, 1, retry, now),
+        Err(Fault::Unauthorized)
+    ));
+    assert!(matches!(
+        reconcile(&reader.token, outcome_id, 1, retry, now),
+        Err(Fault::Forbidden)
+    ));
+    assert!(matches!(
+        reconcile(&operator.token, accepted, 1, retry, now),
+        Err(Fault::NotFound)
+    ));
+    assert!(matches!(
+        reconcile(&operator.token, outcome_id, 2, retry, now),
+        Err(Fault::Conflict(_))
+    ));
+    assert!(matches!(
+        reconcile(&operator.token, outcome_id, 1, retry, now + 86_400_001),
+        Err(Fault::Conflict(_))
+    ));
+    sender
+        .tick_with_clock(&reopened, move || now + 20_000)
+        .await
+        .unwrap();
+    assert_eq!(seen.lock().unwrap().len(), 4);
+    reconcile(&operator.token, outcome_id, 1, retry, now + 20_000).unwrap();
+    assert!(matches!(
+        reconcile(&operator.token, outcome_id, 1, retry, now + 20_000),
+        Err(Fault::Conflict(_))
+    ));
+    sender
+        .tick_with_clock(&reopened, move || now + 20_001)
+        .await
+        .unwrap();
+    {
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen[3], seen[4]);
+    }
+    let reviewed =
+        serde_json::to_value(reopened.activity_run("demo", &operator.token, run).unwrap()).unwrap();
+    assert_eq!(reviewed["workflow_outcome"]["delivery"], "sent");
+    assert_eq!(reviewed["workflow_outcome"]["attempts"], 2);
+    assert_eq!(
+        reviewed["workflow_outcome"]["delivery_id"],
+        outcome_id.to_string()
+    );
+    assert_eq!(reviewed["reply_state"], "sent");
+
+    let failed = dispatch("failure").run_ids.remove(0);
+    report(1, &failed, true);
+    sender.tick(&reopened).await.unwrap();
+    {
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 6);
+        assert_eq!(
+            seen[5],
+            (
+                failed.clone(),
+                json!({
+                    "event":"workflow.dispatch.terminal", "version":1, "run_id":failed, "status":"interrupted"
+                })
+            )
+        );
+    }
+
+    let stale = dispatch("stale").run_ids.remove(0);
+    report(1, &stale, true);
+    document["run"]["max_runtime"] = json!("20m");
+    assert_eq!(
+        hub.save_trigger("demo", "dispatch", &document.to_string(), Some(1))
+            .unwrap()
+            .version,
+        2
+    );
+    sender.tick(&reopened).await.unwrap();
+    assert_eq!(reply_state(&reopened, &stale)["reply_state"], "failed");
+
+    let queued = dispatch("queued").run_ids.remove(0);
+    report(2, &queued, false);
+    let queued_run = Uuid::parse_str(&queued).unwrap();
+    for notice in [
+        pilsner_domain::hub_outcome::WorkflowNotice::BudgetExhausted,
+        pilsner_domain::hub_outcome::WorkflowNotice::EvaluatorBlocked,
+    ] {
+        hub.record_workflow_notice(
+            &enrolled.id,
+            &enrolled.token,
+            queued_run,
+            pilsner_domain::hub_outcome::NoticeReport {
+                local_run_id: local.into(),
+                notice,
+            },
+            now_ms(),
+        )
+        .unwrap();
+    }
+    hub.record_workflow_outcome(
+        &enrolled.id,
+        &enrolled.token,
+        queued_run,
+        OutcomeReport {
+            local_run_id: local.into(),
+            outcome: WorkflowOutcome::Failed,
+        },
+        now_ms(),
+    )
+    .unwrap();
+    sender.tick(&reopened).await.unwrap();
+    {
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 9);
+        assert_eq!(seen[6].1["event"], "workflow.dispatch.terminal");
+        assert_eq!(seen[7].1["event"], "workflow.run.terminal");
+        assert_eq!(seen[8].1["event"], "workflow.run.notice");
+        assert!(seen[6..].iter().all(|(_, body)| body["run_id"] == queued));
+    }
+    sender.tick(&reopened).await.unwrap();
+    assert_eq!(seen.lock().unwrap()[9].1["event"], "workflow.run.notice");
+
+    let revoked = dispatch("revoked").run_ids.remove(0);
+    report(2, &revoked, false);
+    let claimed = hub
+        .claim_reply("demo", "receiver", Service::Notification, now_ms())
+        .unwrap()
+        .unwrap();
+    assert_eq!(claimed.run_id, revoked);
+    assert!(
+        hub.can_send_notification(&revoked, &claimed.generation)
+            .unwrap()
+    );
+    hub.revoke_worker("demo", &enrolled.id).unwrap();
+    assert!(
+        !hub.can_send_notification(&revoked, &claimed.generation)
+            .unwrap()
+    );
+    assert!(
+        reopened
+            .pending_workflow_outcomes(&enrolled.id, &enrolled.token, None, now_ms())
+            .is_err()
+    );
+    assert_eq!(seen.lock().unwrap().len(), 10);
+    task.abort();
+}
+
 #[tokio::test]
 async fn retries_definite_rejection_but_never_replays_an_ambiguous_send() {
     let dir = tempfile::tempdir().unwrap();

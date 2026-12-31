@@ -45,10 +45,10 @@ export function createPilsnerPairingInvitation() {
       }
       return state.token;
     },
-    async generate(request: () => Promise<{ url: string; relayEnabled: boolean; error?: unknown }>) {
+    async generate(request: () => Promise<{ url: string; relayEnabled: boolean; error?: unknown; expiresInMs?: number }>) {
       if (state.phase === "loading" || state.phase === "ready") return;
       const current = ++generation;
-      const expiresAt = Date.now() + LIFETIME_MS;
+      const startedAt = Date.now();
       publish({ phase: "loading" });
       try {
         const offer = await request();
@@ -65,6 +65,7 @@ export function createPilsnerPairingInvitation() {
           publish({ phase: "error" });
           return;
         }
+        const expiresAt = startedAt + Math.min(offer.expiresInMs ?? LIFETIME_MS, LIFETIME_MS);
         const remaining = expiresAt - Date.now();
         if (remaining <= 0) {
           publish({ phase: "expired" });

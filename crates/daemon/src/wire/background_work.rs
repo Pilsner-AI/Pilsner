@@ -266,6 +266,26 @@ impl Scope {
         actor.check(policy, LIST, &target)
     }
 
+    fn native_stop_scope(
+        &self,
+        policy: &dyn AccessPolicy,
+        actor: &Principal,
+        lease: Option<&password::Lease>,
+        item: &str,
+    ) -> Result<()> {
+        self.read(policy, actor, lease)?;
+        ensure!(
+            matches!(
+                actor.origin,
+                Origin::Local | Origin::ManagedLocal | Origin::RecoveryLocal
+            ) && actor.session.is_none(),
+            "Local agent owner required"
+        );
+        let mut target = self.binding();
+        target["itemId"] = json!(item);
+        actor.check(policy, STOP, &target)
+    }
+
     fn stop(
         &self,
         policy: &dyn AccessPolicy,
@@ -335,8 +355,22 @@ async fn project(
         "Background owner changed"
     );
     scope.read(policy, actor, lease)?;
-    // Never put provider jobs into the daemon's stoppable item map.
-    payload.extend(h.background.native.project(&scope.agent, &scope.workspace));
+    payload.extend(
+        h.background
+            .native
+            .project(&scope.agent, &scope.workspace, true)
+            .into_iter()
+            .map(|mut item| {
+                let id = item["id"].as_str().unwrap_or_default();
+                if scope.native_stop_scope(policy, actor, lease, id).is_err() {
+                    let fields = item.as_object_mut().expect("native job item");
+                    for key in ["command", "canStop", "stopToken"] {
+                        fields.remove(key);
+                    }
+                }
+                item
+            }),
+    );
     Ok(payload)
 }
 
@@ -351,11 +385,30 @@ async fn stop(
     let token = request["stopToken"]
         .as_str()
         .context("Missing stop token")?;
-    let entry = h
-        .background
-        .items(&scope.agent)
-        .remove(id)
-        .context("Work unavailable")?;
+    let Some(entry) = h.background.items(&scope.agent).remove(id) else {
+        scope.native_stop_scope(h.policy.as_ref(), actor, lease, id)?;
+        let worker = h
+            .workers
+            .lock()
+            .await
+            .get(&scope.agent)
+            .cloned()
+            .context("Work unavailable")?;
+        let _dispatch = worker.dispatch.lock().await;
+        ensure!(
+            Scope::resolve(h, &scope.agent).await? == *scope,
+            "Background owner changed"
+        );
+        ensure!(!*worker.closing.borrow(), "Worker closing");
+        scope.native_stop_scope(h.policy.as_ref(), actor, lease, id)?;
+        let (process, job) = h
+            .background
+            .native
+            .control(&scope.agent, &scope.workspace, id, token)
+            .context("Work changed")?;
+        worker.runtime.stop_native_job(process, job).await?;
+        return Ok(());
+    };
     ensure!(entry.token == token, "Work changed");
     scope.stop(h.policy.as_ref(), actor, lease, &entry.source)?;
     match &entry.source {

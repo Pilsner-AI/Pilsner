@@ -128,21 +128,40 @@ pub(super) type Lease = watch::Receiver<FileRevision>;
 // sockets when reporting a rotation; an old socket can finish closing later.
 pub(super) struct Sessions {
     revision: watch::Sender<FileRevision>,
-    sockets: std::sync::Mutex<Arc<()>>,
+    sockets: std::sync::Mutex<(Arc<()>, uuid::Uuid)>,
 }
 
 impl Sessions {
     pub fn new(initial: FileRevision) -> Self {
         Self {
             revision: watch::channel(initial).0,
-            sockets: Default::default(),
+            sockets: std::sync::Mutex::new((Arc::new(()), uuid::Uuid::new_v4())),
         }
     }
 
     pub fn register(&self, lease: &Lease) -> Result<Arc<()>> {
         let epoch = self.sockets.lock().unwrap();
         ensure!(matches!(lease.has_changed(), Ok(false)), "password changed");
-        Ok(Arc::clone(&epoch))
+        Ok(Arc::clone(&epoch.0))
+    }
+
+    pub fn push_generation(&self, lease: &Lease) -> Option<uuid::Uuid> {
+        let epoch = self.sockets.lock().unwrap();
+        matches!(lease.has_changed(), Ok(false)).then_some(epoch.1)
+    }
+
+    pub fn active_push_generation(&self) -> uuid::Uuid {
+        self.sockets.lock().unwrap().1
+    }
+
+    pub fn observe_push_file_revision(&self, revision: FileRevision) -> Option<uuid::Uuid> {
+        let mut epoch = self.sockets.lock().unwrap();
+        if self.changed(&revision) {
+            *epoch = (Arc::new(()), uuid::Uuid::new_v4());
+            self.revision.send_replace(revision);
+            return None;
+        }
+        Some(epoch.1)
     }
 
     pub fn changed(&self, value: &FileRevision) -> bool {
@@ -151,8 +170,8 @@ impl Sessions {
 
     pub fn revoke(&self, value: FileRevision) -> usize {
         let mut epoch = self.sockets.lock().unwrap();
-        let count = Arc::strong_count(&epoch) - 1;
-        *epoch = Arc::new(());
+        let count = Arc::strong_count(&epoch.0) - 1;
+        *epoch = (Arc::new(()), uuid::Uuid::new_v4());
         self.revision.send_replace(value);
         count
     }
@@ -160,7 +179,7 @@ impl Sessions {
     fn file_login(&self, value: FileRevision) -> Lease {
         let mut epoch = self.sockets.lock().unwrap();
         if self.changed(&value) {
-            *epoch = Arc::new(());
+            *epoch = (Arc::new(()), uuid::Uuid::new_v4());
             self.revision.send_replace(value);
         }
         self.revision.subscribe()

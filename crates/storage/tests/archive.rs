@@ -395,7 +395,7 @@ fn original_schema_archive_dates_survive_migration() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("legacy.db");
     let old = Connection::open(&path)?;
-    old.execute_batch(include_str!("../src/001-host.sql"))?;
+    old.execute_batch(include_str!("../src/schema/legacy/001-host.sql"))?;
     old.execute("INSERT INTO host(id,min_reader) VALUES ('legacy',1)", [])?;
     project(&old)?;
     for (id, metadata, archived) in [

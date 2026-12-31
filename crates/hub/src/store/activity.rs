@@ -1,5 +1,5 @@
 use super::{Connection, Fault, Result, Store, model, now_ms, params, require_org};
-use crate::database::Param;
+use crate::database::{OptionalExtension, Param};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -121,6 +121,7 @@ pub(crate) struct Filters<'a> {
     pub statuses: Vec<&'a str>,
     pub trigger: Option<&'a str>,
     pub project: Option<&'a str>,
+    pub needs_attention: bool,
     pub reason: Option<&'a str>,
     pub daemon: Option<&'a str>,
     pub worker: Option<&'a str>,
@@ -266,13 +267,25 @@ impl Window {
             &mut params,
         );
         let providers = self.provider_predicate("e.source", &mut params);
+        let attention = if filters.needs_attention {
+            "AND (r.state IN ('failed','interrupted','timed_out','rejected')
+               OR o.state IN ('failed','uncertain')
+               OR f.delivery_state IN ('failed','uncertain')
+               OR EXISTS(SELECT 1 FROM workflow_notices n WHERE n.run_id=r.id
+                   AND (n.state IN ('failed','uncertain') OR (n.kind IN ('review_needed','evaluator_blocked') AND f.outcome IS NULL)
+                        OR n.kind='budget_exhausted')))"
+        } else {
+            ""
+        };
         Ok(conn.query(
             &format!("SELECT r.id,{DISPLAY_TRIGGER},r.trigger_revision,r.workspace,r.state,
             r.created_ms,r.deadline_ms,r.status_changed_ms,r.attempts,
             CASE WHEN ?4 THEN NULL ELSE r.details END,e.source,o.state,o.attempts,w.name,
-            {STATUS_RANK},{duration},p.project FROM runs r
+            {STATUS_RANK},{duration},p.project,r.swarm_schedule IS NOT NULL,
+            f.delivery_state,f.attempts FROM runs r
             {PROJECT_REVISION}
             JOIN receipts e ON r.receipt=e.id AND e.org=r.org LEFT JOIN reply_outbox o ON o.run_id=r.id AND o.org=r.org
+            LEFT JOIN workflow_outcomes f ON f.run_id=r.id
             LEFT JOIN workers w ON ?12 AND w.id=r.worker AND w.org=r.org
             WHERE r.org=?1
                 AND (CAST(?5 AS BIGINT) IS NULL OR ({seek}))
@@ -291,7 +304,7 @@ impl Window {
                     LOWER(r.state) LIKE LOWER(?11) ESCAPE '!' OR
                     LOWER(e.source) LIKE LOWER(?11) ESCAPE '!' OR
                     LOWER(w.name) LIKE LOWER(?11) ESCAPE '!')
-                {cutoff} {statuses} {providers}
+                {cutoff} {statuses} {providers} {attention}
             ORDER BY {order} LIMIT ?2 OFFSET ?3"),
             params, |row| {
                 let mut run = json!({
@@ -303,6 +316,15 @@ impl Window {
                 });
                 if let Some(project) = row.get::<Option<String>>(16)? {
                     run["project_slug"] = json!(project);
+                }
+                if row.get::<bool>(17)? {
+                    run["swarm_schedule"] = json!(true);
+                }
+                if let Some(delivery) = row.get::<Option<String>>(18)? {
+                    run["outcome_delivery"] = json!({
+                        "state": delivery,
+                        "attempts": row.get::<i64>(19)?,
+                    });
                 }
                 if !summary {
                     run["details"] = json!(row.get::<Option<String>>(9)?);
@@ -405,6 +427,37 @@ pub(crate) struct RunDetail {
     sequence: Option<RunSequence>,
     #[serde(skip_serializing_if = "Option::is_none")]
     session_url: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    swarm_schedule: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    swarm_run_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workflow_outcome: Option<WorkflowResult>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    workflow_notices: Vec<WorkflowNoticeView>,
+}
+
+#[derive(Serialize)]
+struct WorkflowNoticeView {
+    kind: String,
+    delivery: String,
+    delivery_id: String,
+    attempts: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reconciliation: Option<ReplyControls>,
+}
+
+#[derive(Serialize)]
+struct WorkflowResult {
+    status: Option<String>,
+    delivery: Option<String>,
+    expires_ms: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    delivery_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    attempts: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reconciliation: Option<ReplyControls>,
 }
 
 #[derive(Serialize)]
@@ -439,7 +492,8 @@ impl Store {
                         CASE WHEN r.details='agent idle deadline reached' THEN 'idle' ELSE 'runtime' END
                     END, i.idle_until_ms, s.step_name, s.state,
                     CASE WHEN s.state='active' AND s.position=q.position THEN s.position END,
-                    target.server_id,r.local_agent_id
+                    target.server_id,r.local_agent_id,r.swarm_schedule IS NOT NULL,
+                    CASE WHEN r.swarm_schedule IS NOT NULL AND r.state='succeeded' THEN r.details END
              FROM runs r {PROJECT_REVISION} JOIN receipts e ON e.id=r.receipt AND e.org=r.org
              LEFT JOIN run_idle i ON i.run_id=r.id
              LEFT JOIN workers w ON w.id=r.worker AND w.org=r.org
@@ -461,6 +515,9 @@ impl Store {
                 let agent: Option<String> = row.get(21)?;
                 let session_url = server.zip(agent).map(|(server, agent)|
                     format!("pilsner://h/{server}/agent/{agent}"));
+                let swarm_run_id = row.get::<Option<String>>(23)?
+                    .and_then(|raw|serde_json::from_str::<Value>(&raw).ok())
+                    .and_then(|output|super::swarm_schedule::admitted_run(&output).map(str::to_owned));
                 Ok((RunDetail {
                     run_id: row.get(0)?,
                     trigger: row.get(1)?,
@@ -482,16 +539,99 @@ impl Store {
                     idle_deadline_ms: row.get(16)?,
                     sequence: None,
                     session_url,
+                    swarm_schedule: row.get(22)?,
+                    swarm_run_id,
+                    workflow_outcome: None,
+                    workflow_notices: vec![],
                 }, step, row.get::<Option<i64>>(19)?))
             },
         )?.into_iter();
         let (mut run, first, active) = rows.next().ok_or(Fault::NotFound)?;
+        run.workflow_notices = conn.query(
+            "SELECT kind,state,delivery_id,attempts FROM workflow_notices
+             WHERE run_id=?1 ORDER BY kind LIMIT 3",
+            params![run.run_id],
+            |r| {
+                Ok(WorkflowNoticeView {
+                    kind: r.get(0)?,
+                    delivery: r.get(1)?,
+                    delivery_id: r.get(2)?,
+                    attempts: r.get(3)?,
+                    reconciliation: None,
+                })
+            },
+        )?;
+        run.workflow_outcome = conn
+            .query_row(
+                "SELECT outcome,delivery_state,expires_ms,
+                 CASE WHEN delivery_state IS NOT NULL THEN delivery_id END,
+                 CASE WHEN delivery_state IS NOT NULL THEN attempts END
+                 FROM workflow_outcomes WHERE run_id=?1",
+                params![run.run_id],
+                |r| {
+                    Ok(WorkflowResult {
+                        status: r.get(0)?,
+                        delivery: r.get(1)?,
+                        expires_ms: r.get(2)?,
+                        delivery_id: r.get(3)?,
+                        attempts: r.get(4)?,
+                        reconciliation: None,
+                    })
+                },
+            )
+            .optional()?;
         if run.reply_state.as_deref() == Some("uncertain") {
             match self.require_scopes(&conn, org, auth, &["dispatch"]) {
                 Ok(()) => {
                     run.reply_reconciliation = run.reply_attempts.map(|attempts| ReplyControls {
                         can_retry: attempts < crate::replies::ATTEMPTS,
                     })
+                }
+                Err(Fault::Forbidden) => (),
+                Err(error) => return Err(error),
+            }
+        }
+        if let Some(outcome) = &mut run.workflow_outcome
+            && outcome.delivery.as_deref() == Some("uncertain")
+        {
+            match self.require_scopes(&conn, org, auth, &["dispatch"]) {
+                Ok(()) => {
+                    outcome.reconciliation = Some(ReplyControls {
+                        can_retry: outcome
+                            .attempts
+                            .is_some_and(|n| n < crate::replies::ATTEMPTS)
+                            && now_ms() < outcome.expires_ms
+                            && super::notification_allowed(&conn, &run.run_id, None)?,
+                    });
+                }
+                Err(Fault::Forbidden) => (),
+                Err(error) => return Err(error),
+            }
+        }
+        if run
+            .workflow_notices
+            .iter()
+            .any(|notice| notice.delivery == "uncertain")
+            && let Some(outcome) = &run.workflow_outcome
+        {
+            match self.require_scopes(&conn, org, auth, &["dispatch"]) {
+                Ok(()) => {
+                    let now = now_ms();
+                    for notice in &mut run.workflow_notices {
+                        if notice.delivery == "uncertain" {
+                            notice.reconciliation = Some(ReplyControls {
+                                can_retry: super::workflow_notices::retry_allowed(
+                                    &conn,
+                                    &run.run_id,
+                                    &notice.kind,
+                                    notice.attempts,
+                                    outcome.expires_ms,
+                                    outcome.status.is_some(),
+                                    now,
+                                )?,
+                            });
+                        }
+                    }
                 }
                 Err(Fault::Forbidden) => (),
                 Err(error) => return Err(error),
@@ -534,6 +674,7 @@ impl Store {
                     && filters.trigger.is_none()
                     && filters.project.is_none()
                     && filters.statuses.is_empty()
+                    && !filters.needs_attention
                     && filters.worker.is_none()
                     && filters.daemon.is_none()
                     && filters.reason.is_none_or(|r| {
@@ -605,7 +746,8 @@ impl Store {
 }
 
 const PROVIDERS: &[&str] = &[
-    "github", "discord", "slack", "linear", "schedule", "webhook", "manual",
+    "github", "discord", "slack", "linear", "telegram", "whatsapp", "signal", "schedule",
+    "webhook", "manual",
 ];
 const STATUSES: &[&str] = &[
     "queued",

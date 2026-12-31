@@ -9,6 +9,7 @@ import { useFileHandle, useFileHandleSnapshot } from "@/file-panels/file";
 import { FilePanelLoading } from "@/file-panels/loading";
 import { FilePanelPicker, useFilePanelChoice } from "@/file-panels";
 import { FilePanelView } from "@/file-panels/view";
+import { FileWorkerAction } from "@/file-panels/source/worker-action";
 import { resolveFilePreviewReadTarget } from "@/file-explorer/preview-target";
 import { useFileDownload } from "@/hooks/use-file-download";
 import { useAppActivelyVisible } from "@/hooks/use-app-visible";
@@ -115,6 +116,14 @@ export function FilePane({
         <Button variant="outline" leftIcon={Download} onPress={handleDownload}>
           {t("workspace.fileActions.download")}
         </Button>
+        {workspaceId && path.endsWith(".elf") && snapshot.revision && /^sha256:[a-f0-9]{64}$/.test(snapshot.revision) ? (
+          <FileWorkerAction
+            serverId={serverId}
+            workspaceId={workspaceId}
+            path={path}
+            action={{ kind: "debugNative", revision: snapshot.revision }}
+          />
+        ) : null}
       </>
     );
   } else {

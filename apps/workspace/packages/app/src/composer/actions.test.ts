@@ -26,6 +26,7 @@ import {
   type MessageSubmissionRecord,
 } from "@/composer/submission/model";
 import {
+  attachCapturedPhoto,
   uploadFileAttachments,
   cancelComposerAgent,
   dispatchComposerAgentMessage,
@@ -444,7 +445,111 @@ describe("pickAndPersistImages", () => {
   });
 });
 
+describe("attachCapturedPhoto", () => {
+  const photo = {
+    source: { kind: "file_uri" as const, uri: "file:///synthetic.jpg" },
+    mimeType: "image/jpeg",
+    fileName: "synthetic.jpg",
+  };
+
+  it("keeps a capture in its own draft and discards one whose destination changed", async () => {
+    const persister = createFakePersister();
+    const addImages = vi.fn();
+    let currentDraft = "host-a/workspace-a/agent-a";
+    const originatingDraft = currentDraft;
+    const args = { persister, addImages, isCurrent: () => currentDraft === originatingDraft };
+
+    await attachCapturedPhoto({ ...args, pickImages: async () => [photo] });
+    expect(addImages).toHaveBeenCalledTimes(1);
+    expect(persister.fileUriCalls).toHaveLength(1);
+
+    const camera = Promise.withResolvers<[typeof photo]>();
+    const pending = attachCapturedPhoto({ ...args, pickImages: () => camera.promise });
+    currentDraft = "host-b/workspace-b/agent-b";
+    camera.resolve([photo]);
+    await pending;
+    expect(addImages).toHaveBeenCalledTimes(1);
+    expect(persister.fileUriCalls).toHaveLength(1);
+  });
+
+  it("does not add the photo if the destination changes while persisting", async () => {
+    const fake = createFakePersister();
+    const addImages = vi.fn();
+    const ready = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    let current = true;
+    const pending = attachCapturedPhoto({
+      persister: {
+        ...fake,
+        async persistFromFileUri(input) {
+          ready.resolve();
+          await finish.promise;
+          return fake.persistFromFileUri(input);
+        },
+      },
+      pickImages: async () => [photo],
+      isCurrent: () => current,
+      addImages,
+    });
+    await ready.promise;
+    current = false;
+    finish.resolve();
+    await pending;
+    expect(addImages).not.toHaveBeenCalled();
+  });
+});
+
 describe("dispatchComposerAgentMessage", () => {
+  it.each(["send", "queue"])("refuses a stale switch after attachments finish during %s", async (mode) => {
+    const client = createFakeSendClient();
+    const switchAgentProvider = vi.fn(async () => ({}));
+    let uploading = true;
+    const message = {
+      client: { ...client, switchAgentProvider },
+      agentId: "agent",
+      text: "Use my staged provider",
+      attachments: [{ kind: "image" as const, metadata: imageWithId("staged-image") }],
+      uploadImages: async () => {
+        uploading = false;
+        return [];
+      },
+      stagedProviderSwitch: {
+        provider: "copilot", model: null, thinkingOptionId: null, modeId: null, providerOptions: {},
+      },
+      checkSwitchOrigin: () => {
+        if (uploading) return { provider: "codex", workspaceId: "w", cwd: "/fixture" };
+        throw new Error("Draft changed during upload");
+      },
+    };
+    const attempt = mode === "queue" ? enqueueComposerAgentMessage(message)
+      : dispatchComposerAgentMessage({ ...message, submission: createFakeStream() });
+    await expect(attempt).rejects.toThrow("Draft changed during upload");
+    expect(switchAgentProvider).not.toHaveBeenCalled();
+    expect(client.calls).toEqual([]);
+  });
+
+  it("does not send or queue to the current provider when the switch route is unavailable", async () => {
+    const client = createFakeSendClient();
+    const stream = createFakeStream();
+    const uploadImages = vi.fn(async () => []);
+    const message = {
+      client,
+      agentId: "agent",
+      text: "Use my staged provider",
+      attachments: [],
+      uploadImages,
+      stagedProviderSwitch: {
+        provider: "copilot", model: null, thinkingOptionId: null, modeId: null, providerOptions: {},
+      },
+    };
+    await expect(dispatchComposerAgentMessage({ ...message, submission: stream }))
+      .rejects.toThrow("the message was not sent");
+    await expect(enqueueComposerAgentMessage(message))
+      .rejects.toThrow("the message was not queued");
+    expect(client.calls).toEqual([]);
+    expect(uploadImages).not.toHaveBeenCalled();
+  });
+
   it("forwards the configured active-turn intent without provider capability checks", async () => {
     const client = createFakeSendClient();
     const stream = createFakeStream();

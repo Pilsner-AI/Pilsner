@@ -7,6 +7,7 @@ export {
   AssistantFileLinkResolverProvider,
   useAssistantFileLinkEnvironment,
   useAssistantFileLinkEnvironmentBridge,
+  useAssistantFileLinkResolverContext,
   type AssistantFileLinkResolverProviderProps,
 } from "./provider";
 export type { AssistantFileLinkSource } from "./resolver";

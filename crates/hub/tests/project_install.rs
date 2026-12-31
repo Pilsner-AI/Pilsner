@@ -2256,7 +2256,7 @@ async fn sqlite_project_install_and_manual_dispatch() {
             rusqlite::Connection::open(&path)
                 .unwrap()
                 .execute_batch(
-                    "DROP INDEX runs_conversation; ALTER TABLE runs DROP COLUMN conversation_key; DROP TABLE execution_attachments; DROP TABLE project_step_candidates;
+                    "DROP TABLE workflow_notices; DROP TABLE workflow_outcomes; DROP INDEX runs_conversation; DROP INDEX hub_swarm_schedule_jobs; ALTER TABLE runs DROP COLUMN swarm_schedule; ALTER TABLE runs DROP COLUMN experiment_schedule; ALTER TABLE runs DROP COLUMN conversation_key; DROP TABLE execution_attachments; DROP TABLE project_step_candidates;
                  DROP TABLE IF EXISTS project_run_steps;
                  DROP TABLE IF EXISTS project_run_sequences;
                  DROP TABLE IF EXISTS project_sequences;

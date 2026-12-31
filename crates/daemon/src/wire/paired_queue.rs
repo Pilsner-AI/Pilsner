@@ -39,7 +39,7 @@ pub(crate) async fn queue(
     let grants = h.grants.clone();
     let inserted = h.db.call(move |db| {
         let allowed = || -> Result<()> {
-            ensure!(issuer.allows_prompts(&device)?, "paired prompt unavailable");
+            ensure!(issuer.allows_interaction(&device)?, "paired prompt unavailable");
             Ok(())
         };
         allowed()?;

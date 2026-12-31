@@ -1,3 +1,45 @@
+import type { z } from "zod";
+import type {
+  SharedMemoryAccessRequestSchema, SharedMemoryExportRequestSchema, SharedMemorySearchRequestSchema,
+} from "@getpaseo/protocol/memory";
+import type { WorkspacePackageInventoryRequestSchema } from "@getpaseo/protocol/capability-package";
+import type {
+  WorkspaceExperimentListRequestSchema, WorkspaceExperimentCreateRequestSchema,
+  WorkspaceExperimentInspectRequestSchema, WorkspaceExperimentControlRequestSchema,
+  WorkspaceExperimentDecisionRequestSchema,
+} from "@getpaseo/protocol/experiment";
+
+type ResearchRequest = z.input<typeof WorkspaceExperimentListRequestSchema
+  | typeof WorkspaceExperimentCreateRequestSchema | typeof WorkspaceExperimentInspectRequestSchema
+  | typeof WorkspaceExperimentControlRequestSchema | typeof WorkspaceExperimentDecisionRequestSchema>;
+
+import type {
+  WorkspaceSwarmListRequestSchema, WorkspaceSwarmInspectRequestSchema,
+  WorkspaceSwarmHandoffsRequestSchema,
+  WorkspaceSwarmControlRequestSchema, WorkspaceSwarmNodeRequestSchema,
+  WorkspaceSwarmDraftRequestSchema,
+} from "@getpaseo/protocol/swarm";
+
+type SwarmRequest = z.input<typeof WorkspaceSwarmListRequestSchema | typeof WorkspaceSwarmInspectRequestSchema>
+  | z.input<typeof WorkspaceSwarmDraftRequestSchema>
+  | {
+    type: "workspace.swarm.control.request"; requestId: string; action: "run"; swarmId: string;
+    targetHostId: string; expectedDefinitionDigest: string; expectedPolicyRevision: number; idempotencyKey: string;
+    runId?: never; nodeId?: never; expectedRunRevision?: never;
+  }
+  | (Omit<z.input<typeof WorkspaceSwarmNodeRequestSchema>, "operation"> & {
+    operation: { action: "dispatch" };
+  })
+  | (Omit<z.input<typeof WorkspaceSwarmControlRequestSchema>, "action" | "nodeId" | "targetHostId" | "expectedDefinitionDigest"> & {
+    runId: string;
+    expectedRunRevision: number;
+    expectedPolicyRevision: number;
+    idempotencyKey: string;
+  } & ({ action: "pause" | "resume" | "cancel" | "emergencyStop"; nodeId?: never }
+    | { action: "retry"; nodeId: string }));
+
+export type RelayWorkspace = { id: string; name: string };
+
 export type RelayRegistration = {
   registrationId: string;
   serverId: string;
@@ -30,6 +72,24 @@ export type RelayOperations = {
     input: { registrationId: string; cursor?: string };
     output: { agents: RelayAgent[]; nextCursor: string | null; canQueue: boolean };
   };
+  workspaces: {
+    input: { registrationId: string; cursor?: string };
+    output: { workspaces: RelayWorkspace[]; nextCursor: string | null };
+  };
+  research: { input: { registrationId: string; request: ResearchRequest }; output: unknown };
+  packageInventory: { input: {
+    registrationId: string;
+    request: z.input<typeof WorkspacePackageInventoryRequestSchema>;
+  }; output: unknown };
+  swarmHandoffs: { input: {
+    registrationId: string;
+    request: z.input<typeof WorkspaceSwarmHandoffsRequestSchema>;
+  }; output: unknown };
+  memory: { input: {
+    registrationId: string;
+    request: z.input<typeof SharedMemoryAccessRequestSchema | typeof SharedMemorySearchRequestSchema | typeof SharedMemoryExportRequestSchema>;
+  }; output: unknown };
+  swarm: { input: { registrationId: string; request: SwarmRequest }; output: unknown };
   timeline: {
     input: {
       registrationId: string;

@@ -1,4 +1,4 @@
-//! Operator-configured replies to authenticated inbound destinations.
+//! Operator-configured replies and workflow dispatch notifications.
 use crate::{
     model::valid_slug,
     store::{Store, now_ms},
@@ -23,6 +23,7 @@ pub(crate) enum Service {
     Slack,
     Linear,
     Discord,
+    Notification,
 }
 
 impl Service {
@@ -32,6 +33,7 @@ impl Service {
             Self::Slack => "slack",
             Self::Linear => "linear",
             Self::Discord => "discord",
+            Self::Notification => "notification",
         }
     }
 }
@@ -55,6 +57,9 @@ pub(crate) enum ReplyTarget {
     Discord {
         thread: String,
     },
+    Notification,
+    WorkflowOutcome,
+    WorkflowNotice,
 }
 
 fn part(value: &str) -> bool {
@@ -108,6 +113,9 @@ impl ReplyTarget {
             Self::Slack { .. } => Service::Slack,
             Self::Linear { .. } => Service::Linear,
             Self::Discord { .. } => Service::Discord,
+            Self::Notification | Self::WorkflowOutcome | Self::WorkflowNotice => {
+                Service::Notification
+            }
         }
     }
 }
@@ -268,7 +276,7 @@ impl ReplyWorker {
         self
     }
 
-    /// Deliver at most one job for each configured service per poll.
+    /// Deliver at most one job from each queue for each configured service per poll.
     pub async fn tick(&self, store: &Store) -> Result<()> {
         self.tick_with_clock(store, now_ms).await
     }
@@ -288,15 +296,67 @@ impl ReplyWorker {
             })
             .await??
             {
-                let outcome = sender
-                    .send(&self.client, &job, self.public_origin.as_deref())
-                    .await;
+                let allowed = if service == Service::Notification {
+                    let db = store.clone();
+                    let run = job.run_id.clone();
+                    let generation = job.generation.clone();
+                    tokio::task::spawn_blocking(move || db.can_send_notification(&run, &generation))
+                        .await??
+                } else {
+                    true
+                };
+                let outcome = if allowed {
+                    sender
+                        .send(&self.client, &job, self.public_origin.as_deref())
+                        .await
+                } else {
+                    Outcome::Failed
+                };
                 let (state, delay) = outcome.next(job.attempts);
                 let db = store.clone();
                 tokio::task::spawn_blocking(move || {
                     db.finish_reply(&job, state, clock().saturating_add(delay))
                 })
                 .await??;
+            }
+            if service == Service::Notification {
+                // Keep terminal outcomes progressing even when the notice queue stays full.
+                for notice_queue in [false, true] {
+                    let db = store.clone();
+                    let org = sender.org.clone();
+                    let connection = sender.connection.clone();
+                    if let Some((job, allowed)) = tokio::task::spawn_blocking(move || {
+                        let now = clock();
+                        let job = if notice_queue {
+                            db.claim_workflow_notice(&org, &connection, now)?
+                        } else {
+                            db.claim_workflow_outcome(&org, &connection, now)?
+                        };
+                        let Some(job) = job else {
+                            return Ok::<_, crate::store::Fault>(None);
+                        };
+                        let allowed = if matches!(job.target, ReplyTarget::WorkflowNotice) {
+                            db.can_send_workflow_notice(&job, clock())?
+                        } else {
+                            db.can_send_workflow_outcome(&job, clock())?
+                        };
+                        Ok(Some((job, allowed)))
+                    })
+                    .await??
+                    {
+                        let outcome = if allowed {
+                            sender.send(&self.client, &job, None).await
+                        } else {
+                            Outcome::Failed
+                        };
+                        let (state, delay) = outcome.next(job.attempts);
+                        let db = store.clone();
+                        tokio::task::spawn_blocking(move || {
+                            db.finish_reply(&job, state, clock().saturating_add(delay))
+                        })
+                        .await??;
+                    }
+                }
             }
             let db = store.clone();
             let org = sender.org.clone();
@@ -355,6 +415,50 @@ impl Sender {
             return None;
         }
         let delivery_id = job.reply_id.as_deref().unwrap_or(&job.run_id);
+        if matches!(
+            job.target,
+            ReplyTarget::Notification | ReplyTarget::WorkflowOutcome | ReplyTarget::WorkflowNotice
+        ) {
+            let run = Uuid::parse_str(&job.run_id).ok()?;
+            let outcome = matches!(job.target, ReplyTarget::WorkflowOutcome);
+            let (event, valid) = if matches!(job.target, ReplyTarget::WorkflowNotice) {
+                (
+                    "workflow.run.notice",
+                    matches!(
+                        job.status.as_str(),
+                        "review_needed" | "budget_exhausted" | "evaluator_blocked"
+                    ),
+                )
+            } else if outcome {
+                (
+                    "workflow.run.terminal",
+                    matches!(
+                        job.status.as_str(),
+                        "completed" | "discarded" | "failed" | "canceled"
+                    ),
+                )
+            } else {
+                (
+                    "workflow.dispatch.terminal",
+                    matches!(
+                        job.status.as_str(),
+                        "succeeded" | "failed" | "interrupted" | "timed_out"
+                    ),
+                )
+            };
+            return (job.body.is_none() && valid).then(|| {
+                client
+                    .post(self.endpoint.clone())
+                    .header(header::AUTHORIZATION, self.authorization.clone())
+                    .header("Idempotency-Key", delivery_id)
+                    .json(&json!({
+                            "event": event,
+                        "version": 1,
+                        "run_id": run,
+                        "status": job.status,
+                    }))
+            });
+        }
         let mut message = if let Some(body) = &job.body {
             body.clone()
         } else {
@@ -429,6 +533,9 @@ impl Sender {
                 let nonce = Uuid::parse_str(delivery_id).ok()?.simple().to_string();
                 json!({"content":message, "nonce":&nonce[..24], "enforce_nonce":true, "allowed_mentions":{"parse":[]}})
             }
+            ReplyTarget::Notification
+            | ReplyTarget::WorkflowOutcome
+            | ReplyTarget::WorkflowNotice => return None,
         };
         Some(
             client
@@ -469,7 +576,10 @@ impl Sender {
         if !code.is_success() {
             return Outcome::Failed;
         }
-        if matches!(self.service, Service::GitHub | Service::Discord) {
+        if matches!(
+            self.service,
+            Service::GitHub | Service::Discord | Service::Notification
+        ) {
             return Outcome::Sent;
         }
         let mut body = Vec::new();

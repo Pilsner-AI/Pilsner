@@ -42,6 +42,7 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls", "j
 tracing-subscriber = { version="0.3", features=["env-filter"] }
 pilsner-providers = {path="../providers"}
 pilsner-runtime = {path="../runtime"}
+tempfile.workspace = true
 pilsner-terminal = {path="../terminal"}
 pilsner-workspaces = {path="../workspaces"}
 pilsner-client-engine = {path="../client-engine"}
@@ -53,4 +54,3 @@ rustix = { version = "1", features = ["fs"] }
 tokio-tungstenite = "0.30.0"
 pilsner-client = {path="../client"}
 pilsner-relay = {path="../relay"}
-tempfile.workspace = true

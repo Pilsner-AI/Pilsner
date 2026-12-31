@@ -1,3 +1,4 @@
+// Modified for Pilsner: keep the mobile workflow preference independent of local notifications.
 import { QueryClient } from "@tanstack/react-query";
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
@@ -207,6 +208,7 @@ describe("session OS notification filtering", () => {
         agentFinished: true,
         terminalNeedsInput: true,
         terminalFinished: true,
+        workflowReview: false,
       },
       plugins: {
         enabled: true,
@@ -331,6 +333,7 @@ describe("session OS notification filtering", () => {
         agentFinished: false,
         terminalNeedsInput: false,
         terminalFinished: false,
+        workflowReview: false,
       },
       plugins: {
         enabled: true,

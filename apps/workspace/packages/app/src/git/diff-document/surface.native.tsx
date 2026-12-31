@@ -23,6 +23,8 @@ import { InlineReviewThread } from "@/review";
 import { useKeyboardShift } from "@/keyboard/shift";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
 import { DocumentFileHeader } from "./document-file-header";
+import { supportsNativeDiffCanvas } from "./native-canvas-capability";
+import { DiffSurface as TextDiffSurface } from "./surface-text";
 import {
   diffInteractionWindowTop,
   diffMaterializationWindow,
@@ -78,6 +80,10 @@ const SYSTEM_MONO = "monospace";
 const CODE_LEFT_PADDING = 8;
 
 export function DiffSurface(props: DiffSurfaceProps) {
+  return supportsNativeDiffCanvas() ? <CanvasDiffSurface {...props} /> : <TextDiffSurface {...props} />;
+}
+
+function CanvasDiffSurface(props: DiffSurfaceProps) {
   const { t } = useTranslation();
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const [fileWindowTop, setFileWindowTop] = useState(0);

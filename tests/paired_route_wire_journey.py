@@ -41,8 +41,8 @@ def opening(wire, server, scope):
     return rid
 
 
-def open_error(wire, rid, code):
-    result = wire.receive("rpc_error", rid, timeout=5, reject_unexpected=(OPENED, FRAME, CLOSED))
+def open_error(wire, rid, code, *, timeout=5):
+    result = wire.receive("rpc_error", rid, timeout=timeout, reject_unexpected=(OPENED, FRAME, CLOSED))
     assert result["requestType"] == OPEN and result["code"] == code, result
 
 
@@ -55,8 +55,8 @@ def binary(wire, route, payload=b"fixture"):
     wire._send(2, b"\x30" + len(route).to_bytes(2, "big") + route + payload)
 
 
-def receive_frame(wire, route):
-    result = wire.receive(FRAME, timeout=5, reject_unexpected=(OPENED, CLOSED, "rpc_error"))
+def receive_frame(wire, route, *, timeout=5):
+    result = wire.receive(FRAME, timeout=timeout, reject_unexpected=(OPENED, CLOSED, "rpc_error"))
     assert result["subscriptionId"] == route and result["binary"] is False, result
     return json.loads(result["data"])
 

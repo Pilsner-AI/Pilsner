@@ -115,7 +115,15 @@ pub(crate) fn render_error(error: anyhow::Error, output: Output, fallback: &str)
     }
     let code = error
         .downcast_ref::<LookupError>()
-        .map_or(fallback, |err| err.0);
+        .map(|err| err.0)
+        .or_else(|| {
+            error
+                .downcast_ref::<pilsner_client::HostRejection>()?
+                .code
+                .as_deref()
+                .filter(|code| *code == "TERMINAL_NOT_FOUND")
+        })
+        .unwrap_or(fallback);
     RenderedError(structured(
         output,
         &json!({"error":{"code":code,"message":error.to_string()}}),
@@ -479,19 +487,15 @@ async fn run(
                 }
                 bail!("update the host to use workspace terminal commands");
             }
-            let target = match find(client, &scope, &id).await {
-                Ok(target) => target,
-                Err(error)
-                    if unscoped
-                        && error
-                            .downcast_ref::<LookupError>()
-                            .is_some_and(|error| error.0 == "TERMINAL_NOT_FOUND")
-                        && is_exact_unbound(client, &id).await? =>
-                {
+            let target = if uuid::Uuid::parse_str(&id).is_ok_and(|parsed| parsed.to_string() == id)
+            {
+                if unscoped && is_exact_unbound(client, &id).await? {
                     print_legacy(&legacy_capture(client, &id, &key).await?, output);
                     return Ok(());
                 }
-                Err(error) => return Err(error),
+                id
+            } else {
+                find(client, &scope, &id).await?
             };
             let mut args = json!({"terminalId":target,"scrollback":scrollback,"stripAnsi":!ansi});
             if let Some(start) = start {

@@ -1,3 +1,4 @@
+/* Modified for Pilsner: allow review of images in the current draft. */
 import {
   useComposerEditingSession,
   useComposerFullscreen,
@@ -15,7 +16,7 @@ import {
   clearStagedProviderSwitch,
   endStagedProviderSwitch,
   getStagedProviderSwitch,
-  isStagedProviderSwitchInFlight,
+  providerSwitchDraftBlocked,
   settleCommittedProviderSwitch,
   settleStagedProviderSwitch,
   useFailedStartupSettings,
@@ -73,6 +74,7 @@ import CircleDot from "lucide-react-native/icons/circle-dot";
 import FileText from "lucide-react-native/icons/file-text";
 import GitPullRequest from "lucide-react-native/icons/git-pull-request";
 import ImageIcon from "lucide-react-native/icons/image";
+import Camera from "lucide-react-native/icons/camera";
 import ClipboardPaste from "lucide-react-native/icons/clipboard-paste";
 import Paperclip from "lucide-react-native/icons/paperclip";
 import * as Clipboard from "expo-clipboard";
@@ -83,6 +85,7 @@ import {
   type DraftAgentControlsProps,
 } from "@/composer/agent-controls";
 import { ContextWindowMeter } from "@/components/context-window-meter";
+import { useStableEvent } from "@/hooks/use-stable-event";
 import { useImageAttachmentPicker } from "@/hooks/use-image-attachment-picker";
 import {
   selectAgentOptimisticSteerContext,
@@ -105,6 +108,7 @@ import type { DraftCommandTarget } from "@/agent-commands";
 import { normalizePickedImageAssets } from "@/hooks/image-attachment-picker";
 import { focusWithRetries } from "@/utils/web-focus";
 import {
+  attachCapturedPhoto,
   cancelComposerAgent,
   dispatchComposerAgentMessage,
   enqueueComposerAgentMessage,
@@ -1248,32 +1252,25 @@ function ComposerContentImpl({
   const rawStagedSwitch = useStagedProviderSwitch(serverId, agentId);
   const isStagedSwitchInFlight = useIsStagedProviderSwitchInFlight(serverId, agentId);
   const failedStartupSettings = useFailedStartupSettings(serverId, agentId);
-  const stagedSwitch =
-    supportsProviderSwitching &&
-    rawStagedSwitch &&
-    agentState.provider &&
-    rawStagedSwitch.provider !== agentState.provider
-      ? rawStagedSwitch
-      : null;
+  const switchDraftAgent = useSessionStore(
+    useShallow((state) => {
+      const agent = state.sessions[serverId]?.agents.get(agentId);
+      return agent ? { provider: agent.provider, cwd: agent.cwd, workspaceId: agent.workspaceId } : null;
+    }),
+  );
+  const stagedSwitchBlocked = providerSwitchDraftBlocked(rawStagedSwitch, {
+    supportsSwitching: supportsProviderSwitching && isConnected,
+    agent: switchDraftAgent,
+  });
+  const stagedSwitch = stagedSwitchBlocked ? null : rawStagedSwitch;
   const { entries: providerSnapshotEntries } = useProvidersSnapshot(serverId, { cwd });
-  const stagedProviderLabel = stagedSwitch
-    ? resolveProviderLabel(stagedSwitch.provider, providerSnapshotEntries)
+  const stagedProviderLabel = rawStagedSwitch
+    ? resolveProviderLabel(rawStagedSwitch.provider, providerSnapshotEntries)
     : null;
   const providerLabel = useCallback(
     (provider: string) => resolveProviderLabel(provider, providerSnapshotEntries),
     [providerSnapshotEntries],
   );
-
-  useEffect(() => {
-    if (
-      rawStagedSwitch &&
-      agentState.provider &&
-      rawStagedSwitch.provider === agentState.provider &&
-      !isStagedProviderSwitchInFlight(serverId, agentId)
-    ) {
-      clearStagedProviderSwitch(serverId, agentId);
-    }
-  }, [agentId, agentState.provider, rawStagedSwitch, serverId]);
 
   const handleCancelStagedSwitch = useCallback(() => {
     clearStagedProviderSwitch(serverId, agentId);
@@ -1373,7 +1370,13 @@ function ComposerContentImpl({
   const [sendError, setSendError] = useState<string | null>(null);
   const [isGithubPickerOpen, setIsGithubPickerOpen] = useState(false);
   const [githubSearchQuery, setGithubSearchQuery] = useState("");
-  const [lightboxMetadata, setLightboxMetadata] = useState<AttachmentMetadata | null>(null);
+  const [lightboxImage, setLightboxImage] = useState<{
+    metadata: AttachmentMetadata;
+    serverId: typeof serverId;
+    workspaceId: typeof workspaceId;
+    agentId: typeof agentId;
+    cwd: typeof cwd;
+  } | null>(null);
   const attachButtonRef = useRef<View | null>(null);
   const messageInputRef = useRef<MessageInputRef>(null);
   const pluginAttachments = usePluginAttachmentPicker({
@@ -1577,7 +1580,7 @@ function ComposerContentImpl({
     [pluginClientSlashCommands, runClientSlashCommand, runPluginClientSlashCommand],
   );
 
-  const { pickImages } = useImageAttachmentPicker();
+  const { pickImages, takePhoto } = useImageAttachmentPicker();
   const { pickFiles } = useFilePicker();
   const agentIdRef = useRef(agentId);
   const sendAgentMessageRef = useRef<
@@ -1671,6 +1674,45 @@ function ComposerContentImpl({
     agentIdRef.current = agentId;
   }, [agentId]);
 
+  const resolveSwitchDraftForSend = useCallback(async (targetAgentId: string) => {
+    const draft = getStagedProviderSwitch(serverId, targetAgentId);
+    if (!draft) return null;
+    const getHost = () => getHostRuntimeStore().getSnapshot(serverId);
+    const hasCapability = () => {
+      const features = useSessionStore.getState().sessions[serverId]?.serverInfo?.features;
+      return features?.providerSwitching === true && features.providerSwitchOrigin === true;
+    };
+    const host = getHost();
+    if (!client || host?.client !== client || host.connectionStatus !== "online" || !hasCapability()) {
+      throw new Error(t("composer.providerSwitch.unavailable"));
+    }
+    // A cached snapshot can still describe an earlier connection or provider.
+    const snapshot = await client.fetchAgent({ agentId: targetAgentId, timeout: 5_000 })
+      .catch(() => null);
+    const current = getHost();
+    const sameConnection = current?.client === client &&
+      current.connectionStatus === "online" && current.connectionEpoch === host.connectionEpoch;
+    const blocked = providerSwitchDraftBlocked(draft, {
+      supportsSwitching: sameConnection && hasCapability(),
+      agent: snapshot?.agent.id === targetAgentId && !snapshot.agent.archivedAt ? snapshot.agent : null,
+    });
+    if (blocked) throw new Error(t(`composer.providerSwitch.${blocked}`));
+    const checkSwitchOrigin = () => {
+      // Attachment reads and uploads can outlive the selected draft or its connection.
+      const live = getHost();
+      const agent = snapshot?.agent;
+      if (!agent?.workspaceId || !hasCapability() || live?.client !== client ||
+          live.connectionStatus !== "online" || live.connectionEpoch !== host.connectionEpoch ||
+          getStagedProviderSwitch(serverId, targetAgentId) !== draft ||
+          agentIdRef.current !== targetAgentId) {
+        throw new Error(t("composer.providerSwitch.stale"));
+      }
+      return { provider: agent.provider, workspaceId: agent.workspaceId, cwd: agent.cwd };
+    };
+    checkSwitchOrigin();
+    return { draft, checkSwitchOrigin };
+  }, [client, serverId, t]);
+
   useEffect(() => {
     sendAgentMessageRef.current = async (
       targetAgentId: string,
@@ -1683,10 +1725,8 @@ function ComposerContentImpl({
       }
       const sessionState = useSessionStore.getState().sessions[serverId];
       const liveProvider = sessionState?.agents.get(targetAgentId)?.provider;
-      const canSwitch = sessionState?.serverInfo?.features?.providerSwitching === true;
-      const pendingSwitch = canSwitch ? getStagedProviderSwitch(serverId, targetAgentId) : null;
-      const stagedProviderSwitch =
-        pendingSwitch && pendingSwitch.provider !== liveProvider ? pendingSwitch : null;
+      const selection = await resolveSwitchDraftForSend(targetAgentId);
+      const stagedProviderSwitch = selection?.draft ?? null;
       if (stagedProviderSwitch) {
         beginStagedProviderSwitch(serverId, targetAgentId);
       }
@@ -1703,6 +1743,7 @@ function ComposerContentImpl({
           currentProvider: liveProvider ?? null,
           currentModel: sessionState?.agents.get(targetAgentId)?.model ?? null,
           stagedProviderSwitch,
+          checkSwitchOrigin: selection?.checkSwitchOrigin,
           onProviderSwitchCommitted: async (agent) => {
             if (agent) {
               getHostRuntimeStore().tryAcceptAgentSnapshot(
@@ -1742,7 +1783,7 @@ function ComposerContentImpl({
       }
       onAttentionPromptSend?.();
     };
-  }, [appSettings.sendBehavior, client, onAttentionPromptSend, serverId, supportsForgeSearch, t]);
+  }, [client, onAttentionPromptSend, resolveSwitchDraftForSend, serverId, supportsForgeSearch, t]);
 
   useEffect(() => {
     onSubmitMessageRef.current = onSubmitMessage;
@@ -1780,6 +1821,8 @@ function ComposerContentImpl({
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
       const targetAgentId = agentIdRef.current;
+      const selection = await resolveSwitchDraftForSend(targetAgentId);
+      const draft = selection?.draft ?? null;
       await enqueueComposerAgentMessage({
         client,
         agentId: targetAgentId,
@@ -1788,14 +1831,15 @@ function ComposerContentImpl({
         attachmentSubmitFormat: resolveComposerAttachmentSubmitFormat({
           supportsForgeAttachments: supportsForgeSearch,
         }),
-        stagedProviderSwitch: stagedSwitch,
+        stagedProviderSwitch: draft,
+        checkSwitchOrigin: selection?.checkSwitchOrigin,
         // The host owns the switch now. A choice made since then stays staged.
         onProviderSwitchQueued: () => {
-          if (stagedSwitch) settleStagedProviderSwitch(serverId, targetAgentId, stagedSwitch);
+          if (draft) settleStagedProviderSwitch(serverId, targetAgentId, draft);
         },
       });
     },
-    [client, serverId, stagedSwitch, supportsForgeSearch, t],
+    [client, resolveSwitchDraftForSend, serverId, supportsForgeSearch, t],
   );
 
   const sendMessageWithContent = useCallback(
@@ -1891,6 +1935,44 @@ function ComposerContentImpl({
     if (newImages.length === 0) return;
     addImages(newImages);
   }, [addImages, pickImages]);
+
+  const cameraDraft = useRef<symbol | null>(null);
+  useLayoutEffect(() => {
+    cameraDraft.current = inputRevealed && mode.showAttachments && !readOnly ? Symbol() : null;
+    return () => {
+      cameraDraft.current = null;
+    };
+  }, [
+    agentId,
+    cwd,
+    getDraftRevision,
+    inputRevealed,
+    mode.showAttachments,
+    readOnly,
+    serverId,
+    workspaceId,
+  ]);
+
+  const handleTakePhoto = useCallback(async () => {
+    if (!takePhoto) return;
+    const draft = cameraDraft.current;
+    const revision = getDraftRevision();
+    const isCurrent = () =>
+      draft !== null &&
+      cameraDraft.current === draft &&
+      revision === getDraftRevision() &&
+      !isComposerLockedRef.current;
+    try {
+      await attachCapturedPhoto({
+        pickImages: takePhoto,
+        persister: composerImageAttachmentPersister,
+        isCurrent,
+        addImages,
+      });
+    } catch {
+      if (isCurrent()) toastErrorRef.current(t("imageAttachmentPicker.failedToTakePhoto"));
+    }
+  }, [addImages, getDraftRevision, t, takePhoto]);
 
   const handlePasteImage = useCallback(async () => {
     try {
@@ -2044,14 +2126,15 @@ function ComposerContentImpl({
     (attachment: ComposerAttachment) => {
       openComposerAttachment({
         attachment,
-        setLightboxMetadata,
+        setLightboxMetadata: (metadata) =>
+          setLightboxImage(metadata ? { metadata, serverId, workspaceId, agentId, cwd } : null),
         openWorkspaceAttachment: openAttachment,
         openExternalUrl: (url) => {
           void openExternalUrl(url);
         },
       });
     },
-    [openAttachment],
+    [openAttachment, serverId, workspaceId, agentId, cwd],
   );
 
   const handleCancelAgent = useCallback(() => {
@@ -2099,7 +2182,15 @@ function ComposerContentImpl({
       replaceUserInput(message.text);
       setSelectedAttachments(message.attachments);
       if (message.providerSwitch) {
-        useStagedProviderSwitchStore.getState().stage(serverId, agentId, message.providerSwitch);
+        const current = useSessionStore.getState().sessions[serverId]?.agents.get(agentId);
+        useStagedProviderSwitchStore.getState().stage(serverId, agentId, {
+          ...message.providerSwitch,
+          ...(current ? { origin: {
+            provider: current.provider,
+            workspaceId: current.workspaceId,
+            cwd: current.cwd,
+          } } : {}),
+        });
       }
       focusInput();
     },
@@ -2278,6 +2369,16 @@ function ComposerContentImpl({
         },
       },
     ];
+    if (takePhoto) {
+      items.push({
+        id: "take-photo",
+        label: t("composer.attachments.takePhoto"),
+        icon: <ThemedCamera size={ICON_SIZE.md} uniProps={iconForegroundMutedMapping} />,
+        onSelect: () => {
+          void handleTakePhoto();
+        },
+      });
+    }
     if (isNative) {
       items.push({
         id: "paste-image",
@@ -2315,8 +2416,10 @@ function ComposerContentImpl({
     handlePasteImage,
     handlePickFile,
     handlePickImage,
+    handleTakePhoto,
     pluginAttachments.menuItems,
     t,
+    takePhoto,
   ]);
 
   const handleToggleGithubItem = useCallback(
@@ -2383,13 +2486,27 @@ function ComposerContentImpl({
     [onAttentionInputFocus, reportInputFocus],
   );
 
-  const handleLightboxClose = useCallback(() => {
-    setLightboxMetadata(null);
-  }, []);
-  const lightboxSource = useMemo<ImageLightboxSource | null>(
-    () => (lightboxMetadata ? { type: "attachment", metadata: lightboxMetadata } : null),
-    [lightboxMetadata],
+  const handleLightboxClose = useCallback(() => setLightboxImage(null), []);
+  const isDraftImageCurrent = useStableEvent(
+    (target: NonNullable<typeof lightboxImage>) =>
+      target.serverId === serverId &&
+      target.workspaceId === workspaceId &&
+      target.agentId === agentId &&
+      target.cwd === cwd &&
+      !readOnly &&
+      selectedAttachments.some(
+        (item) => item.kind === "image" && item.metadata === target.metadata,
+      ),
   );
+  const lightboxSource = useMemo<ImageLightboxSource | null>(() => {
+    if (!lightboxImage) return null;
+    const { metadata } = lightboxImage;
+    return {
+      type: "attachment",
+      metadata,
+      review: { metadata, isCurrent: () => isDraftImageCurrent(lightboxImage) },
+    };
+  }, [lightboxImage, isDraftImageCurrent]);
 
   const handleGithubPickerOpenChange = useCallback(
     (open: boolean) => {
@@ -2535,15 +2652,16 @@ function ComposerContentImpl({
     : t("composer.github.noResults");
 
   const stagedSwitchBannerNode = useMemo(() => {
-    if (!stagedSwitch || !stagedProviderLabel || isStagedSwitchInFlight) return null;
-    const message = isAgentRunning
+    if (!stagedProviderLabel || isStagedSwitchInFlight) return null;
+    const message = stagedSwitchBlocked ? t(`composer.providerSwitch.${stagedSwitchBlocked}`)
+      : isAgentRunning
       ? t("composer.providerSwitch.switchingAfterTurn", { provider: stagedProviderLabel })
       : t("composer.providerSwitch.switchingNextMessage", { provider: stagedProviderLabel });
     return (
       <View style={styles.stagedSwitchBanner} testID="staged-provider-switch-banner">
         <View style={styles.stagedSwitchLabelRow}>
           <ThemedArrowRightLeft size={ICON_SIZE.sm} uniProps={iconForegroundMutedMapping} />
-          <Text style={styles.stagedSwitchText} numberOfLines={1}>
+          <Text style={styles.stagedSwitchText}>
             {message}
           </Text>
         </View>
@@ -2562,7 +2680,7 @@ function ComposerContentImpl({
     isAgentRunning,
     isStagedSwitchInFlight,
     stagedProviderLabel,
-    stagedSwitch,
+    stagedSwitchBlocked,
     t,
   ]);
 
@@ -2866,6 +2984,7 @@ const ThemedCircleDot = withUnistyles(CircleDot);
 const ThemedAudioLines = withUnistyles(AudioLines);
 const ThemedPaperclip = withUnistyles(Paperclip);
 const ThemedImageIcon = withUnistyles(ImageIcon);
+const ThemedCamera = withUnistyles(Camera);
 const ThemedClipboardPaste = withUnistyles(ClipboardPaste);
 const ThemedFileText = withUnistyles(FileText);
 const iconForegroundMapping = (theme: Theme) => ({ color: theme.colors.foreground });

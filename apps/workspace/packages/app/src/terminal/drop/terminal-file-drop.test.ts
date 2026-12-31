@@ -22,7 +22,7 @@ describe("terminal file drop routing", () => {
   it("pastes the file's own path when the host is the client's machine", () => {
     expect(
       routeTerminalDrop({ kind: "web-file", file: notes }, { hostIsLocal: true, bridge: electron }),
-    ).toEqual({ kind: "path", path: "/Users/me/Desktop/notes.txt" });
+    ).toEqual({ kind: "path", path: "/Users/me/Desktop/notes.txt", fileName: "notes.txt" });
   });
 
   it("uploads the same file when the host is another machine", () => {
@@ -53,6 +53,7 @@ describe("terminal file drop routing", () => {
     expect(routeTerminalDrop({ kind: "web-file", file }, { hostIsLocal: true, bridge })).toEqual({
       kind: "path",
       path: "/tmp/legacy-photo.png",
+      fileName: "photo.png",
     });
   });
 
@@ -62,6 +63,7 @@ describe("terminal file drop routing", () => {
     expect(routeTerminalDrop(item, { hostIsLocal: true, bridge: null })).toEqual({
       kind: "path",
       path: "/tmp/report.pdf",
+      fileName: "report.pdf",
     });
     expect(routeTerminalDrop(item, { hostIsLocal: false, bridge: null })).toMatchObject({
       kind: "upload",

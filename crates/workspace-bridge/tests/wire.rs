@@ -579,6 +579,39 @@ async fn legacy_and_binary_diff_report_real_git_changes_without_leaking_blocked_
 }
 
 #[tokio::test]
+async fn workspace_diff_preserves_blank_context_despite_local_git_config() {
+    let (_dir, root) = fixture();
+    git(&root, &["init", "-q", "-b", "main"]);
+    fs::write(root.join("notes.txt"), "before\n\nold\nafter\n").unwrap();
+    git(&root, &["add", "--", "notes.txt"]);
+    git(&root, &["commit", "-qm", "initial"]);
+    git(&root, &["config", "diff.suppressBlankEmpty", "true"]);
+    fs::write(root.join("notes.txt"), "before\n\nnew\nafter\n").unwrap();
+
+    let frames = handle(
+        &Bridge::default(),
+        &mut Session::default(),
+        &root,
+        &[],
+        json!({"type":"checkout.diff.get.request","compare":{"mode":"uncommitted"}}),
+    )
+    .await;
+    let reply = payload(&frames[0], "checkout.diff.get.response");
+    assert!(reply["error"].is_null(), "{reply}");
+    assert_eq!(
+        reply["files"][0]["hunks"][0]["lines"],
+        json!([
+            {"type":"header","content":"@@ -1,4 +1,4 @@"},
+            {"type":"context","content":"before"},
+            {"type":"context","content":""},
+            {"type":"remove","content":"old"},
+            {"type":"add","content":"new"},
+            {"type":"context","content":"after"}
+        ])
+    );
+}
+
+#[tokio::test]
 async fn app_commit_all_and_staged_only_update_real_git_history_and_diff() {
     let (_dir, root) = fixture();
     git(&root, &["init", "-q", "-b", "main"]);

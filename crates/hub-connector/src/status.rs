@@ -8,6 +8,10 @@ use uuid::Uuid;
 
 const MAX_BYTES: usize = 128 * 1024;
 
+pub mod pickup;
+pub mod swarm_schedule;
+pub mod workflow_outcomes;
+
 #[cfg(all(test, unix))]
 fn fixture_home() -> std::io::Result<tempfile::TempDir> {
     use std::os::unix::fs::PermissionsExt;
@@ -154,6 +158,60 @@ pub async fn execution_binding(
         "Execution binding unavailable"
     );
     Ok(scope)
+}
+
+/// Resolve a typed experiment target from the approved Hub, never from a worker offer alone.
+pub async fn experiment_binding(
+    worker: &Registration,
+    run: Uuid,
+    lease_token: &str,
+) -> Result<Option<pilsner_domain::experiment::HubExperimentBinding>> {
+    const DENIED: &str = "Experiment binding unavailable";
+    worker.validate()?;
+    ensure!(
+        worker.pending_workspaces.is_none() && lease_token.len() == 64,
+        DENIED
+    );
+    let mut reply = transport()
+        .map_err(|_| anyhow::anyhow!("{DENIED}"))?
+        .post(format!(
+            "{}/v1/workers/{}/runs/{run}/experiment-binding",
+            worker.origin, worker.id
+        ))
+        .bearer_auth(&worker.token)
+        .json(&serde_json::json!({"lease_token":lease_token}))
+        .send()
+        .await
+        .map_err(|_| anyhow::anyhow!("{DENIED}"))?;
+    if matches!(
+        reply.status(),
+        StatusCode::NOT_FOUND
+            | StatusCode::UNAUTHORIZED
+            | StatusCode::FORBIDDEN
+            | StatusCode::CONFLICT
+    ) {
+        return Ok(None);
+    }
+    ensure!(reply.status() == StatusCode::OK, DENIED);
+    let mut bytes = Vec::new();
+    while let Some(chunk) = reply
+        .chunk()
+        .await
+        .map_err(|_| anyhow::anyhow!("{DENIED}"))?
+    {
+        ensure!(bytes.len() + chunk.len() <= 4096, DENIED);
+        bytes.extend_from_slice(&chunk);
+    }
+    let scope: pilsner_domain::experiment::HubExperimentBinding =
+        serde_json::from_slice(&bytes).ok().context(DENIED)?;
+    ensure!(
+        scope.run_id == run
+            && scope.target.worker == worker.id
+            && scope.target.valid()
+            && worker.workspaces.contains(&scope.workspace),
+        DENIED
+    );
+    Ok(Some(scope))
 }
 
 /// Only an explicit 204 acknowledges self-revocation. Do not retry ambiguous outcomes.

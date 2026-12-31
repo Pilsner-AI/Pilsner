@@ -117,7 +117,7 @@ reload a saved conversation. This holds queued prompts, preserves the
 session and reports the visible timeline size. Reloading an archived agent
 leaves its workspace archived. A subsequent prompt resumes the provider.
 For eligible Codex threads, reload also looks for complete new text turns
-in the provider's saved history. See [history checks](docs/protocol.md).
+in the provider's saved history. See [history checks](protocol.md).
 
 To attach an existing idle Codex thread, register the checkout as a
 workspace, then run this from the checkout as the local owner:
@@ -241,7 +241,7 @@ planning mode and `--service-tier TIER` to select an advertised speed.
 Faster tiers may consume more of your provider allowance. Change an idle
 agent with `pilsner agent configure AGENT_ID --plan-mode false`, or remove
 both overrides with `pilsner agent configure AGENT_ID --clear-options`.
-See [provider commands and controls](docs/provider-commands.md).
+See [provider commands and controls](provider-commands.md).
 
 Send a local handoff with `pilsner send RECIPIENT_ID "Review this change" --from-agent SOURCE_ID`.
 The host sets `PILSNER_AGENT_ID`, `PILSNER_AGENT_SERVER_ID` and `PILSNER_HOME`
@@ -296,5 +296,5 @@ Use `pilsner daemon reload --format json` for the settings applied live,
 those requiring a restart and those controlled by launch options. The
 legacy `--json` form returns a compact acknowledgement. Reload closes
 active preview tunnels. An invalid edit leaves the running catalog intact. See the
-[catalog contract](crates/catalog/README.md) for adapter limits.
+[catalog contract](../crates/catalog/README.md) for adapter limits.
 

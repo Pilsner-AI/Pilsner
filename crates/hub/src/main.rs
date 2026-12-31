@@ -10,6 +10,8 @@ use pilsner_hub::{
 };
 use std::{net::SocketAddr, path::PathBuf, time::Duration};
 
+mod signal_bridge;
+
 #[derive(Parser)]
 #[command(
     name = "pilsner-hub",
@@ -17,6 +19,9 @@ use std::{net::SocketAddr, path::PathBuf, time::Duration};
     about = "Pilsner\u{2122} Hub: self-hosted automation"
 )]
 struct Settings {
+    /// Forward direct signal-cli receive notifications from stdin to the configured Hub and exit.
+    #[arg(long, conflicts_with_all = ["database","backup_to","restore_from","reply_config","integration_catalog","project_grants"])]
+    signal_bridge: bool,
     #[arg(long, env = "PILSNER_HUB_BIND", default_value = "127.0.0.1:7880")]
     bind: SocketAddr,
     /// Externally reachable HTTPS origin for browser approval (defaults to loopback when bound locally).
@@ -45,6 +50,9 @@ struct Settings {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let settings = Settings::parse();
+    if settings.signal_bridge {
+        return signal_bridge::run().await;
+    }
     if settings.backup_to.is_some() || settings.restore_from.is_some() {
         anyhow::ensure!(
             std::env::var_os("PILSNER_HUB_POSTGRES_URL").is_none(),

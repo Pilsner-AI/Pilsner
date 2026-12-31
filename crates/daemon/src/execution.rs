@@ -31,9 +31,56 @@ pub(super) struct Worker {
     pub finished: Arc<Notify>,
     launch: Arc<std::sync::RwLock<Value>>,
     pub pending: permissions::Pending,
+    swarm_turn: Arc<std::sync::Mutex<Option<SwarmTurn>>>,
+}
+
+struct SwarmTurn {
+    message: String,
+    runtime_id: u64,
+    interrupt_requested: bool,
 }
 
 impl Worker {
+    // Caller holds dispatch, which pins this worker and its durable queue head.
+    pub(super) async fn interrupt_swarm_turn(&self, message: &str) -> bool {
+        let runtime_id = {
+            let mut slot = self.swarm_turn.lock().unwrap();
+            let Some(turn) = slot.as_mut().filter(|turn| turn.message == message) else {
+                return false;
+            };
+            if turn.interrupt_requested
+                || *self.closing.borrow()
+                || self.explicit_stop.load(Ordering::Acquire)
+            {
+                return false;
+            }
+            turn.interrupt_requested = true;
+            turn.runtime_id
+        };
+        match tokio::time::timeout(
+            Duration::from_secs(4),
+            self.runtime.interrupt_exact(runtime_id),
+        )
+        .await
+        {
+            Ok(Ok(true)) => true,
+            Ok(Ok(false)) => {
+                if let Some(turn) = self
+                    .swarm_turn
+                    .lock()
+                    .unwrap()
+                    .as_mut()
+                    .filter(|turn| turn.runtime_id == runtime_id)
+                {
+                    turn.interrupt_requested = false;
+                }
+                false
+            }
+            // A timed out reply is not confirmation. Retain the marker so a
+            // later exact provider confirmation can leave sibling work queued.
+            _ => false,
+        }
+    }
     // The caller holds dispatch. Let the driver commit the final provider
     // event without taking that lock before we release the runtime.
     pub(super) async fn drain(&self) -> Result<()> {
@@ -158,6 +205,15 @@ impl Host {
             request.system_prompt = instructions;
         }
         request.mcp_servers = mcp_servers;
+        request.retain_native_background = matches!(
+            request.provider,
+            pilsner_providers::Provider::Claude
+                | pilsner_providers::Provider::Codex
+                | pilsner_providers::Provider::OpenCode
+        ) && request.mcp_servers.is_none()
+            && policy.is_none()
+            && !self.remote_listener
+            && token.is_none();
         request.select_thinking(a.thinking_option_id.clone())?;
         request.env.extend(environment);
         // CLI commands launched by a provider must address this exact host and
@@ -310,6 +366,7 @@ impl Host {
                 &initial, &template,
             ))),
             pending: Default::default(),
+            swarm_turn: Default::default(),
             wake: Arc::new(Notify::new()),
             runtime: Arc::new(AgentRuntime::spawn_durable_with_permissions(
                 template, send, listener,
@@ -480,7 +537,7 @@ impl Host {
     }
 
     async fn drive(
-        &self,
+        self: &Arc<Self>,
         id: &str,
         worker: &Worker,
         mut events: mpsc::Receiver<RuntimeEvent>,
@@ -489,6 +546,8 @@ impl Host {
         let mut buffered = deltas::ReadyDeltas::default();
         let mut closing = worker.closing.subscribe();
         let mut cleanup = self.idle_runtime_cleanup.subscribe();
+        let mut native_background = worker.runtime.native_background();
+        let mut native_jobs = None;
         'dispatch: while !*shutdown.borrow() {
             let dispatch = tokio::select! {
                 biased;
@@ -525,7 +584,7 @@ impl Host {
             };
             let Some((claim, actor, mut delegation_launch)) = ready else {
                 drop(dispatch);
-                let deadline = Instant::now() + IDLE_RUNTIME_TIMEOUT;
+                let mut deadline = Instant::now() + IDLE_RUNTIME_TIMEOUT;
                 loop {
                     let enabled = *cleanup.borrow_and_update();
                     tokio::select! {
@@ -533,7 +592,19 @@ impl Host {
                         _ = wait_for_close(&mut closing) => return Ok(()),
                         _ = shutdown.changed() => break 'dispatch,
                         _ = cleanup.changed() => (),
-                        _ = tokio::time::sleep_until(deadline), if enabled => {
+                        Ok(()) = native_background.changed() => {
+                            let next = native_background.borrow_and_update();
+                            if next.items.is_empty() {
+                                native_jobs.take();
+                                deadline = Instant::now() + IDLE_RUNTIME_TIMEOUT;
+                            } else {
+                                let scope = worker.scope();
+                                let workspace = scope["workspaceId"].as_str().context("missing workspace")?;
+                                native_jobs.get_or_insert_with(|| self.background.native.start(id, workspace, &self.events))
+                                    .replace_process(next.generation, &next.items);
+                            }
+                        },
+                        _ = tokio::time::sleep_until(deadline), if enabled && native_jobs.is_none() => {
                             match self.retire_idle_worker(id, worker).await? {
                                 IdleRetirement::Retry => continue 'dispatch,
                                 IdleRetirement::Disabled => (),
@@ -601,6 +672,7 @@ impl Host {
                 && actor.origin == access::Origin::Local
                 && actor.session.is_none()
                 && !claim.id.starts_with("restart_")
+                && !pilsner_storage::swarm_queue_message(&claim.id)
                 && claim.parts.is_empty()
                 && claim.parts.sender.is_none()
                 && claim.parts.provider_switch.is_none()
@@ -658,6 +730,13 @@ impl Host {
                 .runtime
                 .send_turn(prompt, images, schema, SendBehavior::Queue)
                 .await?;
+            if pilsner_storage::swarm_queue_message(&claim.id) {
+                *worker.swarm_turn.lock().unwrap() = Some(SwarmTurn {
+                    message: claim.id.clone(),
+                    runtime_id,
+                    interrupt_requested: false,
+                });
+            }
             self.completion.activate(
                 id,
                 &claim.id,
@@ -668,11 +747,8 @@ impl Host {
                     _ => None,
                 },
             );
-            let mut jobs = Some(self.background.native.start(
-                id,
-                scope["workspaceId"].as_str().context("missing workspace")?,
-                &self.events,
-            ));
+            let workspace = scope["workspaceId"].as_str().context("missing workspace")?;
+            let mut jobs = None;
             drop(dispatch);
             let mut verify = tokio::time::interval(Duration::from_secs(1));
             verify.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -691,10 +767,21 @@ impl Host {
                         None if *closing.borrow() => return Ok(()),
                         None => anyhow::bail!("provider runtime closed"),
                     },
+                    Ok(()) = native_background.changed(), if !revoked => {
+                        let next = native_background.borrow_and_update();
+                        if next.items.is_empty() {
+                            native_jobs.take();
+                        } else {
+                            native_jobs.get_or_insert_with(|| self.background.native.start(id, workspace, &self.events))
+                                .replace_process(next.generation, &next.items);
+                        }
+                        continue;
+                    }
                     _=verify.tick(),if !revoked=>{
                         if actor.check(self.policy.as_ref(),"connect",&Value::Null).is_err(){
                             revoked=true;
                             jobs.take();
+                            native_jobs.take();
                             let cancel=worker.runtime.clone();
                             tokio::spawn(async move{let _=cancel.stop().await;});
                         }
@@ -780,8 +867,11 @@ impl Host {
                         continue;
                     }
                     ProviderEvent::BackgroundWork { items } => {
-                        if let Some(turn) = jobs.as_ref() {
-                            turn.replace(items);
+                        if native_background.borrow().generation == 0 && !revoked {
+                            jobs.get_or_insert_with(|| {
+                                self.background.native.start(id, workspace, &self.events)
+                            })
+                            .replace(items);
                         }
                         continue;
                     }
@@ -838,7 +928,22 @@ impl Host {
                 if terminal {
                     worker.pending.wait_for_review_history().await;
                 }
-                let replacing = terminal && worker.replacing.swap(false, Ordering::SeqCst);
+                let exact_swarm_stop = terminal
+                    && worker
+                        .swarm_turn
+                        .lock()
+                        .unwrap()
+                        .take()
+                        .is_some_and(|turn| {
+                            turn.message == claim.id
+                                && turn.runtime_id == runtime_id
+                                && turn.interrupt_requested
+                                && !revoked
+                                && !worker.explicit_stop.load(Ordering::Acquire)
+                                && !*worker.closing.borrow()
+                        });
+                let replacing = (terminal && worker.replacing.swap(false, Ordering::SeqCst))
+                    || (kind == "cancelled" && exact_swarm_stop);
                 let agent = id.to_owned();
                 let mut data = match event {
                     ProviderEvent::Warning { message } => {

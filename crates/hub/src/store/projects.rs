@@ -534,6 +534,8 @@ impl Store {
                 on: BTreeMap::from([("manual.run".into(), model::EventRule::default())]),
                 inputs: flow.source.inputs.clone(),
                 run: model::RunSpec {
+                    experiment_schedule: None,
+                    swarm_schedule: None,
                     require_launch_catalog: false,
                     target: model::Target::Workspace {
                         workspace: flow.representative.workspace.clone(),
@@ -543,6 +545,8 @@ impl Store {
                     max_runtime: flow.source.max_runtime.clone(),
                     idle_timeout: flow.source.idle_timeout.clone(),
                     reply: false,
+                    notify: None,
+                    notify_events: Default::default(),
                     outputs: Default::default(),
                     tools: Default::default(),
                     continuation: model::Continuation::Legacy(model::LegacyContinuation::New),

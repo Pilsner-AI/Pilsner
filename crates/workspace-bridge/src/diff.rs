@@ -839,7 +839,15 @@ pub(crate) async fn git_result(root: &Path, args: &[&str]) -> Result<(Option<i32
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_NO_LAZY_FETCH", "1")
         .env("GIT_ALLOW_PROTOCOL", "")
-        .args(["-c", "core.fsmonitor=false", "-c", "core.quotepath=true"])
+        .args([
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.quotepath=true",
+            // The patch reader requires a context marker even on an empty line.
+            "-c",
+            "diff.suppressBlankEmpty=false",
+        ])
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

@@ -73,6 +73,9 @@ import { WorkspaceScriptsButton, useWorkspaceScriptActions } from "@/screens/wor
 import { ImportSessionSheet } from "@/components/import-session-sheet";
 import { CollaborationPanel } from "@/components/collaboration-panel";
 import { SwarmPanel } from "@/components/swarm-panel";
+import { ExperimentsPanel } from "@/components/experiments-panel";
+import { MemoryPanel } from "@/components/memory-panel";
+import { CapabilityPackagesPanel } from "@/components/capability-packages-panel";
 import { useNavigateToImportedAgent } from "@/hooks/use-import-session";
 import { useToast } from "@/contexts/toast-context";
 import { useOpenOutsideWorkspaceFolder } from "@/workspace/open-in-file-manager/outside-folder";
@@ -468,6 +471,9 @@ interface WorkspaceHeaderTitleBarProps {
   onOpenSetupTab: () => void;
   onOpenCollaboration: () => void;
   onOpenSwarms: () => void;
+  onOpenExperiments: () => void;
+  onOpenMemory: () => void;
+  onOpenCapabilityPackages: () => void;
 }
 
 function WorkspaceHeaderTitleBar({
@@ -487,6 +493,9 @@ function WorkspaceHeaderTitleBar({
   onOpenSetupTab,
   onOpenCollaboration,
   onOpenSwarms,
+  onOpenExperiments,
+  onOpenMemory,
+  onOpenCapabilityPackages,
 }: WorkspaceHeaderTitleBarProps) {
   const isCompact = useIsCompactFormFactor();
   const actionsInBar = resolveWorkspaceActionPlacement(useWindowLayout()) === "vertical-bar";
@@ -537,6 +546,9 @@ function WorkspaceHeaderTitleBar({
             onOpenSetupTab={onOpenSetupTab}
             onOpenCollaboration={onOpenCollaboration}
             onOpenSwarms={onOpenSwarms}
+            onOpenExperiments={onOpenExperiments}
+            onOpenMemory={onOpenMemory}
+            onOpenCapabilityPackages={onOpenCapabilityPackages}
           />
         </View>
       )}
@@ -1187,6 +1199,9 @@ function WorkspaceScreenContent({
   const [isImportSheetVisible, setIsImportSheetVisible] = useState(false);
   const [isCollaborationPanelVisible, setIsCollaborationPanelVisible] = useState(false);
   const [isSwarmPanelVisible, setIsSwarmPanelVisible] = useState(false);
+  const [isExperimentsPanelVisible, setIsExperimentsPanelVisible] = useState(false);
+  const [isMemoryPanelVisible, setIsMemoryPanelVisible] = useState(false);
+  const [isCapabilityPackagesPanelVisible, setIsCapabilityPackagesPanelVisible] = useState(false);
   const canOpenImportSheet = [client, isConnected, workspaceDirectory].every(Boolean);
   const openImportSheet = useCallback(() => {
     setIsImportSheetVisible(true);
@@ -1202,6 +1217,12 @@ function WorkspaceScreenContent({
   }, []);
   const openSwarmPanel = useCallback(() => setIsSwarmPanelVisible(true), []);
   const closeSwarmPanel = useCallback(() => setIsSwarmPanelVisible(false), []);
+  const openExperimentsPanel = useCallback(() => setIsExperimentsPanelVisible(true), []);
+  const closeExperimentsPanel = useCallback(() => setIsExperimentsPanelVisible(false), []);
+  const openMemoryPanel = useCallback(() => setIsMemoryPanelVisible(true), []);
+  const closeMemoryPanel = useCallback(() => setIsMemoryPanelVisible(false), []);
+  const openCapabilityPackagesPanel = useCallback(() => setIsCapabilityPackagesPanelVisible(true), []);
+  const closeCapabilityPackagesPanel = useCallback(() => setIsCapabilityPackagesPanelVisible(false), []);
 
   useEffect(() => {
     if (
@@ -3100,6 +3121,9 @@ function WorkspaceScreenContent({
                 onOpenSetupTab={handleOpenSetupTab}
                 onOpenCollaboration={openCollaborationPanel}
                 onOpenSwarms={openSwarmPanel}
+                onOpenExperiments={openExperimentsPanel}
+                onOpenMemory={openMemoryPanel}
+                onOpenCapabilityPackages={openCapabilityPackagesPanel}
               />
             </>
           }
@@ -3228,6 +3252,9 @@ function WorkspaceScreenContent({
             onOpenSetupTab={handleOpenSetupTab}
             onOpenCollaboration={openCollaborationPanel}
             onOpenSwarms={openSwarmPanel}
+            onOpenExperiments={openExperimentsPanel}
+            onOpenMemory={openMemoryPanel}
+            onOpenCapabilityPackages={openCapabilityPackagesPanel}
           />
         </CompactWorkspaceHeader>
       );
@@ -3654,6 +3681,27 @@ function WorkspaceScreenContent({
           connected={isConnected}
           visible={isRouteFocused && isSwarmPanelVisible}
           onClose={closeSwarmPanel}
+        />
+        <ExperimentsPanel
+          serverId={normalizedServerId}
+          workspaceId={normalizedWorkspaceId}
+          visible={isRouteFocused && isExperimentsPanelVisible}
+          onClose={closeExperimentsPanel}
+        />
+        <MemoryPanel
+          serverId={normalizedServerId}
+          client={client}
+          workspaceId={normalizedWorkspaceId}
+          connected={isConnected}
+          visible={isRouteFocused && isMemoryPanelVisible}
+          onClose={closeMemoryPanel}
+        />
+        <CapabilityPackagesPanel
+          client={client}
+          workspaceId={normalizedWorkspaceId}
+          connected={isConnected}
+          visible={isRouteFocused && isCapabilityPackagesPanelVisible}
+          onClose={closeCapabilityPackagesPanel}
         />
         <WorkspaceTabRenameModal
           renamingTab={isRouteFocused ? renamingTab : null}

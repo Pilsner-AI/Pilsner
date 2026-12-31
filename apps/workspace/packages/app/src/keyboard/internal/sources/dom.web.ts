@@ -5,6 +5,16 @@ import type { KeyboardSourceHandlers } from "./contract";
 export function attachDomKeyboardSource(handlers: KeyboardSourceHandlers): () => void {
   const down = (event: KeyboardEvent) => {
     if (document.visibilityState !== "visible" || keyBelongsToDomPopover(event)) return;
+    // Focused controls own Space. The workspace-wide mute shortcut otherwise
+    // consumes it during capture, before a button or checkbox can handle it.
+    if (
+      (event.key === " " || event.key === "Spacebar") &&
+      !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey &&
+      event.target instanceof Element &&
+      event.target.closest(
+        'button, [role="button"], [role="checkbox"], [role="switch"], [role="radio"], [role="menuitem"], [role="menuitemcheckbox"]',
+      )
+    ) return;
     handlers.keyDown({
       event: {
         key: event.key,

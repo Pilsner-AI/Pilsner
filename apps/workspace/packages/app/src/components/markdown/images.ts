@@ -12,6 +12,7 @@ import { createAssistantImageAcquisitionCache } from "@/assistant-image/acquisit
 import { retainAttachmentForGarbageCollection } from "@/attachments/gc-retention";
 import { resolveAssistantImageSource } from "@/utils/assistant-image-source";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { AssistantImageSourceResolution } from "@/utils/assistant-image-source";
 import type { AttachmentMetadata } from "@/attachments/types";
 import { resolveMarkdownPreviewImageSource } from "./image-source";
 import { prepareMarkdownSource, type MarkdownDestinations } from "./source";
@@ -22,6 +23,7 @@ interface AcquiredMarkdownImage {
   uri: string;
   attachment: AttachmentMetadata;
   preDecoded: boolean;
+  revision?: string;
 }
 
 function retainAcquiredImage({ uri, attachment }: AcquiredMarkdownImage) {
@@ -95,13 +97,22 @@ export function useMarkdownSource(
     [text, workspaceRoot, commandNames, forgeReferencePattern, destinations],
   );
   const sources = [...new Set(prepared.images.map((image) => image.source))];
-  const acquisitions = sources.map((source) => {
+  const targets = sources.map((source) => {
     if (httpsOnly) return null;
     const resolved = resolveMarkdownPreviewImageSource({
       source,
       markdownPath: context.filePath ?? "",
       workspaceRoot: context.workspaceRoot,
     });
+    const target = resolved
+      ? resolveAssistantImageSource({
+          source: resolved,
+          workspaceRoot: context.workspaceRoot,
+        })
+      : null;
+    return target?.kind === "file_rpc" ? target : null;
+  });
+  const acquisitions = targets.map((resolution) => {
     return createAssistantImageFileAcquisition({
       port: context.client
         ? {
@@ -110,9 +121,7 @@ export function useMarkdownSource(
             persist: persistAttachmentFromBytes,
           }
         : null,
-      resolution: resolved
-        ? resolveAssistantImageSource({ source: resolved, workspaceRoot: context.workspaceRoot })
-        : null,
+      resolution,
       serverId: context.serverId,
       occurrenceKey,
       itemTimestampMs,
@@ -134,9 +143,9 @@ export function useMarkdownSource(
         return targetCache.acquire(
           acquisition.key,
           async () => {
-            const { attachment, preDecoded } = await acquisition.locate();
+            const { attachment, preDecoded, revision } = await acquisition.locate();
             const uri = await resolveAttachmentPreviewUrl(attachment);
-            return { attachment, uri, preDecoded };
+            return { attachment, uri, preDecoded, revision };
           },
           isEphemeral ? occurrenceKey : undefined,
         );
@@ -167,7 +176,11 @@ export function useMarkdownSource(
     }
     for (const { acquisition, value } of retainedEntriesRef.current) {
       acquisition.seedSnapshot?.(
-        { attachment: value.attachment, preDecoded: value.preDecoded },
+        {
+          attachment: value.attachment,
+          preDecoded: value.preDecoded,
+          revision: value.revision,
+        },
         itemTimestampMs,
       );
     }
@@ -210,7 +223,21 @@ export function useMarkdownSource(
     sources.filter((_source, index) => statuses[index] === "unavailable"),
   );
   const pendingImages = new Set(sources.filter((_source, index) => statuses[index] === "pending"));
+  const reviewImages = new Map<
+    string,
+    {
+      image: AcquiredMarkdownImage;
+      target: Extract<AssistantImageSourceResolution, { kind: "file_rpc" }>;
+    }
+  >();
+  results.forEach((result, index) => {
+    const target = targets[index];
+    if (target && result.data?.revision && statuses[index] === "ready") {
+      reviewImages.set(result.data.uri, { image: result.data, target });
+    }
+  });
   return {
+    reviewImages,
     markdown: prepared.render(resolved, unavailableImages, pendingImages),
     linkRecognition: prepared.linkRecognition,
     linkSource: prepared.linkSource,

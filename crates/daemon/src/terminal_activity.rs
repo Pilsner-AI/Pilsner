@@ -16,6 +16,10 @@ pub(super) struct Monitor {
 }
 
 impl Monitor {
+    pub(crate) async fn current(&self, terminal: &str) -> Option<TerminalInfo> {
+        self.live.read().await.get(terminal).cloned()
+    }
+
     pub async fn priorities(&self) -> TerminalPriorities {
         let mut priorities = TerminalPriorities::default();
         for info in self.live.read().await.values() {

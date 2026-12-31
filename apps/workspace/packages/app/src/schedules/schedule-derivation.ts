@@ -70,6 +70,12 @@ function resolveTarget(input: ResolveScheduleInput): ScheduleTargetResolution {
     }
     return { label: "Agent unavailable", provider: null };
   }
+  if (schedule.target.type === "experiment") {
+    return { label: `Built-in experiment · ${schedule.target.workspaceId}`, provider: null };
+  }
+  if (schedule.target.type === "swarm") {
+    return { label: `Swarm · ${schedule.target.workspaceId}`, provider: null };
+  }
   return {
     label: describeScheduleCwd({ serverId, cwd: schedule.target.config.cwd, projectNameByCwd }),
     provider: schedule.target.config.provider,

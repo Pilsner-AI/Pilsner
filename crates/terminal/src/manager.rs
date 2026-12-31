@@ -10,7 +10,7 @@ use std::{
     num::NonZeroU16,
     path::PathBuf,
     sync::{Arc, Mutex, Weak, mpsc},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::{broadcast, oneshot, watch};
 
@@ -18,6 +18,9 @@ const HISTORY_ROWS: usize = 10_000;
 const MAX_REPLAY_BYTES: usize = 4 * 1024 * 1024;
 const MAX_INPUT_BYTES: usize = 256 * 1024;
 const MAX_ACTIVE: usize = 64;
+const SCRIPT_RECEIPT_TTL: Duration = Duration::from_secs(600);
+const SCRIPT_RECEIPT_LIMIT: usize = 512;
+pub const MAX_SCRIPT_WAIT_MS: u64 = 5_000;
 const REAP_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Debug, thiserror::Error)]
@@ -54,6 +57,8 @@ pub enum TerminalError {
     ScriptAlreadyRunning(String),
     #[error("workspace script was not found: {0}")]
     ScriptNotFound(String),
+    #[error("the running terminal worker does not support exact workspace script results")]
+    ScriptWaitUnavailable,
     #[error("invalid workspace script registration")]
     ScriptRegistration,
     #[error("terminal worker I/O: {0}")]
@@ -110,6 +115,29 @@ pub struct ScriptInfo {
     pub port: Option<u16>,
     pub running: bool,
     pub exit_code: Option<i32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ScriptUnavailableReason {
+    NotFound,
+    WaitFailed,
+    WorkerUnavailable,
+    OlderWorker,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "status",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum ScriptRunResult {
+    Pending,
+    Timeout,
+    Exited { exit_code: u32 },
+    Signaled { signal: String },
+    Unavailable { reason: ScriptUnavailableReason },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -391,6 +419,7 @@ struct Terminal {
     responses: std::sync::OnceLock<mpsc::SyncSender<Vec<u8>>>,
     stop: mpsc::SyncSender<(bool, StopReply)>,
     exit: watch::Sender<Exit>,
+    script_result: Mutex<Option<ScriptRunResult>>,
     script: bool,
     output: broadcast::Sender<TerminalOutput>,
     activity_updates: broadcast::Sender<TerminalActivityUpdate>,
@@ -447,6 +476,12 @@ struct State {
     closing: HashSet<String>,
     terminals: HashMap<String, Arc<Terminal>>,
     scripts: HashMap<(String, String), Script>,
+    script_receipts: HashMap<(String, String), ScriptReceipt>,
+}
+
+struct ScriptReceipt {
+    created: Instant,
+    info: ScriptInfo,
 }
 
 #[derive(Clone)]
@@ -884,6 +919,7 @@ impl TerminalManager {
             responses: std::sync::OnceLock::new(),
             stop,
             exit: watch::channel(Exit::Live).0,
+            script_result: Mutex::new(None),
             script,
             output,
             activity_updates: self.1.clone(),
@@ -1011,7 +1047,7 @@ impl TerminalManager {
         let terminal = self.get(id)?;
         tokio::task::spawn_blocking(move || {
             let mut state = terminal.state.lock().unwrap_or_else(|e| e.into_inner());
-            if state.info.exit_code.is_some() {
+            if state.closed || (!terminal.script && state.info.exit_code.is_some()) {
                 return Err(TerminalError::Exited(state.info.id.clone()));
             }
             state.capture_lines(options)
@@ -1144,9 +1180,14 @@ impl TerminalManager {
         name: String,
         port: Option<u16>,
         options: CreateTerminal,
+        operation_key: Option<String>,
     ) -> Result<ScriptInfo, TerminalError> {
         validate_script_key(&workspace, Some(&name))?;
-        if port == Some(0) {
+        if port == Some(0)
+            || operation_key.as_ref().is_some_and(|key| {
+                key.trim().is_empty() || key.len() > 256 || key.chars().any(char::is_control)
+            })
+        {
             return Err(TerminalError::ScriptRegistration);
         }
         let manager = self.clone();
@@ -1155,7 +1196,34 @@ impl TerminalManager {
             if state.retiring || state.draining {
                 return Err(TerminalError::Retiring);
             }
+            let receipt_key = operation_key.map(|op| (workspace.clone(), op));
             let key = (workspace, name);
+            if let Some(receipt_key) = &receipt_key {
+                state
+                    .script_receipts
+                    .retain(|_, receipt| receipt.created.elapsed() < SCRIPT_RECEIPT_TTL);
+                if let Some(receipt) = state.script_receipts.get(receipt_key) {
+                    if receipt.info.name != key.1 {
+                        return Err(TerminalError::Protocol(
+                            "operation key already belongs to a different script".into(),
+                        ));
+                    }
+                    return Ok(state
+                        .scripts
+                        .get(&key)
+                        .filter(|run| run.terminal_id == receipt.info.terminal_id)
+                        .and_then(|run| {
+                            state
+                                .terminals
+                                .get(&run.terminal_id)
+                                .map(|terminal| script_info(&key.1, run, terminal))
+                        })
+                        .unwrap_or_else(|| receipt.info.clone()));
+                }
+                if state.script_receipts.len() >= SCRIPT_RECEIPT_LIMIT {
+                    return Err(TerminalError::Capacity);
+                }
+            }
             let previous = state.scripts.get(&key);
             if let Some(script) = previous
                 && let Some(terminal) = state.terminals.get(&script.terminal_id)
@@ -1178,10 +1246,66 @@ impl TerminalManager {
                 state.terminals.remove(&old.terminal_id);
             }
             state.terminals.insert(info.id, terminal);
+            if let Some(receipt_key) = receipt_key {
+                state.script_receipts.insert(
+                    receipt_key,
+                    ScriptReceipt {
+                        created: Instant::now(),
+                        info: view.clone(),
+                    },
+                );
+            }
             Ok(view)
         })
         .await
         .map_err(blocking_result)?
+    }
+
+    pub(crate) async fn wait_script(
+        &self,
+        workspace: String,
+        name: String,
+        terminal_id: String,
+        timeout_ms: u64,
+    ) -> Result<ScriptRunResult, TerminalError> {
+        validate_script_key(&workspace, Some(&name))?;
+        if timeout_ms > MAX_SCRIPT_WAIT_MS
+            || !uuid::Uuid::parse_str(&terminal_id).is_ok_and(|id| id.to_string() == terminal_id)
+        {
+            return Err(TerminalError::ScriptRegistration);
+        }
+        let terminal = {
+            let state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            state
+                .scripts
+                .get(&(workspace, name))
+                .filter(|script| script.terminal_id == terminal_id)
+                .and_then(|script| state.terminals.get(&script.terminal_id))
+                .cloned()
+        };
+        let Some(terminal) = terminal else {
+            return Ok(ScriptRunResult::Unavailable {
+                reason: ScriptUnavailableReason::NotFound,
+            });
+        };
+        if timeout_ms > 0 {
+            let mut exit = terminal.exit.subscribe();
+            let _ = tokio::time::timeout(
+                Duration::from_millis(timeout_ms),
+                exit.wait_for(|status| *status != Exit::Live),
+            )
+            .await;
+        }
+        let result = terminal
+            .script_result
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        Ok(result.unwrap_or(if timeout_ms == 0 {
+            ScriptRunResult::Pending
+        } else {
+            ScriptRunResult::Timeout
+        }))
     }
 
     pub(crate) fn list_scripts(&self, workspace: &str) -> Result<Vec<ScriptInfo>, TerminalError> {
@@ -1304,16 +1428,34 @@ fn exit_code(terminal: &Terminal) -> Option<u32> {
 fn record_exit(terminal: &Weak<Terminal>, result: std::io::Result<portable_pty::ExitStatus>) {
     if let Some(terminal) = terminal.upgrade() {
         let mut state = terminal.state.lock().unwrap_or_else(|e| e.into_inner());
-        let result = match result {
+        let (result, script_result) = match result {
             Ok(status) => {
-                state.info.exit_code = Some(status.exit_code());
-                Exit::Reaped
+                let code = status.exit_code();
+                state.info.exit_code = Some(code);
+                let result = match status.signal() {
+                    Some(signal) => ScriptRunResult::Signaled {
+                        signal: signal.to_owned(),
+                    },
+                    None => ScriptRunResult::Exited { exit_code: code },
+                };
+                (Exit::Reaped, result)
             }
             Err(_) => {
                 state.info.exit_code = Some(1);
-                Exit::WaitFailed
+                (
+                    Exit::WaitFailed,
+                    ScriptRunResult::Unavailable {
+                        reason: ScriptUnavailableReason::WaitFailed,
+                    },
+                )
             }
         };
+        if terminal.script {
+            *terminal
+                .script_result
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = Some(script_result);
+        }
         state.info.activity = None;
         if !state.closed {
             terminal.announce_activity(&state.info);
@@ -1444,7 +1586,13 @@ mod drain_tests {
         ));
         assert!(matches!(
             manager
-                .start_script("scope".into(), "script".into(), None, shell(root.path()))
+                .start_script(
+                    "scope".into(),
+                    "script".into(),
+                    None,
+                    shell(root.path()),
+                    None
+                )
                 .await,
             Err(TerminalError::Retiring)
         ));
@@ -1471,6 +1619,7 @@ mod drain_tests {
                 "script".into(),
                 Some(43210),
                 shell(root.path()),
+                None,
             )
             .await?;
         let owned = [

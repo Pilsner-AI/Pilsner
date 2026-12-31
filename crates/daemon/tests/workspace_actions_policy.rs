@@ -214,3 +214,112 @@ async fn workspace_aliases_authorize_resolved_paths_before_side_effects() -> Res
     ensure!(directory.exists(), "archive removed local directory");
     daemon.stop(&mut client).await
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn folder_workspace_restores_only_its_recorded_directory() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let home = root.path().join("home");
+    let folder = root.path().join("chosen");
+    let neighbor = root.path().join("neighbor");
+    let original = root.path().join("original");
+    for path in [&folder, &neighbor] {
+        std::fs::create_dir(path)?;
+    }
+    std::fs::write(folder.join("keep.txt"), b"workspace file")?;
+    std::fs::write(neighbor.join("keep.txt"), b"neighbor file")?;
+    pilsner_daemon::init_home(&home)?;
+    let providers = ["claude", "codex", "copilot", "omp", "opencode", "pi"]
+        .into_iter()
+        .map(|name| (name.to_owned(), json!({"disabled":true,"probe":false})))
+        .collect::<serde_json::Map<_, _>>();
+    std::fs::write(
+        home.join("config.json"),
+        serde_json::to_vec(&json!({"listen":"127.0.0.1:0","providers":providers}))?,
+    )?;
+    let daemon =
+        DaemonFixture::start(&home, pilsner_daemon::serve(home.clone(), None, None)).await?;
+    let token = std::fs::read_to_string(home.join("runtime/local-credential"))?;
+    let connect = |listen: String, token| async move {
+        Client::connect(&format!("ws://{listen}/ws"), Auth::Local(token)).await
+    };
+    let server_id = daemon.endpoint.server_id.clone();
+    let mut client = connect(daemon.endpoint.listen.clone(), token).await?;
+    // A Git marker must not relax separation or permit registration via project.create.
+    std::fs::create_dir(root.path().join(".git"))?;
+    for method in ["workspace.create", "project.create"] {
+        for path in [root.path(), &home, &home.join("data")] {
+            let error = client
+                .request(method, json!({"cwd":path}))
+                .await
+                .unwrap_err();
+            assert!(
+                error.to_string().contains("overlaps private host state"),
+                "{error}"
+            );
+        }
+    }
+    assert_eq!(client.request("project.list", json!({})).await?, json!([]));
+
+    let workspace = client
+        .request("workspace.create", json!({"cwd":folder}))
+        .await?;
+    let id = &workspace["id"];
+    assert_eq!(workspace["cwd"], json!(folder));
+    assert_eq!(workspace["kind"], "directory");
+    let error = client
+        .request("tunnel.open", json!({"workspaceId":id,"profile":"fixture"}))
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("workspace is not trusted"),
+        "{error}"
+    );
+    let renamed = client
+        .request(
+            "workspace.rename",
+            json!({"workspaceId":id,"title":"Renamed folder"}),
+        )
+        .await?;
+    assert_eq!(renamed["title"], "Renamed folder");
+    let archived = client
+        .request("workspace.archive", json!({"id":id}))
+        .await?;
+    assert_eq!(archived["archived"], true);
+    assert_eq!(std::fs::read(folder.join("keep.txt"))?, b"workspace file");
+    daemon.stop(&mut client).await?;
+
+    std::fs::rename(&folder, &original)?;
+    std::os::unix::fs::symlink(&neighbor, &folder)?;
+    let daemon =
+        DaemonFixture::start(&home, pilsner_daemon::serve(home.clone(), None, None)).await?;
+    assert_eq!(daemon.endpoint.server_id, server_id);
+    let token = std::fs::read_to_string(home.join("runtime/local-credential"))?;
+    let mut client = connect(daemon.endpoint.listen.clone(), token).await?;
+    let error = client
+        .request("workspace.restore", json!({"id":id}))
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("resolves to a different path"),
+        "{error}"
+    );
+    let saved = client.request("workspace.get", json!({"id":id})).await?;
+    assert_eq!(saved["archived"], true);
+    assert_eq!(saved["cwd"], json!(folder));
+    assert_eq!(saved["title"], "Renamed folder");
+
+    std::fs::remove_file(&folder)?;
+    std::fs::rename(&original, &folder)?;
+    let restored = client
+        .request("workspace.restore", json!({"id":id}))
+        .await?;
+    assert_eq!(restored["archived"], false);
+    let reopened = client.request("workspace.get", json!({"id":id})).await?;
+    assert_eq!(reopened["id"], *id);
+    assert_eq!(reopened["cwd"], json!(folder));
+    assert_eq!(reopened["title"], "Renamed folder");
+    assert_eq!(std::fs::read(folder.join("keep.txt"))?, b"workspace file");
+    assert_eq!(std::fs::read(neighbor.join("keep.txt"))?, b"neighbor file");
+    daemon.stop(&mut client).await
+}

@@ -78,21 +78,39 @@ function childrenOf(def: SchemaDef): Array<[string, unknown]> {
   }
 }
 
-/** Paths of every object in `schema` that rejects unknown keys (`.strict()` / `z.strictObject`). */
-export function findStrictObjectPaths(schema: z.ZodType): string[] {
-  const strict: string[] = [];
+function findSchemaPaths(schema: z.ZodType, matches: (def: SchemaDef) => boolean): string[] {
+  const paths: string[] = [];
   const visited = new Set<unknown>();
   const visit = (node: unknown, path: string): void => {
     if (visited.has(node)) return;
     visited.add(node);
     const def = defOf(node);
-    if (def.type === "object" && def.catchall && defOf(def.catchall).type === "never") {
-      strict.push(path || "<root>");
-    }
+    if (matches(def)) paths.push(path || "<root>");
     for (const [segment, child] of childrenOf(def)) {
       visit(child, `${path}${segment}`);
     }
   };
   visit(schema, "");
-  return strict;
+  return paths;
+}
+
+/** Paths of objects that reject additive wire fields. */
+export function findStrictObjectPaths(schema: z.ZodType): string[] {
+  return findSchemaPaths(schema, (def) =>
+    def.type === "object" && !!def.catchall && defOf(def.catchall).type === "never",
+  );
+}
+
+/** zod-aot silently omits branches that use an enum instead of a literal tag. */
+export function findEnumDiscriminatorPaths(schema: z.ZodType): string[] {
+  return findSchemaPaths(schema, (def) => {
+    const key = def.discriminator;
+    if (def.type !== "union" || typeof key !== "string") return false;
+    return (def.options as unknown[]).some((option) => {
+      const branch = defOf(option);
+      if (branch.type !== "object") return false;
+      const tag = (branch.shape as Record<string, unknown>)[key];
+      return !!tag && defOf(tag).type === "enum";
+    });
+  });
 }

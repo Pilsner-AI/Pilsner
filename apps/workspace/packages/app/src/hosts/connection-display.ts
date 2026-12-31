@@ -1,5 +1,5 @@
 import type { ActiveConnection } from "@/runtime/host-runtime";
-import type { HostConnection } from "@/types/host-connection";
+import type { HostConnection, HostProfile } from "@/types/host-connection";
 
 export type HostConnectionKind = "local" | "relay" | "tailscale" | "ssh" | "direct" | "routed";
 
@@ -117,4 +117,15 @@ export function describeHostConnection(
       return { kind: "direct", endpoint: formatConnectionEndpoint(connection.endpoint) };
     }
   }
+}
+
+export function resolvePreferredConnection(host: HostProfile | undefined) {
+  if (!host || host.connections.length === 0) return null;
+  if (host.preferredConnectionId) {
+    const preferred = host.connections.find(
+      (connection) => connection.id === host.preferredConnectionId,
+    );
+    if (preferred) return preferred;
+  }
+  return host.connections[0] ?? null;
 }

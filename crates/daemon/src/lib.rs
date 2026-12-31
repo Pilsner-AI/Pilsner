@@ -28,6 +28,7 @@ mod dictation;
 mod dispatch;
 mod downloads;
 mod execution;
+mod experiment_evaluator;
 mod health;
 mod hostnames;
 pub mod mobile_push;
@@ -42,6 +43,7 @@ mod mcp_actions;
 mod mcp_create;
 mod mcp_hosts;
 mod mcp_permissions;
+mod mcp_swarm_parent;
 mod operational_log;
 mod orchestration_tools;
 pub use log_settings::DEFAULT_LOG_PATH;
@@ -54,6 +56,7 @@ mod project_clone;
 mod project_delete;
 pub use project_clone::validate_clone_repository;
 mod project_icon_image;
+mod projectless_workspace;
 mod prompts;
 mod provider_diagnostic;
 mod provider_installation;
@@ -185,6 +188,7 @@ struct Host {
     browser_hosts: wire::browser_hosts::Broker,
     downloads: downloads::Downloads,
     history_reads: tokio::sync::Semaphore,
+    experiment_slots: Arc<tokio::sync::Semaphore>,
     forge_reads: tokio::sync::Semaphore,
     config: tokio::sync::RwLock<config::Settings>,
     // Under a launch override only, remember the last successfully read listen value.
@@ -215,14 +219,20 @@ struct Host {
     terminal_launch: Mutex<()>,
     terminal_activity: Arc<terminal_activity::Monitor>,
     script_ports: Arc<Mutex<scripts::Ports>>,
+    script_waits: tokio::sync::Semaphore,
     project_edits: Arc<tokio::sync::Semaphore>,
     creation_slots: Arc<tokio::sync::Semaphore>,
     settings_slots: Arc<tokio::sync::Semaphore>,
     #[cfg(target_os = "linux")]
     skill_jobs: skills::Jobs,
     creation_starts: wire::creation::Starts,
+    memory_previews: wire::memory::Previews,
     project_clones: tokio::sync::Semaphore,
     pairing_issuer: watch::Sender<Option<Arc<wire::pairing::Issuer>>>,
+    #[cfg(unix)]
+    hub_pickups: wire::hub_pickup::Pickups,
+    #[cfg(unix)]
+    hub_swarm_pickups: wire::hub_swarm::Pickups,
     setup_runs: workspace_setup::Runs,
     watches: change_request_watches::Watches,
     background: wire::background_work::Inventory,
@@ -442,6 +452,7 @@ async fn serve_inner(
     );
     let db_path = home.join("data/pilsner.db");
     let mut store = Store::open_with_backups(&db_path, &home.join("backups"))?;
+    store.set_workflow_push_transport(config.workflow_push_transport(addr.ip().is_loopback()))?;
     let missing = recovery::check_worktrees(&home, &store)?;
     if missing.count != 0 {
         operational_log::checkout_missing(missing.count);
@@ -451,6 +462,8 @@ async fn serve_inner(
     let bound = listener.local_addr()?;
     let server_id = store.server_id()?;
     store.recover_creations()?;
+    store.recover_experiments()?;
+    store.recover_swarms(&chrono::Utc::now().to_rfc3339())?;
     let recovery = startup_recovery::read(&home, &server_id);
     let candidates = if recovery.enabled() && policy.startup_recovery() && addr.ip().is_loopback() {
         let previous = startup_recovery::prior_token(&home);
@@ -468,6 +481,31 @@ async fn serve_inner(
         Vec::new()
     };
     let count = store.recover()?;
+    // The agent and experiment ledgers must settle before their parent claims.
+    store.recover_swarm_workers(&chrono::Utc::now().to_rfc3339())?;
+    store.expire_paired_stops(&chrono::Utc::now().to_rfc3339())?;
+    let managed_research_recovery = policy
+        .bind(access::Origin::Local)
+        .is_ok_and(|origin| origin == access::Origin::ManagedLocal);
+    let measurements = if policy.startup_recovery() && addr.ip().is_loopback() {
+        let mut pending = store.pending_paired_measurements()?;
+        pending.extend(store.pending_measurement_stops()?);
+        pending.extend(store.pending_paired_agents()?);
+        pending.extend(store.pending_agent_stops()?);
+        pending
+    } else if managed_research_recovery && addr.ip().is_loopback() {
+        let mut pending = store.pending_paired_measurements()?;
+        pending.extend(store.pending_measurement_stops()?);
+        pending.retain(|(task, _)| {
+            task.node
+                .paired_measurement
+                .as_ref()
+                .is_some_and(|pin| pin.managed)
+        });
+        pending
+    } else {
+        Vec::new()
+    };
     if count > 0 {
         operational_log::agents_recovered(count);
     }
@@ -536,6 +574,7 @@ async fn serve_inner(
         browser_hosts: Default::default(),
         downloads: Default::default(),
         history_reads: tokio::sync::Semaphore::new(4),
+        experiment_slots: Arc::new(tokio::sync::Semaphore::new(20)),
         forge_reads: tokio::sync::Semaphore::new(16),
         password_checks: Arc::new(tokio::sync::Semaphore::new(4)),
         password_sessions: password::Sessions::new(config.file_revision.clone()),
@@ -563,14 +602,20 @@ async fn serve_inner(
         terminal_launch: Mutex::new(()),
         terminal_activity: Default::default(),
         script_ports: Default::default(),
+        script_waits: tokio::sync::Semaphore::new(32),
         project_edits: Arc::new(tokio::sync::Semaphore::new(8)),
         creation_slots: Arc::new(tokio::sync::Semaphore::new(wire::creation::LIMIT as usize)),
         settings_slots: Arc::new(tokio::sync::Semaphore::new(16)),
         #[cfg(target_os = "linux")]
         skill_jobs: Default::default(),
         creation_starts: Default::default(),
+        memory_previews: Default::default(),
         project_clones: tokio::sync::Semaphore::new(project_clone::LIMIT as usize),
         pairing_issuer: watch::channel(pairing_issuer.map(Arc::new)).0,
+        #[cfg(unix)]
+        hub_pickups: Default::default(),
+        #[cfg(unix)]
+        hub_swarm_pickups: Default::default(),
         setup_runs: Default::default(),
         health: Default::default(),
         index: Default::default(),
@@ -614,6 +659,74 @@ async fn serve_inner(
                                     return wire::paired_read::read(&linked, &principal, request)
                                         .await;
                                 }
+                                if let pilsner_host_links::Operation::Experiment { request } = &op {
+                                    return wire::experiments::paired_request(
+                                        &linked, &principal, request,
+                                    )
+                                    .await;
+                                }
+                                if let pilsner_host_links::Operation::PairedMeasurement {
+                                    request,
+                                } = &op
+                                {
+                                    return wire::experiments::paired_measurement(
+                                        &linked, &principal, request, false,
+                                    )
+                                    .await;
+                                }
+                                if let pilsner_host_links::Operation::ManagedResearch { request } =
+                                    &op
+                                {
+                                    return wire::experiments::paired_measurement(
+                                        &linked, &principal, request, true,
+                                    )
+                                    .await;
+                                }
+                                #[cfg(unix)]
+                                if let pilsner_host_links::Operation::ManagedHubResearch {
+                                    request,
+                                } = &op
+                                {
+                                    return wire::experiments::managed_hub_research(
+                                        &linked, &principal, request,
+                                    )
+                                    .await;
+                                }
+                                if let pilsner_host_links::Operation::PairedAgent { request } = &op
+                                {
+                                    return wire::swarm::paired_agent::request(
+                                        &linked, &principal, request,
+                                    )
+                                    .await;
+                                }
+                                if let pilsner_host_links::Operation::Memory { request } = &op {
+                                    return wire::memory::paired_request(
+                                        &linked, &principal, request,
+                                    )
+                                    .await;
+                                }
+                                if let pilsner_host_links::Operation::SwarmHandoffs { request } =
+                                    &op
+                                {
+                                    return wire::paired_workspace_read::handoffs(
+                                        &linked, &principal, request,
+                                    )
+                                    .await;
+                                }
+                                if let pilsner_host_links::Operation::PackageInventory { request } =
+                                    &op
+                                {
+                                    return wire::paired_workspace_read::packages(
+                                        &linked, &principal, request,
+                                    )
+                                    .await;
+                                }
+                                if let pilsner_host_links::Operation::Swarm { request } = &op {
+                                    return wire::swarm::paired_request(
+                                        &linked, &principal, request,
+                                    )
+                                    .await;
+                                }
                                 if let pilsner_host_links::Operation::ToolRead { method, args } =
                                     &op
                                 {
@@ -644,6 +757,71 @@ async fn serve_inner(
                                     && ctx.scope == pilsner_host_links::Scope::Interact
                                 {
                                     result["pairedQueuePrompt"] = json!(true);
+                                    result["pairedSwarmAgents"] = json!(1);
+                                    let binding = linked.policy.bind(access::Origin::Local);
+                                    if cfg!(unix)
+                                        && !linked.remote_listener
+                                        && linked.listen.ip().is_loopback()
+                                        && binding.as_ref().is_ok_and(|origin| {
+                                            *origin == access::Origin::ManagedLocal
+                                        })
+                                        && principal
+                                            .check(
+                                                linked.policy.as_ref(),
+                                                "research.hub-placement.receive",
+                                                &Value::Null,
+                                            )
+                                            .is_ok()
+                                    {
+                                        result["managedHubResearchReceive"] = json!(1);
+                                    }
+                                    if cfg!(unix)
+                                        && !linked.remote_listener
+                                        && linked.listen.ip().is_loopback()
+                                        && binding.as_ref().is_ok_and(|origin| {
+                                            *origin == access::Origin::ManagedLocal
+                                        })
+                                        && principal
+                                            .check(
+                                                linked.policy.as_ref(),
+                                                "research.placement.receive",
+                                                &Value::Null,
+                                            )
+                                            .is_ok()
+                                    {
+                                        result["managedResearchReceive"] = json!(1);
+                                    }
+                                    let experiments =
+                                        wire::experiments::paired_status(&linked, &ctx.device_id)
+                                            .await
+                                            .unwrap_or(false);
+                                    result["pairedExperiments"] = json!(experiments);
+                                    if experiments {
+                                        result["pairedExperimentSweeps"] = json!(1);
+                                        result["pairedSharedMemory"] = json!(1);
+                                        result["pairedSwarmHandoffs"] = json!(1);
+                                        result["pairedPackageInventory"] = json!(1);
+                                        result["pairedSwarm"] = json!(1);
+                                        result["pairedSwarmRetry"] = json!(1);
+                                        result["pairedSwarmDispatch"] = json!(1);
+                                        result["pairedSwarmRunCreation"] = json!(1);
+                                        result["pairedSwarmDraftCreation"] = json!(1);
+                                        if binding
+                                            .as_ref()
+                                            .is_ok_and(|origin| *origin == access::Origin::Local)
+                                        {
+                                            result["pairedSwarmMeasurements"] = json!(1);
+                                        }
+                                        #[cfg(unix)]
+                                        if !linked.remote_listener
+                                            && matches!(
+                                                linked.policy.bind(access::Origin::Local),
+                                                Ok(access::Origin::Local)
+                                            )
+                                        {
+                                            result["pairedHubMeasurements"] = json!(1);
+                                        }
+                                    }
                                 }
                                 Ok(result)
                             }
@@ -662,7 +840,13 @@ async fn serve_inner(
         );
     #[cfg(unix)]
     let router = if bound.ip().is_loopback() {
-        router.route("/ws/hub-execution", get(wire::hub_execution::upgrade))
+        router
+            .route("/ws/hub-execution", get(wire::hub_execution::upgrade))
+            .route(
+                "/api/hub/experiment-dispatch",
+                axum::routing::post(wire::hub_experiments::dispatch)
+                    .layer(axum::extract::DefaultBodyLimit::max(4096)),
+            )
     } else {
         router
     };
@@ -690,9 +874,13 @@ async fn serve_inner(
     let forge_monitor = tokio::spawn(host.clone().poll_watches());
     let merge_archive_monitor = tokio::spawn(wire::forge::poll_auto_archive(host.clone()));
     let background_monitor = tokio::spawn(host.clone().poll_background_work());
+    let swarm_timer = tokio::spawn(wire::swarm::schedule::serve(host.clone()));
+    #[cfg(unix)]
+    let swarm_reports = tokio::spawn(wire::hub_swarm::recover_reports(host.clone()));
     let tailscale_monitor = tokio::spawn(tailscale::Controller::monitor(host.clone()));
     // Admit new client work only after considering the bounded previous generation.
     host.resume_at_startup(candidates).await;
+    wire::swarm::recover_measurements(&host, measurements);
     operational_log::ready();
     let shutdown = host.clone();
     // Small terminal frames must not wait for the previous TCP segment's ACK.
@@ -746,6 +934,9 @@ async fn serve_inner(
     forge_monitor.await?;
     merge_archive_monitor.await?;
     background_monitor.await?;
+    swarm_timer.await?;
+    #[cfg(unix)]
+    swarm_reports.await?;
     tailscale_monitor.await?;
     relay.await??;
     let _ = tokio::time::timeout(Duration::from_secs(10), host.stop_workers()).await;

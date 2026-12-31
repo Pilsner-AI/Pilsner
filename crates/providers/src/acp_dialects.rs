@@ -278,6 +278,47 @@ mod tests {
     }
 
     #[test]
+    fn acp_lifecycle_ignores_replay_and_out_of_phase_replies() {
+        for resumed in [false, true] {
+            let mut session = request(AcpDialect::Standard, resumed);
+            let ack = json!({"id":2,"result":{"sessionId":"s"}});
+            let init = json!({"id":1,"result":{"agentCapabilities":{"loadSession":true}}});
+            assert!(session.process(ack.clone()).unwrap().writes.is_empty());
+            assert!(finish(&mut session).terminal.is_none());
+            assert_eq!(session.process(init.clone()).unwrap().writes.len(), 1);
+            assert!(session.process(init).unwrap().writes.is_empty());
+            assert!(chunk(&mut session, "s", "previous text").events.is_empty());
+            assert_eq!(
+                session.process(ack.clone()).unwrap().writes[0]["method"],
+                "session/prompt"
+            );
+            assert!(session.process(ack).unwrap().writes.is_empty());
+
+            assert!(chunk(&mut session, "other", "foreign").events.is_empty());
+            assert!(chunk(&mut session, "", "empty scope").events.is_empty());
+            assert!(session.process(json!({
+                "method":"session/update","params":{"update":{
+                    "sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"no scope"}
+                }}
+            })).unwrap().events.is_empty());
+            assert_eq!(
+                text_from(chunk(&mut session, "s", "live answer")),
+                "live answer"
+            );
+            assert!(matches!(
+                finish(&mut session).terminal,
+                Some(ProviderEvent::Completed)
+            ));
+            assert!(finish(&mut session).terminal.is_none());
+            assert!(
+                chunk(&mut session, "s", "after completion")
+                    .events
+                    .is_empty()
+            );
+        }
+    }
+
+    #[test]
     fn antigravity_reports_executor_failures_without_streaming_diagnostics() {
         for (message, answer) in [
             ("agent executor error: private", ""),

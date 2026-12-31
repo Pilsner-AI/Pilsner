@@ -105,6 +105,9 @@ export interface WorkspaceHeaderWorkspaceActions {
   onOpenSetupTab: () => void;
   onOpenCollaboration: () => void;
   onOpenSwarms: () => void;
+  onOpenExperiments: () => void;
+  onOpenMemory: () => void;
+  onOpenCapabilityPackages: () => void;
 }
 
 interface WorkspaceHeaderWorkspaceActionItemsProps extends WorkspaceHeaderWorkspaceActions {
@@ -125,6 +128,9 @@ function WorkspaceHeaderWorkspaceActionItems({
   onOpenSetupTab,
   onOpenCollaboration,
   onOpenSwarms,
+  onOpenExperiments,
+  onOpenMemory,
+  onOpenCapabilityPackages,
   reopenClosedTabItem,
   archivedAgentsTrigger,
 }: WorkspaceHeaderWorkspaceActionItemsProps) {
@@ -157,6 +163,15 @@ function WorkspaceHeaderWorkspaceActionItems({
       </DropdownMenuItem>
       <DropdownMenuItem testID="workspace-header-swarms" leading={MENU_SWARM_ICON} onSelect={onOpenSwarms}>
         Swarms
+      </DropdownMenuItem>
+      <DropdownMenuItem testID="workspace-header-experiments" leading={MENU_SWARM_ICON} onSelect={onOpenExperiments}>
+        Research & experiments
+      </DropdownMenuItem>
+      <DropdownMenuItem testID="workspace-header-memory" leading={MENU_SWARM_ICON} onSelect={onOpenMemory}>
+        Workspace memory
+      </DropdownMenuItem>
+      <DropdownMenuItem testID="workspace-header-capability-packages" leading={MENU_SWARM_ICON} onSelect={onOpenCapabilityPackages}>
+        Capability packages
       </DropdownMenuItem>
       <DropdownMenuItem
         testID="workspace-header-import-agent"

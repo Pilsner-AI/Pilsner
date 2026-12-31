@@ -46,6 +46,8 @@ pub struct Session {
     has_delta: bool,
     muse: Option<crate::muse::State>,
     saw_done: bool,
+    pub(crate) opencode_v2: bool,
+    opencode_ended_text: bool,
     latest_usage: Option<ProviderUsage>,
     jobs: Jobs,
     tasks: crate::task_inventory::Inventory,
@@ -54,7 +56,7 @@ pub struct Session {
     opencode_cost: Option<f64>,
     opencode_cost_complete: bool,
     acp_selection: Option<Selection>,
-    acp_prompt_sent: bool,
+    acp_phase: AcpPhase,
     acp_tools: crate::acp_tools::AcpTools,
     hoplite_workspace: HopliteWorkspace,
     antigravity_text: AntigravityText,
@@ -65,6 +67,8 @@ pub struct Session {
     codex_children: Children,
     codex_compactions: Compactions,
     codex_plan: Option<String>,
+    codex_background_turn: Option<Value>,
+    codex_background_candidate: bool,
     codex_review: Option<crate::PermissionId>,
     codex_review_result: Option<ProviderEvent>,
     codex_warnings: HashSet<String>,
@@ -80,6 +84,15 @@ enum CodexSetup {
     Initializing,
     ReadingConfig(Instant),
     OpeningThread,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AcpPhase {
+    Initializing,
+    Opening,
+    Selecting,
+    Prompting,
+    Settled,
 }
 
 #[derive(Default)]
@@ -226,6 +239,8 @@ impl Session {
             has_delta: false,
             muse,
             saw_done: false,
+            opencode_v2: false,
+            opencode_ended_text: false,
             latest_usage: None,
             jobs: Jobs::default(),
             tasks: Default::default(),
@@ -234,7 +249,7 @@ impl Session {
             opencode_cost: None,
             opencode_cost_complete: true,
             acp_selection: None,
-            acp_prompt_sent: false,
+            acp_phase: AcpPhase::Initializing,
             acp_tools: Default::default(),
             hoplite_workspace: HopliteWorkspace::default(),
             antigravity_text: AntigravityText::default(),
@@ -245,6 +260,8 @@ impl Session {
             codex_children: Children::default(),
             codex_compactions: Compactions::default(),
             codex_plan: None,
+            codex_background_turn: None,
+            codex_background_candidate: false,
             codex_review: None,
             codex_review_result: None,
             codex_warnings: HashSet::new(),
@@ -264,7 +281,7 @@ impl Session {
                 "initialize",
                 json!({
                     "clientInfo":{"name":"pilsner","title":"Pilsner","version":env!("CARGO_PKG_VERSION")},
-                    "capabilities":{"experimentalApi": self.request.codex_plan_mode == Some(true)}
+                    "capabilities":{"experimentalApi": self.request.codex_plan_mode == Some(true) || self.codex_background_enabled()}
                 }),
             )],
             Provider::Acp => vec![rpc(
@@ -294,6 +311,77 @@ impl Session {
         }
     }
 
+    pub(crate) fn retain_claude(&self) -> bool {
+        self.claude_interactive
+            && self.request.retain_native_background
+            && self.request.mcp_servers.is_none()
+            && !self.private_mcp.configured()
+            && self.jobs.has_jobs()
+    }
+
+    fn codex_background_enabled(&self) -> bool {
+        self.request.provider == Provider::Codex
+            && self.request.retain_native_background
+            && self.request.mcp_servers.is_none()
+            && self.request.system_prompt.is_none()
+            && self.request.codex_plan_mode != Some(true)
+            && !self.private_mcp.configured()
+    }
+
+    pub(crate) fn codex_background_thread(&self) -> Option<&str> {
+        if self.codex_background_enabled() {
+            self.session_id.as_deref()
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn codex_background_candidate(&self) -> bool {
+        self.codex_background_candidate
+    }
+
+    pub(crate) fn continue_background(
+        &mut self,
+        prompt: String,
+        images: Vec<crate::PromptImage>,
+    ) -> Option<Value> {
+        if self.retain_claude() {
+            self.request.prompt = prompt;
+            self.request.images = images;
+            self.has_delta = false;
+            self.latest_usage = None;
+            return Some(self.claude_user_frame());
+        }
+        if !images.is_empty() || self.codex_background_thread().is_none() {
+            return None;
+        }
+        let mut params = self.codex_background_turn.clone()?;
+        params["input"] = text_input(&prompt);
+        self.request.prompt = prompt;
+        self.request.images.clear();
+        self.local_images = None;
+        self.has_delta = false;
+        self.latest_usage = None;
+        self.turn_id = None;
+        self.codex_interrupt_ack = false;
+        self.codex_interrupt_requested = false;
+        self.codex_background_candidate = false;
+        self.codex_warnings.clear();
+        Some(rpc(3, "turn/start", params))
+    }
+
+    pub(crate) fn claude_job_control(&mut self, id: &str) -> Option<Value> {
+        if !self.retain_claude() || !self.jobs.has_stoppable_job(id) {
+            return None;
+        }
+        self.next_id += 1;
+        Some(claude_control(
+            &format!("job-{}", self.next_id),
+            "stop_task",
+            json!({"task_id":id}),
+        ))
+    }
+
     fn claude_user_frame(&self) -> Value {
         json!({
             "type":"user","message":{"role":"user","content":inline_prompt(Provider::Claude,&self.request.prompt,&self.request.images)},
@@ -315,7 +403,11 @@ impl Session {
     }
 
     pub fn exit_is_complete(&self) -> bool {
-        self.request.provider == Provider::OpenCode && self.saw_done
+        self.request.provider == Provider::OpenCode && (self.saw_done || self.opencode_ended_text)
+    }
+
+    pub(crate) fn opencode_session_id(&self) -> Option<&str> {
+        self.session_id.as_deref()
     }
 
     pub(crate) fn codex_config_deadline(&self) -> Option<Instant> {
@@ -721,6 +813,13 @@ impl Session {
                         .is_some_and(|turn| str_at(p, &["/turnId"]) == Some(turn))
                 {
                     self.permissions.observe_codex_item(method, &p["item"]);
+                    if self.codex_background_enabled()
+                        && method == "item/started"
+                        && p["item"]["type"] == "commandExecution"
+                        && p["item"]["source"] == "unifiedExecStartup"
+                    {
+                        self.codex_background_candidate = true;
+                    }
                 }
                 match method {
                     "item/started" | "item/completed"
@@ -865,7 +964,7 @@ impl Session {
             } else if method == "_hoplite/run_phase"
                 && self.request.acp_dialect == AcpDialect::Hoplite
             {
-                if self.acp_prompt_sent
+                if self.acp_phase == AcpPhase::Prompting
                     && let Some(session) = self.session_id.as_deref()
                     && let Some(event) = self.hoplite_workspace.phase(p, session)
                 {
@@ -873,25 +972,36 @@ impl Session {
                 }
                 return Ok(None);
             } else if method == "session/update" {
-                // session/load can replay existing history. Keep setup updates out of
-                // the new turn; Pilsner already owns the stored timeline.
-                if self.request.session_id.is_some() && !self.acp_prompt_sent {
-                    return Ok(None);
-                }
-                if str_at(p, &["/sessionId"])
-                    .is_some_and(|id| self.session_id.as_deref().is_some_and(|s| s != id))
+                let prompting = self.acp_phase == AcpPhase::Prompting;
+                if self.acp_phase == AcpPhase::Settled
+                    || !self
+                        .session_id
+                        .as_deref()
+                        .is_some_and(|session| p["sessionId"] == session)
                 {
                     return Ok(None);
                 }
                 let update = &p["update"];
+                if update["sessionUpdate"] == "usage_update" {
+                    if prompting && let Some(session) = self.session_id.as_deref() {
+                        let sample = usage::acp(update, session, self.latest_usage.as_ref());
+                        self.emit_usage(sample, next);
+                    }
+                    return Ok(None);
+                }
+                // Load replay is legal, but the daemon owns the stored transcript.
+                // Allow scoped setup metadata without appending turn activity.
                 if matches!(
                     update["sessionUpdate"].as_str(),
-                    Some("tool_call" | "tool_call_update" | "plan")
-                ) && (!self.acp_prompt_sent
-                    || !self
-                        .session_id
-                        .as_deref()
-                        .is_some_and(|id| p["sessionId"] == id))
+                    Some(
+                        "tool_call"
+                            | "tool_call_update"
+                            | "plan"
+                            | "agent_message_chunk"
+                            | "agent_thought_chunk"
+                            | "user_message_chunk"
+                    )
+                ) && !prompting
                 {
                     return Ok(None);
                 }
@@ -899,14 +1009,8 @@ impl Session {
                     match str_at(update, &["/sessionUpdate"]) {
                         Some("agent_message_chunk") => {
                             if self.request.acp_dialect == AcpDialect::Antigravity {
-                                if self.acp_prompt_sent
-                                    && self.session_id.as_deref().is_some_and(|session| {
-                                        str_at(p, &["/sessionId"]) == Some(session)
-                                    })
-                                {
-                                    let ready = self.antigravity_text.push(text);
-                                    self.text(&ready, next);
-                                }
+                                let ready = self.antigravity_text.push(text);
+                                self.text(&ready, next);
                             } else {
                                 self.text(text, next);
                             }
@@ -968,7 +1072,10 @@ impl Session {
                 self.advance_acp_selection(next)?;
                 return Ok(None);
             }
-            if id >= 10 || matches!(id, 3 | 7 | 8) {
+            if !matches!(
+                (id, self.acp_phase),
+                (1, AcpPhase::Initializing) | (2, AcpPhase::Opening) | (4, AcpPhase::Prompting)
+            ) {
                 return Ok(None);
             }
         }
@@ -1059,6 +1166,7 @@ impl Session {
                 } else {
                     "session/new"
                 };
+                self.acp_phase = AcpPhase::Opening;
                 next.writes.push(rpc(2, method, params));
             }
             2 if codex => {
@@ -1086,6 +1194,14 @@ impl Session {
                 }
                 crate::codex_controls::add_turn_controls(&mut params, &self.request, r)?;
                 crate::native_approval::codex_turn(&self.request, &mut params);
+                if self.codex_background_enabled() {
+                    let mut continuation = params.clone();
+                    continuation
+                        .as_object_mut()
+                        .expect("turn params")
+                        .remove("input");
+                    self.codex_background_turn = Some(continuation);
+                }
                 if let Some(schema) = self.request.output_schema.take() {
                     params["outputSchema"] = schema;
                 }
@@ -1118,6 +1234,7 @@ impl Session {
                     ));
                 }
                 self.update_session(&id, next);
+                self.acp_phase = AcpPhase::Selecting;
                 self.acp_selection = Some(Selection::new(r));
                 self.advance_acp_selection(next)?;
             }
@@ -1130,8 +1247,9 @@ impl Session {
                 }
             }
             4 if !codex => {
+                self.acp_phase = AcpPhase::Settled;
                 let stop = str_at(r, &["/stopReason"]);
-                if self.request.acp_dialect == AcpDialect::Antigravity && self.acp_prompt_sent {
+                if self.request.acp_dialect == AcpDialect::Antigravity {
                     let (tail, executor_failed) = self.antigravity_text.finish();
                     self.text(&tail, next);
                     if executor_failed && stop == Some("end_turn") {
@@ -1155,7 +1273,7 @@ impl Session {
     }
 
     fn acp_prompt(&mut self, next: &mut Step) {
-        self.acp_prompt_sent = true;
+        self.acp_phase = AcpPhase::Prompting;
         next.writes.push(rpc(
             4,
             "session/prompt",
@@ -1616,7 +1734,33 @@ impl Session {
 
     fn opencode(&mut self, frame: &Value, next: &mut Step) -> Option<String> {
         let kind = str_at(frame, &["/type"]).unwrap_or("unknown");
-        if let Some(id) = str_at(frame, &["/sessionID", "/sessionId", "/part/sessionID"]) {
+        if self.opencode_v2 {
+            let envelope = frame["sessionID"].as_str();
+            let part = frame["part"]["sessionID"].as_str();
+            let part_event = matches!(
+                kind,
+                "step_start" | "step_finish" | "text" | "reasoning" | "tool_use"
+            );
+            if !envelope.is_some_and(crate::opencode::session_id)
+                || self
+                    .session_id
+                    .as_deref()
+                    .is_some_and(|id| envelope != Some(id))
+                || (part_event && part != envelope)
+                || part.is_some_and(|id| envelope != Some(id))
+            {
+                // Returning a kind would forward the rejected frame as a raw native event.
+                return None;
+            }
+            if matches!(
+                kind,
+                "step_start" | "text" | "reasoning" | "tool_use" | "background_wait"
+            ) {
+                self.saw_done = false;
+                self.opencode_ended_text = false;
+            }
+            self.update_session(envelope.expect("validated session ID"), next);
+        } else if let Some(id) = str_at(frame, &["/sessionID", "/sessionId", "/part/sessionID"]) {
             if self
                 .session_id
                 .as_deref()
@@ -1629,6 +1773,17 @@ impl Session {
         match kind {
             "text" => {
                 if let Some(text) = str_at(frame, &["/part/text", "/text"]) {
+                    // OpenCode v2 can exit successfully after an ended text part
+                    // without emitting step_finish.
+                    if self.opencode_v2
+                        && !text.is_empty()
+                        && frame
+                            .pointer("/part/time/end")
+                            .and_then(Value::as_u64)
+                            .is_some()
+                    {
+                        self.opencode_ended_text = true;
+                    }
                     self.text(text, next);
                 }
                 return None;
@@ -1651,15 +1806,27 @@ impl Session {
             "error" => next.terminal = Some(failure(message(frame, "OpenCode failed"))),
             // A multi-step turn can finish multiple tool steps; successful EOF is the turn boundary.
             "step_finish" => {
-                self.saw_done = true;
                 let part = &frame["part"];
-                if !part["tokens"].is_object() && usage::opencode_cost(part).is_none() {
-                    return Some(kind.into());
+                if !self.opencode_v2 {
+                    self.saw_done = true;
                 }
                 let id = part["id"]
                     .as_str()
                     .filter(|id| !id.is_empty() && id.len() <= 512);
                 if id.is_some_and(|id| self.opencode_parts.contains(id)) {
+                    return Some(kind.into());
+                }
+                if self.opencode_v2 {
+                    self.saw_done = id.is_some() && part["reason"] == "stop";
+                    self.opencode_ended_text = false;
+                }
+                if !part["tokens"].is_object() && usage::opencode_cost(part).is_none() {
+                    if self.opencode_v2
+                        && let Some(id) = id
+                        && self.opencode_parts.len() < 4096
+                    {
+                        self.opencode_parts.insert(id.into());
+                    }
                     return Some(kind.into());
                 }
                 if let Some(id) = id
@@ -1690,6 +1857,12 @@ impl Session {
         }
         next.writes.push(prompt);
     }
+}
+
+pub(crate) fn claude_control(id: &str, action: &str, fields: Value) -> Value {
+    let mut request = fields;
+    request["subtype"] = json!(action);
+    json!({"type":"control_request","request_id":id,"request":request})
 }
 
 fn claude_non_prompting_args(args: &[String]) -> bool {

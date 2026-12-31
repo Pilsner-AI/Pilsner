@@ -28,8 +28,13 @@ export function isNewAgentSchedule(schedule: ScheduleSummary): boolean {
   return schedule.target.type === "new-agent";
 }
 
-export function scheduleProductName(schedule: ScheduleSummary): "Heartbeat" | "Schedule" {
-  return schedule.target.type === "agent" ? "Heartbeat" : "Schedule";
+export function scheduleProductName(schedule: ScheduleSummary): "Heartbeat" | "Schedule" | "Experiment schedule" | "Swarm schedule" {
+  switch (schedule.target.type) {
+    case "agent": return "Heartbeat";
+    case "experiment": return "Experiment schedule";
+    case "swarm": return "Swarm schedule";
+    default: return "Schedule";
+  }
 }
 
 export function resolveScheduleTitle(schedule: ScheduleSummary): string {
@@ -43,6 +48,8 @@ export function resolveScheduleTitle(schedule: ScheduleSummary): string {
       return configTitle;
     }
   }
+  if (schedule.target.type === "experiment") return `Experiment ${schedule.target.experimentId}`;
+  if (schedule.target.type === "swarm") return `Swarm ${schedule.target.swarmId}`;
   const firstPromptLine = schedule.prompt
     .split("\n")
     .map((line) => line.trim())
