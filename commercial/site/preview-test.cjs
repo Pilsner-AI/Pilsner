@@ -150,7 +150,6 @@ async function checkPublicControls(page, route) {
   }
   if (route === "/pricing") {
     assert.equal(await page.getByRole("heading", { name: "Enterprise license", exact: true }).count(), 1);
-    assert.equal(await page.getByRole("link", { name: "Contact sales for pricing" }).count(), 1);
     assert.doesNotMatch(await page.locator("main").innerText(), /\bcommunity\b|compare editions|before launch/i);
     const total = page.locator("#machine-count");
     assert.equal(await total.innerText(), "3 enrolled machines");
@@ -330,6 +329,12 @@ async function run() {
         await checkGuideAnchors(page, section, route);
         await checkContacts(page, route);
         await checkPublicControls(page, route);
+        if (route === "/pricing") {
+          const sales = page.getByRole("link", { name: "Contact sales for pricing" });
+          assert.equal(await sales.count(), 1);
+          assert.equal(await sales.getAttribute("href"), "contact.html#sales");
+          assert.equal(await page.locator("#purchase").count(), 0);
+        }
         if (route === "/") {
           await page.locator('[data-task="1"]').click();
           await page.locator('[data-pane="terminal"]').click();

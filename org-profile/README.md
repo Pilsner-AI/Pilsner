@@ -4,5 +4,5 @@ This directory is the source for the public `Pilsner-AI/.github` profile reposit
 
 Publish only the contents of `profile/` to the `profile/` directory of
 <https://github.com/Pilsner-AI/.github>. Check the rendered logo, links and
-trademark attribution there after a profile update. The Community source
+trademark attribution there after a profile update. The public source
 export does not update this separate repository.
