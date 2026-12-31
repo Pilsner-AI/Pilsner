@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { chromium, expect } from "@playwright/test";
 import { prepareZXingModule, readBarcodes } from "zxing-wasm/reader";
@@ -185,9 +186,11 @@ async function exercise(address, width = 1380) {
 }
 
 try {
-  const [line] = await once(relay.stderr, "data", { signal: AbortSignal.timeout(15000) });
-  const address = line.toString().trim().split(/\s+/).at(-1);
-  assert.match(address, /^127\.0\.0\.1:[1-9]\d*$/);
+  const lines = createInterface({ input: relay.stderr });
+  const [line] = await once(lines, "line", { signal: AbortSignal.timeout(15000) })
+    .finally(() => lines.close());
+  const address = line.match(/^pilsner-relay listening on (127\.0\.0\.1:[1-9]\d*)$/)?.[1];
+  assert.ok(address, "The disposable relay did not report a loopback address");
   browser = await chromium.launch({ channel: "chrome", headless: true });
   await exercise(null);
   await exercise(address);

@@ -18,7 +18,9 @@ import { setTimeout as delay } from "node:timers/promises";
 
 assert.ok(process.argv[2], "Pass the path to the Rust pilsner executable");
 const bin = resolve(process.argv[2]);
-const dir = mkdtempSync(join(tmpdir(), "pilsner-browser-"));
+const root = mkdtempSync(join(tmpdir(), "pilsner-browser-"));
+const dir = join(root, "host");
+mkdirSync(dir, { mode: 0o700 });
 const password = randomUUID();
 const www = resolve(
   process.env.PILSNER_WEB_DIST ??
@@ -41,7 +43,7 @@ const cli = (...args) =>
       encoding: "utf8",
     })
   );
-const project = join(dir, "Orchard");
+const project = join(root, "Orchard");
 mkdirSync(project);
 writeFileSync(join(dir, "pw"), password, { mode: 0o600 });
 writeFileSync(
@@ -436,7 +438,7 @@ try {
           if (!["ENOENT", "ESRCH"].includes(error.code)) throw error;
         }
       }
-      rmSync(dir, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
     }
   }
 }

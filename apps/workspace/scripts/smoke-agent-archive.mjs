@@ -28,12 +28,14 @@ assert.ok(
 const fixture = fileURLToPath(
   new URL("./agent-archive-provider-fixture.py", import.meta.url)
 );
-const home = mkdtempSync(join(tmpdir(), "pilsner-agent-archive-"));
+const root = mkdtempSync(join(tmpdir(), "pilsner-agent-archive-"));
+const home = join(root, "host");
 const tools = join(home, "bin");
-const project = join(home, "Archive fixture");
+const project = join(root, "Archive fixture");
 const password = randomUUID();
 const first = "Archive this conversation";
 const follow = "Continue the unarchived conversation";
+mkdirSync(home, { mode: 0o700 });
 mkdirSync(tools);
 mkdirSync(project);
 symlinkSync(
@@ -361,6 +363,6 @@ try {
         if (!["ENOENT", "ESRCH"].includes(error.code)) throw error;
       }
     }
-    rmSync(home, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
   }
 }

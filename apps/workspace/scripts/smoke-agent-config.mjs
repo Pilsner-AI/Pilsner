@@ -28,12 +28,14 @@ assert.ok(
 const fixture = fileURLToPath(
   new URL("./agent-config-provider-fixture.py", import.meta.url)
 );
-const home = mkdtempSync(join(tmpdir(), "pilsner-agent-config-"));
+const root = mkdtempSync(join(tmpdir(), "pilsner-agent-config-"));
+const home = join(root, "host");
 const tools = join(home, "bin");
-const project = join(home, "Config fixture");
+const project = join(root, "Config fixture");
 const password = randomUUID();
 const first = "Configure this fixture";
 const follow = "Confirm the stored fixture settings";
+mkdirSync(home, { mode: 0o700 });
 mkdirSync(tools);
 mkdirSync(project);
 symlinkSync(
@@ -318,6 +320,6 @@ try {
         if (!["ENOENT", "ESRCH"].includes(error.code)) throw error;
       }
     }
-    rmSync(home, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
   }
 }
