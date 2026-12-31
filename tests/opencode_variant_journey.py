@@ -23,6 +23,9 @@ assert base == "fixture-base"
 assert Path.cwd() == Path(os.environ["FIXTURE_WORKSPACE"])
 with Path(os.environ["FIXTURE_CALLS"]).open("a") as out:
     print(json.dumps(args), file=out)
+if args == ["--version"]:
+    print("1.19.6")
+    sys.exit(0)
 if args == ["fixture-inventory", "models", "--verbose"]:
     assert os.environ["PWD"] == os.getcwd()
     if os.environ.get("PILSNER_SLOW_OPENCODE_PROBE") == "1":
@@ -153,12 +156,17 @@ def exercise(binary, root):
 
         expected = [
             inventory,
+            ["--version"],
             inventory,
             run + first_model + deep + ["--", "first turn"],
+            ["--version"],
             inventory,
             run + resume + first_model + deep + ["--", "resumed turn"],
+            ["--version"],
             run + resume + first_model + ["--", "default turn"],
+            ["--version"],
             run + resume + first_model + ["--", "cleared turn"],
+            ["--version"],
             inventory,
         ]
         assert invocations() == expected, invocations()

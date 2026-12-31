@@ -158,6 +158,7 @@ async function connect(markers = true) {
     "No server handshake"
   );
   assert.equal(hello.payload.features.providerSwitching, true);
+  assert.equal(hello.payload.features.providerSwitchOrigin, true);
   return {
     request,
     reply,
@@ -266,9 +267,19 @@ try {
 
   const piSwitch = {
     provider: "pi",
+    expectedOrigin: { provider: "codex", cwd, workspaceId },
     messageId: randomUUID(),
     text: fixtures.toPi,
   };
+  for (const stale of [{ provider: "pi" }, { cwd: join(cwd, "other") }, { workspaceId: "other" }]) {
+    const refused = await change({
+      ...piSwitch, messageId: randomUUID(), expectedOrigin: { ...piSwitch.expectedOrigin, ...stale },
+    });
+    assert.equal(refused.accepted, false);
+    assert.match(refused.error, /review the draft/);
+    assert.deepEqual(await queued(), []);
+    assert.equal(nativePrompts().length, 1);
+  }
   const first = await change(piSwitch);
   assert.equal(first.accepted, true, JSON.stringify(first));
   assert.equal(cli("wait", id).status, "idle");

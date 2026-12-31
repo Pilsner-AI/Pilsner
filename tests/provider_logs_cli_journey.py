@@ -91,6 +91,9 @@ def provider(adapter, args):
         emit(type="response", command=stats["type"], id=stats["id"], success=True,
              data={"contextUsage": {"tokens": 10, "contextWindow": 100}})
     elif adapter == "opencode":
+        if args == ["--version"]:
+            print("1.19.6")
+            return
         assert args == ["run", "--format", "json", "--dir", str(Path.cwd()), "--", "show tool activity"], args
         emit(type="step_start", sessionID=session)
         for i, status in enumerate(("completed", "error")):

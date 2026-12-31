@@ -29,15 +29,17 @@ assert.ok(
   "Build the production workspace web app first"
 );
 
-const home = mkdtempSync(join(tmpdir(), "pilsner-queue-browser-"));
+const root = mkdtempSync(join(tmpdir(), "pilsner-queue-browser-"));
+const home = join(root, "host");
 const tools = join(home, "bin");
-const project = join(home, "Queue fixture");
+const project = join(root, "Queue fixture");
 const password = randomUUID();
 const first = "Hold fixture turn";
 const discard = "Cancel this queued draft";
 const draft = "Edit this queued draft";
 const revised = "Send the revised queued draft";
 const recovered = "Send after reconnect";
+mkdirSync(home, { mode: 0o700 });
 mkdirSync(tools);
 mkdirSync(project);
 symlinkSync(
@@ -359,6 +361,6 @@ try {
         if (!["ENOENT", "ESRCH"].includes(error.code)) throw error;
       }
     }
-    rmSync(home, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
   }
 }
