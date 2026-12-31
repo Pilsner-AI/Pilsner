@@ -1024,7 +1024,8 @@ export function DiffSurface(props: DiffSurfaceProps) {
               />
             </WebFileHeaderSection>
           ))}
-          {interactionFiles
+          {/* The initial zero-width model cannot restore a saved horizontal offset. */}
+          {model.viewportWidth > 0 && interactionFiles
             .filter((file) => !file.isCollapsed && !model.wrapLines)
             .map((file) => (
               <HorizontalScroll

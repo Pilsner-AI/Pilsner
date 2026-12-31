@@ -8,6 +8,9 @@ import type { ParsedDiffFile } from "@getpaseo/protocol/messages";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cdp, page } from "vitest/browser";
 import { DiffDocument } from "@/git/diff-document";
+import { DiffSurface as TextDiffSurface } from "@/git/diff-document/surface-text";
+import { createDiffPalette } from "@/git/diff-document/palette";
+import { lightTheme } from "@/styles/theme";
 import { RetainedPanel } from "@/components/retained-panel";
 import type { ToastApi } from "@/components/toast-host";
 import { ToastApiProvider } from "@/contexts/toast-context";
@@ -304,6 +307,32 @@ function TouchReviewOverlayHarness({
     </TestProviders>
   );
 }
+
+it("jumps to a measured file and expands it in the text renderer", async () => {
+  const consume = vi.fn();
+  const files = [TALL_SAMPLE_FILE, SECOND_FILE];
+  const palette = createDiffPalette(lightTheme);
+  function Host() {
+    const [collapsed, setCollapsed] = useState(new Set([SECOND_FILE.path]));
+    return <TextDiffSurface
+      files={files}
+      mode={{ kind: "working", focusPath: SECOND_FILE.path, focusRequestId: 42, onFocusConsumed: consume }}
+      collapseState={{ paths: [...collapsed], onChange: (paths) => setCollapsed(new Set(paths)) }}
+      palette={palette}
+      headerTypography={{ family: "Inter", size: 14, statSize: 12 }}
+      displayPreferences={{ layout: "unified", wrapLines: true, codeFontSize: 17, monoFontFamily: "monospace" }}
+      collapsedFilePaths={collapsed}
+      onToggleFile={() => setCollapsed(new Set())}
+      selectedPath={null}
+      onSelectPath={() => {}}
+    />;
+  }
+  act(() => root?.render(<Host />));
+  await expect.poll(() => consume.mock.calls).toEqual([[`42:${SECOND_FILE.path}`]]);
+  await expect.element(page.getByText("export const line_0 = 0;")).toBeInTheDocument();
+  const scroller = container?.querySelector<HTMLDivElement>('[data-testid="git-diff-scroll"]');
+  await expect.poll(() => scroller?.scrollTop ?? 0).toBeGreaterThan(300);
+});
 
 describe("inactive DiffDocument unmounting", () => {
   it("unmounts DiffDocument when its RetainedPanel becomes inactive while preserving collapse and review draft state", async () => {

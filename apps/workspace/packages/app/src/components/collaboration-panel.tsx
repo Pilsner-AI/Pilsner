@@ -1,8 +1,9 @@
-import type { CollaborationComment, CollaborationMembership, CollaborationPresence, CollaborationRole } from "@getpaseo/protocol/collaboration";
+import type { CollaborationComment, CollaborationMembership, CollaborationPresence, CollaborationRole, PairedWorkspaceDevice } from "@getpaseo/protocol/collaboration";
 import type { DaemonClient } from "@getpaseo/client";
 import * as Clipboard from "expo-clipboard";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { PairedWorkspaceMembership } from "./paired-workspace-membership";
 
 type CollaborationPanelProps = {
   client: DaemonClient | null;
@@ -102,6 +103,22 @@ export function CollaborationPanel({
   }, [load, visible]);
 
   const online = useMemo(() => new Set(presence.map((entry) => entry.subjectId)), [presence]);
+  function renderOtherMembers(devices: PairedWorkspaceDevice[]) {
+    const listed = new Map(devices.map(device => [device.id, device.membership]));
+    return memberships.map(membership => {
+      const managed = membership.subjectKind === "device" && listed.get(membership.subjectId);
+      if (managed && managed.id === membership.id && managed.revision >= membership.revision) return null;
+      return (
+        <View key={membership.id} style={styles.memberRow}>
+          <View style={[styles.presence, online.has(membership.subjectId) && styles.presenceOnline]} />
+          <View style={styles.memberCopy}>
+            <Text style={styles.memberName}>{personLabel(membership)}</Text>
+            <Text style={styles.memberMeta}>{roleLabel(membership.role)}{membership.revoked ? " · revoked" : ""}</Text>
+          </View>
+        </View>
+      );
+    });
+  }
   const createInvite = useCallback(async () => {
     if (!client || !connected) return;
     setError(null);
@@ -118,7 +135,7 @@ export function CollaborationPanel({
       <View style={styles.backdrop}>
         <View style={styles.panel} accessibilityViewIsModal>
           <View style={styles.header}>
-            <View>
+            <View style={styles.headerCopy}>
               <Text style={styles.eyebrow}>ROAM</Text>
               <Text style={styles.title}>People in this workspace</Text>
               <Text style={styles.subtitle}>{revision ? `Revision ${revision}` : "Live collaboration"}</Text>
@@ -132,15 +149,10 @@ export function CollaborationPanel({
             {loading ? <ActivityIndicator color="#f1b24a" /> : null}
             {error ? <Text style={styles.error}>{error}</Text> : null}
             {memberships.length === 0 && !loading ? <Text style={styles.empty}>You are the only collaborator so far.</Text> : null}
-            {memberships.map((membership) => (
-              <View key={membership.id} style={styles.memberRow}>
-                <View style={[styles.presence, online.has(membership.subjectId) && styles.presenceOnline]} />
-                <View style={styles.memberCopy}>
-                  <Text style={styles.memberName}>{personLabel(membership)}</Text>
-                  <Text style={styles.memberMeta}>{roleLabel(membership.role)}{membership.revoked ? " · revoked" : ""}</Text>
-                </View>
-              </View>
-            ))}
+            {visible && connected && client?.getLastServerInfoMessage()?.features?.pairedWorkspaceMembership ? (
+              <PairedWorkspaceMembership key={workspaceId} client={client} workspaceId={workspaceId}
+                renderOtherMembers={renderOtherMembers} onChange={() => void load()} />
+            ) : renderOtherMembers([])}
             <View style={styles.commentCard}>
               <Text style={styles.sectionTitle}>Workspace notes</Text>
               {comments.length === 0 ? <Text style={styles.sectionCopy}>No comments yet.</Text> : null}
@@ -216,6 +228,7 @@ const styles = StyleSheet.create({
   backdrop: { flex: 1, alignItems: "center", justifyContent: "center", padding: 24, backgroundColor: "rgba(8, 12, 18, 0.68)" },
   panel: { width: "100%", maxWidth: 520, maxHeight: "92%", borderRadius: 18, backgroundColor: "#161b22", borderWidth: 1, borderColor: "#303946", overflow: "hidden" },
   header: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", padding: 24, borderBottomWidth: 1, borderBottomColor: "#2a323e" },
+  headerCopy: { flex: 1, minWidth: 0, marginRight: 12 },
   eyebrow: { color: "#f1b24a", fontSize: 11, fontWeight: "800", letterSpacing: 1.6 },
   title: { color: "#f7f8fa", fontSize: 21, fontWeight: "700", marginTop: 5 },
   subtitle: { color: "#8f9baa", fontSize: 13, marginTop: 5 },

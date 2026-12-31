@@ -29,6 +29,7 @@ import {
   scheduleProductName,
 } from "@/utils/schedule-format";
 import { useTimeAgo } from "@/hooks/use-time-ago";
+import { isHostRuntimeConnected, useHostRuntimeSnapshot } from "@/runtime/host-runtime";
 import type { ScheduleSummary } from "@getpaseo/protocol/schedule/types";
 
 // Themed lucide wrappers — module-scope so only the icon re-renders on theme
@@ -198,7 +199,15 @@ export function ScheduleRow({
   const title = resolveScheduleTitle(schedule);
   const productName = scheduleProductName(schedule);
   const badge = stateBadge(state);
-  const canRun = schedule.target.type === "new-agent" && (state === "active" || state === "paused");
+  const runtime = useHostRuntimeSnapshot(serverId);
+  const experiment = schedule.target.type === "experiment";
+  const target = schedule.target;
+  const swarm = target.type === "swarm";
+  const info = runtime?.client?.getLastServerInfoMessage();
+  const canManage = swarm ? isHostRuntimeConnected(runtime) &&
+    info?.swarmSchedules === 1 && info.serverId === serverId && target.targetHostId === serverId
+    : !experiment || (isHostRuntimeConnected(runtime) && info?.features?.experimentSchedules === true);
+  const canRun = schedule.target.type !== "agent" && canManage && (state === "active" || state === "paused");
 
   const rowStyle = useCallback(
     ({ pressed }: PressableStateCallbackType) => [
@@ -220,7 +229,7 @@ export function ScheduleRow({
         style={rowStyle}
         onPress={onEdit}
         accessibilityRole="button"
-        accessibilityLabel={`Edit ${productName.toLowerCase()} ${title}`}
+        accessibilityLabel={`${experiment || swarm ? "View" : "Edit"} ${productName.toLowerCase()} ${title}`}
         testID={`schedule-row-${schedule.id}`}
       >
         <View style={styles.main}>
@@ -254,6 +263,7 @@ export function ScheduleRow({
             onResume={onResume}
             onRunNow={onRunNow}
             onDelete={onDelete}
+            canManage={canManage}
           />
         </View>
       </Pressable>
@@ -339,6 +349,7 @@ function renderKebabTriggerIcon({ hovered }: { hovered?: boolean }): ReactElemen
 function ScheduleKebabMenu({
   schedule,
   canRun,
+  canManage,
   pending,
   onEdit,
   onPause,
@@ -350,6 +361,7 @@ function ScheduleKebabMenu({
   "schedule" | "pending" | "onEdit" | "onPause" | "onResume" | "onRunNow" | "onDelete"
 > & {
   canRun: boolean;
+  canManage: boolean;
 }): ReactElement {
   const productName = scheduleProductName(schedule);
   const productNameLower = productName.toLowerCase();
@@ -370,7 +382,7 @@ function ScheduleKebabMenu({
           onSelect={onEdit}
           testID={`schedule-menu-edit-${schedule.id}`}
         >
-          Edit {productNameLower}
+          {(schedule.target.type === "experiment" || schedule.target.type === "swarm") ? "View schedule and logs" : `Edit ${productNameLower}`}
         </DropdownMenuItem>
         <ScheduleExecutionMenuItems
           schedule={schedule}
@@ -384,6 +396,7 @@ function ScheduleKebabMenu({
         <DropdownMenuItem
           leading={deleteLeading}
           destructive
+          disabled={!canManage}
           status={pending?.delete ? "pending" : "idle"}
           pendingLabel="Deleting..."
           onSelect={onDelete}

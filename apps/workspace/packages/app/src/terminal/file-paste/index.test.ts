@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { FILE_UPLOAD_MAX_BYTES } from "@/attachments/upload-limit";
 import { TerminalFilePasteQueue, type TerminalFile, type TerminalFilePasteTarget } from "./index";
 
@@ -12,163 +12,165 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-function file(fileName: string, bytes: number[] = [1, 2, 3]): TerminalFile {
-  return { fileName, mimeType: "image/png", bytes: new Uint8Array(bytes) };
+function file(fileName: string, size = 3): TerminalFile {
+  return { fileName, mimeType: "image/png", bytes: new Uint8Array(size) };
 }
 
-function settle(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0));
+function fakeTarget(host: string, terminal: string) {
+  return {
+    destination: { host, terminal },
+    isCurrent: vi.fn(() => true),
+    upload: vi.fn<TerminalFilePasteTarget["upload"]>(async (input, { onProgress }) => {
+      onProgress(input.bytes.length, input.bytes.length);
+      return `/${host}/uploads/${input.fileName}`;
+    }),
+    paste: vi.fn<TerminalFilePasteTarget["paste"]>(async () => true),
+  };
 }
 
-class FakeHost implements TerminalFilePasteTarget {
-  readonly uploads: TerminalFile[] = [];
-  readonly pasted: string[] = [];
-  private readonly results = new Map<string, Promise<string>>();
-
-  holdUpload(fileName: string): ReturnType<typeof deferred<string>> {
-    const result = deferred<string>();
-    this.results.set(fileName, result.promise);
-    return result;
-  }
-
-  async upload(input: TerminalFile): Promise<string> {
-    this.uploads.push(input);
-    return this.results.get(input.fileName) ?? `/host/uploads/${input.fileName}`;
-  }
-
-  paste(text: string): void {
-    this.pasted.push(text);
-  }
-}
-
-function createQueue() {
-  const events = { uploading: [] as boolean[], uploaded: 0, failures: [] as string[] };
-  const queue = new TerminalFilePasteQueue({
-    onUploadingChange: (uploading) => {
-      events.uploading.push(uploading);
-    },
-    onUploaded: () => {
-      events.uploaded += 1;
-    },
-    onFailure: (error) => {
-      events.failures.push(error instanceof Error ? error.message : String(error));
-    },
-  });
-  return { queue, events, host: new FakeHost() };
+function setup() {
+  const queue = new TerminalFilePasteQueue();
+  const host = fakeTarget("remote-a", "build");
+  const stages = () => queue.getSnapshot().map((row) => row.status.stage);
+  return { queue, host, stages };
 }
 
 describe("terminal file paste queue", () => {
-  it("pastes each uploaded host path in gesture order", async () => {
-    const { queue, host, events } = createQueue();
-    const firstRead = deferred<TerminalFile | null>();
-    const firstUpload = host.holdUpload("a.png");
+  it("queues gestures in order, shows byte progress and waits for host confirmation", async () => {
+    const { queue, host, stages } = setup();
+    const firstRead = deferred<TerminalFile>();
+    const firstUpload = deferred<string>();
+    const firstName = "Screen Shot #1 (it's $HOME).png";
+    host.upload.mockImplementationOnce(async (_file, { onProgress }) => {
+      onProgress(1, 3);
+      return firstUpload.promise;
+    });
+    queue.add(firstRead.promise, host, firstName);
+    queue.add(() => Promise.resolve(file("b.png")), host, "b.png");
+    await vi.waitFor(() => expect(stages()).toEqual(["reading", "queued"]));
+    expect(host.upload).not.toHaveBeenCalled();
+    firstRead.resolve(file(firstName));
 
-    queue.add(firstRead.promise, host);
-    queue.add(Promise.resolve(file("b.png")), host);
-    await settle();
-    expect(host.uploads).toEqual([]);
+    await vi.waitFor(() =>
+      expect(queue.getSnapshot()[0]).toMatchObject({
+        destination: { host: "remote-a", terminal: "build" },
+        fileName: firstName,
+        status: { stage: "uploading", sent: 1, total: 3 },
+      }),
+    );
+    expect(host.upload.mock.calls[0]?.[0].fileName).toBe("Screen_Shot__1__it_s__HOME_.png");
+    host.upload.mock.calls[0]?.[1].onProgress(3, 3);
+    expect(stages()).toEqual(["confirming", "queued"]);
+    expect(host.paste).not.toHaveBeenCalled();
 
-    firstRead.resolve(file("a.png"));
-    await settle();
-    expect(host.uploads.map((upload) => upload.fileName)).toEqual(["a.png"]);
-
-    firstUpload.resolve("/host/uploads/a.png");
-    await settle();
-    expect(host.pasted).toEqual(["'/host/uploads/a.png' ", "'/host/uploads/b.png' "]);
-    expect(host.pasted.join("")).toBe("'/host/uploads/a.png' '/host/uploads/b.png' ");
-    expect(events).toEqual({ uploading: [true, false, true, false], uploaded: 2, failures: [] });
-  });
-
-  it("quotes Windows host paths for the host shell", async () => {
-    const { queue, host } = createQueue();
-    host.holdUpload("shot.png").resolve("C:\\Users\\Jo Doe\\.paseo\\uploads\\upload_1\\shot.png");
-
-    queue.add(Promise.resolve(file("shot.png")), host);
-    await settle();
-
-    expect(host.pasted).toEqual(['"C:\\Users\\Jo Doe\\.paseo\\uploads\\upload_1\\shot.png" ']);
-  });
-
-  it("uploads under a file name that needs no shell quoting", async () => {
-    const { queue, host } = createQueue();
-
-    queue.add(Promise.resolve(file("Screen Shot #1 (it's $HOME).png")), host);
-    await settle();
-
-    expect(host.uploads.map((upload) => upload.fileName)).toEqual([
-      "Screen_Shot__1__it_s__HOME_.png",
+    firstUpload.resolve("/remote-a/uploads/Screen_Shot__1__it_s__HOME_.png");
+    await vi.waitFor(() => expect(stages()).toEqual(["complete", "complete"]));
+    expect(host.paste.mock.calls).toEqual([
+      ["'/remote-a/uploads/Screen_Shot__1__it_s__HOME_.png' "],
+      ["'/remote-a/uploads/b.png' "],
     ]);
   });
 
-  it("does nothing for a gesture that carried no file", async () => {
-    const { queue, host, events } = createQueue();
-
-    queue.add(Promise.resolve(null), host);
-    await settle();
-
-    expect(host.uploads).toEqual([]);
-    expect(host.pasted).toEqual([]);
-    expect(events).toEqual({ uploading: [], uploaded: 0, failures: [] });
+  it("submits local paths directly without reading or uploading the file", async () => {
+    const { queue, host, stages } = setup();
+    queue.addPath("C:\\Users\\Jo Doe\\shot.png", host, "shot.png");
+    await vi.waitFor(() => expect(stages()).toEqual(["complete"]));
+    expect(host.upload).not.toHaveBeenCalled();
+    expect(host.paste.mock.calls).toEqual([['"C:\\Users\\Jo Doe\\shot.png" ']]);
   });
 
-  it("reports a failed upload and keeps pasting later files", async () => {
-    const { queue, host, events } = createQueue();
-    host.holdUpload("a.png").reject(new Error("disk full"));
+  it("keeps a failed upload available for an explicit retry to the same host", async () => {
+    const { queue, host, stages } = setup();
+    const next = fakeTarget("remote-b", "review");
+    const read = vi.fn(async () => file("a.png"));
+    host.upload.mockRejectedValueOnce(new Error("disk full"));
+    queue.add(read, host, "a.png");
+    queue.add(() => Promise.resolve(file("b.png")), next, "b.png");
+    await vi.waitFor(() => expect(stages()).toEqual(["failed", "complete"]));
+    const retry = queue.getSnapshot()[0]!;
+    expect(retry.status).toEqual({ stage: "failed", reason: "upload", retryable: true });
+    expect(host.paste).not.toHaveBeenCalled();
+    expect(queue.retry(retry.id)).toBe(true);
+    expect(queue.retry(retry.id)).toBe(false);
+    await vi.waitFor(() => expect(stages()).toEqual(["complete", "complete"]));
+    expect(read).toHaveBeenCalledOnce();
+    expect(host.upload).toHaveBeenCalledTimes(2);
+    expect(host.paste.mock.calls).toEqual([["'/remote-a/uploads/a.png' "]]);
+    expect(next.paste.mock.calls).toEqual([["'/remote-b/uploads/b.png' "]]);
+  });
 
+  it("does not send or retry a path with a line break even after upload confirmation", async () => {
+    const { queue, host, stages } = setup();
+    host.upload.mockResolvedValueOnce("/remote-a/uploads/first\nsecond.png");
     queue.add(Promise.resolve(file("a.png")), host);
-    queue.add(Promise.resolve(file("b.png")), host);
-    await settle();
-
-    expect(events.failures).toEqual(["disk full"]);
-    expect(events.uploaded).toBe(1);
-    expect(host.pasted).toEqual(["'/host/uploads/b.png' "]);
+    await vi.waitFor(() => expect(stages()).toEqual(["failed"]));
+    const row = queue.getSnapshot()[0]!;
+    expect(row.status).toEqual({ stage: "failed", reason: "path", retryable: false });
+    expect(queue.retry(row.id)).toBe(false);
+    expect(host.upload).toHaveBeenCalledOnce();
+    expect(host.paste).not.toHaveBeenCalled();
   });
 
-  it("reports unreadable and oversized files without uploading them", async () => {
-    const { queue, host, events } = createQueue();
-    const oversized = {
-      ...file("big.png"),
-      bytes: new Uint8Array(FILE_UPLOAD_MAX_BYTES + 1),
-    };
-
-    queue.add(Promise.reject(new Error("unreadable")), host);
-    queue.add(Promise.resolve(oversized), host);
-    await settle();
-
-    expect(events.failures).toEqual(["unreadable", "big.png exceeds the upload limit"]);
-    expect(host.uploads).toEqual([]);
-  });
-
-  it("never pastes the path of an upload cancelled mid-flight", async () => {
-    const { queue, host, events } = createQueue();
-    const upload = host.holdUpload("a.png");
-
+  it("never retries once a terminal input send is attempted", async () => {
+    const { queue, host, stages } = setup();
+    host.paste.mockRejectedValueOnce(new Error("Unknown transport result"));
     queue.add(Promise.resolve(file("a.png")), host);
-    queue.add(Promise.resolve(file("b.png")), host);
-    await settle();
-    expect(queue.cancel()).toBe(true);
-    expect(events.uploading).toEqual([true, false]);
-
-    upload.resolve("/host/uploads/a.png");
-    await settle();
-    expect(host.pasted).toEqual([]);
-    expect(host.uploads.map((entry) => entry.fileName)).toEqual(["a.png"]);
-    expect(events.failures).toEqual([]);
-    expect(events.uploaded).toBe(0);
+    await vi.waitFor(() => expect(stages()).toEqual(["failed"]));
+    const row = queue.getSnapshot()[0]!;
+    expect(row.status).toEqual({ stage: "failed", reason: "input", retryable: false });
+    expect(queue.retry(row.id)).toBe(false);
+    expect(host.upload).toHaveBeenCalledOnce();
+    expect(host.paste).toHaveBeenCalledOnce();
   });
 
-  it("does not hold new pastes behind a cancelled upload that never settles", async () => {
-    const { queue, host, events } = createQueue();
-    host.holdUpload("stuck.png");
-
-    queue.add(Promise.resolve(file("stuck.png")), host);
-    await settle();
-    queue.cancel();
+  it("cancels one upload without blocking later files or pasting the canceled path", async () => {
+    const { queue, host, stages } = setup();
+    const upload = deferred<string>();
+    host.upload.mockReturnValueOnce(upload.promise);
+    queue.add(Promise.resolve(file("cancel.png")), host);
     queue.add(Promise.resolve(file("next.png")), host);
-    await settle();
+    await vi.waitFor(() => expect(stages()).toEqual(["uploading", "queued"]));
+    const canceled = queue.getSnapshot()[0]!;
+    expect(queue.cancel(canceled.id)).toBe(true);
+    expect(host.upload.mock.calls[0]?.[1].signal.aborted).toBe(true);
+    await vi.waitFor(() => expect(stages()).toEqual(["canceled", "complete"]));
+    upload.resolve("/remote-a/uploads/cancel.png");
+    expect(host.paste.mock.calls).toEqual([["'/remote-a/uploads/next.png' "]]);
+    expect(queue.retry(canceled.id)).toBe(false);
+  });
 
-    expect(host.pasted).toEqual(["'/host/uploads/next.png' "]);
-    expect(events.uploading).toEqual([true, false, true, false]);
-    expect(queue.cancel()).toBe(false);
+  it("invalidates late and retryable work on a pane switch without retargeting it", async () => {
+    const { queue, host, stages } = setup();
+    const next = fakeTarget("remote-b", "review");
+    const slow = deferred<string>();
+    host.upload.mockRejectedValueOnce(new Error("disk full")).mockReturnValueOnce(slow.promise);
+    queue.add(Promise.resolve(file("retry.png")), host);
+    queue.add(Promise.resolve(file("slow.png")), host);
+    await vi.waitFor(() => expect(stages()).toEqual(["failed", "uploading"]));
+    const retry = queue.getSnapshot()[0]!.id;
+    host.isCurrent.mockReturnValue(false);
+    queue.invalidate();
+    queue.add(Promise.resolve(file("next.png")), next);
+    slow.resolve("/remote-a/uploads/slow.png");
+    await vi.waitFor(() => expect(stages()).toEqual(["failed", "canceled", "complete"]));
+    expect(queue.retry(retry)).toBe(false);
+    expect(host.paste).not.toHaveBeenCalled();
+    expect(next.paste.mock.calls).toEqual([["'/remote-b/uploads/next.png' "]]);
+  });
+
+  it("does not retry unreadable or oversized files and clears empty clipboard gestures", async () => {
+    const { queue, host, stages } = setup();
+    queue.add(Promise.reject(new Error("unreadable")), host);
+    queue.add(Promise.resolve(file("big.png", FILE_UPLOAD_MAX_BYTES + 1)), host);
+    queue.add(Promise.resolve(null), host);
+    await vi.waitFor(() => expect(stages()).toEqual(["failed", "failed"]));
+    const rows = queue.getSnapshot();
+    expect(rows.map((row) => row.status)).toEqual([
+      { stage: "failed", reason: "read", retryable: false },
+      { stage: "failed", reason: "size", retryable: false },
+    ]);
+    expect(rows[1]?.fileName).toBe("big.png");
+    expect(host.upload).not.toHaveBeenCalled();
+    expect(host.paste).not.toHaveBeenCalled();
   });
 });

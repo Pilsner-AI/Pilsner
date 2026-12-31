@@ -404,6 +404,13 @@ fn valid_request(msg: &Value) -> bool {
                     })
             }
             Some("fetch_workspace_request") => lookup(msg, "workspaceId"),
+            Some(
+                "workspace.experiment.list.request"
+                | "workspace.experiment.create.request"
+                | "workspace.experiment.inspect.request"
+                | "workspace.experiment.control.request"
+                | "workspace.experiment.decision.request",
+            ) => experiment_request(msg),
             Some("fetch_agent_request") => lookup(msg, "agentId"),
             Some("fetch_agents_request" | "fetch_workspaces_request") => {
                 msg["page"]["limit"]
@@ -446,6 +453,48 @@ fn valid_request(msg: &Value) -> bool {
             }
             _ => false,
         }
+}
+
+fn experiment_request(msg: &Value) -> bool {
+    let (required, optional): (&[&str], &[&str]) = match msg["type"].as_str() {
+        Some("workspace.experiment.list.request") => (&["workspaceId"], &[]),
+        Some("workspace.experiment.create.request") => (&["definition"], &[]),
+        Some("workspace.experiment.inspect.request") => (&["experimentId"], &["runId"]),
+        Some("workspace.experiment.control.request") => (
+            &["experimentId", "action", "targetHostId"],
+            &["runId", "expectedRevision"],
+        ),
+        Some("workspace.experiment.decision.request") => (
+            &["runId", "decision", "reason", "idempotencyKey"],
+            &["sweepDigest"],
+        ),
+        _ => return false,
+    };
+    msg.as_object().is_some_and(|fields| {
+        required.iter().all(|key| fields.contains_key(*key))
+            && fields.keys().all(|key| {
+                matches!(key.as_str(), "type" | "requestId")
+                    || required.contains(&key.as_str())
+                    || optional.contains(&key.as_str())
+            })
+    }) && serde_json::to_vec(msg).is_ok_and(|bytes| bytes.len() <= 32 * 1024)
+        && [
+            "experimentId",
+            "targetHostId",
+            "workspaceId",
+            "runId",
+            "idempotencyKey",
+        ]
+        .iter()
+        .all(|key| msg.get(*key).is_none_or(|_| lookup(msg, key)))
+        && msg.get("sweepDigest").is_none_or(|digest| {
+            digest
+                .as_str()
+                .is_some_and(|text| text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit()))
+        })
+        && msg.get("definition").is_none_or(|definition| {
+            lookup(definition, "targetHostId") && lookup(definition, "workspaceId")
+        })
 }
 
 fn timeline_cursor(msg: &Value) -> bool {
@@ -550,6 +599,33 @@ impl<R: AsyncRead + Unpin> Reader<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn experiment_bridge_accepts_only_bounded_correlated_frames() {
+        let inspect = json!({"type":"workspace.experiment.inspect.request","requestId":"request",
+            "experimentId":"experiment","runId":"specific-run"});
+        assert!(valid_request(&inspect));
+        for (field, value) in [
+            ("runId", json!("")),
+            ("subscribe", json!({})),
+            ("workspaceId", json!("another")),
+        ] {
+            let mut invalid = inspect.clone();
+            invalid[field] = value;
+            assert!(!valid_request(&invalid));
+        }
+        assert!(!valid_request(
+            &json!({"type":"workspace.experiment.control.request","requestId":"key",
+            "experimentId":"experiment","action":"launch"})
+        ));
+        assert!(!valid_request(
+            &json!({"type":"workspace.experiment.create.request","requestId":"key",
+            "definition":{"workspaceId":"workspace","targetHostId":"host","objective":"x".repeat(32768)}})
+        ));
+        assert!(!valid_request(
+            &json!({"type":"workspace.experiment.metric.record.request","requestId":"key"})
+        ));
+    }
 
     #[test]
     fn stdio_only_accepts_bounded_pages_and_correlated_one_shot_operations() {

@@ -58,7 +58,7 @@ pub(crate) async fn upgrade(
         })
 }
 
-fn one<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+pub(super) fn one<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     let mut fields = headers.get_all(name).iter();
     let value = fields.next()?.to_str().ok()?;
     fields.next().is_none().then_some(value)

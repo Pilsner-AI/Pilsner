@@ -221,12 +221,16 @@ describe("refreshExplorerDirectories", () => {
       directories,
       requestDirectoryListing: async (path: string) => {
         const listing = makeListing(path, disk[path] ?? []);
+        for (const entry of listing.entries) {
+          if (Object.hasOwn(disk, entry.path)) entry.kind = "directory";
+        }
         directories.set(path, listing);
         return listing;
       },
       invalidateDirectoryListings: (retainedPaths: readonly string[]) => {
         const retained = new Set(retainedPaths);
         for (const path of directories.keys()) if (!retained.has(path)) directories.delete(path);
+        return { generation: 1, finish: () => true };
       },
     };
   }

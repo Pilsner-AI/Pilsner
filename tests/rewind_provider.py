@@ -4,6 +4,7 @@ import json
 import os
 import pathlib
 import sys
+import time
 
 home = pathlib.Path(sys.argv[1])
 if sys.argv[2:] in (["--version"], ["-V"]):
@@ -99,6 +100,15 @@ for line in sys.stdin:
         turn = f"{bound}-{len(history[bound]) + 1}"
         answer(request, {"turn": {"id": turn}})
         event("turn/started", turn={"id": turn})
+        if (home / "hold-compaction").exists() and bound == source and not history[bound]:
+            compaction = {"id": "fixture-compaction", "type": "contextCompaction"}
+            event("item/started", turnId=turn, item=compaction)
+            deadline = time.monotonic() + 30
+            while (home / "hold-compaction").exists():
+                assert time.monotonic() < deadline, "browser did not release compaction"
+                time.sleep(0.02)
+            event("item/completed", turnId=turn, item=compaction)
+            event("thread/compacted", turnId=turn)
         event("item/agentMessage/delta", turnId=turn, delta="Fixture response: " + prompt)
         item = {"id": turn, "status": "completed"}
         history[bound].append(item)

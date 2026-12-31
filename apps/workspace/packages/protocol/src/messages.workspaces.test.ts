@@ -10,6 +10,33 @@ import {
 } from "./messages.js";
 
 describe("workspace message schemas", () => {
+  test("requires a complete run ID and a bounded workspace script wait", () => {
+    const request = {
+      type: "workspace.script.wait.request",
+      requestId: "wait-1",
+      workspaceId: "workspace-1",
+      scriptName: "dev preview",
+      terminalId: "87fe2d6f-62cd-424c-9a4a-602567e600d6",
+    };
+    for (const timeoutMs of [undefined, 0, 5_000]) {
+      expect(SessionInboundMessageSchema.safeParse({ ...request, timeoutMs }).success).toBe(true);
+    }
+    for (const timeoutMs of [-1, 0.5, 5_001]) {
+      expect(SessionInboundMessageSchema.safeParse({ ...request, timeoutMs }).success).toBe(false);
+    }
+    expect(SessionInboundMessageSchema.safeParse({ ...request, terminalId: "87fe2d6f" }).success)
+      .toBe(false);
+    const { type: _type, ...identity } = request;
+    const response = (result: unknown) => SessionOutboundMessageSchema.safeParse({
+      type: "workspace.script.wait.response", payload: { ...identity, result },
+    });
+    expect(response({ status: "signaled", signal: "SIGTERM" }).success).toBe(true);
+    expect(response({ status: "exited", exitCode: 15 }).success).toBe(true);
+    expect(response({ status: "unavailable", reason: "workerUnavailable" }).success).toBe(true);
+    expect(response({ status: "signaled", exitCode: 15 }).success).toBe(false);
+    expect(response({ status: "exited", signal: "SIGTERM" }).success).toBe(false);
+  });
+
   test("parses mark-unread request and response", () => {
     expect(
       SessionInboundMessageSchema.parse({

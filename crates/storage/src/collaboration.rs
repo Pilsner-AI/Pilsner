@@ -47,6 +47,43 @@ fn subject_kind(value: String) -> rusqlite::Result<CollaborationSubjectKind> {
     }
 }
 
+fn read_membership(
+    connection: &rusqlite::Connection,
+    workspace_id: &str,
+    subject_id: &str,
+) -> Result<Option<WorkspaceMembership>> {
+    let mut statement = connection.prepare(
+        "SELECT id,workspace_id,subject_id,subject_kind,role,revision,created_at,updated_at,
+                    expires_at,revoked
+             FROM collaboration_memberships
+             WHERE workspace_id=?1 AND subject_id=?2",
+    )?;
+    let mut rows = statement.query(params![workspace_id, subject_id])?;
+    let Some(row) = rows.next()? else {
+        return Ok(None);
+    };
+    Ok(Some(WorkspaceMembership {
+        id: row.get(0)?,
+        workspace_id: row.get(1)?,
+        subject_id: row.get(2)?,
+        subject_kind: subject_kind(row.get(3)?)?,
+        role: role(row.get(4)?)?,
+        revision: row.get(5)?,
+        created_at: row.get(6)?,
+        updated_at: row.get(7)?,
+        expires_at: row.get(8)?,
+        revoked: row.get(9)?,
+    }))
+}
+
+fn read_revision(connection: &rusqlite::Connection, workspace_id: &str) -> Result<i64> {
+    Ok(connection.query_row(
+        "SELECT COALESCE(MAX(revision), 0) FROM collaboration_audit WHERE workspace_id=?1",
+        [workspace_id],
+        |row| row.get(0),
+    )?)
+}
+
 impl Store {
     pub fn accept_collaboration_invite(
         &mut self,
@@ -138,36 +175,93 @@ impl Store {
         workspace_id: &str,
         subject_id: &str,
     ) -> Result<Option<WorkspaceMembership>> {
-        let mut statement = self.0.prepare(
-            "SELECT id,workspace_id,subject_id,subject_kind,role,revision,created_at,updated_at,
-                    expires_at,revoked
-             FROM collaboration_memberships
-             WHERE workspace_id=?1 AND subject_id=?2",
-        )?;
-        let mut rows = statement.query(params![workspace_id, subject_id])?;
-        let Some(row) = rows.next()? else {
-            return Ok(None);
-        };
-        Ok(Some(WorkspaceMembership {
-            id: row.get(0)?,
-            workspace_id: row.get(1)?,
-            subject_id: row.get(2)?,
-            subject_kind: subject_kind(row.get(3)?)?,
-            role: role(row.get(4)?)?,
-            revision: row.get(5)?,
-            created_at: row.get(6)?,
-            updated_at: row.get(7)?,
-            expires_at: row.get(8)?,
-            revoked: row.get(9)?,
-        }))
+        read_membership(&self.0, workspace_id, subject_id)
     }
 
     pub fn collaboration_revision(&self, workspace_id: &str) -> Result<i64> {
-        Ok(self.0.query_row(
-            "SELECT COALESCE(MAX(revision), 0) FROM collaboration_audit WHERE workspace_id=?1",
-            [workspace_id],
-            |row| row.get(0),
-        )?)
+        read_revision(&self.0, workspace_id)
+    }
+
+    /// Apply the local owner's reviewed decision to exactly the Device row they saw.
+    pub fn change_paired_workspace_membership(
+        &mut self,
+        workspace_id: &str,
+        subject_id: &str,
+        reviewed: Option<&WorkspaceMembership>,
+        active: bool,
+        role: Option<CollaborationRole>,
+        at: &str,
+    ) -> Result<WorkspaceMembership> {
+        ensure!(
+            matches!(
+                role,
+                Some(CollaborationRole::Editor | CollaborationRole::Admin) | None
+            ),
+            "invalid paired workspace role"
+        );
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let current = read_membership(&tx, workspace_id, subject_id)?;
+        ensure!(
+            current.as_ref() == reviewed
+                && current
+                    .as_ref()
+                    .is_none_or(|row| row.subject_kind == CollaborationSubjectKind::Device),
+            "collaboration membership changed; refresh and review again"
+        );
+        ensure!(
+            !active || current.as_ref().is_some_and(|row| !row.revoked),
+            "no active paired membership"
+        );
+        let action = match (role, active) {
+            (Some(_), false) => "membership.paired_device.grant",
+            (Some(_), true) => "membership.role.update",
+            (None, true) => "membership.revoke",
+            (None, false) => anyhow::bail!("There is no active workspace membership to revoke."),
+        };
+        let revision = read_revision(&tx, workspace_id)? + 1;
+        let membership = WorkspaceMembership {
+            id: current
+                .as_ref()
+                .map_or_else(|| pilsner_domain::id("member"), |row| row.id.clone()),
+            workspace_id: workspace_id.to_owned(),
+            subject_id: subject_id.to_owned(),
+            subject_kind: CollaborationSubjectKind::Device,
+            role: role
+                .or_else(|| current.as_ref().map(|row| row.role))
+                .ok_or_else(|| anyhow::anyhow!("missing paired role"))?,
+            revision,
+            created_at: current
+                .as_ref()
+                .map_or_else(|| at.to_owned(), |row| row.created_at.clone()),
+            updated_at: at.to_owned(),
+            expires_at: current.filter(|_| active).and_then(|row| row.expires_at),
+            revoked: role.is_none(),
+        };
+        tx.execute(
+            "INSERT INTO collaboration_memberships
+                (id,workspace_id,subject_id,subject_kind,role,revision,created_at,updated_at,expires_at,revoked)
+             VALUES(?1,?2,?3,'device',?4,?5,?6,?7,?8,?9)
+             ON CONFLICT(workspace_id,subject_id) DO UPDATE SET
+                role=excluded.role,revision=excluded.revision,updated_at=excluded.updated_at,
+                expires_at=excluded.expires_at,revoked=excluded.revoked",
+            params![
+                membership.id, workspace_id, subject_id, role_text(membership.role), revision,
+                membership.created_at, at, membership.expires_at, membership.revoked,
+            ],
+        )?;
+        insert_audit(
+            &tx,
+            workspace_id,
+            "local-owner",
+            action,
+            revision,
+            at,
+            Some(subject_id),
+        )?;
+        tx.commit()?;
+        Ok(membership)
     }
 
     pub fn update_collaboration_membership(
@@ -638,6 +732,62 @@ mod tests {
         let audit = store.collaboration_audit(&workspace.id)?;
         assert_eq!(audit.len(), 1);
         assert_eq!(audit[0].action, "membership.upsert");
+        Ok(())
+    }
+
+    #[test]
+    fn paired_change_rechecks_the_reviewed_row_inside_the_write_transaction() -> Result<()> {
+        let dir = tempdir()?;
+        let path = dir.path().join("host.sqlite");
+        let mut store = Store::open(&path)?;
+        let mut concurrent = Store::open(&path)?;
+        let project = store.register("/tmp/roam-paired", "Roam", false)?;
+        let workspace = store.create_workspace(
+            "workspace-create",
+            Workspace {
+                id: id("wks"),
+                project_id: project.id,
+                name: "Paired".into(),
+                cwd: "/tmp/roam-paired".into(),
+                kind: "local".into(),
+                archived: false,
+                background: false,
+            },
+        )?;
+        let at = "2026-12-30T00:00:00Z";
+        let grant = store.change_paired_workspace_membership(
+            &workspace.id,
+            "tablet",
+            None,
+            false,
+            Some(CollaborationRole::Editor),
+            at,
+        )?;
+        let replacement = WorkspaceMembership {
+            id: id("member"),
+            ..grant.clone()
+        };
+        concurrent.upsert_collaboration_membership(&replacement, "changed")?;
+        let audit = concurrent.collaboration_audit(&workspace.id)?;
+        for role in [Some(CollaborationRole::Admin), None] {
+            assert!(
+                store
+                    .change_paired_workspace_membership(
+                        &workspace.id,
+                        "tablet",
+                        Some(&grant),
+                        true,
+                        role,
+                        at,
+                    )
+                    .is_err()
+            );
+        }
+        assert_eq!(concurrent.collaboration_audit(&workspace.id)?, audit);
+        assert_eq!(
+            concurrent.collaboration_membership(&workspace.id, "tablet")?,
+            Some(replacement)
+        );
         Ok(())
     }
 

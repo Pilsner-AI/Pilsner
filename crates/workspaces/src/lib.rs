@@ -22,6 +22,10 @@ pub mod stash;
 
 pub use git::{commit_checkout, move_worktree, suggestion_root};
 
+pub fn read_projectless(root: std::fs::File, action: &str, args: Value) -> Result<Value> {
+    files::read_projectless(root, action, args)
+}
+
 use anyhow::{Context, Result, bail};
 use serde::de::DeserializeOwned;
 use serde_json::Value;

@@ -62,7 +62,7 @@ run:
     await page.goto(base);
     await openOrg();
     await page.getByLabel("Existing triggers").selectOption("");
-    await page.getByLabel("Trigger name").fill(name);
+    await page.locator("#trigger-editor").getByLabel("Trigger name", { exact: true }).fill(name);
     await editor.fill(draft);
     await page.getByText("Schedule presets", { exact: true }).click();
     assert.equal(await start.isVisible(), false);
@@ -414,7 +414,7 @@ run:
     await page.getByText("Organization open.", { exact: true }).waitFor();
     const editor = page.getByLabel("YAML", { exact: true });
     const choosePreset = page.getByLabel("Repeat");
-    const zone = page.getByLabel("Time zone");
+    const zone = page.getByLabel("Time zone", { exact: true });
     const insert = page.getByRole("button", { name: "Add schedule to draft" });
     const draft = (await editor.inputValue()).replace("on:\n", "on: # Preserve this comment\n");
     await editor.fill(draft);

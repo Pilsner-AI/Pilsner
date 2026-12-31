@@ -12,8 +12,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { desktopOwner } from "./test-support/desktop-owner.mjs";
 
 assert.ok(process.argv[2], "Pass the path to the Rust pilsner executable");
 const bin = resolve(process.argv[2]);
@@ -28,26 +28,26 @@ assert.ok(
 const fixture = fileURLToPath(
   new URL("../../../tests/rewind_provider.py", import.meta.url)
 );
-const home = mkdtempSync(join(tmpdir(), "pilsner-rewind-browser-"));
+const root = mkdtempSync(join(tmpdir(), "pilsner-rewind-browser-"));
+const home = join(root, "host");
 const tools = join(home, "bin");
-const project = join(home, "Rewind fixture");
-const password = randomUUID();
+const project = join(root, "Rewind fixture");
 const keep = "Keep the orchard plan";
 const retire = "Discard the watering plan";
 const stale = "Discard the pruning plan";
 const follow = "Continue the orchard plan now";
+const holdCompaction = join(home, "hold-compaction");
+mkdirSync(home, { mode: 0o700 });
 mkdirSync(tools);
 mkdirSync(project);
 symlinkSync(
   process.env.PILSNER_TEST_PYTHON ?? "/usr/bin/python3",
   join(tools, "python3")
 );
-writeFileSync(join(home, "pw"), password, { mode: 0o600 });
 writeFileSync(
   join(home, "config.json"),
   JSON.stringify({
     listen: "127.0.0.1:0",
-    passwordFile: join(home, "pw"),
     providers: {
       ...Object.fromEntries(
         ["claude", "copilot", "omp", "opencode", "pi"].map((name) => [
@@ -91,23 +91,14 @@ let browser;
 let page;
 const viewport = { width: 1440, height: 900 };
 
-async function openFixturePage(context, listen) {
-  const page = await context.newPage();
-  const base = "http://" + listen;
+async function openFixturePage(context, endpoint) {
+  const { page } = await desktopOwner(
+    context,
+    endpoint,
+    () => json("runtime/endpoint.json"),
+    cli
+  );
   page.setDefaultTimeout(8_000);
-  await page.route("**/*", (route) =>
-    route
-      .request()
-      .url()
-      .startsWith(base + "/")
-      ? route.continue()
-      : route.abort()
-  );
-  await page.routeWebSocket("**", (route) =>
-    route.url() === "ws://" + listen + "/ws"
-      ? route.connectToServer()
-      : route.close()
-  );
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("websocket", (ws) => {
     for (const [event, log] of [
@@ -131,6 +122,9 @@ const reply = (page, text) =>
   page.getByText("Fixture response: " + text, { exact: true });
 const composer = (page) =>
   page.getByRole("textbox", { name: "Message agent..." }).first();
+const compacting = (page) => page.getByText("Compacting...", { exact: true });
+const compacted = (page) =>
+  page.getByText("Context compacted", { exact: true });
 const submit = async (page, text) => {
   await composer(page).fill(text);
   await composer(page).press("Enter");
@@ -145,18 +139,15 @@ async function frameWhere(predicate, after = 0) {
 }
 
 async function connectWorkspace(page, listen) {
-  const base = "http://" + listen;
-  await page.goto(base);
-  await page.getByText("Direct connection", { exact: true }).first().click();
-  await page.locator('input[type="url"]').fill("127.0.0.1");
-  await page.getByPlaceholder("7878").fill(listen.split(":").at(-1));
-  await page.locator('input[type="password"]').first().fill(password);
-  await page.getByText("Connect", { exact: true }).last().click();
-  await page
+  await page.goto("http://" + listen);
+  const row = page
     .locator('[data-testid^="sidebar-workspace-row-"]')
     .filter({ hasText: "Rewind fixture", visible: true })
-    .first()
-    .click();
+    .first();
+  const skip = page.getByText("Skip setup", { exact: true });
+  await expect(row.or(skip).first()).toBeVisible();
+  if (await skip.isVisible()) await skip.click();
+  await row.click();
 }
 
 try {
@@ -169,13 +160,15 @@ try {
     "--name",
     "Rewind fixture"
   );
-  const { listen } = json("runtime/endpoint.json");
+  const endpoint = json("runtime/endpoint.json");
+  const { listen } = endpoint;
   browser = await chromium.launch({ channel: "chrome", headless: true });
-  const context = await browser.newContext({ viewport, locale: "en-US" });
-  page = await openFixturePage(context, listen);
+  const browserOptions = { viewport, locale: "en-US", serviceWorkers: "block" };
+  const context = await browser.newContext(browserOptions);
+  page = await openFixturePage(context, endpoint);
 
   await connectWorkspace(page, listen);
-  assert.ok(page.url().includes(workspace.id));
+  await page.waitForURL((url) => url.pathname.includes(workspace.id));
   await page
     .getByTestId("workspace-new-tab-button")
     .filter({ visible: true })
@@ -200,10 +193,19 @@ try {
       .click();
   }
 
-  await submit(page, keep);
+  // Pause the fixture between the native start and completion notifications.
+  writeFileSync(holdCompaction, "");
+  await composer(page).fill(keep);
+  await composer(page).press("Enter");
+  await expect(compacting(page)).toBeVisible();
+  await expect(compacted(page)).toHaveCount(0);
+  rmSync(holdCompaction);
+  await expect(reply(page, keep)).toBeVisible({ timeout: 15_000 });
   const [created] = cli("agent", "list");
   const agent = created.id;
   cli("wait", agent);
+  await expect(compacting(page)).toHaveCount(0);
+  await expect(compacted(page)).toHaveCount(1);
   await submit(page, retire);
   cli("wait", agent);
   await submit(page, stale);
@@ -294,12 +296,19 @@ try {
     ]
   );
 
-  // Reconnect from a clean browser profile to replay the workspace's only agent.
-  const replay = await browser.newContext({ viewport, locale: "en-US" });
+  // Replay the persisted timeline in a fresh browser after replacing the daemon.
   await context.close();
+  cli("daemon", "stop");
+  started = false;
+  cli("daemon", "start", "--web", www);
+  started = true;
+  const recoveredEndpoint = json("runtime/endpoint.json");
+  assert.notEqual(recoveredEndpoint.pid, endpoint.pid);
+  assert.equal(recoveredEndpoint.serverId, endpoint.serverId);
+  const replay = await browser.newContext(browserOptions);
   const replayFrom = frames.length;
-  page = await openFixturePage(replay, listen);
-  await connectWorkspace(page, listen);
+  page = await openFixturePage(replay, recoveredEndpoint);
+  await connectWorkspace(page, recoveredEndpoint.listen);
   const canonical = await frameWhere(
     ({ type, payload }) =>
       type === "fetch_agent_timeline_response" &&
@@ -328,6 +337,8 @@ try {
     [{ seq: retirement.payload.seq, retireFromSeq: targetSeq }]
   );
   await expect(reply(page, keep)).toBeVisible();
+  await expect(compacting(page)).toHaveCount(0);
+  await expect(compacted(page)).toHaveCount(1);
   await expect(messageRow(page, retire)).toHaveCount(0);
   await expect(messageRow(page, stale)).toHaveCount(0);
 
@@ -365,7 +376,7 @@ try {
   await expect(messageRow(page, stale)).toHaveCount(0);
   assert.deepEqual(errors, []);
   console.log(
-    "PASS: Chromium retired a Codex suffix, replayed canonical history, and continued the same app agent on the verified native fork."
+    "PASS: Chromium replayed one Codex compaction marker and the rewound timeline after daemon restart, then continued on the verified native fork."
   );
 } catch (error) {
   console.error(
@@ -421,6 +432,6 @@ try {
         if (!["ENOENT", "ESRCH"].includes(error.code)) throw error;
       }
     }
-    rmSync(home, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
   }
 }

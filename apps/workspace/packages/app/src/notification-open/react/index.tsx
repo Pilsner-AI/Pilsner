@@ -1,5 +1,7 @@
 import { useEffect } from "react";
 import { router, usePathname, useRootNavigationState, type Href } from "expo-router";
+import { isNative } from "@/constants/platform";
+import { useAppVisible } from "@/hooks/use-app-visible";
 import { openPluginNotification } from "@/plugins/notification-open";
 import { pluginRegistry } from "@/plugins/registry";
 import { getHostRuntimeStore, useHostRegistryStatus } from "@/runtime/host-runtime";
@@ -28,8 +30,13 @@ function navigateFromNotification(route: string): void {
   router.navigate(route as Href);
 }
 
+function isHostRegistered(serverId: string): boolean {
+  return getHostRuntimeStore().getHosts().some((host) => host.serverId === serverId);
+}
+
 const notificationRouter = createNotificationOpenRouter({
   source: createNotificationOpenSource(),
+  isHostRegistered,
   openAgent: (target) => navigateToAgent({ ...target, pin: true }),
   openTerminal: ({ serverId, workspaceId, terminalId }) =>
     navigateToWorkspace({
@@ -43,10 +50,7 @@ const notificationRouter = createNotificationOpenRouter({
       openAgent: (agentTarget) => navigateToAgent({ ...agentTarget, pin: true }),
       openWorkspace: (workspaceTarget) => navigateToWorkspace(workspaceTarget),
       openRoute: navigateFromNotification,
-      isHostRegistered: (targetServerId) =>
-        getHostRuntimeStore()
-          .getHosts()
-          .some((host) => host.serverId === targetServerId),
+      isHostRegistered,
       focusHost: (targetServerId) => useSidebarViewStore.getState().focusHost(targetServerId),
     }),
   openRoute: (route) => {
@@ -66,12 +70,15 @@ const notificationRouter = createNotificationOpenRouter({
 export function NotificationOpenRouter({ startupBlocked }: { startupBlocked: boolean }) {
   const root = useRootNavigationState();
   const pathname = usePathname();
+  const appVisible = useAppVisible();
   const registryStatus = useHostRegistryStatus();
   const selectionHydrated = useIsLastWorkspaceSelectionHydrated();
   // Index routes redirect during startup. Let their final leaf commit before dispatching a tap.
   const atStartupIndex = pathname === "/" || /^\/h\/[^/]+\/?$/.test(pathname);
   const canNavigate = Boolean(
     root?.key &&
+    // Native notification responses can arrive before the app is foregrounded.
+    (!isNative || appVisible) &&
     registryStatus === "ready" &&
     selectionHydrated &&
     !startupBlocked &&

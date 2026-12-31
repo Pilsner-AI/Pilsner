@@ -8,6 +8,7 @@ pub use acp_selection::{acp_model_selector, acp_thinking_selector};
 pub mod claude_rewind;
 mod claude_subagents;
 mod claude_workflows;
+mod codex_background;
 mod codex_children;
 mod codex_controls;
 pub mod codex_goal;
@@ -27,6 +28,7 @@ mod muse_questions;
 pub use muse::MUSE_MSP_FINGERPRINT;
 mod native_approval;
 pub mod opencode;
+mod opencode_managed;
 pub use images::PromptImage;
 mod permission;
 pub mod pi_rewind;
@@ -148,6 +150,7 @@ impl AcpDialect {
 #[derive(Clone)]
 pub struct LaunchRequest {
     pub provider: Provider,
+    pub retain_native_background: bool,
     pub cwd: PathBuf,
     pub prompt: String,
     /// Additional developer instructions for the Codex app-server.
@@ -194,6 +197,7 @@ impl LaunchRequest {
     pub fn new(provider: Provider, cwd: impl Into<PathBuf>, prompt: impl Into<String>) -> Self {
         Self {
             provider,
+            retain_native_background: false,
             cwd: cwd.into(),
             prompt: prompt.into(),
             system_prompt: None,
@@ -281,6 +285,8 @@ pub struct ProviderJob {
     pub id: String,
     pub kind: String,
     pub description: Option<String>,
+    #[serde(skip)]
+    pub owned_command: Option<String>,
 }
 
 /// A live provider child and its immediate parent, as identified by a spawn item.
@@ -398,8 +404,26 @@ impl ProviderControl {
         self.submit(process::Operation::Cancel).await
     }
 
+    /// Interrupt the current provider turn without falling back to a session stop.
+    pub async fn interrupt_exact(&self) -> Result<(), ProviderError> {
+        self.submit(process::Operation::InterruptExact).await
+    }
+
     pub async fn steer(&self, prompt: String) -> Result<(), ProviderError> {
         self.submit(process::Operation::Steer(prompt)).await
+    }
+
+    pub async fn continue_background(
+        &self,
+        prompt: String,
+        images: Vec<PromptImage>,
+    ) -> Result<(), ProviderError> {
+        self.submit(process::Operation::ContinueBackground(prompt, images))
+            .await
+    }
+
+    pub async fn stop_native_job(&self, job: String) -> Result<(), ProviderError> {
+        self.submit(process::Operation::StopNativeJob(job)).await
     }
 
     pub async fn resolve_permission(

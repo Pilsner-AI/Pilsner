@@ -34,6 +34,7 @@ export interface AssistantImageFileAcquisitionPort {
 }
 
 export interface LocatedAssistantImage {
+  revision?: string;
   attachment: AttachmentMetadata;
   /** True when raster header dimensions were validated directly from the acquired bytes. */
   preDecoded: boolean;
@@ -314,6 +315,7 @@ async function readAssistantImageFile(input: {
     if (stillExists && cached) {
       return {
         attachment: stillExists,
+        revision: cached.revision,
         preDecoded: cached.width !== undefined && cached.height !== undefined,
       };
     }
@@ -363,7 +365,11 @@ async function readAssistantImageFile(input: {
     });
   }
 
-  return { attachment, preDecoded: dimensions !== null };
+  return {
+    attachment,
+    revision: file.revision,
+    preDecoded: dimensions !== null,
+  };
 }
 
 export function createAssistantImageFileAcquisition(input: {

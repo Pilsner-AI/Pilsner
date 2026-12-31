@@ -344,6 +344,7 @@ fn execution_leases(store: Store, session: bool) {
                     session_mcp: session,
                     trigger_mcp: false,
                     implicit_replies: false,
+                    ..Default::default()
                 },
             )
             .unwrap()
@@ -492,18 +493,17 @@ fn migration(open: impl Fn() -> anyhow::Result<Store>) {
     let old_ids = ids(&fixture.store, &run);
     let queued_ids = ids(&fixture.store, &queued_run);
     assert_eq!(old_ids[0], first.run_id);
-    let set_version = |db: &Connection, version: i64| match (db.is_sqlite(), version) {
-        (true, 14) => db.batch("PRAGMA user_version = 14").unwrap(),
-        (true, 28) => db.batch("PRAGMA user_version = 28").unwrap(),
-        (true, 29) => db.batch("PRAGMA user_version = 29").unwrap(),
-        (false, version) => {
+    let set_version = |db: &Connection, version: i64| {
+        if db.is_sqlite() {
+            db.batch(&format!("PRAGMA user_version = {version}"))
+                .unwrap();
+        } else {
             db.execute(
                 "UPDATE pilsner_hub_schema_version SET version=?1 WHERE singleton=TRUE",
                 params![version],
             )
             .unwrap();
         }
-        _ => unreachable!(),
     };
     let read_version = |db: &Connection| -> i64 {
         let sql = if db.is_sqlite() {
@@ -516,8 +516,9 @@ fn migration(open: impl Fn() -> anyhow::Result<Store>) {
     {
         let db = fixture.store.lock().unwrap();
         db.batch(
-            "DROP INDEX runs_conversation;
-                  ALTER TABLE runs DROP COLUMN conversation_key;
+            "DROP TABLE workflow_notices; DROP TABLE workflow_outcomes; DROP INDEX runs_conversation;
+                  DROP INDEX hub_swarm_schedule_jobs; ALTER TABLE runs DROP COLUMN swarm_schedule;
+                  ALTER TABLE runs DROP COLUMN experiment_schedule; ALTER TABLE runs DROP COLUMN conversation_key;
                   DROP TABLE execution_attachments;
                   DROP INDEX project_step_capability_sessions;
                   ALTER TABLE project_run_steps DROP COLUMN capability_session_id;
@@ -614,7 +615,7 @@ fn migration(open: impl Fn() -> anyhow::Result<Store>) {
             .err()
             .unwrap()
             .to_string()
-            .contains("database version 29")
+            .contains(&format!("database version {}", VERSION + 1))
     );
     assert_eq!(read_version(&db), VERSION + 1);
     set_version(&db, VERSION);

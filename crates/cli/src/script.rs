@@ -16,6 +16,17 @@ pub(crate) enum Script {
         #[command(flatten)]
         workspace: Workspace,
     },
+    /// Check or wait for the result of an exact script run.
+    Wait {
+        name: String,
+        /// The terminal ID returned by script start or list.
+        terminal_id: String,
+        /// Maximum wait (0 for a snapshot).
+        #[arg(long, default_value_t = 5_000, value_parser = clap::value_parser!(u64).range(0..=5_000))]
+        timeout_ms: u64,
+        #[command(flatten)]
+        workspace: Workspace,
+    },
     /// Stop a running workspace script.
     Stop {
         name: String,
@@ -91,6 +102,35 @@ pub(crate) async fn execute(
         Script::Ls(workspace) => ("script.list", workspace, None),
         Script::Start { name, workspace } => ("script.start", workspace, Some(name)),
         Script::Stop { name, workspace } => ("script.stop", workspace, Some(name)),
+        Script::Wait {
+            name,
+            terminal_id,
+            timeout_ms,
+            workspace,
+        } => {
+            ensure!(
+                client.info["features"]["workspaceScriptWait"] == true,
+                "Update the host to use exact workspace script results."
+            );
+            ensure!(!name.trim().is_empty(), "Script name cannot be empty");
+            let workspace = workspace.resolve(client, remote).await?;
+            let reply = client
+                .request(
+                    "script.wait",
+                    json!({
+                        "workspaceId":workspace, "scriptName":name, "terminalId":terminal_id,
+                        "timeoutMs":timeout_ms
+                    }),
+                )
+                .await?;
+            ensure!(
+                reply["workspaceId"] == workspace
+                    && reply["scriptName"] == name
+                    && reply["terminalId"] == terminal_id,
+                "Host returned a different script run"
+            );
+            return print_wait(&reply, json_output);
+        }
     };
     let workspace = workspace.resolve(client, remote).await?;
     let mut args = json!({"workspaceId": workspace});
@@ -194,4 +234,31 @@ fn print_table(scripts: &[Value]) {
             }
         }
     }
+}
+
+fn print_wait(reply: &Value, json_output: bool) -> Result<()> {
+    let result = &reply["result"];
+    let status = match result["status"].as_str() {
+        Some("pending") => "Still running".into(),
+        Some("timeout") => "Timed out while waiting; still running".into(),
+        Some("exited") => format!(
+            "Exited with code {}",
+            result["exitCode"].as_u64().context("missing exit code")?
+        ),
+        Some("signaled") => format!(
+            "Terminated by signal: {}",
+            result["signal"].as_str().context("missing signal")?
+        ),
+        Some("unavailable") => format!(
+            "Result unavailable: {}",
+            result["reason"].as_str().context("missing reason")?
+        ),
+        _ => anyhow::bail!("Host returned an invalid script result"),
+    };
+    if json_output {
+        println!("{reply}");
+    } else {
+        println!("{status}");
+    }
+    Ok(())
 }

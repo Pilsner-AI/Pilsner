@@ -2,7 +2,9 @@ use super::{
     LaunchRequest, PermissionDecision, PermissionId, PermissionListener, PermissionReason,
     Provider, ProviderControl, ProviderError, ProviderEvent, ProviderRun,
 };
+use crate::codex_background::{Inventory as CodexInventory, Update as CodexInventoryUpdate};
 use crate::codex_instructions;
+use crate::opencode::RunDialect;
 use crate::permission::Settlement;
 use crate::protocol::Session;
 use serde_json::{Value, json};
@@ -24,9 +26,14 @@ const STATS_GRACE: Duration = Duration::from_millis(500);
 
 pub enum Operation {
     Cancel,
+    InterruptExact,
     Steer(String),
     Permission(PermissionId, PermissionDecision),
+    ContinueBackground(String, Vec<crate::PromptImage>),
+    StopNativeJob(String),
 }
+type ControlReply = oneshot::Sender<Result<(), ProviderError>>;
+
 pub struct Control {
     pub op: Operation,
     pub reply: oneshot::Sender<Result<(), ProviderError>>,
@@ -80,16 +87,23 @@ pub(crate) fn spawn_provider(
     request: &LaunchRequest,
     stderr: Stdio,
 ) -> Result<Child, ProviderError> {
-    spawn_with_permissions(request, stderr, false)
+    spawn_with_permissions(request, stderr, false, None)
 }
 
 fn spawn_with_permissions(
     request: &LaunchRequest,
     stderr: Stdio,
     claude_interactive: bool,
+    opencode_dialect: Option<RunDialect>,
 ) -> Result<Child, ProviderError> {
     let (mut cmd, program) = provider_command(request)?;
-    cmd.args(&request.args)
+    let (provider_args, opencode_agent) = if matches!(opencode_dialect, Some(RunDialect::V2 { .. }))
+    {
+        crate::opencode::split_run_agent(&request.args)
+    } else {
+        (request.args.as_slice(), None)
+    };
+    cmd.args(provider_args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(stderr);
@@ -155,8 +169,27 @@ fn spawn_with_permissions(
             }
         }
         Provider::OpenCode => {
-            cmd.args(["run", "--format", "json", "--dir"])
-                .arg(&request.cwd);
+            match opencode_dialect {
+                Some(RunDialect::V1) => {
+                    cmd.args(["run", "--format", "json", "--dir"])
+                        .arg(&request.cwd);
+                }
+                Some(RunDialect::V2 { .. }) => {
+                    if !request.args.iter().any(|arg| arg == "--standalone") {
+                        cmd.arg("--standalone");
+                    }
+                    cmd.env("PWD", &request.cwd)
+                        .args(["run", "--format", "json"]);
+                    if let Some(agent) = opencode_agent {
+                        cmd.args(["--agent", agent]);
+                    }
+                }
+                None => {
+                    return Err(ProviderError::Unsupported(
+                        "unverified OpenCode CLI version",
+                    ));
+                }
+            }
             if let Some(id) = &request.session_id {
                 cmd.arg("--session").arg(id);
             }
@@ -242,8 +275,39 @@ pub async fn launch(
     request.provider.validate_prompt_images(&request.images)?;
     crate::thinking::prepare(&mut request)?;
     crate::muse::validate(&request)?;
-    if request.provider == Provider::OpenCode && request.thinking_option_id.is_some() {
-        crate::opencode::verify_variant(&request).await?;
+    let opencode_dialect = if request.provider == Provider::OpenCode {
+        if request
+            .args
+            .iter()
+            .any(|arg| arg == "--server" || arg.starts_with("--server=") || arg == "--")
+        {
+            return Err(ProviderError::Unsupported(
+                "OpenCode turns with conflicting startup arguments",
+            ));
+        }
+        let dialect = crate::opencode::run_dialect(&request).await?;
+        match dialect {
+            RunDialect::V1 if request.thinking_option_id.is_some() => {
+                crate::opencode::verify_variant(&request).await?;
+            }
+            RunDialect::V2 { .. } if request.thinking_option_id.is_some() => {
+                return Err(ProviderError::Unsupported(
+                    "selecting an OpenCode v2 thinking option",
+                ));
+            }
+            _ => {}
+        }
+        Some(dialect)
+    } else {
+        None
+    };
+    let (shared_args, opencode_agent) = crate::opencode::split_run_agent(&request.args);
+    if matches!(opencode_dialect, Some(RunDialect::V2 { native_jobs: true }))
+        && request.retain_native_background
+        && shared_args.is_empty()
+        && opencode_agent != Some("plan")
+    {
+        return crate::opencode_managed::launch(request).await;
     }
     let local_images = if request.provider == Provider::Codex {
         let local = crate::images::LocalImages::create(&request.images)?;
@@ -253,6 +317,7 @@ pub async fn launch(
         None
     };
     let mut session = Session::new(request, listener, local_images);
+    session.opencode_v2 = matches!(opencode_dialect, Some(RunDialect::V2 { .. }));
     session.private_mcp = private_mcp;
     let private_instructions = codex_instructions::custom(&session.request).is_some()
         || session.request.provider == Provider::Muse
@@ -263,7 +328,12 @@ pub async fn launch(
     } else {
         Stdio::piped()
     };
-    let mut child = spawn_with_permissions(&session.request, stderr, session.claude_interactive())?;
+    let mut child = spawn_with_permissions(
+        &session.request,
+        stderr,
+        session.claude_interactive(),
+        opencode_dialect,
+    )?;
     let input = child.stdin.take().expect("piped stdin");
     let output = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().map(|stderr| {
@@ -416,7 +486,8 @@ fn launch_mock(
                 .await;
             return;
         }
-        if let Some(duration_ms) = crate::mock_fixture::background_shell_duration(&request.prompt) {
+        let mock_background = crate::mock_fixture::background_shell_duration(&request.prompt);
+        if let Some(duration_ms) = mock_background {
             if event_tx
                 .send(ProviderEvent::MockBackgroundShell { duration_ms })
                 .await
@@ -504,7 +575,7 @@ fn launch_mock(
                 control = control_rx.recv() => {
                     let Some(control) = control else { return };
                     match control.op {
-                        Operation::Cancel => {
+                        Operation::Cancel | Operation::InterruptExact => {
                             let sent = event_tx.send(ProviderEvent::Cancelled).await;
                             let _ = control.reply.send(sent.map_err(|_| ProviderError::Closed));
                             return;
@@ -522,7 +593,7 @@ fn launch_mock(
                                 return;
                             }
                         }
-                        Operation::Permission(_, _) => {
+                        Operation::Permission(_, _) | Operation::ContinueBackground(..) | Operation::StopNativeJob(_) => {
                             let _ = control.reply.send(Err(ProviderError::UnknownPermission));
                         }
                     }
@@ -667,14 +738,22 @@ async fn drive(
     mut control: mpsc::Receiver<Control>,
     events: &mpsc::Sender<ProviderEvent>,
 ) -> Result<ProviderEvent, ProviderError> {
-    let deadline = session
+    let mut deadline = session
         .request
         .timeout
         .map(|duration| Instant::now() + duration);
     let has_pi_stats = matches!(session.request.provider, Provider::Pi | Provider::Omp);
     let mut line = Vec::new();
-    let mut stop: Option<(Instant, oneshot::Sender<Result<(), ProviderError>>)> = None;
+    let mut stop: Option<(Instant, ControlReply)> = None;
+    let mut exact_stop: Option<(Instant, ControlReply)> = None;
     let mut control_open = true;
+    let mut idle = false;
+    let mut claude_interrupt = None;
+    let mut claude_interrupt_ack = false;
+    let mut claude_stop: Option<(String, Instant, ControlReply)> = None;
+    let mut codex = CodexInventory::default();
+    let mut codex_parked = false;
+    let mut pending_terminal = None;
     for frame in session.initial() {
         write_json(&mut input, &frame).await?;
     }
@@ -686,13 +765,20 @@ async fn drive(
         Some(input)
     };
     loop {
+        if idle && !session.retain_claude() && claude_stop.is_none() && !codex_parked {
+            return Err(ProviderError::Closed);
+        }
         if let Some(terminal) = session.take_codex_review_result() {
             return Ok(terminal);
         }
+        let codex_poll = if idle { codex.next_poll() } else { None };
         let control_deadline = stop
             .as_ref()
             .map(|(until, _)| *until)
             .into_iter()
+            .chain(exact_stop.as_ref().map(|(until, _)| *until))
+            .chain(claude_stop.as_ref().map(|(_, until, _)| *until))
+            .chain(codex.deadline())
             .chain(session.control_deadline())
             .chain(session.permissions.next_deadline())
             .min();
@@ -707,10 +793,20 @@ async fn drive(
             _ = async { if let Some(until) = deadline { sleep_until(until).await } }, if deadline.is_some() => {
                 return Err(ProviderError::Timeout);
             }
+            _ = async { if let Some(until) = codex_poll { sleep_until(until).await } }, if codex_poll.is_some() => {
+                if let Some(thread) = session.codex_background_thread() {
+                    write_drive_json(&mut input, &codex.list(thread, false)).await?;
+                }
+            }
             _ = async { if let Some(until) = config_deadline { sleep_until(until).await } }, if config_deadline.is_some() => {
                 return Err(ProviderError::Timeout);
             }
             _ = async { if let Some(until) = control_deadline { sleep_until(until).await } }, if control_deadline.is_some() => {
+                if exact_stop.as_ref().is_some_and(|(until, _)| *until <= Instant::now())
+                    && let Some((_, reply)) = exact_stop.take()
+                {
+                    let _ = reply.send(Err(ProviderError::Timeout));
+                }
                 if stop.as_ref().is_some_and(|(until, _)| *until <= Instant::now()) {
                     child.start_kill()?;
                     child.wait().await?;
@@ -723,6 +819,17 @@ async fn drive(
                     }
                     return Ok(ProviderEvent::Cancelled);
                 }
+                if claude_stop.as_ref().is_some_and(|(_, until, _)| *until <= Instant::now())
+                    && let Some((_, _, reply)) = claude_stop.take()
+                {
+                    let _ = reply.send(Err(ProviderError::Timeout));
+                }
+                if codex.deadline().is_some_and(|until| until <= Instant::now()) {
+                    codex_expired(&mut codex, events).await?;
+                    if let Some(terminal) = pending_terminal.take() {
+                        return Ok(terminal);
+                    }
+                }
                 session.expire_controls();
                 let settlements = session.permissions.expire();
                 send_settlements(&mut input, session, settlements).await?;
@@ -732,8 +839,56 @@ async fn drive(
                 send_settlements(&mut input, session, settlements).await?;
             }
             message = control.recv(), if control_open => {
-                let Some(Control { op, reply }) = message else { control_open = false; continue };
+                let Some(Control { op, reply }) = message else { if idle { return Err(ProviderError::Closed); } control_open = false; continue };
                 match op {
+                    Operation::ContinueBackground(prompt, images) => {
+                        if !idle || (!session.retain_claude() && !codex_parked) {
+                            let _ = reply.send(Err(ProviderError::Closed));
+                            continue;
+                        }
+                        let Some(frame) = session.continue_background(prompt, images) else {
+                            let _ = reply.send(Err(ProviderError::Unsupported("native session continuation")));
+                            continue;
+                        };
+                        write_drive_json(&mut input, &frame).await?;
+                        idle = false;
+                        deadline = session.request.timeout.map(|duration| Instant::now() + duration);
+                        let _ = reply.send(Ok(()));
+                    }
+                    Operation::StopNativeJob(id) => {
+                        if let Some(thread) = session.codex_background_thread() {
+                            if !idle {
+                                let _ = reply.send(Err(ProviderError::Unsupported("stopping a Codex job during a turn")));
+                            } else if let Some(frame) = codex.stop(thread, id, reply) {
+                                write_drive_json(&mut input, &frame).await?;
+                            }
+                        } else if claude_stop.is_some() {
+                            let _ = reply.send(Err(ProviderError::Unsupported("concurrent Claude jobs stop")));
+                        } else if let Some(frame) = session.claude_job_control(&id) {
+                            let request = frame["request_id"].as_str().expect("generated ID").to_owned();
+                            write_drive_json(&mut input, &frame).await?;
+                            claude_stop = Some((request, Instant::now() + CONTROL_GRACE, reply));
+                        } else {
+                            let _ = reply.send(Err(ProviderError::Unsupported("stopping a stale Claude job")));
+                        }
+                    }
+                    Operation::InterruptExact => {
+                        if idle || stop.is_some() || exact_stop.is_some()
+                            || session.request.provider != Provider::Codex
+                            || session.request.retain_native_background || codex.has_jobs()
+                        {
+                            let _ = reply.send(Err(ProviderError::Unsupported("exact turn interrupt")));
+                            continue;
+                        }
+                        let Some(frame) = session.cancel() else {
+                            let _ = reply.send(Err(ProviderError::Unsupported("unidentified Codex turn")));
+                            continue;
+                        };
+                        match write_drive_json(&mut input, &frame).await {
+                            Ok(()) => exact_stop = Some((Instant::now() + STOP_GRACE, reply)),
+                            Err(error) => { let _ = reply.send(Err(error)); }
+                        }
+                    }
                     Operation::Cancel => {
                         if stop.is_some() {
                             let _ = reply.send(Err(ProviderError::Protocol("cancellation is already pending".into())));
@@ -741,7 +896,14 @@ async fn drive(
                         }
                         let settlements = session.permissions.cancel_all(PermissionReason::Cancelled);
                         send_settlements(&mut input, session, settlements).await?;
-                        if let Some(frame) = session.cancel() {
+                        if !idle && session.retain_claude() {
+                            claude_interrupt_ack = false;
+                            let id = format!("interrupt-{}", uuid::Uuid::new_v4());
+                            let frame = crate::protocol::claude_control(&id, "interrupt", json!({}));
+                            claude_interrupt = Some(id);
+                            stop = Some((Instant::now() + STOP_GRACE, reply));
+                            write_drive_json(&mut input, &frame).await?;
+                        } else if let Some(frame) = session.cancel() {
                             stop = Some((Instant::now() + STOP_GRACE, reply));
                             write_drive_json(&mut input, &frame).await?;
                         } else {
@@ -802,13 +964,100 @@ async fn drive(
                     ProviderError::Protocol(reason)
                 })?;
                 line.clear();
+                if let Some(thread) = session.codex_background_thread() {
+                    match codex.receive(thread, &frame) {
+                        CodexInventoryUpdate::Request(request) => {
+                            write_drive_json(&mut input, &request).await?;
+                            continue;
+                        }
+                        CodexInventoryUpdate::Roster(items) => {
+                            // An idle poll can race a new turn. That poll was sent
+                            // before the turn and cannot establish new job ownership.
+                            let present = !items.is_empty();
+                            send_jobs(events, items).await?;
+                            if let Some(terminal) = pending_terminal.take() {
+                                if !present {
+                                    return Ok(terminal);
+                                }
+                                idle = true;
+                                codex_parked = true;
+                                deadline = None;
+                                if let Some((_, reply)) = stop.take() {
+                                    let _ = reply.send(Ok(()));
+                                }
+                                timeout(EVENT_GRACE, events.send(terminal)).await.map_err(|_| ProviderError::Timeout)?
+                                    .map_err(|_| ProviderError::Closed)?;
+                            }
+                            continue;
+                        }
+                        CodexInventoryUpdate::Unrelated => {}
+                    }
+                }
+                if frame["type"] == "control_response" {
+                    let response = &frame["response"];
+                    if claude_stop.as_ref().is_some_and(|(id, _, _)| response["request_id"] == *id)
+                        && let Some((_, _, reply)) = claude_stop.take()
+                    {
+                        let result = if response["subtype"] == "success" {
+                            Ok(())
+                        } else {
+                            Err(ProviderError::Unsupported("stopping this Claude job"))
+                        };
+                        let _ = reply.send(result);
+                    }
+                    if let Some(id) = &claude_interrupt
+                        && response["request_id"] == *id
+                    {
+                        claude_interrupt = None;
+                        claude_interrupt_ack = response["subtype"] == "success";
+                    }
+                }
+                // An idle session may still receive background notifications.
+                // Its outputs never belong to the previous or upcoming turn.
                 let next = session.process(frame)?;
                 for frame in next.writes { write_drive_json(&mut input, &frame).await?; }
+                let exact_confirmed = next.events.iter().any(|event| matches!(event, ProviderEvent::Native { kind, payload }
+                    if kind == crate::PROVIDER_CONFIRMED_INTERRUPT && payload.is_null()));
                 for event in next.events {
+                    if idle && !matches!(event, ProviderEvent::BackgroundWork { .. }) {
+                        continue;
+                    }
                     timeout(EVENT_GRACE, events.send(event)).await.map_err(|_| ProviderError::Timeout)?
                         .map_err(|_| ProviderError::Closed)?;
                 }
+                if idle { continue; }
                 if let Some(terminal) = next.terminal {
+                    if let Some((_, reply)) = exact_stop.take() {
+                        let _ = reply.send(if exact_confirmed && terminal == ProviderEvent::Cancelled {
+                            Ok(())
+                        } else {
+                            Err(ProviderError::Unsupported("provider did not confirm exact turn interruption"))
+                        });
+                    }
+                    if let Some(thread) = session.codex_background_thread()
+                        && matches!(terminal, ProviderEvent::Completed | ProviderEvent::Cancelled)
+                        && (session.codex_background_candidate() || codex.has_jobs())
+                    {
+                        // Only advertise jobs still active after their owning turn.
+                        // A newer request deliberately supersedes any idle poll.
+                        pending_terminal = Some(terminal);
+                        deadline = None;
+                        if let Some((until, _)) = &mut stop { *until = Instant::now() + CONTROL_GRACE; }
+                        write_drive_json(&mut input, &codex.list(thread, true)).await?;
+                        continue;
+                    }
+                    if session.retain_claude() && (claude_interrupt_ack || (stop.is_none() && terminal == ProviderEvent::Completed)) {
+                        if let Some((_, reply)) = stop.take() {
+                            let _ = reply.send(Ok(()));
+                        }
+                        let event = if claude_interrupt_ack { ProviderEvent::Cancelled } else { terminal };
+                        claude_interrupt_ack = false;
+                        idle = true;
+                        deadline = None;
+                        timeout(EVENT_GRACE, events.send(event)).await.map_err(|_| ProviderError::Timeout)?
+                            .map_err(|_| ProviderError::Closed)?;
+                        continue;
+                    }
                     if let Some((_, reply)) = stop.take() {
                         if session.request.provider == Provider::Muse && terminal != ProviderEvent::Cancelled {
                             let _ = reply.send(Err(ProviderError::Protocol("Muse did not cancel the active turn".into())));
@@ -830,6 +1079,29 @@ async fn drive(
             }
         }
     }
+}
+
+async fn codex_expired(
+    codex: &mut CodexInventory,
+    events: &mpsc::Sender<ProviderEvent>,
+) -> Result<(), ProviderError> {
+    let CodexInventoryUpdate::Roster(items) = codex.expire() else {
+        unreachable!()
+    };
+    send_jobs(events, items).await
+}
+
+async fn send_jobs(
+    events: &mpsc::Sender<ProviderEvent>,
+    items: Vec<crate::ProviderJob>,
+) -> Result<(), ProviderError> {
+    timeout(
+        EVENT_GRACE,
+        events.send(ProviderEvent::BackgroundWork { items }),
+    )
+    .await
+    .map_err(|_| ProviderError::Timeout)?
+    .map_err(|_| ProviderError::Closed)
 }
 
 async fn pi_final_stats(input: &mut ChildStdin, output: &mut (impl AsyncBufRead + Unpin)) -> Value {

@@ -73,6 +73,48 @@ fn cost(value: &Value) -> Option<f64> {
         .filter(|cost| cost.is_finite() && *cost >= 0.0)
 }
 
+pub(crate) fn acp(
+    update: &Value,
+    session: &str,
+    previous: Option<&ProviderUsage>,
+) -> Option<ProviderUsage> {
+    let previous = previous.filter(|sample| {
+        sample.provider == Provider::Acp && sample.session_id.as_deref() == Some(session)
+    });
+    let used = match update.get("used") {
+        Some(_) => Some(count(update, &["used"])?),
+        None => previous.and_then(|sample| sample.context_window_used_tokens),
+    };
+    let size = match update.get("size") {
+        Some(_) => Some(count(update, &["size"]).filter(|size| *size > 0)?),
+        None => previous.and_then(|sample| sample.context_window_max_tokens),
+    };
+    let prior_cost = previous.and_then(|sample| sample.total_cost_usd);
+    let total_cost_usd = match update.get("cost").filter(|value| !value.is_null()) {
+        Some(value) => {
+            let currency = value["currency"].as_str()?;
+            let amount = cost(&value["amount"])?;
+            // ACP reports cumulative session cost, so never add reports together.
+            (currency == "USD").then(|| prior_cost.map_or(amount, |prior| prior.max(amount)))
+        }
+        None => prior_cost,
+    };
+    if used.is_none() && size.is_none() && total_cost_usd.is_none() {
+        return None;
+    }
+    Some(ProviderUsage {
+        provider: Provider::Acp,
+        session_id: Some(session.to_owned()),
+        turn_id: None,
+        last: None,
+        total: None,
+        total_scope: UsageScope::Thread,
+        context_window_max_tokens: size,
+        context_window_used_tokens: used,
+        total_cost_usd,
+    })
+}
+
 pub(crate) fn pi_tokens(value: &Value) -> Option<TokenUsage> {
     let usage = TokenUsage {
         input_tokens: count(value, &["input"]),

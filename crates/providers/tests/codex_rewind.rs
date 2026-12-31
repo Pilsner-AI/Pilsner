@@ -250,6 +250,7 @@ async fn refuses_incomplete_ambiguous_or_oversized_history_without_writes() {
         "history-summary-empty",
         "history-summary-wrong-type",
         "history-summary-commentary",
+        "history-commentary-only",
         "history-summary-duplicate-id",
         "history-split-summary",
         "history-text-limit",

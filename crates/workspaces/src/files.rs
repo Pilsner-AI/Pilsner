@@ -131,6 +131,45 @@ fn stat(metadata: cap_std::fs::Metadata) -> Value {
 
 pub fn execute(root: &Path, action: &str, args: Value) -> Result<Value> {
     let dir = open_dir(root)?;
+    execute_at(dir, action, args)
+}
+
+pub(super) fn read_projectless(root: fs::File, action: &str, args: Value) -> Result<Value> {
+    anyhow::ensure!(
+        matches!(action, "file.list" | "file.read"),
+        "read-only workspace"
+    );
+    let dir = Dir::from_std_file(root);
+    if action == "file.list" {
+        return execute_at(dir, action, args);
+    }
+    let path = super::relative(&super::decode::<PathArg>(args)?.path, false)?;
+    let (parent, leaf) = parent(&dir, &path, false)?;
+    anyhow::ensure!(
+        parent.symlink_metadata(&leaf)?.is_file(),
+        "workspace path is not a regular file"
+    );
+    let mut options = nofollow(true, false);
+    #[cfg(unix)]
+    {
+        use cap_std::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = parent.open_with(leaf, &options)?;
+    let metadata = file.metadata()?;
+    anyhow::ensure!(metadata.is_file(), "workspace path is not a regular file");
+    if metadata.len() > 65_536 {
+        return Ok(json!({"text":null}));
+    }
+    let mut bytes = Vec::new();
+    file.take(65_537).read_to_end(&mut bytes)?;
+    let text = std::str::from_utf8(&bytes)
+        .ok()
+        .filter(|text| bytes.len() <= 65_536 && !text.contains('\0'));
+    Ok(json!({"text":text}))
+}
+
+fn execute_at(dir: Dir, action: &str, args: Value) -> Result<Value> {
     match action {
         "file.list" => {
             let args: ListArg = super::decode(args)?;
@@ -167,8 +206,18 @@ pub fn execute(root: &Path, action: &str, args: Value) -> Result<Value> {
                 bail!("workspace path is not a regular file");
             }
             let mut data = Vec::new();
-            parent
-                .open_with(leaf, &nofollow(true, false))?
+            let mut options = nofollow(true, false);
+            #[cfg(unix)]
+            {
+                use cap_std::fs::OpenOptionsExt;
+                options.custom_flags(libc::O_NONBLOCK);
+            }
+            let opened = parent.open_with(leaf, &options)?;
+            anyhow::ensure!(
+                opened.metadata()?.is_file(),
+                "workspace path is not a regular file"
+            );
+            opened
                 .take(MAX_FILE_BYTES as u64 + 1)
                 .read_to_end(&mut data)?;
             if data.len() > MAX_FILE_BYTES {

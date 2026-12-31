@@ -4,6 +4,7 @@ import type { AgentSnapshotPayload, CreationSnapshot } from "@getpaseo/protocol/
 import { savedAgentAfterPromptFailure } from "@/composer/draft/create-agent-request";
 import { prepareImageAttachmentsForSend } from "@/attachments/service";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
+import { FolderWorkspacePicker } from "./new-workspace/folder-workspaces";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useIsFocused } from "expo-router/react-navigation";
@@ -1057,6 +1058,18 @@ export function NewWorkspaceScreen({
   const { workspace } = creationResult;
   const client = useHostRuntimeClient(selectedServerId);
   const isConnected = useHostRuntimeIsConnected(selectedServerId);
+  const [folderHost, setFolderHost] = useState<string | null>(null);
+  const supportsFolders = isConnected && client?.getLastServerInfoMessage()?.features?.pilsnerFolderWorkspaces === true;
+  const openFolderPicker = useCallback(() => {
+    setProjectPickerOpen(false);
+    setFolderHost(selectedServerId);
+  }, [selectedServerId]);
+  const requestFolder = useCallback<Parameters<typeof FolderWorkspacePicker>[0]["request"]>(
+    (operation, signal) => {
+      if (!client) return Promise.reject(new Error("Folder workspace host is disconnected"));
+      return client.requestFolderWorkspace(operation, signal);
+    }, [client],
+  );
   const {
     selectedProject,
     selectedSourceDirectory,
@@ -1602,6 +1615,7 @@ export function NewWorkspaceScreen({
       supportsWorkspaceMultiplicity,
       onSelect: handleSelectProjectOption,
       onAddProject: handleAddProject,
+      onOpenFolders: supportsFolders ? openFolderPicker : undefined,
     },
     host: {
       anchorRef: hostPickerAnchorRef,
@@ -1739,6 +1753,9 @@ export function NewWorkspaceScreen({
         {composer}
       </NewWorkspaceLayout>
       {importSession.sheet}
+      {supportsFolders && folderHost === selectedServerId ? (
+        <FolderWorkspacePicker key={selectedServerId} request={requestFolder} close={() => setFolderHost(null)} />
+      ) : null}
     </FileDropZone>
   );
 }

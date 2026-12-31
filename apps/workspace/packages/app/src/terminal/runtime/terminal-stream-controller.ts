@@ -17,6 +17,7 @@ export interface TerminalStreamControllerStatus {
   terminalId: string | null;
   isAttaching: boolean;
   error: string | null;
+  failure?: "observation" | "exited";
 }
 
 export interface TerminalStreamControllerOptions {
@@ -32,14 +33,24 @@ export interface TerminalStreamControllerOptions {
   onStatusChange?: (status: TerminalStreamControllerStatus) => void;
 }
 
-const TERMINAL_EXITED_ERROR = "Terminal exited";
-
 export class TerminalStreamController {
   private subscription: ReturnType<DaemonClient["observeTerminal"]> | null = null;
   private terminalId: string | null = null;
+  private retryTarget: string | null = null;
+  private readyForInput = false;
   private disposed = false;
 
   constructor(private readonly options: TerminalStreamControllerOptions) {}
+
+  canSendInput(terminalId: string): boolean {
+    return this.readyForInput && this.terminalId === terminalId && !this.disposed;
+  }
+
+  retryObservation(terminalId: string): boolean {
+    if (this.disposed || terminalId !== this.retryTarget) return false;
+    this.setTerminal({ terminalId });
+    return true;
+  }
 
   private receive: Parameters<DaemonClient["observeTerminal"]>[1] = (event) => {
     if (this.disposed || event.terminalId !== this.terminalId) {
@@ -55,10 +66,12 @@ export class TerminalStreamController {
   };
 
   setTerminal(input: { terminalId: string | null }): void {
-    if (this.disposed || input.terminalId === this.terminalId) {
+    if (this.disposed || (input.terminalId === this.terminalId && !this.retryTarget)) {
       return;
     }
     const nextTerminalId = input.terminalId;
+    this.retryTarget = null;
+    this.readyForInput = false;
     this.terminalId = nextTerminalId;
     void this.subscription?.release().catch(console.error);
     this.subscription = null;
@@ -89,6 +102,9 @@ export class TerminalStreamController {
     this.subscription = subscription;
     subscription.subscribe({
       snapshot: () => {},
+      error: (error) => {
+        if (this.subscription === subscription) this.failAttach(nextTerminalId, error);
+      },
       update: (message) => {
         if (message.type !== "terminal_stream_exit" || this.subscription !== subscription) return;
         if (message.payload.error)
@@ -102,14 +118,10 @@ export class TerminalStreamController {
           return;
         }
         if (payload.error) {
-          this.terminalId = null;
-          this.options.onStatusChange?.({
-            terminalId: nextTerminalId,
-            isAttaching: false,
-            error: payload.error,
-          });
+          this.failAttach(nextTerminalId, new Error(payload.error));
           return;
         }
+        this.readyForInput = true;
         this.options.onStatusChange?.({
           terminalId: nextTerminalId,
           isAttaching: false,
@@ -127,11 +139,14 @@ export class TerminalStreamController {
 
   private failAttach(terminalId: string, error: unknown): void {
     this.terminalId = null;
+    this.retryTarget = terminalId;
+    this.readyForInput = false;
     void this.subscription?.release().catch(console.error);
     this.subscription = null;
     this.options.onStatusChange?.({
       terminalId,
       isAttaching: false,
+      failure: "observation",
       error:
         error instanceof Error ? error.message : i18n.t("workspace.terminal.unableToSubscribe"),
     });
@@ -141,6 +156,7 @@ export class TerminalStreamController {
     if (this.disposed || input.terminalId !== this.terminalId) {
       return;
     }
+    this.readyForInput = false;
     this.options.onExit?.(input.terminalId);
     this.terminalId = null;
     void this.subscription?.release().catch(console.error);
@@ -148,7 +164,8 @@ export class TerminalStreamController {
     this.options.onStatusChange?.({
       terminalId: input.terminalId,
       isAttaching: false,
-      error: TERMINAL_EXITED_ERROR,
+      error: i18n.t("workspace.terminal.exited"),
+      failure: "exited",
     });
   }
 
@@ -158,6 +175,8 @@ export class TerminalStreamController {
     }
     this.disposed = true;
     this.terminalId = null;
+    this.retryTarget = null;
+    this.readyForInput = false;
     void this.subscription?.release().catch(console.error);
     this.subscription = null;
     this.options.onStatusChange?.({ terminalId: null, isAttaching: false, error: null });

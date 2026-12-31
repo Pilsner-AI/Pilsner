@@ -50,7 +50,7 @@ impl Store {
                AND r.lease_until_ms>?5 AND r.deadline_ms>?5
                AND r.workspace IN (SELECT value FROM json_each(?2))
                AND (r.conversation_key LIKE 'conversation:%' OR r.conversation_key LIKE 'key:%')
-               AND r.local_agent_id IS NOT NULL
+               AND r.local_agent_id IS NOT NULL AND r.experiment_schedule IS NULL AND r.swarm_schedule IS NULL
                AND (o.capability_root IS NOT NULL OR (?6 AND (o.run_id IS NULL OR
                     EXISTS (SELECT 1 FROM trigger_implicit_replies WHERE run_id=r.id))))
                AND NOT EXISTS (SELECT 1 FROM trigger_steers s WHERE s.run_id=r.id)
@@ -88,6 +88,7 @@ impl Store {
                AND ((?3 AND o.run_id IS NOT NULL
                      AND (child_implicit.run_id IS NULL OR parent_implicit.run_id IS NOT NULL))
                     OR (NOT ?3 AND (o.run_id IS NULL OR child_implicit.run_id IS NOT NULL)))
+               AND r.experiment_schedule IS NULL AND r.swarm_schedule IS NULL
                AND NOT EXISTS (SELECT 1 FROM execution_attachments a WHERE a.receipt=r.receipt)
                AND NOT EXISTS (SELECT 1 FROM run_idle i WHERE i.run_id=r.id)
                AND NOT EXISTS (SELECT 1 FROM runs q WHERE q.org=r.org AND q.trigger_name=r.trigger_name
@@ -169,6 +170,7 @@ impl Store {
             prompt.push_str(&format!("\n\nHub execution ID: {run_id}"));
         }
         let mut job = Job {
+            experiment_schedule: None,
             run_id,
             workspace,
             agent: settings,

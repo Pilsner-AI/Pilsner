@@ -25,11 +25,15 @@ const MAX_OUTPUT: u64 = 128 * 1024;
 const FRESH: Duration = Duration::from_secs(1);
 
 #[derive(Clone)]
-pub(crate) struct Ingress(watch::Receiver<()>);
+pub(crate) struct Ingress(watch::Receiver<()>, uuid::Uuid);
 
 impl Ingress {
     pub(crate) fn active(&self) -> bool {
         matches!(self.0.has_changed(), Ok(false))
+    }
+
+    pub(crate) fn generation(&self) -> uuid::Uuid {
+        self.1
     }
 
     pub(crate) async fn closed(&mut self) {
@@ -38,6 +42,7 @@ impl Ingress {
 }
 
 struct Active {
+    generation: uuid::Uuid,
     address: SocketAddr,
     stop: watch::Sender<()>,
 }
@@ -155,6 +160,15 @@ impl Controller {
         {
             state.active = bind(host, address).await.ok();
         }
+    }
+
+    pub(crate) async fn active_push_generation(&self) -> Option<uuid::Uuid> {
+        self.state
+            .lock()
+            .await
+            .active
+            .as_ref()
+            .map(|route| route.generation)
     }
 
     pub(crate) async fn status(&self, host: &Arc<Host>, remote: bool) -> (Value, Value) {
@@ -275,13 +289,14 @@ fn tailnet_ip(ip: IpAddr) -> bool {
 
 fn publish_listener(host: &Arc<Host>, address: SocketAddr, socket: TcpListener) -> Active {
     let (stop, mut stopped) = watch::channel(());
+    let generation = uuid::Uuid::new_v4();
     let router = Router::new()
         .route("/ws", get(crate::upgrade))
         .route(
             "/healthz",
             get(|| async { axum::Json(json!({"status":"ok"})) }),
         )
-        .layer(Extension(Ingress(stop.subscribe())))
+        .layer(Extension(Ingress(stop.subscribe(), generation)))
         .with_state(host.clone())
         .layer(axum::middleware::from_fn_with_state(
             host.clone(),
@@ -294,7 +309,11 @@ fn publish_listener(host: &Arc<Host>, address: SocketAddr, socket: TcpListener) 
             })
             .await;
     });
-    Active { address, stop }
+    Active {
+        address,
+        stop,
+        generation,
+    }
 }
 
 // Erase the listener future type: its router serves sessions which can re-enter refresh.

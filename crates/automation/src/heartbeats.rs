@@ -68,7 +68,7 @@ impl Store {
                 "SELECT id,{TARGET_AND_NAME},created_at,0 FROM schedules
                  WHERE {LEGACY_ACTIVE} {LEGACY_LIMITS} ORDER BY 4,id LIMIT ?2"
             ),
-            SCHEMA_VERSION => format!(
+            5..=SCHEMA_VERSION => format!(
                 "SELECT id,heartbeat_agent,heartbeat_name,created_at,heartbeat_generation
                  FROM schedules INDEXED BY active_heartbeat_directory
                  WHERE {ACTIVE} ORDER BY created_at,id LIMIT ?2"

@@ -38,6 +38,18 @@ impl std::fmt::Display for DeviceRevoked {
 
 impl std::error::Error for DeviceRevoked {}
 
+/// An authenticated refusal is distinct from a lost reply after a write.
+#[derive(Debug)]
+pub struct OperationRefused;
+
+impl std::fmt::Display for OperationRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("host link request failed (host_operation_failed)")
+    }
+}
+
+impl std::error::Error for OperationRefused {}
+
 #[derive(Clone, Debug)]
 pub struct RequestContext {
     pub host_id: String,
@@ -110,7 +122,12 @@ impl LinkClient {
         let may_write = matches!(
             &op,
             Operation::SendPrompt { .. } | Operation::QueuePrompt { .. }
-        );
+        ) || matches!(&op, Operation::PairedMeasurement { request } | Operation::PairedAgent { request } | Operation::ManagedResearch { request } | Operation::ManagedHubResearch { request }
+            if matches!(request["action"].as_str(), Some("launch" | "cancel")))
+            || matches!(&op, Operation::Swarm { request } if matches!(request["type"].as_str(),
+            Some("workspace.swarm.control.request" | "workspace.swarm.node.request")))
+            || matches!(&op, Operation::Experiment { request } if matches!(request["type"].as_str(),
+            Some("workspace.experiment.create.request" | "workspace.experiment.control.request" | "workspace.experiment.decision.request")));
         let id = Uuid::new_v4();
         let attempt = timeout(DEADLINE, async {
             self.socket.send(&Request { id, op }).await?;
@@ -147,6 +164,9 @@ impl LinkClient {
                     self.observation.record(Reachability::RecentAttemptFailed);
                 } else {
                     self.observation.record(Reachability::RecentlyReachable);
+                }
+                if code == "host_operation_failed" {
+                    return Err(OperationRefused.into());
                 }
                 anyhow::bail!("host link request failed ({code})");
             }

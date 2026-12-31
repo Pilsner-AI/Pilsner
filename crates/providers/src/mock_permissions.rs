@@ -58,6 +58,9 @@ impl Fixture {
                     next = control.recv() => {
                         let Some(next) = next else { return };
                         match next.op {
+                            Operation::ContinueBackground(..) | Operation::StopNativeJob(_) => {
+                                let _ = next.reply.send(Err(ProviderError::Unsupported("Claude background work")));
+                            }
                             Operation::Permission(id, decision) => match permissions.resolve(id, decision) {
                                 Ok(result) => {
                                     let approved = result.choice() == PermissionChoice::AllowOnce;
@@ -75,7 +78,7 @@ impl Fixture {
                                 }
                                 Err(error) => { let _ = next.reply.send(Err(error)); }
                             }
-                            Operation::Cancel => {
+                            Operation::Cancel | Operation::InterruptExact => {
                                 for result in permissions.cancel_all(PermissionReason::Cancelled) {
                                     result.delivered();
                                 }

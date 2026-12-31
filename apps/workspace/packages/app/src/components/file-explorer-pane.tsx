@@ -80,6 +80,7 @@ import {
 import { usePanelStore, type ExpandedPathsUpdate, type SortOption } from "@/stores/panel-store";
 import {
   DIRECTORY_LISTING_INVALIDATED,
+  belongsToMissingDirectory,
   type DirectoryListingResult,
 } from "@/file-explorer/directory-listings";
 import { isHiddenExplorerPath } from "@/file-explorer/visibility";
@@ -966,8 +967,22 @@ export function FileExplorerPane({
         showHiddenFiles: usePanelStore.getState().explorerShowHiddenFiles,
         requestDirectoryListing,
         invalidateDirectoryListings,
+        removeExpandedDirectories: (missing) => {
+          if (workspaceStateKey) {
+            setExpandedPathsForWorkspace(workspaceStateKey, (current) =>
+              current.filter((path) => !belongsToMissingDirectory(path, missing)),
+            );
+          }
+        },
       }),
-    [invalidateDirectoryListings, expandedPaths, hasWorkspaceScope, requestDirectoryListing],
+    [
+      invalidateDirectoryListings,
+      expandedPaths,
+      hasWorkspaceScope,
+      requestDirectoryListing,
+      setExpandedPathsForWorkspace,
+      workspaceStateKey,
+    ],
   );
   const { refetch: refetchExplorer, isFetching: isRefreshFetching } = useQuery({
     queryKey: ["fileExplorerRefresh", serverId, workspaceStateKey],

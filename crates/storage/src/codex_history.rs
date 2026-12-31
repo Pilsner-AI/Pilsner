@@ -252,8 +252,8 @@ impl Store {
         Ok(local.filter(|turns| !turns.is_empty()).map(|_| cursor))
     }
 
-    /// Append an external history suffix only if the same proven prefix is
-    /// still active. The caller reads the provider history outside the store.
+    /// Reconcile the exact completed tail and append a provider suffix only
+    /// if the same proven prefix is still active.
     pub fn reconcile_codex_history(
         &mut self,
         cursor: &CodexHistoryCursor,
@@ -271,10 +271,38 @@ impl Store {
         let Some(local) = active_turns(&tx, cursor)? else {
             return Ok(None);
         };
-        if local.is_empty() || !saved.starts_with(&local) {
+        let Some(last) = local.last() else {
+            return Ok(None);
+        };
+        let mut appended = Vec::new();
+        if last.response.is_empty() {
+            let Some(native) = saved.get(local.len() - 1) else {
+                return Ok(None);
+            };
+            if !saved.starts_with(&local[..local.len() - 1])
+                || native.id != last.id
+                || native.prompt != last.prompt
+                || native.summaries != last.summaries
+            {
+                return Ok(None);
+            }
+            // Only the wholly absent reply can be appended without claiming
+            // that an ambiguous partial stream was the final answer.
+            appended.push(turns::append(
+                &tx,
+                &cursor.agent,
+                "assistant_message",
+                &json!({"text":native.response,"recoveredCodexTurnId":native.id}),
+            )?);
+        } else if !saved.starts_with(&local) {
             return Ok(None);
         }
-        let appended = project_turns(&tx, &cursor.agent, &cursor.session, &saved[local.len()..])?;
+        appended.extend(project_turns(
+            &tx,
+            &cursor.agent,
+            &cursor.session,
+            &saved[local.len()..],
+        )?);
         tx.commit()?;
         Ok(Some(appended))
     }
@@ -565,7 +593,7 @@ fn active_turns(
     ])?;
     let mut count = 0;
     let mut bytes = 0;
-    let mut complete = Vec::new();
+    let mut complete: Vec<SavedCodexTurn> = Vec::new();
     let mut current: Option<SavedCodexTurn> = None;
     let mut host_turn: Option<String> = None;
     let mut started = false;
@@ -594,7 +622,10 @@ fn active_turns(
                 let Some(prompt) = plain_prompt(&data) else {
                     return Ok(None);
                 };
-                if current.is_some() || complete.len() == MAX_TURNS {
+                if current.is_some()
+                    || complete.len() == MAX_TURNS
+                    || complete.last().is_some_and(|turn| turn.response.is_empty())
+                {
                     return Ok(None);
                 }
                 host_turn = match data.get("turnId") {
@@ -630,6 +661,18 @@ fn active_turns(
                     return Ok(None);
                 }
             }
+            "assistant_message" if data.get("recoveredCodexTurnId").is_some() => {
+                let Some(turn) = complete.last_mut().filter(|turn| turn.response.is_empty()) else {
+                    return Ok(None);
+                };
+                let Some(text) = data["text"].as_str().filter(|text| valid_text(text)) else {
+                    return Ok(None);
+                };
+                if current.is_some() || data["recoveredCodexTurnId"] != turn.id {
+                    return Ok(None);
+                }
+                turn.response = text.to_owned();
+            }
             "text_delta" | "assistant_message" => {
                 let Some(turn) = current.as_mut().filter(|turn| !turn.id.is_empty()) else {
                     return Ok(None);
@@ -661,9 +704,10 @@ fn active_turns(
                 };
                 if !valid_id(&turn.id)
                     || !seen.insert(turn.id.clone())
-                    || !valid_text(&turn.response)
+                    || (!turn.response.is_empty() && !valid_text(&turn.response))
                     || reasoning.started.is_some()
-                    || (!turn.summaries.is_empty() && !reasoning.text.is_empty())
+                    || ((!turn.summaries.is_empty() || turn.response.is_empty())
+                        && !reasoning.text.is_empty())
                     || turn
                         .summaries
                         .iter()
@@ -921,6 +965,55 @@ mod tests {
         db.record(AGENT, "reasoning_delta", json!({"text":"ancillary"}))?;
         db.record(AGENT, "text_delta", json!({"text":"answer"}))?;
         db.record(AGENT, "completed", json!({}))?;
+        Ok(())
+    }
+
+    #[test]
+    fn reload_recovers_only_an_exact_completed_tail_without_a_reply() -> Result<()> {
+        let (_dir, mut db) = fixture()?;
+        db.record(
+            AGENT,
+            "user_message",
+            json!({"text":"Same prompt","turnId":"local"}),
+        )?;
+        db.record(
+            AGENT,
+            "native",
+            json!({"turnId":"local","kind":"turn/started","payload":{"params":{
+                "threadId":SESSION,"turn":{"id":"native"}
+            }}}),
+        )?;
+        db.record(AGENT, "completed", json!({"turnId":"local"}))?;
+        let cursor = db
+            .codex_history_cursor(AGENT)?
+            .expect("completed tail can be checked");
+        for different in [
+            SavedCodexTurn {
+                id: "other".into(),
+                ..turn("native")
+            },
+            SavedCodexTurn {
+                prompt: "another prompt".into(),
+                ..turn("native")
+            },
+            SavedCodexTurn {
+                summaries: vec![("other".into(), vec!["different summary".into()])],
+                ..turn("native")
+            },
+        ] {
+            assert!(db.reconcile_codex_history(&cursor, &[different])?.is_none());
+        }
+        let history = [turn("native"), turn("later")];
+        assert!(db.reconcile_codex_history(&cursor, &history)?.is_some());
+        assert!(db.reconcile_codex_history(&cursor, &history)?.is_none());
+        let current = db
+            .codex_history_cursor(AGENT)?
+            .expect("repaired history remains readable");
+        assert!(
+            db.reconcile_codex_history(&current, &history)?
+                .unwrap()
+                .is_empty()
+        );
         Ok(())
     }
 

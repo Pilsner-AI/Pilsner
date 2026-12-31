@@ -29,6 +29,8 @@ if history_mode:
         turns[1]["status"] = "inProgress"
     if mode == "history-tool":
         turns[1]["items"][1]["type"] = "commandExecution"
+    if mode == "history-commentary-only":
+        turns[1]["items"][1]["phase"] = "commentary"
     if mode in ("history-summary-legacy", "history-summary-pages", "history-raw-reasoning",
                 "history-summary-order", "history-summary-duplicate-id", "history-split-summary",
                 "history-summary-commentary", "history-summary-count", "history-summary-size",

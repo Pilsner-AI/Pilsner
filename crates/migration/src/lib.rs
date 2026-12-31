@@ -106,11 +106,21 @@ fn migrate_with(
     tx.execute_batch(include_str!("001-host.sql"))?;
     tx.execute_batch(include_str!("002-provider-mode.sql"))?;
     tx.execute_batch(include_str!("003-message-identity.sql"))?;
-    tx.execute_batch(include_str!("../../storage/src/004-queue-sync.sql"))?;
-    tx.execute_batch(include_str!("../../storage/src/005-rewind.sql"))?;
-    tx.execute_batch(include_str!("../../storage/src/006-agent-usage.sql"))?;
-    tx.execute_batch(include_str!("../../storage/src/007-thinking.sql"))?;
-    tx.execute_batch(include_str!("../../storage/src/008-archive.sql"))?;
+    tx.execute_batch(include_str!(
+        "../../storage/src/schema/legacy/004-queue-sync.sql"
+    ))?;
+    tx.execute_batch(include_str!(
+        "../../storage/src/schema/legacy/005-rewind.sql"
+    ))?;
+    tx.execute_batch(include_str!(
+        "../../storage/src/schema/legacy/006-agent-usage.sql"
+    ))?;
+    tx.execute_batch(include_str!(
+        "../../storage/src/schema/legacy/007-thinking.sql"
+    ))?;
+    tx.execute_batch(include_str!(
+        "../../storage/src/schema/legacy/008-archive.sql"
+    ))?;
     tx.execute_batch(
         "CREATE TABLE paseo_import_marker (format TEXT NOT NULL, host_id TEXT NOT NULL, source_snapshot TEXT NOT NULL);
          CREATE TABLE paseo_import_configuration (singleton INTEGER PRIMARY KEY CHECK(singleton=1), config TEXT NOT NULL);
@@ -160,31 +170,65 @@ fn migrate_with(
     sqlite::import(capture.path(), &tx, &mut report)?;
     config::import(&capture, &tx, &mut report)?;
     // The archive transition backfills exact dates from imported workspace metadata.
-    tx.execute_batch(include_str!("../../storage/src/009-archive-heads.sql"))?;
-    tx.execute_batch(include_str!("../../storage/src/010-agent-options.sql"))?;
-    tx.execute_batch(include_str!("../../storage/src/011-prompt-parts.sql"))?;
-    tx.execute_batch(include_str!("../../storage/src/012-queue-sender.sql"))?;
-    tx.execute_batch(include_str!("../../storage/src/013-provider-switch.sql"))?;
-    tx.execute_batch(include_str!("../../storage/src/014-annotations.sql"))?;
+    tx.execute_batch(include_str!(
+        "../../storage/src/schema/legacy/009-archive-heads.sql"
+    ))?;
+    tx.execute_batch(include_str!(
+        "../../storage/src/schema/legacy/010-agent-options.sql"
+    ))?;
+    tx.execute_batch(include_str!(
+        "../../storage/src/schema/legacy/011-prompt-parts.sql"
+    ))?;
+    tx.execute_batch(include_str!(
+        "../../storage/src/schema/legacy/012-queue-sender.sql"
+    ))?;
+    tx.execute_batch(include_str!(
+        "../../storage/src/schema/legacy/013-provider-switch.sql"
+    ))?;
+    tx.execute_batch(include_str!(
+        "../../storage/src/schema/legacy/014-annotations.sql"
+    ))?;
     records::import_annotations(&capture, &tx, &mut report)?;
-    tx.execute_batch(include_str!("../../storage/src/015-project-names.sql"))?;
+    tx.execute_batch(include_str!(
+        "../../storage/src/schema/legacy/015-project-names.sql"
+    ))?;
     records::import_project_names(&capture, &tx)?;
-    tx.execute_batch(include_str!("../../storage/src/016-agent-instructions.sql"))?;
     tx.execute_batch(include_str!(
-        "../../storage/src/017-scheduled-workspaces.sql"
+        "../../storage/src/schema/legacy/016-agent-instructions.sql"
     ))?;
-    tx.execute_batch(include_str!("../../storage/src/018-send-outcomes.sql"))?;
-    tx.execute_batch(include_str!("../../storage/src/019-project-icons.sql"))?;
-    tx.execute_batch(include_str!("../../storage/src/020-agent-attention.sql"))?;
-    tx.execute_batch(include_str!("../../storage/src/021-deferred-attention.sql"))?;
-    tx.execute_batch(include_str!("../../storage/src/022-turn-output.sql"))?;
-    tx.execute_batch(include_str!("../../storage/src/023-agent-environment.sql"))?;
     tx.execute_batch(include_str!(
-        "../../storage/src/024-session-attachments.sql"
+        "../../storage/src/schema/legacy/017-scheduled-workspaces.sql"
     ))?;
-    tx.execute_batch(include_str!("../../storage/src/025-forge-operations.sql"))?;
-    tx.execute_batch(include_str!("../../storage/src/026-provider-children.sql"))?;
-    tx.execute_batch(include_str!("../../storage/src/027-wire-creations.sql"))?;
+    tx.execute_batch(include_str!(
+        "../../storage/src/schema/legacy/018-send-outcomes.sql"
+    ))?;
+    tx.execute_batch(include_str!(
+        "../../storage/src/schema/legacy/019-project-icons.sql"
+    ))?;
+    tx.execute_batch(include_str!(
+        "../../storage/src/schema/legacy/020-agent-attention.sql"
+    ))?;
+    tx.execute_batch(include_str!(
+        "../../storage/src/schema/legacy/021-deferred-attention.sql"
+    ))?;
+    tx.execute_batch(include_str!(
+        "../../storage/src/schema/legacy/022-turn-output.sql"
+    ))?;
+    tx.execute_batch(include_str!(
+        "../../storage/src/schema/legacy/023-agent-environment.sql"
+    ))?;
+    tx.execute_batch(include_str!(
+        "../../storage/src/schema/legacy/024-session-attachments.sql"
+    ))?;
+    tx.execute_batch(include_str!(
+        "../../storage/src/schema/legacy/025-forge-operations.sql"
+    ))?;
+    tx.execute_batch(include_str!(
+        "../../storage/src/schema/legacy/026-provider-children.sql"
+    ))?;
+    tx.execute_batch(include_str!(
+        "../../storage/src/schema/legacy/027-wire-creations.sql"
+    ))?;
     ensure!(
         !tx.prepare("PRAGMA foreign_key_check")?.exists([])?,
         "foreign key verification failed"

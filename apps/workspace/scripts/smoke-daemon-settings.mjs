@@ -120,6 +120,26 @@ try {
     });
   }
   assert.equal(editor.wire.writes, 4);
+  await editor.page.goto(hostRoute + "/daemon");
+  const delivery = (owner, label) => owner.page.getByRole("button", {
+    name: "Delivery method: " + label, exact: true,
+  }).filter({ visible: true }).first();
+  let currentMethod = "Off";
+  for (const [label, transport] of [
+    ["Local adapter with receipts", "socketReceipts"],
+    ["Local adapter", "socket"],
+    ["Off", "socket"],
+  ]) {
+    await delivery(editor, currentMethod).click();
+    await editor.page.getByText(label, { exact: true }).filter({ visible: true }).last().click();
+    for (const owner of [editor, observer]) await expect(delivery(owner, label)).toBeVisible();
+    assert.equal(saved().mobilePushTransport, transport);
+    assert.equal(saved().mobilePushDelivery, label !== "Off");
+    currentMethod = label;
+  }
+  assert.equal(editor.wire.writes, 7);
+  assert.equal(observer.wire.writes, 0);
+  console.log("PASS: provider receipts, legacy handoff and off persist and synchronize across owners");
   assert.equal(readFileSync(passwordFile, "utf8"), secret + "\n");
   assert.equal(leaked, false, "Daemon settings responses exposed private launch or authentication config");
   console.log("PASS: daemon settings persistence, mounted second-owner updates, provider enabling, and private config isolation");

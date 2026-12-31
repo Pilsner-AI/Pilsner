@@ -8,6 +8,33 @@ export interface StagedProviderSwitch {
   thinkingOptionId: string | null;
   modeId: string | null;
   providerOptions: ProviderOptions;
+  origin?: ProviderSwitchDraftOrigin;
+}
+
+export interface ProviderSwitchDraftOrigin {
+  provider: AgentProvider;
+  cwd: string;
+  workspaceId?: string;
+}
+
+export function providerSwitchDraftBlocked(
+  draft: StagedProviderSwitch | null,
+  input: {
+    supportsSwitching: boolean;
+    agent?: ProviderSwitchDraftOrigin | null;
+  },
+): "unavailable" | "stale" | null {
+  if (!draft) return null;
+  const { agent } = input;
+  if (!input.supportsSwitching || !agent) return "unavailable";
+  const { origin } = draft;
+  if (draft.provider === agent.provider) return "stale";
+  if (origin && (
+    origin.provider !== agent.provider ||
+    origin.cwd !== agent.cwd ||
+    origin.workspaceId !== agent.workspaceId
+  )) return "stale";
+  return null;
 }
 
 function stagedKey(serverId: string, agentId: string): string {

@@ -18,6 +18,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use uuid::Uuid;
 
 mod attachments;
 mod cli_login;
@@ -31,6 +32,7 @@ mod public_resources;
 mod public_validate;
 mod public_webhook;
 mod roam_collaboration;
+mod swarm_research;
 mod trigger_agent_editor;
 mod trigger_form;
 mod worker_permissions;
@@ -138,6 +140,10 @@ pub fn router_with_catalog(
         )
         .route("/v1/organizations/{org}/triggers", get(triggers))
         .route(
+            "/v1/organizations/{org}/direct-connections",
+            get(direct_connections),
+        )
+        .route(
             "/v1/organizations/{org}/trigger-agent-draft",
             post(trigger_agent_editor::edit),
         )
@@ -170,6 +176,18 @@ pub fn router_with_catalog(
             post(manual_dispatch),
         )
         .route(
+            "/v1/organizations/{org}/triggers/{name}/swarm-offer",
+            post(swarm_research::issue).layer(DefaultBodyLimit::max(4096)),
+        )
+        .route(
+            "/v1/organizations/{org}/triggers/{name}/swarm-offer/cancel",
+            post(swarm_research::cancel).layer(DefaultBodyLimit::max(4096)),
+        )
+        .route(
+            "/v1/workers/{id}/runs/{run}/claim-swarm",
+            post(swarm_research::claim).layer(DefaultBodyLimit::max(4096)),
+        )
+        .route(
             "/v1/organizations/{org}/triggers/{name}/webhook",
             post(rotate_webhook),
         )
@@ -182,6 +200,14 @@ pub fn router_with_catalog(
         .route(
             "/v1/organizations/{org}/activity/runs/{run}/reply-reconciliation",
             post(reconcile_reply).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/v1/organizations/{org}/activity/runs/{run}/outcome-reconciliation",
+            post(reconcile_outcome).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/v1/organizations/{org}/activity/runs/{run}/notice-reconciliation",
+            post(reconcile_notice).layer(DefaultBodyLimit::max(1024)),
         )
         .route(
             "/v1/organizations/{org}/activity/unmatched/{receipt}",
@@ -204,6 +230,35 @@ pub fn router_with_catalog(
             axum::routing::put(worker_permissions::update),
         )
         .route("/v1/workers/{id}/claim", post(worker_claim))
+        .route("/v1/workers/{id}/claim-experiment", post(worker_claim))
+        .route(
+            "/v1/workers/{id}/scheduled-outcomes",
+            get(worker_pending_outcomes),
+        )
+        .route(
+            "/v1/workers/{id}/runs/{run}/outcome",
+            post(worker_workflow_outcome).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/v1/workers/{id}/runs/{run}/notice",
+            post(worker_workflow_notice).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/v1/workers/{id}/review-swarm-schedule",
+            post(worker_review_swarm_schedule).layer(DefaultBodyLimit::max(4096)),
+        )
+        .route(
+            "/v1/workers/{id}/claim-swarm-schedule",
+            post(worker_claim_swarm_schedule).layer(DefaultBodyLimit::max(4096)),
+        )
+        .route(
+            "/v1/workers/{id}/runs/{run}/recover-swarm-schedule",
+            post(worker_recover_swarm_schedule).layer(DefaultBodyLimit::max(4096)),
+        )
+        .route(
+            "/v1/workers/{id}/runs/{run}/swarm-schedule-binding",
+            post(worker_swarm_schedule_binding).layer(DefaultBodyLimit::max(1024)),
+        )
         .route(
             "/v1/workers/{id}/launch-catalog",
             post(launch_catalog).layer(DefaultBodyLimit::max(256 * 1024)),
@@ -221,6 +276,10 @@ pub fn router_with_catalog(
         .route(
             "/v1/workers/{id}/runs/{run}/binding",
             post(worker_execution_binding),
+        )
+        .route(
+            "/v1/workers/{id}/runs/{run}/experiment-binding",
+            post(worker_experiment_binding).layer(DefaultBodyLimit::max(1024)),
         )
         .route("/agent-executions/{id}/mcp", post(execution_mcp::handle))
         .route(
@@ -410,14 +469,32 @@ async fn triggers(
     .await
 }
 
+async fn direct_connections(
+    State(s): State<AppState>,
+    Extension(native): Extension<NativeIngress>,
+    Path(org): Path<String>,
+    h: HeaderMap,
+) -> Result<Json<Value>, Fault> {
+    background(move || {
+        s.store.require(&org, bearer(&h)?, "configure")?;
+        Ok(Json(json!(native.direct_connections(&org))))
+    })
+    .await
+}
+
 async fn save_trigger(
     State(s): State<AppState>,
+    Extension(native): Extension<NativeIngress>,
     Path((org, name)): Path<(String, String)>,
     h: HeaderMap,
     body: String,
 ) -> Result<impl IntoResponse, Fault> {
     background(move || {
         s.store.require(&org, bearer(&h)?, "configure")?;
+        native.check_direct_connections(
+            &org,
+            &Trigger::parse(&name, &body).map_err(Fault::Invalid)?,
+        )?;
         let expected = h
             .get(header::IF_MATCH)
             .map(|v| {
@@ -438,6 +515,7 @@ async fn save_trigger(
 
 async fn validate_trigger(
     State(s): State<AppState>,
+    Extension(native): Extension<NativeIngress>,
     Path((org, name)): Path<(String, String)>,
     h: HeaderMap,
     body: String,
@@ -445,6 +523,8 @@ async fn validate_trigger(
     background(move || {
         s.store.require(&org, bearer(&h)?, "configure")?;
         let trigger = Trigger::parse(&name, &body).map_err(Fault::Invalid)?;
+        native.check_direct_connections(&org, &trigger)?;
+        s.store.validate_swarm_worker(&org, &trigger)?;
         if let Some(issue) = s.store.trigger_launch_validation(&org, &trigger)? {
             return Err(Fault::Invalid(format!(
                 "run.{}: {}",
@@ -488,6 +568,8 @@ async fn preview_schedule_preset(
 #[serde(deny_unknown_fields)]
 struct Dispatch {
     delivery_key: String,
+    reviewed_research: Option<store::ReviewedResearch>,
+    reviewed_swarm: Option<store::swarm_schedule::ReviewedSwarm>,
     actor: Option<String>,
     #[serde(default)]
     prompt: String,
@@ -503,6 +585,38 @@ async fn manual_dispatch(
 ) -> Result<impl IntoResponse, Fault> {
     background(move || {
         s.store.require(&org, bearer(&h)?, "dispatch")?;
+        if let Some(review) = input.reviewed_swarm {
+            if input.reviewed_research.is_some()
+                || input.actor.is_some()
+                || !input.prompt.is_empty()
+                || !input.inputs.is_empty()
+            {
+                return Err(Fault::Invalid(
+                    "Swarm dispatch accepts only the reviewed target".into(),
+                ));
+            }
+            return Ok((
+                StatusCode::ACCEPTED,
+                Json(
+                    s.store
+                        .dispatch_swarm(&org, &name, &input.delivery_key, review)?,
+                ),
+            ));
+        }
+        if let Some(review) = input.reviewed_research {
+            if input.actor.is_some() || !input.prompt.is_empty() || !input.inputs.is_empty() {
+                return Err(Fault::Invalid(
+                    "Research dispatch accepts only the reviewed target".into(),
+                ));
+            }
+            return Ok((
+                StatusCode::ACCEPTED,
+                Json(
+                    s.store
+                        .dispatch_research(&org, &name, &input.delivery_key, review)?,
+                ),
+            ));
+        }
         let source = Event::manual(input.actor, input.prompt, input.inputs);
         Ok((
             StatusCode::ACCEPTED,
@@ -553,7 +667,21 @@ async fn rotate_webhook(
 ) -> Result<impl IntoResponse, Fault> {
     background(move || {
         s.store.require(&org, bearer(&h)?, "configure")?;
-        let key = s.store.rotate_webhook(&org, &name)?;
+        let mut matches = h.get_all(header::IF_MATCH).iter();
+        let expected = matches
+            .next()
+            .map(|raw| {
+                raw.to_str()
+                    .ok()
+                    .and_then(|value| value.trim_matches('"').parse::<i64>().ok())
+                    .filter(|revision| *revision > 0)
+                    .ok_or_else(|| Fault::Invalid("If-Match must be a trigger revision".into()))
+            })
+            .transpose()?;
+        if matches.next().is_some() {
+            return Err(Fault::Invalid("Supply one trigger revision".into()));
+        }
+        let key = s.store.rotate_webhook_at(&org, &name, expected)?;
         Ok(Json(
             json!({"path":format!("/hooks/{org}/{name}"),"secret":key}),
         ))
@@ -646,6 +774,7 @@ struct ActivityQuery {
     range: Option<String>,
     trigger: Option<String>,
     project: Option<String>,
+    needs_attention: Option<bool>,
     reason: Option<String>,
     daemon: Option<String>,
     worker: Option<String>,
@@ -662,6 +791,13 @@ async fn activity(
     background(move || {
         s.store.require(&org, bearer(&h)?, "activity")?;
         let limit = query.limit.unwrap_or(25).clamp(1, 100);
+        if query.needs_attention.is_some()
+            && !matches!(query.view, Some(store::activity::View::Runs))
+        {
+            return Err(Fault::Invalid(
+                "Needs attention filtering requires view=runs.".into(),
+            ));
+        }
         if let Some(view) = query.view {
             if query.offset.is_some() {
                 return Err(Fault::Invalid(
@@ -683,6 +819,7 @@ async fn activity(
                 statuses: store::activity::statuses(query.status.as_deref())?,
                 trigger: query.trigger.as_deref(),
                 project: query.project.as_deref(),
+                needs_attention: query.needs_attention.unwrap_or_default(),
                 reason: query.reason.as_deref(),
                 daemon: query.daemon.as_deref(),
                 worker: query.worker.as_deref(),
@@ -746,6 +883,34 @@ async fn reconcile_reply(
     .await
 }
 
+async fn reconcile_outcome(
+    State(s): State<AppState>,
+    Path((org, run)): Path<(String, Uuid)>,
+    headers: HeaderMap,
+    Json(input): Json<store::workflow_outcomes::ReconcileOutcome>,
+) -> Result<StatusCode, Fault> {
+    background(move || {
+        s.store
+            .reconcile_workflow_outcome(&org, bearer(&headers)?, run, input, store::now_ms())?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}
+
+async fn reconcile_notice(
+    State(s): State<AppState>,
+    Path((org, run)): Path<(String, Uuid)>,
+    headers: HeaderMap,
+    Json(input): Json<store::workflow_notices::ReconcileNotice>,
+) -> Result<StatusCode, Fault> {
+    background(move || {
+        s.store
+            .reconcile_workflow_notice(&org, bearer(&headers)?, run, input, store::now_ms())?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}
+
 async fn unmatched_event(
     State(s): State<AppState>,
     Path((org, receipt)): Path<(String, String)>,
@@ -788,6 +953,43 @@ async fn worker_inspect(
     background(move || Ok(Json(s.store.inspect_worker(&id, bearer(&h)?)?))).await
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OutcomePage {
+    after: Option<Uuid>,
+}
+
+async fn worker_pending_outcomes(
+    State(s): State<AppState>,
+    Path(worker): Path<String>,
+    h: HeaderMap,
+    Query(page): Query<OutcomePage>,
+) -> Result<impl IntoResponse, Fault> {
+    background(move || {
+        Ok(Json(s.store.pending_workflow_outcomes(
+            &worker,
+            bearer(&h)?,
+            page.after,
+            store::now_ms(),
+        )?))
+    })
+    .await
+}
+
+async fn worker_workflow_outcome(
+    State(s): State<AppState>,
+    Path((worker, run)): Path<(String, Uuid)>,
+    h: HeaderMap,
+    Json(report): Json<pilsner_domain::hub_outcome::OutcomeReport>,
+) -> Result<StatusCode, Fault> {
+    background(move || {
+        s.store
+            .record_workflow_outcome(&worker, bearer(&h)?, run, report, store::now_ms())?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}
+
 async fn worker_revoke(
     State(s): State<AppState>,
     Path(id): Path<String>,
@@ -795,6 +997,20 @@ async fn worker_revoke(
 ) -> Result<StatusCode, Fault> {
     background(move || {
         s.store.revoke_self(&id, bearer(&h)?)?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}
+
+async fn worker_workflow_notice(
+    State(s): State<AppState>,
+    Path((worker, run)): Path<(String, Uuid)>,
+    headers: HeaderMap,
+    Json(report): Json<pilsner_domain::hub_outcome::NoticeReport>,
+) -> Result<StatusCode, Fault> {
+    background(move || {
+        s.store
+            .record_workflow_notice(&worker, bearer(&headers)?, run, report, store::now_ms())?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
@@ -845,9 +1061,11 @@ async fn worker_claim(
     Path(id): Path<String>,
     Extension(grants): Extension<ProjectGrants>,
     origin: Option<Extension<LoginOrigin>>,
+    axum::extract::OriginalUri(uri): axum::extract::OriginalUri,
     h: HeaderMap,
 ) -> Result<impl IntoResponse, Fault> {
     background(move || {
+        let experiment_only = uri.path().ends_with("/claim-experiment");
         let verified = h
             .get("x-pilsner-project-binding")
             .is_some_and(|value| value == "1");
@@ -855,6 +1073,25 @@ async fn worker_claim(
             let mut values = h.get_all(name).iter();
             values.next().is_some_and(|value| value == "1") && values.next().is_none()
         };
+        let experiment_schedules = {
+            let mut values = h.get_all("x-pilsner-experiment-schedules").iter();
+            let value = values.next().and_then(|value| value.to_str().ok());
+            if values.next().is_some() {
+                return Err(Fault::Invalid(
+                    "expected one experiment schedules header".into(),
+                ));
+            }
+            value
+                .map(|value| value.split(',').map(str::to_owned).collect::<Vec<_>>())
+                .unwrap_or_default()
+        };
+        if experiment_schedules.len() > 32
+            || experiment_schedules
+                .iter()
+                .any(|id| !pilsner_domain::experiment::HubExperimentSchedule::valid_schedule_id(id))
+        {
+            return Err(Fault::Invalid("invalid experiment schedules header".into()));
+        }
         let execution_mcp = opted_in("x-pilsner-execution-mcp");
         let session_mcp = opted_in("x-pilsner-session-mcp");
         let mut job = s.store.claim_job(
@@ -867,6 +1104,8 @@ async fn worker_claim(
                 output: h.get("x-pilsner-step-output").is_some_and(|v| v == "1"),
                 execution_mcp,
                 session_mcp,
+                experiment_schedules,
+                experiment_only,
                 trigger_mcp: opted_in("x-pilsner-trigger-mcp"),
                 implicit_replies: opted_in("x-pilsner-trigger-mcp")
                     && opted_in("x-pilsner-trigger-implicit-replies"),
@@ -882,6 +1121,71 @@ async fn worker_claim(
     })
     .await
 }
+async fn worker_review_swarm_schedule(
+    State(s): State<AppState>,
+    Path(worker): Path<String>,
+    h: HeaderMap,
+    Json(input): Json<store::swarm_schedule::Claim>,
+) -> Result<impl IntoResponse, Fault> {
+    background(move || {
+        s.store
+            .review_swarm_schedule(&worker, bearer(&h)?, &input)?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}
+
+async fn worker_claim_swarm_schedule(
+    State(s): State<AppState>,
+    Path(worker): Path<String>,
+    h: HeaderMap,
+    Json(input): Json<store::swarm_schedule::Claim>,
+) -> Result<impl IntoResponse, Fault> {
+    background(move || {
+        let job = s
+            .store
+            .claim_swarm_schedule(&worker, bearer(&h)?, input, store::now_ms())?;
+        Ok(Json(json!({"job":job})))
+    })
+    .await
+}
+
+async fn worker_recover_swarm_schedule(
+    State(s): State<AppState>,
+    Path((worker, run)): Path<(String, String)>,
+    h: HeaderMap,
+    Json(input): Json<store::swarm_schedule::Recovery>,
+) -> Result<impl IntoResponse, Fault> {
+    background(move || {
+        Ok(Json(s.store.recover_swarm_schedule_report(
+            &worker,
+            bearer(&h)?,
+            &run,
+            input,
+            store::now_ms(),
+        )?))
+    })
+    .await
+}
+
+async fn worker_swarm_schedule_binding(
+    State(s): State<AppState>,
+    Path((worker, run)): Path<(String, String)>,
+    h: HeaderMap,
+    Json(input): Json<BindingRequest>,
+) -> Result<impl IntoResponse, Fault> {
+    background(move || {
+        Ok(Json(s.store.swarm_schedule_binding(
+            &worker,
+            bearer(&h)?,
+            &run,
+            &input.lease_token,
+            store::now_ms(),
+        )?))
+    })
+    .await
+}
+
 fn observation(headers: &HeaderMap) -> Result<Option<store::idle::Observation>, Fault> {
     let mut state = headers.get_all("x-pilsner-agent-state").iter();
     let mut sequence = headers.get_all("x-pilsner-agent-sequence").iter();
@@ -993,6 +1297,24 @@ async fn worker_steering_finished(
         Ok(Json(json!({"finished":s.store.steering_finished(
         &worker,bearer(&h)?,&run,&request.lease_token,store::now_ms(),
     )?})))
+    })
+    .await
+}
+
+async fn worker_experiment_binding(
+    State(s): State<AppState>,
+    Path((id, run)): Path<(String, String)>,
+    h: HeaderMap,
+    Json(request): Json<BindingRequest>,
+) -> Result<impl IntoResponse, Fault> {
+    background(move || {
+        Ok(Json(s.store.experiment_binding(
+            &id,
+            bearer(&h)?,
+            &run,
+            &request.lease_token,
+            store::now_ms(),
+        )?))
     })
     .await
 }

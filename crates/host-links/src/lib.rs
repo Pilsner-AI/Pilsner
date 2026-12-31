@@ -9,7 +9,7 @@ mod state;
 pub use endpoint::RelayEndpoint;
 pub use metadata::MetadataPatch;
 pub use protocol::{Operation, Scope};
-pub use service::{DeviceRevoked, LinkClient, RelayHost, RequestContext};
+pub use service::{DeviceRevoked, LinkClient, OperationRefused, RelayHost, RequestContext};
 pub use state::{
     Destination, Device, HostDetails, Owner, PairingReview, Reachability, RegisteredHost,
     RegistrationSummary, Registry,

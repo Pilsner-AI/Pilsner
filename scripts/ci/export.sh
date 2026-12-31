@@ -53,6 +53,7 @@ docker run --rm --name "$container" --network host "${mounts[@]}" "$image" bash 
 '
 container="$tag-check"
 docker run --rm --name "$container" --network none "${mounts[@]}" \
+    -e PILSNER_OFFLINE=1 \
     -e CARGO_BUILD_JOBS=4 -e CARGO_PROFILE_DEV_DEBUG=0 -e CARGO_PROFILE_TEST_DEBUG=0 \
     -e CARGO_TARGET_DIR=/work/target -e RUSTUP_TOOLCHAIN=1.100.1 \
     "$image" python3 -B /source/tests/community_check.py

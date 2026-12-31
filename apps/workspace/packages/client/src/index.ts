@@ -54,6 +54,12 @@ import type {
   SessionOutboundMessage,
   WorkspaceDescriptorPayload,
   WorkspaceCreateRequest,
+  WorkspaceScriptWaitRequest,
+  WorkspaceScriptWaitResponse,
+} from "@getpaseo/protocol/messages";
+export type {
+  WorkspaceScriptRunResult,
+  WorkspaceScriptWaitResponse,
 } from "@getpaseo/protocol/messages";
 import { DaemonClient, type CreateAgentRequestOptions } from "./daemon-client.js";
 export { DaemonClient };
@@ -252,6 +258,13 @@ export interface PaseoWorkspaceHandle {
     create(options: PaseoWorkspaceAgentCreateOptions): Promise<PaseoAgentHandle>;
   };
   readonly terminals: PaseoWorkspaceTerminalActions;
+  readonly scripts: {
+    /** Observe a terminal ID returned by a script start. Zero or omitted timeout takes a snapshot. */
+    wait(
+      input: Pick<WorkspaceScriptWaitRequest, "scriptName" | "terminalId" | "timeoutMs">,
+      options?: { requestId?: string; signal?: AbortSignal },
+    ): Promise<WorkspaceScriptWaitResponse>;
+  };
   current(): PaseoWorkspace | null;
   refresh(options?: { requestId?: string }): Promise<PaseoWorkspace | null>;
   setTitle(title: string | null, requestId?: string): Promise<{ title: string | null }>;
@@ -1059,6 +1072,10 @@ function createWorkspaceHandleFactory(
       terminals: {
         create: (options) => terminals.create({ ...options, workspaceId: id }),
         list: (options) => terminals.list({ ...options, workspaceId: id }),
+      },
+      scripts: {
+        wait: (input, options) =>
+          daemonClient.waitForWorkspaceScript({ ...input, workspaceId: id }, options),
       },
       current: () => current,
       refresh,

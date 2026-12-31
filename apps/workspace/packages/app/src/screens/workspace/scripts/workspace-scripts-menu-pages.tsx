@@ -1,4 +1,4 @@
-import { useCallback, useMemo, type ReactElement } from "react";
+import { Fragment, useCallback, useMemo, type ReactElement } from "react";
 import { View } from "react-native";
 import Copy from "lucide-react-native/icons/copy";
 import ExternalLink from "lucide-react-native/icons/external-link";
@@ -24,6 +24,7 @@ import { openExternalUrl } from "@/utils/open-external-url";
 import { openServiceUrl } from "@/utils/open-service-url";
 import { stripUrlProtocol } from "@/utils/workspace-script-links";
 import { ExitCodeBadge, ScriptIcon } from "./script-marks";
+import { ScriptResultItems } from "./script-result-items";
 import { scriptToneColorMapping, summarizeScripts, type ScriptsSummary } from "./script-status";
 import { TunnelProvidersPage } from "./tunnel-picker-page";
 import type { WorkspaceScriptActions } from "./use-workspace-script-actions";
@@ -203,7 +204,10 @@ function ScriptsPage({
         script.lifecycle === "running" ? (
           <RunningScriptRow key={script.scriptName} script={script} />
         ) : (
-          <StoppedScriptRow key={script.scriptName} script={script} actions={actions} />
+          <Fragment key={script.scriptName}>
+            <StoppedScriptRow script={script} actions={actions} />
+            <ScriptResultItems script={script} actions={actions} />
+          </Fragment>
         ),
       )}
     </>
@@ -235,7 +239,8 @@ function StoppedScriptRow({
 }): ReactElement {
   const { start } = actions;
   const handleSelect = useCallback(() => start(script.scriptName), [start, script.scriptName]);
-  const exitCode = script.exitCode ?? null;
+  const exitCode = actions.getScriptRun(script.scriptName, script.terminalId)?.result
+    ? null : (script.exitCode ?? null);
   const leading = useMemo(() => <ScriptIcon script={script} size={ROW_ICON_SIZE} />, [script]);
   const trailing = useMemo(
     () => (
@@ -272,10 +277,15 @@ interface ScriptPageProps {
 }
 
 function ScriptPage(props: ScriptPageProps): ReactElement {
-  return props.script.lifecycle === "running" ? (
-    <RunningScriptPage {...props} />
-  ) : (
-    <StoppedScriptPage script={props.script} actions={props.actions} />
+  return (
+    <>
+      <ScriptResultItems script={props.script} actions={props.actions} />
+      {props.script.lifecycle === "running" ? (
+        <RunningScriptPage {...props} />
+      ) : (
+        <StoppedScriptPage script={props.script} actions={props.actions} />
+      )}
+    </>
   );
 }
 
@@ -503,7 +513,8 @@ function StoppedScriptPage({
   const { t } = useTranslation();
   const { start } = actions;
   const handleRun = useCallback(() => start(script.scriptName), [start, script.scriptName]);
-  const exitCode = script.exitCode ?? null;
+  const exitCode = actions.getScriptRun(script.scriptName, script.terminalId)?.result
+    ? null : (script.exitCode ?? null);
   const trailing = useMemo(
     () => (exitCode === null ? null : <ExitCodeBadge code={exitCode} />),
     [exitCode],

@@ -60,18 +60,75 @@ fn associated(owner: &[u8; 32], fingerprint: &[u8; 32]) -> [u8; 64] {
     result
 }
 
+// Only credential-free admission markers are stored, inside the existing
+// encrypted token record. Password grants must reconnect after a host restart.
+#[derive(Clone, Copy)]
+pub(crate) enum Authority {
+    Owner,
+    Password {
+        generation: uuid::Uuid,
+        ingress: Option<uuid::Uuid>,
+    },
+}
+impl Authority {
+    fn put(self, data: &mut Vec<u8>) {
+        match self {
+            Self::Owner => data.push(1),
+            Self::Password {
+                generation,
+                ingress,
+            } => {
+                data.push(if ingress.is_some() { 3 } else { 2 });
+                data.extend_from_slice(generation.as_bytes());
+                if let Some(ingress) = ingress {
+                    data.extend_from_slice(ingress.as_bytes());
+                }
+            }
+        }
+    }
+
+    fn read(data: &[u8]) -> Result<(Option<Self>, &[u8])> {
+        match data.first() {
+            Some(1) => Ok((Some(Self::Owner), &data[1..])),
+            Some(2 | 3) if data.len() > if data[0] == 3 { 33 } else { 17 } => {
+                let generation = uuid::Uuid::from_slice(&data[1..17])?;
+                let (ingress, start) = if data[0] == 3 {
+                    (Some(uuid::Uuid::from_slice(&data[17..33])?), 33)
+                } else {
+                    (None, 17)
+                };
+                Ok((
+                    Some(Self::Password {
+                        generation,
+                        ingress,
+                    }),
+                    &data[start..],
+                ))
+            }
+            _ => Ok((None, data)), // legacy record, keep available for explicit revocation
+        }
+    }
+}
+
 pub(crate) fn seal(
     home: &Path,
     owner: [u8; 32],
     fingerprint: [u8; 32],
     token: &str,
+    authority: Authority,
 ) -> Result<Vec<u8>> {
     let key = key(home, true)?.context("Private mobile push key is unavailable")?;
     let mut nonce = [0; 12];
     SystemRandom::new()
         .fill(&mut nonce)
         .map_err(|_| anyhow::anyhow!("Could not encrypt mobile token"))?;
-    let mut data = Zeroizing::new(token.as_bytes().to_vec());
+    let mut data = Zeroizing::new(Vec::with_capacity(token.len() + 49));
+    authority.put(&mut data);
+    data.extend_from_slice(token.as_bytes());
+    anyhow::ensure!(
+        data.len() + 28 <= 512,
+        "Mobile push registration exceeds storage limits"
+    );
     cipher(&key)?
         .seal_in_place_append_tag(
             Nonce::assume_unique_for_key(nonce),
@@ -86,7 +143,11 @@ pub(crate) fn seal(
 
 /// Intentionally has no Debug or serialization implementation.
 pub struct LocalRegistration {
+    #[cfg(unix)]
+    target: ([u8; 32], [u8; 32]),
     token: Zeroizing<String>,
+    #[cfg(unix)]
+    authority: Authority,
     preferences: Option<Value>,
 }
 impl LocalRegistration {
@@ -117,24 +178,35 @@ pub fn load_local_registrations(home: &Path) -> Result<Vec<LocalRegistration>> {
     let key = key(home, false)?.context("Private mobile push key is unavailable")?;
     let cipher = cipher(&key)?;
     rows.into_iter()
-        .map(|row| {
-            let mut encrypted = Zeroizing::new(row.sealed);
-            let (nonce, encrypted) = encrypted.split_at_mut(12);
-            let nonce = Nonce::try_assume_unique_for_key(nonce)
-                .map_err(|_| anyhow::anyhow!("Invalid private mobile push registration"))?;
-            let plaintext = cipher
-                .open_in_place(
-                    nonce,
-                    Aad::from(associated(&row.owner, &row.fingerprint)),
-                    encrypted,
-                )
-                .map_err(|_| anyhow::anyhow!("Invalid private mobile push registration"))?;
-            let text = std::str::from_utf8(plaintext)
-                .map_err(|_| anyhow::anyhow!("Invalid private mobile push registration"))?;
-            Ok(LocalRegistration {
-                token: Zeroizing::new(text.into()),
-                preferences: row.preferences,
-            })
+        .filter_map(|row| {
+            let result = (|| -> Result<Option<LocalRegistration>> {
+                let mut encrypted = Zeroizing::new(row.sealed);
+                let (nonce, encrypted) = encrypted.split_at_mut(12);
+                let nonce = Nonce::try_assume_unique_for_key(nonce)
+                    .map_err(|_| anyhow::anyhow!("Invalid private mobile push registration"))?;
+                let plaintext = cipher
+                    .open_in_place(
+                        nonce,
+                        Aad::from(associated(&row.owner, &row.fingerprint)),
+                        encrypted,
+                    )
+                    .map_err(|_| anyhow::anyhow!("Invalid private mobile push registration"))?;
+                let (Some(authority), plaintext) = Authority::read(plaintext)? else {
+                    return Ok(None);
+                };
+                let text = std::str::from_utf8(plaintext)
+                    .map_err(|_| anyhow::anyhow!("Invalid private mobile push registration"))?;
+                let _ = authority;
+                Ok(Some(LocalRegistration {
+                    #[cfg(unix)]
+                    target: (row.owner, row.fingerprint),
+                    token: Zeroizing::new(text.into()),
+                    #[cfg(unix)]
+                    authority,
+                    preferences: row.preferences,
+                }))
+            })();
+            result.transpose()
         })
         .collect()
 }

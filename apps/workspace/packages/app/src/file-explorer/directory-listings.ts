@@ -10,6 +10,28 @@ type UpdateExplorerState = (
   update: (state: AgentFileExplorerState) => AgentFileExplorerState,
 ) => AgentFileExplorerState | null;
 
+export type DirectoryListingOptions = {
+  recordHistory?: boolean;
+  setCurrentPath?: boolean;
+  refresh?: { generation: number | undefined; onFailure: (message: string) => void };
+};
+
+export type DirectoryRefresh = {
+  generation: number | undefined;
+  finish: (missing: ReadonlySet<string>, error: string | null) => boolean;
+};
+
+export function belongsToMissingDirectory(path: string, missing: ReadonlySet<string>): boolean {
+  let ancestor = path;
+  while (ancestor !== ".") {
+    if (missing.has(ancestor)) return true;
+    const separator = ancestor.lastIndexOf("/");
+    if (separator === -1) return false;
+    ancestor = ancestor.slice(0, separator);
+  }
+  return false;
+}
+
 function pushHistory(history: string[], path: string): string[] {
   const normalizedHistory = history.length === 0 ? ["."] : history;
   return normalizedHistory.at(-1) === path ? normalizedHistory : [...normalizedHistory, path];
@@ -23,26 +45,33 @@ export async function loadExplorerDirectory({
   fallbackError,
 }: {
   path: string;
-  options?: { recordHistory?: boolean; setCurrentPath?: boolean };
+  options?: DirectoryListingOptions;
   updateState: UpdateExplorerState;
   listDirectory: () => Promise<ExplorerDirectory>;
   fallbackError: string;
 }): Promise<DirectoryListingResult> {
   const shouldSetCurrentPath = options?.setCurrentPath ?? true;
   const shouldRecordHistory = options?.recordHistory ?? shouldSetCurrentPath;
-  const initial = updateState((state) => ({
-    ...state,
-    isLoading: true,
-    lastError: null,
-    pendingRequest: { path, mode: "list" },
-    ...(shouldSetCurrentPath
-      ? {
-          currentPath: path,
-          history: shouldRecordHistory ? pushHistory(state.history, path) : state.history,
-          lastVisitedPath: path,
-        }
-      : {}),
-  }));
+  const refresh = options?.refresh;
+  const initial = updateState((state) => {
+    if (refresh && refresh.generation !== state.listingGeneration) return state;
+    return {
+      ...state,
+      isLoading: true,
+      lastError: refresh ? state.lastError : null,
+      pendingRequest: { path, mode: "list" },
+      ...(shouldSetCurrentPath
+        ? {
+            currentPath: path,
+            history: shouldRecordHistory ? pushHistory(state.history, path) : state.history,
+            lastVisitedPath: path,
+          }
+        : {}),
+    };
+  });
+  if (refresh && refresh.generation !== initial?.listingGeneration) {
+    return DIRECTORY_LISTING_INVALIDATED;
+  }
   if (!initial) return null;
   const generation = initial.listingGeneration;
   try {
@@ -53,24 +82,32 @@ export async function loadExplorerDirectory({
       accepted = true;
       const directories = new Map(state.directories);
       directories.set(directory.path, directory);
-      return { ...state, directories, isLoading: false, lastError: null, pendingRequest: null };
-    });
-    return accepted ? directory : DIRECTORY_LISTING_INVALIDATED;
-  } catch (error) {
-    let invalidated = false;
-    updateState((state) => {
-      if (state.listingGeneration !== generation) {
-        invalidated = true;
-        return state;
-      }
       return {
         ...state,
+        directories,
         isLoading: false,
-        lastError: error instanceof Error ? error.message : fallbackError,
+        lastError: refresh ? state.lastError : null,
         pendingRequest: null,
       };
     });
-    return invalidated ? DIRECTORY_LISTING_INVALIDATED : null;
+    return accepted ? directory : DIRECTORY_LISTING_INVALIDATED;
+  } catch (error) {
+    let accepted = false;
+    const message = error instanceof Error ? error.message : fallbackError;
+    updateState((state) => {
+      if (state.listingGeneration !== generation) {
+        return state;
+      }
+      accepted = true;
+      return {
+        ...state,
+        isLoading: false,
+        lastError: refresh ? state.lastError : message,
+        pendingRequest: null,
+      };
+    });
+    if (accepted) refresh?.onFailure(message);
+    return accepted ? null : DIRECTORY_LISTING_INVALIDATED;
   }
 }
 
@@ -78,14 +115,30 @@ export async function loadExplorerDirectory({
 export function invalidateExplorerDirectoryListings(
   updateState: UpdateExplorerState,
   retainedPaths: readonly string[],
-): void {
+): DirectoryRefresh {
   const retained = new Set(retainedPaths);
-  updateState((state) => ({
+  const generation = updateState((state) => ({
     ...state,
     listingGeneration: state.listingGeneration + 1,
     directories: new Map([...state.directories].filter(([path]) => retained.has(path))),
     isLoading: false,
     pendingRequest: null,
     lastError: null,
-  }));
+  }))?.listingGeneration;
+  const finish: DirectoryRefresh["finish"] = (paths, error) => {
+    let applied = false;
+    updateState((state) => {
+      if (state.listingGeneration !== generation) return state;
+      applied = true;
+      return {
+        ...state,
+        lastError: error,
+        directories: new Map(
+          [...state.directories].filter(([path]) => !belongsToMissingDirectory(path, paths)),
+        ),
+      };
+    });
+    return applied;
+  };
+  return { generation, finish };
 }

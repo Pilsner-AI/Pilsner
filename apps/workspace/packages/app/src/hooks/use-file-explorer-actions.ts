@@ -5,6 +5,7 @@ import { revealExplorerDirectory } from "@/file-explorer/tree";
 import { clearFileFilter } from "@/file-explorer/filter";
 import {
   type DirectoryListingResult,
+  type DirectoryListingOptions,
   invalidateExplorerDirectoryListings,
 } from "@/file-explorer/directory-listings";
 import {
@@ -58,7 +59,7 @@ export function useFileExplorerActions(params: { serverId: string } & FileExplor
   const requestDirectoryListing = useCallback(
     async (
       path: string,
-      options?: { recordHistory?: boolean; setCurrentPath?: boolean },
+      options?: DirectoryListingOptions,
     ): Promise<DirectoryListingResult> =>
       tree ? listWorkspaceExplorerDirectory(tree, path, options) : null,
     [tree],

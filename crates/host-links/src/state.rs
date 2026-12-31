@@ -51,6 +51,7 @@ impl PairingReview {
 const MAX_LABELS: i64 = 1024;
 const MAX_TTL: Duration = Duration::from_secs(7 * 24 * 3600);
 const OBSERVATION_TTL_MS: i64 = 60_000;
+const OBSERVATION_REFRESH_MS: i64 = 5_000;
 const REGISTRY_VERSION: u32 = 4;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -155,12 +156,24 @@ impl Observation {
 
     fn record_at(&self, status: Reachability, at: i64) -> Result<()> {
         let db = lock(&self.db)?;
+        // Parallel monitors share a registration. An unchanged heartbeat
+        // within the refresh interval does not need a SQLite writer lock.
+        let recent = at.saturating_sub(OBSERVATION_REFRESH_MS);
+        if db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM hosts WHERE id=?1 AND device_id=?2
+             AND enabled=1 AND observation=?3 AND observed_at>?4)",
+            params![self.id, self.device_id, status.stored(), recent],
+            |row| row.get::<_, bool>(0),
+        )? {
+            return Ok(());
+        }
         // A device ID identifies one grant. Requests using old credentials
         // must not update a removed or re-paired registration.
         db.execute(
             "UPDATE hosts SET observation=?1, observed_at=?2
-             WHERE id=?3 AND device_id=?4 AND enabled=1 AND (observed_at IS NULL OR observed_at<=?2)",
-            params![status.stored(), at, self.id, self.device_id],
+             WHERE id=?3 AND device_id=?4 AND enabled=1 AND (observed_at IS NULL OR observed_at<=?2)
+               AND (observation IS NOT ?1 OR observed_at IS NULL OR observed_at<=?5)",
+            params![status.stored(), at, self.id, self.device_id, recent],
         )?;
         Ok(())
     }
@@ -538,13 +551,29 @@ fn read_registry(private_dir: &Path) -> Result<Option<(Connection, u32)>> {
         Err(err) => return Err(err.into()),
     };
     private_database(&metadata)?;
-    let db = Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-    )?;
-    db.busy_timeout(Duration::from_secs(3))?;
-    db.pragma_update(None, "trusted_schema", false)?;
-    let version: u32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let open = |mode| -> rusqlite::Result<(Connection, u32)> {
+        let db = Connection::open_with_flags(&path, mode | OpenFlags::SQLITE_OPEN_NOFOLLOW)?;
+        db.busy_timeout(Duration::from_secs(3))?;
+        db.pragma_update(None, "trusted_schema", false)?;
+        db.pragma_update(None, "query_only", true)?;
+        let version = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        Ok((db, version))
+    };
+    let (db, version) = match open(OpenFlags::SQLITE_OPEN_READ_ONLY) {
+        Err(error)
+            if error.sqlite_error().is_some_and(|e| {
+                e.extended_code.get() == rusqlite::ffi::SQLITE_READONLY_ROLLBACK
+            }) =>
+        {
+            // A crash during a reachability update can leave a hot journal.
+            // Let SQLite roll it back, without creating or migrating a registry.
+            private_directory(&fs::symlink_metadata(private_dir)?)?;
+            private_database(&fs::symlink_metadata(&path)?)?;
+            drop(open(OpenFlags::SQLITE_OPEN_READ_WRITE)?);
+            open(OpenFlags::SQLITE_OPEN_READ_ONLY)?
+        }
+        result => result?,
+    };
     ensure!(
         (1..=REGISTRY_VERSION).contains(&version),
         "unsupported host registry schema"
@@ -598,6 +627,19 @@ impl Registry {
 
     pub fn open(private_dir: &Path) -> Result<Self> {
         let mut db = database(private_dir, "registry.db")?;
+        // Avoid reserving the writer for every concurrent paired connection.
+        if db.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?
+            != REGISTRY_VERSION
+        {
+            Self::migrate(&mut db)?;
+        }
+        Ok(Self {
+            db: Arc::new(Mutex::new(db)),
+            private_dir: private_dir.canonicalize()?,
+        })
+    }
+
+    fn migrate(db: &mut Connection) -> Result<()> {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let version: u32 = tx.pragma_query_value(None, "user_version", |r| r.get(0))?;
         ensure!(
@@ -605,11 +647,24 @@ impl Registry {
             "host registry requires a newer Pilsner"
         );
         if version == 0 {
-            tx.execute_batch(
-                "CREATE TABLE hosts (id TEXT PRIMARY KEY, relay TEXT NOT NULL, key BLOB NOT NULL,
-                     device_id TEXT NOT NULL, scope TEXT NOT NULL, secret TEXT NOT NULL);",
+            let empty: bool = tx.query_row(
+                "SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*')",
+                [],
+                |row| row.get(0),
             )?;
+            ensure!(empty, "unversioned host registry is not empty");
+            tx.execute_batch(include_str!("state/registry-v4.sql"))?;
+        } else if version < REGISTRY_VERSION {
+            Self::upgrade_registry(&tx, version)?;
         }
+        if version < REGISTRY_VERSION {
+            tx.pragma_update(None, "user_version", REGISTRY_VERSION)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn upgrade_registry(tx: &rusqlite::Transaction<'_>, version: u32) -> Result<()> {
         if version < 2 {
             tx.execute_batch(
                 "ALTER TABLE hosts ADD COLUMN label TEXT;
@@ -622,13 +677,8 @@ impl Registry {
         }
         if version < 4 {
             tx.execute_batch("ALTER TABLE hosts ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1));")?;
-            tx.pragma_update(None, "user_version", REGISTRY_VERSION)?;
         }
-        tx.commit()?;
-        Ok(Self {
-            db: Arc::new(Mutex::new(db)),
-            private_dir: private_dir.canonicalize()?,
-        })
+        Ok(())
     }
 
     /// List local registrations without creating or migrating the registry.
@@ -1078,6 +1128,106 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "spawned by directory_recovers_interrupted_observation"]
+    fn interrupted_observation_child() {
+        let file = std::env::var_os("PILSNER_TEST_LINK_ROLLBACK").unwrap();
+        let db = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_WRITE).unwrap();
+        db.execute_batch(
+            "PRAGMA synchronous=FULL;
+             BEGIN IMMEDIATE;
+             UPDATE hosts SET enabled=0, observation=1, observed_at=12345;",
+        )
+        .unwrap();
+        // Flush the dirty page before exiting without running SQLite's destructors.
+        db.cache_flush().unwrap();
+        std::process::exit(42);
+    }
+
+    #[test]
+    fn directory_recovers_interrupted_observation() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("links");
+        let registry = Registry::open(&dir).unwrap();
+        lock(&registry.db).unwrap().execute_batch(
+            "INSERT INTO hosts (id,relay,key,device_id,scope,secret) VALUES
+             ('srv_fixture','ws://127.0.0.1:1/ws',zeroblob(32),'dev_fixture','interact','fixture');",
+        ).unwrap();
+        drop(registry);
+        let file = dir.join("registry.db");
+        let expected = Registry::summaries(&dir).unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "state::tests::interrupted_observation_child",
+            ])
+            .env("PILSNER_TEST_LINK_ROLLBACK", &file)
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(42));
+        let reader = Connection::open_with_flags(&file, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let error = reader
+            .pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
+            .unwrap_err();
+        assert_eq!(
+            error.sqlite_error().unwrap().extended_code.get(),
+            rusqlite::ffi::SQLITE_READONLY_ROLLBACK
+        );
+        drop(reader);
+        assert_eq!(Registry::summaries(&dir).unwrap(), expected);
+        assert_eq!(Registry::destination_ids(&dir).unwrap(), ["srv_fixture"]);
+        let (db, version) = read_registry(&dir).unwrap().unwrap();
+        assert_eq!(version, REGISTRY_VERSION);
+        assert!(db.is_readonly(rusqlite::MAIN_DB).unwrap());
+    }
+
+    #[test]
+    fn parallel_links_do_not_reserve_a_writer_for_fresh_observations() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("links");
+        let registry = Registry::open(&dir).unwrap();
+        let db = lock(&registry.db).unwrap();
+        db.execute_batch(
+            "INSERT INTO hosts (id,relay,key,device_id,scope,secret,observation,observed_at)
+             VALUES ('srv_fixture','ws://127.0.0.1:1/ws',zeroblob(32),'dev_fixture','interact','fixture',1,1000);
+             BEGIN IMMEDIATE;",
+        ).unwrap();
+        let other = Registry::open(&dir).unwrap();
+        let observer = Observation {
+            db: other.db,
+            id: "srv_fixture".into(),
+            device_id: "dev_fixture".into(),
+        };
+        observer.ensure_enabled().unwrap();
+        observer
+            .record_at(Reachability::RecentlyReachable, 1010)
+            .unwrap();
+        db.execute_batch("ROLLBACK").unwrap();
+        let latest = || {
+            db.query_row("SELECT observation, observed_at FROM hosts", [], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
+            })
+            .unwrap()
+        };
+        assert_eq!(latest(), (1, 1000));
+        observer
+            .record_at(Reachability::RecentAttemptFailed, 1020)
+            .unwrap();
+        assert_eq!(latest(), (2, 1020));
+        observer
+            .record_at(Reachability::RecentlyReachable, 1030)
+            .unwrap();
+        assert_eq!(latest(), (1, 1030));
+        let refresh = 1030 + OBSERVATION_REFRESH_MS;
+        observer
+            .record_at(Reachability::RecentlyReachable, refresh)
+            .unwrap();
+        assert_eq!(latest(), (1, refresh));
+        db.execute_batch("UPDATE hosts SET enabled=0").unwrap();
+        assert!(observer.ensure_enabled().is_err());
+    }
+
+    #[test]
     #[ignore = "spawned by registration_lock_survives_process_exit"]
     fn registration_lock_child() {
         use std::io::Write;
@@ -1183,6 +1333,57 @@ mod tests {
                 .as_deref(),
             Some("Build")
         );
+    }
+
+    #[test]
+    fn fresh_registry_matches_legacy_catalog_and_refuses_unknown_versions() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let fresh_dir = root.path().join("fresh");
+        let previous_dir = root.path().join("old");
+        let fresh = Registry::open(&fresh_dir)?;
+        let old = database(&previous_dir, "registry.db")?;
+        old.execute_batch(
+            "CREATE TABLE hosts (id TEXT PRIMARY KEY, relay TEXT NOT NULL, key BLOB NOT NULL,
+                     device_id TEXT NOT NULL, scope TEXT NOT NULL, secret TEXT NOT NULL);
+             INSERT INTO hosts VALUES ('srv_fixture','ws://127.0.0.1:1/ws',zeroblob(32),
+                 'dev_fixture','interact','synthetic');
+             PRAGMA user_version=1;",
+        )?;
+        drop(old);
+        let catalog = |db: &Connection| -> Result<Vec<(String, String, Option<String>)>> {
+            let mut query =
+                db.prepare("SELECT type,name,sql FROM sqlite_schema ORDER BY type,name")?;
+            Ok(query
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+                .collect::<rusqlite::Result<_>>()?)
+        };
+        let baseline = catalog(&*lock(&fresh.db)?)?;
+        for _ in 0..2 {
+            let registry = Registry::open(&previous_dir)?;
+            assert_eq!(registry.hosts()?[0].id, "srv_fixture");
+            let db = lock(&registry.db)?;
+            assert_eq!(catalog(&db)?, baseline);
+            let actual: (String, String, String, bool) = db.query_row(
+                "SELECT device_id,scope,metadata,enabled FROM hosts",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )?;
+            assert_eq!(
+                actual,
+                ("dev_fixture".into(), "interact".into(), "{}".into(), true)
+            );
+            assert!(db.execute("UPDATE hosts SET enabled=2", []).is_err());
+        }
+        for version in [0, REGISTRY_VERSION + 1] {
+            let db = database(&previous_dir, "registry.db")?;
+            db.pragma_update(None, "user_version", version)?;
+            drop(db);
+            let file = previous_dir.join("registry.db");
+            let before = fs::read(&file)?;
+            assert!(Registry::open(&previous_dir).is_err());
+            assert_eq!(fs::read(file)?, before);
+        }
+        Ok(())
     }
 
     #[test]

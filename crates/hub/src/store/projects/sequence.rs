@@ -232,6 +232,8 @@ impl Sequence {
                 (prompt, None)
             };
             let spec = model::RunSpec {
+                experiment_schedule: None,
+                swarm_schedule: None,
                 require_launch_catalog: false,
                 target: model::Target::Workspace {
                     workspace: binding.workspace.clone(),
@@ -241,6 +243,8 @@ impl Sequence {
                 max_runtime: step.max_runtime,
                 idle_timeout: step.idle_timeout,
                 reply: false,
+                notify: None,
+                notify_events: Default::default(),
                 outputs: Default::default(),
                 tools: Default::default(),
                 continuation: model::Continuation::Legacy(model::LegacyContinuation::New),

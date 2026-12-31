@@ -90,6 +90,43 @@ fn resolve(db: &Connection, target: &str) -> Result<Option<String>> {
 }
 
 impl Registry {
+    /// Read eligible placements without loading relay addresses, secrets or owner metadata.
+    pub fn interact_destinations(private_dir: &Path) -> Result<Vec<(String, String, String)>> {
+        let Some((db, version)) = read_registry(private_dir)? else {
+            return Ok(Vec::new());
+        };
+        let sql = match version {
+            1 => "SELECT id,device_id,NULL FROM hosts WHERE scope='interact' ORDER BY id LIMIT ?1",
+            2 | 3 => {
+                "SELECT id,device_id,label FROM hosts WHERE scope='interact' ORDER BY id LIMIT ?1"
+            }
+            _ => {
+                "SELECT id,device_id,label FROM hosts WHERE scope='interact' AND enabled=1 ORDER BY id LIMIT ?1"
+            }
+        };
+        let mut query = db.prepare(sql)?;
+        let mut rows = query.query([MAX_LABELS + 1])?;
+        let mut destinations = Vec::new();
+        while let Some(row) = rows.next()? {
+            ensure!(
+                destinations.len() < MAX_LABELS as usize,
+                "host registry limit exceeded"
+            );
+            let id = row.get_ref(0)?.as_str()?;
+            let device = row.get_ref(1)?.as_str()?;
+            let label: Option<String> = row.get(2)?;
+            valid_id(id)?;
+            valid_id(device)?;
+            check_label(label.as_deref())?;
+            destinations.push((
+                id.to_owned(),
+                registration_id(id, device),
+                label.unwrap_or_else(|| id.to_owned()),
+            ));
+        }
+        Ok(destinations)
+    }
+
     /// Read local owner summaries without creating or migrating the registry.
     pub fn summaries(private_dir: &Path) -> Result<Vec<RegistrationSummary>> {
         let Some((db, version)) = read_registry(private_dir)? else {
@@ -351,6 +388,35 @@ mod tests {
             params![host, device],
         )
         .unwrap();
+    }
+
+    #[test]
+    fn placement_directory_only_includes_enabled_interact_registrations() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let dir = root.path().join("registry");
+        assert!(Registry::interact_destinations(&dir)?.is_empty() && !dir.exists());
+        let registry = Registry::open(&dir)?;
+        let db = lock(&registry.db)?;
+        for id in ["allowed", "disabled", "read_only"] {
+            insert(&db, id, "private_device");
+        }
+        db.execute_batch(
+            "UPDATE hosts SET scope='interact' WHERE id!='read_only';
+            UPDATE hosts SET enabled=0 WHERE id='disabled';
+            UPDATE hosts SET scope='observe' WHERE id='read_only';",
+        )?;
+        let allowed = registration_id("allowed", "private_device");
+        assert_eq!(
+            Registry::interact_destinations(&dir)?,
+            vec![("allowed".into(), allowed.clone(), "allowed".into())]
+        );
+        db.execute_batch(
+            "UPDATE hosts SET label='New name', device_id='replacement' WHERE id='allowed';",
+        )?;
+        let current = Registry::interact_destinations(&dir)?;
+        assert_eq!(current[0].2, "New name");
+        assert_ne!(current[0].1, allowed);
+        Ok(())
     }
 
     #[test]

@@ -120,7 +120,7 @@ impl Store {
 impl Store {
     pub fn index_scopes(&self, cwd: Option<&str>, limit: usize) -> Result<Vec<Workspace>> {
         let mut q = self.0.prepare(
-            "SELECT * FROM workspaces WHERE archived=0 AND (?1 IS NULL OR cwd=?1) ORDER BY id LIMIT ?2"
+            "SELECT * FROM workspaces WHERE archived=0 AND project_id IS NOT NULL AND (?1 IS NULL OR cwd=?1) ORDER BY id LIMIT ?2"
         )?;
         Ok(
             q.query_map(params![cwd, limit.min(32) as i64], records::workspace)?

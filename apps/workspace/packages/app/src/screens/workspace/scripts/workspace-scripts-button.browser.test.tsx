@@ -76,6 +76,8 @@ const ACTIONS: WorkspaceScriptActions = {
   resolveLocalLink: () => ({ url: `http://localhost:${PORT}`, label: LOCAL_LABEL }),
   isStartPending: false,
   isStopPending: false,
+  getScriptRun: () => null,
+  checkScriptRun: noop,
   supportsTunnels: true,
   supportsScopedTunnelPicker: false,
   tunnelProvidersScriptName: null,

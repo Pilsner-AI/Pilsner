@@ -239,6 +239,9 @@ try {
   const switchRequest = requests().at(-1);
   assert.equal(requests().length, 1);
   assert.equal(switchRequest.agentId, agent.id);
+  assert.deepEqual(switchRequest.expectedOrigin, {
+    provider: "codex", workspaceId: workspace.id, cwd: workspace.cwd,
+  });
   assert.equal(switchRequest.provider, "pi");
   assert.equal(switchRequest.model, "pi-fixture");
   const reply = () =>

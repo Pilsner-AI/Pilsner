@@ -87,6 +87,23 @@ async fn view(h: &Host, actor: &Principal, local: bool) -> Edit<Value> {
         "metadataGeneration":{"providers":[]}, "pluginsEnabled":false, "providers":{},
         "idleRuntimeCleanup": settings.idle_runtime_cleanup});
     if owner(h, actor, local) {
+        if editable(h, actor, local) && matches!(actor.origin, Origin::Local) {
+            use pilsner_storage::MobilePushTransport;
+            let mode = if settings.mobile_push_delivery
+                && settings.mobile_push_transport != MobilePushTransport::Expo
+            {
+                json!("socket")
+            } else {
+                json!("off")
+            };
+            let summary =
+                h.db.call(|db| db.mobile_push_status(chrono::Utc::now().timestamp_millis()))
+                    .await
+                    .ok();
+            result["mobilePush"] = json!({"mode":mode,"status":summary,
+                "providerReceipts":settings.mobile_push_delivery &&
+                    settings.mobile_push_transport == MobilePushTransport::SocketReceipts});
+        }
         if h.supports_startup_recovery() {
             let prefs = startup_recovery::read(&h.home, &h.server_id);
             result["resumeOnStartup"] = json!(prefs.enabled());
@@ -220,6 +237,7 @@ impl Edits {
                                 | "providers"
                                 | "removeProviders"
                                 | "idleRuntimeCleanup"
+                                | "mobilePush"
                                 | "resumeOnStartup"
                                 | "resumePrompt"
                                 | "autoArchiveAfterMerge"
@@ -366,6 +384,36 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
     if let Some(cleanup) = patch.get("idleRuntimeCleanup") {
         document["idleRuntimeCleanup"] = cleanup.clone();
     }
+    if let Some(push) = patch.get("mobilePush") {
+        if !matches!(actor.origin, Origin::Local) {
+            return Err(DENIED);
+        }
+        let mode = push
+            .as_object()
+            .filter(|fields| {
+                fields
+                    .keys()
+                    .all(|key| matches!(key.as_str(), "mode" | "providerReceipts"))
+            })
+            .and_then(|fields| fields.get("mode"))
+            .and_then(Value::as_str)
+            .ok_or(INVALID)?;
+        if !matches!(mode, "off" | "socket") {
+            return Err(INVALID);
+        }
+        let receipts = match push.get("providerReceipts") {
+            Some(Value::Bool(enabled)) if mode == "socket" => *enabled,
+            None => {
+                mode == "socket"
+                    && disk.mobile_push_delivery
+                    && disk.mobile_push_transport
+                        == pilsner_storage::MobilePushTransport::SocketReceipts
+            }
+            _ => return Err(INVALID),
+        };
+        document["mobilePushDelivery"] = json!(mode != "off");
+        document["mobilePushTransport"] = json!(if receipts { "socketReceipts" } else { "socket" });
+    }
     if let Some(archive) = patch.get("autoArchiveAfterMerge") {
         document["autoArchiveAfterMerge"] = archive.clone();
     }
@@ -406,6 +454,8 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
         || disk.metadata_generation != live.metadata_generation
         || disk.terminal_profiles != live.terminal_profiles
         || disk.idle_runtime_cleanup != live.idle_runtime_cleanup
+        || disk.mobile_push_delivery != live.mobile_push_delivery
+        || disk.mobile_push_transport != live.mobile_push_transport
         || disk.auto_archive_after_merge != live.auto_archive_after_merge
         || disk.usage != live.usage
         || disk.features != live.features
@@ -437,6 +487,8 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
         && next.metadata_generation == disk.metadata_generation
         && next.terminal_profiles == disk.terminal_profiles
         && next.idle_runtime_cleanup == disk.idle_runtime_cleanup
+        && next.mobile_push_delivery == disk.mobile_push_delivery
+        && next.mobile_push_transport == disk.mobile_push_transport
         && next.auto_archive_after_merge == disk.auto_archive_after_merge
         && next.usage == disk.usage
         && next.features == disk.features
@@ -447,12 +499,23 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
         return Ok(());
     }
     let mut bytes = serde_json::to_vec_pretty(&document).map_err(|_| FAILED)?;
+    let push_changed = next.mobile_push_delivery != disk.mobile_push_delivery
+        || next.mobile_push_transport != disk.mobile_push_transport;
     bytes.push(b'\n');
     let confirmed = home.replace(&bytes).is_ok();
     // A directory sync can fail after publication. Keep the host consistent
     // with a visible replacement without acknowledging it as durable.
     if !confirmed && home.read().ok().flatten().as_ref() != Some(&bytes) {
         return Err(FAILED);
+    }
+    if push_changed {
+        let transport = next.workflow_push_transport(!h.remote_listener);
+        tokio::runtime::Handle::current()
+            .block_on(h.db.call(move |db| {
+                db.clear_pending_mobile_push()?;
+                db.set_workflow_push_transport(transport)
+            }))
+            .map_err(|_| FAILED)?;
     }
     // Preserve the active listener, credential generation, and any tunnel
     // leases. Unrelated edits in the saved document still require reload.
@@ -469,6 +532,8 @@ fn commit(h: &Host, actor: &Principal, local: bool, patch: &Value) -> Edit<()> {
     live.config.metadata_generation = next.metadata_generation;
     live.config.terminal_profiles = next.terminal_profiles;
     live.config.idle_runtime_cleanup = next.idle_runtime_cleanup;
+    live.config.mobile_push_delivery = next.mobile_push_delivery;
+    live.config.mobile_push_transport = next.mobile_push_transport;
     live.config.auto_archive_after_merge = next.auto_archive_after_merge;
     if live.usage != next.usage {
         h.replace_usage_service(next.usage.enabled);

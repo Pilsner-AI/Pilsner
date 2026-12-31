@@ -1,5 +1,5 @@
 import { useCallback, useState, type ReactElement } from "react";
-import { View } from "react-native";
+import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { ScheduleRow, type ScheduleRowPending } from "@/components/schedules/schedule-row";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -80,15 +80,18 @@ function SchedulesTableRow({
   const { id, serverId } = schedule;
   const mutations = useScheduleMutations({ serverId });
   const [pending, setPending] = useState<ScheduleRowPending>(NO_PENDING);
+  const [actionError, setActionError] = useState("");
 
   const runAction = useCallback(
     async (key: keyof ScheduleRowPending, action: () => Promise<void>): Promise<void> => {
       setPending((current) => ({ ...current, [key]: true }));
+      setActionError("");
       try {
         await action();
-      } catch {
-        // Mutations roll back their own optimistic cache writes on error and
-        // re-fetch on settle; surfacing per-row toasts here is out of scope.
+      } catch (error) {
+        if (schedule.target.type === "swarm") {
+          setActionError(error instanceof Error ? error.message : "The host could not complete this schedule action.");
+        }
       } finally {
         setPending((current) => {
           const next = { ...current };
@@ -97,7 +100,7 @@ function SchedulesTableRow({
         });
       }
     },
-    [],
+    [schedule.target.type],
   );
 
   const handleEdit = useCallback(() => {
@@ -133,26 +136,30 @@ function SchedulesTableRow({
   }, [runAction, mutations, id, schedule]);
 
   return (
-    <ScheduleRow
-      serverId={row.schedule.serverId}
-      schedule={schedule}
-      targetLabel={row.targetLabel}
-      provider={row.provider}
-      state={row.state}
-      serverName={row.serverName}
-      singleHost={row.singleHost}
-      isFirst={isFirst}
-      pending={pending}
-      onEdit={handleEdit}
-      onPause={handlePause}
-      onResume={handleResume}
-      onRunNow={handleRunNow}
-      onDelete={handleDelete}
-    />
+    <>
+      <ScheduleRow
+        serverId={row.schedule.serverId}
+        schedule={schedule}
+        targetLabel={row.targetLabel}
+        provider={row.provider}
+        state={row.state}
+        serverName={row.serverName}
+        singleHost={row.singleHost}
+        isFirst={isFirst}
+        pending={pending}
+        onEdit={handleEdit}
+        onPause={handlePause}
+        onResume={handleResume}
+        onRunNow={handleRunNow}
+        onDelete={handleDelete}
+      />
+      {actionError ? <Text accessibilityRole="alert" style={styles.actionError}>{actionError}</Text> : null}
+    </>
   );
 }
 
 const styles = StyleSheet.create((theme) => ({
+  actionError: { color: theme.colors.palette.red[300], padding: theme.spacing[3] },
   // Full-width list padding matching the History screen.
   listContentCompact: {
     paddingHorizontal: theme.spacing[3],

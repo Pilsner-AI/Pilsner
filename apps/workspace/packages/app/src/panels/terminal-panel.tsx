@@ -100,6 +100,8 @@ function TerminalPanel() {
   );
   invariant(target.kind === "terminal", "TerminalPanel requires terminal target");
 
+  const { label: terminalTitle } = useTerminalPanelDescriptor(target, { serverId, workspaceId });
+
   if (!workspaceDirectory) {
     return (
       <View style={CENTERED_PADDED_STYLE}>
@@ -113,6 +115,7 @@ function TerminalPanel() {
       serverId={serverId}
       cwd={workspaceDirectory}
       terminalId={target.terminalId}
+      terminalTitle={terminalTitle}
       isWorkspaceFocused={isWorkspaceFocused}
       isPaneFocused={isPaneFocused}
       onOpenFileExplorer={handleOpenFileExplorer}

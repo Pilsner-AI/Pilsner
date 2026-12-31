@@ -19,7 +19,8 @@ import type {
 import { schedulesQueryBaseKey } from "@/schedules/aggregated-schedules";
 import { useSessionStore } from "@/stores/session-store";
 
-export type CreateScheduleInput = Omit<CreateScheduleOptions, "requestId">;
+type WithoutRequest<T> = T extends unknown ? Omit<T, "requestId"> : never;
+export type CreateScheduleInput = WithoutRequest<CreateScheduleOptions>;
 export type UpdateScheduleInput = Omit<UpdateScheduleOptions, "requestId">;
 
 export interface UseScheduleMutationsResult {

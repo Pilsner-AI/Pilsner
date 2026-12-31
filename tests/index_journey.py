@@ -67,9 +67,11 @@ with tempfile.TemporaryDirectory(prefix="pilsner-index-") as directory:
     root = Path(directory)
     checkout = root / "repo"
     checkout.mkdir()
-    home = checkout / "local-daemon-data"
+    home = root / "local-daemon-data"
     home.mkdir(mode=0o700)
     (home / "exclude-me.txt").write_text("privateexclusionmarker\n")
+    if os.name == "posix":
+        (checkout / "private-link").symlink_to(home, target_is_directory=True)
     (checkout / "Orchard notes").mkdir()
     (checkout / "Orchard notes" / "orchard.txt").write_text("autumnsignal orchard note\n")
     (home / "config.json").write_text(json.dumps({
@@ -100,6 +102,7 @@ with tempfile.TemporaryDirectory(prefix="pilsner-index-") as directory:
         cli("daemon", "start")
         started = True
         endpoint = json.loads((home / "runtime/endpoint.json").read_text())
+        assert "overlaps private host state" in cli("workspace", "create", root, fail=True)
         first = cli("--key", "ws-first", "workspace", "create", checkout)["id"]
         second = cli("--key", "ws-second", "workspace", "create", checkout)["id"]
         assert first != second

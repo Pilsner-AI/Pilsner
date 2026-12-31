@@ -19,6 +19,7 @@ void testI18n;
 const {
   theme,
   startWorkspaceScriptMock,
+  waitForWorkspaceScriptMock,
   killTerminalMock,
   listTunnelProvidersMock,
   openWorkspaceScriptTunnelMock,
@@ -60,6 +61,7 @@ const {
       scriptName: "dev",
       error: null,
     })),
+    waitForWorkspaceScriptMock: vi.fn(),
     killTerminalMock: vi.fn(async () => ({
       terminalId: "terminal-script-1",
       success: true,
@@ -91,6 +93,9 @@ const {
     openedSubPagesMock: vi.fn((_id: string) => {}),
     sessionStateMock: {
       supportsTunnels: false,
+      supportsWait: false,
+      connectionEpoch: 0,
+      connected: true,
     },
   };
 });
@@ -122,7 +127,11 @@ vi.mock("@/constants/platform", () => ({
 }));
 
 vi.mock("@/runtime/host-runtime", () => ({
-  useHostRuntimeSnapshot: () => ({ activeConnection: null }),
+  useHostRuntimeSnapshot: () => ({
+    activeConnection: null,
+    connectionStatus: sessionStateMock.connected ? "online" : "offline",
+    connectionEpoch: sessionStateMock.connectionEpoch,
+  }),
 }));
 
 vi.mock("@/stores/session-store", () => ({
@@ -132,7 +141,7 @@ vi.mock("@/stores/session-store", () => ({
         string,
         {
           serverInfo?: {
-            features?: { tunnelProviders?: boolean; workspaceScriptTunnels?: boolean };
+            features?: { tunnelProviders?: boolean; workspaceScriptTunnels?: boolean; workspaceScriptWait?: boolean };
           };
           workspaces?: Map<string, unknown>;
         }
@@ -146,6 +155,7 @@ vi.mock("@/stores/session-store", () => ({
             features: {
               tunnelProviders: true,
               workspaceScriptTunnels: sessionStateMock.supportsTunnels,
+              workspaceScriptWait: sessionStateMock.supportsWait,
             },
           },
           workspaces: new Map(),
@@ -306,6 +316,7 @@ interface RenderScriptsOptions {
 const testToast = { show: () => () => {}, error: () => {}, copied: copiedToastMock };
 const scriptClient = {
   startWorkspaceScript: startWorkspaceScriptMock,
+  waitForWorkspaceScript: waitForWorkspaceScriptMock,
   stopWorkspaceScript: vi.fn().mockResolvedValue({ error: null }),
   killTerminal: killTerminalMock,
   listTunnelProviders: listTunnelProvidersMock,
@@ -439,6 +450,10 @@ describe("WorkspaceScriptsButton", () => {
     );
     document.body.innerHTML = "";
     sessionStateMock.supportsTunnels = false;
+    sessionStateMock.supportsWait = false;
+    sessionStateMock.connectionEpoch = 0;
+    sessionStateMock.connected = true;
+    waitForWorkspaceScriptMock.mockReset();
     openedSubPagesMock.mockClear();
     startWorkspaceScriptMock.mockClear();
     killTerminalMock.mockClear();
@@ -1041,5 +1056,88 @@ describe("WorkspaceScriptsButton", () => {
     await act(async () => {});
 
     expect(startWorkspaceScriptMock).toHaveBeenCalledWith("workspace-1", "dev");
+  });
+
+  it("checks the exact new terminal, then lets the user check the same run after a timeout", async () => {
+    sessionStateMock.supportsWait = true;
+    waitForWorkspaceScriptMock
+      .mockResolvedValueOnce({ result: { status: "timeout" } })
+      .mockResolvedValueOnce({ result: { status: "signaled", signal: "SIGTERM" } });
+    current = renderScripts([script({ scriptName: "dev", lifecycle: "stopped" })]);
+    const run = requireRow("dev").querySelector('[data-testid="workspace-scripts-start-dev"]');
+    expect(run).not.toBeNull();
+    await act(async () => fireEvent.click(run as HTMLElement));
+    expect(waitForWorkspaceScriptMock).toHaveBeenCalledTimes(1);
+    const target = {
+      workspaceId: "workspace-1",
+      scriptName: "dev",
+      terminalId: "terminal-script-1",
+      timeoutMs: 5000,
+    };
+    expect(waitForWorkspaceScriptMock).toHaveBeenCalledWith(target, expect.anything());
+    expect(requireRow("dev").textContent).toContain("Run did not finish during the wait.");
+    const check = requireRow("dev").querySelector('[data-testid="workspace-script-dev-check-result"]');
+    expect(check).not.toBeNull();
+    await act(async () => fireEvent.click(check as HTMLElement));
+    expect(waitForWorkspaceScriptMock).toHaveBeenNthCalledWith(2, target, expect.anything());
+    expect(requireRow("dev").textContent).toContain("Run stopped by signal SIGTERM.");
+    expect(startWorkspaceScriptMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not attribute a late result to a replacement run", async () => {
+    sessionStateMock.supportsWait = true;
+    let resolveOld!: (value: unknown) => void;
+    waitForWorkspaceScriptMock.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveOld = resolve;
+    }));
+    current = renderScripts([
+      script({ scriptName: "dev", lifecycle: "running", terminalId: "old-terminal" }),
+    ]);
+    const check = () => requireRow("dev").querySelector('[data-testid="workspace-script-dev-check-result"]')!;
+    await act(async () => fireEvent.click(check()));
+    await current.rerender([
+      script({ scriptName: "dev", lifecycle: "running", terminalId: "replacement-terminal" }),
+    ]);
+    waitForWorkspaceScriptMock.mockResolvedValueOnce({ result: { status: "pending" } });
+    await act(async () => fireEvent.click(check()));
+    await act(async () => resolveOld({ result: { status: "exited", exitCode: 42 } }));
+    expect(requireRow("dev").textContent).toContain("Run has not finished yet.");
+    expect(requireRow("dev").textContent).not.toContain("42");
+    expect(startWorkspaceScriptMock).not.toHaveBeenCalled();
+  });
+
+  it("discards a late result after reconnect and only checks again on request", async () => {
+    sessionStateMock.supportsWait = true;
+    let resolveOld!: (value: unknown) => void;
+    waitForWorkspaceScriptMock.mockImplementationOnce(() => new Promise((resolve) => {
+      resolveOld = resolve;
+    }));
+    const scripts = [
+      script({ scriptName: "dev", lifecycle: "running", terminalId: "terminal-script-1" }),
+    ];
+    current = renderScripts(scripts);
+    const check = () => requireRow("dev").querySelector('[data-testid="workspace-script-dev-check-result"]');
+    await act(async () => fireEvent.click(check()!));
+    sessionStateMock.connected = false;
+    await current.rerender(scripts);
+    expect(check()).toBeNull();
+    sessionStateMock.connected = true;
+    sessionStateMock.connectionEpoch += 1;
+    await current.rerender(scripts);
+    await act(async () => resolveOld({ result: { status: "exited", exitCode: 42 } }));
+    expect(requireRow("dev").textContent).not.toContain("42");
+    expect(waitForWorkspaceScriptMock).toHaveBeenCalledTimes(1);
+    expect(check()).not.toBeNull();
+    waitForWorkspaceScriptMock.mockResolvedValueOnce({
+      result: { status: "unavailable", reason: "olderWorker" },
+    });
+    await act(async () => fireEvent.click(check()!));
+    expect(requireRow("dev").textContent).toContain(
+      "This terminal worker does not support exact run results.",
+    );
+    sessionStateMock.supportsWait = false;
+    await current.rerender(scripts);
+    expect(requireRow("dev").textContent).not.toContain("exact run results");
+    expect(startWorkspaceScriptMock).not.toHaveBeenCalled();
   });
 });

@@ -1,3 +1,4 @@
+// Modified for Pilsner: advertise workflow review push support.
 import { AgentMessageSchema } from "./agent-message.js";
 import {
   AgentQueueCollection,
@@ -106,6 +107,10 @@ import {
   WorkspaceCollaborationPresenceUpdateRequestSchema,
   WorkspaceCollaborationSnapshotRequestSchema,
   WorkspaceCollaborationSnapshotResponseSchema,
+  WorkspacePairedDevicesListRequestSchema,
+  WorkspacePairedDevicesListResponseSchema,
+  WorkspacePairedDevicesChangeRequestSchema,
+  WorkspacePairedDevicesChangeResponseSchema,
   WorkspaceCollaborationSubscribeRequestSchema,
   WorkspaceCollaborationCommentCreateRequestSchema,
   WorkspaceCollaborationCommentCreateResponseSchema,
@@ -115,15 +120,98 @@ import {
   WorkspaceCollaborationInviteAcceptResponseSchema,
 } from "./collaboration.js";
 export * from "./collaboration.js";
+export const WorkflowAttentionItemSchema = z.object({
+  kind: z.enum(["swarmApproval", "swarmEvidence", "experimentReview"]),
+  workspaceId: z.string().min(1).max(256),
+  subjectId: z.string().min(1).max(256),
+  runId: z.string().min(1).max(256),
+  title: z.string().min(1).max(512),
+  count: z.number().int().positive(),
+  since: z.string().min(1).max(64),
+});
+export type WorkflowAttentionItem = z.infer<typeof WorkflowAttentionItemSchema>;
+export const WorkspaceWorkflowAttentionRequestSchema = z.object({
+  type: z.literal("workspace.workflow.attention.request"), requestId: z.string(),
+});
+export const WorkspaceWorkflowAttentionResponseSchema = z.object({
+  type: z.literal("workspace.workflow.attention.response"),
+  payload: z.object({
+    requestId: z.string(), serverId: z.string().min(1),
+    items: z.array(WorkflowAttentionItemSchema).max(100), hasMore: z.boolean(),
+  }),
+});
 import {
   WorkspaceSwarmListRequestSchema,
   WorkspaceSwarmListResponseSchema,
   WorkspaceSwarmCreateRequestSchema,
   WorkspaceSwarmCreateResponseSchema,
+  WorkspaceSwarmDraftRequestSchema,
+  WorkspaceSwarmDraftResponseSchema,
   WorkspaceSwarmControlRequestSchema,
   WorkspaceSwarmControlResponseSchema,
+  WorkspaceSwarmInspectRequestSchema,
+  WorkspaceSwarmInspectResponseSchema,
+  WorkspaceSwarmHandoffsRequestSchema,
+  WorkspaceSwarmHandoffsResponseSchema,
+  WorkspaceSwarmPolicyUpdateRequestSchema,
+  WorkspaceSwarmPolicyUpdateResponseSchema,
+  WorkspaceSwarmApprovalDecideRequestSchema,
+  WorkspaceSwarmApprovalDecideResponseSchema,
+  WorkspaceSwarmNodeRequestSchema,
+  WorkspaceSwarmNodeResponseSchema,
+  WorkspaceSwarmHubTargetRequestSchema,
+  WorkspaceSwarmMeasurementsRequestSchema,
+  WorkspaceSwarmHubTargetResponseSchema,
+  WorkspaceSwarmMeasurementsResponseSchema,
+  WorkspaceSwarmAgentsRequestSchema,
+  WorkspaceSwarmAgentsResponseSchema,
+  WorkspaceSwarmDestinationsRequestSchema,
+  WorkspaceSwarmDestinationsResponseSchema,
+  ManagedResearchDestinationsRequestSchema,
+  ManagedResearchDestinationsResponseSchema,
+  ManagedResearchCatalogRequestSchema,
+  ManagedResearchCatalogResponseSchema,
+  ManageResearchOfferRequestSchema,
+  ManageResearchOfferResponseSchema,
+  ManageHubResearchOfferRequestSchema,
+  ManageHubResearchOfferResponseSchema,
+  ManagedHubTargetRequestSchema,
+  ManagedHubTargetResponseSchema,
 } from "./swarm.js";
 export * from "./swarm.js";
+import {
+  WorkspaceExperimentListRequestSchema, WorkspaceExperimentListResponseSchema,
+  WorkspaceExperimentCreateRequestSchema, WorkspaceExperimentCreateResponseSchema,
+  WorkspaceExperimentInspectRequestSchema, WorkspaceExperimentInspectResponseSchema,
+  WorkspaceExperimentControlRequestSchema, WorkspaceExperimentControlResponseSchema,
+  WorkspaceExperimentDecisionRequestSchema, WorkspaceExperimentDecisionResponseSchema,
+  WorkspaceExperimentAddToSwarmRequestSchema, WorkspaceExperimentAddToSwarmResponseSchema,
+  WorkspaceExperimentMetricRecordRequestSchema, WorkspaceExperimentMetricRecordResponseSchema,
+  WorkspaceExperimentArtifactRecordRequestSchema, WorkspaceExperimentArtifactRecordResponseSchema,
+} from "./experiment.js";
+export * from "./experiment.js";
+import {
+  WorkspaceMemoryCreateRequestSchema, WorkspaceMemoryCreateResponseSchema,
+  WorkspaceMemorySearchRequestSchema, WorkspaceMemorySearchResponseSchema,
+  WorkspaceMemoryPromoteRequestSchema, WorkspaceMemoryPromoteResponseSchema,
+  WorkspaceMemoryDeleteRequestSchema, WorkspaceMemoryDeleteResponseSchema,
+  WorkspaceMemoryCompactRequestSchema, WorkspaceMemoryCompactResponseSchema,
+  WorkspaceMemoryAccessRequestSchema, WorkspaceMemoryAccessResponseSchema,
+  SharedMemoryAccessRequestSchema, SharedMemoryAccessResponseSchema,
+  SharedMemorySearchRequestSchema, SharedMemorySearchResponseSchema,
+  SharedMemoryExportRequestSchema, SharedMemoryExportResponseSchema,
+  WorkspaceMemoryExportRequestSchema, WorkspaceMemoryExportResponseSchema,
+  WorkspaceMemoryRetentionPreviewRequestSchema, WorkspaceMemoryRetentionPreviewResponseSchema,
+  WorkspaceMemoryRetentionApplyRequestSchema, WorkspaceMemoryRetentionApplyResponseSchema,
+} from "./memory.js";
+export * from "./memory.js";
+import { WorkspaceAgentGraphMessagesListRequestSchema, WorkspaceAgentGraphMessagesListResponseSchema, WorkspaceAgentGraphMessageSendRequestSchema, WorkspaceAgentGraphMessageSendResponseSchema, WorkspaceAgentGraphSubscribeRequestSchema, WorkspaceAgentGraphSubscribeResponseSchema, WorkspaceAgentGraphUpdateSchema, WorkspaceAgentGraphClosedSchema } from "./agent-graph.js";
+export * from "./agent-graph.js";
+import { CapabilityPackagesListRequestSchema, CapabilityPackagesListResponseSchema, CapabilityPackageInstallRequestSchema, CapabilityPackageInstallResponseSchema, CapabilityPackageEnableRequestSchema, CapabilityPackageEnableResponseSchema, CapabilityPackageLockGetRequestSchema, CapabilityPackageLockGetResponseSchema, CapabilityPackageLockWriteRequestSchema, CapabilityPackageLockWriteResponseSchema, CapabilityPackageRollbackRequestSchema, CapabilityPackageRollbackResponseSchema } from "./capability-package.js";
+import { PythonPackageRequestSchema, PythonPackageResponseSchema } from "./capability-package.js";
+import { WorkspacePackageInventoryRequestSchema, WorkspacePackageInventoryResponseSchema } from "./capability-package.js";
+import { CapabilityPackageSignersRequestSchema, CapabilityPackageSignersResponseSchema } from "./capability-package.js";
+export * from "./capability-package.js";
 import { defineSyncCollectionSchemas } from "./sync/schemas.js";
 import { TerminalActivitySchema } from "./terminal-activity.js";
 import { CLIENT_CAPS } from "./client-capabilities.js";
@@ -154,6 +242,10 @@ import {
   ScheduleListRequestSchema,
   ScheduleInspectRequestSchema,
   ScheduleLogsRequestSchema,
+  ScheduleHubGetRequestSchema,
+  ScheduleHubSetRequestSchema,
+  ScheduleSwarmHubGetRequestSchema,
+  ScheduleSwarmHubSetRequestSchema,
   SchedulePauseRequestSchema,
   ScheduleResumeRequestSchema,
   ScheduleDeleteRequestSchema,
@@ -163,6 +255,10 @@ import {
   ScheduleListResponseSchema,
   ScheduleInspectResponseSchema,
   ScheduleLogsResponseSchema,
+  ScheduleHubGetResponseSchema,
+  ScheduleHubSetResponseSchema,
+  ScheduleSwarmHubGetResponseSchema,
+  ScheduleSwarmHubSetResponseSchema,
   SchedulePauseResponseSchema,
   ScheduleResumeResponseSchema,
   ScheduleDeleteResponseSchema,
@@ -327,6 +423,17 @@ const MutableRelayConfigSchema = z
   })
   .passthrough();
 
+const MobilePushModeSchema = z.enum(["off", "socket", "expo"]);
+const MobilePushSummarySchema = z.object({
+  devices: z.number().int().nonnegative(),
+  pending: z.number().int().nonnegative(),
+  receipts: z.number().int().nonnegative(),
+  handedOff: z.number().int().nonnegative(),
+  accepted: z.number().int().nonnegative(),
+  failed: z.number().int().nonnegative(),
+  lastError: z.string().max(64).nullable(),
+});
+
 export const MutableDaemonConfigSchema = z
   .object({
     // COMPAT(relayConfig): added in v0.2.6, remove after 2027-01-31 when old daemons are unsupported.
@@ -367,6 +474,12 @@ export const MutableDaemonConfigSchema = z
     // COMPAT(idleRuntimeCleanupSetting): added in v0.13.0, keep optional while old daemons are supported.
     // Persisted host-wide value, applied live by the daemon.
     idleRuntimeCleanup: z.boolean().optional(),
+    mobilePush: z.object({
+      mode: MobilePushModeSchema,
+      // Presence advertises support. Older hosts accept only the original mode field.
+      providerReceipts: z.boolean().optional(),
+      status: MobilePushSummarySchema.nullable(),
+    }).optional(),
     // COMPAT(restartRecovery): added in v0.14.0, keep optional for older hosts.
     resumeOnStartup: z.boolean().optional(),
     resumePrompt: z.string().optional(),
@@ -400,6 +513,7 @@ export const MutableDaemonConfigPatchSchema = z
     autoArchiveAfterMerge: z.boolean().optional(),
     enableTerminalAgentHooks: z.boolean().optional(),
     idleRuntimeCleanup: z.boolean().optional(),
+    mobilePush: z.object({ mode: MobilePushModeSchema, providerReceipts: z.boolean().optional() }).optional(),
     resumeOnStartup: z.boolean().optional(),
     resumePrompt: z.string().optional(),
     appendSystemPrompt: z.string().optional(),
@@ -1821,6 +1935,32 @@ export const DaemonGetPairingOfferRequestSchema = z.object({
   requestId: z.string(),
 });
 
+const InteractPairingFields = z.object({
+  requestId: z.string(),
+  serverId: z.string().min(1),
+  scope: z.literal("interact"),
+});
+const InteractPairingReviewFields = InteractPairingFields.extend({ reviewId: z.string().min(1) });
+const InteractPairingTimedFields = InteractPairingReviewFields.extend({
+  expiresInMs: z.number().int().positive().max(600_000),
+});
+export const DaemonInteractPairingReviewRequestSchema = InteractPairingFields.extend({
+  type: z.literal("daemon.interact_pairing.review.request"),
+});
+export const DaemonInteractPairingCreateRequestSchema = InteractPairingReviewFields.extend({
+  type: z.literal("daemon.interact_pairing.create.request"),
+});
+export const DaemonInteractPairingReviewResponseSchema = z.object({
+  type: z.literal("daemon.interact_pairing.review.response"),
+  payload: InteractPairingTimedFields.extend({ relayOrigin: z.string().min(1) }),
+});
+export const DaemonInteractPairingCreateResponseSchema = z.object({
+  type: z.literal("daemon.interact_pairing.create.response"),
+  payload: InteractPairingTimedFields.extend({
+    invitation: z.string().max(4096).regex(/^pilsner-invite-v1\.[A-Za-z0-9_-]+$/),
+  }),
+});
+
 export const DaemonConfigReloadRequestSchema = z.object({
   type: z.literal("daemon.config.reload.request"),
   requestId: z.string(),
@@ -2657,6 +2797,11 @@ export const AgentRewindResponseMessageSchema = z.object({
 
 export const AgentProviderSwitchRequestSchema = z.object({
   type: z.literal("agent.provider.switch.request"),
+  expectedOrigin: z.object({
+    provider: AgentProviderSchema,
+    workspaceId: z.string().min(1),
+    cwd: z.string().min(1),
+  }).optional(),
   requestId: z.string(),
   agentId: z.string(),
   provider: AgentProviderSchema,
@@ -3699,6 +3844,11 @@ export const FileUploadRequestSchema = z.object({
   requestId: z.string(),
 });
 
+export const FileUploadCancelSchema = z.object({
+  type: z.literal("file.upload.cancel"),
+  requestId: z.string().min(1).max(255),
+});
+
 export const ClearAgentAttentionMessageSchema = z.object({
   type: z.literal("clear_agent_attention"),
   agentId: z.union([z.string(), z.array(z.string())]),
@@ -3837,6 +3987,7 @@ export const RenameTerminalRequestSchema = z.object({
 
 export const StartWorkspaceScriptRequestSchema = z.object({
   type: z.literal("start_workspace_script_request"),
+  idempotencyKey: z.string().min(1).max(256).optional(),
   workspaceId: z.string(),
   scriptName: z.string(),
   requestId: z.string(),
@@ -3850,10 +4001,79 @@ export const WorkspaceScriptListRequestSchema = z.object({
 
 export const WorkspaceScriptStartRequestSchema = z.object({
   type: z.literal("workspace.script.start.request"),
+  idempotencyKey: z.string().min(1).max(256).optional(),
   workspaceId: z.string(),
   scriptName: z.string(),
   requestId: z.string(),
 });
+
+const WorkspaceScriptRunIdentitySchema = z.object({
+  workspaceId: z.string(),
+  scriptName: z.string(),
+  terminalId: z.uuid(),
+});
+
+export const WorkspaceScriptWaitRequestSchema = WorkspaceScriptRunIdentitySchema.extend({
+  type: z.literal("workspace.script.wait.request"),
+  requestId: z.string(),
+  timeoutMs: z.number().int().min(0).max(5_000).optional(),
+});
+
+export const EditorSourceLocationSchema = z.object({
+  path: z.string().min(1).max(4096)
+    .regex(/^(?:(?!\.{1,2}\/)[^\\/:\x00-\x1f\x7f-\x9f]+\/)*[^\\/:\x00-\x1f\x7f-\x9f]+\.rs$/),
+  line: z.number().int().min(1).max(0xffffffff),
+});
+
+const WorkspaceEditorActionIdentitySchema = z.object({
+  requestId: z.string().min(1).max(128),
+  workspaceId: z.string().min(1).max(256),
+  path: z.string().min(1).max(4096),
+  action: z.discriminatedUnion("kind", [
+    z.object({
+      kind: z.literal("hover"),
+      line: z.number().int().min(0).max(0xffffffff),
+      column: z.number().int().min(0).max(0xffffffff),
+    }),
+    z.object({ kind: z.literal("debugNative"), revision: z.string().regex(/^sha256:[a-f0-9]{64}$/) }),
+    z.object({ kind: z.literal("debugNativeLine"), revision: z.string().regex(/^sha256:[a-f0-9]{64}$/) }),
+    z.object({
+      kind: z.literal("debugNativeBreakpoint"),
+      revision: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+      source: EditorSourceLocationSchema,
+    }),
+  ]),
+});
+
+export const WorkspaceEditorActionRequestSchema = WorkspaceEditorActionIdentitySchema
+  .extend({ type: z.literal("workspace.editor.action.request") });
+
+const FolderWorkspaceId = z.string().min(1).max(256);
+const FolderWorkspacePath = z.string().min(1).max(4096);
+const FolderWorkspaceTitle = z.string().min(1).max(256);
+const FolderWorkspaceOperationSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("create"), cwd: z.string().min(1).max(8192), title: FolderWorkspaceTitle.optional(), key: z.uuid() }),
+  z.object({ kind: z.literal("list"), archived: z.boolean() }),
+  z.object({ kind: z.literal("rename"), workspaceId: FolderWorkspaceId, title: FolderWorkspaceTitle }),
+  z.object({ kind: z.literal("archive"), workspaceId: FolderWorkspaceId }),
+  z.object({ kind: z.literal("restore"), workspaceId: FolderWorkspaceId }),
+  z.object({ kind: z.literal("files"), workspaceId: FolderWorkspaceId, path: FolderWorkspacePath }),
+  z.object({ kind: z.literal("read"), workspaceId: FolderWorkspaceId, path: FolderWorkspacePath }),
+]);
+export const FolderWorkspaceRequestSchema = z.object({
+  type: z.literal("workspace.folder.request"),
+  requestId: z.string().min(1).max(128),
+  operation: FolderWorkspaceOperationSchema,
+});
+const FolderWorkspaceSchema = z.object({
+  id: FolderWorkspaceId,
+  cwd: z.string().min(1).max(8192),
+  name: z.string().min(1).max(256),
+  archived: z.boolean(),
+  archivedAt: z.string().nullable(),
+});
+export type FolderWorkspace = z.infer<typeof FolderWorkspaceSchema>;
+export type FolderWorkspaceOperation = z.infer<typeof FolderWorkspaceOperationSchema>;
 
 export const WorkspaceScriptStopRequestSchema = z.object({
   type: z.literal("workspace.script.stop.request"),
@@ -4080,6 +4300,8 @@ export const SubscriptionReleaseResponseSchema = z.object({
 
 export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceCollaborationSnapshotRequestSchema,
+  WorkspacePairedDevicesListRequestSchema,
+  WorkspacePairedDevicesChangeRequestSchema,
   WorkspaceCollaborationSubscribeRequestSchema,
   WorkspaceCollaborationInviteCreateRequestSchema,
   WorkspaceCollaborationMembershipUpdateRequestSchema,
@@ -4089,9 +4311,56 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceCollaborationCommentCreateRequestSchema,
   WorkspaceCollaborationCommentsListRequestSchema,
   WorkspaceCollaborationInviteAcceptRequestSchema,
+  WorkspaceWorkflowAttentionRequestSchema,
   WorkspaceSwarmListRequestSchema,
   WorkspaceSwarmCreateRequestSchema,
   WorkspaceSwarmControlRequestSchema,
+  WorkspaceSwarmInspectRequestSchema,
+  WorkspaceSwarmHandoffsRequestSchema,
+  WorkspaceSwarmPolicyUpdateRequestSchema,
+  WorkspaceSwarmApprovalDecideRequestSchema,
+  WorkspaceSwarmNodeRequestSchema,
+  WorkspaceSwarmHubTargetRequestSchema,
+  WorkspaceSwarmMeasurementsRequestSchema,
+  WorkspaceSwarmAgentsRequestSchema,
+  WorkspaceSwarmDestinationsRequestSchema,
+  ManagedResearchDestinationsRequestSchema,
+  ManagedResearchCatalogRequestSchema,
+  ManageResearchOfferRequestSchema,
+  ManageHubResearchOfferRequestSchema,
+  ManagedHubTargetRequestSchema,
+  WorkspaceExperimentListRequestSchema,
+  WorkspaceExperimentCreateRequestSchema,
+  WorkspaceExperimentInspectRequestSchema,
+  WorkspaceExperimentControlRequestSchema,
+  WorkspaceExperimentDecisionRequestSchema,
+  WorkspaceExperimentAddToSwarmRequestSchema,
+  WorkspaceExperimentMetricRecordRequestSchema,
+  WorkspaceExperimentArtifactRecordRequestSchema,
+  WorkspaceMemoryCreateRequestSchema,
+  WorkspaceMemorySearchRequestSchema,
+  WorkspaceMemoryPromoteRequestSchema,
+  WorkspaceMemoryDeleteRequestSchema,
+  WorkspaceMemoryCompactRequestSchema,
+  WorkspaceMemoryAccessRequestSchema,
+  SharedMemoryAccessRequestSchema,
+  SharedMemorySearchRequestSchema,
+  SharedMemoryExportRequestSchema,
+  WorkspaceMemoryExportRequestSchema,
+  WorkspaceMemoryRetentionPreviewRequestSchema,
+  WorkspaceMemoryRetentionApplyRequestSchema,
+  WorkspaceAgentGraphMessagesListRequestSchema,
+  WorkspaceAgentGraphMessageSendRequestSchema,
+  WorkspaceAgentGraphSubscribeRequestSchema,
+  CapabilityPackagesListRequestSchema,
+  WorkspacePackageInventoryRequestSchema,
+  CapabilityPackageInstallRequestSchema,
+  CapabilityPackageEnableRequestSchema,
+  CapabilityPackageLockGetRequestSchema,
+  CapabilityPackageLockWriteRequestSchema,
+  CapabilityPackageRollbackRequestSchema,
+  PythonPackageRequestSchema,
+  CapabilityPackageSignersRequestSchema,
   DaemonClientsListRequestSchema,
   HostsListRequestSchema,
   HostsProbeRequestSchema,
@@ -4158,6 +4427,8 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   DaemonGetStatusRequestSchema,
   DaemonTailscaleSetRequestSchema,
   DaemonGetPairingOfferRequestSchema,
+  DaemonInteractPairingReviewRequestSchema,
+  DaemonInteractPairingCreateRequestSchema,
   DaemonConfigReloadRequestSchema,
   DaemonAuthPasswordSetRequestSchema,
   HubManagementDaemonConnectRequestSchema,
@@ -4308,6 +4579,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ProjectIconGetRequestSchema,
   FileDownloadTokenRequestSchema,
   FileUploadRequestSchema,
+  FileUploadCancelSchema,
   ClearAgentAttentionMessageSchema,
   ClientHeartbeatMessageSchema,
   PingMessageSchema,
@@ -4322,6 +4594,9 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   StartWorkspaceScriptRequestSchema,
   WorkspaceScriptListRequestSchema,
   WorkspaceScriptStartRequestSchema,
+  WorkspaceScriptWaitRequestSchema,
+  WorkspaceEditorActionRequestSchema,
+  FolderWorkspaceRequestSchema,
   WorkspaceScriptStopRequestSchema,
   WorkspaceScriptTunnelOpenRequestSchema,
   WorkspaceScriptTunnelCloseRequestSchema,
@@ -4344,6 +4619,10 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   SpeechLocalModelsDeleteRequestSchema,
   ScheduleInspectRequestSchema,
   ScheduleLogsRequestSchema,
+  ScheduleHubGetRequestSchema,
+  ScheduleHubSetRequestSchema,
+  ScheduleSwarmHubGetRequestSchema,
+  ScheduleSwarmHubSetRequestSchema,
   SchedulePauseRequestSchema,
   ScheduleResumeRequestSchema,
   ScheduleDeleteRequestSchema,
@@ -4354,6 +4633,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   LoopInspectRequestSchema,
   LoopLogsRequestSchema,
   LoopStopRequestSchema,
+  WorkspaceSwarmDraftRequestSchema,
 ]);
 
 export type SessionInboundMessage = z.infer<typeof SessionInboundMessageSchema>;
@@ -4528,6 +4808,25 @@ export const ServerInfoStatusPayloadSchema = z
     passwordConfigured: z.boolean().optional(),
     passwordManagedByEnv: z.boolean().optional(),
     localCredentialAuth: z.boolean().optional(),
+    pairedSwarmRunCreation: z.number().int().optional(),
+    pairedSwarmDraftCreation: z.number().int().optional(),
+    pairedSharedMemory: z.number().int().optional(),
+    pairedPackageInventory: z.number().int().optional(),
+    pairedSwarmHandoffs: z.number().int().optional(),
+    pairedSwarmMeasurements: z.number().int().optional(),
+    swarmHubMeasurements: z.number().int().optional(),
+    pairedHubMeasurements: z.number().int().optional(),
+    workflowAttention: z.number().int().optional(),
+    pairedSwarmAgents: z.number().int().optional(),
+    managedSwarmDestinations: z.number().int().optional(),
+    managedResearchDestinations: z.number().int().optional(),
+    managedResearchOffer: z.number().int().optional(),
+    managedHubResearchSource: z.number().int().optional(),
+    managedHubResearchOffer: z.number().int().optional(),
+    managedSwarmOffers: z.number().int().optional(),
+    hubExperimentPickup: z.literal(1).optional(),
+    swarmSchedules: z.number().int().optional(),
+    swarmHubSchedules: z.number().int().optional(),
     capabilities: ServerCapabilitiesFromUnknownSchema.optional(),
     // COMPAT(providersSnapshot): added in v0.1.48, remove gating when all clients use snapshot
     features: z
@@ -4552,6 +4851,8 @@ export const ServerInfoStatusPayloadSchema = z
         // Pilsner extension. Browser clients can fetch canonical pages for the Rust worker.
         pilsnerProjection: z.boolean().optional(),
         pilsnerHeartbeatSummaries: z.boolean().optional(),
+        experimentSchedules: z.boolean().optional(),
+        experimentBunEvaluator: z.boolean().optional(),
         pilsnerGraphicalQuestions: z.boolean().optional(),
         providersSnapshot: z.boolean().optional(),
         connectedHosts: z.boolean().optional(),
@@ -4619,6 +4920,8 @@ export const ServerInfoStatusPayloadSchema = z
         daemonPasswordManagement: z.boolean().optional(),
         // Pilsner extension: local owner can create a one-use CLI invitation.
         pilsnerPairingInvitations: z.boolean().optional(),
+        pilsnerInteractPairing: z.boolean().optional(),
+        pairedWorkspaceMembership: z.boolean().optional(),
         // Pilsner extension: the host applies UTF-8 byte limits and text restrictions.
         pilsnerPasswordRules: z.boolean().optional(),
         // COMPAT(speechSettings): added in v0.12.0, remove gate after 2027-04-18.
@@ -4627,6 +4930,9 @@ export const ServerInfoStatusPayloadSchema = z
         relayConfig: z.boolean().optional(),
         // COMPAT(pushTokenRevocation): added in v0.3.2, remove gate after 2027-02-10.
         pushTokenRevocation: z.boolean().optional(),
+        pilsnerNativePushTokens: z.boolean().optional(),
+        pilsnerWorkflowReviewPush: z.boolean().optional(),
+        workspaceAgentGraphLive: z.boolean().optional(),
         // COMPAT(pushNotificationPreferences): added in v0.18.0, remove gate after 2027-06-01.
         pushNotificationPreferences: z.boolean().optional(),
         // COMPAT(plugins): added in v0.3.0, remove gate after 2027-08-07.
@@ -4701,6 +5007,7 @@ export const ServerInfoStatusPayloadSchema = z
         timelineRewindOperations: z.boolean().optional(),
         // COMPAT(providerSwitching): added in v0.18.0, remove gate after 2027-05-25.
         providerSwitching: z.boolean().optional(),
+        providerSwitchOrigin: z.boolean().optional(),
         // COMPAT(agentTimelinePromptIndex): added in v0.2.X, drop the gate when floor >= v0.2.X.
         agentTimelinePromptIndex: z.boolean().optional(),
         // COMPAT(agentHistorySearch): added in v0.3.0, remove gate after 2027-02-07.
@@ -4728,6 +5035,7 @@ export const ServerInfoStatusPayloadSchema = z
         workspaceFileEditing: z.boolean().optional(),
         // COMPAT(fileByteWrites): added in v0.13.0, remove gate after 2027-04-20.
         fileByteWrites: z.boolean().optional(),
+        fileUploadCancel: z.boolean().optional(),
         // COMPAT(providerUsageList): added in v0.1.98, drop the gate when daemon floor >= v0.1.98.
         providerUsageList: z.boolean().optional(),
         // COMPAT(agentDetach): added in v0.1.98, remove gate after 2026-12-19 once daemon floor >= v0.1.98.
@@ -4835,6 +5143,12 @@ export const ServerInfoStatusPayloadSchema = z
         stableProjectIdentity: z.boolean().optional(),
         // COMPAT(workspaceScriptManagement): added in v0.1.105, remove gate after 2027-01-10.
         workspaceScriptManagement: z.boolean().optional(),
+        workspaceScriptWait: z.boolean().optional(),
+        pilsnerEditorHover: z.boolean().optional(),
+        pilsnerFolderWorkspaces: z.boolean().optional(),
+        pilsnerEditorNativeDebug: z.boolean().optional(),
+        pilsnerEditorNativeSourceStep: z.boolean().optional(),
+        pilsnerEditorNativeSourceBreakpoint: z.boolean().optional(),
         // COMPAT(projectCustomIcon): added in v0.2.0, remove after 2027-01-20.
         projectCustomIcon: z.boolean().optional(),
         // COMPAT(fsEntryOps): added in v0.3.0, remove gate after 2027-02-08.
@@ -5764,6 +6078,93 @@ export const WorkspaceScriptStartResponseMessageSchema = z.object({
   type: z.literal("workspace.script.start.response"),
   payload: WorkspaceScriptOperationPayloadSchema,
 });
+
+export const WorkspaceScriptRunResultSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("pending") }),
+  z.object({ status: z.literal("timeout") }),
+  z.object({ status: z.literal("exited"), exitCode: z.number().int() }),
+  z.object({ status: z.literal("signaled"), signal: z.string().min(1) }),
+  z.object({
+    status: z.literal("unavailable"),
+    reason: z.enum(["notFound", "waitFailed", "workerUnavailable", "olderWorker"]),
+  }),
+]);
+
+export const WorkspaceScriptWaitResponseMessageSchema = z.object({
+  type: z.literal("workspace.script.wait.response"),
+  payload: WorkspaceScriptRunIdentitySchema.extend({
+    requestId: z.string(),
+    result: WorkspaceScriptRunResultSchema,
+  }),
+});
+
+export const WorkspaceEditorActionResponseSchema = z.object({
+  type: z.literal("workspace.editor.action.response"),
+  payload: WorkspaceEditorActionIdentitySchema.extend({
+    result: z.discriminatedUnion("status", [
+      z.object({ status: z.literal("hover"), text: z.string().max(8192).nullable() }),
+      z.object({
+        status: z.literal("debugged"),
+        entry: z.string().regex(/^0x[\da-f]{1,16}$/),
+        stepped: z.string().regex(/^0x[\da-f]{1,16}$/),
+        step: z.enum([
+          "instruction", "sourceLine", "sourceBoundary", "breakpointHit", "breakpointLimit",
+          "breakpointExited", "breakpointInterrupted", "breakpointUnmapped",
+        ]).optional(),
+        locations: z.object({
+          entry: EditorSourceLocationSchema.optional(),
+          stepped: EditorSourceLocationSchema.optional(),
+        }).optional(),
+        exit: z.discriminatedUnion("kind", [
+          z.object({ kind: z.literal("exited"), code: z.number().int().min(0).max(255) }),
+          z.object({ kind: z.literal("signaled"), code: z.number().int().min(1).max(64) }),
+          z.object({ kind: z.literal("replacedExecutable") }),
+        ]),
+        output: z.string().max(8192),
+        registers: z.array(z.object({
+          name: z.enum(["rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9",
+            "r10", "r11", "r12", "r13", "r14", "r15", "rip"]),
+          entry: z.string().regex(/^0x[0-9a-f]{16}$/),
+          stepped: z.string().regex(/^0x[0-9a-f]{16}$/),
+        })).length(17).optional(),
+      }),
+      // The compiled validator only dispatches literal discriminator values.
+      z.object({ status: z.literal("unavailable") }),
+      z.object({ status: z.literal("denied") }),
+      z.object({ status: z.literal("invalidFile") }),
+      z.object({ status: z.literal("busy") }),
+      z.object({ status: z.literal("timedOut") }),
+      z.object({ status: z.literal("failed") }),
+    ]),
+  }),
+});
+
+export type WorkspaceEditorActionRequest = z.infer<typeof WorkspaceEditorActionRequestSchema>;
+export type WorkspaceEditorActionResult = z.infer<typeof WorkspaceEditorActionResponseSchema>["payload"]["result"];
+
+export const FolderWorkspaceResponseSchema = z.object({
+  type: z.literal("workspace.folder.response"),
+  payload: z.object({
+    requestId: z.string().min(1).max(128),
+    result: z.discriminatedUnion("kind", [
+      z.object({ kind: z.literal("workspace"), workspace: FolderWorkspaceSchema }),
+      z.object({ kind: z.literal("list"), workspaces: z.array(FolderWorkspaceSchema).max(256) }),
+      z.object({
+        kind: z.literal("files"), workspaceId: FolderWorkspaceId, path: FolderWorkspacePath,
+        entries: z.array(z.object({
+          name: z.string().min(1).max(4096),
+          kind: z.enum(["directory", "file", "symlink", "other"]),
+        })).max(512),
+        truncated: z.boolean(),
+      }),
+      z.object({
+        kind: z.literal("read"), workspaceId: FolderWorkspaceId, path: FolderWorkspacePath,
+        text: z.string().max(65536).nullable(),
+      }),
+    ]),
+  }),
+});
+export type FolderWorkspaceResult = z.infer<typeof FolderWorkspaceResponseSchema>["payload"]["result"];
 
 export const WorkspaceScriptStopResponseMessageSchema = z.object({
   type: z.literal("workspace.script.stop.response"),
@@ -8634,6 +9035,8 @@ export const AgentSkillsImportLegacySelectionResponseSchema = z.object({
 
 export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceCollaborationSnapshotResponseSchema,
+  WorkspacePairedDevicesListResponseSchema,
+  WorkspacePairedDevicesChangeResponseSchema,
   WorkspaceCollaborationChangedSchema,
   WorkspaceCollaborationInviteCreateResponseSchema,
   WorkspaceCollaborationMembershipResponseSchema,
@@ -8645,6 +9048,45 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceSwarmListResponseSchema,
   WorkspaceSwarmCreateResponseSchema,
   WorkspaceSwarmControlResponseSchema,
+  WorkspaceSwarmInspectResponseSchema,
+  WorkspaceSwarmHandoffsResponseSchema,
+  WorkspaceSwarmPolicyUpdateResponseSchema,
+  WorkspaceSwarmApprovalDecideResponseSchema,
+  WorkspaceSwarmNodeResponseSchema,
+  WorkspaceExperimentListResponseSchema,
+  WorkspaceExperimentCreateResponseSchema,
+  WorkspaceExperimentInspectResponseSchema,
+  WorkspaceExperimentControlResponseSchema,
+  WorkspaceExperimentDecisionResponseSchema,
+  WorkspaceExperimentAddToSwarmResponseSchema,
+  WorkspaceExperimentMetricRecordResponseSchema,
+  WorkspaceExperimentArtifactRecordResponseSchema,
+  WorkspaceMemoryCreateResponseSchema,
+  WorkspaceMemorySearchResponseSchema,
+  WorkspaceMemoryPromoteResponseSchema,
+  WorkspaceMemoryDeleteResponseSchema,
+  WorkspaceMemoryCompactResponseSchema,
+  WorkspaceMemoryAccessResponseSchema,
+  SharedMemoryAccessResponseSchema,
+  SharedMemorySearchResponseSchema,
+  SharedMemoryExportResponseSchema,
+  WorkspaceMemoryExportResponseSchema,
+  WorkspaceMemoryRetentionPreviewResponseSchema,
+  WorkspaceMemoryRetentionApplyResponseSchema,
+  WorkspaceAgentGraphMessagesListResponseSchema,
+  WorkspaceAgentGraphMessageSendResponseSchema,
+  WorkspaceAgentGraphSubscribeResponseSchema,
+  WorkspaceAgentGraphUpdateSchema,
+  WorkspaceAgentGraphClosedSchema,
+  CapabilityPackagesListResponseSchema,
+  WorkspacePackageInventoryResponseSchema,
+  CapabilityPackageInstallResponseSchema,
+  CapabilityPackageEnableResponseSchema,
+  CapabilityPackageLockGetResponseSchema,
+  CapabilityPackageLockWriteResponseSchema,
+  CapabilityPackageRollbackResponseSchema,
+  PythonPackageResponseSchema,
+  CapabilityPackageSignersResponseSchema,
   DaemonClientsListResponseSchema,
   DaemonClientsChangedSchema,
   HostsListResponseSchema,
@@ -8790,6 +9232,8 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   DaemonGetStatusResponseSchema,
   DaemonTailscaleSetResponseSchema,
   DaemonGetPairingOfferResponseSchema,
+  DaemonInteractPairingReviewResponseSchema,
+  DaemonInteractPairingCreateResponseSchema,
   DaemonConfigReloadResponseSchema,
   DaemonAuthPasswordSetResponseSchema,
   HubManagementDaemonConnectResponseSchema,
@@ -8921,6 +9365,10 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   SpeechLocalModelsDeleteResponseSchema,
   ScheduleInspectResponseSchema,
   ScheduleLogsResponseSchema,
+  ScheduleHubGetResponseSchema,
+  ScheduleHubSetResponseSchema,
+  ScheduleSwarmHubGetResponseSchema,
+  ScheduleSwarmHubSetResponseSchema,
   SchedulePauseResponseSchema,
   ScheduleResumeResponseSchema,
   ScheduleDeleteResponseSchema,
@@ -8937,6 +9385,20 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   HostsInvitationReviewResponseSchema,
   HostsInvitationDismissResponseSchema,
   PermissionQuestionInspectResponseSchema,
+  WorkspaceScriptWaitResponseMessageSchema,
+  WorkspaceEditorActionResponseSchema,
+  FolderWorkspaceResponseSchema,
+  WorkspaceSwarmHubTargetResponseSchema,
+  WorkspaceSwarmMeasurementsResponseSchema,
+  WorkspaceSwarmAgentsResponseSchema,
+  WorkspaceSwarmDestinationsResponseSchema,
+  ManagedResearchDestinationsResponseSchema,
+  ManagedResearchCatalogResponseSchema,
+  ManageResearchOfferResponseSchema,
+  ManageHubResearchOfferResponseSchema,
+  ManagedHubTargetResponseSchema,
+  WorkspaceSwarmDraftResponseSchema,
+  WorkspaceWorkflowAttentionResponseSchema,
 ]);
 
 export type SessionOutboundMessage = z.infer<typeof SessionOutboundMessageSchema>;
@@ -8998,6 +9460,11 @@ export type StartWorkspaceScriptResponseMessage = z.infer<
 >;
 export type WorkspaceScriptListRequest = z.infer<typeof WorkspaceScriptListRequestSchema>;
 export type WorkspaceScriptStartRequest = z.infer<typeof WorkspaceScriptStartRequestSchema>;
+export type WorkspaceScriptWaitRequest = z.infer<typeof WorkspaceScriptWaitRequestSchema>;
+export type WorkspaceScriptRunResult = z.infer<typeof WorkspaceScriptRunResultSchema>;
+export type WorkspaceScriptWaitResponse = z.infer<
+  typeof WorkspaceScriptWaitResponseMessageSchema
+>["payload"];
 export type WorkspaceScriptStopRequest = z.infer<typeof WorkspaceScriptStopRequestSchema>;
 export type WorkspaceScriptTunnelOpenRequest = z.infer<
   typeof WorkspaceScriptTunnelOpenRequestSchema

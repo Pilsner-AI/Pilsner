@@ -1,6 +1,8 @@
 export interface NotificationTap {
   id: string;
   data: Record<string, unknown> | undefined;
+  receivedAtMs?: number;
+  activity?: boolean;
 }
 
 export interface NotificationOpenSource {

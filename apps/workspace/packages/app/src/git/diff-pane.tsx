@@ -36,6 +36,8 @@ import { defaultChangesState } from "@/panels/changes/state";
 import { ReviewCommentSheet, ReviewFeedbackAction } from "@/review";
 import { DiffDocument, useDiffScrollStateRef, type WorkingDiffMode } from "@/git/diff-document";
 import { ChangedFilesTree } from "@/git/changed-files-tree";
+import { CheckIndicator } from "@/components/sidebar/workspace-meta-row/check-indicator";
+import { selectCheckSummary } from "@/components/sidebar/workspace-meta-row/check-summary";
 import { JUMP_TO_FILE_CLEARANCE, JumpToFile } from "@/git/jump-to-file";
 import {
   selectPrHintFromStatus,
@@ -468,7 +470,7 @@ function buildChangesToolbarMode(input: {
   };
 }
 
-interface ChangesPullRequestLinkModel extends Pick<PrHint, "forge" | "number" | "state" | "url"> {
+interface ChangesPullRequestLinkModel extends PrHint {
   onOpen: () => void;
 }
 
@@ -478,7 +480,7 @@ interface ChangesRepositoryToolbarModel {
   isWorktree: boolean;
   branchName: string | null;
   cwd: string;
-  gitActions: GitActions | null;
+  gitActions: GitActions;
   pullRequest: ChangesPullRequestLinkModel | null;
   serverId: string;
   workspaceId?: string | null;
@@ -507,7 +509,6 @@ interface BuildChangesHeaderModelInput {
   isWorktree: boolean;
   branchName: string | null;
   committedDescription?: string;
-  compact: boolean;
   cwd: string;
   diffMode: "uncommitted" | "base" | "all";
   gitActions: GitActions;
@@ -533,7 +534,7 @@ function buildChangesHeaderModel(input: BuildChangesHeaderModelInput): {
       isWorktree: input.isWorktree,
       branchName: input.branchName,
       cwd: input.cwd,
-      gitActions: input.compact ? input.gitActions : null,
+      gitActions: input.gitActions,
       pullRequest: input.pullRequest
         ? { ...input.pullRequest, onOpen: input.onOpenPullRequest }
         : null,
@@ -659,7 +660,7 @@ function ChangesRepositoryToolbar({
       compact={compact}
       sidebarSurface={sidebarSurface}
       testID="changes-repository-header"
-      trailing={model.gitActions ? "framed" : "glyph"}
+      trailing="framed"
     >
       <ChangesToolbarLeading>
         <BranchSwitcher
@@ -690,7 +691,7 @@ function ChangesRepositoryToolbar({
             <ChangesPullRequestExternalLink compact={compact} model={model.pullRequest} />
           </>
         ) : null}
-        {model.gitActions ? <GitActionsSplitButton gitActions={model.gitActions} menuOnly /> : null}
+        <GitActionsSplitButton gitActions={model.gitActions} menuOnly />
       </ChangesToolbarTrailing>
     </ChangesToolbarRow>
   );
@@ -700,12 +701,20 @@ function ChangesPullRequestLink({ model }: { model: ChangesPullRequestLinkModel 
   const { t } = useTranslation();
   const presentation = getForgePresentation(model.forge);
   const label = `${presentation.numberPrefix}${model.number}`;
+  const summary = model.state === "open" ? selectCheckSummary(model) : null;
+  const name = t("workspace.git.pr.accessibility.pullRequest", {
+    number: model.number,
+    context: presentation.changeRequestContext,
+  });
+  const description = summary
+    ? `${name}, ${t(`workspace.git.pr.checksSummary.${summary.state}Accessible` as const)}`
+    : name;
   return (
     <Tooltip delayDuration={300} enabledOnDesktop enabledOnMobile={false}>
       <TooltipTrigger
         testID="changes-open-pull-request"
         accessibilityRole="button"
-        accessibilityLabel={`${t("panels.pullRequest.label")} ${label}`}
+        accessibilityLabel={description}
         onPress={model.onOpen}
         style={toolbarLabelTriggerStyle}
       >
@@ -717,12 +726,13 @@ function ChangesPullRequestLink({ model }: { model: ChangesPullRequestLinkModel 
                 <PullRequestStateIcon state={model.state} size={14} />
               </ToolbarLabelTriggerIcon>
               <Text style={toolbarLabelTriggerTextStyle(highlighted)}>{label}</Text>
+              {summary ? <CheckIndicator summary={summary} size={14} /> : null}
             </>
           );
         }}
       </TooltipTrigger>
       <TooltipContent side="bottom">
-        <Text style={styles.tooltipText}>{t("panels.pullRequest.label")}</Text>
+        <Text style={styles.tooltipText}>{description}</Text>
       </TooltipContent>
     </Tooltip>
   );
@@ -2029,7 +2039,6 @@ export function ChangesSurface({
         isWorktree: isManagedWorktree(status),
         branchName: currentBranchName,
         committedDescription: committedDiffDescription,
-        compact: isMobile,
         cwd,
         diffMode,
         gitActions,
@@ -2055,7 +2064,6 @@ export function ChangesSurface({
       handleSelectBase,
       handleSelectAll,
       handleSelectUncommitted,
-      isMobile,
       forge,
       pullRequestStatus,
       selectedDiffStat,

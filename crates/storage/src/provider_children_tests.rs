@@ -136,6 +136,39 @@ fn persisted_children_keep_opaque_identity_and_order_and_use_typed_updates() -> 
 }
 
 #[test]
+fn startup_recovery_settles_stale_native_children_without_changing_history() -> Result<()> {
+    let (dir, mut store, _) = fixture()?;
+    let running = store.observe_child(OWNER, &started(THREAD, ROOT, "call-spawn"))?;
+    let child = running[0]["subagent"]["id"].as_str().unwrap();
+    store.observe_child(OWNER, &delta("persisted output"))?;
+    store.observe_child(OWNER, &started("nested-fixture", THREAD, "call-nested"))?;
+    store.observe_child(OTHER, &started("other-child", OTHER_ROOT, "other-call"))?;
+    store.observe_child(
+        OTHER,
+        &obs(
+            "other-child",
+            OTHER_ROOT,
+            "other-call",
+            json!({"type":"status","status":"completed"}),
+        ),
+    )?;
+    let original = store.provider_child_page(OWNER, child, &json!({"requestId":"fixture"}))?;
+    drop(store);
+    let mut store = Store::open(&dir.path().join("host.db"))?;
+    store.recover()?;
+    let children = store.provider_children(OWNER)?;
+    assert_eq!(children.len(), 2);
+    assert!(children.iter().all(|row| row["status"] == "canceled"));
+    assert_eq!(store.provider_children(OTHER)?[0]["status"], "completed");
+    let recovered = store.provider_child_page(OWNER, child, &json!({"requestId":"fixture"}))?;
+    assert_eq!(recovered["rows"], original["rows"]);
+    assert_eq!(recovered["window"], original["window"]);
+    store.recover()?;
+    assert_eq!(store.provider_children(OWNER)?, children);
+    Ok(())
+}
+
+#[test]
 fn unrelated_or_replaced_session_cannot_claim_children_and_no_untyped_data_is_stored() -> Result<()>
 {
     let (_, mut store, workspace) = fixture()?;

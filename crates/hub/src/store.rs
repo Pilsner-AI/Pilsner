@@ -2,6 +2,7 @@ use crate::database::{self, Connection, OptionalExtension, Transaction, params};
 use crate::model::{self, Agent, Event, Trigger};
 use crate::replies::{Delivery, ReplyTarget, Service};
 use crate::schedule::Schedule;
+use pilsner_domain::experiment::{HubExperimentBinding, HubExperimentSchedule};
 use projects::sequence;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -27,12 +28,21 @@ pub(crate) mod execution_mcp;
 pub(crate) mod idle;
 pub(crate) mod launch_catalog;
 pub(crate) mod launch_contract;
+mod legacy_schema;
 pub(crate) mod projects;
 pub(crate) mod public_manual;
+#[cfg(test)]
+mod research_tests;
+#[cfg(test)]
+mod schema_tests;
+pub(crate) mod swarm_research;
+pub(crate) mod swarm_schedule;
 pub(crate) mod trigger_chat_posts;
 pub(crate) mod trigger_outputs;
 pub(crate) mod trigger_steering;
 pub(crate) mod worker_control;
+pub(crate) mod workflow_notices;
+pub(crate) mod workflow_outcomes;
 pub(crate) use events::provider_source;
 
 pub type Result<T> = std::result::Result<T, Fault>;
@@ -45,9 +55,11 @@ type ExistingLease = (
     Option<String>,
     bool,
     bool,
+    bool,
+    Option<String>,
 );
 pub const LEASE_MS: i64 = 30_000;
-pub(crate) const VERSION: i64 = 28;
+pub(crate) const VERSION: i64 = 32;
 const WEBHOOK_LIMIT: i64 = 60;
 const SCOPES: &[&str] = &[
     "configure",
@@ -149,6 +161,37 @@ pub struct TriggerRevision {
     pub version: i64,
     pub enabled: bool,
     pub authored: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) manual_research: Option<ReviewedResearch>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) swarm_schedule: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) swarm_webhook: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) manual_swarm: Option<swarm_schedule::ReviewedSwarm>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) notify: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ReviewedResearch {
+    revision: i64,
+    workspace: String,
+    target: HubExperimentSchedule,
+}
+
+impl ReviewedResearch {
+    fn from_trigger(trigger: &Trigger, revision: i64) -> Option<Self> {
+        if !trigger.enabled || !trigger.on.contains_key("manual.run") {
+            return None;
+        }
+        Some(Self {
+            revision,
+            workspace: trigger.run.target.workspace()?.to_owned(),
+            target: trigger.run.experiment_schedule.clone()?,
+        })
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -212,6 +255,8 @@ pub struct Job {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_cwd: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub experiment_schedule: Option<HubExperimentSchedule>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<model::Worktree>,
     pub lease_token: String,
     pub workspace: String,
@@ -267,6 +312,8 @@ pub(crate) struct ClaimFeatures {
     pub session_mcp: bool,
     pub trigger_mcp: bool,
     pub implicit_replies: bool,
+    pub experiment_schedules: Vec<String>,
+    pub experiment_only: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -370,104 +417,15 @@ impl Store {
                 "unsupported Hub database version {version}"
             );
             if version == 0 {
-                migration.batch(include_str!("schema.sql"))?;
-            }
-            if version < 2 {
-                migration.batch(include_str!("continuation.sql"))?;
-            }
-            if version < 3 {
-                migration.batch(include_str!("run_order.sql"))?;
-            }
-            if version < 4 {
-                migration.batch(include_str!("reply_outbox.sql"))?;
-            }
-            if version < 5 {
-                migration.batch(include_str!("event_replays.sql"))?;
-            }
-            if version < 6 {
-                migrate_trigger_ids(&migration)?;
-            }
-            if version < 7 {
-                migration.batch(include_str!("project_revisions.sql"))?;
-            }
-            if version < 8 {
-                migration.batch(include_str!("cli_login.sql"))?;
-            }
-            if version < 9 {
-                migration.batch(include_str!("enrollment.sql"))?;
-            }
-            if version < 10 {
-                migration.batch(include_str!("worker_grants.sql"))?;
-            }
-            if version < 11 {
-                migration.batch(include_str!("run_idle.sql"))?;
-            }
-            if version < 12 {
-                migration.batch(include_str!("project_workflows.sql"))?;
-            }
-            if version < 13 {
-                migration.batch(include_str!("project_routing.sql"))?;
-                migration.batch("PRAGMA user_version = 13")?;
-            }
-            if version < 14 {
-                migration.batch(include_str!("project_sequences.sql"))?;
-                migration.batch("PRAGMA user_version = 14")?;
-            }
-            if version < 15 {
-                migration.batch(include_str!("project_step_outputs.sql"))?;
-                migration.batch("PRAGMA user_version = 15")?;
-            }
-            if version < 16 {
-                migration.batch(include_str!("project_step_conditions.sql"))?;
-                migration.batch("PRAGMA user_version = 16")?;
-            }
-            if version < 17 {
-                migration.batch(include_str!("project_step_routes.sql"))?;
-                migration.batch("PRAGMA user_version = 17")?;
-            }
-            if version < 18 {
-                migration.batch(include_str!("project_values.sql"))?;
-                migration.batch("PRAGMA user_version = 18")?;
-            }
-            if version < 19 {
-                migration.batch(include_str!("project_execution_mcp.sql"))?;
-                migration.batch("PRAGMA user_version = 19")?;
-            }
-            if version < 20 {
-                migration.batch(include_str!("project_session_mcp.sql"))?;
-                migration.batch("PRAGMA user_version = 20")?;
-            }
-            if version < 21 {
-                migration.batch(include_str!("execution_attachments.sql"))?;
-                migration.batch("PRAGMA user_version = 21")?;
-            }
-            if version < 22 {
-                migration.batch(include_str!("chat_continuation.sql"))?;
-                migration.batch("PRAGMA user_version = 22")?;
-            }
-            if version < 23 {
-                migration.batch(include_str!("trigger_outputs.sql"))?;
-                migration.batch("PRAGMA user_version = 23")?;
-            }
-            if version < 24 {
-                migration.batch(include_str!("trigger_steering.sql"))?;
-                migration.batch("PRAGMA user_version = 24")?;
-            }
-            if version < 25 {
-                migration.batch(include_str!("trigger_implicit_replies.sql"))?;
-                migration.batch("PRAGMA user_version = 25")?;
-            }
-            if version < 26 {
-                migration.batch(include_str!("trigger_session_targets.sql"))?;
-                migration.batch("PRAGMA user_version = 26")?;
-            }
-            if version < 27 {
-                migration.batch(include_str!("trigger_chat_posts.sql"))?;
-                migration.batch("PRAGMA user_version = 27")?;
-            }
-            if version < 28 {
-                migration.batch(include_str!("roam_collaboration.sql"))?;
-                migration.batch("PRAGMA user_version = 28")?;
+                let empty: bool = migration.query_row(
+                    "SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*')",
+                    [],
+                    |row| row.get(0),
+                )?;
+                anyhow::ensure!(empty, "unversioned Hub database is not empty");
+                migration.batch(include_str!("baseline_sqlite_v32.sql"))?;
+            } else if version < VERSION {
+                legacy_schema::sqlite(&migration, version)?;
             }
         } else {
             // Schema installation can flush many new relations. Keep the
@@ -485,90 +443,25 @@ impl Store {
                     |row| row.get(0),
                 )
                 .optional()?;
-            if version.is_none() {
-                migration.batch(include_str!("schema_postgres.sql"))?;
-            }
-            let version = version.unwrap_or(3);
-            anyhow::ensure!(
-                (3..=VERSION).contains(&version),
-                "unsupported Hub PostgreSQL database version {version}"
-            );
-            if version < 4 {
-                migration.batch(include_str!("reply_outbox.sql"))?;
-            }
-            if version < 5 {
-                migration.batch(include_str!("event_replays.sql"))?;
-            }
-            if version < 6 {
-                migrate_trigger_ids(&migration)?;
-            }
-            if version < 7 {
-                migration.batch(include_str!("project_revisions.sql"))?;
-            }
-            if version < 8 {
-                migration.batch(include_str!("cli_login.sql"))?;
-            }
-            if version < 9 {
-                migration.batch(include_str!("enrollment.sql"))?;
-            }
-            if version < 10 {
-                migration.batch(include_str!("worker_grants.sql"))?;
-            }
-            if version < 11 {
-                migration.batch(include_str!("run_idle.sql"))?;
-            }
-            if version < 12 {
-                migration.batch(include_str!("project_workflows.sql"))?;
-            }
-            if version < 13 {
-                migration.batch(include_str!("project_routing.sql"))?;
-            }
-            if version < 14 {
-                migration.batch(include_str!("project_sequences.sql"))?;
-            }
-            if version < 15 {
-                migration.batch(include_str!("project_step_outputs.sql"))?;
-            }
-            if version < 16 {
-                migration.batch(include_str!("project_step_conditions.sql"))?;
-            }
-            if version < 17 {
-                migration.batch(include_str!("project_step_routes.sql"))?;
-            }
-            if version < 18 {
-                migration.batch(include_str!("project_values.sql"))?;
-            }
-            if version < 19 {
-                migration.batch(include_str!("project_execution_mcp.sql"))?;
-            }
-            if version < 20 {
-                migration.batch(include_str!("project_session_mcp.sql"))?;
-            }
-            if version < 21 {
-                migration.batch(include_str!("execution_attachments.sql"))?;
-            }
-            if version < 22 {
-                migration.batch(include_str!("chat_continuation.sql"))?;
-            }
-            if version < 23 {
-                migration.batch(include_str!("trigger_outputs.sql"))?;
-            }
-            if version < 24 {
-                migration.batch(include_str!("trigger_steering.sql"))?;
-            }
-            if version < 25 {
-                migration.batch(include_str!("trigger_implicit_replies.sql"))?;
-            }
-            if version < 26 {
-                migration.batch(include_str!("trigger_session_targets.sql"))?;
-            }
-            if version < 27 {
-                migration.batch(include_str!("trigger_chat_posts.sql"))?;
-            }
-            if version < 28 {
-                migration.batch(include_str!("roam_collaboration_postgres.sql"))?;
+            if let Some(version) = version {
+                anyhow::ensure!(
+                    (3..=VERSION).contains(&version),
+                    "unsupported Hub PostgreSQL database version {version}"
+                );
+                if version < VERSION {
+                    legacy_schema::postgres(&migration, version)?;
+                }
+            } else {
+                let empty: bool = migration.query_row(
+                    "SELECT NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+                        WHERE n.nspname=current_schema() AND c.relkind IN ('r','p','v','m','f','S')
+                        AND c.relname<>'pilsner_hub_schema_version')",
+                    [], |row| row.get(0),
+                )?;
+                anyhow::ensure!(empty, "unversioned Hub PostgreSQL schema is not empty");
+                migration.batch(include_str!("baseline_postgres_v32.sql"))?;
                 migration.execute(
-                    "UPDATE pilsner_hub_schema_version SET version=?1 WHERE singleton=TRUE",
+                    "INSERT INTO pilsner_hub_schema_version(singleton,version) VALUES(TRUE,?1)",
                     params![VERSION],
                 )?;
             }
@@ -824,9 +717,13 @@ impl Store {
             .as_ref()
             .map(|row| serde_json::from_str(&row.compiled))
             .transpose()?;
+        Self::validate_experiment_worker(&tx, org, &trigger)?;
+        swarm_schedule::validate_worker(&tx, org, &trigger)?;
         let changed = prior.as_ref().is_none_or(|prior| {
             !prior.run.target.same_authored_target(&trigger.run.target)
                 || prior.run.agent != trigger.run.agent
+                || prior.run.experiment_schedule != trigger.run.experiment_schedule
+                || prior.run.swarm_schedule != trigger.run.swarm_schedule
         });
         if changed {
             if (online || matches!(trigger.run.target, model::Target::Directory { .. }))
@@ -839,10 +736,11 @@ impl Store {
                 )));
             }
             self.bind_trigger_directory(&tx, org, &mut trigger, now_ms())?;
-            trigger.run.require_launch_catalog = online
-                || prior
-                    .as_ref()
-                    .is_some_and(|trigger| trigger.run.require_launch_catalog);
+            trigger.run.require_launch_catalog = !trigger.run.fixed_schedule()
+                && (online
+                    || prior
+                        .as_ref()
+                        .is_some_and(|trigger| trigger.run.require_launch_catalog));
         } else if let Some(prior) = prior {
             trigger.run.require_launch_catalog = prior.run.require_launch_catalog;
             trigger.run.target = prior.run.target;
@@ -854,6 +752,13 @@ impl Store {
             version,
             enabled: trigger.enabled,
             authored: yaml.into(),
+            manual_research: ReviewedResearch::from_trigger(&trigger, version),
+            swarm_schedule: trigger.run.swarm_schedule.is_some(),
+            swarm_webhook: trigger.enabled
+                && trigger.run.swarm_schedule.is_some()
+                && trigger.on.contains_key("webhook.received"),
+            manual_swarm: swarm_schedule::ReviewedSwarm::from_trigger(&trigger, version),
+            notify: trigger.run.notify,
         })
     }
 
@@ -870,6 +775,8 @@ impl Store {
         if Self::public_org_from(&tx, auth, PublicScope::Install)? != org {
             return Err(Fault::Unauthorized);
         }
+        Self::validate_experiment_worker(&tx, org, &trigger)?;
+        swarm_schedule::validate_worker(&tx, org, &trigger)?;
         if let Some(issue) = self.validate_launch_catalog(&tx, org, &trigger, now_ms())? {
             return Err(Fault::Invalid(format!(
                 "run.{}: {}",
@@ -878,7 +785,7 @@ impl Store {
             )));
         }
         self.bind_trigger_directory(&tx, org, &mut trigger, now_ms())?;
-        trigger.run.require_launch_catalog = true;
+        trigger.run.require_launch_catalog = !trigger.run.fixed_schedule();
         let name = &trigger.name;
         let head = Self::trigger_head(&tx, org, name, yaml)?;
         if let Some(row) = head.as_ref()
@@ -999,11 +906,24 @@ impl Store {
         } else {
             None
         };
+        // A secret issued for an older trigger revision must not signal a new Swarm scope.
+        let retire_webhook = trigger.run.swarm_schedule.is_some()
+            || head
+                .as_ref()
+                .map(|prior| serde_json::from_str::<Trigger>(&prior.compiled))
+                .transpose()?
+                .is_some_and(|prior| prior.run.swarm_schedule.is_some());
         let trigger_id = head.map_or_else(id, |row| row.id);
         tx.execute("INSERT INTO triggers(org,name,active_revision,enabled,next_schedule_ms,public_id) VALUES(?1,?2,?3,?4,?5,?6)
             ON CONFLICT(org,name) DO UPDATE SET active_revision=excluded.active_revision,enabled=excluded.enabled,
             next_schedule_ms=excluded.next_schedule_ms",
             params![org,name,version,trigger.enabled,next,trigger_id])?;
+        if retire_webhook {
+            tx.execute(
+                "UPDATE triggers SET webhook_verifier=NULL WHERE org=?1 AND name=?2",
+                params![org, name],
+            )?;
+        }
         tx.execute(
             "INSERT INTO trigger_revisions VALUES(?1,?2,?3,?4,?5,?6)",
             params![
@@ -1022,9 +942,27 @@ impl Store {
     pub fn list_triggers(&self, org: &str) -> Result<Vec<TriggerRevision>> {
         let conn = self.lock()?;
         require_org(&conn, org)?;
-        Ok(conn.query("SELECT t.name,t.active_revision,t.enabled,r.authored FROM triggers t JOIN trigger_revisions r
+        let rows = conn.query("SELECT t.name,t.active_revision,t.enabled,r.authored,r.compiled FROM triggers t JOIN trigger_revisions r
             ON r.org=t.org AND r.name=t.name AND r.version=t.active_revision WHERE t.org=?1 AND t.name NOT LIKE 'project:%' ORDER BY t.name",
-            params![org], |r| Ok(TriggerRevision { name: r.get(0)?, version: r.get(1)?, enabled: r.get(2)?, authored: r.get(3)? }))?)
+            params![org], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get::<String>(4)?)))?;
+        rows.into_iter()
+            .map(|(name, version, enabled, authored, compiled)| {
+                let trigger: Trigger = serde_json::from_str(&compiled)?;
+                Ok(TriggerRevision {
+                    name,
+                    version,
+                    enabled,
+                    authored,
+                    manual_research: ReviewedResearch::from_trigger(&trigger, version),
+                    swarm_schedule: trigger.run.swarm_schedule.is_some(),
+                    swarm_webhook: trigger.enabled
+                        && trigger.run.swarm_schedule.is_some()
+                        && trigger.on.contains_key("webhook.received"),
+                    manual_swarm: swarm_schedule::ReviewedSwarm::from_trigger(&trigger, version),
+                    notify: trigger.run.notify,
+                })
+            })
+            .collect()
     }
 
     pub(crate) fn public_list_triggers(
@@ -1056,13 +994,30 @@ impl Store {
     }
 
     pub fn rotate_webhook(&self, org: &str, name: &str) -> Result<String> {
+        self.rotate_webhook_at(org, name, None)
+    }
+
+    pub(crate) fn rotate_webhook_at(
+        &self,
+        org: &str,
+        name: &str,
+        expected: Option<i64>,
+    ) -> Result<String> {
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
-        let (_, t) = active_trigger(&tx, org, name)?.ok_or(Fault::NotFound)?;
+        let (revision, t) = active_trigger(&tx, org, name)?.ok_or(Fault::NotFound)?;
+        if expected.is_some_and(|v| v != revision)
+            || (t.run.swarm_schedule.is_some() && (expected.is_none() || !t.enabled))
+        {
+            return Err(Fault::Conflict(
+                "Refresh and review the active trigger revision before rotating its webhook key"
+                    .into(),
+            ));
+        }
         if !t.on.contains_key("webhook.received") {
             return Err(Fault::Invalid("trigger has no webhook event".into()));
         }
-        let key = replace_webhook_secret(&tx, org, name)?;
+        let key = replace_webhook_secret(&tx, org, name, revision)?;
         tx.commit()?;
         Ok(key)
     }
@@ -1079,13 +1034,60 @@ impl Store {
             )
             .optional()?
             .ok_or(Fault::NotFound)?;
-        let (_, trigger) = active_trigger(&tx, &org, &name)?.ok_or(Fault::NotFound)?;
-        if !trigger.on.contains_key("webhook.received") {
+        let (revision, trigger) = active_trigger(&tx, &org, &name)?.ok_or(Fault::NotFound)?;
+        if !trigger.on.contains_key("webhook.received") || trigger.run.swarm_schedule.is_some() {
             return Err(Fault::NotFound);
         }
-        let secret = replace_webhook_secret(&tx, &org, &name)?;
+        let secret = replace_webhook_secret(&tx, &org, &name, revision)?;
         tx.commit()?;
         Ok((format!("/hooks/{org}/{name}"), secret))
+    }
+
+    pub(crate) fn dispatch_research(
+        &self,
+        org: &str,
+        name: &str,
+        delivery: &str,
+        review: ReviewedResearch,
+    ) -> Result<Receipt> {
+        let mut conn = self.lock()?;
+        let tx = conn.transaction()?;
+        let changed =
+            || Fault::Conflict("Research trigger changed. Refresh and review it again.".into());
+        let (revision, trigger) = active_trigger(&tx, org, name)?.ok_or_else(changed)?;
+        if revision != review.revision
+            || !trigger.enabled
+            || !trigger.on.contains_key("manual.run")
+            || trigger.run.experiment_schedule.as_ref() != Some(&review.target)
+            || trigger.run.target.workspace() != Some(review.workspace.as_str())
+        {
+            return Err(changed());
+        }
+        Self::validate_experiment_worker(&tx, org, &trigger)?;
+        let event = Event::manual(None, String::new(), Default::default());
+        let receipt = admit(&tx, org, Some(name), delivery, &event, now_ms())?;
+        // A reused delivery key may name a receipt from a previous revision.
+        let [run] = receipt.run_ids.as_slice() else {
+            return Err(changed());
+        };
+        let matches: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM runs WHERE id=?1 AND org=?2 AND trigger_name=?3
+             AND trigger_revision=?4 AND workspace=?5 AND experiment_schedule=?6)",
+            params![
+                run,
+                org,
+                name,
+                revision,
+                review.workspace,
+                review.target.schedule_id
+            ],
+            |row| row.get(0),
+        )?;
+        if !matches {
+            return Err(changed());
+        }
+        tx.commit()?;
+        Ok(receipt)
     }
 
     pub fn ingest(
@@ -1095,6 +1097,11 @@ impl Store {
         delivery: &str,
         event: Event,
     ) -> Result<Receipt> {
+        if model::direct_source(&event.source) {
+            return Err(Fault::Invalid(
+                "direct messages require native intake".into(),
+            ));
+        }
         if event.github_association.is_some() {
             return Err(Fault::Invalid(
                 "GitHub author associations require signed native intake".into(),
@@ -1126,6 +1133,26 @@ impl Store {
         event: Event,
     ) -> Result<Receipt> {
         self.ingest_signed_with_reply(org, delivery, verified_signature, event, None)
+    }
+
+    // One transaction for a provider batch. Retries after a lost response
+    // reuse the original receipts, even when a sender has since been removed.
+    pub(crate) fn ingest_messages(&self, org: &str, messages: Vec<(String, Event)>) -> Result<()> {
+        if messages.is_empty() {
+            return Ok(());
+        }
+        let mut database = self.lock()?;
+        let tx = database.transaction()?;
+        require_org(&tx, org)?;
+        let now = now_ms();
+        for (delivery, message) in messages {
+            if !model::direct_source(&message.source) || message.chat.is_none() {
+                return Err(Fault::Internal);
+            }
+            admit(&tx, org, None, &delivery, &message, now)?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     pub(crate) fn ingest_signed_with_reply(
@@ -1232,7 +1259,20 @@ impl Store {
         if count >= WEBHOOK_LIMIT {
             return Err(Fault::RateLimit);
         }
-        let result = admit(&tx, org, Some(route), delivery, &event, now)?;
+        let event = if trigger.run.swarm_schedule.is_some() {
+            swarm_schedule::validate_worker(&tx, org, &trigger)?;
+            if event.source != "webhook.received" {
+                return Err(Fault::Invalid("invalid Swarm webhook signal".into()));
+            }
+            // A fixed webhook is a signal only. Its body is not workflow input.
+            let mut fixed = event;
+            fixed.body.clear();
+            fixed.context = None;
+            fixed
+        } else {
+            event
+        };
+        let result = admit_swarm_signal(&tx, org, route, delivery, &event, now)?;
         tx.commit()?;
         Ok(result)
     }
@@ -1263,6 +1303,67 @@ impl Store {
         )
     }
 
+    fn validate_experiment_worker(conn: &Connection, org: &str, trigger: &Trigger) -> Result<()> {
+        if let Some(target) = &trigger.run.experiment_schedule {
+            let workspace = trigger.run.target.workspace().ok_or(Fault::Internal)?;
+            let allowed = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM workers w WHERE w.id=?1 AND w.org=?3
+                 AND w.revoked_ms IS NULL AND ?2 IN (SELECT value FROM json_each(w.workspaces)))",
+                params![target.worker.to_string(), workspace, org],
+                |row| row.get::<bool>(0),
+            )?;
+            if !allowed {
+                return Err(Fault::Invalid(
+                    "Experiment worker is not granted this workspace".into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn experiment_binding(
+        &self,
+        worker: &str,
+        auth: &str,
+        run: &str,
+        lease: &str,
+        now: i64,
+    ) -> Result<HubExperimentBinding> {
+        let conn = self.lock()?;
+        let (org, workspaces) = worker_grant(&conn, worker, auth)?;
+        let (workspace, schedule, compiled, expires_ms, verifier): (String, String, String, i64, Vec<u8>) =
+            conn.query_row(
+                "SELECT r.workspace,r.experiment_schedule,t.compiled,
+                   CASE WHEN r.lease_until_ms<r.deadline_ms THEN r.lease_until_ms ELSE r.deadline_ms END,r.lease_verifier
+                 FROM runs r JOIN trigger_revisions t ON t.org=r.org AND t.name=r.trigger_name
+                   AND t.version=r.trigger_revision
+                 JOIN triggers h ON h.org=t.org AND h.name=t.name AND h.active_revision=t.version
+                 WHERE r.id=?1 AND r.worker=?3 AND r.org=?4 AND h.enabled=TRUE
+                   AND r.state IN ('leased','running') AND r.lease_until_ms>?5 AND r.deadline_ms>?5
+                   AND r.experiment_schedule IS NOT NULL
+                   AND r.workspace IN (SELECT value FROM json_each(?2))",
+                params![run, workspaces, worker, org, now],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            ).optional()?.ok_or(Fault::NotFound)?;
+        if lease.len() != 64 || !verify(&verifier, lease) {
+            return Err(Fault::Unauthorized);
+        }
+        let trigger: Trigger = serde_json::from_str(&compiled)?;
+        let target = trigger.run.experiment_schedule.ok_or(Fault::Internal)?;
+        if target.worker.to_string() != worker
+            || target.schedule_id != schedule
+            || trigger.run.target.workspace() != Some(&workspace)
+        {
+            return Err(Fault::Internal);
+        }
+        Ok(HubExperimentBinding {
+            run_id: Uuid::parse_str(run).map_err(|_| Fault::Internal)?,
+            workspace,
+            target,
+            expires_ms,
+        })
+    }
+
     pub(crate) fn execution_binding(
         &self,
         worker: &str,
@@ -1279,6 +1380,7 @@ impl Store {
                  FROM runs WHERE id=?1 AND worker=?2 AND org=?3
                    AND state IN ('leased','running') AND lease_until_ms>?4 AND deadline_ms>?4
                    AND workspace IN (SELECT value FROM json_each(?5))
+                   AND experiment_schedule IS NULL AND swarm_schedule IS NULL
                    AND trigger_name NOT LIKE 'project:%' AND continue_session=FALSE
                    AND resume_agent_id IS NULL
                    AND NOT EXISTS (SELECT 1 FROM run_idle WHERE run_id=?1)
@@ -1366,6 +1468,10 @@ impl Store {
              LEFT JOIN workers pw ON pw.id=p.worker AND pw.org=r.org AND pw.revoked_ms IS NULL
                AND r.workspace IN (SELECT value FROM json_each(pw.workspaces))
              WHERE r.org=?1 AND r.workspace IN (SELECT value FROM json_each(?2))
+               AND r.swarm_schedule IS NULL
+               AND NOT EXISTS (SELECT 1 FROM receipts q WHERE q.id=r.receipt AND q.source='swarm.research_offer')
+               AND ((r.experiment_schedule IS NULL AND NOT ?11)
+                    OR r.experiment_schedule IN (SELECT value FROM json_each(?10)))
                AND (i.run_id IS NULL OR ?6)
                AND (o.run_id IS NULL OR imp.run_id IS NOT NULL OR ?8)
                AND (?7 OR NOT EXISTS (SELECT 1 FROM project_run_steps s WHERE s.run_id=r.id
@@ -1377,7 +1483,7 @@ impl Store {
                       OR (o.run_id IS NOT NULL AND (imp.run_id IS NULL OR ?9) AND po.capability_root IS NULL)))
                  OR (r.state IN ('leased','running') AND r.worker=?3 AND r.lease_until_ms<=?4))
              ORDER BY CASE WHEN r.state='queued' THEN 1 ELSE 0 END,r.run_order LIMIT 64",
-            params![org,workspaces,worker,now,grants.is_some(),features.idle,features.output,features.trigger_mcp,features.implicit_replies], |r| Ok((
+            params![org,workspaces,worker,now,grants.is_some(),features.idle,features.output,features.trigger_mcp,features.implicit_replies,serde_json::to_string(&features.experiment_schedules)?,features.experiment_only], |r| Ok((
               r.get::<String>(0)?,r.get::<String>(1)?,r.get::<String>(2)?,r.get::<String>(3)?,r.get::<i64>(4)?,r.get::<i64>(5)?,r.get::<Option<String>>(6)?,r.get::<bool>(7)?,r.get::<Option<i64>>(8)?,r.get::<Option<String>>(9)?,r.get::<bool>(10)?
             ))
         )?;
@@ -1400,6 +1506,7 @@ impl Store {
             let mut scoped = !agent.options.is_empty();
             let mut expected_cwd = None;
             let mut worktree = None;
+            let mut experiment_schedule = None;
             if !project {
                 let compiled: String = tx.query_row(
                     "SELECT t.compiled FROM trigger_revisions t JOIN runs r
@@ -1409,6 +1516,7 @@ impl Store {
                     |row| row.get(0),
                 )?;
                 let trigger: Trigger = serde_json::from_str(&compiled)?;
+                experiment_schedule = trigger.run.experiment_schedule;
                 // Reused agents stay on the worker that created them and the
                 // connector verifies their exact settings before any restore.
                 scoped |= (trigger.run.require_launch_catalog && agent_id.is_none())
@@ -1458,6 +1566,7 @@ impl Store {
                 Job {
                     run_id,
                     expected_cwd,
+                    experiment_schedule,
                     worktree,
                     output_schema: None,
                     execution_mcp: None,
@@ -1493,7 +1602,7 @@ impl Store {
             tx.execute("UPDATE runs SET state='leased',worker=?2,lease_verifier=?3,lease_until_ms=?4,attempts=?5,status_changed_ms=?6,resume_agent_id=?7 WHERE id=?1",
                 params![job.run_id,worker,digest(&job.lease_token).as_slice(),(now+LEASE_MS).min(job.deadline_ms),job.attempt,now,job.agent_id])?;
             let parent = job.run_id.clone();
-            if !*project && features.trigger_mcp {
+            if !*project && job.experiment_schedule.is_none() && features.trigger_mcp {
                 let predecessor = job.agent_id.as_ref().and(root.as_deref());
                 job.trigger_mcp = trigger_outputs::claim(
                     &tx,
@@ -1524,7 +1633,9 @@ impl Store {
                         .push_str(&format!("\n\nHub execution ID: {}", job.run_id));
                 }
             }
-            job.attachments = attachments::links(&tx, &self.bootstrap, job, &parent)?;
+            if job.experiment_schedule.is_none() {
+                job.attachments = attachments::links(&tx, &self.bootstrap, job, &parent)?;
+            }
         }
         tx.commit()?;
         Ok(result.map(|(job, _, _)| job))
@@ -1574,7 +1685,7 @@ impl Store {
         }
         let mut conn = self.lock()?;
         let tx = conn.transaction()?;
-        let (org, _) = worker_grant(&tx, worker, auth)?;
+        let (org, granted_workspaces) = worker_grant(&tx, worker, auth)?;
         expire(&tx, now)?;
         let target = sequence::report_target(&tx, &org, worker, run, &report);
         let target = match target {
@@ -1600,12 +1711,24 @@ impl Store {
         let run = sequence.as_deref().unwrap_or(run);
         let prior: Option<ExistingLease> = tx.query_row(
             "SELECT state,lease_verifier,lease_until_ms,deadline_ms,details,local_agent_id,session_available,
-             trigger_name LIKE 'project:%' FROM runs WHERE org=?1 AND worker=?2 AND id=?3
+             trigger_name LIKE 'project:%',experiment_schedule IS NOT NULL,
+             CASE WHEN swarm_schedule IS NOT NULL THEN workspace ELSE NULL END
+             FROM runs WHERE org=?1 AND worker=?2 AND id=?3
              AND (?4 OR NOT EXISTS (SELECT 1 FROM project_run_sequences WHERE run_id=?3))",
-            params![org,worker,run,sequence.is_some()], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?))
+            params![org,worker,run,sequence.is_some()], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?))
         ).optional()?;
-        let (state, verifier, lease, deadline, previous, local_agent, session_available, project) =
-            prior.ok_or(Fault::NotFound)?;
+        let (
+            state,
+            verifier,
+            lease,
+            deadline,
+            previous,
+            local_agent,
+            session_available,
+            project,
+            experiment,
+            swarm_workspace,
+        ) = prior.ok_or(Fault::NotFound)?;
         let (Some(verifier), Some(lease)) = (verifier, lease) else {
             return Err(Fault::Conflict("run has no active lease".into()));
         };
@@ -1617,8 +1740,36 @@ impl Store {
         {
             return Err(Fault::Conflict("run agent ID cannot change".into()));
         }
-        if !verify(&verifier, &report.lease_token) {
+        let lease_matches = if swarm_workspace.is_some() {
+            swarm_schedule::report_lease_matches(&verifier, &report.lease_token, details.as_deref())
+        } else {
+            verify(&verifier, &report.lease_token)
+        };
+        if !lease_matches {
             return Err(Fault::Conflict("run lease was replaced".into()));
+        }
+        if experiment
+            && (report.agent_id.is_some()
+                || context.observation.is_some()
+                || context.session_server.is_some()
+                || (report.status == "succeeded"
+                    && !report
+                        .output
+                        .as_ref()
+                        .is_some_and(model::valid_experiment_receipt)))
+        {
+            return Err(Fault::Invalid("Invalid experiment schedule report".into()));
+        }
+        if let Some(workspace) = &swarm_workspace {
+            if !serde_json::from_str::<Vec<String>>(&granted_workspaces)?.contains(workspace) {
+                return Err(Fault::Forbidden);
+            }
+            if context.observation.is_some()
+                || context.session_server.is_some()
+                || !swarm_schedule::valid_report(&report)
+            {
+                return Err(Fault::Invalid("Invalid Swarm schedule report".into()));
+            }
         }
         if !matches!(state.as_str(), "leased" | "running") {
             if state == "timed_out" {
@@ -1719,6 +1870,9 @@ impl Store {
                     now,
                 )?;
             } else {
+                if report.status == "succeeded" && (experiment || swarm_workspace.is_some()) {
+                    workflow_outcomes::bind(&tx, run, experiment, report.output.as_ref(), now)?;
+                }
                 ready_reply(&tx, run, now)?;
             }
         }
@@ -1750,6 +1904,17 @@ impl Store {
             tx.commit()?;
             return Ok(None);
         };
+        if service == Service::Notification && !notification_allowed(&tx, &run_id, None)? {
+            if tx.execute(
+                "UPDATE reply_outbox SET state='failed' WHERE run_id=?1 AND state='ready'",
+                params![run_id],
+            )? == 1
+            {
+                audit(&tx, org, "workflow_notification_revoked", &run_id, now)?;
+            }
+            tx.commit()?;
+            return Ok(None);
+        }
         let generation = id();
         if tx.execute(
             "UPDATE reply_outbox SET state='sending',due_ms=?2,generation=?3,attempts=attempts+1
@@ -1776,6 +1941,11 @@ impl Store {
             attempts: attempts + 1,
             has_agent,
         }))
+    }
+
+    pub(crate) fn can_send_notification(&self, run: &str, generation: &str) -> Result<bool> {
+        let db = self.lock()?;
+        notification_allowed(&db, run, Some(generation))
     }
 
     pub(crate) fn reconcile_reply(
@@ -1826,6 +1996,12 @@ impl Store {
 
     pub(crate) fn finish_reply(&self, job: &Delivery, state: &str, due: i64) -> Result<()> {
         let db = self.lock()?;
+        if matches!(job.target, ReplyTarget::WorkflowNotice) {
+            return workflow_notices::finish(&db, job, state, due);
+        }
+        if matches!(job.target, ReplyTarget::WorkflowOutcome) {
+            return workflow_outcomes::finish(&db, job, state, due);
+        }
         if let Some(id) = &job.reply_id {
             db.execute(
                 "UPDATE trigger_replies SET state=?3,due_ms=?4,generation=NULL
@@ -1874,7 +2050,7 @@ impl Store {
                     inputs: BTreeMap::new(),
                     context: Some(schedule.context(&name, due)),
                 };
-                let result = admit(&tx, &org, Some(&name), &due.to_string(), &event, now)?;
+                let result = admit_swarm_signal(&tx, &org, &name, &due.to_string(), &event, now)?;
                 if !result.duplicate {
                     accepted += result.run_ids.len();
                 }
@@ -1979,7 +2155,49 @@ fn ready_reply(conn: &Connection, run: &str, now: i64) -> Result<()> {
     Ok(())
 }
 
+fn notification_allowed(conn: &Connection, run: &str, generation: Option<&str>) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(
+           SELECT 1 FROM reply_outbox o JOIN runs r ON r.id=o.run_id AND r.org=o.org
+           JOIN triggers t ON t.org=r.org AND t.name=r.trigger_name
+           JOIN workers w ON w.id=r.worker AND w.org=r.org
+           WHERE o.run_id=?1 AND o.service='notification'
+             AND (CAST(?2 AS TEXT) IS NULL OR (o.generation=?2 AND o.state='sending'))
+             AND t.enabled=TRUE AND t.active_revision=r.trigger_revision
+             AND w.revoked_ms IS NULL AND r.workspace IN (SELECT value FROM json_each(w.workspaces))
+         )",
+        params![run, generation],
+        |row| row.get(0),
+    )?)
+}
+
+fn register_reply(
+    tx: &Transaction<'_>,
+    org: &str,
+    run: &str,
+    connection: &str,
+    target: &ReplyTarget,
+    now: i64,
+) -> Result<()> {
+    tx.execute(
+        "INSERT INTO reply_outbox(run_id,org,connection,service,target,state,due_ms)
+         VALUES(?1,?2,?3,?4,?5,'waiting',?6)",
+        params![
+            run,
+            org,
+            connection,
+            target.service().as_str(),
+            serde_json::to_string(target)?,
+            now
+        ],
+    )?;
+    Ok(())
+}
+
 fn expire(conn: &Connection, now: i64) -> Result<()> {
+    workflow_notices::expire(conn, now)?;
+    workflow_outcomes::expire(conn, now)?;
+    swarm_research::expire_waiting(conn, now)?;
     let steps_expired = sequence::expire_steps(conn, now)?;
     conn.execute(
         "UPDATE reply_outbox SET state='uncertain',generation=NULL WHERE state='sending' AND due_ms<=?1",
@@ -2016,12 +2234,22 @@ fn expire(conn: &Connection, now: i64) -> Result<()> {
     Ok(())
 }
 
-fn replace_webhook_secret(tx: &Transaction<'_>, org: &str, name: &str) -> Result<String> {
+fn replace_webhook_secret(
+    tx: &Transaction<'_>,
+    org: &str,
+    name: &str,
+    revision: i64,
+) -> Result<String> {
     let key = token();
-    tx.execute(
-        "UPDATE triggers SET webhook_verifier=?3 WHERE org=?1 AND name=?2",
-        params![org, name, digest(&key).as_slice()],
-    )?;
+    if tx.execute(
+        "UPDATE triggers SET webhook_verifier=?3 WHERE org=?1 AND name=?2 AND active_revision=?4",
+        params![org, name, digest(&key).as_slice(), revision],
+    )? != 1
+    {
+        return Err(Fault::Conflict(
+            "Trigger changed during webhook rotation".into(),
+        ));
+    }
     audit(tx, org, "rotate_webhook", name, now_ms())?;
     Ok(key)
 }
@@ -2083,6 +2311,11 @@ fn admit_signed(
     target: Option<&ReplyTarget>,
     files: Vec<crate::attachments::Attachment>,
 ) -> Result<Receipt> {
+    if model::direct_source(&event.source) {
+        return Err(Fault::Invalid(
+            "direct messages require native intake".into(),
+        ));
+    }
     let connection = event.connection.as_deref().ok_or(Fault::Internal)?;
     let fingerprint = Sha256::digest(verified_signature);
     let replay: Option<String> = tx.query_row(
@@ -2114,6 +2347,26 @@ fn admit(
     admit_with_reply(tx, org, (route, None), delivery, event, None, now)
 }
 
+fn admit_swarm_signal(
+    tx: &Transaction<'_>,
+    org: &str,
+    route: &str,
+    delivery: &str,
+    event: &Event,
+    now: i64,
+) -> Result<Receipt> {
+    admit_with_scope(
+        tx,
+        org,
+        (Some(route), None),
+        delivery,
+        event,
+        None,
+        now,
+        true,
+    )
+}
+
 fn admit_with_reply(
     tx: &Transaction<'_>,
     org: &str,
@@ -2122,6 +2375,32 @@ fn admit_with_reply(
     event: &Event,
     target: Option<&ReplyTarget>,
     now: i64,
+) -> Result<Receipt> {
+    admit_with_scope(
+        tx,
+        org,
+        (trigger, receipt_route),
+        delivery,
+        event,
+        target,
+        now,
+        false,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "matches the existing admission scope with an explicit Swarm permit"
+)]
+fn admit_with_scope(
+    tx: &Transaction<'_>,
+    org: &str,
+    (trigger, receipt_route): (Option<&str>, Option<&str>),
+    delivery: &str,
+    event: &Event,
+    target: Option<&ReplyTarget>,
+    now: i64,
+    swarm_signal: bool,
 ) -> Result<Receipt> {
     if delivery.is_empty()
         || delivery.len() > 200
@@ -2147,6 +2426,15 @@ fn admit_with_reply(
             .is_some_and(|(service, _)| service == target.service().as_str())
             && event.connection.is_some()
     });
+    if !swarm_signal
+        && let Some(route) = trigger
+        && active_trigger(tx, org, route)?
+            .is_some_and(|(_, trigger)| trigger.run.swarm_schedule.is_some())
+    {
+        return Err(Fault::Invalid(
+            "Swarm dispatch requires the reviewed target".into(),
+        ));
+    }
     if let Some(result) = duplicate(tx, org, &event.source, route_key, delivery)? {
         return Ok(result);
     }
@@ -2164,22 +2452,83 @@ fn admit_with_reply(
     let mut seen_source = false;
     let receipt_id = id();
     let mut run_ids = Vec::new();
+    let request = if model::direct_source(&event.source) {
+        if event.chat.is_none() || trigger.is_some() {
+            return Err(Fault::Forbidden);
+        }
+        let count: i64 = tx.query_row(
+            "SELECT count(*) FROM receipts WHERE org=?1 AND source=?2 AND route=?3 AND received_ms>?4",
+            params![org, event.source, route_key, now-60_000], |r| r.get(0))?;
+        if count >= WEBHOOK_LIMIT {
+            return Err(Fault::RateLimit);
+        }
+        // Direct receipts are never replayable. Only matched runs need the
+        // rendered command; keep sender IDs and message text out of activity.
+        let mut redacted = event.clone();
+        redacted.actor = None;
+        redacted.body.clear();
+        redacted.chat = None;
+        redacted.context = None;
+        serde_json::to_string(&redacted)?
+    } else {
+        serde_json::to_string(event)?
+    };
     tx.execute("INSERT INTO receipts(id,org,source,route,delivery_key,received_ms,request) VALUES(?1,?2,?3,?4,?5,?6,?7)",
-        params![receipt_id,org,event.source,route_key,delivery,now,serde_json::to_string(event)?])?;
+        params![receipt_id,org,event.source,route_key,delivery,now,request])?;
     for (revision, trigger) in trigger_rows {
         seen_source |= trigger.enabled && trigger.on.contains_key(&event.source);
         if !trigger.matches(event) {
             continue;
         }
+        if trigger.run.swarm_schedule.is_some() {
+            if !swarm_signal {
+                continue;
+            }
+            match swarm_schedule::validate_worker(tx, org, &trigger) {
+                Ok(()) => (),
+                // A revoked worker must not stall the other due Hub triggers.
+                Err(Fault::Invalid(_)) if event.source == "schedule.tick" => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        if model::direct_source(&event.source) {
+            // Reserve the Research verb. A stale or mistyped request must
+            // never fall through to an unrelated agent in the same inbox.
+            if trigger.run.experiment_schedule.is_some() {
+                if event.body != format!("research {} {revision}", trigger.name) {
+                    continue;
+                }
+                Store::validate_experiment_worker(tx, org, &trigger)?;
+            } else if event
+                .body
+                .split_whitespace()
+                .next()
+                .is_some_and(|word| word.eq_ignore_ascii_case("research"))
+            {
+                continue;
+            }
+        }
         let run_id = id();
         let deadline = now + model::runtime_ms(&trigger.run.max_runtime).map_err(Fault::Invalid)?;
         let workspace = trigger.run.target.workspace().ok_or(Fault::Internal)?;
+        let fixed_worker = trigger
+            .run
+            .swarm_schedule
+            .as_ref()
+            .map(|t| t.worker.to_string())
+            .or_else(|| {
+                trigger
+                    .run
+                    .experiment_schedule
+                    .as_ref()
+                    .map(|t| t.worker.to_string())
+            });
         let worker = match &trigger.run.target {
             model::Target::Directory {
                 binding: Some(binding),
                 ..
             } => Some(binding.worker.as_str()),
-            _ => None,
+            _ => fixed_worker.as_deref(),
         };
         let outputs = trigger_outputs::prepare(&trigger, target);
         let mut selected = None;
@@ -2235,32 +2584,29 @@ fn admit_with_reply(
             Err(message) => rejected_binding(message)?,
         };
         tx.execute("INSERT INTO runs(id,org,receipt,trigger_name,trigger_revision,workspace,agent,prompt,state,
-            created_ms,deadline_ms,status_changed_ms,details,continue_session,run_order,conversation_key,worker) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?10,?12,?13,
-             (SELECT COALESCE(MAX(run_order), 0) + 1 FROM runs),?14,?15)",
+            created_ms,deadline_ms,status_changed_ms,details,continue_session,run_order,conversation_key,worker,experiment_schedule,swarm_schedule) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?10,?12,?13,
+             (SELECT COALESCE(MAX(run_order), 0) + 1 FROM runs),?14,?15,?16,?17)",
             params![run_id,org,receipt_id,trigger.name,revision,workspace,
-              agent,prompt,state,now,deadline,details,continuation,conversation,worker])?;
+              agent,prompt,state,now,deadline,details,continuation,conversation,worker,
+              trigger.run.experiment_schedule.as_ref().map(|target|target.schedule_id.as_str()),
+              trigger.run.swarm_schedule.as_ref().map(|target|target.schedule_id.as_str())])?;
         if state == "queued" {
             idle::register(tx, &run_id, &trigger.run)?;
             if let Ok(Some(outputs)) = outputs {
                 trigger_outputs::register(tx, &run_id, route_key, outputs)?;
             }
         }
+        let destination = match &trigger.run.notify {
+            Some(connection) if trigger.run.fixed_schedule() => {
+                Some((connection.as_str(), &ReplyTarget::Notification))
+            }
+            _ if trigger.run.reply => target.map(|target| (route_key, target)),
+            _ => None,
+        };
         if state == "queued"
-            && trigger.run.reply
-            && let Some(target) = target
+            && let Some((connection, target)) = destination
         {
-            tx.execute(
-                "INSERT INTO reply_outbox(run_id,org,connection,service,target,state,due_ms)
-                 VALUES(?1,?2,?3,?4,?5,'waiting',?6)",
-                params![
-                    run_id,
-                    org,
-                    route_key,
-                    target.service().as_str(),
-                    serde_json::to_string(target)?,
-                    now
-                ],
-            )?;
+            register_reply(tx, org, &run_id, connection, target, now)?;
         }
         run_ids.push(run_id);
     }

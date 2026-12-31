@@ -39,8 +39,8 @@ async function readDesktopFile(path: string): Promise<TerminalFile> {
 
 /** How a dropped item reaches the terminal. */
 export type TerminalDropDelivery =
-  | { kind: "path"; path: string }
-  | { kind: "upload"; read: () => Promise<TerminalFile> };
+  | { kind: "path"; path: string; fileName: string }
+  | { kind: "upload"; fileName: string; read: () => Promise<TerminalFile> };
 
 /**
  * A dropped file pastes its own path only when the host is the machine the file
@@ -52,12 +52,13 @@ export function routeTerminalDrop(
   input: { hostIsLocal: boolean; bridge: DesktopHostBridge | null },
 ): TerminalDropDelivery {
   if (item.kind === "desktop-path") {
+    const fileName = fileNameFromPath(item.path);
     return input.hostIsLocal
-      ? { kind: "path", path: item.path }
-      : { kind: "upload", read: () => readDesktopFile(item.path) };
+      ? { kind: "path", path: item.path, fileName }
+      : { kind: "upload", fileName, read: () => readDesktopFile(item.path) };
   }
   const clientPath = input.hostIsLocal ? getClientFilePath(item.file, input.bridge) : null;
   return clientPath
-    ? { kind: "path", path: clientPath }
-    : { kind: "upload", read: () => readTerminalFile(item.file) };
+    ? { kind: "path", path: clientPath, fileName: item.file.name }
+    : { kind: "upload", fileName: item.file.name, read: () => readTerminalFile(item.file) };
 }

@@ -1,6 +1,7 @@
 /** One workspace's file tree state, driven from inside and outside React. */
 import {
   loadExplorerDirectory,
+  type DirectoryListingOptions,
   type DirectoryListingResult,
 } from "@/file-explorer/directory-listings";
 import { clearFileFilter } from "@/file-explorer/filter";
@@ -74,7 +75,7 @@ export function updateWorkspaceExplorerState(
 export function listWorkspaceExplorerDirectory(
   tree: WorkspaceFileTree,
   path: string,
-  options?: { recordHistory?: boolean; setCurrentPath?: boolean },
+  options?: DirectoryListingOptions,
 ): Promise<DirectoryListingResult> {
   const normalizedPath = path && path.length > 0 ? path : ".";
   return loadExplorerDirectory({

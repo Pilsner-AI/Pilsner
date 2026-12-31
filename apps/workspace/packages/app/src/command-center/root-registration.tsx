@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { router, type Href } from "expo-router";
 import { useTranslation } from "react-i18next";
 import ArrowLeftRight from "lucide-react-native/icons/arrow-left-right";
+import BellDot from "lucide-react-native/icons/bell-dot";
 import CalendarClock from "lucide-react-native/icons/calendar-clock";
 import CircleDashed from "lucide-react-native/icons/circle-dashed";
 import Copy from "lucide-react-native/icons/copy";
@@ -68,6 +69,7 @@ const ThemedArrowLeftRight = withUnistyles(ArrowLeftRight, (theme) => ({
 }));
 const BrowserHostCopyIcon = getCommandCenterIcon(Copy);
 const ThemeIcon = getCommandCenterIcon(Palette);
+const NeedsYouIcon = getCommandCenterIcon(BellDot);
 
 function PlusIcon({ size }: CommandCenterIconProps) {
   return <ThemedPlus size={size} strokeWidth={2.4} />;
@@ -232,6 +234,25 @@ export function CommandCenterRootActions() {
           title: t("shell.commandCenter.home"),
           sectionTitle: t("shell.commandCenter.actions"),
           icon: HomeIcon,
+        },
+      },
+      {
+        id: "needs-you",
+        group: "actions",
+        groupRank: 0,
+        rank: 4,
+        keywords: ["attention", "approval", "decision", "question", "review"],
+        visibility: "always",
+        run: () => {
+          clearCommandCenterFocusRestoreElement();
+          router.navigate("/needs-you");
+        },
+        presentation: {
+          kind: "action",
+          title: t("needsYou.title"),
+          sectionTitle: t("shell.commandCenter.actions"),
+          icon: NeedsYouIcon,
+          testId: "command-center-needs-you",
         },
       },
       {

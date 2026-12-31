@@ -271,10 +271,19 @@ impl Host {
                 Some(id) => Err(TerminalError::NotFound(id.to_owned()).into()),
             };
         }
-        let client = self.terminal().await?;
+        let client = if action == "capture" {
+            self.existing_worker()
+                .await?
+                .context("terminal worker unavailable")?
+        } else {
+            self.terminal().await?
+        };
         let terminals = client.list().await?;
         let mut list = Vec::new();
-        for info in terminals.iter().filter(|t| t.exit_code.is_none()) {
+        for info in terminals
+            .iter()
+            .filter(|t| action == "capture" || t.exit_code.is_none())
+        {
             if cwd.as_ref().is_some_and(|cwd| info.cwd != *cwd)
                 || id.is_some_and(|id| id != info.id)
             {
@@ -310,6 +319,13 @@ impl Host {
                     ));
                 }
                 continue;
+            }
+            if action == "capture" {
+                principal.check(
+                    self.policy.as_ref(),
+                    "workspace.get",
+                    &json!({"id":bound.id,"workspaceId":bound.id,"cwd":bound.cwd}),
+                )?;
             }
             principal.check(self.policy.as_ref(), method, &target)?;
             return match action {

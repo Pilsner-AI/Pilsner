@@ -17,8 +17,11 @@ use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+mod messenger;
+
 #[derive(Clone, Default)]
 pub struct NativeIngress {
+    messenger: messenger::Config,
     slack: Option<Endpoint<Vec<u8>>>,
     linear: Option<Endpoint<Vec<u8>>>,
     discord: Option<Endpoint<VerifyingKey>>,
@@ -42,6 +45,7 @@ impl<T> Endpoint<T> {
 impl NativeIngress {
     pub fn from_env() -> anyhow::Result<Self> {
         Ok(Self {
+            messenger: messenger::Config::from_env()?,
             slack: endpoint("SLACK", "SIGNING_SECRET", secret)?,
             linear: endpoint("LINEAR", "SIGNING_SECRET", secret)?,
             discord: endpoint("DISCORD", "PUBLIC_KEY", |key| {
@@ -95,7 +99,7 @@ impl NativeIngress {
                 .discord
                 .as_ref()
                 .is_some_and(|ep| ep.matches(org, connection)),
-            _ => false,
+            _ => self.messenger.has_connection(org, provider, connection),
         }
     }
 
@@ -116,7 +120,7 @@ impl NativeIngress {
     }
 
     pub(crate) fn route(self, router: Router<AppState>) -> Router<AppState> {
-        router
+        messenger::routes(router)
             .route("/integrations/slack/events", post(slack))
             .route("/integrations/linear/events", post(linear))
             .route("/integrations/discord/interactions", post(discord))
@@ -687,8 +691,6 @@ mod tests {
                 integration: None,
             },
             NativeIngress {
-                slack_attachment_auth: None,
-                slack_bot_user: None,
                 slack: secret("slack"),
                 linear: secret("linear"),
                 discord: Some(Endpoint {
@@ -696,6 +698,7 @@ mod tests {
                     connection: "discord".into(),
                     key: signing.verifying_key(),
                 }),
+                ..NativeIngress::default()
             },
         );
         let key = store

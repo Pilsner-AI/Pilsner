@@ -2,6 +2,7 @@ use super::*;
 use crate::model::{
     Continuation, ContinuationMode, EventRule, LegacyContinuation, Target,
     chat_tools::{Grants, Provider},
+    direct_sender, direct_source, valid_slug,
 };
 use serde::Serialize;
 use serde_yaml::Value as Yaml;
@@ -16,6 +17,8 @@ pub(super) struct Draft {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Fields {
+    #[serde(default)]
+    name: Option<String>,
     source: String,
     connection: String,
     audience: String,
@@ -56,6 +59,9 @@ fn resource_key(source: &str) -> Option<&'static str> {
 
 impl Fields {
     fn read(trigger: &Trigger) -> Result<Self, Fault> {
+        if trigger.run.fixed_schedule() {
+            return Err(invalid("Use YAML to edit a fixed schedule trigger."));
+        }
         if trigger.on.len() != 1 {
             return Err(invalid("Use YAML to edit a trigger with multiple events."));
         }
@@ -94,6 +100,7 @@ impl Fields {
             _ => None,
         };
         Ok(Self {
+            name: Some(trigger.name.clone()),
             source: source.clone(),
             connection: rule.connection.clone().unwrap_or_default(),
             audience: audience.into(),
@@ -133,6 +140,7 @@ impl Fields {
             return Err(invalid("Select a supported trigger event."));
         }
         let same = self.source == old.source;
+        let direct = direct_source(&self.source);
         let mut rule = if same {
             original.on[&old.source].clone()
         } else {
@@ -140,7 +148,58 @@ impl Fields {
         };
         let user_filter = resource_key(&self.source).is_some() || self.source == "manual.run";
         let optional = |value: String| (!value.trim().is_empty()).then(|| value.trim().to_owned());
-        if user_filter {
+        if direct {
+            let slug = self.connection.trim();
+            if !valid_slug(slug) {
+                return Err(invalid(
+                    "Enter the configured connection slug for this service.",
+                ));
+            }
+            if self.audience != "specific"
+                || self.users.is_empty()
+                || self.users.len() > 128
+                || !self.users.iter().all(|id| direct_sender(&self.source, id))
+            {
+                let message = match self.source.as_str() {
+                    "telegram.message" => "Enter 1 to 128 positive numeric Telegram user IDs.",
+                    "whatsapp.message" => {
+                        "Enter 1 to 128 WhatsApp sender numbers using digits only."
+                    }
+                    _ => "Enter 1 to 128 lowercase Signal account UUIDs with hyphens.",
+                };
+                return Err(invalid(message));
+            }
+            if !self.resource.is_empty() {
+                return Err(invalid("Direct messages do not use a resource filter."));
+            }
+            if !matches!(self.continuation.as_str(), "new" | "conversation")
+                || !self.continuation_key.is_empty()
+            {
+                return Err(invalid(
+                    "Choose New agent or Continue for the same sender for direct messages.",
+                ));
+            }
+            if !self
+                .tools
+                .as_ref()
+                .unwrap_or(&original.run.tools)
+                .is_empty()
+            {
+                return Err(invalid("Direct messages do not grant agent chat access."));
+            }
+            if original.run.reply || !original.run.outputs.is_empty() || !original.inputs.is_empty()
+            {
+                return Err(invalid(
+                    "Remove inputs and replies in YAML before using a direct message event.",
+                ));
+            }
+            if rule.connection.as_deref() != Some(slug) {
+                rule = EventRule::default();
+            }
+            rule.connection = Some(slug.to_owned());
+            rule.filters.from_users = Some(self.users);
+            rule.filters.contains = optional(self.contains);
+        } else if user_filter {
             rule.connection = optional(self.connection);
             rule.filters.contains = optional(self.contains);
             rule.filters.from_users = match self.audience.as_str() {
@@ -194,6 +253,14 @@ impl Fields {
         }
         let mut authored: Yaml =
             serde_yaml::from_str(yaml).map_err(|_| invalid("Invalid YAML."))?;
+        if let Some(name) = self.name {
+            if !valid_slug(&name) {
+                return Err(invalid(
+                    "Enter a lowercase trigger name, up to 64 characters.",
+                ));
+            }
+            authored["name"] = Yaml::String(name);
+        }
         let encode = |value: Value| serde_yaml::to_value(value).map_err(|_| Fault::Internal);
         let mut events = serde_yaml::Mapping::new();
         let mut rule = serde_yaml::to_value(rule).map_err(|_| Fault::Internal)?;
@@ -291,8 +358,9 @@ pub(super) async fn edit(
         s.store.require(&org, bearer(&headers)?, "configure")?;
         let original = Trigger::parse_document(&draft.yaml, None).map_err(Fault::Invalid)?;
         if let Some(fields) = draft.fields {
+            let name = fields.name.clone().unwrap_or_else(|| original.name.clone());
             let yaml = fields.apply(&draft.yaml, &original)?;
-            Trigger::parse_document(&yaml, Some(&original.name)).map_err(Fault::Invalid)?;
+            Trigger::parse_document(&yaml, Some(&name)).map_err(Fault::Invalid)?;
             Ok(Json(json!({"yaml":yaml})))
         } else {
             let fields = Fields::read(&original)?;
@@ -345,6 +413,77 @@ mod tests {
                 .to_string()
                 .contains("anchors or aliases")
         );
+    }
+
+    #[test]
+    fn direct_message_form_requires_exact_senders_and_an_isolated_continuation() {
+        let original = Trigger::parse("demo", DRAFT).unwrap();
+        for (source, allowed, forbidden) in [
+            (
+                "telegram.message",
+                "4503599627370495",
+                ["*", "", "0", "4503599627370496"],
+            ),
+            (
+                "whatsapp.message",
+                "15550100111",
+                ["*", "", "0", "+15550100111"],
+            ),
+            (
+                "signal.message",
+                "a1111111-1111-4111-8111-111111111111",
+                [
+                    "*",
+                    "",
+                    "00000000-0000-0000-0000-000000000000",
+                    "A1111111-1111-4111-8111-111111111111",
+                ],
+            ),
+        ] {
+            let draft = || {
+                let mut fields = Fields::read(&original).unwrap();
+                fields.source = source.into();
+                fields.audience = "specific".into();
+                fields.users = vec![allowed.into()];
+                fields.connection = "team-inbox".into();
+                fields.continuation = "conversation".into();
+                fields.contains = "something specific".into();
+                fields
+            };
+            let yaml = draft().apply(DRAFT, &original).unwrap();
+            let parsed = Trigger::parse("demo", &yaml).unwrap();
+            let roundtrip = Fields::read(&parsed).unwrap();
+            assert_eq!(roundtrip.connection, "team-inbox");
+            assert_eq!(roundtrip.users, [allowed]);
+            assert_eq!(roundtrip.continuation, "conversation");
+            assert_eq!(roundtrip.contains, "something specific");
+            assert!(roundtrip.resource.is_empty());
+            for value in forbidden {
+                let mut fields = draft();
+                fields.users = vec![value.into()];
+                assert!(fields.apply(DRAFT, &original).is_err(), "{source}: {value}");
+            }
+            let mut fields = draft();
+            fields.connection.clear();
+            assert!(fields.apply(DRAFT, &original).is_err());
+            let mut fields = draft();
+            fields.audience = "everyone".into();
+            assert!(fields.apply(DRAFT, &original).is_err());
+            let mut fields = draft();
+            fields.users.clear();
+            assert!(fields.apply(DRAFT, &original).is_err());
+            let mut fields = draft();
+            fields.users = vec![allowed.into(); 129];
+            assert!(fields.apply(DRAFT, &original).is_err());
+            let mut fields = draft();
+            fields.resource = "group".into();
+            assert!(fields.apply(DRAFT, &original).is_err());
+            for mode in ["key", "same_revision"] {
+                let mut fields = draft();
+                fields.continuation = mode.into();
+                assert!(fields.apply(DRAFT, &original).is_err());
+            }
+        }
     }
 
     #[test]

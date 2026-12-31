@@ -32,6 +32,7 @@ import { HEADER_CONTROL_HEIGHT } from "@/components/ui/control-geometry";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { extraMutedIconColorMapping } from "@/components/ui/icon-color";
 import { ExitCodeBadge, ScriptIcon } from "./script-marks";
+import { ScriptResultItems } from "./script-result-items";
 import { scriptToneColorMapping } from "./script-status";
 import { TunnelProvidersPage } from "./tunnel-picker-page";
 import type { WorkspaceScriptActions } from "./use-workspace-script-actions";
@@ -473,7 +474,8 @@ function ScriptRow({
   const localLink = actions.resolveLocalLink(script);
   const liveTerminalId =
     script.terminalId && liveTerminalIdSet.has(script.terminalId) ? script.terminalId : null;
-  const showExitBadge = !isRunning && exitCode !== null;
+  const showExitBadge = !isRunning && exitCode !== null &&
+    !actions.getScriptRun(script.scriptName, script.terminalId)?.result;
   const showTunnelSection =
     actions.supportsTunnels && script.type === "service" && isRunning && script.port !== null;
   const { start, stop, restart } = actions;
@@ -588,6 +590,7 @@ function ScriptRow({
         ) : null}
         {lifecycleAction}
       </View>
+      <ScriptResultItems script={script} actions={actions} />
       {localLink || showTunnelSection ? (
         <View style={styles.hostList}>
           {localLink ? (

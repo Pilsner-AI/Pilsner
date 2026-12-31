@@ -483,7 +483,7 @@ fn connection_issues(
         let provider = event.split_once('.')?.0;
         let matches = match provider {
             "github" => github.is_some_and(|ep| ep.org == org && ep.connection == connection),
-            "slack" | "linear" | "discord" => native.has_connection(org, provider, connection),
+            "slack" | "linear" | "discord" | "telegram" | "whatsapp" | "signal" => native.has_connection(org, provider, connection),
             _ => return None,
         };
         (!matches).then(|| json!({

@@ -76,13 +76,17 @@ describe("notification open", () => {
     expect(parseNotificationOpenTarget(data)).toEqual(expected);
   });
 
-  function setup(whenReadyToNavigate = () => Promise.resolve()) {
+  function setup(
+    whenReadyToNavigate = () => Promise.resolve(),
+    isHostRegistered: (serverId: string) => boolean = (serverId) => serverId === "host",
+  ) {
     const source = new FakeSource(launch);
     const agents: unknown[] = [];
     const routes: string[] = [];
     const terminals: unknown[] = [];
     const router = createNotificationOpenRouter({
       source,
+      isHostRegistered,
       openAgent: (target) => {
         agents.push(target);
       },
@@ -165,6 +169,54 @@ describe("notification open", () => {
     expect(terminals).toEqual([
       { kind: "terminal", serverId: "host", workspaceId: "ws", terminalId: "term" },
     ]);
+    stop();
+  });
+
+  it("checks host membership after startup, including queued host, terminal and plugin taps", async () => {
+    let ready = () => {};
+    const waiting = new Promise<void>((resolve) => { ready = resolve; });
+    let registered = true;
+    const { agents, routes, terminals, router, source } = setup(() => waiting, () => registered);
+    const stop = router.start();
+    source.tap({ id: "h", data: { serverId: "host" } });
+    source.tap({ id: "t", data: { serverId: "host", workspaceId: "w", terminalId: "t" } });
+    source.tap({
+      id: "p",
+      data: { kind: "plugin", serverId: "host", notificationId: "n", pluginId: "p" },
+    });
+    await flush();
+    registered = false;
+    ready();
+    await flush();
+    expect([...agents, ...terminals, ...routes]).toEqual([]);
+    expect(source.acknowledged.sort()).toEqual(["h", "one", "p", "t"]);
+    stop();
+  });
+
+  it("keeps distinct deliveries with a reused native identifier and ignores duplicate callbacks", async () => {
+    const { routes, router, source } = setup();
+    const stop = router.start();
+    const tap = { ...launch, activity: true, receivedAtMs: Date.now() };
+    source.tap(tap);
+    source.tap(tap);
+    source.tap({ ...tap, receivedAtMs: tap.receivedAtMs + 1 });
+    await flush();
+    expect(routes).toEqual(["/needs-you", "/needs-you"]);
+    stop();
+  });
+
+  it("rejects old, undated and future native taps, including generic alerts", async () => {
+    const { agents, routes, router, source } = setup();
+    const stop = router.start();
+    await flush();
+    const now = Date.now();
+    for (const [i, receivedAtMs] of [0, NaN, now - 86_400_001, now + 360_000].entries()) {
+      source.tap({ ...launch, id: String(i), receivedAtMs, activity: i % 2 === 0 });
+    }
+    await flush();
+    expect(agents).toHaveLength(1);
+    expect(routes).toEqual([]);
+    expect(source.acknowledged).toHaveLength(5);
     stop();
   });
 });

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   clearStagedProviderSwitch,
   getStagedProviderSwitch,
+  providerSwitchDraftBlocked,
   settleStagedProviderSwitch,
   useStagedProviderSwitchStore,
 } from "./index";
@@ -82,5 +83,21 @@ describe("staged provider switch store", () => {
     // Settling the current draft clears it cleanly.
     settleStagedProviderSwitch("srv-1", "agent-1", patchedCopilot);
     expect(getStagedProviderSwitch("srv-1", "agent-1")).toBeNull();
+  });
+
+  it("keeps a staged choice scoped to its original chat and directory through reconnect", () => {
+    const origin = { provider: "codex", cwd: "/fixture/original", workspaceId: "workspace-1" };
+    useStagedProviderSwitchStore.getState().stage("host-1", "agent-1", {
+      origin, provider: "copilot", model: "gpt-5", modeId: null, thinkingOptionId: null,
+      providerOptions: {},
+    });
+    const draft = getStagedProviderSwitch("host-1", "agent-1");
+    expect(getStagedProviderSwitch("host-2", "agent-1")).toBeNull();
+    expect(providerSwitchDraftBlocked(draft, { supportsSwitching: false, agent: origin })).toBe("unavailable");
+    expect(providerSwitchDraftBlocked(draft, { supportsSwitching: true, agent: { ...origin, provider: "copilot" } })).toBe("stale");
+    expect(providerSwitchDraftBlocked(draft, { supportsSwitching: true, agent: { ...origin, cwd: "/fixture/another" } })).toBe("stale");
+    expect(providerSwitchDraftBlocked(draft, { supportsSwitching: true, agent: { ...origin, workspaceId: "workspace-2" } })).toBe("stale");
+    expect(getStagedProviderSwitch("host-1", "agent-1")).toBe(draft);
+    expect(providerSwitchDraftBlocked(draft, { supportsSwitching: true, agent: origin })).toBeNull();
   });
 });

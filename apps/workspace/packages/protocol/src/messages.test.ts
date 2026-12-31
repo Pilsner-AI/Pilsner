@@ -1,3 +1,4 @@
+// Modified for Pilsner: exercise the workflow review push capability and preference.
 import { describe, expect, test } from "vitest";
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
@@ -699,6 +700,7 @@ describe("push notification preferences protocol compatibility", () => {
       events: {
         ...DEFAULT_NOTIFICATION_PREFERENCES.events,
         agentFinished: true,
+        workflowReview: true,
       },
       plugins: {
         enabled: true,
@@ -756,8 +758,10 @@ describe("push notification preferences protocol compatibility", () => {
       serverId: "srv-1",
       features: {
         pushNotificationPreferences: true,
+        pilsnerWorkflowReviewPush: true,
       },
     });
     expect(parsed.features?.pushNotificationPreferences).toBe(true);
+    expect(parsed.features?.pilsnerWorkflowReviewPush).toBe(true);
   });
 });

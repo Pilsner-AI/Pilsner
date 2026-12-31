@@ -1,6 +1,6 @@
 //! Pinned Paseo mobile push registration message shapes (FSL-1.1-ALv2).
 use super::{Host, Origin, session_frame};
-use crate::access::Principal;
+use crate::{access::Principal, mobile_push::Authority, password, tailscale};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -18,9 +18,10 @@ pub(super) fn authorized(host: &Host, principal: &Principal, mobile: bool) -> bo
             .is_ok()
 }
 
-#[derive(Default)]
 pub(super) struct Socket {
     proven: Option<[u8; 32]>,
+    lease: Option<password::Lease>,
+    ingress: Option<tailscale::Ingress>,
 }
 
 #[derive(Deserialize)]
@@ -38,6 +39,7 @@ struct Events {
     agent_finished: Option<bool>,
     terminal_needs_input: Option<bool>,
     terminal_finished: Option<bool>,
+    workflow_review: Option<bool>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,6 +56,7 @@ impl Preferences {
             agent_finished: None,
             terminal_needs_input: None,
             terminal_finished: None,
+            workflow_review: None,
         });
         let plugins = self.plugins.unwrap_or(Plugins {
             enabled: None,
@@ -86,27 +89,41 @@ impl Preferences {
                 "agentFinished":events.agent_finished.unwrap_or(false),
                 "terminalNeedsInput":events.terminal_needs_input.unwrap_or(true),
                 "terminalFinished":events.terminal_finished.unwrap_or(false),
+                "workflowReview":events.workflow_review.unwrap_or(false),
             },
             "plugins":{"enabled":plugins.enabled.unwrap_or(true),"muted":muted}
         }))
     }
 }
 
-fn fingerprint(value: &Value) -> Option<[u8; 32]> {
+fn fingerprint(value: &Value, legacy_revocation: bool) -> Option<[u8; 32]> {
     let token = value.as_str()?.trim();
-    let inner = token
-        .strip_prefix("ExpoPushToken[")
-        .or_else(|| token.strip_prefix("ExponentPushToken["))?
-        .strip_suffix(']')?;
-    if inner.is_empty()
-        || inner.len() > 240
-        || !inner
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
-    {
-        return None;
-    }
-    Some(hash(&[b"pilsner.mobile-push.token.v1", token.as_bytes()]))
+    let valid = if let Some(inner) = token.strip_prefix("apns:") {
+        (64..=512).contains(&inner.len())
+            && inner.len() % 2 == 0
+            && inner
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    } else if let Some(inner) = token.strip_prefix("fcm:") {
+        (1..=4096).contains(&inner.len())
+            && inner
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_:".contains(&b))
+    } else if legacy_revocation {
+        token
+            .strip_prefix("ExpoPushToken[")
+            .or_else(|| token.strip_prefix("ExponentPushToken["))
+            .and_then(|inner| inner.strip_suffix(']'))
+            .is_some_and(|inner| {
+                (1..=240).contains(&inner.len())
+                    && inner
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+            })
+    } else {
+        false
+    };
+    valid.then(|| hash(&[b"pilsner.mobile-push.token.v1", token.as_bytes()]))
 }
 
 fn hash(parts: &[&[u8]]) -> [u8; 32] {
@@ -119,6 +136,14 @@ fn hash(parts: &[&[u8]]) -> [u8; 32] {
 }
 
 impl Socket {
+    pub(super) fn new(lease: Option<password::Lease>, ingress: Option<tailscale::Ingress>) -> Self {
+        Self {
+            proven: None,
+            lease,
+            ingress,
+        }
+    }
+
     pub(super) async fn receive(
         &mut self,
         host: &Host,
@@ -166,7 +191,7 @@ impl Socket {
         {
             return invalid();
         }
-        let Some(fingerprint) = fingerprint(&message["token"]) else {
+        let Some(fingerprint) = fingerprint(&message["token"], !register) else {
             return invalid();
         };
         let owner = hash(&[
@@ -176,6 +201,24 @@ impl Socket {
             client_id.as_bytes(),
         ]);
         if register {
+            if self.ingress.as_ref().is_some_and(|route| !route.active()) {
+                return denied();
+            }
+            let authority = if principal.origin == Origin::Local {
+                Authority::Owner
+            } else {
+                let Some(generation) = self
+                    .lease
+                    .as_ref()
+                    .and_then(|lease| host.password_sessions.push_generation(lease))
+                else {
+                    return denied();
+                };
+                Authority::Password {
+                    generation,
+                    ingress: self.ingress.as_ref().map(tailscale::Ingress::generation),
+                }
+            };
             let preferences = if let Some(raw) = message.get("preferences") {
                 match serde_json::from_value::<Preferences>(raw.clone())
                     .ok()
@@ -187,6 +230,17 @@ impl Socket {
             } else {
                 None
             };
+            if preferences
+                .as_ref()
+                .is_some_and(|p| p["events"]["workflowReview"] == true)
+                && !super::workflow_attention::available(
+                    host,
+                    principal,
+                    host.listen.ip().is_loopback(),
+                )
+            {
+                return denied();
+            }
             let prior = self.proven;
             let home = host.home.clone();
             let token =
@@ -194,7 +248,8 @@ impl Socket {
             if host
                 .db
                 .call(move |db| {
-                    let sealed = crate::mobile_push::seal(&home, owner, fingerprint, &token)?;
+                    let sealed =
+                        crate::mobile_push::seal(&home, owner, fingerprint, &token, authority)?;
                     db.register_mobile_push(
                         owner,
                         fingerprint,

@@ -1311,7 +1311,7 @@ fn upgrade_preserves_v1_agent_identity_and_receipts() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("host.db");
     let db = rusqlite::Connection::open(&path)?;
-    db.execute_batch(include_str!("../src/001-host.sql"))?;
+    db.execute_batch(include_str!("../src/schema/legacy/001-host.sql"))?;
     db.execute_batch("INSERT INTO host VALUES('existing',1);
         INSERT INTO projects VALUES('prj','original','/tmp','directory');
         INSERT INTO workspaces(id,project_id,name,cwd,kind) VALUES('ws','prj','original','/tmp','directory');

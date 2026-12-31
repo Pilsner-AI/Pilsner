@@ -36,6 +36,7 @@ export interface HostFilterProps {
   hang?: boolean;
   triggerTestID?: string;
   hostOptionTestID?: (serverId: string) => string;
+  hostHint?: (serverId: string) => string | undefined;
 }
 
 /**
@@ -52,6 +53,7 @@ export function HostFilter({
   hang = false,
   triggerTestID,
   hostOptionTestID,
+  hostHint,
 }: HostFilterProps): ReactElement {
   const [isFilterOpen, setIsFilterOpen] = useState(false);
   const filterAnchorRef = useRef<View>(null);
@@ -63,6 +65,7 @@ export function HostFilter({
 
   const handleFilterOpen = useCallback(() => setIsFilterOpen(true), []);
   const showsAllHosts = selectedHost === ALL_HOSTS_OPTION_ID;
+  const selectedHint = showsAllHosts ? undefined : hostHint?.(selectedHost);
   const slotStyle = useMemo(
     () => [styles.triggerSlot, hang && styles.triggerSlotHang, hang && styles.glyphHang],
     [hang],
@@ -89,12 +92,17 @@ export function HostFilter({
             backdrop={hovered || pressed ? "surface2" : "surface0"}
           />
         )}
-        <Text style={styles.label} numberOfLines={1}>
-          {selectedHostLabel}
-        </Text>
+        {selectedHint ? (
+          <View style={styles.hintLabel}>
+            <Text style={styles.label} numberOfLines={1}>{selectedHostLabel}</Text>
+            <Text style={styles.hint} numberOfLines={1}>{selectedHint}</Text>
+          </View>
+        ) : (
+          <Text style={styles.label} numberOfLines={1}>{selectedHostLabel}</Text>
+        )}
       </>
     ),
-    [selectedHost, selectedHostLabel, showsAllHosts],
+    [selectedHost, selectedHostLabel, selectedHint, showsAllHosts],
   );
 
   return (
@@ -110,6 +118,7 @@ export function HostFilter({
       title="Filter by host"
       desktopPlacement="bottom-start"
       hostOptionTestID={hostOptionTestID}
+      hostHint={hostHint}
     >
       <View style={slotStyle}>
         <ComboboxTrigger
@@ -118,7 +127,7 @@ export function HostFilter({
           style={triggerStyle}
           testID={triggerTestID}
           accessibilityRole="button"
-          accessibilityLabel={`Filter: ${selectedHostLabel}`}
+          accessibilityLabel={`Filter: ${selectedHostLabel}${selectedHint ? ", " + selectedHint : ""}`}
         >
           {renderTriggerContent}
         </ComboboxTrigger>
@@ -162,6 +171,8 @@ const styles = StyleSheet.create((theme) => ({
   triggerPressed: {
     backgroundColor: theme.colors.surface2,
   },
+  hintLabel: { flexShrink: 1, minWidth: 0 },
+  hint: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
   label: {
     flexShrink: 1,
     minWidth: 0,

@@ -7,6 +7,7 @@ import { withUnistyles } from "react-native-unistyles";
 import {
   useAssistantFileLinkActions,
   useAssistantFileLinkEnvironment,
+  useAssistantFileLinkResolverContext,
   type AssistantFileLinkSource,
 } from "@/assistant-file-links";
 import { useStableEvent } from "@/hooks/use-stable-event";
@@ -262,9 +263,11 @@ const MarkdownPart = memo(function MarkdownPart({
     if (!streaming || preStabilized) return text;
     return (stabilizerRef.current ??= createStreamingMarkdownStabilizer()).stabilize(text);
   }, [streaming, preStabilized, text]);
-  const { markdown, imageSources, linkRecognition, linkSource } = useMarkdownSource(
+  const host = resolveHostImageContext(destinations, imageContext, environment);
+  const { configRef } = useAssistantFileLinkResolverContext();
+  const { markdown, imageSources, linkRecognition, linkSource, reviewImages } = useMarkdownSource(
     stabilizedText,
-    resolveHostImageContext(destinations, imageContext, environment),
+    host,
     {
       commandNames: commandHints?.names,
       forgeReferencePattern: activeForgeShorthand?.pattern,
@@ -320,8 +323,83 @@ const MarkdownPart = memo(function MarkdownPart({
     if (!inspection || !workspace) return null;
     return { kind: "path", source: link.source, inspection, workspace };
   });
+  const readReviewImage = useStableEvent((url: string) => reviewImages.get(url));
   const pressImage = useStableEvent(({ url }: { url: string }) => {
-    if (url !== PENDING_MARKDOWN_IMAGE) setImage({ type: "uri", uri: url });
+    if (url === PENDING_MARKDOWN_IMAGE) return;
+    const selected = reviewImages.get(url);
+    const { client, serverId, workspaceId, workspaceRoot } = environment;
+    const subscribe = client?.subscribeFile;
+    const revision = selected?.image.revision;
+    if (
+      !selected ||
+      !revision ||
+      !client ||
+      !subscribe ||
+      !serverId ||
+      host.serverId !== serverId ||
+      !workspaceRoot ||
+      host.workspaceRoot !== workspaceRoot ||
+      (imageContext.client && imageContext.client !== client)
+    ) {
+      setImage({ type: "uri", uri: url });
+      return;
+    }
+    const { cwd, path } = selected.target;
+    const isCurrent = () => {
+      const current = configRef.current;
+      const next = readReviewImage(url);
+      return (
+        current.client === client &&
+        current.serverId === serverId &&
+        current.workspaceId === workspaceId &&
+        current.workspaceRoot === workspaceRoot &&
+        client.isConnected === true &&
+        next?.image === selected.image &&
+        next.target.cwd === cwd &&
+        next.target.path === path
+      );
+    };
+    setImage({
+      type: "uri",
+      uri: url,
+      review: {
+        metadata: selected.image.attachment,
+        isCurrent,
+        authorize: async (signal) => {
+          if (signal.aborted || !isCurrent()) return false;
+          // Each permission check is bound to the current connection.
+          const request = new AbortController();
+          const abort = () => request.abort();
+          signal.addEventListener("abort", abort, { once: true });
+          const stop = client.subscribeConnectionStatus?.((status) => {
+            if (status.status !== "connected") abort();
+          });
+          try {
+            if (request.signal.aborted) return false;
+            const observation = await subscribe.call(
+              client, { cwd, path, signal: request.signal }, () => {},
+            );
+            try {
+              const version = observation.initial;
+              return (
+                version.status === "ready" &&
+                version.cwd === cwd &&
+                version.path === path &&
+                version.revision === revision &&
+                version.kind === "image" &&
+                !request.signal.aborted &&
+                isCurrent()
+              );
+            } finally {
+              void observation.unsubscribe().catch(() => undefined);
+            }
+          } finally {
+            stop?.();
+            signal.removeEventListener("abort", abort);
+          }
+        },
+      },
+    });
   });
   const closeImage = useStableEvent(() => setImage(null));
   const isCompactLayout = useIsCompactFormFactor();

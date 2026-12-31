@@ -319,6 +319,14 @@ impl Host {
         if action == "agent.create" {
             return Box::pin(self.create_agent_with_attribution(principal, args, key, None)).await;
         }
+        // Sending may start an actor synchronously on the first poll. Keep
+        // the general dispatcher's stack frame out of both send paths.
+        if action == "agent.send" {
+            return Box::pin(self.dispatch_prompt(principal.clone(), args, key)).await;
+        }
+        if action == "agent.send.scoped" {
+            return Box::pin(self.send_scoped(principal, args, key)).await;
+        }
         // Pairing polls a complete TLS/WebSocket handshake. Keep that poll
         // outside the general dispatcher, including for a nested local read.
         if action == "mcp.host.read" {
@@ -613,6 +621,43 @@ impl Host {
         Ok(result)
     }
 
+    async fn dispatch_prompt(
+        self: &Arc<Self>,
+        principal: access::Principal,
+        mut args: Value,
+        key: String,
+    ) -> Result<Value> {
+        if key.starts_with("automation-") {
+            principal.check(self.policy.as_ref(), "schedule/run-once", &args)?;
+        }
+        if let Some(token) = args
+            .as_object_mut()
+            .and_then(|v| v.remove("scheduleDispatchToken"))
+        {
+            ensure!(
+                matches!(
+                    principal.origin,
+                    access::Origin::Local
+                        | access::Origin::ManagedLocal
+                        | access::Origin::RecoveryLocal
+                ),
+                "local scheduler dispatch required"
+            );
+            let home = self.home.clone();
+            let (label, args, key) = tokio::task::spawn_blocking(move || -> Result<_> {
+                let token = token.as_str().context("invalid scheduler dispatch")?;
+                let label =
+                    pilsner_automation::Store::heartbeat_dispatch(&home, &key, token, &args)?;
+                Ok((label, args, key))
+            })
+            .await??;
+            Box::pin(self.scheduled_prompt_action(principal, &args, key, label)).await
+        } else {
+            self.prompt_action(principal, "agent.send", &args, key)
+                .await
+        }
+    }
+
     async fn dispatch_other(
         self: &Arc<Self>,
         principal: &access::Principal,
@@ -639,11 +684,11 @@ impl Host {
         if mcp_permissions::handles(action) {
             return self.mcp_permission(principal, action, args).await;
         }
+        if mcp_swarm_parent::handles(action) {
+            return self.mcp_swarm_parent_review(principal, action, args).await;
+        }
         if terminals::handles(action) {
             return self.terminal_tool(principal, action, args).await;
-        }
-        if key.starts_with("automation-") && action == "agent.send" {
-            principal.check(self.policy.as_ref(), "schedule/run-once", &args)?;
         }
         let principal = principal.clone();
         let opt = |key: &str| args[key].as_str().map(str::to_owned);
@@ -664,7 +709,8 @@ impl Host {
                 if let Some(params) = args.get("params") {
                     request["scriptName"] = params["scriptName"].clone();
                 }
-                self.script_action(&principal, method, &request).await
+                self.script_action(&principal, method, &request, Some(&key))
+                    .await
             }
             "provider.tools.list" | "provider.tools.models" | "provider.tools.inspect" => {
                 self.provider_tool(&principal, action, &args).await
@@ -919,13 +965,27 @@ impl Host {
                     let recovered =
                         crate::workspace_actions::retirement::restore(self, &principal, &workspace)
                             .await?;
-                    ensure!(
-                        recovered
-                            || tokio::fs::metadata(&workspace.cwd)
+                    if !recovered {
+                        let path = Path::new(&workspace.cwd);
+                        if matches!(workspace.kind.as_str(), "directory" | "local_checkout") {
+                            let host = tokio::fs::canonicalize(&self.home).await?;
+                            let current = crate::workspace_actions::directory(path, &host)
                                 .await
-                                .is_ok_and(|info| info.is_dir()),
-                        "restore the workspace directory before unarchiving"
-                    );
+                                .context("restore the workspace directory before unarchiving")?;
+                            ensure!(
+                                current == path,
+                                "workspace directory resolves to a different path"
+                            );
+                            crate::workspace_actions::require_readable_folder(&current).await?;
+                        } else {
+                            ensure!(
+                                tokio::fs::metadata(path)
+                                    .await
+                                    .is_ok_and(|info| info.is_dir()),
+                                "restore the workspace directory before unarchiving"
+                            );
+                        }
+                    }
                 }
                 if archive {
                     ensure!(
@@ -1019,6 +1079,9 @@ impl Host {
                 let metadata = args["metadata"].clone();
                 let background = bool_opt("background");
                 let project = action == "project.create";
+                let host = tokio::fs::canonicalize(&self.home).await?;
+                crate::workspace_actions::require_private_separation(p, &host)?;
+                crate::workspace_actions::require_readable_folder(p).await?;
                 let selected = requested_creation_id(
                     &args,
                     "requestedWorkspaceId",
@@ -1121,41 +1184,54 @@ impl Host {
             "agent.rewind" | "agent.rewind.status" | "agent.rewind.keep-original" => {
                 self.rewind(&principal, action, &args, &key).await
             }
-            "agent.send" => {
+            crate::wire::swarm::schedule::DISPATCH => {
                 let mut args = args;
-                if let Some(token) = args
+                let token = args
                     .as_object_mut()
-                    .and_then(|v| v.remove("scheduleDispatchToken"))
-                {
-                    ensure!(
-                        matches!(
-                            principal.origin,
-                            access::Origin::Local
-                                | access::Origin::ManagedLocal
-                                | access::Origin::RecoveryLocal
-                        ),
-                        "local scheduler dispatch required"
-                    );
-                    let home = self.home.clone();
-                    let (label, args, key) = tokio::task::spawn_blocking(move || -> Result<_> {
-                        let token = token.as_str().context("invalid scheduler dispatch")?;
-                        let label = pilsner_automation::Store::heartbeat_dispatch(
-                            &home, &key, token, &args,
-                        )?;
-                        Ok((label, args, key))
-                    })
-                    .await??;
-                    Box::pin(self.scheduled_prompt_action(principal, &args, key, label)).await
-                } else {
-                    self.prompt_action(principal, action, &args, key).await
-                }
+                    .and_then(|o| o.remove("scheduleDispatchToken"))
+                    .and_then(|v| v.as_str().map(str::to_owned))
+                    .context("missing scheduler dispatch token")?;
+                crate::wire::swarm::schedule::dispatch(self, &principal, args, key, token).await
             }
-            "agent.send.scoped" => self.send_scoped(&principal, args, key).await,
+            "experiment.schedule.dispatch" => {
+                ensure!(
+                    crate::wire::experiments::schedule_owner(self, &principal),
+                    "experiment scheduling requires the authenticated local owner"
+                );
+                let mut args = args;
+                let token = args
+                    .as_object_mut()
+                    .and_then(|o| o.remove("scheduleDispatchToken"))
+                    .and_then(|v| v.as_str().map(str::to_owned))
+                    .context("missing scheduler dispatch token")?;
+                let check = args.clone();
+                let home = self.home.clone();
+                let dispatch_key = key.clone();
+                let expires = tokio::task::spawn_blocking(move || {
+                    pilsner_automation::Store::experiment_dispatch(
+                        &home,
+                        &dispatch_key,
+                        &token,
+                        &check,
+                    )
+                })
+                .await??;
+                crate::wire::experiments::launch_schedule(self, &principal, args, &key, expires)
+                    .await
+            }
             "permission.list" => {
+                ensure!(
+                    principal.can_review_provider_requests(),
+                    "Provider approvals are unavailable on this connection."
+                );
                 let id = string(&args, "id")?;
                 Ok(json!(self.pending_permissions(&id).await))
             }
             "permission.resolve" => {
+                ensure!(
+                    principal.can_review_provider_requests(),
+                    "Provider approvals are unavailable on this connection."
+                );
                 let id = string(&args, "id")?;
                 let request = string(&args, "requestId")?.parse()?;
                 self.resolve(
@@ -1335,7 +1411,39 @@ impl Host {
             }
             "terminal.input" | "terminal.resize" | "terminal.close" | "terminal.capture" => {
                 let id = string(&args, "id")?;
-                let client = self.terminal().await?;
+                let client = if action == "terminal.capture" {
+                    let client = self
+                        .existing_worker()
+                        .await?
+                        .context("terminal worker unavailable")?;
+                    let terminal = client
+                        .list()
+                        .await?
+                        .into_iter()
+                        .find(|terminal| terminal.id == id)
+                        .context("terminal not found")?;
+                    let (cached_workspace, _) = self.terminals.metadata(&id);
+                    if let Some(workspace_id) = terminal.workspace.or(cached_workspace) {
+                        let w = self.db.call(move |db| db.workspace(&workspace_id)).await?;
+                        ensure!(
+                            !w.archived && terminal.cwd.starts_with(&w.cwd),
+                            "terminal not found"
+                        );
+                        principal.check(
+                            self.policy.as_ref(),
+                            "workspace.get",
+                            &json!({"id":w.id,"workspaceId":w.id,"cwd":w.cwd}),
+                        )?;
+                        principal.check(
+                            self.policy.as_ref(),
+                            action,
+                            &json!({"id":id,"terminalId":id,"workspaceId":w.id,"cwd":terminal.cwd}),
+                        )?;
+                    }
+                    client
+                } else {
+                    self.terminal().await?
+                };
                 match action {
                     "terminal.input" => {
                         client

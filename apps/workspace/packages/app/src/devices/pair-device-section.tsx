@@ -25,6 +25,7 @@ import type { Theme } from "@/styles/theme";
 import { FormTextInput } from "@/components/ui/form-field";
 import type { EditingTextInputHandle } from "@/components/ui/text-input";
 import { createPilsnerPairingInvitation } from "./pilsner-pairing-invitation";
+import { createPilsnerPairingQrImage } from "./pilsner-pairing-qr";
 
 const RELAY_DOCS_URL = "https://pilsner.app/security";
 export const CONNECTIVITY_DOCS_URL = "https://pilsner.app/guides/remote-development";
@@ -94,6 +95,8 @@ function PilsnerPairingSection({
   const state = useSyncExternalStore(invitation.subscribe, invitation.getState, invitation.getState);
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
+  const [interact, setInteract] = useState(false);
+  const canReviewInteract = client?.getLastServerInfoMessage()?.features?.pilsnerInteractPairing === true;
   const configurable = client?.getLastServerInfoMessage()?.features?.relayConfig === true;
   const { config, isLoading, patchConfig } = useDaemonConfig(configurable ? serverId : null);
   const relay = config?.relay;
@@ -103,9 +106,15 @@ function PilsnerPairingSection({
       if (!next?.relay?.enabled) throw new Error(t("pairing.device.relayDisabled"));
     },
   });
-  useLayoutEffect(() => () => invitation.reset(), [invitation, client, online]);
   useLayoutEffect(() => {
-    if (relay?.enabled === false) invitation.reset();
+    setInteract(false);
+    return () => invitation.reset();
+  }, [invitation, client, online]);
+  useLayoutEffect(() => {
+    if (relay?.enabled === false) {
+      invitation.reset();
+      setInteract(false);
+    }
   }, [invitation, relay?.enabled]);
 
   async function copy() {
@@ -129,7 +138,9 @@ function PilsnerPairingSection({
 
   return (
     <View testID="pilsner-pairing-invitation" style={styles.offer}>
-      <Text style={styles.consentDescription}>{t("pairing.device.pilsnerDescription")}</Text>
+      {state.phase !== "ready" && !interact ? (
+        <Text style={styles.consentDescription}>{t("pairing.device.pilsnerDescription")}</Text>
+      ) : null}
       {!online ? (
         <Alert size="sm" variant="warning" description={t("workspace.terminal.hostDisconnected")} />
       ) : configurable && isLoading ? (
@@ -161,12 +172,16 @@ function PilsnerPairingSection({
           description={t("pairing.device.pilsnerRelayDisabled")}
           testID="pilsner-pairing-relay-disabled"
         />
+      ) : interact && client && canReviewInteract ? (
+        <InteractInvitation client={client} serverId={serverId} onBack={() => setInteract(false)} />
       ) : state.phase === "ready" ? (
         <>
           <Text style={styles.consentDescription}>{t("pairing.device.pilsnerPrivate")}</Text>
-          <Text style={styles.directHint}>
-            {t("pairing.device.pilsnerCommand", { command: "pilsner host add - --name DEVICE" })}
-          </Text>
+          <PilsnerInvitationQr
+            key={state.expiresAt}
+            token={state.token}
+            getValidToken={invitation.getValidToken}
+          />
           <Button
             variant="outline"
             leftIcon={copied ? Check : Copy}
@@ -175,11 +190,9 @@ function PilsnerPairingSection({
           >
             {t(copied ? "pairing.device.copied" : "pairing.device.pilsnerCopy")}
           </Button>
-          <PilsnerInvitationQr
-            key={state.expiresAt}
-            token={state.token}
-            getValidToken={invitation.getValidToken}
-          />
+          <Text style={styles.directHint}>
+            {t("pairing.device.pilsnerCommand", { command: "pilsner host add - --name DEVICE" })}
+          </Text>
           {copyError ? (
             <Alert size="sm" variant="error" description={t("pairing.device.pilsnerCopyFailed")} />
           ) : null}
@@ -210,8 +223,139 @@ function PilsnerPairingSection({
           >
             {t("pairing.device.pilsnerGenerate")}
           </Button>
+          {canReviewInteract && state.phase !== "loading" && state.phase !== "unconfigured" ? (
+            <Button
+              variant="outline"
+              onPress={() => setInteract(true)}
+              testID="pilsner-interact-pairing-open"
+            >
+              {t("pairing.device.interactReview")}
+            </Button>
+          ) : null}
         </>
       )}
+    </View>
+  );
+}
+
+function InteractInvitation({
+  client,
+  serverId,
+  onBack,
+}: {
+  client: NonNullable<ReturnType<typeof useHostRuntimeClient>>;
+  serverId: string;
+  onBack: () => void;
+}) {
+  const { t } = useTranslation();
+  const [invitation] = useState(createPilsnerPairingInvitation);
+  const state = useSyncExternalStore(invitation.subscribe, invitation.getState, invitation.getState);
+  const [review, setReview] = useState<(Awaited<ReturnType<typeof client.reviewInteractPairing>> & {
+    deadline: number;
+  }) | null>(null);
+  const [reviewError, setReviewError] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState(false);
+  const current = useRef(0);
+
+  useLayoutEffect(() => {
+    const generation = ++current.current;
+    const startedAt = Date.now();
+    let expiry: ReturnType<typeof setTimeout> | undefined;
+    const release = client.subscribeConnectionStatus((connection) => {
+      if (connection.status !== "connected") {
+        current.current++;
+        invitation.reset();
+        setReview(null);
+        setReviewError(true);
+      }
+    });
+    void client.reviewInteractPairing(serverId).then((next) => {
+      if (current.current !== generation) return;
+      const deadline = startedAt + next.expiresInMs;
+      if (deadline <= Date.now()) {
+        setReviewError(true);
+        return;
+      }
+      expiry = setTimeout(() => {
+        setReview(null);
+        setReviewError(true);
+      }, deadline - Date.now());
+      setReview({ ...next, deadline });
+    }).catch(() => {
+      if (current.current === generation) setReviewError(true);
+    });
+    return () => {
+      current.current++;
+      release();
+      clearTimeout(expiry);
+      invitation.reset();
+    };
+  }, [client, invitation, serverId]);
+
+  function confirm() {
+    if (!review || Date.now() >= review.deadline || !client.isConnected) return;
+    void invitation.generate(async () => {
+      const offer = await client.createInteractPairing(serverId, review.reviewId);
+      return { url: offer.invitation, relayEnabled: true, expiresInMs: offer.expiresInMs };
+    });
+  }
+
+  function getValidToken() {
+    return client.isConnected ? invitation.getValidToken() : null;
+  }
+
+  async function copy() {
+    const token = getValidToken();
+    if (!token) return;
+    try {
+      if (!(await Clipboard.setStringAsync(token))) throw new Error();
+      setCopied(true);
+      setCopyError(false);
+    } catch {
+      setCopyError(true);
+    }
+  }
+
+  return (
+    <View style={styles.offer} testID="pilsner-interact-pairing">
+      <Text style={styles.consentTitle}>{t("pairing.device.interactTitle")}</Text>
+      {state.phase === "ready" ? (
+        <>
+          <Text style={styles.consentDescription}>{t("pairing.device.pilsnerPrivate")}</Text>
+          <PilsnerInvitationQr key={state.expiresAt} token={state.token} getValidToken={getValidToken} />
+          <Button variant="outline" leftIcon={copied ? Check : Copy} onPress={() => void copy()}
+            testID="pilsner-interact-pairing-copy">
+            {t(copied ? "pairing.device.copied" : "pairing.device.pilsnerCopy")}
+          </Button>
+          {copyError ? (
+            <Alert size="sm" variant="error" description={t("pairing.device.pilsnerCopyFailed")} />
+          ) : null}
+        </>
+      ) : (
+        <>
+          <Text style={styles.consentDescription}>{t("pairing.device.interactDescription")}</Text>
+          <Text style={styles.consentDescription}>{t("pairing.device.interactMembership")}</Text>
+          {review ? <Text style={styles.directHint}>
+            {t("pairing.device.interactHost", { serverId: review.serverId, relay: review.relayOrigin })}
+          </Text> : null}
+          {reviewError || state.phase === "error" || state.phase === "expired" ? (
+            <Alert size="sm" variant="warning" description={t(
+              state.phase === "expired" ? "pairing.device.pilsnerExpired" : "pairing.device.interactReviewError",
+            )} />
+          ) : !review ? (
+            <ThemedLoadingSpinner />
+          ) : (
+            <Button variant="default" loading={state.phase === "loading"} onPress={confirm}
+              testID="pilsner-interact-pairing-confirm">
+              {t("pairing.device.interactConfirm")}
+            </Button>
+          )}
+        </>
+      )}
+      <Button variant="secondary" onPress={onBack} testID="pilsner-interact-pairing-back">
+        {t(state.phase === "ready" ? "common.actions.back" : "common.actions.cancel")}
+      </Button>
     </View>
   );
 }
@@ -245,27 +389,10 @@ function PilsnerInvitationQr({
 
 function PilsnerInvitationQrImage({ token }: { token: string }) {
   const { t } = useTranslation();
+  const [tileWidth, setTileWidth] = useState(0);
   const image = useMemo(() => {
     try {
-      const { modules } = QRCode.create(token, { errorCorrectionLevel: "M" });
-      // Four light modules on every edge are required for reliable scanning.
-      const quiet = 4;
-      let path = "";
-      for (let row = 0; row < modules.size; row++) {
-        let start = 0;
-        while (start < modules.size) {
-          if (!modules.get(row, start)) {
-            start++;
-            continue;
-          }
-          let end = start + 1;
-          while (end < modules.size && modules.get(row, end)) end++;
-          const width = end - start;
-          path += `M${start + quiet} ${row + quiet}h${width}v1h-${width}z`;
-          start = end;
-        }
-      }
-      return { size: modules.size + 2 * quiet, path };
+      return createPilsnerPairingQrImage(token);
     } catch {
       return null;
     }
@@ -274,18 +401,24 @@ function PilsnerInvitationQrImage({ token }: { token: string }) {
   const hint = t("pairing.device.pilsnerQrHint");
   return (
     <>
-      <View style={styles.pilsnerQrTile} testID="pilsner-pairing-invitation-qr">
-        <Svg
-          width="100%"
-          height="100%"
-          viewBox={`0 0 ${image.size} ${image.size}`}
-          accessible
-          accessibilityRole="image"
-          accessibilityLabel={t("pairing.device.qrAccessibility")}
-        >
-          <Rect width={image.size} height={image.size} fill="#fff" />
-          <Path d={image.path} fill="#000" />
-        </Svg>
+      <View
+        style={[styles.pilsnerQrTile, { height: tileWidth }]}
+        onLayout={({ nativeEvent }) => setTileWidth(nativeEvent.layout.width)}
+        testID="pilsner-pairing-invitation-qr"
+      >
+        {tileWidth > 0 ? (
+          <Svg
+            width="100%"
+            height="100%"
+            viewBox={`0 0 ${image.size} ${image.size}`}
+            accessible
+            accessibilityRole="image"
+            accessibilityLabel={t("pairing.device.qrAccessibility")}
+          >
+            <Rect width={image.size} height={image.size} fill="#fff" />
+            <Path d={image.path} fill="#000" />
+          </Svg>
+        ) : null}
       </View>
       <Text style={styles.hint} accessibilityLiveRegion="polite">{hint}</Text>
     </>
@@ -345,12 +478,13 @@ function LegacyPairDeviceSection({ serverId, onClose, onOpenPassword }: PairDevi
     staleTimeMs: 5 * 60 * 1000,
   });
 
+  const pairingUrl = pairingQuery.data?.url;
   const handleCopyLink = useCallback(async () => {
-    if (!pairingQuery.data?.url) return;
-    await Clipboard.setStringAsync(pairingQuery.data.url);
+    if (!pairingUrl) return;
+    await Clipboard.setStringAsync(pairingUrl);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
-  }, [pairingQuery.data?.url]);
+  }, [pairingUrl]);
   const handleCopyPress = useCallback(() => {
     void handleCopyLink();
   }, [handleCopyLink]);
@@ -667,7 +801,6 @@ const styles = StyleSheet.create((theme) => ({
     alignSelf: "center",
     width: 288,
     maxWidth: "100%",
-    aspectRatio: 1,
     backgroundColor: "#fff",
   },
   linkRow: {

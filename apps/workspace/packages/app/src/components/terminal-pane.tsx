@@ -1,9 +1,11 @@
+// Modified for Pilsner: track file transfers against their original pane.
 import { TerminalFind, type TerminalPaneFindHandle } from "@/terminal/find";
 import type { TerminalFindResult } from "@/terminal/runtime/terminal-emulator-runtime";
 import type { TerminalCharacterWidths } from "@/terminal/character-widths";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
+import { Button } from "@/components/ui/button";
 import { useRetainedPanelActive } from "@/components/retained-panel";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as Clipboard from "expo-clipboard";
 import {
   Pressable,
@@ -22,7 +24,7 @@ import {
   type TerminalInputModeState,
 } from "@getpaseo/protocol/terminal-input-mode";
 import { useTranslation } from "react-i18next";
-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { useHostRuntimeSnapshot, useHostRuntimeIsConnected, useHosts } from "@/runtime/host-runtime";
 import { hasSoftwareKeyboard } from "@/keyboard";
 import { useKeyboardShiftStyle } from "@/keyboard/shift";
 import { useAppActivelyVisible } from "@/hooks/use-app-visible";
@@ -49,19 +51,17 @@ import { encodeTerminalPaste, pasteTerminalClipboard } from "@/terminal/runtime/
 import {
   TerminalFilePasteQueue,
   TerminalFileTooLargeError,
+  type TerminalFilePasteTarget,
   terminalFileFromBase64,
   type TerminalFile,
 } from "@/terminal/file-paste";
-import { useToast } from "@/contexts/toast-context";
-import type { DismissToast } from "@/components/toast-host";
+import { TerminalFileTransfers } from "@/terminal/file-paste/transfers";
 import { FileDropZone } from "@/components/file-drop/file-drop-zone";
 import { useFileDrop } from "@/components/file-drop/use-file-drop";
 import type { DroppedItem } from "@/components/file-drop/types";
 import { useIsLocalDaemon } from "@/hooks/use-is-local-daemon";
 import { getDesktopHost } from "@/desktop/host";
 import { routeTerminalDrop } from "@/terminal/drop/terminal-file-drop";
-import { prepareDroppedPathsForTerminal } from "@/terminal/drop/terminal-path";
-import { toErrorMessage } from "@/utils/error-messages";
 import {
   EMPTY_FOCUS_CLAIM_STATE,
   EMPTY_PALETTE_SYNC_STATE,
@@ -116,6 +116,7 @@ interface TerminalPaneProps {
   serverId: string;
   cwd: string;
   terminalId: string;
+  terminalTitle: string;
   isWorkspaceFocused: boolean;
   isPaneFocused: boolean;
   onOpenFileExplorer: () => void;
@@ -271,6 +272,7 @@ export function TerminalPane({
   serverId,
   cwd,
   terminalId,
+  terminalTitle,
   isWorkspaceFocused,
   isPaneFocused,
   onOpenFileExplorer,
@@ -325,7 +327,10 @@ export function TerminalPane({
   const [keyboardInset, setKeyboardInset] = useState(0);
   const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
 
-  const client = useHostRuntimeClient(serverId);
+  const host = useHostRuntimeSnapshot(serverId);
+  const client = host?.client ?? null;
+  const connectionEpoch = host?.connectionEpoch;
+  const hostTitle = useHosts().find((entry) => entry.serverId === serverId)?.label ?? serverId;
   const isConnected = useHostRuntimeIsConnected(serverId);
   const isTerminalPresented = retainedPanelActive && isWorkspaceFocused;
   const supportsTerminalRestoreModes = useSessionStore(
@@ -358,6 +363,7 @@ export function TerminalPane({
   const streamControllerRef = useRef<TerminalStreamController | null>(null);
   const [isAttaching, setIsAttaching] = useState(false);
   const [streamError, setStreamError] = useState<string | null>(null);
+  const [retryTarget, setRetryTarget] = useState<string | null>(null);
   const [rendererReadyStreamKey, setRendererReadyStreamKey] = useState<string | null>(null);
   const [modifiers, setModifiers] = useState<ModifierState>(EMPTY_MODIFIERS);
   const [hasSelection, setHasSelection] = useState(false);
@@ -366,41 +372,20 @@ export function TerminalPane({
   const [isKeyboardToggleVisible, setIsKeyboardToggleVisible] = useState(false);
   const [focusRequestToken, setFocusRequestToken] = useState(0);
   const [resizeRequestToken, setResizeRequestToken] = useState(0);
-  const toast = useToast();
-  const dismissUploadingToastRef = useRef<DismissToast | null>(null);
-  const showFileUploading = useStableEvent((uploading: boolean) => {
-    dismissUploadingToastRef.current?.();
-    dismissUploadingToastRef.current = uploading
-      ? toast.show(t("workspace.terminal.uploadingFile"), {
-          durationMs: null,
-          testID: "terminal-file-uploading",
-        })
-      : null;
-  });
-  const reportFileUploaded = useStableEvent(() => {
-    toast.show(t("workspace.terminal.fileUploaded"), { variant: "success" });
-  });
-  const reportFilePasteFailure = useStableEvent((error: unknown) => {
-    const reason =
-      error instanceof TerminalFileTooLargeError
-        ? t("composer.errors.fileTooLarge", { size: "50MB", fileName: error.fileName })
-        : toErrorMessage(error);
-    toast.error(t("workspace.terminal.pasteFileFailed", { reason }));
-  });
-  const [filePastes] = useState(
-    () =>
-      new TerminalFilePasteQueue({
-        onUploadingChange: showFileUploading,
-        onUploaded: reportFileUploaded,
-        onFailure: reportFilePasteFailure,
-      }),
+  const [filePastes] = useState(() => new TerminalFilePasteQueue());
+  const destination = useMemo(
+    () => ({ client, terminalStreamKey, connectionEpoch }),
+    [client, terminalStreamKey, connectionEpoch],
   );
-  useEffect(() => () => void filePastes.cancel(), [filePastes, terminalStreamKey]);
-  useEffect(() => {
-    if (!isConnected && filePastes.cancel()) {
-      reportFilePasteFailure(new Error(t("workspace.terminal.hostDisconnected")));
-    }
-  }, [filePastes, isConnected, reportFilePasteFailure, t]);
+  const transferContext = useRef({ destination, isTerminalPresented, isPaneFocused, isConnected });
+  transferContext.current = { destination, isTerminalPresented, isPaneFocused, isConnected };
+  useLayoutEffect(
+    () => () => filePastes.invalidate(),
+    [filePastes, destination, isTerminalPresented, isConnected],
+  );
+  useLayoutEffect(() => {
+    if (!isPaneFocused) filePastes.invalidate();
+  }, [filePastes, isPaneFocused]);
   // Only the desktop app's own daemon can read files on this machine by path.
   const isLocalHost = useIsLocalDaemon(serverId);
   useBlockMobilePanelOpenGestures(isMobile && isWorkspaceFocused && isPaneFocused && hasSelection);
@@ -645,9 +630,15 @@ export function TerminalPane({
   }, [scopeKey]);
 
   const handleStreamControllerStatus = useCallback((status: TerminalStreamControllerStatus) => {
+    if (status.failure) {
+      pendingTerminalInputRef.current = [];
+      filePastes.cancel();
+      setModifiers({ ...EMPTY_MODIFIERS });
+    }
+    setRetryTarget(status.failure === "observation" ? status.terminalId : null);
     setIsAttaching(status.isAttaching);
     setStreamError(status.error);
-  }, []);
+  }, [filePastes]);
 
   const getPreferredStreamSize = useStableEvent(() => {
     if (
@@ -751,12 +742,14 @@ export function TerminalPane({
   ]);
 
   const enqueuePendingTerminalInput = useCallback((entry: PendingTerminalInput) => {
+    // Buffer boot-time input only. Never turn a failed observation into a command queue.
+    if (!isConnected || streamError) return;
     const queue = pendingTerminalInputRef.current;
     queue.push(entry);
     if (queue.length > 512) {
       queue.splice(0, queue.length - 512);
     }
-  }, []);
+  }, [isConnected, streamError]);
 
   const dispatchTerminalInputEntry = useCallback(
     (entry: PendingTerminalInput): boolean => {
@@ -765,7 +758,7 @@ export function TerminalPane({
       }
 
       const currentTerminalId = terminalIdRef.current;
-      if (!currentTerminalId) {
+      if (!currentTerminalId || !streamControllerRef.current?.canSendInput(currentTerminalId)) {
         return false;
       }
 
@@ -934,48 +927,56 @@ export function TerminalPane({
     ],
   );
 
-  const pasteTerminalText = useStableEvent((text: string) => {
-    const entry: PendingTerminalInput = {
-      type: "data",
-      data: encodeTerminalPaste({
-        text,
-        bracketedPaste: inputModeRef.current.bracketedPaste ?? false,
-      }),
+  const captureFilePasteTarget = useStableEvent((): TerminalFilePasteTarget => {
+    const isCurrent = () => {
+      const current = transferContext.current;
+      return current.destination === destination && current.isTerminalPresented &&
+        current.isConnected && (!isPaneFocused || current.isPaneFocused) &&
+        client?.isConnected === true;
     };
-    if (!dispatchTerminalInputEntry(entry)) {
-      enqueuePendingTerminalInput(entry);
-    }
+    return {
+      destination: { host: hostTitle, terminal: terminalTitle },
+      isCurrent,
+      isConnected: () => client?.isConnected === true && transferContext.current.isConnected &&
+        transferContext.current.destination.connectionEpoch === connectionEpoch,
+      upload: async (upload, options) => {
+        if (!client || !isCurrent()) throw new Error("Terminal target changed");
+        const response = await client.uploadFile({ ...upload, ...options });
+        // Compatibility: the legacy upload response has no typed size rejection.
+        if (response.error === "invalid upload size") {
+          throw new TerminalFileTooLargeError(upload.fileName, true);
+        }
+        if (response.error || !response.file) throw new Error("Upload failed");
+        return response.file.path;
+      },
+      paste: async (text) => {
+        if (!client || !isCurrent() || !streamControllerRef.current?.canSendInput(terminalId)) {
+          return false;
+        }
+        const data = encodeTerminalPaste({
+          text, bracketedPaste: inputModeRef.current.bracketedPaste ?? false,
+        });
+        // File paths are never put in the pending input queue for a later attachment.
+        await client.submitTerminalInput(terminalId, { type: "input", data });
+        return true;
+      },
+    };
   });
 
   const handleFilePaste = useStableEvent((file: Promise<TerminalFile | null>) => {
-    filePastes.add(file, {
-      upload: async (upload) => {
-        if (!client || !isConnected) {
-          throw new Error(t("workspace.terminal.hostDisconnected"));
-        }
-        const response = await client.uploadFile(upload);
-        if (!response.file) {
-          throw new Error(response.error ?? "Upload failed");
-        }
-        return response.file.path;
-      },
-      paste: pasteTerminalText,
-    });
+    filePastes.add(file, captureFilePasteTarget());
   });
 
   const handleDroppedFiles = useStableEvent((items: DroppedItem[]) => {
     const bridge = getDesktopHost();
-    const paths: string[] = [];
+    const target = captureFilePasteTarget();
     for (const item of items) {
       const delivery = routeTerminalDrop(item, { hostIsLocal: isLocalHost, bridge });
       if (delivery.kind === "path") {
-        paths.push(delivery.path);
+        filePastes.addPath(delivery.path, target, delivery.fileName);
       } else {
-        handleFilePaste(delivery.read());
+        filePastes.add(delivery.read, target, delivery.fileName);
       }
-    }
-    if (paths.length > 0) {
-      pasteTerminalText(prepareDroppedPathsForTerminal(paths));
     }
     requestTerminalFocus();
   });
@@ -1253,9 +1254,12 @@ export function TerminalPane({
 
   if (!client || !isConnected) {
     return (
-      <View style={styles.centerState}>
-        <Text style={styles.stateText}>{t("workspace.terminal.hostDisconnected")}</Text>
-      </View>
+      <Animated.View style={containerStyle}>
+        <View style={[styles.centerState, styles.terminalGestureContainer]}>
+          <Text style={styles.stateText}>{t("workspace.terminal.hostDisconnected")}</Text>
+        </View>
+        <TerminalFileTransfers queue={filePastes} />
+      </Animated.View>
     );
   }
 
@@ -1323,11 +1327,24 @@ export function TerminalPane({
         ) : null}
       </FileDropZone>
 
+      <TerminalFileTransfers queue={filePastes} />
       {streamError ? (
         <View style={styles.errorRow}>
-          <Text style={styles.statusError} numberOfLines={2}>
+          <Text style={styles.statusError} numberOfLines={2} accessibilityLiveRegion="polite">
             {streamError}
           </Text>
+          {retryTarget === terminalId && isTerminalPresented && supportsTerminalRestoreModes ? (
+            <Button
+              variant="outline"
+              testID="terminal-retry-observation"
+              onPress={() => {
+                pendingTerminalInputRef.current = [];
+                streamControllerRef.current?.retryObservation(terminalId);
+              }}
+            >
+              {t("common.actions.retry")}
+            </Button>
+          ) : null}
         </View>
       ) : null}
 
@@ -1384,6 +1401,9 @@ const styles = StyleSheet.create((theme) => ({
     zIndex: 2,
   },
   errorRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[2],
     paddingHorizontal: theme.spacing[3],
     paddingVertical: theme.spacing[1],
     borderTopWidth: 1,
@@ -1391,6 +1411,7 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.surface1,
   },
   statusError: {
+    flex: 1,
     color: theme.colors.destructive,
     fontSize: theme.fontSize.sm,
   },

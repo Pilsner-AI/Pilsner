@@ -72,6 +72,7 @@ export interface ComposerSendClient {
     agentId: string,
     options: {
       provider: AgentProvider;
+      expectedOrigin?: { provider: AgentProvider; workspaceId: string; cwd: string };
       model?: string | null;
       modeId?: string | null;
       thinkingOptionId?: string | null;
@@ -140,6 +141,23 @@ export async function pickAndPersistImages(input: {
       });
     }),
   );
+}
+
+export async function attachCapturedPhoto(
+  input: Parameters<typeof pickAndPersistImages>[0] & {
+    isCurrent: () => boolean;
+    addImages: (images: AttachmentMetadata[]) => void;
+  },
+): Promise<void> {
+  if (!input.isCurrent()) return;
+  const images = await pickAndPersistImages({
+    persister: input.persister,
+    async pickImages() {
+      const captured = await input.pickImages();
+      return input.isCurrent() ? captured : null;
+    },
+  });
+  if (images.length > 0 && input.isCurrent()) input.addImages(images);
 }
 
 export async function uploadFileAttachments(input: {
@@ -217,6 +235,7 @@ export interface DispatchComposerAgentMessageInput {
   currentProvider?: AgentProvider | null;
   currentModel?: string | null;
   stagedProviderSwitch?: StagedProviderSwitch | null;
+  checkSwitchOrigin?: () => { provider: AgentProvider; workspaceId: string; cwd: string };
   onProviderSwitchCommitted?: (agent: AgentSnapshotPayload | undefined) => void | Promise<void>;
   onProviderSwitchQueued?: () => void;
 }
@@ -272,6 +291,9 @@ export function resolveOptimisticSteerTurnId(input: {
 export async function dispatchComposerAgentMessage(
   input: DispatchComposerAgentMessageInput,
 ): Promise<void> {
+  if (input.stagedProviderSwitch && !input.client.switchAgentProvider) {
+    throw new Error("Provider switching is unavailable; the message was not sent.");
+  }
   const wirePayload = splitComposerAttachmentsForSubmit(input.attachments, {
     format: input.attachmentSubmitFormat,
   });
@@ -303,6 +325,7 @@ export async function dispatchComposerAgentMessage(
     const imagePayload = await prepareImagePayload(input, wirePayload.images);
     if (input.stagedProviderSwitch && input.client.switchAgentProvider) {
       const result = await input.client.switchAgentProvider(input.agentId, {
+        ...(input.checkSwitchOrigin ? { expectedOrigin: input.checkSwitchOrigin() } : {}),
         provider: input.stagedProviderSwitch.provider,
         model: input.stagedProviderSwitch.model,
         modeId: input.stagedProviderSwitch.modeId,
@@ -435,6 +458,9 @@ export async function enqueueComposerAgentMessage(
 ): Promise<void> {
   const text = input.text.trim();
   if (!text && input.attachments.length === 0) return;
+  if (input.stagedProviderSwitch && !input.client.switchAgentProvider) {
+    throw new Error("Provider switching is unavailable; the message was not queued.");
+  }
   const wirePayload = splitComposerAttachmentsForSubmit(input.attachments, {
     format: input.attachmentSubmitFormat,
   });
@@ -461,8 +487,15 @@ export async function enqueueComposerAgentMessage(
       attachments: [...wirePayload.attachments, ...(imagePayload.attachments ?? [])],
     };
     if (input.stagedProviderSwitch && input.client.switchAgentProvider) {
+      const { provider, model, modeId, thinkingOptionId, providerOptions } =
+        input.stagedProviderSwitch;
       await input.client.switchAgentProvider(input.agentId, {
-        ...input.stagedProviderSwitch,
+        ...(input.checkSwitchOrigin ? { expectedOrigin: input.checkSwitchOrigin() } : {}),
+        provider,
+        model,
+        modeId,
+        thinkingOptionId,
+        providerOptions,
         ...queued,
         text,
       });

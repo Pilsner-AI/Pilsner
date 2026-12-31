@@ -15,7 +15,7 @@ impl PrivateMcp {
         self.configured
     }
 
-    fn remember(&mut self, secret: &str) {
+    pub(crate) fn remember(&mut self, secret: &str) {
         if !secret.is_empty() {
             self.secrets.insert(secret.to_owned());
         }

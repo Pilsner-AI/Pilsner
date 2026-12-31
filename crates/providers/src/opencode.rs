@@ -11,6 +11,73 @@ const MAX_VARIANTS: usize = 64;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 const SESSION_BYTES: usize = 2 * 1024 * 1024;
 
+#[derive(Clone, Copy)]
+pub(crate) enum RunDialect {
+    V1,
+    V2 { native_jobs: bool },
+}
+
+pub(crate) fn split_run_agent(args: &[String]) -> (&[String], Option<&str>) {
+    match args {
+        [shared @ .., flag, agent]
+            if flag == "--agent" && matches!(agent.as_str(), "build" | "plan") =>
+        {
+            (shared, Some(agent))
+        }
+        _ => (args, None),
+    }
+}
+
+pub(crate) async fn run_dialect(request: &LaunchRequest) -> Result<RunDialect, ProviderError> {
+    let invalid = || ProviderError::Unsupported("the OpenCode CLI version for starting a turn");
+    let (mut command, program) = provider_command(request)?;
+    let mut child = command
+        .args(split_run_agent(&request.args).0)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|source| ProviderError::Spawn { program, source })?;
+    let budget = request.timeout.unwrap_or(PROBE_TIMEOUT).min(PROBE_TIMEOUT);
+    timeout(budget, async {
+        let mut bytes = Vec::new();
+        child
+            .stdout
+            .take()
+            .ok_or_else(invalid)?
+            .take(129)
+            .read_to_end(&mut bytes)
+            .await?;
+        if bytes.len() > 128 || !child.wait().await?.success() {
+            return Err(invalid());
+        }
+        let reported = std::str::from_utf8(&bytes).map_err(|_| invalid())?.trim();
+        let (dialect, version) = if let Some(version) = reported.strip_prefix("1.") {
+            (RunDialect::V1, version)
+        } else if let Some(version) = reported.strip_prefix("opencode v2.") {
+            (
+                RunDialect::V2 {
+                    native_jobs: version == "7.0",
+                },
+                version,
+            )
+        } else {
+            return Err(invalid());
+        };
+        let (minor, patch) = version.split_once('.').ok_or_else(invalid)?;
+        if [minor, patch]
+            .iter()
+            .any(|part| part.is_empty() || !part.bytes().all(|byte| byte.is_ascii_digit()))
+        {
+            return Err(invalid());
+        }
+        Ok(dialect)
+    })
+    .await
+    .map_err(|_| ProviderError::Timeout)?
+}
+
 #[derive(Clone)]
 pub struct OpenCodeSession {
     pub id: String,
@@ -18,7 +85,7 @@ pub struct OpenCodeSession {
     pub updated_millis: i64,
 }
 
-fn session_id(value: &str) -> bool {
+pub(crate) fn session_id(value: &str) -> bool {
     value.starts_with("ses_")
         && (5..=128).contains(&value.len())
         && value

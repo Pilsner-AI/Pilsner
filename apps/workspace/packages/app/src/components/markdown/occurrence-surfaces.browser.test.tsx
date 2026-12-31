@@ -9,6 +9,10 @@ import type { AttachmentStore } from "@/attachments/types";
 import { defaultWorkspaceImageReadCoordinator } from "@/assistant-image/file-acquisition";
 import { PENDING_MARKDOWN_IMAGE } from "@/components/markdown/source";
 import { MarkdownOccurrenceContext } from "@/components/markdown/occurrence-context";
+import { CoreRegistriesProvider } from "@/core-actions/testing";
+import { SafeAreaProvider } from "react-native-safe-area-context";
+import { WindowLayoutProvider } from "@/window-layout";
+import { MarkdownRenderer } from "@/components/markdown/renderer";
 import { PlanCard } from "@/components/plan-card";
 import { QuestionFormCard } from "@/components/question-form-card";
 import { FileMarkdownPreview } from "@/file-panels/markdown-preview";
@@ -203,6 +207,93 @@ describe("scoped Markdown occurrence surfaces", () => {
     cleanup();
     __setAttachmentStoreForTests(null);
     defaultWorkspaceImageReadCoordinator.clear();
+  });
+
+  it("requires current permission and the displayed revision before saving a Markdown image", async () => {
+    const tracker = createTrackingClient();
+    const release = vi.fn(async () => {});
+    const subscribeFile = vi.fn(async ({ cwd, path }: { cwd: string; path: string }) => ({
+      initial: {
+        status: "ready",
+        cwd,
+        path,
+        kind: "image",
+        revision: "rev-1",
+      },
+      unsubscribe: release,
+    }));
+    const client = Object.assign(tracker.client, {
+      isConnected: true,
+      subscribeFile,
+    });
+    const write = vi.fn(async (_blob: Blob) => {});
+    const close = vi.fn(async () => {});
+    const createWritable = vi.fn(async () => ({
+      write,
+      close,
+      abort: async () => {},
+    }));
+    const picker = vi.fn(async () => ({ createWritable }));
+    vi.stubGlobal("showSaveFilePicker", picker);
+
+    try {
+      const element = wrapProviders({
+        client,
+        serverId: "srv_md_review",
+        workspaceRoot: "/synthetic/repo",
+        children: (
+          <CoreRegistriesProvider>
+            <SafeAreaProvider>
+              <WindowLayoutProvider>
+                <MarkdownRenderer text="![Review diagram](shots/review.png)" />
+              </WindowLayoutProvider>
+            </SafeAreaProvider>
+          </CoreRegistriesProvider>
+        ),
+      });
+      const view = render(element);
+      await expectLoadedImage(view.container, "Review diagram");
+      fireEvent.click(view.getByAltText("Review diagram"));
+      const save = await view.findByRole("button", { name: "Save image" });
+      expect(subscribeFile).not.toHaveBeenCalled();
+      expect(picker).not.toHaveBeenCalled();
+
+      subscribeFile.mockRejectedValueOnce(new Error("Access denied"));
+      fireEvent.click(save);
+      await view.findByText("This image is no longer available");
+      expect(createWritable).not.toHaveBeenCalled();
+
+      subscribeFile.mockResolvedValueOnce({
+        initial: {
+          status: "ready",
+          cwd: "/synthetic/repo",
+          path: "shots/review.png",
+          kind: "image",
+          revision: "rev-changed",
+        },
+        unsubscribe: release,
+      });
+      fireEvent.click(save);
+      await waitFor(() => expect(release).toHaveBeenCalledOnce());
+      await view.findByText("This image is no longer available");
+      expect(createWritable).not.toHaveBeenCalled();
+
+      fireEvent.click(save);
+      await view.findByText("Image saved");
+      expect(subscribeFile).toHaveBeenCalledTimes(4);
+      for (const [target] of subscribeFile.mock.calls) {
+        expect(target).toMatchObject({
+          cwd: "/synthetic/repo",
+          path: "shots/review.png",
+        });
+      }
+      expect(release).toHaveBeenCalledTimes(3);
+      expect(tracker.fullTransfers).toHaveLength(1);
+      expect(close).toHaveBeenCalledOnce();
+      expect(new Uint8Array(await write.mock.calls[0]![0].arrayBuffer())).toEqual(TINY_PNG_BYTES);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("FileMarkdownPreview revalidates via ifRevision on reopen (0 bytes unchanged, fresh bytes when edited)", async () => {

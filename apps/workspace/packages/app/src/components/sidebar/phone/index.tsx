@@ -24,6 +24,7 @@ import { useIsDefaultSidebarViewShown } from "@/plugins/sidebar-view";
 import { useViewportSnapshot } from "@/shell-layout/viewport-context";
 import { shownSidebarItems, useSidebarArrangement, type PluginSidebarNavItem } from "@/sidebar-nav";
 import { UsageSidebarItem, UsageSidebarRoot, useUsageInSidebar } from "@/usage";
+import { NeedsYouSidebarEntry } from "@/attention/sidebar-entry";
 import {
   PhoneFloatingControls,
   phoneFloatingControlsInsets,
@@ -200,10 +201,11 @@ export const PhoneListTopView = memo(function PhoneListTopView({
           <UsageSidebarItem />
         </View>
       ) : null}
+      <NeedsYouSidebarEntry onBeforeNavigate={actions.closeSidebar} />
       {hasPlugins ? (
         <PhonePluginsGroup items={plugins} ruled={false} onBeforeNavigate={actions.closeSidebar} />
       ) : null}
-      {hasPlugins ? <SidebarSectionRule testID="sidebar-nav-separator" /> : null}
+      <SidebarSectionRule testID="sidebar-nav-separator" />
     </View>
   );
 });

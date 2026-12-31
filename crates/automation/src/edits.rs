@@ -208,6 +208,24 @@ impl Store {
         Ok(schedule)
     }
 
+    /// The GUI has confirmed removing this exact timer, including an active one.
+    pub fn remove_workflow(&mut self, id: &str, original: &Spec) -> Result<()> {
+        let _dispatch = self.lock("dispatch.lock")?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        ensure!(
+            matches!(
+                original.target,
+                Target::Swarm { .. } | Target::Experiment { .. }
+            ) && &get(&tx, id)?.spec == original,
+            "the workflow schedule changed; refresh before removing it"
+        );
+        tx.execute("DELETE FROM schedules WHERE id=?1", [id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn remove_new_agent(&mut self, id: &str, original: &Spec) -> Result<()> {
         let _dispatch = self.lock("dispatch.lock")?;
         let tx = self

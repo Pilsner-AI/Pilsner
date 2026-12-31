@@ -1,8 +1,14 @@
 //! Stable identities and serializable development records. No OS or database types.
+pub mod agent_graph;
+pub mod capability_package;
 pub mod collaboration;
+pub mod experiment;
+pub mod hub_outcome;
+pub mod memory;
 pub mod native_approval;
 pub mod swarm;
 pub mod tool_policy;
+pub mod worker;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

@@ -358,6 +358,7 @@ pub struct Config {
     #[serde(skip)]
     pub(crate) default_speech_models_dir: Option<PathBuf>,
     pub mobile_push_delivery: bool,
+    pub mobile_push_transport: pilsner_storage::MobilePushTransport,
     pub(crate) tools: super::orchestration_tools::Tools,
     pub providers: BTreeMap<String, ProviderConfig>,
     #[serde(default, skip_serializing)]
@@ -397,6 +398,7 @@ impl Default for Config {
             features: Default::default(),
             default_speech_models_dir: None,
             mobile_push_delivery: false,
+            mobile_push_transport: Default::default(),
             tools: Default::default(),
             providers: BTreeMap::new(),
             agent_profiles: Vec::new(),
@@ -409,6 +411,13 @@ impl Default for Config {
     }
 }
 impl Config {
+    pub(crate) fn workflow_push_transport(
+        &self,
+        local: bool,
+    ) -> Option<pilsner_storage::MobilePushTransport> {
+        (cfg!(unix) && local && self.mobile_push_delivery).then_some(self.mobile_push_transport)
+    }
+
     /// Both configured speech commands are required for live voice conversations.
     pub fn speech_commands_configured(&self) -> bool {
         self.voice.is_some() && self.dictation.is_some()

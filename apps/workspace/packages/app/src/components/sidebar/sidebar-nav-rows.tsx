@@ -9,6 +9,7 @@ import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspac
 import { useSessionStore } from "@/stores/session-store";
 import { selectWorkspace } from "@/stores/session-store-hooks/selectors";
 import { buildNewWorkspaceRoute } from "@/utils/host-routes";
+import { NeedsYouSidebarEntry } from "@/attention/sidebar-entry";
 
 interface SidebarNavRowProps {
   onBeforeNavigate?: () => void;
@@ -27,17 +28,15 @@ export function useVisibleSidebarNavItems() {
 
 /**
  * Top-level sidebar plugin navigation, ordered and filtered by the user's
- * `sidebarNavItems` preference. Renders nothing — not even the group wrapper —
- * when no plugin items are visible.
+ * `sidebarNavItems` preference, below the built-in attention view.
  */
 export function SidebarNavRows({ style, onBeforeNavigate }: SidebarNavRowsProps) {
   const visibleItems = useVisibleSidebarNavItems();
   const groupRef = useRef<View | null>(null);
 
-  if (visibleItems.length === 0) return null;
-
   return (
     <View ref={groupRef} collapsable={false} style={style}>
+      <NeedsYouSidebarEntry onBeforeNavigate={onBeforeNavigate} />
       {visibleItems.map((item) => (
         <PluginSidebarItem
           key={item.key}

@@ -200,3 +200,165 @@ describe("AttachmentLightbox when its chat leaves the screen", () => {
     });
   }
 });
+
+describe("explicit image review", () => {
+  function reviewButton(action: "copy" | "save") {
+    return document.querySelector<HTMLElement>(`[data-testid="attachment-lightbox-${action}"]`);
+  }
+
+  async function openReview(review: Partial<NonNullable<ImageLightboxSource["review"]>> = {}) {
+    const blob = await createPng(40, 30);
+    const metadata = await persistAttachmentFromBlob({
+      blob,
+      fileName: "scene.png",
+    });
+    await act(async () =>
+      renderLightbox({
+        type: "attachment",
+        metadata,
+        review: { metadata, isCurrent: () => true, ...review },
+      }),
+    );
+    await vi.waitFor(() => expect(reviewButton("copy")).not.toBeNull());
+    return blob;
+  }
+
+  function installClipboard(
+    write: (...args: Parameters<Clipboard["write"]>) => ReturnType<Clipboard["write"]>,
+  ) {
+    const descriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { write },
+    });
+    return () => {
+      if (descriptor) Object.defineProperty(navigator, "clipboard", descriptor);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    };
+  }
+
+  it("copies only on request and gives the clipboard the local PNG bytes", async () => {
+    let copied: Blob | undefined;
+    const write = vi.fn(async (items: ClipboardItem[]) => {
+      copied = await items[0]!.getType("image/png");
+    });
+    const restore = installClipboard(write);
+    try {
+      const authorize = vi.fn(async () => true);
+      const original = await openReview({ authorize });
+      expect(authorize).not.toHaveBeenCalled();
+      expect(write).not.toHaveBeenCalled();
+      await act(async () => reviewButton("copy")!.click());
+      await vi.waitFor(() => expect(document.body.textContent).toContain("Image copied"));
+      expect(authorize).toHaveBeenCalledTimes(1);
+      expect(await copied?.arrayBuffer()).toEqual(await original.arrayBuffer());
+    } finally {
+      restore();
+    }
+  });
+
+  it("rejects revoked access without providing clipboard bytes or writing the selected file", async () => {
+    const copied = vi.fn();
+    const write = vi.fn(async (items: ClipboardItem[]) =>
+      copied(await items[0]!.getType("image/png")),
+    );
+    const restore = installClipboard(write);
+    const createWritable = vi.fn();
+    const picker = vi.fn(async () => ({ createWritable }));
+    vi.stubGlobal("showSaveFilePicker", picker);
+    try {
+      const authorize = vi.fn(async () => false);
+      await openReview({ authorize });
+      await act(async () => reviewButton("copy")!.click());
+      await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+      await vi.waitFor(() =>
+        expect(document.body.textContent).toContain("This image is no longer available"),
+      );
+      expect(copied).not.toHaveBeenCalled();
+
+      await act(async () => reviewButton("save")!.click());
+      await vi.waitFor(() => expect(authorize).toHaveBeenCalledTimes(2));
+      expect(picker).toHaveBeenCalledWith({ suggestedName: "scene.png" });
+      expect(createWritable).not.toHaveBeenCalled();
+    } finally {
+      restore();
+    }
+  });
+
+  it("writes the selected PNG on an explicit save and reports a blocked picker", async () => {
+    let saved: Blob | undefined;
+    const close = vi.fn(async () => {});
+    const picker = vi.fn(async () => ({
+      createWritable: async () => ({
+        write: async (blob: Blob) => {
+          saved = blob;
+        },
+        close,
+        abort: async () => {},
+      }),
+    }));
+    vi.stubGlobal("showSaveFilePicker", picker);
+    const original = await openReview();
+    expect(picker).not.toHaveBeenCalled();
+    await act(async () => reviewButton("save")!.click());
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Image saved"));
+    expect(close).toHaveBeenCalledOnce();
+    expect(await saved?.arrayBuffer()).toEqual(await original.arrayBuffer());
+
+    picker.mockRejectedValueOnce(new DOMException("blocked", "NotAllowedError"));
+    await act(async () => reviewButton("save")!.click());
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Couldn't save image"));
+    expect(picker).toHaveBeenCalledTimes(2);
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("aborts staged writes if permission is revoked before commit", async () => {
+    let allowed = true;
+    const writer = {
+      write: vi.fn(async () => { allowed = false; }),
+      close: vi.fn(async () => {}),
+      abort: vi.fn(async () => {}),
+    };
+    vi.stubGlobal("showSaveFilePicker", async () => ({ createWritable: async () => writer }));
+    await openReview({ authorize: async () => allowed });
+    await act(async () => reviewButton("save")!.click());
+    await vi.waitFor(() => expect(writer.abort).toHaveBeenCalledOnce());
+    expect(writer.close).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("This image is no longer available");
+  });
+
+  it("discards a pending save when the lightbox target changes and offers no action for a plain URI", async () => {
+    const writer = {
+      write: vi.fn(),
+      close: vi.fn(),
+      abort: vi.fn(async () => {}),
+    };
+    let finish: ((value: typeof writer) => void) | undefined;
+    const createWritable = vi.fn(
+      () =>
+        new Promise<typeof writer>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    vi.stubGlobal(
+      "showSaveFilePicker",
+      vi.fn(async () => ({ createWritable })),
+    );
+    await openReview();
+    await act(async () => reviewButton("save")!.click());
+    await vi.waitFor(() => expect(createWritable).toHaveBeenCalledOnce());
+
+    const uri = URL.createObjectURL(await createPng(35, 25));
+    try {
+      await act(async () => renderLightbox({ type: "uri", uri }));
+      await act(async () => finish?.(writer));
+      await vi.waitFor(() => expect(writer.abort).toHaveBeenCalledOnce());
+      expect(writer.write).not.toHaveBeenCalled();
+      expect(writer.close).not.toHaveBeenCalled();
+      expect(reviewButton("save")).toBeNull();
+      expect(reviewButton("copy")).toBeNull();
+    } finally {
+      URL.revokeObjectURL(uri);
+    }
+  });
+});

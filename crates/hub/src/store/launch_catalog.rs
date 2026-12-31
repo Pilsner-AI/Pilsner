@@ -339,6 +339,9 @@ impl Store {
         trigger: &Trigger,
         now: i64,
     ) -> Result<Option<Validation>> {
+        if trigger.run.fixed_schedule() {
+            return Ok(None);
+        }
         if let model::Target::Directory {
             daemon,
             cwd,

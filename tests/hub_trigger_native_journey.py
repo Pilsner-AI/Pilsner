@@ -31,6 +31,10 @@ def read():
 
 
 def native_provider(adapter, root, args):
+    if adapter == "opencode" and args == ["--version"]:
+        print("1.19.6")
+        return
+
     def capture(prompt):
         assert prompt.startswith("Review fixture ") and "Hub execution ID" not in prompt
         log = root / "native-prompts"

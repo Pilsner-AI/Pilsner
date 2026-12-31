@@ -60,4 +60,4 @@ as calendars, inboxes, and games are a later platform phase.
 
 See the [security model](security.md), [protocol reference](protocol.md),
 [self-hosting guide](https://pilsner.app/self-hosting), and
-[enterprise guide](enterprise.md).
+[enterprise guide](https://pilsner.app/enterprise).

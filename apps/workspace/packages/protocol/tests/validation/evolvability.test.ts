@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import {
   SessionInboundMessageSchema,
   WSHelloRejectedMessageSchema,
@@ -6,7 +7,10 @@ import {
   WSOutboundMessageSchema,
 } from "../../src/messages.js";
 import { PaseoConfigRawSchema } from "../../src/paseo-config-schema.js";
-import { findStrictObjectPaths } from "../../src/validation/wire-schema-audit.js";
+import {
+  findEnumDiscriminatorPaths,
+  findStrictObjectPaths,
+} from "../../src/validation/wire-schema-audit.js";
 import { safeParseSkippingUnknownVariants } from "../../src/validation/unknown-variants.js";
 import { validateWSOutboundMessage } from "../../src/validation/ws-outbound.js";
 
@@ -82,6 +86,17 @@ function skillsStatus(op: Record<string, unknown>) {
 // names its tab or workspace in the legacy place fails instead of running against the wrong tab.
 // New commands are gated by the host's advertised `supportedCommands`.
 const BROWSER_AUTOMATION_REQUEST = "|session.message|browser.automation.execute.request";
+
+it("requires supported discriminator tags throughout the compiled outbound protocol", () => {
+  const unsupported = z.object({
+    result: z.discriminatedUnion("status", [
+      z.object({ status: z.literal("ok") }),
+      z.object({ status: z.enum(["denied", "unavailable"]) }),
+    ]),
+  });
+  expect(findEnumDiscriminatorPaths(unsupported)).toEqual([".result"]);
+  expect(findEnumDiscriminatorPaths(WSOutboundMessageSchema)).toEqual([]);
+});
 
 describe("wire schemas never reject unknown keys", () => {
   it("has no strict object in any app↔daemon message", () => {

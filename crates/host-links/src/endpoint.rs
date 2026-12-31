@@ -8,7 +8,8 @@ use url::{Host, Url};
 pub struct RelayEndpoint(Url);
 
 impl RelayEndpoint {
-    pub(crate) fn origin(&self) -> String {
+    /// The credential-free relay address shown during pairing review.
+    pub fn origin(&self) -> String {
         self.0.origin().ascii_serialization()
     }
 

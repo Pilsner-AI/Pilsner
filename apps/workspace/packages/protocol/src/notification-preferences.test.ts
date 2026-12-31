@@ -1,3 +1,4 @@
+// Modified for Pilsner: verify workflow review preferences default to off.
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
@@ -17,6 +18,7 @@ describe("notification-preferences", () => {
         agentFinished: false,
         terminalNeedsInput: true,
         terminalFinished: false,
+        workflowReview: false,
       },
       plugins: {
         enabled: true,
@@ -38,6 +40,7 @@ describe("notification-preferences", () => {
       events: {
         agentFinished: true,
         agentError: "not-a-bool",
+        workflowReview: "not-a-bool",
       },
       plugins: {
         muted: ["  review-bot ", "review-bot", "", 42, "ci-watcher"],
@@ -52,6 +55,7 @@ describe("notification-preferences", () => {
         agentFinished: true,
         terminalNeedsInput: true,
         terminalFinished: false,
+        workflowReview: false,
       },
       plugins: {
         enabled: true,
@@ -103,6 +107,7 @@ describe("notification-preferences", () => {
         agentFinished: true,
         terminalNeedsInput: true,
         terminalFinished: true,
+        workflowReview: false,
       },
       plugins: {
         enabled: true,
@@ -131,6 +136,7 @@ describe("notification-preferences", () => {
         agentFinished: false,
         terminalNeedsInput: false,
         terminalFinished: false,
+        workflowReview: false,
       },
       plugins: {
         enabled: true,
@@ -160,6 +166,7 @@ describe("notification-preferences", () => {
         agentFinished: true,
         terminalNeedsInput: false,
         terminalFinished: true,
+        workflowReview: false,
       },
       plugins: {
         enabled: false,

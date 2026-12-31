@@ -15,8 +15,9 @@ pub use activity::{
     TerminalActivityUpdate,
 };
 pub use manager::{
-    CreateTerminal, ScriptInfo, TerminalCapture, TerminalCaptureOptions, TerminalError,
-    TerminalInfo, TerminalManager, TerminalOutput, TerminalReplay,
+    CreateTerminal, MAX_SCRIPT_WAIT_MS, ScriptInfo, ScriptRunResult, ScriptUnavailableReason,
+    TerminalCapture, TerminalCaptureOptions, TerminalError, TerminalInfo, TerminalManager,
+    TerminalOutput, TerminalReplay,
 };
 pub use mouse::{MouseAction, TerminalMouse};
 pub use palette::TerminalColors;

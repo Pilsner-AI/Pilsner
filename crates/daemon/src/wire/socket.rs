@@ -12,6 +12,7 @@ pub(crate) struct WebSocket {
     buffered: Option<Result<Message>>,
     pub(super) waiting_status: bool,
     pub(super) reasoning_merge: bool,
+    pub(super) provider_requests: bool,
 }
 
 pub(super) fn client_framing(capabilities: &Value) -> Framing {
@@ -32,6 +33,7 @@ impl WebSocket {
             buffered: None,
             waiting_status: false,
             reasoning_merge: false,
+            provider_requests: false,
         }
     }
 

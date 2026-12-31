@@ -2295,6 +2295,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "subtle",
+ "tempfile",
  "tokio",
  "tower-http 0.7.1",
  "tracing",
@@ -2462,6 +2463,11 @@ dependencies = [
 name = "pilsner-runtime"
 version = "0.2.0-beta.4"
 dependencies = [
+ "addr2line",
+ "gimli",
+ "libc",
+ "object",
+ "pilsner-domain",
  "pilsner-providers",
  "serde",
  "serde_json",
@@ -2475,9 +2481,11 @@ version = "0.2.0-beta.4"
 dependencies = [
  "anyhow",
  "base16ct",
+ "ed25519-dalek",
  "pilsner-client-engine",
  "pilsner-domain",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.11.3",

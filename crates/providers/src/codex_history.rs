@@ -275,9 +275,7 @@ impl Collector {
         }
         if user["type"] != "userMessage"
             || assistant["type"] != "agentMessage"
-            || (!summaries.is_empty()
-                && !assistant["phase"].is_null()
-                && assistant["phase"] != "final_answer")
+            || (!assistant["phase"].is_null() && assistant["phase"] != "final_answer")
         {
             return Err(Failure::new("Codex history has unsupported turn items"));
         }

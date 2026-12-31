@@ -1,6 +1,8 @@
 //! Per-agent execution ownership. Persistence and network observation are caller-owned.
+pub mod worker;
+
 use pilsner_providers::{
-    LaunchRequest, ProviderControl, ProviderError, ProviderEvent, ProviderRun, launch,
+    LaunchRequest, ProviderControl, ProviderError, ProviderEvent, ProviderJob, ProviderRun, launch,
     launch_with_permissions,
 };
 pub use pilsner_providers::{
@@ -9,10 +11,14 @@ pub use pilsner_providers::{
     PermissionResolution, PromptImage,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
-use tokio::sync::{broadcast, mpsc, oneshot};
+use std::{
+    collections::VecDeque,
+    sync::atomic::{AtomicU64, Ordering},
+};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 const QUEUE_LIMIT: usize = 128;
+static BACKGROUND_GENERATION: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -68,11 +74,23 @@ pub enum RuntimeError {
 
 #[derive(Clone)]
 pub struct AgentRuntime {
+    background: watch::Receiver<BackgroundWork>,
     commands: mpsc::Sender<Command>,
     events: broadcast::Sender<RuntimeEvent>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BackgroundWork {
+    pub generation: u64,
+    pub items: Vec<ProviderJob>,
+}
+
 enum Command {
+    StopNativeJob {
+        generation: u64,
+        job: String,
+        reply: oneshot::Sender<Result<(), ProviderError>>,
+    },
     SteerActive(String, oneshot::Sender<Result<bool, RuntimeError>>),
     Send {
         prompt: String,
@@ -82,6 +100,7 @@ enum Command {
         reply: oneshot::Sender<Result<u64, RuntimeError>>,
     },
     Stop(oneshot::Sender<Result<bool, RuntimeError>>),
+    InterruptExact(u64, oneshot::Sender<Result<bool, RuntimeError>>),
     Permission {
         id: PermissionId,
         decision: PermissionDecision,
@@ -89,6 +108,7 @@ enum Command {
     },
     RebindIdle(
         Box<LaunchRequest>,
+        bool,
         oneshot::Sender<Result<(), RuntimeError>>,
     ),
     Snapshot(oneshot::Sender<RuntimeSnapshot>),
@@ -108,6 +128,7 @@ enum InFlight {
     Stop {
         reply: oneshot::Sender<Result<bool, RuntimeError>>,
     },
+    InterruptExact(oneshot::Sender<Result<bool, RuntimeError>>),
 }
 
 struct Active {
@@ -116,11 +137,14 @@ struct Active {
     events: mpsc::Receiver<ProviderEvent>,
     action: Option<InFlight>,
     terminal: Option<ProviderEvent>,
+    native_work: bool,
 }
 
 struct Actor {
     template: LaunchRequest,
     active: Option<Active>,
+    parked: Option<ProviderRun>,
+    background: watch::Sender<BackgroundWork>,
     queue: VecDeque<QueuedPrompt>,
     replacement: Option<QueuedPrompt>,
     held: bool,
@@ -161,9 +185,12 @@ impl AgentRuntime {
         let (events, _) = broadcast::channel(512);
         template.images.clear();
         template.output_schema = None;
+        let (background_tx, background) = watch::channel(BackgroundWork::default());
         let actor = Actor {
             template,
             active: None,
+            parked: None,
+            background: background_tx,
             queue: VecDeque::new(),
             replacement: None,
             held: false,
@@ -173,7 +200,28 @@ impl AgentRuntime {
             permissions,
         };
         tokio::spawn(actor.run(command_rx));
-        Self { commands, events }
+        Self {
+            commands,
+            events,
+            background,
+        }
+    }
+
+    pub fn native_background(&self) -> watch::Receiver<BackgroundWork> {
+        self.background.clone()
+    }
+
+    pub async fn stop_native_job(&self, generation: u64, job: String) -> Result<(), ProviderError> {
+        let (reply, result) = oneshot::channel();
+        self.commands
+            .send(Command::StopNativeJob {
+                generation,
+                job,
+                reply,
+            })
+            .await
+            .map_err(|_| ProviderError::Closed)?;
+        result.await.map_err(|_| ProviderError::Closed)?
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<RuntimeEvent> {
@@ -234,6 +282,16 @@ impl AgentRuntime {
         result.await.map_err(|_| RuntimeError::Closed)?
     }
 
+    /// Refuse stale runtime IDs and never hold or release queued work.
+    pub async fn interrupt_exact(&self, id: u64) -> Result<bool, RuntimeError> {
+        let (reply, result) = oneshot::channel();
+        self.commands
+            .send(Command::InterruptExact(id, reply))
+            .await
+            .map_err(|_| RuntimeError::Closed)?;
+        result.await.map_err(|_| RuntimeError::Closed)?
+    }
+
     pub async fn resolve_permission(
         &self,
         id: PermissionId,
@@ -256,9 +314,24 @@ impl AgentRuntime {
     /// Future sends supply their own prompt and images. Only the session specified
     /// by the new request carries forward.
     pub async fn rebind_idle(&self, request: LaunchRequest) -> Result<(), RuntimeError> {
+        self.rebind_idle_inner(request, false).await
+    }
+
+    pub async fn rebind_idle_preserving_jobs(
+        &self,
+        request: LaunchRequest,
+    ) -> Result<(), RuntimeError> {
+        self.rebind_idle_inner(request, true).await
+    }
+
+    async fn rebind_idle_inner(
+        &self,
+        request: LaunchRequest,
+        preserve_jobs: bool,
+    ) -> Result<(), RuntimeError> {
         let (reply, result) = oneshot::channel();
         self.commands
-            .send(Command::RebindIdle(Box::new(request), reply))
+            .send(Command::RebindIdle(Box::new(request), preserve_jobs, reply))
             .await
             .map_err(|_| RuntimeError::Closed)?;
         result.await.map_err(|_| RuntimeError::Closed)?
@@ -315,13 +388,42 @@ impl Actor {
         Ok(id)
     }
 
-    fn rebind_idle(&mut self, mut request: LaunchRequest) -> Result<(), RuntimeError> {
+    fn rebind_idle(
+        &mut self,
+        mut request: LaunchRequest,
+        preserve_jobs: bool,
+    ) -> Result<(), RuntimeError> {
         if self.active.is_some() || self.replacement.is_some() || !self.queue.is_empty() {
             return Err(RuntimeError::Busy);
         }
         request.prompt = String::new();
         request.images = Vec::new();
         request.output_schema = None;
+        let old = &self.template;
+        let same_background = request.retain_native_background
+            && old.retain_native_background
+            && request.provider == old.provider
+            && request.cwd == old.cwd
+            && request.session_id == old.session_id
+            && request.command == old.command
+            && request.args == old.args
+            && request.env == old.env
+            && request.model == old.model
+            && request.codex_plan_mode == old.codex_plan_mode
+            && request.codex_service_tier == old.codex_service_tier
+            && request.system_prompt == old.system_prompt
+            && request.thinking_option_id == old.thinking_option_id
+            && request.timeout == old.timeout
+            && request.mcp_servers == old.mcp_servers
+            && request.native_approval == old.native_approval
+            && request.bundled_mcp_server == old.bundled_mcp_server;
+        if !same_background {
+            if preserve_jobs && !self.background.borrow().items.is_empty() {
+                return Err(RuntimeError::Busy);
+            }
+            self.parked = None;
+            self.update_background(0, Vec::new());
+        }
         self.template = request;
         Ok(())
     }
@@ -342,6 +444,17 @@ impl Actor {
         }
     }
 
+    fn update_background(&self, generation: u64, items: Vec<ProviderJob>) {
+        self.background.send_if_modified(|current| {
+            let next = BackgroundWork { generation, items };
+            if *current == next {
+                return false;
+            }
+            *current = next;
+            true
+        });
+    }
+
     async fn start(&mut self, item: QueuedPrompt) -> Result<(), ProviderError> {
         let mut request = self.template.clone();
         if let Some(fixture) = self.template.mock_fixture.as_mut() {
@@ -350,11 +463,40 @@ impl Actor {
         request.prompt = item.prompt;
         request.images = item.images;
         request.output_schema = item.output_schema;
-        let started = if let Some(listener) = &self.permissions {
-            launch_with_permissions(request, listener.clone()).await
-        } else {
-            launch(request).await
+        if request.provider == pilsner_providers::Provider::Codex
+            && (!request.images.is_empty() || request.output_schema.is_some())
+        {
+            self.parked = None;
+            self.update_background(0, Vec::new());
+        }
+        let (started, reuse) = match self.parked.take() {
+            Some(run) => {
+                // A closed channel may also mean stdin failed while writing.
+                // Do not replay a prompt that could already have reached the provider.
+                match run
+                    .control
+                    .continue_background(request.prompt, request.images)
+                    .await
+                {
+                    Ok(()) => (Ok(run), true),
+                    Err(error) => (Err(error), false),
+                }
+            }
+            None => (
+                if let Some(listener) = &self.permissions {
+                    launch_with_permissions(request, listener.clone()).await
+                } else {
+                    launch(request).await
+                },
+                false,
+            ),
         };
+        if !reuse && self.template.retain_native_background {
+            self.update_background(
+                BACKGROUND_GENERATION.fetch_add(1, Ordering::Relaxed),
+                Vec::new(),
+            );
+        }
         match started {
             Ok(ProviderRun { events, control }) => {
                 self.active = Some(Active {
@@ -363,6 +505,7 @@ impl Actor {
                     events,
                     action: None,
                     terminal: None,
+                    native_work: false,
                 });
                 self.emit(RuntimeEvent::TurnStarted { id: item.id }).await;
                 Ok(())
@@ -416,10 +559,37 @@ impl Actor {
                         }
                     },
                     Some(Command::Stop(reply)) => self.stop(reply, &done).await,
+                    Some(Command::InterruptExact(expected, reply)) => {
+                        if self.parked.is_none() && self.background.borrow().items.is_empty()
+                            && let Some(active) = self.active.as_mut().filter(|active| {
+                                active.id == expected && !active.native_work && active.action.is_none() && active.terminal.is_none()
+                            })
+                        {
+                            let control = active.control.clone();
+                            active.action = Some(InFlight::InterruptExact(reply));
+                            let done = done.clone();
+                            tokio::spawn(async move { let _ = done.send((expected, control.interrupt_exact().await)).await; });
+                        } else {
+                            let _ = reply.send(Ok(false));
+                        }
+                    }
+                    Some(Command::StopNativeJob { generation, job, reply }) => {
+                        let permitted = {
+                            let state = self.background.borrow();
+                            state.generation == generation && state.items.iter().any(|row| row.id == job)
+                        };
+                        let control = self.active.as_ref().map(|turn| &turn.control)
+                            .or_else(|| self.parked.as_ref().map(|run| &run.control));
+                        if let Some(control) = control.filter(|_| permitted).cloned() {
+                            tokio::spawn(async move { let _ = reply.send(control.stop_native_job(job).await); });
+                        } else {
+                            let _ = reply.send(Err(ProviderError::Closed));
+                        }
+                    }
                     Some(Command::Permission { id, decision, reply }) => {
                         if let Some(active) = self.active.as_ref().filter(|active| {
                             active.terminal.is_none()
-                                && !matches!(active.action, Some(InFlight::Stop { .. } | InFlight::Replace { .. }))
+                                && !matches!(active.action, Some(InFlight::Stop { .. } | InFlight::Replace { .. } | InFlight::InterruptExact(_)))
                         }) {
                             let control = active.control.clone();
                             tokio::spawn(async move {
@@ -430,8 +600,8 @@ impl Actor {
                             let _ = reply.send(Err(ProviderError::UnknownPermission.into()));
                         }
                     },
-                    Some(Command::RebindIdle(request, reply)) => {
-                        let _ = reply.send(self.rebind_idle(*request));
+                    Some(Command::RebindIdle(request, preserve_jobs, reply)) => {
+                        let _ = reply.send(self.rebind_idle(*request, preserve_jobs));
                     }
                     Some(Command::Snapshot(reply)) => { let _ = reply.send(self.snapshot()); }
                     Some(Command::Shutdown(reply)) => {
@@ -440,6 +610,22 @@ impl Actor {
                         return;
                     }
                     None => { self.close().await; return; }
+                },
+                event = async { self.parked.as_mut().expect("guarded").events.recv().await }, if self.parked.is_some() => {
+                    if let Some(ProviderEvent::BackgroundWork { items }) = event {
+                        if items.is_empty() && self.template.provider == pilsner_providers::Provider::OpenCode {
+                            // Only the owner can retire the service: a prompt may have
+                            // claimed this run before the empty update was consumed.
+                            self.parked = None;
+                            self.update_background(0, items);
+                        } else {
+                            let generation = self.background.borrow().generation;
+                            self.update_background(generation, items);
+                        }
+                    } else if event.is_none() || event.is_some_and(|event| event.is_terminal()) {
+                        self.parked = None;
+                        self.update_background(0, Vec::new());
+                    }
                 },
                 result = results.recv() => if let Some((id, result)) = result { self.on_control(id, result).await; },
                 event = async { self.active.as_mut().expect("guarded").events.recv().await }, if self.active.as_ref().is_some_and(|turn| turn.terminal.is_none()) => {
@@ -600,6 +786,15 @@ impl Actor {
                 };
                 let _ = reply.send(response);
             }
+            InFlight::InterruptExact(reply) => {
+                let _ = reply.send(match result {
+                    Ok(()) => Ok(terminal
+                        .as_ref()
+                        .is_none_or(|event| *event == ProviderEvent::Cancelled)),
+                    Err(ProviderError::Unsupported(_) | ProviderError::Closed) => Ok(false),
+                    Err(error) => Err(error.into()),
+                });
+            }
         }
         if let Some(event) = terminal {
             self.finish_active(turn_id, event).await;
@@ -607,10 +802,18 @@ impl Actor {
     }
 
     async fn on_event(&mut self, event: ProviderEvent) {
+        if self.template.retain_native_background
+            && let ProviderEvent::BackgroundWork { items } = &event
+        {
+            let generation = self.background.borrow().generation;
+            self.update_background(generation, items.clone());
+        }
         let Some(active) = self.active.as_mut() else {
             return;
         };
         let id = active.id;
+        active.native_work |= matches!(&event, ProviderEvent::BackgroundWork { items } if !items.is_empty())
+            || matches!(&event, ProviderEvent::MockBackgroundShell { .. });
         if let ProviderEvent::SessionStarted { session_id } = &event {
             self.template.session_id = Some(session_id.clone());
         }
@@ -628,11 +831,25 @@ impl Actor {
     }
 
     async fn finish_active(&mut self, id: u64, event: ProviderEvent) {
-        self.active = None;
+        let active = self.active.take();
+        if self.template.retain_native_background
+            && !self.background.borrow().items.is_empty()
+            && matches!(&event, ProviderEvent::Completed | ProviderEvent::Cancelled)
+            && let Some(Active {
+                events, control, ..
+            }) = active
+            && !events.is_closed()
+        {
+            self.parked = Some(ProviderRun { events, control });
+        } else if self.template.retain_native_background {
+            self.update_background(0, Vec::new());
+        }
         self.emit(RuntimeEvent::Provider { id, event }).await;
     }
 
     async fn close(mut self) {
+        self.parked = None;
+        self.update_background(0, Vec::new());
         if let Some(mut active) = self.active.take() {
             if let Some(event) = active.terminal.take() {
                 self.emit(RuntimeEvent::Provider {

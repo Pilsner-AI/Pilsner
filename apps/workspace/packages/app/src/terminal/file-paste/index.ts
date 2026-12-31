@@ -10,92 +10,311 @@ export interface TerminalFile {
 
 /** A file over the upload limit; the pane words it for the user. */
 export class TerminalFileTooLargeError extends Error {
-  constructor(readonly fileName: string) {
+  constructor(readonly fileName: string, readonly rejectedByHost = false) {
     super(`${fileName} exceeds the upload limit`);
   }
 }
 
-/** The pane's host and terminal: where a file is stored and where its path is pasted. */
+/** The exact host and terminal captured when the user dropped or pasted the file. */
 export interface TerminalFilePasteTarget {
-  /** Stores the file on the host and returns its host path. */
-  upload(file: TerminalFile): Promise<string>;
-  paste(text: string): void;
+  destination: { host: string; terminal: string };
+  isCurrent(): boolean;
+  isConnected?(): boolean;
+  upload(
+    file: TerminalFile,
+    input: {
+      signal: AbortSignal;
+      onProgress(sent: number, total: number): void;
+    },
+  ): Promise<string>;
+  /** Returns false if the stream is not ready; never queues input for another attachment. */
+  paste(text: string): Promise<boolean>;
 }
 
-interface TerminalFilePasteEvents {
-  onUploadingChange(uploading: boolean): void;
-  onUploaded(): void;
-  onFailure(error: unknown): void;
+export type TerminalFilePasteFailure =
+  | "read"
+  | "size"
+  | "hostSize"
+  | "upload"
+  | "input"
+  | "notReady"
+  | "disconnected"
+  | "path"
+  | "full";
+export type TerminalFilePasteStatus =
+  | { stage: "queued" | "reading" | "confirming" | "sending" | "complete" | "canceled" }
+  | { stage: "uploading"; sent: number; total: number }
+  | { stage: "failed"; reason: TerminalFilePasteFailure; retryable: boolean };
+
+export interface TerminalFilePasteRow {
+  id: number;
+  fileName: string | null;
+  destination: TerminalFilePasteTarget["destination"];
+  status: TerminalFilePasteStatus;
 }
 
-/**
- * Turns a pane's file gestures into pasted host paths, one at a time and in
- * gesture order. Ordinary input never waits on it.
- */
+type Source =
+  | { kind: "upload"; read: () => Promise<TerminalFile | null> }
+  | { kind: "local"; path: string };
+
+interface Job {
+  id: number;
+  controller: AbortController;
+  target: TerminalFilePasteTarget;
+  source: Source;
+}
+
+const MAX_PENDING = 8;
+const MAX_HISTORY = 8;
+
+function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T | undefined> {
+  if (signal.aborted) return Promise.resolve(undefined);
+  return new Promise((resolve, reject) => {
+    const cancel = () => resolve(undefined);
+    signal.addEventListener("abort", cancel, { once: true });
+    void promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", cancel));
+  });
+}
+
+/** One file at a time in gesture order; unrelated terminal typing stays live. */
 export class TerminalFilePasteQueue {
-  private tail: Promise<void> = Promise.resolve();
-  private generation = 0;
-  private pending = 0;
-  private uploading = false;
+  private nextId = 0;
+  private tail = Promise.resolve();
+  private rows: TerminalFilePasteRow[] = [];
+  private pending = new Map<number, Job>();
+  private listeners = new Set<() => void>();
+  // Retain bytes only for the newest retryable failure, and only while its target is current.
+  private retryable: { id: number; file: TerminalFile; target: TerminalFilePasteTarget } | null =
+    null;
 
-  constructor(private readonly events: TerminalFilePasteEvents) {}
+  getSnapshot = (): readonly TerminalFilePasteRow[] => this.rows;
 
-  /** Queues a gesture. `file` resolves to null when the gesture carried no file. */
-  add(file: Promise<TerminalFile | null>, target: TerminalFilePasteTarget): void {
-    const generation = this.generation;
-    this.pending += 1;
-    this.tail = this.tail.then(() => this.paste(file, target, generation));
-  }
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
 
-  /** Drops queued and in-flight gestures. Returns whether any were dropped. */
-  cancel(): boolean {
-    const dropped = this.pending > 0;
-    this.generation += 1;
-    this.pending = 0;
-    // A cancelled upload can stay unsettled until its connection resolves.
-    this.tail = Promise.resolve();
-    this.setUploading(false);
-    return dropped;
-  }
-
-  private async paste(
-    read: Promise<TerminalFile | null>,
+  add(
+    read: (() => Promise<TerminalFile | null>) | Promise<TerminalFile | null>,
     target: TerminalFilePasteTarget,
-    generation: number,
-  ): Promise<void> {
-    const isCurrent = () => generation === this.generation;
+    fileName: string | null = null,
+  ): boolean {
+    if (typeof read === "function") {
+      return this.enqueue({ kind: "upload", read }, target, fileName);
+    }
+    // Clipboard readers may settle while another job is ahead of them.
+    const handled = read.then(
+      (file) => ({ file }),
+      (error: unknown) => ({ error }),
+    );
+    return this.enqueue(
+      {
+        kind: "upload",
+        read: async () => {
+          const result = await handled;
+          if ("error" in result) throw result.error;
+          return result.file;
+        },
+      },
+      target,
+      fileName,
+    );
+  }
+
+  addPath(path: string, target: TerminalFilePasteTarget, fileName: string): boolean {
+    return this.enqueue({ kind: "local", path }, target, fileName);
+  }
+
+  retry(id: number): boolean {
+    const retry = this.retryable;
+    if (
+      !retry ||
+      retry.id !== id ||
+      !retry.target.isCurrent() ||
+      this.pending.size >= MAX_PENDING
+    ) {
+      return false;
+    }
+    this.retryable = null;
+    this.enqueue(
+      { kind: "upload", read: async () => retry.file },
+      retry.target,
+      retry.file.fileName,
+      id,
+    );
+    return true;
+  }
+
+  /** Interrupts work that has not started sending terminal input. */
+  cancel(id?: number, invalidated = false): boolean {
+    let canceled = false;
+    for (const [jobId, job] of this.pending) {
+      if (
+        (id !== undefined && id !== jobId) ||
+        this.rows.find((row) => row.id === jobId)?.status.stage === "sending"
+      )
+        continue;
+      canceled = true;
+      this.pending.delete(jobId);
+      job.controller.abort();
+      this.update(jobId, invalidated && job.target.isConnected?.() === false
+        ? { stage: "failed", reason: "disconnected", retryable: false }
+        : { stage: "canceled" });
+    }
+    return canceled;
+  }
+
+  invalidate(): void {
+    this.cancel(undefined, true);
+    this.forgetRetry();
+  }
+
+  dismiss(id: number): void {
+    if (this.pending.has(id)) return;
+    if (this.retryable?.id === id) this.retryable = null;
+    this.rows = this.rows.filter((row) => row.id !== id);
+    this.emit();
+  }
+
+  private forgetRetry() {
+    if (!this.retryable) return;
+    const { id } = this.retryable;
+    this.retryable = null;
+    this.update(id, { stage: "failed", reason: "upload", retryable: false });
+  }
+
+  private enqueue(
+    source: Source,
+    target: TerminalFilePasteTarget,
+    fileName: string | null,
+    id = ++this.nextId,
+  ) {
+    if (!target.isCurrent()) return false;
+    if (this.pending.size >= MAX_PENDING) {
+      this.rows = [
+        ...this.rows,
+        {
+          id,
+          fileName,
+          destination: target.destination,
+          status: { stage: "failed", reason: "full", retryable: false },
+        },
+      ];
+      this.emit();
+      return false;
+    }
+    const job = { id, controller: new AbortController(), target, source };
+    this.pending.set(id, job);
+    this.rows = this.rows.filter((row) => row.id !== id);
+    this.rows = [
+      ...this.rows,
+      { id, fileName, destination: target.destination, status: { stage: "queued" } },
+    ];
+    this.emit();
+    this.tail = this.tail.then(() => this.run(job));
+    return true;
+  }
+
+  private async run({ id, controller, target, source }: Job) {
+    const { signal } = controller;
+    const current = () => !signal.aborted && target.isCurrent();
+    let outcome: TerminalFilePasteStatus = { stage: "canceled" };
+    let file: TerminalFile | null = null;
+    let reason: TerminalFilePasteFailure = "read";
     try {
-      const file = await read;
-      if (!file || !isCurrent()) {
+      if (!current()) return;
+      let path: string;
+      if (source.kind === "local") {
+        path = source.path;
+      } else {
+        this.update(id, { stage: "reading" });
+        const result = await raceAbort(source.read(), signal);
+        if (!current()) return;
+        if (!result) {
+          this.pending.delete(id);
+          this.dismiss(id); // A clipboard gesture that contained only text.
+          return;
+        }
+        file = result;
+        if (file.bytes.byteLength > FILE_UPLOAD_MAX_BYTES) {
+          throw new TerminalFileTooLargeError(file.fileName);
+        }
+        reason = "upload";
+        this.update(
+          id,
+          { stage: "uploading", sent: 0, total: file.bytes.byteLength },
+          file.fileName,
+        );
+        const uploaded = await raceAbort(
+          target.upload(
+            { ...file, fileName: toShellSafeFileName(file.fileName) },
+            {
+              signal,
+              onProgress: (sent, total) => {
+                if (current())
+                  this.update(
+                    id,
+                    sent >= total ? { stage: "confirming" } : { stage: "uploading", sent, total },
+                  );
+              },
+            },
+          ),
+          signal,
+        );
+        if (!current()) return;
+        if (!uploaded) throw new Error("Missing uploaded path");
+        path = uploaded;
+      }
+      if (!current()) return;
+      const prepared = prepareTerminalPath(path);
+      if (prepared === null) {
+        outcome = { stage: "failed", reason: "path", retryable: false };
         return;
       }
-      if (file.bytes.byteLength > FILE_UPLOAD_MAX_BYTES) {
-        throw new TerminalFileTooLargeError(file.fileName);
-      }
-      this.setUploading(true);
-      const path = await target.upload({ ...file, fileName: toShellSafeFileName(file.fileName) });
-      if (isCurrent()) {
-        target.paste(`${prepareTerminalPath(path)} `);
-        this.events.onUploaded();
-      }
+      // Once past this boundary the send may have reached the terminal, even if it throws.
+      reason = "input";
+      this.update(id, { stage: "sending" });
+      outcome = (await target.paste(`${prepared} `))
+        ? { stage: "complete" }
+        : { stage: "failed", reason: "notReady", retryable: false };
     } catch (error) {
-      if (isCurrent()) {
-        this.events.onFailure(error);
+      if (current() || reason === "input") {
+        if (error instanceof TerminalFileTooLargeError) {
+          this.update(id, { stage: "reading" }, error.fileName);
+          reason = error.rejectedByHost ? "hostSize" : "size";
+        }
+        const retryable = reason === "upload" && file !== null && current();
+        if (retryable && file) {
+          this.forgetRetry();
+          this.retryable = { id, target, file };
+        }
+        outcome = { stage: "failed", reason, retryable };
       }
     } finally {
-      if (isCurrent()) {
-        this.pending -= 1;
-        this.setUploading(false);
+      if (this.pending.delete(id)) {
+        if (outcome.stage === "canceled" && target.isConnected?.() === false) {
+          outcome = { stage: "failed", reason: "disconnected", retryable: false };
+        }
+        this.update(id, outcome);
       }
     }
   }
 
-  private setUploading(uploading: boolean): void {
-    if (this.uploading === uploading) {
-      return;
+  private update(id: number, status: TerminalFilePasteStatus, fileName?: string) {
+    this.rows = this.rows.map((entry) =>
+      entry.id === id ? { ...entry, status, fileName: fileName ?? entry.fileName } : entry,
+    );
+    this.emit();
+  }
+
+  private emit() {
+    const finished = this.rows.filter((row) => !this.pending.has(row.id));
+    if (finished.length > MAX_HISTORY) {
+      const remove = new Set(finished.slice(0, -MAX_HISTORY).map((row) => row.id));
+      if (this.retryable && remove.has(this.retryable.id)) this.retryable = null;
+      this.rows = this.rows.filter((row) => !remove.has(row.id));
     }
-    this.uploading = uploading;
-    this.events.onUploadingChange(uploading);
+    for (const listener of this.listeners) listener();
   }
 }
 
@@ -105,6 +324,7 @@ function toShellSafeFileName(fileName: string): string {
 }
 
 export async function readTerminalFile(file: File): Promise<TerminalFile> {
+  if (file.size > FILE_UPLOAD_MAX_BYTES) throw new TerminalFileTooLargeError(file.name);
   return {
     fileName: file.name,
     mimeType: file.type,

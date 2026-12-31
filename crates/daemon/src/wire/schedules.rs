@@ -128,6 +128,32 @@ async fn target(h: &Host, input: &Value) -> Result<Target> {
                 archive_on_finish: Some(c["archiveOnFinish"].as_bool().unwrap_or(true)),
             })
         }
+        Some("swarm") => {
+            ensure!(
+                input.as_object().is_some_and(|o| o.len() == 6),
+                "invalid Swarm schedule target"
+            );
+            Ok(Target::Swarm {
+                swarm_id: string(input, "swarmId")?,
+                workspace_id: string(input, "workspaceId")?,
+                target_host_id: string(input, "targetHostId")?,
+                policy_revision: input["policyRevision"]
+                    .as_i64()
+                    .context("missing Swarm policy revision")?,
+                definition_digest: string(input, "definitionDigest")?,
+            })
+        }
+        Some("experiment") => {
+            ensure!(
+                input.as_object().is_some_and(|o| o.len() == 4),
+                "invalid experiment schedule target"
+            );
+            Ok(Target::Experiment {
+                experiment_id: string(input, "experimentId")?,
+                workspace_id: string(input, "workspaceId")?,
+                target_host_id: string(input, "targetHostId")?,
+            })
+        }
         _ => anyhow::bail!("unsupported schedule target"),
     }
 }
@@ -140,11 +166,37 @@ async fn invoke(
     new_agent_only: bool,
 ) -> Result<()> {
     let home = h.home.clone();
-    let (mut store, invocation) = tokio::task::spawn_blocking(move || -> Result<_> {
-        let mut store = Schedules::open(&home)?;
+    let schedule_owner = experiments::schedule_owner(h, principal);
+    let lookup = id.clone();
+    let (mut store, observed) = tokio::task::spawn_blocking(move || -> Result<_> {
+        let store = Schedules::open(&home)?;
+        let schedule = store.get(&lookup)?;
+        ensure!(
+            !matches!(schedule.spec.target, Target::Experiment { .. }) || schedule_owner,
+            "experiment scheduling requires the authenticated local owner"
+        );
         if new_agent_only {
-            require_new_agent(&store.get(&id)?)?;
+            require_new_agent(&schedule)?;
         }
+        Ok((store, schedule))
+    })
+    .await??;
+    if matches!(&observed.spec.target, Target::Swarm { .. }) {
+        swarm::schedule::review(h, principal, observed.spec.request().1, "schedule/run-once")
+            .await?;
+    }
+    if matches!(&observed.spec.target, Target::Experiment { .. }) {
+        let (method, args) = observed.spec.request();
+        principal.check(h.policy.as_ref(), method, &args)?;
+        let host = Arc::clone(h);
+        let actor = principal.clone();
+        h.db.call(move |db| {
+            experiments::authorize_schedule(db, &host, &actor, &args)?;
+            actor.check(host.policy.as_ref(), "schedule/run-once", &args)
+        })
+        .await?;
+    }
+    let (mut store, invocation) = tokio::task::spawn_blocking(move || -> Result<_> {
         let invocation = store.begin_manual(&id, Some(&request), Utc::now().timestamp())?;
         Ok((store, invocation))
     })
@@ -155,6 +207,29 @@ async fn invoke(
     let (method, params) = invocation.schedule.spec.request();
     let outcome = async {
         principal.check(h.policy.as_ref(), method, &params)?;
+        if method == swarm::schedule::DISPATCH {
+            let token = invocation
+                .dispatch_token()
+                .context("missing scheduler dispatch token")?;
+            return swarm::schedule::dispatch(
+                h,
+                principal,
+                params,
+                invocation.key.clone(),
+                token.to_owned(),
+            )
+            .await;
+        }
+        if method == "experiment.schedule.dispatch" {
+            return experiments::launch_schedule(
+                h,
+                principal,
+                params,
+                &invocation.key,
+                invocation.schedule.expires_at,
+            )
+            .await;
+        }
         if method == "agent.send" {
             principal.check(h.policy.as_ref(), "schedule/run-once", &params)?;
             return h
@@ -274,9 +349,34 @@ async fn perform(
                     .into(),
                 trigger: cadence(&m["cadence"])?,
                 target: target(h, &m["target"]).await?,
-                prompt: string(m, "prompt")?,
+                prompt: if matches!(m["target"]["type"].as_str(), Some("experiment" | "swarm")) {
+                    ensure!(
+                        m.get("prompt").is_none_or(|v| v == ""),
+                        "workflow schedules do not have a prompt"
+                    );
+                    String::new()
+                } else {
+                    string(m, "prompt")?
+                },
             }
         };
+        if matches!(&spec.target, Target::Swarm { .. }) {
+            ensure!(
+                m.get("runOnCreate").is_none_or(|v| v == false),
+                "start a Swarm separately after scheduling"
+            );
+            swarm::schedule::review(h, principal, spec.request().1, "schedule/create").await?;
+        }
+        if matches!(&spec.target, Target::Experiment { .. }) {
+            let host = Arc::clone(h);
+            let actor = principal.clone();
+            let (_, args) = spec.request();
+            h.db.call(move |db| {
+                experiments::authorize_schedule(db, &host, &actor, &args)?;
+                actor.check(host.policy.as_ref(), "schedule/create", &args)
+            })
+            .await?;
+        }
         let max_runs = m
             .get("maxRuns")
             .map(|v| serde_json::from_value(v.clone()))
@@ -322,6 +422,17 @@ async fn perform(
     } else if kind == "schedule/run-once" {
         invoke(h, principal, id.clone(), request, new_agent_only).await?;
     }
+    if kind == "schedule/resume" && !new_agent_only {
+        let home = h.home.clone();
+        let lookup = id.clone();
+        let spec = tokio::task::spawn_blocking(move || -> Result<_> {
+            Ok(Schedules::open(&home)?.get(&lookup)?.spec)
+        })
+        .await??;
+        if matches!(spec.target, Target::Swarm { .. }) {
+            swarm::schedule::review(h, principal, spec.request().1, "schedule/resume").await?;
+        }
+    }
     let dirs =
         h.db.call(|db| {
             Ok(db
@@ -336,9 +447,27 @@ async fn perform(
     let input = m.clone();
     let action = kind.to_owned();
     let actor = principal.clone();
+    let schedule_owner = experiments::schedule_owner(h, principal);
+    let swarm_owner = !new_agent_only && swarm::schedule::owner(h, principal);
     let policy = h.policy.clone();
     tokio::task::spawn_blocking(move || {
         let mut store = Schedules::open(&home)?;
+        if action != "schedule/list" {
+            let spec = store.get(&id)?.spec;
+            let owner = match spec.target {
+                Target::Swarm { .. } => Some(swarm_owner),
+                Target::Experiment { .. } => Some(schedule_owner),
+                _ => None,
+            };
+            if let Some(allowed) = owner {
+                ensure!(allowed, "workflow scheduling requires the authenticated local owner");
+                actor.check(policy.as_ref(), &action, &spec.request().1)?;
+                if matches!(spec.target, Target::Swarm { .. }) && !matches!(action.as_str(), "schedule/pause" | "schedule/delete") {
+                    actor.check(policy.as_ref(), "workspace.swarm.inspect.request", &spec.request().1)?;
+                }
+                ensure!(action != "schedule/update", "workflow schedule targets and limits cannot be edited");
+            }
+        }
         // Schedule IDs are never reused; editing cannot change a target's variant.
         let scoped = if new_agent_only && action != "schedule/list" {
             let schedule = store.get(&id)?;
@@ -352,7 +481,13 @@ async fn perform(
                 let schedules = store
                     .list()?
                     .into_iter()
-                    .filter(|s| !new_agent_only || is_new_agent(s))
+                    .filter(|s| (!new_agent_only || is_new_agent(s))
+                        && match s.spec.target {
+                            Target::Swarm { .. } => swarm_owner && ["schedule/list", "workspace.swarm.inspect.request"]
+                                .iter().all(|method| actor.check(policy.as_ref(),method, &s.spec.request().1).is_ok()),
+                            Target::Experiment { .. } => schedule_owner && actor.check(policy.as_ref(), "schedule/list", &s.spec.request().1).is_ok(),
+                            _ => true,
+                        })
                     .map(|s| project(&store, s, &dirs, false, now, new_agent_only))
                     .collect::<Result<Vec<_>>>()?;
                 return Ok(json!({"schedules":schedules,"error":null}));
@@ -375,6 +510,7 @@ async fn perform(
                 // authorization or competing edit must leave recurring work intact.
                 let spec = store.get(&id)?.spec;
                 match &spec.target {
+                    Target::Experiment { .. } | Target::Swarm { .. } => store.remove_workflow(&id, &spec)?,
                     Target::Agent { id: agent } => {
                         actor.check(policy.as_ref(), &action, &json!({"scheduleId":id,"agentId":agent}))?;
                         store.remove_heartbeat(&id, agent)?;
@@ -417,7 +553,16 @@ async fn perform(
 pub(super) async fn handle(h: &Arc<Host>, principal: &access::Principal, m: &Value) -> Value {
     let kind = m["type"].as_str().unwrap_or("");
     let mut reply = match perform(h, principal, m, kind, false).await {
-        Ok(reply) => reply,
+        Ok(reply) => {
+            #[cfg(unix)]
+            if matches!(kind, "schedule/pause" | "schedule/delete")
+                && let Some(id) = m["scheduleId"].as_str()
+            {
+                h.hub_pickups.stop(id);
+                h.hub_swarm_pickups.stop(id);
+            }
+            reply
+        }
         Err(e) => {
             let mut v = match kind {
                 "schedule/list" => json!({"schedules":[]}),
@@ -439,14 +584,21 @@ fn run_payload(row: Run) -> Result<Value> {
         "accepted" => ("succeeded", None),
         _ => (
             "failed",
-            Some("Dispatch was not confirmed. Check the original agent before retrying."),
+            Some(
+                "Dispatch was not confirmed. Check the original agent or workflow before retrying.",
+            ),
         ),
     };
-    Ok(
-        json!({"id":row.key,"scheduledFor":stamp(row.scheduled_for)?,"startedAt":stamp(row.started)?,
+    let mut payload = json!({"id":row.key,"scheduledFor":stamp(row.scheduled_for)?,"startedAt":stamp(row.started)?,
         "endedAt":row.ended.map(stamp).transpose()?,"status":state,"agentId":row.agent_id.as_deref().map(guid).transpose()?,
-        "workspaceId":row.workspace_id,"output":null,"error":error}),
-    )
+        "workspaceId":row.workspace_id,"output":null,"error":error});
+    if let Some(run) = row.experiment_run_id {
+        payload["experimentRunId"] = json!(run);
+    }
+    if let Some(run) = row.swarm_run_id {
+        payload["swarmRunId"] = json!(run);
+    }
+    Ok(payload)
 }
 
 fn logs(store: &Schedules, id: &str) -> Result<Vec<Value>> {
@@ -474,6 +626,18 @@ fn project(
         }
     };
     let target = match &s.spec.target {
+        Target::Swarm { .. } => {
+            let mut scope = s.spec.request().1;
+            scope["type"] = json!("swarm");
+            scope
+        }
+        Target::Experiment {
+            experiment_id,
+            workspace_id,
+            target_host_id,
+        } => {
+            json!({"type":"experiment","experimentId":experiment_id,"workspaceId":workspace_id,"targetHostId":target_host_id})
+        }
         Target::Agent { id } => json!({"type":"agent","agentId":guid(id)?}),
         Target::Workspace {
             id,
@@ -780,7 +944,9 @@ async fn change_new_agent(
                 *archive_on_finish,
                 *worktree,
             ),
-            Target::Agent { .. } => unreachable!("checked schedule target"),
+            Target::Agent { .. } | Target::Experiment { .. } | Target::Swarm { .. } => {
+                unreachable!("checked schedule target")
+            }
         };
     let source_id = source_id.clone();
     let worktree = worktree_option(args, worktree)?;
@@ -1437,8 +1603,10 @@ mod tests {
             Client::connect(&format!("ws://{}/ws", endpoint.listen), Auth::Local(token))
                 .await
                 .context("connect heartbeat fixture client")?;
+        let checkout = temp.path().join("checkout");
+        std::fs::create_dir(&checkout)?;
         let workspace = client
-            .request("workspace.create", json!({"cwd":temp.path()}))
+            .request("workspace.create", json!({"cwd":checkout}))
             .await
             .context("create heartbeat fixture workspace")?;
         let agent = client
@@ -1548,8 +1716,10 @@ mod tests {
         let token = std::fs::read_to_string(home.join("runtime/local-credential"))?;
         let mut client =
             Client::connect(&format!("ws://{}/ws", endpoint.listen), Auth::Local(token)).await?;
+        let checkout = temp.path().join("checkout");
+        std::fs::create_dir(&checkout)?;
         let workspace = client
-            .request("workspace.create", json!({"cwd":temp.path()}))
+            .request("workspace.create", json!({"cwd":checkout}))
             .await?;
         let id = workspace["id"].as_str().context("missing workspace id")?;
         let schedule = Schedules::open(&home)?.add(

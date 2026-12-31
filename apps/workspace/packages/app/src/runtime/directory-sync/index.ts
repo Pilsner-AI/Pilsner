@@ -210,6 +210,7 @@ export class DirectorySync {
   private subscriptionGeneration = 0;
   private satisfiedDemandSource: DirectorySourceToken | null = null;
   private cursors: DirectoryCheckpoint = {};
+  private hasOwnerAgentBaseline = false;
   private pendingWorkspaceDeltas: Array<{
     source: DirectorySourceToken;
     delta: WorkspaceDirectoryDelta;
@@ -249,6 +250,7 @@ export class DirectorySync {
     this.stopObservingReplies?.();
     this.stopObservingReplies = null;
     workspaceLabels.disconnect(this.serverId);
+    this.hasOwnerAgentBaseline = false;
     this.connection = connection;
     this.abortPendingSessionWaits();
     if (!connection.client || connection.status !== "online") return true;
@@ -662,7 +664,12 @@ export class DirectorySync {
     this.callbacks.markAgentLoading();
     try {
       await this.waitForSession(client, source);
-      await this.fetchAgents(client, source, transaction, input);
+      const features = useSessionStore.getState().sessions[this.serverId]?.serverInfo?.features;
+      const ownerPermissions = features?.toolPolicyEvaluation === true;
+      // The persisted replica omits live permission requests. An unchanged
+      // agent would otherwise keep its redacted copy across a browser reload.
+      const requiresOwnerBaseline = ownerPermissions && !this.hasOwnerAgentBaseline;
+      await this.fetchAgents(client, source, transaction, input, requiresOwnerBaseline);
       if (!this.isCurrent(client, source) || !this.hasMatchingSession(client, source)) {
         throw new DirectoryRefreshSupersededError("agent completion no longer current");
       }
@@ -672,6 +679,10 @@ export class DirectorySync {
       }
       this.revision += 1;
       const agents = this.commitAgentSnapshot(completion.snapshot, completion.deltas);
+      if (!ownerPermissions) this.hasOwnerAgentBaseline = false;
+      else if (!input.filter && !input.page?.cursor && completion.snapshot.syncMode !== "changes") {
+        this.hasOwnerAgentBaseline = true;
+      }
       this.persistAgentCursors(completion.snapshot, completion.deltas);
       this.persistCheckpoint();
       this.callbacks.markAgentReady();
@@ -857,6 +868,7 @@ export class DirectorySync {
     source: DirectorySourceToken,
     transaction: DirectoryTransaction<AgentSnapshot, AgentDirectoryDelta>,
     input: RefreshAgentDirectoryInput,
+    requiresOwnerBaseline: boolean,
   ): Promise<void> {
     let cursor = input.page?.cursor ?? null;
     let subscribe = input.subscribe;
@@ -868,7 +880,7 @@ export class DirectorySync {
         sort: AGENT_SORT,
         page: cursor ? { limit, cursor } : { limit },
         ...(!input.filter && cursor === null && this.supportsDirectorySync()
-          ? { sync: this.readCursors().agents ?? {} }
+          ? { sync: requiresOwnerBaseline ? {} : (this.readCursors().agents ?? {}) }
           : {}),
       };
       let payload: FetchAgentsPayload;

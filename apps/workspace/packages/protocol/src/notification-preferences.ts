@@ -1,3 +1,4 @@
+// Modified for Pilsner: add an opt-in for workflow review push.
 import { z } from "zod";
 
 export interface NotificationPreferences {
@@ -8,6 +9,7 @@ export interface NotificationPreferences {
     agentFinished: boolean;
     terminalNeedsInput: boolean;
     terminalFinished: boolean;
+    workflowReview: boolean;
   };
   plugins: {
     enabled: boolean;
@@ -21,6 +23,7 @@ export const NotificationEventsPreferencesSchema = z.object({
   agentFinished: z.boolean().optional(),
   terminalNeedsInput: z.boolean().optional(),
   terminalFinished: z.boolean().optional(),
+  workflowReview: z.boolean().optional(),
 });
 
 export const NotificationPluginsPreferencesSchema = z.object({
@@ -44,12 +47,25 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
     agentFinished: false,
     terminalNeedsInput: true,
     terminalFinished: false,
+    workflowReview: false,
   },
   plugins: {
     enabled: true,
     muted: [],
   },
 };
+
+export function notificationPreferencesForPushRegistration(
+  preferences: NotificationPreferencesInput,
+  workflowReviewPush: boolean,
+): NotificationPreferencesInput {
+  if (workflowReviewPush || !preferences.events || !("workflowReview" in preferences.events)) {
+    return preferences;
+  }
+  // Earlier Pilsner hosts reject unknown event preferences.
+  const { workflowReview: _workflowReview, ...events } = preferences.events;
+  return { ...preferences, events };
+}
 
 export type NotificationKind =
   | { kind: "agent"; reason: "permission" | "error" | "finished" }
@@ -119,6 +135,10 @@ export function normalizeNotificationPreferences(raw?: unknown): NotificationPre
         typeof eventsCandidate.terminalFinished === "boolean"
           ? eventsCandidate.terminalFinished
           : DEFAULT_NOTIFICATION_PREFERENCES.events.terminalFinished,
+      workflowReview:
+        typeof eventsCandidate.workflowReview === "boolean"
+          ? eventsCandidate.workflowReview
+          : DEFAULT_NOTIFICATION_PREFERENCES.events.workflowReview,
     },
     plugins: {
       enabled:

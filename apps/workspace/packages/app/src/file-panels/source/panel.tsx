@@ -27,6 +27,7 @@ import { FileEditorView } from "./editor/view";
 import { selectSourcePresentation } from "./readonly/presentation";
 import { FileSourceView } from "./readonly/view";
 import { TextFileToolbar, type TextFileView } from "./toolbar";
+import { FileWorkerAction } from "./worker-action";
 
 // CodeMirror and native source rendering consume appearance as props. Subscribe at the
 // rendering leaf so theme updates reconfigure it without replacing the editor/model.
@@ -246,6 +247,15 @@ function EditableTextFile({
         vimMode={showPreview ? null : vimMode}
         conflict={conflict}
       />
+      {!showPreview ? (
+        <FileWorkerAction
+          serverId={host.id}
+          workspaceId={workspaceId}
+          path={params.path}
+          action={{ kind: "hover", line: cursor.line - 1, column: cursor.column - 1 }}
+          disabled={snapshot.modified || snapshot.status !== "clean"}
+        />
+      ) : null}
       {Preview ? (
         <RetainedPreview
           active={showPreview}

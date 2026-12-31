@@ -395,6 +395,7 @@ function deriveBootstrapTailTimelinePolicy({
   reset,
   epoch,
   endCursor,
+  currentCursor,
   isInitializing,
   hasActiveInitDeferred,
 }: {
@@ -402,6 +403,7 @@ function deriveBootstrapTailTimelinePolicy({
   reset: boolean;
   epoch: string;
   endCursor: { seq: number } | null;
+  currentCursor: TimelineCursor | undefined;
   isInitializing: boolean;
   hasActiveInitDeferred: boolean;
 }): {
@@ -412,8 +414,11 @@ function deriveBootstrapTailTimelinePolicy({
     return { replace: true, catchUpCursor: null };
   }
 
-  const isBootstrapTailInit = direction === "tail" && isInitializing && hasActiveInitDeferred;
-  if (!isBootstrapTailInit) {
+  // Cached paint may outlive a canceled initialization, but it does not
+  // certify a contiguous history range.
+  const firstTail =
+    direction === "tail" && (!currentCursor || (isInitializing && hasActiveInitDeferred));
+  if (!firstTail) {
     return { replace: false, catchUpCursor: null };
   }
 
@@ -576,7 +581,10 @@ function shouldResolveTimelineInit({
   if (reset) {
     return true;
   }
-  if (responseDirection === "after" && hasNewer) {
+  if (responseDirection === "tail") {
+    return !hasNewer;
+  }
+  if (hasNewer) {
     return false;
   }
   return responseDirection === initRequestDirection;
@@ -1518,6 +1526,7 @@ export function processTimelineResponse(
     reset: payload.reset,
     epoch: payload.epoch,
     endCursor: payload.endCursor,
+    currentCursor,
     isInitializing,
     hasActiveInitDeferred,
   });

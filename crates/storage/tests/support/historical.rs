@@ -1,5 +1,5 @@
 //! Populate the pinned schema with real no-options creation receipts and queue rows.
-#[path = "../../src/schema.rs"]
+#[path = "../../src/schema/legacy/mod.rs"]
 mod schema;
 
 use anyhow::Result;
@@ -42,12 +42,12 @@ pub fn seeded(source: &Path, target: &Path, version: i64) -> Result<()> {
 pub fn assert_current(db: &Connection) -> Result<()> {
     assert_eq!(
         db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?,
-        schema::SCHEMA_VERSION
+        schema::LEGACY_CEILING
     );
     assert_eq!(
         db.query_row("SELECT min_reader FROM host", [], |row| row
             .get::<_, i64>(0))?,
-        schema::SCHEMA_VERSION
+        schema::LEGACY_CEILING
     );
     Ok(())
 }

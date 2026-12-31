@@ -140,6 +140,7 @@ impl Scope {
 struct Launch {
     digest: [u8; 32],
     scopes: Vec<Grant>,
+    parent_review_workspace: Option<String>,
     valid: bool,
 }
 
@@ -179,6 +180,7 @@ impl Launches {
         &self,
         a: &Agent,
         scopes: Vec<Grant>,
+        parent_review: bool,
     ) -> (zeroize::Zeroizing<String>, ActiveLaunch) {
         let value = zeroize::Zeroizing::new(format!(
             "{}{}",
@@ -191,6 +193,7 @@ impl Launches {
             Launch {
                 digest,
                 scopes,
+                parent_review_workspace: parent_review.then(|| a.workspace_id.clone()),
                 valid: true,
             },
         );
@@ -202,6 +205,27 @@ impl Launches {
                 digest,
             },
         )
+    }
+
+    pub fn with_parent_review<T>(
+        &self,
+        agent: &str,
+        workspace: &str,
+        token: Option<&str>,
+        action: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        let token = token
+            .filter(|value| value.len() == 64)
+            .context("active launch proof required")?;
+        let digest: [u8; 32] = Sha256::digest(token.as_bytes()).into();
+        let launches = self.0.lock().unwrap();
+        ensure!(
+            launches.get(agent).is_some_and(|launch| launch.valid
+                && launch.parent_review_workspace.as_deref() == Some(workspace)
+                && bool::from(launch.digest.ct_eq(&digest))),
+            "active launch proof required"
+        );
+        action()
     }
 
     pub fn authorize(&self, scope: &Scope, token: Option<&str>) -> Result<(Grant, LaunchProof)> {

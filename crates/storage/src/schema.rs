@@ -1,74 +1,71 @@
-use anyhow::{Context, Result, ensure};
-use rusqlite::Transaction;
+use anyhow::{Result, ensure};
+use rusqlite::{Connection, Transaction};
+
+const BASELINE_VERSION: i64 = legacy::LEGACY_CEILING;
+pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION;
+
+// Only existing pre-baseline files use these steps.
+#[path = "schema/legacy/mod.rs"]
+mod legacy;
 #[cfg(test)]
-use {pilsner_domain::id, rusqlite::Connection, std::path::Path};
+pub(crate) use legacy::host_at_version;
+pub(crate) use legacy::migrate_host;
 
-pub(crate) const SCHEMA_VERSION: i64 = 37;
-
-// The first schema also creates a host identity; subsequent steps are SQL only.
-const UPGRADES: [&str; SCHEMA_VERSION as usize - 1] = [
-    include_str!("002-provider-mode.sql"),
-    include_str!("003-message-identity.sql"),
-    include_str!("004-queue-sync.sql"),
-    include_str!("005-rewind.sql"),
-    include_str!("006-agent-usage.sql"),
-    include_str!("007-thinking.sql"),
-    include_str!("008-archive.sql"),
-    include_str!("009-archive-heads.sql"),
-    include_str!("010-agent-options.sql"),
-    include_str!("011-prompt-parts.sql"),
-    include_str!("012-queue-sender.sql"),
-    include_str!("013-provider-switch.sql"),
-    include_str!("014-annotations.sql"),
-    include_str!("015-project-names.sql"),
-    include_str!("016-agent-instructions.sql"),
-    include_str!("017-scheduled-workspaces.sql"),
-    include_str!("018-send-outcomes.sql"),
-    include_str!("019-project-icons.sql"),
-    include_str!("020-agent-attention.sql"),
-    include_str!("021-deferred-attention.sql"),
-    include_str!("022-turn-output.sql"),
-    include_str!("023-agent-environment.sql"),
-    include_str!("024-session-attachments.sql"),
-    include_str!("025-forge-operations.sql"),
-    include_str!("026-provider-children.sql"),
-    include_str!("027-wire-creations.sql"),
-    include_str!("028-agent-tool-policy.sql"),
-    include_str!("029-agent-mcp-servers.sql"),
-    include_str!("030-mobile-push.sql"),
-    include_str!("031-turn-trigger.sql"),
-    include_str!("032-recoverable-project-removal.sql"),
-    include_str!("033-merge-archive.sql"),
-    include_str!("034-claude-history.sql"),
-    include_str!("035-collaboration.sql"),
-    include_str!("036-collaboration-content.sql"),
-    include_str!("037-swarms.sql"),
-];
-
-pub(crate) fn migrate_host(tx: &Transaction<'_>, current: i64, target: i64) -> Result<()> {
+pub(crate) fn initialize_host(tx: &Transaction<'_>, id: &str) -> Result<()> {
+    let objects: i64 = tx.query_row(
+        "SELECT count(*) FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'",
+        [],
+        |row| row.get(0),
+    )?;
+    ensure!(objects == 0, "unrecognized database; refusing to overwrite");
+    tx.execute_batch(include_str!("schema-v58.sql"))?;
     ensure!(
-        (1..=SCHEMA_VERSION).contains(&current) && (current..=SCHEMA_VERSION).contains(&target),
-        "invalid host migration range"
+        tx.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?
+            == BASELINE_VERSION,
+        "incomplete host baseline"
     );
-    for version in current + 1..=target {
-        tx.execute_batch(UPGRADES[(version - 2) as usize])
-            .with_context(|| format!("upgrading host to schema {version}"))?;
-        ensure!(
-            tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == version,
-            "incomplete host schema migration to {version}"
-        );
-    }
+    tx.execute(
+        "INSERT INTO host(id,min_reader) VALUES(?1,?2)",
+        (id, BASELINE_VERSION),
+    )?;
+    validate_host_reader(tx)
+}
+
+pub(crate) fn validate_host_reader(db: &Connection) -> Result<()> {
+    let mut statement = db.prepare("SELECT id,min_reader FROM host LIMIT 2")?;
+    let mut rows = statement.query([])?;
+    let row = rows
+        .next()?
+        .ok_or_else(|| anyhow::anyhow!("missing host identity"))?;
+    let id: String = row.get(0)?;
+    let reader: i64 = row.get(1)?;
+    ensure!(
+        !id.is_empty() && rows.next()?.is_none(),
+        "invalid host identity"
+    );
+    ensure!(reader >= 1, "invalid minimum host reader {reader}");
+    ensure!(reader <= SCHEMA_VERSION, "database needs reader {reader}");
     Ok(())
 }
 
 #[cfg(test)]
-pub(crate) fn host_at_version(path: &Path, version: i64) -> Result<()> {
-    let mut db = Connection::open(path)?;
-    db.pragma_update(None, "foreign_keys", true)?;
-    let tx = db.transaction()?;
-    tx.execute_batch(include_str!("001-host.sql"))?;
-    tx.execute("INSERT INTO host VALUES(?1,1)", [id("srv")])?;
-    migrate_host(&tx, 1, version)?;
-    tx.commit()?;
-    Ok(())
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_identity_seed_rolls_back_fresh_schema() -> Result<()> {
+        let mut db = Connection::open_in_memory()?;
+        let tx = db.transaction()?;
+        assert!(initialize_host(&tx, "").is_err());
+        drop(tx);
+        assert_eq!(
+            db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?,
+            0
+        );
+        assert!(!db.prepare("SELECT 1 FROM sqlite_schema")?.exists([])?);
+        let tx = db.transaction()?;
+        initialize_host(&tx, "retry")?;
+        tx.commit()?;
+        Ok(())
+    }
 }

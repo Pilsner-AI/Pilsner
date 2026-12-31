@@ -11,6 +11,7 @@ import { TailscaleIcon } from "@/components/icons/tailscale-icon";
 import {
   describeActiveConnection,
   describeHostConnection,
+  resolvePreferredConnection,
   type HostConnectionKind,
 } from "@/hosts/connection-display";
 import { HostIconGlyph } from "@/hosts/host-icon-glyph";
@@ -19,7 +20,6 @@ import { HostStatusIcon } from "@/hosts/host-status-icon";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import { useHostRuntimeSnapshot, useHosts } from "@/runtime/host-runtime";
 import type { Theme } from "@/styles/theme";
-import type { HostProfile } from "@/types/host-connection";
 import { formatLatency } from "@/utils/latency";
 
 export { HostIconGlyph, HostStatusIcon };
@@ -80,17 +80,6 @@ function ConnectionKindGlyph({ kind }: { kind: HostConnectionKind }): ReactEleme
         />
       );
   }
-}
-
-function resolvePreferredConnection(host: HostProfile | undefined) {
-  if (!host || host.connections.length === 0) return null;
-  if (host.preferredConnectionId) {
-    const preferred = host.connections.find(
-      (connection) => connection.id === host.preferredConnectionId,
-    );
-    if (preferred) return preferred;
-  }
-  return host.connections[0] ?? null;
 }
 
 export function HostConnectionLine({ serverId }: { serverId: string }): ReactElement | null {

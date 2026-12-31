@@ -24,6 +24,60 @@ export const CollaborationMembershipSchema = z.object({
 });
 export type CollaborationMembership = z.infer<typeof CollaborationMembershipSchema>;
 
+const PairedWorkspaceRoleSchema = z.enum(["editor", "admin"]);
+export type PairedWorkspaceRole = z.infer<typeof PairedWorkspaceRoleSchema>;
+const PairedWorkspaceDeviceSchema = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+  grantedAt: z.number().int().nonnegative(),
+  active: z.boolean(),
+  membership: CollaborationMembershipSchema.nullable(),
+});
+export type PairedWorkspaceDevice = z.infer<typeof PairedWorkspaceDeviceSchema>;
+export const WorkspacePairedDevicesListRequestSchema = z.object({
+  type: z.literal("workspace.collaboration.paired_devices.list.request"),
+  requestId: z.string(),
+  workspaceId: z.string().min(1),
+});
+const WorkspacePairedDevicesListPayloadSchema = z.object({
+  requestId: z.string(),
+  workspaceId: z.string(),
+  workspaceName: z.string(),
+  workspaceDirectory: z.string(),
+  devices: z.array(PairedWorkspaceDeviceSchema),
+});
+export type WorkspacePairedDevices = z.infer<typeof WorkspacePairedDevicesListPayloadSchema>;
+export const WorkspacePairedDevicesListResponseSchema = z.object({
+  type: z.literal("workspace.collaboration.paired_devices.list.response"),
+  payload: WorkspacePairedDevicesListPayloadSchema,
+});
+const PairedWorkspaceSelectionSchema = z.object({
+  deviceId: z.string().min(1),
+  deviceName: z.string(),
+  grantedAt: z.number().int().nonnegative(),
+  workspaceName: z.string(),
+  workspaceDirectory: z.string(),
+  expectedMembershipId: z.string().min(1).nullable(),
+  expectedRole: CollaborationRoleSchema.nullable(),
+  expectedRevision: z.number().int().positive().nullable(),
+  active: z.boolean(),
+  role: PairedWorkspaceRoleSchema.nullable(),
+});
+export type PairedWorkspaceSelection = z.infer<typeof PairedWorkspaceSelectionSchema>;
+export const WorkspacePairedDevicesChangeRequestSchema = z.object({
+  type: z.literal("workspace.collaboration.paired_devices.change.request"),
+  requestId: z.string(),
+  workspaceId: z.string().min(1),
+  selection: PairedWorkspaceSelectionSchema,
+});
+export const WorkspacePairedDevicesChangeResponseSchema = z.object({
+  type: z.literal("workspace.collaboration.paired_devices.change.response"),
+  payload: z.object({
+    requestId: z.string(),
+    membership: CollaborationMembershipSchema,
+  }),
+});
+
 export const CollaborationPresenceSchema = z.object({
   subjectId: z.string().min(1),
   workspaceId: z.string().min(1),

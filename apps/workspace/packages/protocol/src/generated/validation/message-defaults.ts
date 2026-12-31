@@ -2,122 +2,142 @@
 import type { DefaultsNode } from "../../validation/message-defaults.js";
 
 const d0: DefaultsNode = { k: "o", p: { "revoked": { k: "d", v: false } } };
-const d1: DefaultsNode = { k: "o", p: { "payload": { k: "o", p: { "membership": d0 } } } };
-const d2: DefaultsNode = { k: "o", p: { "deleted": { k: "d", v: false } } };
-const d3: DefaultsNode = { k: "o", p: { "commands": { k: "a", e: { k: "o", p: { "log": { k: "d", v: "" } } } } } };
-const d4: DefaultsNode = { k: "o", p: { "detail": { k: "m", b: [{ m: {"type":"worktree_setup"}, n: d3 }] } } };
-const d5: DefaultsNode = { k: "o", p: { "capabilities": { k: "o", p: { "supportsRewindConversation": { k: "d", v: false }, "supportsRewindFiles": { k: "d", v: false }, "supportsRewindBoth": { k: "d", v: false } } }, "pendingPermissions": { k: "a", e: d4 }, "labels": { k: "d", v: {} } } };
-const d6: DefaultsNode = { k: "o", p: { "payload": { k: "o", p: { "agent": d5 } } } };
-const d7: DefaultsNode = { k: "o", p: { "item": { k: "m", b: [{ m: {"type":"tool_call","status":"running"}, n: d4 }, { m: {"type":"tool_call","status":"completed"}, n: d4 }, { m: {"type":"tool_call","status":"failed"}, n: d4 }, { m: {"type":"tool_call","status":"canceled"}, n: d4 }] } } };
-const d8: DefaultsNode = { k: "o", p: { "request": d4 } };
-const d9: DefaultsNode = { k: "o", p: { "payload": { k: "o", p: { "event": { k: "m", b: [{ m: {"type":"timeline"}, n: d7 }, { m: {"type":"permission_requested"}, n: d8 }] } } } } };
-const d10: DefaultsNode = { k: "o", p: { "checkout": { k: "m", b: [{ m: {"isGit":false,"isPaseoOwnedWorktree":false}, n: { k: "o", p: { "worktreeRoot": { k: "d", v: null } } } }, { m: {"isGit":true,"isPaseoOwnedWorktree":false}, n: { k: "o", p: { "mainRepoRoot": { k: "d", v: null }, "worktreeRoot": { k: "f", from: "cwd" } } } }, { m: {"isGit":true,"isPaseoOwnedWorktree":true}, n: { k: "o", p: { "worktreeRoot": { k: "f", from: "cwd" } } } }] } } };
-const d11: DefaultsNode = { k: "o", p: { "agent": d5, "project": d10 } };
-const d12: DefaultsNode = { k: "o", p: { "type": { k: "d", v: "service" }, "proxyUrl": { k: "d", v: null }, "exitCode": { k: "d", v: null }, "terminalId": { k: "d", v: null } } };
-const d13: DefaultsNode = { k: "a", e: d12 };
-const d14: DefaultsNode = { k: "o", p: { "archivingAt": { k: "d", v: null }, "scripts": { k: "d", v: [], i: d13 }, "project": d10, "statusEnteredAt": { k: "d", v: null }, "workspaceDirectory": { k: "f", from: "projectRootPath" } } };
-const d15: DefaultsNode = { k: "o", p: { "workspace": d14 } };
-const d16: DefaultsNode = { k: "o", p: { "detail": d3 } };
-const d17: DefaultsNode = { k: "o", p: { "payload": { k: "o", p: { "snapshot": d16 } } } };
-const d18: DefaultsNode = { k: "o", p: { "payload": { k: "o", p: { "entries": { k: "a", e: d11 } } } } };
-const d19: DefaultsNode = { k: "o", p: { "payload": d15 } };
-const d20: DefaultsNode = { k: "o", p: { "payload": { k: "o", p: { "script": d12, "scripts": d13 } } } };
-const d21: DefaultsNode = { k: "a", e: d7 };
-const d22: DefaultsNode = { k: "o", p: { "forge": { k: "d", v: "github" } } };
-const d23: DefaultsNode = { k: "a", e: { k: "m", b: [{ m: {"type":"forge_change_request","mimeType":"application/paseo-forge-change-request"}, n: d22 }, { m: {"type":"forge_issue","mimeType":"application/paseo-forge-issue"}, n: d22 }] } };
-const d24: DefaultsNode = { k: "o", p: { "attachments": d23 } };
-const d25: DefaultsNode = { k: "a", e: { k: "o", p: { "value": d24 } } };
-const d26: DefaultsNode = { k: "o", p: { "upserts": d25 } };
-const d27: DefaultsNode = { k: "o", p: { "workspace": d14, "agent": d5 } };
-const d28: DefaultsNode = { k: "o", p: { "payload": d27 } };
-const d29: DefaultsNode = { k: "o", p: { "enabled": { k: "d", v: false } } };
-const d30: DefaultsNode = { k: "o", p: { "payload": { k: "o", p: { "config": { k: "o", p: { "browserTools": { k: "d", v: {"enabled":false}, i: d29 }, "providers": { k: "d", v: {} }, "metadataGeneration": { k: "d", v: {"providers":[]}, i: { k: "o", p: { "providers": { k: "d", v: [] } } } }, "autoArchiveAfterMerge": { k: "d", v: false }, "enableTerminalAgentHooks": { k: "d", v: false }, "appendSystemPrompt": { k: "d", v: "" } } } } } } };
-const d31: DefaultsNode = { k: "m", b: [{ m: {"isGit":true,"isPaseoOwnedWorktree":false}, n: { k: "o", p: { "mainRepoRoot": { k: "d", v: null } } } }] };
-const d32: DefaultsNode = { k: "o", p: { "status": { k: "o", p: { "forge": { k: "d", v: "github" }, "isDraft": { k: "d", v: false }, "mergeable": { k: "d", v: "UNKNOWN" }, "checks": { k: "d", v: [] }, "github": { k: "o", p: { "mergeStateStatus": { k: "d", v: null }, "autoMergeRequest": { k: "d", v: null, i: { k: "o", p: { "enabledAt": { k: "d", v: null }, "mergeMethod": { k: "d", v: null }, "enabledBy": { k: "d", v: null } } } }, "viewerCanEnableAutoMerge": { k: "d", v: false }, "viewerCanDisableAutoMerge": { k: "d", v: false }, "viewerCanMergeAsAdmin": { k: "d", v: false }, "viewerCanUpdateBranch": { k: "d", v: false }, "repository": { k: "d", v: {"autoMergeAllowed":false,"mergeCommitAllowed":false,"squashMergeAllowed":false,"rebaseMergeAllowed":false,"viewerDefaultMergeMethod":null}, i: { k: "o", p: { "autoMergeAllowed": { k: "d", v: false }, "mergeCommitAllowed": { k: "d", v: false }, "squashMergeAllowed": { k: "d", v: false }, "rebaseMergeAllowed": { k: "d", v: false }, "viewerDefaultMergeMethod": { k: "d", v: null } } } }, "isMergeQueueEnabled": { k: "d", v: false }, "isInMergeQueue": { k: "d", v: false } } } } }, "forge": { k: "d", v: "github" } } };
-const d33: DefaultsNode = { k: "o", p: { "payload": { k: "o", p: { "details": { k: "d", v: null, i: { k: "o", p: { "annotations": { k: "d", v: [] }, "failedJobs": { k: "d", v: [] }, "truncated": { k: "d", v: false }, "pipeline": { k: "o", p: { "url": { k: "d", v: null }, "ref": { k: "d", v: null }, "sha": { k: "d", v: null }, "stages": { k: "d", v: [], i: { k: "a", e: { k: "o", p: { "jobs": { k: "d", v: [], i: { k: "a", e: { k: "o", p: { "url": { k: "d", v: null }, "allowFailure": { k: "d", v: false }, "durationSeconds": { k: "d", v: null } } } } } } } } } } } } } } } } } };
-const d34: DefaultsNode = { k: "o", p: { "message": { k: "d", v: "" } } };
-const d35: DefaultsNode = { k: "a", e: { k: "o", p: { "enabled": { k: "d", v: true } } } };
-const d36: DefaultsNode = { k: "o", p: { "payload": { k: "o", p: { "entries": d35, "compactSnapshot": { k: "o", p: { "entries": d35 } } } } } };
-const d37: DefaultsNode = { k: "o", p: { "payload": { k: "o", p: { "loop": { k: "o", p: { "modeId": { k: "d", v: null }, "verifierModeId": { k: "d", v: null } } } } } } };
-const d38: DefaultsNode = { k: "o", p: { "attachments": d23, "labels": { k: "d", v: {} } } };
+const d1: DefaultsNode = { k: "o", p: { "membership": d0 } };
+const d2: DefaultsNode = { k: "o", p: { "payload": d1 } };
+const d3: DefaultsNode = { k: "o", p: { "deleted": { k: "d", v: false } } };
+const d4: DefaultsNode = { k: "o", p: { "nodes": { k: "a", e: { k: "o", p: { "topology": { k: "d", v: "local" } } } } } };
+const d5: DefaultsNode = { k: "o", p: { "payload": { k: "o", p: { "swarm": d4 } } } };
+const d6: DefaultsNode = { k: "o", p: { "citations": { k: "d", v: [] } } };
+const d7: DefaultsNode = { k: "o", p: { "record": d6 } };
+const d8: DefaultsNode = { k: "o", p: { "payload": d7 } };
+const d9: DefaultsNode = { k: "o", p: { "commands": { k: "a", e: { k: "o", p: { "log": { k: "d", v: "" } } } } } };
+const d10: DefaultsNode = { k: "o", p: { "detail": { k: "m", b: [{ m: {"type":"worktree_setup"}, n: d9 }] } } };
+const d11: DefaultsNode = { k: "o", p: { "capabilities": { k: "o", p: { "supportsRewindConversation": { k: "d", v: false }, "supportsRewindFiles": { k: "d", v: false }, "supportsRewindBoth": { k: "d", v: false } } }, "pendingPermissions": { k: "a", e: d10 }, "labels": { k: "d", v: {} } } };
+const d12: DefaultsNode = { k: "o", p: { "payload": { k: "o", p: { "agent": d11 } } } };
+const d13: DefaultsNode = { k: "o", p: { "item": { k: "m", b: [{ m: {"type":"tool_call","status":"running"}, n: d10 }, { m: {"type":"tool_call","status":"completed"}, n: d10 }, { m: {"type":"tool_call","status":"failed"}, n: d10 }, { m: {"type":"tool_call","status":"canceled"}, n: d10 }] } } };
+const d14: DefaultsNode = { k: "o", p: { "request": d10 } };
+const d15: DefaultsNode = { k: "o", p: { "payload": { k: "o", p: { "event": { k: "m", b: [{ m: {"type":"timeline"}, n: d13 }, { m: {"type":"permission_requested"}, n: d14 }] } } } } };
+const d16: DefaultsNode = { k: "o", p: { "checkout": { k: "m", b: [{ m: {"isGit":false,"isPaseoOwnedWorktree":false}, n: { k: "o", p: { "worktreeRoot": { k: "d", v: null } } } }, { m: {"isGit":true,"isPaseoOwnedWorktree":false}, n: { k: "o", p: { "mainRepoRoot": { k: "d", v: null }, "worktreeRoot": { k: "f", from: "cwd" } } } }, { m: {"isGit":true,"isPaseoOwnedWorktree":true}, n: { k: "o", p: { "worktreeRoot": { k: "f", from: "cwd" } } } }] } } };
+const d17: DefaultsNode = { k: "o", p: { "agent": d11, "project": d16 } };
+const d18: DefaultsNode = { k: "o", p: { "type": { k: "d", v: "service" }, "proxyUrl": { k: "d", v: null }, "exitCode": { k: "d", v: null }, "terminalId": { k: "d", v: null } } };
+const d19: DefaultsNode = { k: "a", e: d18 };
+const d20: DefaultsNode = { k: "o", p: { "archivingAt": { k: "d", v: null }, "scripts": { k: "d", v: [], i: d19 }, "project": d16, "statusEnteredAt": { k: "d", v: null }, "workspaceDirectory": { k: "f", from: "projectRootPath" } } };
+const d21: DefaultsNode = { k: "o", p: { "workspace": d20 } };
+const d22: DefaultsNode = { k: "o", p: { "detail": d9 } };
+const d23: DefaultsNode = { k: "o", p: { "payload": { k: "o", p: { "snapshot": d22 } } } };
+const d24: DefaultsNode = { k: "o", p: { "payload": { k: "o", p: { "entries": { k: "a", e: d17 } } } } };
+const d25: DefaultsNode = { k: "o", p: { "payload": d21 } };
+const d26: DefaultsNode = { k: "o", p: { "payload": { k: "o", p: { "script": d18, "scripts": d19 } } } };
+const d27: DefaultsNode = { k: "a", e: d13 };
+const d28: DefaultsNode = { k: "o", p: { "forge": { k: "d", v: "github" } } };
+const d29: DefaultsNode = { k: "a", e: { k: "m", b: [{ m: {"type":"forge_change_request","mimeType":"application/paseo-forge-change-request"}, n: d28 }, { m: {"type":"forge_issue","mimeType":"application/paseo-forge-issue"}, n: d28 }] } };
+const d30: DefaultsNode = { k: "o", p: { "attachments": d29 } };
+const d31: DefaultsNode = { k: "a", e: { k: "o", p: { "value": d30 } } };
+const d32: DefaultsNode = { k: "o", p: { "upserts": d31 } };
+const d33: DefaultsNode = { k: "o", p: { "workspace": d20, "agent": d11 } };
+const d34: DefaultsNode = { k: "o", p: { "payload": d33 } };
+const d35: DefaultsNode = { k: "o", p: { "enabled": { k: "d", v: false } } };
+const d36: DefaultsNode = { k: "o", p: { "payload": { k: "o", p: { "config": { k: "o", p: { "browserTools": { k: "d", v: {"enabled":false}, i: d35 }, "providers": { k: "d", v: {} }, "metadataGeneration": { k: "d", v: {"providers":[]}, i: { k: "o", p: { "providers": { k: "d", v: [] } } } }, "autoArchiveAfterMerge": { k: "d", v: false }, "enableTerminalAgentHooks": { k: "d", v: false }, "appendSystemPrompt": { k: "d", v: "" } } } } } } };
+const d37: DefaultsNode = { k: "m", b: [{ m: {"isGit":true,"isPaseoOwnedWorktree":false}, n: { k: "o", p: { "mainRepoRoot": { k: "d", v: null } } } }] };
+const d38: DefaultsNode = { k: "o", p: { "status": { k: "o", p: { "forge": { k: "d", v: "github" }, "isDraft": { k: "d", v: false }, "mergeable": { k: "d", v: "UNKNOWN" }, "checks": { k: "d", v: [] }, "github": { k: "o", p: { "mergeStateStatus": { k: "d", v: null }, "autoMergeRequest": { k: "d", v: null, i: { k: "o", p: { "enabledAt": { k: "d", v: null }, "mergeMethod": { k: "d", v: null }, "enabledBy": { k: "d", v: null } } } }, "viewerCanEnableAutoMerge": { k: "d", v: false }, "viewerCanDisableAutoMerge": { k: "d", v: false }, "viewerCanMergeAsAdmin": { k: "d", v: false }, "viewerCanUpdateBranch": { k: "d", v: false }, "repository": { k: "d", v: {"autoMergeAllowed":false,"mergeCommitAllowed":false,"squashMergeAllowed":false,"rebaseMergeAllowed":false,"viewerDefaultMergeMethod":null}, i: { k: "o", p: { "autoMergeAllowed": { k: "d", v: false }, "mergeCommitAllowed": { k: "d", v: false }, "squashMergeAllowed": { k: "d", v: false }, "rebaseMergeAllowed": { k: "d", v: false }, "viewerDefaultMergeMethod": { k: "d", v: null } } } }, "isMergeQueueEnabled": { k: "d", v: false }, "isInMergeQueue": { k: "d", v: false } } } } }, "forge": { k: "d", v: "github" } } };
+const d39: DefaultsNode = { k: "o", p: { "payload": { k: "o", p: { "details": { k: "d", v: null, i: { k: "o", p: { "annotations": { k: "d", v: [] }, "failedJobs": { k: "d", v: [] }, "truncated": { k: "d", v: false }, "pipeline": { k: "o", p: { "url": { k: "d", v: null }, "ref": { k: "d", v: null }, "sha": { k: "d", v: null }, "stages": { k: "d", v: [], i: { k: "a", e: { k: "o", p: { "jobs": { k: "d", v: [], i: { k: "a", e: { k: "o", p: { "url": { k: "d", v: null }, "allowFailure": { k: "d", v: false }, "durationSeconds": { k: "d", v: null } } } } } } } } } } } } } } } } } };
+const d40: DefaultsNode = { k: "o", p: { "message": { k: "d", v: "" } } };
+const d41: DefaultsNode = { k: "a", e: { k: "o", p: { "enabled": { k: "d", v: true } } } };
+const d42: DefaultsNode = { k: "o", p: { "payload": { k: "o", p: { "entries": d41, "compactSnapshot": { k: "o", p: { "entries": d41 } } } } } };
+const d43: DefaultsNode = { k: "o", p: { "payload": { k: "o", p: { "loop": { k: "o", p: { "modeId": { k: "d", v: null }, "verifierModeId": { k: "d", v: null } } } } } } };
+const d44: DefaultsNode = { k: "o", p: { "attachments": d29, "labels": { k: "d", v: {} } } };
 
-export const AGENT_SNAPSHOT_DEFAULTS: DefaultsNode | null = d5;
+export const AGENT_SNAPSHOT_DEFAULTS: DefaultsNode | null = d11;
 
 export const SESSION_OUTBOUND_DEFAULTS: Readonly<Record<string, DefaultsNode>> = {
   "workspace.collaboration.snapshot.response": { k: "o", p: { "payload": { k: "o", p: { "memberships": { k: "a", e: d0 } } } } },
-  "workspace.collaboration.membership.response": d1,
-  "workspace.collaboration.comment.create.response": { k: "o", p: { "payload": { k: "o", p: { "comment": d2 } } } },
-  "workspace.collaboration.comments.list.response": { k: "o", p: { "payload": { k: "o", p: { "comments": { k: "a", e: d2 } } } } },
-  "workspace.collaboration.invite.accept.response": d1,
-  "hub.execution.agent.create.response": d6,
-  "hub.execution.agent.update": d6,
-  "hub.execution.agent.stream": d9,
+  "workspace.collaboration.paired_devices.list.response": { k: "o", p: { "payload": { k: "o", p: { "devices": { k: "a", e: d1 } } } } },
+  "workspace.collaboration.paired_devices.change.response": d2,
+  "workspace.collaboration.membership.response": d2,
+  "workspace.collaboration.comment.create.response": { k: "o", p: { "payload": { k: "o", p: { "comment": d3 } } } },
+  "workspace.collaboration.comments.list.response": { k: "o", p: { "payload": { k: "o", p: { "comments": { k: "a", e: d3 } } } } },
+  "workspace.collaboration.invite.accept.response": d2,
+  "workspace.swarm.list.response": { k: "o", p: { "payload": { k: "o", p: { "swarms": { k: "a", e: d4 } } } } },
+  "workspace.swarm.create.response": d5,
+  "workspace.swarm.inspect.response": { k: "o", p: { "payload": { k: "o", p: { "swarm": d4, "pairedRunDefinition": d4 } } } },
+  "workspace.memory.create.response": d8,
+  "workspace.memory.search.response": { k: "o", p: { "payload": { k: "o", p: { "hits": { k: "a", e: d7 } } } } },
+  "workspace.memory.promote.response": d8,
+  "workspace.memory.compact.response": d8,
+  "workspace.memory.export.response": { k: "o", p: { "payload": { k: "o", p: { "records": { k: "a", e: d6 } } } } },
+  "hub.execution.agent.create.response": d12,
+  "hub.execution.agent.update": d12,
+  "hub.execution.agent.stream": d15,
   "browser.automation.execute.request": { k: "o", p: { "command": { k: "m", b: [{ m: {"command":"list_tabs"}, n: { k: "o", p: { "args": { k: "d", v: {} } } } }, { m: {"command":"new_tab"}, n: { k: "o", p: { "args": { k: "d", v: {} } } } }, { m: {"command":"click"}, n: { k: "o", p: { "args": { k: "o", p: { "button": { k: "d", v: "left" }, "doubleClick": { k: "d", v: false }, "modifiers": { k: "d", v: [] } } } } } }, { m: {"command":"screenshot"}, n: { k: "o", p: { "args": { k: "o", p: { "fullPage": { k: "d", v: false } } } } } }, { m: {"command":"logs"}, n: { k: "o", p: { "args": { k: "o", p: { "maxEntries": { k: "d", v: 50 } } } } } }] } } },
-  "agent_update": { k: "o", p: { "payload": { k: "m", b: [{ m: {"kind":"upsert"}, n: d11 }] } } },
-  "workspace_update": { k: "o", p: { "payload": { k: "m", b: [{ m: {"kind":"upsert"}, n: d15 }] } } },
-  "script_status_update": { k: "o", p: { "payload": { k: "o", p: { "scripts": d13 } } } },
-  "workspace_setup_progress": { k: "o", p: { "payload": d16 } },
-  "workspace_setup_status_response": d17,
-  "workspace.setup.subscribe.response": d17,
-  "agent_stream": d9,
-  "agent_status": { k: "o", p: { "payload": { k: "o", p: { "info": d5 } } } },
-  "fetch_agents_response": d18,
-  "fetch_agent_history_response": d18,
-  "fetch_workspaces_response": { k: "o", p: { "payload": { k: "o", p: { "entries": { k: "a", e: d14 }, "emptyProjects": { k: "d", v: [] } } } } },
-  "fetch_workspace_response": d19,
-  "open_project_response": d19,
-  "workspace.script.list.response": d20,
-  "workspace.script.start.response": d20,
-  "workspace.script.stop.response": d20,
-  "workspace.script.tunnel.open.response": d20,
-  "workspace.script.tunnel.close.response": d20,
-  "fetch_agent_response": { k: "o", p: { "payload": d11 } },
-  "fetch_agent_timeline_response": { k: "o", p: { "payload": { k: "o", p: { "agent": d5, "entries": d21 } } } },
-  "agent.provider_subagents.timeline.get.response": { k: "o", p: { "payload": { k: "o", p: { "rows": d21 } } } },
-  "agent.provider_subagents.update": { k: "o", p: { "payload": { k: "m", b: [{ m: {"kind":"timeline"}, n: d7 }] } } },
-  "agent.queue.sync.response": { k: "o", p: { "payload": { k: "o", p: { "snapshot": { k: "o", p: { "items": d25 } }, "delta": d26 } } } },
-  "agent.queue.withdraw.response": { k: "o", p: { "payload": { k: "o", p: { "item": d24 } } } },
-  "agent.queue.update": { k: "o", p: { "payload": { k: "o", p: { "event": d26 } } } },
-  "agent.timeline.set_subscription.response": { k: "o", p: { "payload": { k: "o", p: { "agents": { k: "r", e: d5 } } } } },
-  "cancel_agent_response": d6,
-  "clear_agent_attention_response": { k: "o", p: { "payload": { k: "o", p: { "agents": { k: "a", e: d5 } } } } },
-  "workspace.create.response": { k: "o", p: { "payload": { k: "o", p: { "agent": d5, "creation": d27, "workspace": d14 } } } },
-  "agent.create.response": { k: "o", p: { "payload": { k: "o", p: { "agent": d5, "creation": d27 } } } },
-  "workspace.create.update": d28,
-  "agent.create.update": d28,
-  "creation.subscribe.response": { k: "o", p: { "payload": { k: "o", p: { "snapshot": d27 } } } },
-  "agent.provider.switch.response": d6,
-  "get_daemon_config_response": d30,
-  "set_daemon_config_response": d30,
+  "agent_update": { k: "o", p: { "payload": { k: "m", b: [{ m: {"kind":"upsert"}, n: d17 }] } } },
+  "workspace_update": { k: "o", p: { "payload": { k: "m", b: [{ m: {"kind":"upsert"}, n: d21 }] } } },
+  "script_status_update": { k: "o", p: { "payload": { k: "o", p: { "scripts": d19 } } } },
+  "workspace_setup_progress": { k: "o", p: { "payload": d22 } },
+  "workspace_setup_status_response": d23,
+  "workspace.setup.subscribe.response": d23,
+  "agent_stream": d15,
+  "agent_status": { k: "o", p: { "payload": { k: "o", p: { "info": d11 } } } },
+  "fetch_agents_response": d24,
+  "fetch_agent_history_response": d24,
+  "fetch_workspaces_response": { k: "o", p: { "payload": { k: "o", p: { "entries": { k: "a", e: d20 }, "emptyProjects": { k: "d", v: [] } } } } },
+  "fetch_workspace_response": d25,
+  "open_project_response": d25,
+  "workspace.script.list.response": d26,
+  "workspace.script.start.response": d26,
+  "workspace.script.stop.response": d26,
+  "workspace.script.tunnel.open.response": d26,
+  "workspace.script.tunnel.close.response": d26,
+  "fetch_agent_response": { k: "o", p: { "payload": d17 } },
+  "fetch_agent_timeline_response": { k: "o", p: { "payload": { k: "o", p: { "agent": d11, "entries": d27 } } } },
+  "agent.provider_subagents.timeline.get.response": { k: "o", p: { "payload": { k: "o", p: { "rows": d27 } } } },
+  "agent.provider_subagents.update": { k: "o", p: { "payload": { k: "m", b: [{ m: {"kind":"timeline"}, n: d13 }] } } },
+  "agent.queue.sync.response": { k: "o", p: { "payload": { k: "o", p: { "snapshot": { k: "o", p: { "items": d31 } }, "delta": d32 } } } },
+  "agent.queue.withdraw.response": { k: "o", p: { "payload": { k: "o", p: { "item": d30 } } } },
+  "agent.queue.update": { k: "o", p: { "payload": { k: "o", p: { "event": d32 } } } },
+  "agent.timeline.set_subscription.response": { k: "o", p: { "payload": { k: "o", p: { "agents": { k: "r", e: d11 } } } } },
+  "cancel_agent_response": d12,
+  "clear_agent_attention_response": { k: "o", p: { "payload": { k: "o", p: { "agents": { k: "a", e: d11 } } } } },
+  "workspace.create.response": { k: "o", p: { "payload": { k: "o", p: { "agent": d11, "creation": d33, "workspace": d20 } } } },
+  "agent.create.response": { k: "o", p: { "payload": { k: "o", p: { "agent": d11, "creation": d33 } } } },
+  "workspace.create.update": d34,
+  "agent.create.update": d34,
+  "creation.subscribe.response": { k: "o", p: { "payload": { k: "o", p: { "snapshot": d33 } } } },
+  "agent.provider.switch.response": d12,
+  "get_daemon_config_response": d36,
+  "set_daemon_config_response": d36,
   "project.remove.response": { k: "o", p: { "payload": { k: "o", p: { "removedWorkspaceIds": { k: "d", v: [] } } } } },
-  "wait_for_finish_response": { k: "o", p: { "payload": { k: "o", p: { "final": d5 } } } },
-  "agent_permission_request": { k: "o", p: { "payload": d8 } },
-  "checkout_status_response": { k: "o", p: { "payload": d31 } },
-  "checkout_status_update": { k: "o", p: { "payload": { k: "s", s: [d31, { k: "o", p: { "prStatus": d32 } }] } } },
-  "checkout.forge.get_check_details.response": d33,
-  "checkout.github.get_check_details.response": d33,
-  "checkout_pr_status_response": { k: "o", p: { "payload": d32 } },
-  "pull_request_timeline_response": { k: "o", p: { "payload": { k: "p", v: {}, i: { k: "o", p: { "cwd": { k: "d", v: "" }, "prNumber": { k: "d", v: null }, "items": { k: "d", v: [], i: { k: "a", e: { k: "m", b: [{ m: {"kind":"review"}, n: { k: "o", p: { "id": { k: "d", v: "" }, "author": { k: "d", v: "unknown" }, "body": { k: "d", v: "" }, "createdAt": { k: "d", v: 0 }, "url": { k: "d", v: "" }, "reviewState": { k: "d", v: "commented" } } } }, { m: {"kind":"comment"}, n: { k: "o", p: { "id": { k: "d", v: "" }, "author": { k: "d", v: "unknown" }, "body": { k: "d", v: "" }, "createdAt": { k: "d", v: 0 }, "url": { k: "d", v: "" } } } }] } } }, "truncated": { k: "d", v: false }, "error": { k: "d", v: null, i: { k: "m", b: [{ m: {"kind":"not_found"}, n: d34 }, { m: {"kind":"forbidden"}, n: d34 }, { m: {"kind":"unknown"}, n: d34 }] } }, "requestId": { k: "d", v: "" }, "githubFeaturesEnabled": { k: "d", v: true } } } } } },
+  "wait_for_finish_response": { k: "o", p: { "payload": { k: "o", p: { "final": d11 } } } },
+  "agent_permission_request": { k: "o", p: { "payload": d14 } },
+  "checkout_status_response": { k: "o", p: { "payload": d37 } },
+  "checkout_status_update": { k: "o", p: { "payload": { k: "s", s: [d37, { k: "o", p: { "prStatus": d38 } }] } } },
+  "checkout.forge.get_check_details.response": d39,
+  "checkout.github.get_check_details.response": d39,
+  "checkout_pr_status_response": { k: "o", p: { "payload": d38 } },
+  "pull_request_timeline_response": { k: "o", p: { "payload": { k: "p", v: {}, i: { k: "o", p: { "cwd": { k: "d", v: "" }, "prNumber": { k: "d", v: null }, "items": { k: "d", v: [], i: { k: "a", e: { k: "m", b: [{ m: {"kind":"review"}, n: { k: "o", p: { "id": { k: "d", v: "" }, "author": { k: "d", v: "unknown" }, "body": { k: "d", v: "" }, "createdAt": { k: "d", v: 0 }, "url": { k: "d", v: "" }, "reviewState": { k: "d", v: "commented" } } } }, { m: {"kind":"comment"}, n: { k: "o", p: { "id": { k: "d", v: "" }, "author": { k: "d", v: "unknown" }, "body": { k: "d", v: "" }, "createdAt": { k: "d", v: 0 }, "url": { k: "d", v: "" } } } }] } } }, "truncated": { k: "d", v: false }, "error": { k: "d", v: null, i: { k: "m", b: [{ m: {"kind":"not_found"}, n: d40 }, { m: {"kind":"forbidden"}, n: d40 }, { m: {"kind":"unknown"}, n: d40 }] } }, "requestId": { k: "d", v: "" }, "githubFeaturesEnabled": { k: "d", v: true } } } } } },
   "directory_suggestions_response": { k: "o", p: { "payload": { k: "o", p: { "entries": { k: "d", v: [] } } } } },
-  "create_paseo_worktree_response": d19,
-  "get_providers_snapshot_response": d36,
-  "providers_snapshot_update": d36,
-  "loop/run/response": d37,
-  "loop/inspect/response": d37,
-  "loop/logs/response": d37,
-  "loop/stop/response": d37,
+  "create_paseo_worktree_response": d25,
+  "get_providers_snapshot_response": d42,
+  "providers_snapshot_update": d42,
+  "loop/run/response": d43,
+  "loop/inspect/response": d43,
+  "loop/logs/response": d43,
+  "loop/stop/response": d43,
+  "workspace.swarm.draft.response": d5,
 };
 
 export const SESSION_INBOUND_DEFAULTS: Readonly<Record<string, DefaultsNode>> = {
+  "workspace.swarm.create.request": { k: "o", p: { "definition": d4 } },
+  "workspace.memory.create.request": d7,
+  "workspace.memory.compact.request": d7,
   "browser.automation.execute.response": { k: "o", p: { "payload": { k: "m", b: [{ m: {"ok":true}, n: { k: "o", p: { "result": { k: "m", b: [{ m: {"command":"list_tabs"}, n: { k: "o", p: { "tabs": { k: "a", e: { k: "o", p: { "isActive": { k: "d", v: false }, "isLoading": { k: "d", v: false } } } } } } }] } } } }, { m: {"ok":false}, n: { k: "o", p: { "error": { k: "o", p: { "retryable": { k: "d", v: false } } } } } }] } } },
   "close_items_request": { k: "o", p: { "agentIds": { k: "d", v: [] }, "terminalIds": { k: "d", v: [] } } },
   "hub.management.daemon.connect.request": { k: "o", p: { "permissions": { k: "d", v: [] } } },
   "hub.management.daemon.permissions.update.request": { k: "o", p: { "grant": { k: "d", v: [] }, "revoke": { k: "d", v: [] } } },
-  "set_daemon_config_request": { k: "o", p: { "config": { k: "o", p: { "browserTools": d29 } } } },
+  "set_daemon_config_request": { k: "o", p: { "config": { k: "o", p: { "browserTools": d35 } } } },
   "create_agent_request": { k: "o", p: { "labels": { k: "d", v: {} } } },
   "paseo_worktree_archive_request": { k: "o", p: { "scope": { k: "d", v: "workspace" }, "deleteWorktreeFromDisk": { k: "d", v: false } } },
-  "workspace.create.request": { k: "o", p: { "agent": d38 } },
-  "agent.create.request": d38,
+  "workspace.create.request": { k: "o", p: { "agent": d44 } },
+  "agent.create.request": d44,
   "client_heartbeat": { k: "o", p: { "focusedTerminalId": { k: "d", v: null } } },
   "capture_terminal_request": { k: "o", p: { "stripAnsi": { k: "d", v: true } } },
 };

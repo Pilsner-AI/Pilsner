@@ -38,6 +38,21 @@ pub enum Auth {
     Password(String),
 }
 
+/// A correlated host rejection, distinct from a transport failure.
+#[derive(Debug)]
+pub struct HostRejection {
+    pub code: Option<String>,
+    message: String,
+}
+
+impl std::fmt::Display for HostRejection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for HostRejection {}
+
 /// One complete application message. WebSocket control frames are handled by the transport.
 #[derive(Debug, PartialEq)]
 pub enum Incoming {
@@ -211,10 +226,14 @@ impl Client {
                 return Ok(if m["type"] == "pilsner.response" {
                     p.get("result").cloned().context("missing result")
                 } else {
-                    Err(anyhow::anyhow!(
-                        "{}",
-                        p["message"].as_str().unwrap_or("host rejected request")
-                    ))
+                    Err(HostRejection {
+                        code: p["code"].as_str().map(str::to_owned),
+                        message: p["message"]
+                            .as_str()
+                            .unwrap_or("host rejected request")
+                            .to_owned(),
+                    }
+                    .into())
                 });
             }
         })

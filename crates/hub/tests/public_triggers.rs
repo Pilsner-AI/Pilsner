@@ -260,7 +260,7 @@ async fn sqlite_v5_keeps_trigger_identity_after_backfill_and_update() {
         .unwrap();
     drop(before);
     let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch("DROP INDEX runs_conversation; ALTER TABLE runs DROP COLUMN conversation_key; DROP TABLE execution_attachments; DROP TABLE project_step_candidates; DROP TABLE project_run_steps; DROP TABLE project_run_sequences; DROP INDEX triggers_public_id; ALTER TABLE triggers DROP COLUMN public_id; PRAGMA user_version=5").unwrap();
+    db.execute_batch("DROP TABLE workflow_notices; DROP TABLE workflow_outcomes; DROP INDEX runs_conversation; DROP INDEX hub_swarm_schedule_jobs; ALTER TABLE runs DROP COLUMN swarm_schedule; ALTER TABLE runs DROP COLUMN experiment_schedule; ALTER TABLE runs DROP COLUMN conversation_key; DROP TABLE execution_attachments; DROP TABLE project_step_candidates; DROP TABLE project_run_steps; DROP TABLE project_run_sequences; DROP INDEX triggers_public_id; ALTER TABLE triggers DROP COLUMN public_id; PRAGMA user_version=5").unwrap();
 
     let migrated = Store::open(&path, BOOTSTRAP).unwrap();
     let (_, _, page) = send(&app(migrated.clone()), Method::GET, PATH, Some(&key)).await;
@@ -286,7 +286,7 @@ async fn sqlite_v5_keeps_trigger_identity_after_backfill_and_update() {
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 28);
+    assert_eq!(version, 32);
     assert_eq!(
         db.query_row("SELECT count(*) FROM trigger_chat_posts", [], |row| row
             .get::<_, i64>(0))
@@ -363,7 +363,7 @@ fn postgres_v5_preserves_trigger_revisions_across_backfill_pages() {
                 &[],
             )
             .unwrap();
-        assert_eq!(totals.get::<_, i64>(0), 27);
+        assert_eq!(totals.get::<_, i64>(0), 32);
         assert_eq!(totals.get::<_, i64>(1), 520);
         assert_eq!(totals.get::<_, i64>(2), 0);
         assert_eq!(totals.get::<_, i64>(3), 0);

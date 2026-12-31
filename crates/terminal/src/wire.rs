@@ -1,7 +1,7 @@
 use crate::{
-    CreateTerminal, ScriptInfo, TerminalActivityState, TerminalActivityUpdate, TerminalCapture,
-    TerminalCaptureOptions, TerminalError, TerminalInfo, TerminalManager, TerminalOutput,
-    TerminalReplay,
+    CreateTerminal, ScriptInfo, ScriptRunResult, TerminalActivityState, TerminalActivityUpdate,
+    TerminalCapture, TerminalCaptureOptions, TerminalError, TerminalInfo, TerminalManager,
+    TerminalOutput, TerminalReplay,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -114,6 +114,8 @@ struct Hello {
     #[serde(default, skip_serializing_if = "is_false")]
     script_inventory_capability: bool,
     #[serde(default, skip_serializing_if = "is_false")]
+    script_wait_capability: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
     terminal_tools_capability: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     terminal_activity_capability: bool,
@@ -199,6 +201,14 @@ enum Request {
         name: String,
         port: Option<u16>,
         options: CreateTerminal,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        operation_key: Option<String>,
+    },
+    WaitScript {
+        workspace: String,
+        name: String,
+        terminal_id: String,
+        timeout_ms: u64,
     },
     ListScripts {
         workspace: String,
@@ -218,6 +228,8 @@ struct Capabilities {
     scripts: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     script_inventory: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    script_wait: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     terminal_tools: bool,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -269,6 +281,9 @@ enum Response {
     },
     ScriptStarted {
         script: ScriptInfo,
+    },
+    ScriptResult {
+        result: ScriptRunResult,
     },
     ScriptsListed {
         scripts: Vec<ScriptInfo>,
@@ -330,6 +345,7 @@ pub struct TerminalClient {
     descriptor: WorkerDescriptor,
     scripts: bool,
     script_inventory: bool,
+    script_wait: bool,
     terminal_tools: bool,
     terminal_activity: bool,
     terminal_drain: bool,
@@ -437,6 +453,7 @@ impl TerminalClient {
             descriptor,
             scripts: false,
             script_inventory: false,
+            script_wait: false,
             terminal_tools: false,
             terminal_activity: false,
             terminal_drain: false,
@@ -451,6 +468,7 @@ impl TerminalClient {
         client.terminal_activity = capabilities.terminal_activity;
         client.scripts = capabilities.scripts;
         client.script_inventory = capabilities.script_inventory;
+        client.script_wait = capabilities.script_wait;
         client.terminal_drain = capabilities.terminal_drain;
         client.input_mode_replay = capabilities.input_mode_replay;
         client.grapheme_widths = capabilities.grapheme_widths;
@@ -492,6 +510,7 @@ impl TerminalClient {
                 token: self.descriptor.token.clone(),
                 script_capability,
                 script_inventory_capability: script_capability,
+                script_wait_capability: script_capability,
                 terminal_tools_capability: script_capability,
                 terminal_activity_capability: script_capability,
                 terminal_drain_capability,
@@ -738,18 +757,64 @@ impl TerminalClient {
         port: Option<u16>,
         options: CreateTerminal,
     ) -> Result<ScriptInfo, TerminalError> {
+        self.start_script_keyed(workspace, name, port, options, None)
+            .await
+    }
+
+    /// Keep an explicit start receipt in the surviving worker's bounded cache.
+    pub async fn start_script_keyed(
+        &self,
+        workspace: &str,
+        name: &str,
+        port: Option<u16>,
+        options: CreateTerminal,
+        operation_key: Option<&str>,
+    ) -> Result<ScriptInfo, TerminalError> {
         self.script_capability()?;
+        if operation_key.is_some() && !self.script_wait {
+            return Err(TerminalError::ScriptWaitUnavailable);
+        }
         match self
             .request(Request::StartScript {
                 workspace: workspace.into(),
                 name: name.into(),
                 port,
                 options,
+                operation_key: operation_key.map(str::to_owned),
             })
             .await?
         {
             Response::ScriptStarted { script } => Ok(script),
             _ => Err(protocol("invalid script start reply")),
+        }
+    }
+
+    pub fn supports_script_wait(&self) -> bool {
+        self.script_wait
+    }
+
+    /// Observe an exact run; a zero timeout takes an immediate snapshot.
+    pub async fn wait_script(
+        &self,
+        workspace: &str,
+        name: &str,
+        terminal_id: &str,
+        timeout_ms: u64,
+    ) -> Result<ScriptRunResult, TerminalError> {
+        if !self.script_wait {
+            return Err(TerminalError::ScriptWaitUnavailable);
+        }
+        match self
+            .request(Request::WaitScript {
+                workspace: workspace.into(),
+                name: name.into(),
+                terminal_id: terminal_id.into(),
+                timeout_ms,
+            })
+            .await?
+        {
+            Response::ScriptResult { result } => Ok(result),
+            _ => Err(protocol("invalid script wait reply")),
         }
     }
 
@@ -985,6 +1050,7 @@ async fn handle(
             capabilities: Capabilities {
                 scripts: hello.script_capability,
                 script_inventory: hello.script_inventory_capability,
+                script_wait: hello.script_wait_capability,
                 terminal_tools: hello.terminal_tools_capability,
                 terminal_activity: hello.terminal_activity_capability,
                 terminal_drain: hello.terminal_drain_capability,
@@ -1160,10 +1226,26 @@ async fn handle(
             name,
             port,
             options,
+            operation_key,
         } => terminals
-            .start_script(workspace, name, port, options)
+            .start_script(workspace, name, port, options, operation_key)
             .await
             .map(|script| Response::ScriptStarted { script }),
+        Request::WaitScript {
+            workspace,
+            name,
+            terminal_id,
+            timeout_ms,
+        } => {
+            // Cancel the watch as soon as its caller disconnects.
+            let mut extra = [0];
+            tokio::select! {
+                result = terminals.wait_script(workspace, name, terminal_id, timeout_ms) => {
+                    result.map(|result| Response::ScriptResult { result })
+                }
+                _ = stream.read(&mut extra) => return Ok(()),
+            }
+        }
         Request::ListScripts { workspace } => terminals
             .list_scripts(&workspace)
             .map(|scripts| Response::ScriptsListed { scripts }),
@@ -1654,6 +1736,7 @@ mod tests {
             let (mut stream, _) = listener.accept().await.unwrap();
             let hello: Value = read_frame(&mut stream).await.unwrap();
             assert_eq!(hello["script_inventory_capability"], true);
+            assert_eq!(hello["script_wait_capability"], true);
             send_frame(&mut stream, &json!({"type":"authenticated","scripts":true}))
                 .await
                 .unwrap();
@@ -1684,6 +1767,17 @@ mod tests {
         assert!(matches!(
             client.script_inventory().await,
             Err(TerminalError::ScriptUnavailable)
+        ));
+        assert!(matches!(
+            client
+                .wait_script(
+                    "workspace",
+                    "name",
+                    "6ea9d3aa-e25a-42d1-966c-549a1edf1693",
+                    20
+                )
+                .await,
+            Err(TerminalError::ScriptWaitUnavailable)
         ));
         assert!(client.list_scripts("workspace").await.unwrap().is_empty());
         worker.await.unwrap();

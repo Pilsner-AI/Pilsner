@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 mod attachments;
 mod execution_mcp;
+mod experiment_schedule;
 mod launch_catalog;
 mod launch_contract;
 mod native_approval;
@@ -42,6 +43,13 @@ struct Options {
     pilsner: OsString,
     #[arg(long = "allow-workspace")]
     allow_workspaces: Vec<String>,
+    /// Admit only these local bounded experiment schedules from the saved Hub.
+    #[arg(
+        long = "allow-experiment-schedule",
+        value_name = "SCHEDULE_ID",
+        requires = "saved"
+    )]
+    allow_experiment_schedules: Vec<String>,
     #[arg(long = "allow-provider")]
     allow_providers: Vec<String>,
     /// Allow one exact mode for a locally allowed provider; repeat to allow more.
@@ -101,6 +109,8 @@ struct Job {
     run_id: Uuid,
     lease_token: String,
     workspace: String,
+    #[serde(default)]
+    experiment_schedule: Option<pilsner_domain::experiment::HubExperimentSchedule>,
     expected_cwd: Option<String>,
     #[serde(default)]
     worktree: Option<Worktree>,
@@ -235,6 +245,7 @@ struct Connector {
     worker: Uuid,
     registration: Option<Registration>,
     execute_jobs: bool,
+    experiment_schedules: BTreeSet<String>,
     workspaces: BTreeSet<String>,
     providers: BTreeSet<String>,
     modes: AllowedSettings,
@@ -339,6 +350,16 @@ impl Connector {
     async fn new(options: Options) -> Result<Self> {
         let workspaces: BTreeSet<_> = options.allow_workspaces.iter().cloned().collect();
         let providers: BTreeSet<_> = options.allow_providers.iter().cloned().collect();
+        let experiment_schedules: BTreeSet<_> =
+            options.allow_experiment_schedules.iter().cloned().collect();
+        ensure!(
+            experiment_schedules.len() <= 32
+                && experiment_schedules.iter().all(|id| {
+                    pilsner_domain::experiment::HubExperimentSchedule::valid_schedule_id(id)
+                })
+                && (experiment_schedules.is_empty() || (!workspaces.is_empty() && cfg!(unix))),
+            "Provide up to 32 exact schedule IDs and an active saved workspace grant"
+        );
         let modes = AllowedSettings::parse(&options.allow_modes, &providers)?;
         let thinking = AllowedSettings::parse(&options.allow_thinking, &providers)?;
         let registration = if options.saved {
@@ -364,8 +385,8 @@ impl Connector {
                 "--allow-workspace must match the saved workspace grant"
             );
             ensure!(
-                workspaces.is_empty() == providers.is_empty(),
-                "Provide --allow-provider with workspace grants; identity-only mode takes no allows"
+                workspaces.is_empty() == (providers.is_empty() && experiment_schedules.is_empty()),
+                "Provide --allow-provider or --allow-experiment-schedule with workspace grants; identity-only mode takes no allows"
             );
             (saved.origin.as_str(), saved.id, saved.token.clone())
         } else {
@@ -451,7 +472,8 @@ impl Connector {
             hub,
             worker,
             registration,
-            execute_jobs: !workspaces.is_empty(),
+            execute_jobs: !providers.is_empty(),
+            experiment_schedules,
             workspaces,
             providers,
             modes,
@@ -509,7 +531,24 @@ impl Connector {
         if let Some(contract) = &self.launch_contract {
             contract.publish(self).await?;
         }
-        let request = self.http.post(self.url("/claim")?);
+        let claim_path = if !self.execute_jobs && !self.experiment_schedules.is_empty() {
+            "/claim-experiment"
+        } else {
+            "/claim"
+        };
+        let request = self.http.post(self.url(claim_path)?);
+        let request = if self.experiment_schedules.is_empty() {
+            request
+        } else {
+            request.header(
+                "x-pilsner-experiment-schedules",
+                self.experiment_schedules
+                    .iter()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(","),
+            )
+        };
         let request = if self.execute_jobs {
             request
                 .header("x-pilsner-project-binding", "1")
@@ -542,6 +581,10 @@ impl Connector {
         let Some(job) = claim.job else {
             return Ok(false);
         };
+        if let Some(target) = &job.experiment_schedule {
+            experiment_schedule::dispatch(self, &job, target).await?;
+            return Ok(true);
+        }
         if !self.execute_jobs {
             return Ok(false);
         }

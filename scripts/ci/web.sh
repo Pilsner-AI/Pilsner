@@ -66,6 +66,11 @@ case "$mode" in
                     src/screens/settings/daemon-lifecycle.test.ts
             PILSNER_BROWSER_PATH=/usr/bin/chromium \
                 node ../../node_modules/vitest/vitest.mjs run --project browser --maxWorkers=1 \
+                    src/components/experiments-review.browser.test.tsx \
+                    src/components/swarm-dag-editor.browser.test.tsx \
+                    src/components/swarm-node-controls.browser.test.tsx \
+                    src/components/swarm-panel.browser.test.tsx \
+                    src/components/swarm-hub-measurement.browser.test.tsx \
                     src/devices/paired-agent-reader.browser.test.tsx \
                     src/terminal/runtime/terminal-emulator-runtime.browser.test.ts \
                     src/terminal/runtime/terminal-resize-repro.browser.test.ts

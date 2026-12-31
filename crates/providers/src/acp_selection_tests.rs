@@ -78,6 +78,16 @@ fn goose_configures_a_namespaced_model_on_new_and_resumed_sessions() {
             "_goose/unstable/providers/list",
         );
         assert_eq!(params, json!({"providerIds":[]}));
+        let metadata = json!({
+            "method":"session/update","params":{"sessionId":"s","update":{
+                "sessionUpdate":"current_mode_update","currentModeId":"ready"
+            }}
+        });
+        let events = session.process(metadata.clone()).unwrap().events;
+        assert!(
+            matches!(events.as_slice(), [crate::ProviderEvent::Native { kind, payload }]
+            if kind == "session/update" && payload == &metadata)
+        );
         let (provider, params) = write(
             response(&mut session, list, inventory(true)).unwrap(),
             "session/set_config_option",
