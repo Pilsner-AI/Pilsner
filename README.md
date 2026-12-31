@@ -4,9 +4,9 @@
   <img src="docs/images/pilsner-logo-horizontal-duo.svg" width="320" alt="Pilsner" />
 </p>
 
-<p align="center"><strong>Direct coding agents from one workspace.</strong><br />
-Give each task its own Git worktree. Review the diff, run tests in the terminal,<br />
-and pick up the same conversation from another device.</p>
+<p align="center"><strong>Direct coding agent swarms from one workspace.</strong><br />
+Give tasks their own Git worktrees, review diffs and test results,<br />
+and pick up the same work from another device.</p>
 
 <p align="center">
   <a href="https://pilsner.app">Website</a> ·
@@ -24,7 +24,7 @@ and pick up the same conversation from another device.</p>
 
 ![Pilsner workspace with agents, changes, and terminal](docs/images/product-home.png)
 
-[**Download beta 4 for Linux**](https://github.com/Pilsner-AI/Pilsner/releases/tag/v0.2.0-beta.4) · [Try the browser demo](https://pilsner.app/#workspace) · [First workspace guide](https://pilsner.app/docs#local)
+[**Download Pilsner for Linux**](https://pilsner.app/download) · [Try the browser demo](https://pilsner.app/#workspace) · [First workspace guide](https://pilsner.app/docs#local)
 
 ## Open your first workspace
 
