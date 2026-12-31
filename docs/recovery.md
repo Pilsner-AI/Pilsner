@@ -2,7 +2,7 @@
 
 ## Resume after a graceful restart
 
-On a Unix Community host listening on loopback, the local owner can enable
+On a self-managed Unix host listening on loopback, the local owner can enable
 restart recovery in Host settings. It defaults off. A clean, interrupted
 Codex conversation in a trusted workspace can receive one fresh prompt
 on the next startup. The default is “Resume working.” The provider must

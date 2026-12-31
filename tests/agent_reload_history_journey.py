@@ -83,9 +83,10 @@ def provider(root):
                 event("item/reasoning/summaryTextDelta", turnId=LOCAL_TURN,
                       itemId=f"{LOCAL_TURN}-summary", summaryIndex=0, delta=delta)
             event("item/completed", turnId=LOCAL_TURN, item=reasoning(LOCAL_TURN, [LOCAL_SUMMARY]))
-            for delta in ("Local fixture ", "reply"):
-                event("item/agentMessage/delta", turnId=LOCAL_TURN,
-                      itemId=f"{LOCAL_TURN}-assistant", delta=delta)
+            if not (root / "drop-local-reply").exists():
+                for delta in ("Local fixture ", "reply"):
+                    event("item/agentMessage/delta", turnId=LOCAL_TURN,
+                          itemId=f"{LOCAL_TURN}-assistant", delta=delta)
             event("turn/completed", turn={"id": LOCAL_TURN, "status": "completed"})
             continue
         elif method == "thread/read":
@@ -110,10 +111,12 @@ def provider(root):
         emit(id=request["id"], result=result)
 
 
-def exercise(binary, root):
+def exercise(binary, root, *, missing_reply=False):
     home, checkout = root / "home", root / "checkout"
     for directory in (home, checkout):
         directory.mkdir(mode=0o700)
+    if missing_reply:
+        (root / "drop-local-reply").touch()
     (home / "config.json").write_text(json.dumps({
         "listen": "127.0.0.1:0",
         "providers": {
@@ -157,7 +160,7 @@ def exercise(binary, root):
         }))["id"]
         call("send", agent, PROMPT)
         assert call("wait", agent)["sessionId"] == THREAD
-        assert visible_text(agent) == [PROMPT, LOCAL_SUMMARY, LOCAL_REPLY]
+        assert visible_text(agent) == [PROMPT, LOCAL_SUMMARY] + ([] if missing_reply else [LOCAL_REPLY])
         original = raw_logs(agent)
         before = calls()
         assert [entry["method"] for entry in before] == ["initialize", "thread/start", "turn/start"]
@@ -199,6 +202,11 @@ def exercise(binary, root):
         full = raw_logs(agent)
         assert full[:len(original)] == original
         suffix = full[len(original):]
+        if missing_reply:
+            repaired, *suffix = suffix
+            assert repaired["kind"] == "assistant_message" and repaired["data"] == {
+                "text": LOCAL_REPLY, "recoveredCodexTurnId": LOCAL_TURN,
+            }, repaired
         assert [row["kind"] for row in suffix] == [
             "user_message", "native", "reasoning_delta", "native", "reasoning_delta", "native",
             "text_delta", "completed",
@@ -226,7 +234,8 @@ def exercise(binary, root):
         assert diverged["historyDiverged"] is True and diverged["timelineSize"] == 7, diverged
         assert raw_logs(agent) == full
         assert [entry["prompt"] for entry in calls() if entry["method"] == "turn/start"] == [PROMPT]
-        print("PASS: concurrent reload shares one read, preserves both public summaries, and refuses changed part boundaries")
+        print("PASS: concurrent reload shares one read, preserves both public summaries, and refuses changed part boundaries"
+              + ("; missing final reply restored exactly once" if missing_reply else ""))
 
 
 if __name__ == "__main__":
@@ -236,5 +245,7 @@ if __name__ == "__main__":
     elif len(sys.argv) == 2:
         with tempfile.TemporaryDirectory(prefix="pilsner-reload-history-") as directory:
             exercise(Path(sys.argv[1]).resolve(strict=True), Path(directory).resolve())
+        with tempfile.TemporaryDirectory(prefix="pilsner-missing-reply-") as directory:
+            exercise(Path(sys.argv[1]).resolve(strict=True), Path(directory).resolve(), missing_reply=True)
     else:
         sys.exit(f"usage: {Path(sys.argv[0]).name} /absolute/path/to/pilsner")

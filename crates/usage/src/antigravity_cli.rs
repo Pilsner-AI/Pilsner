@@ -61,7 +61,9 @@ pub(crate) async fn fetch(input: &Input, config: &Path) -> Value {
         let Some(executable) = executable(&input.executable) else {
             return error("Antigravity CLI executable is unavailable or has unsafe permissions.");
         };
-        match collect(&executable, &home, std::time::Duration::from_secs(18)).await {
+        let mut command = tokio::process::Command::new(executable);
+        command.args(["-p", "/usage", "--output-format", "json"]);
+        match collect(command, &home, std::time::Duration::from_secs(18)).await {
             Ok(bytes) => match serde_json::from_slice(&bytes) {
                 Ok(raw) => crate::normalize::normalize(crate::Source::Antigravity, &raw),
                 Err(_) => error("Antigravity CLI usage output is not valid JSON."),
@@ -106,17 +108,16 @@ fn executable(path: &Path) -> Option<PathBuf> {
 
 #[cfg(unix)]
 async fn collect(
-    executable: &Path,
+    mut command: tokio::process::Command,
     home: &Path,
     deadline: std::time::Duration,
 ) -> Result<Vec<u8>, &'static str> {
     use std::{process::Stdio, time::Duration};
-    use tokio::{io::AsyncReadExt, process::Command, time::timeout};
+    use tokio::{io::AsyncReadExt, time::timeout};
 
     const LIMIT: u64 = 1024 * 1024;
     const FAILED: &str = "Antigravity CLI usage command failed.";
-    let mut child = Command::new(executable)
-        .args(["-p", "/usage", "--output-format", "json"])
+    let mut child = command
         .current_dir(home)
         .env_clear()
         .env("HOME", home)
@@ -185,24 +186,22 @@ impl Drop for ProcessGroup {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::{fs, os::unix::fs::PermissionsExt, time::Duration};
+    use std::time::Duration;
+    use tokio::process::Command;
 
-    fn script(home: &Path, contents: &str) -> PathBuf {
-        let path = home.join("agy");
-        fs::write(&path, contents).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
-        path
+    fn script(contents: &str) -> Command {
+        // Avoid executing a newly written file while a parallel child may still hold it open.
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", contents]);
+        command
     }
 
     #[tokio::test]
     async fn timeout_terminates_descendants_inheriting_stdout() {
         let home = tempfile::tempdir().unwrap();
-        let program = script(
-            home.path(),
-            "#!/bin/sh\n(sleep 1; touch survived) &\ntouch launched\n",
-        );
+        let program = script("(sleep 1; touch survived) &\ntouch launched\n");
         assert_eq!(
-            collect(&program, home.path(), Duration::from_millis(500)).await,
+            collect(program, home.path(), Duration::from_millis(500)).await,
             Err("Antigravity CLI usage command timed out.")
         );
         assert!(home.path().join("launched").exists());
@@ -213,12 +212,9 @@ mod tests {
     #[tokio::test]
     async fn oversized_stdout_is_rejected_without_waiting_for_child_exit() {
         let home = tempfile::tempdir().unwrap();
-        let program = script(
-            home.path(),
-            "#!/bin/sh\nhead -c 1048577 /dev/zero\nsleep 5\n",
-        );
+        let program = script("head -c 1048577 /dev/zero\nsleep 5\n");
         assert_eq!(
-            collect(&program, home.path(), Duration::from_secs(2)).await,
+            collect(program, home.path(), Duration::from_secs(2)).await,
             Err("Antigravity CLI usage output exceeded 1 MiB.")
         );
     }

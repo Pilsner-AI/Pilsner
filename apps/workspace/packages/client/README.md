@@ -28,6 +28,20 @@ The public API is the package root. Imports under `@getpaseo/client/internal/*` 
 
 Read the [SDK documentation](https://paseo.sh/docs/sdk) for agents, workspaces, terminals, provider discovery, events, recipes, and the API reference. Runnable TypeScript patterns also live in [`examples/`](./examples/README.md).
 
+To check a script run on a Pilsner host, pass the terminal ID returned when that
+run started:
+
+```ts
+const { result } = await client.workspaces.ref(workspaceId).scripts.wait({
+  scriptName: "build", terminalId, timeoutMs: 5_000,
+});
+```
+
+Omit `timeoutMs` or use zero for a snapshot. The result distinguishes
+`pending`, `timeout`, `exited`, `signaled`, and `unavailable`. Waiting
+does not start the script or send input. The host must advertise
+`workspaceScriptWait`.
+
 ## Runtime
 
 The client needs a WebSocket implementation. Modern browsers and Node.js 22 provide one globally.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export an immutable, independently buildable Community snapshot, without history."""
+"""Export an immutable, independently buildable public Pilsner snapshot, without history."""
 from argparse import ArgumentParser
 import hashlib
 from pathlib import Path
@@ -11,8 +11,9 @@ ROOT = Path(__file__).resolve().parents[1]
 ALLOW = [
     "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".node-version", ".gitignore",
     "README.md", "LICENSE", "LICENSE-APACHE", "NOTICE", "CHANGELOG.md", "CHANGELOG.zh-CN.md",
-    "docs/images", "docs/imports.md", "docs/roam.md", "docs/swarms.md", "docs/research.md", "docs/cli.md",
-    "crates", "apps/workspace", "apps/mobile", "apps/desktop",
+    "docs/images", "docs/enterprise-setup.md", "docs/imports.md", "docs/roam.md", "docs/swarms.md", "docs/research.md",
+    "crates", "apps/workspace", "apps/mobile", "apps/desktop", "tools/mobile-push-adapter",
+    "tests/workspace_folder_journey.py", "tests/mobile_push_adapter_journey.py",
     "tests/host_journey.py", "tests/index_journey.py", "tests/ssh_journey.py",
     "tests/tailscale_cli_journey.py",
     "tests/frame_transport.mjs", "tests/frozen_host.py",
@@ -31,14 +32,10 @@ ALLOW = [
     "tests/terminal_reflow_journey.py", "tests/terminal_reflow_codec.mjs",
     "tests/workspace_waiting_journey.py", "tests/workspace_waiting_codec.mjs", "tests/pinned_clients.mjs",
     "tests/hub_project_journey.py", "tests/hub_sequence_journey.py", "tests/hub_export_journey.py",
+    "tests/hub_experiment_journey.py", "tests/hub_swarm_schedule_journey.py", "tests/hub_outcome_fixture.py",
     "tests/hub_execution_mcp_journey.py", "tests/hub_trigger_outputs_journey.py", "tests/hub_claude_journey.py",
     "tests/hub_trigger_native_journey.py", "tests/hub_authored_trigger_journey.py",
     "tests/hub_schema_reference.mjs",
-    "tests/hub_experiment_journey.py", "tests/hub_swarm_schedule_journey.py", "tests/hub_outcome_fixture.py",
-    "tests/experiment_concurrency.py", "tests/scheduled_experiment_journey.py",
-    "tests/paired_experiment_journey.py", "tests/paired_agent_journey.py",
-    "tests/swarm_dispatch_journey.py", "tests/scheduled_swarm_journey.py",
-    "tests/swarm_contention_journey.py", "tests/swarm_parent_review_journey.py",
     "tests/hub_login_journey.py", "tests/hub_help_journey.py",
     "tests/hub_connection_journey.py", "tests/hub_status_journey.py",
     "tests/hub_permissions_journey.py", "tests/hub_enrollment_journey.py",
@@ -55,6 +52,9 @@ ALLOW = [
     "tests/editor_bridge_journey.py",
     "tests/creation_journey.py", "tests/creation_disconnect_journey.py",
     "tests/pairing_offer_journey.py", "tests/paired_route_wire_journey.py", "tests/host_route_codec.mjs",
+    "tests/paired_experiment_journey.py", "tests/paired_agent_journey.py",
+    "tests/swarm_dispatch_journey.py", "tests/swarm_reviewer_evidence_journey.py",
+    "tests/scheduled_swarm_journey.py",
     "tests/agent_skills_journey.py",
     "tests/agent_delete_journey.py", "tests/agent_resume_journey.py",
     "tests/agent_resume_codec.mjs", "tests/wire_remaining_codec.mjs",
@@ -143,7 +143,7 @@ ALLOW = [
     "docs/acp-discovery.md", "docs/provider-thinking.md", "docs/provider-commands.md",
     "tests/pairing.py", "tests/host_connection_rotation_journey.py",
     "tests/tunnel_journey.py", "docs/upstream.md", "docs/recovery.md",
-    "docs/architecture.md", "docs/protocol.md", "docs/security.md",
+    "docs/architecture.md", "docs/protocol.md", "docs/security.md", "docs/cli.md",
     "docs/data-model.md", "docs/licensing.md", "docs/mobile-push-adapter.md",
     "docs/signed-updates.md", "sdk/typescript",
     "docs/client-engine.md", "docs/git-bridge.md", "docs/workspace-config.md", "docs/drafts.md",
@@ -194,7 +194,7 @@ def main():
         checksums=[hashlib.sha256((stage/f).read_bytes()).hexdigest()+"  "+f for f in sorted(selected)]
         (stage/"SOURCE.sha256").write_text("\n".join(checksums)+"\n")
         stage.rename(out)
-        print(f"Community {revision}: {len(selected)} files at {out}")
+        print(f"Pilsner {revision}: {len(selected)} files at {out}")
 
 if __name__=="__main__":
     main()

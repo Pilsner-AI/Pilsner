@@ -352,6 +352,38 @@ close cannot stop another exposure while its receipt is retained. Manual
 tunnels and service-owned tunnels have separate ownership. Reconnect after
 adding a profile to negotiate the new capabilities.
 
+A loopback owner can use `workspace.editor.action.request` when the host
+advertises `pilsnerEditorHover` or `pilsnerEditorNativeDebug`. Select a
+trusted workspace by `workspaceId` and a relative `path`. The base actions are
+`{kind:"hover",line,column}` (zero-based UTF-16 position in saved
+C/C++ source) or `{kind:"debugNative",revision}` (the exact `sha256:`
+file revision observed by the client). No credentials, commands or
+adapter arguments are accepted. The host snapshots just that regular
+file and checks its authority again before returning the result. A
+managed host requires both file read and tool authority.
+
+Match `workspace.editor.action.response` on the request ID, workspace,
+path and full action. A `hover` result has nullable symbol text.
+A `debugged` result carries the entry and stepped instruction addresses,
+the exit outcome and bounded output. Other result statuses are
+`unavailable`, `denied`, `invalidFile`, `busy`, `timedOut` and `failed`.
+An unavailable connection cannot queue or replay an editor action.
+
+With `pilsnerEditorNativeSourceStep`, use `{kind:"debugNativeLine",revision}`
+to advance to the next mapped Rust line. With
+`pilsnerEditorNativeSourceBreakpoint`, use
+`{kind:"debugNativeBreakpoint",revision,source:{path:"src/main.rs",line:15}}`.
+The path is relative to the trusted workspace; lines start at one. The host
+checks source access before and after execution. A mapped line identifies a
+location in the executable's build, not a digest of the current source.
+
+The preview starts a new run and follows at most 128 instructions from
+entry. A `breakpointHit` must name the requested path and line at the stop.
+`breakpointLimit` and `breakpointInterrupted` report the last stop;
+`breakpointExited` and `breakpointUnmapped` have no second source location
+or register comparison. The worker records the stop and resumes automatically.
+This does not leave an interactive process attached.
+
 The legacy `list_available_editors_request` and `open_in_editor_request`
 support an explicitly configured Linux editor. Set `PILSNER_VSCODE_EXECUTABLE`
 to an absolute path to an executable that is not group- or world-writable.
@@ -1605,6 +1637,59 @@ resume or rewind and places them before the additional text. If it cannot
 read that configuration, the launch fails. An agent without custom
 instructions skips this lookup. The provider receives this text;
 it is not a place for passwords.
+
+## Swarm measurements on a paired host
+
+An eligible local owner can discover measurements when the source advertises
+`pairedSwarmMeasurements: 1`. Send `workspace.swarm.measurements.request`
+with the source `workspaceId`, destination `serverId` and `requestId`. The
+response identifies the local registration. Each item has its own destination
+workspace, experiment ID, title, baseline commit and opaque binding. Never
+substitute the source workspace for the destination workspace.
+
+In Swarms, choose a paired experiment, allow both hosts in the workflow
+policy, and confirm the selected measurement in Execution and evidence.
+The destination must already have an eligible local experiment pinned to a
+commit, using the built-in source byte count. Its Interact device must have
+an Editor grant for that workspace. The source cannot supply an executable,
+change the evaluator, or spend a provider budget. A new registration,
+definition or grant requires a fresh selection.
+
+Review the run in Research on the destination. Only Keep releases a byte
+count to the source. When workflow evaluation is required, record it on
+the source before the next step can run. Owner inspect responses expose
+`pairedMeasurementStates` by attempt ID. Reconnect checks the same receipt
+without repeating launch. During a stop, `canceling` means confirmation is
+pending; `stopUnconfirmed` means check Research on the original destination.
+A stopped workflow never releases its dependent steps.
+
+## Interact invitations and workspace access
+
+An owner connection that negotiates `pilsnerInteractPairing` can request
+`daemon.interact_pairing.review.request` with its exact `serverId` and
+`scope: "interact"`. The reply identifies the relay origin and a one-use
+`reviewId`. The same socket must confirm with
+`daemon.interact_pairing.create.request` within two minutes. Replacement
+reviews, relay reconfiguration and reconnects invalidate the old approval.
+Only the correlated caller receives the ten-minute invitation. The ordinary
+pairing offer remains Observe-only.
+
+With `pairedWorkspaceMembership`, `listPairedWorkspaceDevices(workspaceId)`
+returns eligible Interact devices, their current workspace memberships and
+the directory being reviewed. `changePairedWorkspaceMembership` takes the
+workspace ID and reviewed selection. Include the exact device ID, label and
+grant timestamp, workspace name and directory, prior membership ID, role,
+revision and active flag. Use explicit nulls for absent membership fields.
+The requested role is `editor`, `admin` or null for revocation. Re-read the
+selection after a conflict. A workspace role does not change pairing scope.
+
+On an authorized paired workspace, `workspace.memory.shared.access.request`
+may return `exportGrant` for a Device Admin. Echo its membership ID and
+revision in `workspace.memory.shared.export.request` after confirmation.
+Reject mismatched workspace, request and grant IDs or revisions. The host
+checks the live grant and policy before reading and again before returning
+the projected records. An export receipt records the operation, never note
+contents. An absent export grant does not disable permitted excerpt search.
 
 ## Registered destinations
 

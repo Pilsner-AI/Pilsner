@@ -1,6 +1,6 @@
 # Pilsner Enterprise management
 
-Build and test this workspace independently of Community:
+Build and test this workspace independently of the public workspace:
 
 ```sh
 cargo build --locked --manifest-path enterprise/Cargo.toml
@@ -22,7 +22,7 @@ The loopback API URL prefix is `/v1/organizations/{org}`. Administrator operatio
 
 A machine can run `machine-key KEY_PATH` locally to create a private key in a new file and print only its public key, then run `enrollment-proof ORG MACHINE --key-file KEY_PATH --token-file TOKEN_PATH`. Write the raw token to a private file and transfer the proof through a protected channel. The proof includes the one-time token; do not log it. On Linux/macOS the CLI enforces private modes for these files; on Windows, provision equivalent ACLs before use.
 
-Community capabilities and local owner recovery are handled by the caller's existing local authentication. Trust the machine and organization values only from deployment-local configuration, not request input. License status falls back to Community at the exact expiration second, or when the installed revision removes the machine. A managed action with an active Enterprise license and absent, invalid or expired policy lease should fail closed; treat an explicit policy denial as binding. License and policy verification use the local system clock. An offline installation cannot learn of a newly signed revocation until that revision is delivered, and software alone cannot prevent an administrator from rewinding both the clock and durable storage. Audit records are not immutable against the machine owner; export them to a separate collector. The enrollment key proves possession at enrollment; it is not hardware attestation or a general API sign-in credential.
+Unlicensed local features and local owner recovery are handled by the caller's existing local authentication. Trust the machine and organization values only from deployment-local configuration, not request input. Enterprise authorization ends at the exact expiration second, or when the installed revision removes the machine. A managed action with an active Enterprise license and absent, invalid or expired policy lease should fail closed; treat an explicit policy denial as binding. License and policy verification use the local system clock. An offline installation cannot learn of a newly signed revocation until that revision is delivered, and software alone cannot prevent an administrator from rewinding both the clock and durable storage. Audit records are not immutable against the machine owner; export them to a separate collector. The enrollment key proves possession at enrollment; it is not hardware attestation or a general API sign-in credential.
 
 To distribute signed leases to enrolled machines and reconcile the policy
 store used by the managed host, see [Fleet policy reconciliation](../docs/fleet.md).
@@ -56,7 +56,7 @@ Rules tagged as organization, group, repository, and machine scopes combine as a
 Use [policy simulation](../docs/policy-simulation.md) to explain an example
 managed request without dispatching work or consuming an approval.
 
-Apply `hook_execute` at every managed hook dispatch, with a resource such as `repo/REPOSITORY_ID/hook/CONTENT_SHA256` derived from the actual hook and repository by the caller. An allow rule can then grant execution of that exact hook. Hook installation changes trust and always requires verified live approval. The adaptor records typed authorization decisions in the local audit, including missing or expired leases on an active seat. It does not capture command lines, prompt or tool contents, environment variables, subject or group IDs, or resource strings. Local Community authorization on license expiry is outside the managed audit boundary.
+Apply `hook_execute` at every managed hook dispatch, with a resource such as `repo/REPOSITORY_ID/hook/CONTENT_SHA256` derived from the actual hook and repository by the caller. An allow rule can then grant execution of that exact hook. Hook installation changes trust and always requires verified live approval. The adaptor records typed authorization decisions in the local audit, including missing or expired leases on an active seat. It does not capture command lines, prompt or tool contents, environment variables, subject or group IDs, or resource strings. Local owner authorization on license expiry is outside the managed audit boundary.
 
 ## Audit collector delivery
 

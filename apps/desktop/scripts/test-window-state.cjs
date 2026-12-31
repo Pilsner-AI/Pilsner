@@ -9,6 +9,8 @@ const { appId, createWindowState, profilePath, showWhenReady, windowPlacement } 
 
 test("the desktop profile and package retain the Pilsner identity", () => {
   const config = readFileSync(join(__dirname, "../electron-builder.yml"), "utf8");
+  assert.equal(require("../package.json").version, require("../../workspace/package.json").version,
+    "The desktop package must ship the shared Pilsner release version");
   assert.equal(appId, "app.pilsner.desktop");
   assert.match(config, /^appId: app\.pilsner\.desktop$/m);
   assert.match(config, /^  desktopName: app\.pilsner\.desktop\.desktop$/m);

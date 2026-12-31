@@ -56,10 +56,10 @@ fn page(route: &str, next: &str) -> String {
         "",
     );
     if route == "/pricing" {
-        result = result.replace("<h2>Enterprise</h2>", "<h2>Enterprise</h2><p>Licensed per enrolled machine. Pricing will be announced before launch.</p>");
+        result = result.replace("<h2>Enterprise license</h2>", "<h2>Enterprise license</h2><p class=\"note\">Licensed per enrolled machine. <a href=\"/contact#sales\">Contact sales for pricing</a>.</p>");
     }
     let (title, description) = guide.map(|g| (g.title, g.description)).unwrap_or(match route {
-        "/pricing" => ("Editions", "Compare Pilsner and Enterprise licensing, and see how enrolled machines count toward a license."),
+        "/pricing" => ("Pricing", "Use Pilsner for free. See what an Enterprise license unlocks and how to count enrolled machines."),
         "/docs" => ("Documentation", "Start a workspace, run an agent, and manage Pilsner on your own machines."),
         "/download" => ("Downloads", "Check the Pilsner release catalog and verify a downloaded build."),
         _ => ("One workspace for your coding agents", "Run coding agents in parallel on your own machines. Give each task a separate Git worktree and review changes together in Pilsner."),

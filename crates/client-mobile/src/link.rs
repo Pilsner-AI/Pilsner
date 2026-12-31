@@ -54,6 +54,30 @@ enum Request {
         registration_id: String,
         cursor: Option<String>,
     },
+    Workspaces {
+        registration_id: String,
+        cursor: Option<String>,
+    },
+    Research {
+        registration_id: String,
+        request: Value,
+    },
+    Memory {
+        registration_id: String,
+        request: Value,
+    },
+    PackageInventory {
+        registration_id: String,
+        request: Value,
+    },
+    SwarmHandoffs {
+        registration_id: String,
+        request: Value,
+    },
+    Swarm {
+        registration_id: String,
+        request: Value,
+    },
     Timeline {
         registration_id: String,
         agent_id: String,
@@ -146,7 +170,7 @@ fn summary(value: RegistrationSummary) -> Value {
            "label":value.label,"enabled":value.enabled})
 }
 
-async fn connect(registry: &Registry, registration: &str) -> Result<(LinkClient, bool)> {
+async fn connect(registry: &Registry, registration: &str) -> Result<(LinkClient, Value)> {
     let mut link = registry
         .connect_registration(registration)
         .await
@@ -158,8 +182,11 @@ async fn connect(registry: &Registry, registration: &str) -> Result<(LinkClient,
     if status["serverId"] != link.host().id || status["status"] != "running" {
         return Err(UNAVAILABLE);
     }
-    let can_queue = link.host().scope == Scope::Interact && status["pairedQueuePrompt"] == true;
-    Ok((link, can_queue))
+    Ok((link, status))
+}
+
+fn can_queue(link: &LinkClient, status: &Value) -> bool {
+    link.host().scope == Scope::Interact && status["pairedQueuePrompt"] == true
 }
 
 async fn read(
@@ -174,7 +201,8 @@ async fn read(
         .ok_or(INVALID)?
         .replace("_request", "_response");
     let op = Operation::directory_read(request).map_err(|_| INVALID)?;
-    let (mut link, can_queue) = connect(registry, registration).await?;
+    let (mut link, status) = connect(registry, registration).await?;
+    let can_queue = can_queue(&link, &status);
     let mut reply = link.request(op).await.map_err(|_| UNAVAILABLE)?;
     let payload = reply
         .pointer_mut("/message/payload")
@@ -188,6 +216,182 @@ async fn read(
         return Err(UNAVAILABLE);
     }
     Ok((payload, can_queue))
+}
+
+async fn workspaces(
+    registry: &Registry,
+    registration: &str,
+    cursor: Option<String>,
+) -> Result<Value> {
+    const PAGE: usize = 24;
+    let mut request = json!({"type":"fetch_workspaces_request","page":{"limit":PAGE}});
+    if let Some(ref value) = cursor {
+        request["page"]["cursor"] = json!(value);
+    }
+    let (payload, _) = read(registry, registration, request).await?;
+    let entries = payload["entries"]
+        .as_array()
+        .filter(|rows| rows.len() <= PAGE)
+        .ok_or(UNAVAILABLE)?;
+    let mut rows = Vec::new();
+    for entry in entries {
+        let id = entry["id"]
+            .as_str()
+            .filter(|s| !s.is_empty() && s.len() <= 128)
+            .ok_or(UNAVAILABLE)?;
+        let name = entry["name"]
+            .as_str()
+            .ok_or(UNAVAILABLE)?
+            .chars()
+            .take(256)
+            .collect::<String>();
+        rows.push(json!({"id":id,"name":name}));
+    }
+    let page = &payload["pageInfo"];
+    let next = if page["hasMore"] == true {
+        Some(
+            page["nextCursor"]
+                .as_str()
+                .filter(|s| !s.is_empty() && s.len() <= 2048 && Some(*s) != cursor.as_deref())
+                .ok_or(UNAVAILABLE)?,
+        )
+    } else {
+        None
+    };
+    Ok(json!({"workspaces":rows,"nextCursor":next}))
+}
+
+fn research_write(request: &Value) -> bool {
+    matches!(
+        request["type"].as_str(),
+        Some(
+            "workspace.experiment.create.request"
+                | "workspace.experiment.control.request"
+                | "workspace.experiment.decision.request"
+        )
+    )
+}
+
+fn swarm_write(request: &Value) -> bool {
+    matches!(
+        request["type"].as_str(),
+        Some(
+            "workspace.swarm.control.request"
+                | "workspace.swarm.node.request"
+                | "workspace.swarm.draft.request"
+        )
+    )
+}
+
+async fn workspace_operation(
+    registry: &Registry,
+    registration: &str,
+    request: Value,
+    swarm: bool,
+) -> Result<Value> {
+    let kind = request["type"].as_str().ok_or(INVALID)?;
+    let response = format!("{}.response", kind.strip_suffix(".request").ok_or(INVALID)?);
+    let id = request["requestId"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or(INVALID)?
+        .to_owned();
+    let write = research_write(&request) || swarm_write(&request);
+    let needs_retry = swarm && request["action"] == "retry";
+    let needs_dispatch = swarm && kind == "workspace.swarm.node.request";
+    let needs_run_creation = swarm && request["action"] == "run";
+    let needs_draft_creation = swarm && kind == "workspace.swarm.draft.request";
+    let needs_sweep =
+        request["definition"].get("sweep").is_some() || request.get("sweepDigest").is_some();
+    let op = if swarm {
+        Operation::swarm(request)
+    } else {
+        Operation::experiment(request)
+    }
+    .map_err(|_| INVALID)?;
+    let (mut link, status) = connect(registry, registration).await?;
+    let capability = if swarm {
+        status["pairedSwarm"] == 1
+            && (!needs_retry || status["pairedSwarmRetry"] == 1)
+            && (!needs_dispatch || status["pairedSwarmDispatch"] == 1)
+            && (!needs_run_creation || status["pairedSwarmRunCreation"] == 1)
+            && (!needs_draft_creation || status["pairedSwarmDraftCreation"] == 1)
+    } else {
+        status["pairedExperiments"] == true
+            && (!needs_sweep || status["pairedExperimentSweeps"] == 1)
+    };
+    if link.host().scope != Scope::Interact || !capability {
+        return Err(UNAVAILABLE);
+    }
+    let failure = if write { UNCERTAIN } else { UNAVAILABLE };
+    let mut result = link.request(op).await.map_err(|_| failure)?;
+    let message = result.pointer_mut("/message").ok_or(failure)?.take();
+    if result["type"] != "session"
+        || message["type"] != response
+        || message["payload"]["requestId"] != id
+        || !message["payload"]["error"].is_null()
+    {
+        return Err(failure);
+    }
+    Ok(message)
+}
+
+enum WorkspaceRead {
+    Memory,
+    PackageInventory,
+    SwarmHandoffs,
+}
+
+async fn workspace_read(
+    registry: &Registry,
+    registration: &str,
+    request: Value,
+    read: WorkspaceRead,
+) -> Result<Value> {
+    let expected = request["type"]
+        .as_str()
+        .and_then(|kind| kind.strip_suffix(".request"))
+        .map(|kind| format!("{kind}.response"))
+        .ok_or(INVALID)?;
+    let id = request["requestId"].clone();
+    let workspace = request["workspaceId"].clone();
+    let handoff_scope = matches!(read, WorkspaceRead::SwarmHandoffs).then(|| {
+        (
+            request["swarmId"].clone(),
+            request["runId"].clone(),
+            request["expectedRunRevision"].clone(),
+        )
+    });
+    let (op, capability) = match read {
+        WorkspaceRead::PackageInventory => (
+            Operation::package_inventory(request),
+            "pairedPackageInventory",
+        ),
+        WorkspaceRead::Memory => (Operation::memory(request), "pairedSharedMemory"),
+        WorkspaceRead::SwarmHandoffs => (Operation::swarm_handoffs(request), "pairedSwarmHandoffs"),
+    };
+    let op = op.map_err(|_| INVALID)?;
+    let (mut link, status) = connect(registry, registration).await?;
+    if link.host().scope != Scope::Interact || status[capability] != 1 {
+        return Err(UNAVAILABLE);
+    }
+    let mut result = link.request(op).await.map_err(|_| UNAVAILABLE)?;
+    let message = result.pointer_mut("/message").ok_or(UNAVAILABLE)?.take();
+    if result["type"] != "session"
+        || message["type"] != expected
+        || message["payload"]["requestId"] != id
+        || message["payload"]["workspaceId"] != workspace
+        || !message["payload"]["error"].is_null()
+        || handoff_scope.is_some_and(|(swarm, run, revision)| {
+            let payload = &message["payload"];
+            payload["swarmId"] != swarm
+                || payload["runId"] != run
+                || payload["revision"] != revision
+        })
+    {
+        return Err(UNAVAILABLE);
+    }
+    Ok(message)
 }
 
 async fn agents(registry: &Registry, registration: &str, cursor: Option<String>) -> Result<Value> {
@@ -348,6 +552,46 @@ async fn dispatch(directory: &Path, request: Request) -> Result<Value> {
             registration_id,
             cursor,
         } => agents(&open()?, &registration_id, cursor).await,
+        Request::Workspaces {
+            registration_id,
+            cursor,
+        } => workspaces(&open()?, &registration_id, cursor).await,
+        Request::Research {
+            registration_id,
+            request,
+        } => workspace_operation(&open()?, &registration_id, request, false).await,
+        Request::Memory {
+            registration_id,
+            request,
+        } => workspace_read(&open()?, &registration_id, request, WorkspaceRead::Memory).await,
+        Request::PackageInventory {
+            registration_id,
+            request,
+        } => {
+            workspace_read(
+                &open()?,
+                &registration_id,
+                request,
+                WorkspaceRead::PackageInventory,
+            )
+            .await
+        }
+        Request::SwarmHandoffs {
+            registration_id,
+            request,
+        } => {
+            workspace_read(
+                &open()?,
+                &registration_id,
+                request,
+                WorkspaceRead::SwarmHandoffs,
+            )
+            .await
+        }
+        Request::Swarm {
+            registration_id,
+            request,
+        } => workspace_operation(&open()?, &registration_id, request, true).await,
         Request::Timeline {
             registration_id,
             agent_id,
@@ -362,8 +606,8 @@ async fn dispatch(directory: &Path, request: Request) -> Result<Value> {
         } => {
             let expected = json!({"accepted":true,"agentId":agent_id,"messageId":message_id,"activeTurnBehavior":"queue"});
             let op = Operation::queue_prompt(agent_id, prompt, message_id).map_err(|_| INVALID)?;
-            let (mut link, can_queue) = connect(&open()?, &registration_id).await?;
-            if !can_queue {
+            let (mut link, status) = connect(&open()?, &registration_id).await?;
+            if !can_queue(&link, &status) {
                 return Err(UNAVAILABLE);
             }
             let result = link.request(op).await.map_err(|_| UNCERTAIN)?;
@@ -380,7 +624,10 @@ fn process(directory: &Path, input: &[u8]) -> Result<Value> {
         return Err(INVALID);
     }
     let request: Request = serde_json::from_slice(input).map_err(|_| INVALID)?;
-    let timeout = if matches!(request, Request::Queue { .. } | Request::Join { .. }) {
+    let timeout = if matches!(request, Request::Queue { .. } | Request::Join { .. })
+        || matches!(&request, Request::Research { request, .. } if research_write(request))
+        || matches!(&request, Request::Swarm { request, .. } if swarm_write(request))
+    {
         UNCERTAIN
     } else {
         UNAVAILABLE

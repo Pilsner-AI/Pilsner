@@ -9,8 +9,21 @@ async function loadModuleForPlatform(platform: "web" | "ios" | "android") {
 describe("desktop-updates helpers", () => {
   afterEach(() => {
     vi.doUnmock("react-native");
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
     vi.resetModules();
+  });
+
+  it("skips the app updater on shells without a feed while preserving older update bridges", async () => {
+    const { shouldShowDesktopUpdateSection } = await loadModuleForPlatform("web");
+    const invoke = vi.fn();
+    vi.stubGlobal("window", { paseoDesktop: { invoke, supportsAppUpdates: false } });
+    expect(shouldShowDesktopUpdateSection()).toBe(false);
+    vi.stubGlobal("window", { paseoDesktop: { invoke } });
+    expect(shouldShowDesktopUpdateSection()).toBe(true);
+    vi.stubGlobal("window", { paseoDesktop: { supportsAppUpdates: true } });
+    expect(shouldShowDesktopUpdateSection()).toBe(false);
+    expect(invoke).not.toHaveBeenCalled();
   });
 
   it("normalizes versions for app-daemon comparisons", async () => {

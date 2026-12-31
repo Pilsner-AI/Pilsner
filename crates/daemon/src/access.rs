@@ -1,4 +1,4 @@
-//! Installation-wide access checks. The Community binary has no paid dependencies.
+//! Installation-wide access checks. The public workspace builds without licensed components.
 use anyhow::Result;
 use futures_util::future::BoxFuture;
 use serde_json::Value;

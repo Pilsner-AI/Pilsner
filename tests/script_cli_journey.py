@@ -26,7 +26,7 @@ def exercise(binary, root):
     command += ' "$PILSNER_WORKSPACE_ID"'
     (project / "paseo.json").write_text(json.dumps({"scripts": {
         "web": {"type": "service", "command": command},
-        "check": {"type": "script", "command": "exit 0"},
+        "check": {"type": "script", "command": "printf 'exact wait output\\n'; exit 17"},
     }}), encoding="utf-8")
     config = {
         "listen": "127.0.0.1:0",
@@ -115,6 +115,9 @@ def exercise(binary, root):
                 assert started["scriptName"] == "web" and started["lifecycle"] == "running", started
                 assert started["terminalId"] and 0 < started["port"] <= 65535, started
                 port = started["port"]
+                waited = scripts("wait", "web", started["terminalId"], "--workspace", first,
+                                 "--timeout-ms", "30")
+                assert waited["result"] == {"status": "timeout"}, waited
 
                 # An explicit workspace selects the job even when cwd is ambiguous.
                 selected = ("--cwd", project, "--workspace", first)
@@ -137,7 +140,18 @@ def exercise(binary, root):
                 assert inventory("--workspace", second) == initial
                 eventually("supervised listener shutdown", lambda: local_body(port),
                            lambda body: body is None)
-                print("PASS: script CLI workspace selection, trust, isolation and listener lifecycle")
+                job = ("--key", "script-cli-exact-check", "script", "start", "check", "--workspace", first)
+                check = cli(*job)
+                terminal_id = check["terminalId"]
+                result = scripts("wait", "check", terminal_id, "--workspace", first)
+                assert result == {"workspaceId": first, "scriptName": "check", "terminalId": terminal_id,
+                                  "result": {"status": "exited", "exitCode": 17}}, result
+                assert cli(*job)["terminalId"] == terminal_id
+                assert scripts("wait", "check", terminal_id, "--workspace", second)["result"] == {
+                    "status": "unavailable", "reason": "notFound"}
+                captured = cli("terminal", "capture", terminal_id, "--workspace", first, "--scrollback")
+                assert "exact wait output" in captured["lines"], captured
+                print("PASS: script CLI workspace selection, trust, isolation, listener lifecycle and exact results")
             finally:
                 if start_attempted or observed.exists():
                     exit_request = desired.with_suffix(".tmp")

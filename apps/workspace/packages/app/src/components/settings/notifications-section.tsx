@@ -1,3 +1,4 @@
+// Modified for Pilsner: offer workflow review push on mobile.
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
@@ -11,6 +12,7 @@ import {
   setNotificationPluginMuted,
   type NotificationEventKey,
 } from "@/components/settings/notifications-model";
+import { DevicePushHealth } from "./device-push-health";
 import { Alert } from "@/components/ui/alert";
 import { Switch } from "@/components/ui/switch";
 import { isNative } from "@/constants/platform";
@@ -21,13 +23,14 @@ import { useInstalledPlugins } from "@/plugins/registry";
 import { useHosts } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 
-const EVENT_KEYS: readonly NotificationEventKey[] = [
+const SHARED_EVENT_KEYS: readonly NotificationEventKey[] = [
   "agentPermission",
   "agentError",
   "agentFinished",
   "terminalNeedsInput",
   "terminalFinished",
 ];
+const EVENT_KEYS = isNative ? [...SHARED_EVENT_KEYS, "workflowReview" as const] : SHARED_EVENT_KEYS;
 
 interface EventSwitchRowProps {
   eventKey: NotificationEventKey;
@@ -217,6 +220,8 @@ export function NotificationsSection() {
           />
         ) : null}
       </SettingsSection>
+
+      {isNative ? <DevicePushHealth enabled={preferences.enabled} /> : null}
 
       <SettingsSection
         title={t("settings.notifications.events.title")}

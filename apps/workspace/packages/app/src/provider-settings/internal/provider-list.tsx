@@ -1,5 +1,5 @@
 import Plus from "lucide-react-native/icons/plus";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
@@ -32,9 +32,12 @@ export function ProviderList({ serverId, onOpenProvider, sheetFrame }: ProviderL
   const { t } = useTranslation();
   const isConnected = useHostRuntimeIsConnected(serverId) && serverId.length > 0;
   const { entries, isLoading } = useProvidersSnapshot(serverId);
-  const { setEnabled, togglingProviderId } = useProviderConfigActions(serverId);
+  const { canEdit, setEnabled, togglingProviderId } = useProviderConfigActions(serverId);
   const definitions = useMemo(() => buildProviderDefinitions(entries), [entries]);
   const [adding, setAdding] = useState(false);
+  useEffect(() => {
+    if (!canEdit) setAdding(false);
+  }, [canEdit]);
   const openAdd = useCallback(() => setAdding(true), []);
   const closeAdd = useCallback(() => setAdding(false), []);
   const handleAdded = useCallback(
@@ -47,7 +50,7 @@ export function ProviderList({ serverId, onOpenProvider, sheetFrame }: ProviderL
 
   const addButton = useMemo(
     () =>
-      isConnected ? (
+      canEdit ? (
         <Button
           variant="ghost"
           leftIcon={Plus}
@@ -58,7 +61,7 @@ export function ProviderList({ serverId, onOpenProvider, sheetFrame }: ProviderL
           {t("settings.providers.list.add")}
         </Button>
       ) : null,
-    [isConnected, openAdd, t],
+    [canEdit, openAdd, t],
   );
 
   let body: React.ReactNode;
@@ -78,17 +81,20 @@ export function ProviderList({ serverId, onOpenProvider, sheetFrame }: ProviderL
               serverId={serverId}
               entry={entry}
               label={definition.label}
+              canEdit={canEdit}
               toggling={togglingProviderId === definition.id}
               onOpen={onOpenProvider}
               onToggle={setEnabled}
             />
           );
         })}
-        <SettingsAddRow
-          label={t("settings.providers.addProvider")}
-          onPress={openAdd}
-          testID="provider-list-add-row"
-        />
+        {canEdit ? (
+          <SettingsAddRow
+            label={t("settings.providers.addProvider")}
+            onPress={openAdd}
+            testID="provider-list-add-row"
+          />
+        ) : null}
       </SettingsCard>
     );
   }
@@ -102,7 +108,7 @@ export function ProviderList({ serverId, onOpenProvider, sheetFrame }: ProviderL
       >
         {body}
       </SettingsSection>
-      {isConnected ? (
+      {canEdit ? (
         <AddProviderSheet
           serverId={serverId}
           visible={adding}
@@ -121,6 +127,7 @@ function ListedProvider({
   entry,
   label,
   toggling,
+  canEdit,
   onOpen,
   onToggle,
 }: {
@@ -128,6 +135,7 @@ function ListedProvider({
   entry: ProviderEntry;
   label: string;
   toggling: boolean;
+  canEdit: boolean;
   onOpen: (provider: string) => void;
   onToggle: (provider: string, enabled: boolean) => void;
 }) {
@@ -148,6 +156,7 @@ function ListedProvider({
       summary={readRowSummary(entry, installation)}
       enabled={entry.enabled}
       toggling={toggling}
+      canEdit={canEdit}
       onOpen={onOpen}
       onToggle={onToggle}
     />

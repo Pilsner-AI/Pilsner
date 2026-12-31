@@ -71,6 +71,7 @@ class PasswordWire(Wire):
                 message = result["message"]
                 assert message.get("type") == "status", "Expected server status after hello"
                 assert message["payload"].get("status") == "server_info", "Expected server information"
+                assert "workflowAttention" not in message["payload"]
             else:
                 assert result.get("type") == "hello.rejected", "Wrong password was admitted"
                 assert result.get("reason") == "incorrect_password", "Unexpected rejection reason"
@@ -280,6 +281,10 @@ def exercise(binary, root):
         token = (home / "runtime/local-credential").read_text().strip()
         values.append(token)
         with Wire(address, token, str(uuid4())) as owner, PasswordWire(address, expected) as visitor:
+            request = str(uuid4())
+            visitor.send("workspace.workflow.attention.request", requestId=request)
+            denied = visitor.receive("error", request)
+            assert "Workflow reviews unavailable" in denied["error"] and "items" not in denied
             assert owner.server_info["passwordManagedByEnv"] is True
             assert owner.server_info["passwordConfigured"] is True
             assert owner.server_info["features"]["daemonPasswordManagement"] is False

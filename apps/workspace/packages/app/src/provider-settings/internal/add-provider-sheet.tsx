@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { SvgXml } from "react-native-svg";
 import { withUnistyles } from "react-native-unistyles";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
+import { storeProviderIdentities } from "@/components/provider-icons";
 import { rankProviderCatalog } from "@/components/provider-catalog-search";
 import { SettingsCard, SettingsRow } from "@/components/settings";
 import { Button } from "@/components/ui/button";
@@ -13,6 +14,7 @@ import {
 } from "@/hooks/use-acp-provider-catalog";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
+import { ProviderGlyph } from "./provider-glyph";
 import { useProviderConfigActions } from "./provider-config";
 import { OVERLAY_SHEET_FRAME, type ProviderSheetFrame } from "./sheet-frame";
 
@@ -142,7 +144,9 @@ function CatalogRow({
   const handleAdd = useCallback(() => onAdd(entry), [entry, onAdd]);
   const icon = useMemo(
     () =>
-      entry.iconSvg ? (
+      storeProviderIdentities ? (
+        <ProviderGlyph provider={entry.id} size={ICON_SIZE.md} />
+      ) : entry.iconSvg ? (
         <ThemedSvgXml
           xml={entry.iconSvg}
           width={ICON_SIZE.md}
@@ -152,7 +156,7 @@ function CatalogRow({
       ) : (
         <ThemedPackagePlus size={ICON_SIZE.md} uniProps={foregroundColorMapping} />
       ),
-    [entry.iconSvg],
+    [entry.id, entry.iconSvg],
   );
   return (
     <SettingsRow

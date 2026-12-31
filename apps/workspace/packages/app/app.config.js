@@ -3,6 +3,7 @@ const path = require("node:path");
 // Modified for Pilsner: native releases follow the product, not the upstream UI package.
 const pkg = require("../../package.json");
 const withAndroidAsyncStorageSize = require("./plugins/with-android-async-storage-size");
+const withAndroidBackupExclusions = require("./plugins/with-android-backup-exclusions");
 const withAndroidDisableViewPreallocation = require("./plugins/with-android-disable-view-preallocation");
 const withAndroidIgnoreBoldText = require("./plugins/with-android-ignore-bold-text");
 const withAndroidOptionalCamera = require("./plugins/with-android-optional-camera");
@@ -44,7 +45,7 @@ const buildProfile = isFdroidBuild
           "expo-camera",
           {
             cameraPermission:
-              "Allow $(PRODUCT_NAME) to access your camera to scan pairing QR codes.",
+              "Allow $(PRODUCT_NAME) to use your camera to scan pairing QR codes and take photos to attach to drafts.",
           },
         ],
       ],
@@ -102,7 +103,16 @@ const variants = {
 };
 
 const variant = variants[appVariant] ?? variants.production;
-const nativeReleaseVersion = getNativeReleaseVersion(pkg.version);
+const androidRevision = process.env.PILSNER_ANDROID_BUILD_REVISION;
+if (androidRevision !== undefined &&
+    (appVariant !== "production" || isFdroidBuild || isWatchdogBuild || isProfileBuild)) {
+  throw new Error("An Android rebuild requires the production Android profile");
+}
+const nativeReleaseVersion = getNativeReleaseVersion(
+  pkg.version,
+  process.env.PILSNER_IOS_BUILD_REVISION,
+  androidRevision,
+);
 
 export default {
   expo: {
@@ -123,6 +133,8 @@ export default {
           "Connect to the Pilsner host you choose on your local network to view workspaces and control agents.",
         NSMicrophoneUsageDescription: "This app needs access to the microphone for voice commands.",
         ITSAppUsesNonExemptEncryption: false,
+        // Preserve the existing iOS mode independently of the Android service settings.
+        UIBackgroundModes: ["audio"],
       },
       bundleIdentifier: variant.packageId,
       ...(variant.googleServiceInfoPlist
@@ -138,6 +150,7 @@ export default {
       },
       predictiveBackGestureEnabled: false,
       softwareKeyboardLayoutMode: "resize",
+      allowBackup: false,
       // Allow HTTP connections for local network hosts (required for release builds)
       usesCleartextTraffic: true,
       permissions: buildProfile.androidPermissions,
@@ -162,6 +175,7 @@ export default {
       withAndroidDisableViewPreallocation,
       withAndroidIgnoreBoldText,
       [withAndroidAsyncStorageSize, 64],
+      withAndroidBackupExclusions,
       ...buildProfile.cameraPlugins,
       withAndroidOptionalCamera,
       [
@@ -179,7 +193,7 @@ export default {
       withAndroidSplashWindowBackground,
       withAndroidTransparentNavigationBar,
       ...buildProfile.notificationPlugins,
-      "expo-audio",
+      ["expo-audio", { enableBackgroundPlayback: false, enableBackgroundRecording: false }],
       [
         "expo-gradle-jvmargs",
         {

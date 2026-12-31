@@ -4,9 +4,9 @@ These artifacts build and run the Rust host, Hub, relay, and Enterprise manageme
 
 The images use the repository's Rust 1.100.1 toolchain and checked-in lockfiles. Runtime containers run as numeric UID/GID 10001, with no capabilities and a read-only root filesystem in Compose and Helm. The Dockerfiles accept `RUST_IMAGE`, `DEBIAN_IMAGE`, and `CARGO_BUILD_JOBS`; pin base images by digest for repeatable deployment and rebuild them for security updates.
 
-## Compose: Community
+## Compose: self-hosted Pilsner
 
-Run the following commands from the project root. The Community Dockerfile copies only the root Rust workspace, license and notices, and the Hub entrypoint. It works in a source checkout that has no `enterprise/`, `enterprise-host/`, or `commercial/`. Use BuildKit with the Dockerfile-specific context allowlist; if using a legacy builder, assemble a filtered context containing only those public inputs.
+Run the following commands from the project root. The self-hosting Dockerfile copies only the root Rust workspace, license and notices, and the Hub entrypoint. It works in a source checkout that has no `enterprise/`, `enterprise-host/`, or `commercial/`. Use BuildKit with the Dockerfile-specific context allowlist; if using a legacy builder, assemble a filtered context containing only those public inputs.
 
 ```sh
 docker compose -f deploy/community/compose.yaml build
@@ -53,7 +53,7 @@ docker build --target managed-host -f deploy/enterprise/Dockerfile.managed-host 
   -t pilsner-managed-host:local .
 ```
 
-This image places `pilsner-managed-host`, `pilsner-terminal-worker`, and the owner CLI `pilsner` together in `/usr/local/bin`. The optional `deploy/enterprise/compose.managed-host.yaml` overlay starts this image from the `managed-host` profile. Prepare a separate managed state directory, workspace directory, and config directory with the usual host password file and a `deployment.json` based on [the managed deployment example](enterprise/deployment.example.json). Replace its identifiers and public keys with the deployment's actual values. With the overlay, set its absolute `database` path to `/var/lib/pilsner-management/management.sqlite`. Mounts share this database only on the same Docker host so both processes see the SQLite WAL. Keep it off NFS or other remote filesystems. The managed host needs the daemon policy interface and a current `enterprise-host/Cargo.lock` from the same integrated revision. It is not available from a Community checkout.
+This image places `pilsner-managed-host`, `pilsner-terminal-worker`, and the owner CLI `pilsner` together in `/usr/local/bin`. The optional `deploy/enterprise/compose.managed-host.yaml` overlay starts this image from the `managed-host` profile. Prepare a separate managed state directory, workspace directory, and config directory with the usual host password file and a `deployment.json` based on [the managed deployment example](enterprise/deployment.example.json). Replace its identifiers and public keys with the deployment's actual values. With the overlay, set its absolute `database` path to `/var/lib/pilsner-management/management.sqlite`. Mounts share this database only on the same Docker host so both processes see the SQLite WAL. Keep it off NFS or other remote filesystems. The managed host needs the daemon policy interface and a current `enterprise-host/Cargo.lock` from the same integrated revision. Use the matching licensed runtime in the official host archive.
 
 When combining Compose files, paths are relative to the first Compose file. Use absolute private paths for combined stacks. Each service defaults to one instance and uses the local networking, persistence, and recovery capabilities of the underlying binaries.
 

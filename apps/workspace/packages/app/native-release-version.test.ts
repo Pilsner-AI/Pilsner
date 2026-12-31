@@ -29,6 +29,18 @@ describe("native release version", () => {
     );
   });
 
+  it("keeps TestFlight rebuilds within the beta slot without changing Android", () => {
+    const base = getNativeReleaseVersion("0.2.0-beta.3");
+    expect(getNativeReleaseVersion("0.2.0-beta.3", "1")).toEqual({
+      ...base,
+      iosBuildNumber: "2000003.1",
+    });
+    for (const revision of ["", "0", "01", "-1", "100", "1.2"]) {
+      expect(() => getNativeReleaseVersion("0.2.0-beta.3", revision)).toThrow();
+    }
+    expect(() => getNativeReleaseVersion("0.2.0", "1")).toThrow();
+  });
+
   it("derives one F-Droid version code per published ABI", () => {
     expect(FDROID_ABI_VERSION_CODE_SUFFIXES).toEqual({
       "armeabi-v7a": 1,
@@ -42,6 +54,29 @@ describe("native release version", () => {
       { abi: "x86", versionCode: 5_009_993 },
       { abi: "x86_64", versionCode: 5_009_994 },
     ]);
+  });
+
+  it("reserves Android rebuilds after all ABI splits and before the next beta", () => {
+    const version = "0.2.0-beta.3";
+    const base = getNativeReleaseVersion(version);
+    expect(base.androidVersionCode).toBe(2_000_030);
+    const rebuild = getNativeReleaseVersion(version, undefined, "1");
+    expect(rebuild).toEqual({ ...base, androidVersionCode: 2_000_035 });
+    for (const { versionCode } of getFdroidVersionCodes(version)) {
+      expect(versionCode).toBeLessThan(rebuild.androidVersionCode);
+    }
+    const codes = ["1", "2", "3", "4", "5"].map((revision) =>
+      getNativeReleaseVersion(version, undefined, revision).androidVersionCode);
+    expect(codes).toEqual([2_000_035, 2_000_036, 2_000_037, 2_000_038, 2_000_039]);
+    expect(codes[4]).toBeLessThan(
+      getNativeReleaseVersion("0.2.0-beta.4").androidVersionCode,
+    );
+    expect(getNativeReleaseVersion("0.2.0-beta.998", undefined, "5").androidVersionCode)
+      .toBeLessThan(getNativeReleaseVersion("0.2.0").androidVersionCode);
+    for (const revision of ["", "0", "6", "01", "1 ", "1\n", 1]) {
+      expect(() => getNativeReleaseVersion(version, undefined, revision)).toThrow();
+    }
+    expect(() => getNativeReleaseVersion("0.2.0", undefined, "1")).toThrow();
   });
 
   it("upgrades from every prior ABI to every next build, including stable promotion", () => {

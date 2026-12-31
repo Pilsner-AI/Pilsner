@@ -1,6 +1,6 @@
 {
   "name": "pilsner-workspace",
-  "version": "0.2.0-beta.5",
+  "version": "0.2.0-beta.6",
   "private": true,
   "description": "Pilsner graphical client and TypeScript protocol workspace",
   "workspaces": [
@@ -141,13 +141,6 @@
     "domutils@^4": "4.1.0",
     "dompurify@^3": "3.5.1",
     "ua-parser-js@^1": "1.0.42",
-    "eas-cli@28.4.0": {
-      "ws": "$ws",
-      "node-forge": "1.5.0",
-      "tar": "8.2.3",
-      "diff": "8.0.4",
-      "ts-deepmerge": "8.0.0"
-    },
     "expo": "57.0.30",
     "expo-module-scripts@56.0.3": {
       "glob@^13": "15.0.14"

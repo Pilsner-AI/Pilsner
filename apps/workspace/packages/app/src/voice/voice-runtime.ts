@@ -7,7 +7,8 @@ import type { ThinkingCue } from "@/voice/thinking-cue";
 
 const PCM_MIME_TYPE = "audio/pcm;rate=16000;bits=16";
 const KEEP_AWAKE_TAG = "paseo:voice";
-const THINKING_TONE_REPEAT_GAP_MS = 350;
+// Leave several quiet seconds between Pilsner's short waiting cues.
+const THINKING_TONE_REPEAT_GAP_MS = 3200;
 /**
  * A reply is spoken as one TTS segment per sentence, and the daemon starts the next segment
  * only once the current one has finished playing, so a reply in progress is punctuated by short

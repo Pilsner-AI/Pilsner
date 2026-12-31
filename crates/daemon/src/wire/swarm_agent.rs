@@ -138,7 +138,7 @@ fn active_agent(db: &Store, id: &str, workspace: &str, provider: Option<&str>) -
     Ok(record)
 }
 
-fn check_scope(
+pub(super) fn check_scope(
     db: &Store,
     host: &Host,
     actor: &Principal,

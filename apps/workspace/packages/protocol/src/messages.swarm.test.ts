@@ -76,6 +76,12 @@ describe("swarm wire contracts", () => {
       },
     };
     expect(SessionOutboundMessageSchema.parse(snapshot)).toEqual(snapshot);
+    const recorded = {id: "attempt", runId: "run", nodeId: "review", attempt: 1, status: "completed",
+      reviewer: {agentId: "reader", model: "fixture-alpha", provider: "mock"}, reviewerEvidence: "Line one.\nLine two."};
+    const report = (attempt: unknown) => ({ ...snapshot, payload: { ...snapshot.payload, attempts: [attempt] } });
+    expect(SessionOutboundMessageSchema.parse(report(recorded))).toEqual(report(recorded));
+    expect(SessionOutboundMessageSchema.safeParse(report({ ...recorded, reviewerEvidence: "a".repeat(4097) })).success).toBe(false);
+    expect(SessionOutboundMessageSchema.safeParse(report({ ...recorded, reviewer: { ...recorded.reviewer, model: "" } })).success).toBe(false);
     const optedIn = { ...snapshot, payload: {
       ...snapshot.payload, parentReviewVersion: 1, canManagePolicy: true, dispatchableAttemptIds: ["attempt-a"],
       pairedRunDefinition: snapshot.payload.swarm, pairedRunDefinitionDigest: "a".repeat(64),

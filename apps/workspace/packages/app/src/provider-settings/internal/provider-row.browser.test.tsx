@@ -4,6 +4,7 @@ import { within } from "@testing-library/dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Text } from "react-native";
 import { i18n as testI18n } from "@/i18n/i18next";
+import { useProviderIcon } from "@/components/provider-icons.store";
 import { ProviderRow } from "./provider-row";
 import type { RowSummary } from "./row-summary";
 
@@ -23,7 +24,7 @@ afterEach(() => {
 
 const ICON = <Text testID="provider-icon">*</Text>;
 
-function mount(summary: RowSummary, options: { enabled?: boolean; label?: string } = {}) {
+function mount(summary: RowSummary, options: { enabled?: boolean; canEdit?: boolean; label?: string; icon?: React.ReactNode } = {}) {
   const onOpen = vi.fn();
   const onToggle = vi.fn();
   const label = options.label ?? "Claude";
@@ -35,10 +36,11 @@ function mount(summary: RowSummary, options: { enabled?: boolean; label?: string
       <ProviderRow
         provider="claude"
         label={label}
-        icon={ICON}
+        icon={options.icon ?? ICON}
         summary={summary}
         enabled={options.enabled ?? true}
         toggling={false}
+        canEdit={options.canEdit}
         onOpen={onOpen}
         onToggle={onToggle}
       />,
@@ -71,11 +73,33 @@ function textOrder(row: HTMLElement, texts: string[]): number[] {
 }
 
 describe("provider row", () => {
+  it("renders the store badge beside the full accessible provider name", () => {
+    const Badge = useProviderIcon("codex");
+    const row = mount({ kind: "disabled" }, {
+      enabled: false,
+      label: "Codex",
+      icon: <Badge size={18} color="#123456" />,
+    });
+    expect(row.opener()).toBeTruthy();
+    expect(row.view.getByTestId("store-provider-badge").textContent).toBe("CX");
+    expect(row.row().querySelector("svg image, img")).toBeNull();
+  });
+
   it("names the provider with its label and says Disabled when it is off", () => {
     const row = mount({ kind: "disabled" }, { enabled: false, label: "Codex" });
     expect(row.row().textContent).toContain("Codex");
     expect(row.view.getByText("Disabled")).toBeTruthy();
     expect(row.toggle()?.getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("keeps provider detail available when the Enabled switch is read-only", () => {
+    const row = mount({ kind: "ready", version: null, models: 2 }, { canEdit: false });
+    expect(row.toggle()?.getAttribute("aria-checked")).toBe("true");
+    expect(row.toggle()?.hasAttribute("disabled") || row.toggle()?.getAttribute("aria-disabled") === "true").toBe(true);
+    act(() => row.toggle()?.click());
+    expect(row.onToggle).not.toHaveBeenCalled();
+    act(() => row.opener().click());
+    expect(row.onOpen).toHaveBeenCalledWith("claude");
   });
 
   it("composes the row as icon, label, version and models, then switch", () => {

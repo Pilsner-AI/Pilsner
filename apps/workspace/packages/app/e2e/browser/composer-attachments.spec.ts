@@ -59,6 +59,27 @@ const TEST_JSON = {
 };
 
 test.describe("Composer attachments", () => {
+  test("copies the selected draft image to the browser clipboard", async ({ page, withWorkspace }) => {
+    const workspace = await withWorkspace({ prefix: "copy-draft-image-" });
+    await workspace.navigateTo();
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {
+      origin: new URL(page.url()).origin,
+    });
+    await clickNewChat(page);
+    await expectComposerVisible(page);
+    await attachImageFromMenu(page, TEST_IMAGE);
+    await openImageLightbox(page);
+    await page.getByTestId("attachment-lightbox-copy").click();
+    await expect(page.getByText("Image copied", { exact: true })).toBeVisible();
+    expect(await page.evaluate(async () => {
+      const [item] = await navigator.clipboard.read();
+      const image = await createImageBitmap(await item.getType("image/png"));
+      const size = [image.width, image.height];
+      image.close();
+      return size;
+    })).toEqual([1, 1]);
+  });
+
   test("selected file shows a loading attachment until upload is acknowledged", async ({
     page,
     withWorkspace,

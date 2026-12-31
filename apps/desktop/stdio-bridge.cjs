@@ -25,8 +25,9 @@ function fields(message, ...names) {
     names.every((name) => Object.hasOwn(message, name));
 }
 
-async function startDesktopBridge({ binary, home, listen, onEndpoint, env }) {
-  if (!absolutePath(binary) || (home !== undefined && !absolutePath(home))) {
+async function startDesktopBridge({ binary, home, listen, onEndpoint, env, managedDeployment }) {
+  if (!absolutePath(binary) || (home !== undefined && !absolutePath(home)) ||
+      (managedDeployment !== undefined && (!absolutePath(managedDeployment) || !absolutePath(home)))) {
     throw new Error("Desktop bridge requires absolute executable and home paths.");
   }
   if (listen !== undefined && !localAddress(listen, true)) {
@@ -35,6 +36,7 @@ async function startDesktopBridge({ binary, home, listen, onEndpoint, env }) {
   const args = [
     ...(home === undefined ? [] : ["--home", home]),
     "daemon", "desktop-bridge",
+    ...(managedDeployment === undefined ? [] : ["--managed-deployment", managedDeployment]),
     ...(listen === undefined ? [] : ["--listen", listen]),
   ];
   let child;
@@ -109,7 +111,7 @@ async function startDesktopBridge({ binary, home, listen, onEndpoint, env }) {
           /[^A-Za-z0-9_-]/.test(message.serverId) ||
           !localAddress(message.listen, false) ||
           !Number.isSafeInteger(message.pid) || message.pid < 1 ||
-          typeof message.started !== "boolean") return false;
+          typeof message.started !== "boolean" || (managedDeployment !== undefined && !message.started)) return false;
       clearTimeout(startTimer);
       endpoint = {
         serverId: message.serverId, listen: message.listen,
@@ -124,7 +126,7 @@ async function startDesktopBridge({ binary, home, listen, onEndpoint, env }) {
     const job = pending.get(message.id);
     if (!job) return false;
     if (message.type === "endpoint" && fields(message, "type", "id", "serverId", "listen", "pid")) {
-      if (message.serverId !== endpoint.serverId || !localAddress(message.listen, false) ||
+      if (managedDeployment !== undefined || message.serverId !== endpoint.serverId || !localAddress(message.listen, false) ||
           message.listen === endpoint.listen || !Number.isSafeInteger(message.pid) || message.pid < 1) {
         return false;
       }

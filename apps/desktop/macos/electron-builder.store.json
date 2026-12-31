@@ -1,0 +1,36 @@
+{
+  "appId": "app.pilsner.mac",
+  "productName": "Pilsner",
+  "electronVersion": "44.12.2",
+  "npmRebuild": false,
+  "publish": null,
+  "afterPack": "./macos/verify-store-bundle.cjs",
+  "afterSign": "./macos/verify-signed-store.cjs",
+  "electronFuses": {
+    "runAsNode": false,
+    "enableNodeOptionsEnvironmentVariable": false,
+    "enableNodeCliInspectArguments": false,
+    "onlyLoadAppFromAsar": true,
+    "grantFileProtocolExtraPrivileges": false
+  },
+  "extraMetadata": { "main": "macos/store.cjs" },
+  "files": ["macos/store.cjs", "renderer.cjs"],
+  "extraResources": [{
+    "from": "../workspace/packages/app/dist",
+    "to": "app-dist",
+    "filter": ["**/*", "!**/*.map", "!**/*.node", "!**/*.dylib", "!**/*.so", "!**/*.exe"]
+  }],
+  "mac": {
+    "category": "public.app-category.developer-tools",
+    "icon": "../workspace/packages/desktop/assets/icon.icon",
+    "darkModeSupport": true,
+    "extendInfo": {
+      "NSLocalNetworkUsageDescription": "Connect to Pilsner hosts that you choose on your local network."
+    },
+    "notarize": false
+  },
+  "mas": {
+    "entitlements": "macos/store.entitlements.plist",
+    "entitlementsInherit": "macos/store.helper.entitlements.plist"
+  }
+}

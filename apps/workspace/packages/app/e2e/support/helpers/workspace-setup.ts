@@ -237,7 +237,12 @@ export async function createWorkspaceThroughDaemon(
   }
   if (source) {
     await trustRustFixtureWorkspaces(client, source.id, result.workspace.id);
-    if (result.workspace.setupStatus === "blocked") await client.runWorkspaceSetup(result.workspace.id);
+    // Creation may have returned before the untrusted worktree was marked blocked.
+    const { snapshot } = await client.fetchWorkspaceSetupStatus(result.workspace.id);
+    if (snapshot?.status === "blocked") {
+      const started = await client.runWorkspaceSetup(result.workspace.id);
+      if (started.error) throw new Error(started.error);
+    }
   }
   return {
     id: result.workspace.id,

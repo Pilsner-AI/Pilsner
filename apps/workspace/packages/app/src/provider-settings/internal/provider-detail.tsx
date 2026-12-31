@@ -174,7 +174,7 @@ function ProviderErrorAlert({ label, error }: { label: string; error: string }) 
 
 function EnabledCard({ serverId, entry }: { serverId: string; entry: ProviderEntry }) {
   const { t } = useTranslation();
-  const { setEnabled, togglingProviderId } = useProviderConfigActions(serverId);
+  const { canEdit, setEnabled, togglingProviderId } = useProviderConfigActions(serverId);
   const handleChange = useCallback(
     (enabled: boolean) => setEnabled(entry.provider, enabled),
     [entry.provider, setEnabled],
@@ -186,7 +186,7 @@ function EnabledCard({ serverId, entry }: { serverId: string; entry: ProviderEnt
           label={t("settings.providers.detail.enabled")}
           value={entry.enabled}
           onValueChange={handleChange}
-          disabled={togglingProviderId === entry.provider}
+          disabled={!canEdit || togglingProviderId === entry.provider}
         />
       </SettingsCard>
     </View>

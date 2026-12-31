@@ -1,5 +1,5 @@
 // Modified for Pilsner: desktop assets are selected on the Pilsner download page.
-import { isElectronRuntime } from "@/desktop/host";
+import { getDesktopHost } from "@/desktop/host";
 import { listenToDesktopEvent, type DesktopEventUnlisten } from "@/desktop/electron/events";
 import { invokeDesktopCommand } from "@/desktop/electron/invoke";
 import { isWeb } from "@/constants/platform";
@@ -72,7 +72,9 @@ function toNumberOr(defaultValue: number, value: unknown): number {
 }
 
 export function shouldShowDesktopUpdateSection(): boolean {
-  return isWeb && isElectronRuntime();
+  const host = getDesktopHost();
+  // Older shells with an updater predate the capability flag.
+  return isWeb && typeof host?.invoke === "function" && host.supportsAppUpdates !== false;
 }
 
 export function parseLocalDaemonVersionResult(raw: unknown): LocalDaemonVersionResult {

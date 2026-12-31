@@ -2,7 +2,7 @@ import Plus from "lucide-react-native/icons/plus";
 import Trash2 from "lucide-react-native/icons/trash";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ScrollView, Text, View } from "react-native";
+import { Alert, ScrollView, Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import type { AgentModelDefinition } from "@getpaseo/protocol/agent-types";
 import type { ProviderProfileModel } from "@getpaseo/protocol/provider-config";
@@ -17,7 +17,7 @@ import { IndependentScrollBoundary } from "@/components/ui/independent-scroll-bo
 import { ToolbarButton, paneContentToolbarIconSize } from "@/components/ui/pane-content-toolbar";
 import { SearchField } from "@/components/ui/search-field";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { useDaemonConfig } from "@/hooks/use-daemon-config";
+import { useEditableDaemonConfig } from "@/hooks/use-daemon-config";
 import { useHostFeature } from "@/runtime/host-features";
 import { CODE_SURFACE_DATASET } from "@/styles/code-surface";
 import { settingsStyles } from "@/styles/settings";
@@ -65,9 +65,12 @@ export function ProviderModels({
   const { t } = useTranslation();
   const provider = entry.provider;
   const discovered = refresh !== null;
-  const { config, patchConfig } = useDaemonConfig(serverId);
+  const { config, canEdit, patchConfig } = useEditableDaemonConfig(serverId);
   const [query, setQuery] = useState("");
   const [addSheetOpen, setAddSheetOpen] = useState(false);
+  useEffect(() => {
+    if (!canEdit) setAddSheetOpen(false);
+  }, [canEdit]);
   const [deletingModelId, setDeletingModelId] = useState<string | null>(null);
 
   const additionalModels = useMemo(
@@ -91,7 +94,7 @@ export function ProviderModels({
 
   // COMPAT(providerShownModels): added in v0.18.1, remove gate after 2027-05-28.
   const curationSupported = useHostFeature(serverId, "providerShownModels");
-  const curating = discovered && curationSupported && config !== null;
+  const curating = canEdit && discovered && curationSupported && config !== null;
   const shownEditor = useShownModelsEditor({ provider, config, patchConfig });
   // Shown models list first, but a check never moves a row under the pointer: the order is taken
   // when the page opens, a search ends, or the list is reset, and holds while the user checks.
@@ -119,6 +122,7 @@ export function ProviderModels({
   const handleCloseAddSheet = useCallback(() => setAddSheetOpen(false), []);
   const handleDeleteCustom = useCallback(
     (modelId: string) => {
+      if (!canEdit) return;
       setDeletingModelId(modelId);
       void patchConfig({
         providers: {
@@ -126,11 +130,13 @@ export function ProviderModels({
             additionalModels: additionalModels.filter((model) => model.id !== modelId),
           },
         },
+      }).catch(() => {
+        Alert.alert(t("settings.providers.models.failedToSave"));
       }).finally(() => {
         setDeletingModelId((current) => (current === modelId ? null : current));
       });
     },
-    [additionalModels, patchConfig, provider],
+    [additionalModels, canEdit, patchConfig, provider, t],
   );
 
   const customTrailing = useMemo(
@@ -139,16 +145,18 @@ export function ProviderModels({
         {additionalModels.length > 0 ? (
           <Text style={settingsStyles.sectionHeaderTitle}>{additionalModels.length}</Text>
         ) : null}
-        <Button
-          variant="ghost"
-          leftIcon={Plus}
-          onPress={handleOpenAddSheet}
-          accessibilityLabel={t("settings.providers.models.addModel")}
-          testID="provider-add-model"
-        />
+        {canEdit ? (
+          <Button
+            variant="ghost"
+            leftIcon={Plus}
+            onPress={handleOpenAddSheet}
+            accessibilityLabel={t("settings.providers.models.addModel")}
+            testID="provider-add-model"
+          />
+        ) : null}
       </View>
     ),
-    [additionalModels.length, handleOpenAddSheet, t],
+    [additionalModels.length, canEdit, handleOpenAddSheet, t],
   );
 
   const discoveredTrailing = useMemo(
@@ -196,7 +204,7 @@ export function ProviderModels({
         model={model}
         first={index === 0}
         deleting={deletingModelId === model.id}
-        onDelete={handleDeleteCustom}
+        onDelete={canEdit ? handleDeleteCustom : undefined}
       />
     ));
   }
@@ -247,7 +255,7 @@ export function ProviderModels({
         serverId={serverId}
         provider={provider}
         additionalModels={additionalModels}
-        visible={addSheetOpen}
+        visible={canEdit && addSheetOpen}
         onClose={handleCloseAddSheet}
       />
     </View>
@@ -364,11 +372,11 @@ function CustomModelRow({
   model: ProviderProfileModel;
   first: boolean;
   deleting: boolean;
-  onDelete: (modelId: string) => void;
+  onDelete?: (modelId: string) => void;
 }) {
   const { t } = useTranslation();
   const compact = useIsCompactFormFactor();
-  const handleDelete = useCallback(() => onDelete(model.id), [model.id, onDelete]);
+  const handleDelete = useCallback(() => onDelete?.(model.id), [model.id, onDelete]);
 
   return (
     <View style={[styles.modelRow, !first && settingsStyles.rowBorder]}>
@@ -384,17 +392,19 @@ function CustomModelRow({
         {model.id}
       </Text>
       <View style={styles.modelRowFiller} />
-      <ToolbarButton
-        label={t("settings.providers.models.removeModel", { id: model.id })}
-        onPress={handleDelete}
-        disabled={deleting}
-        compact={compact}
-      >
-        <ThemedTrash
-          size={paneContentToolbarIconSize(compact)}
-          uniProps={destructiveColorMapping}
-        />
-      </ToolbarButton>
+      {onDelete ? (
+        <ToolbarButton
+          label={t("settings.providers.models.removeModel", { id: model.id })}
+          onPress={handleDelete}
+          disabled={deleting}
+          compact={compact}
+        >
+          <ThemedTrash
+            size={paneContentToolbarIconSize(compact)}
+            uniProps={destructiveColorMapping}
+          />
+        </ToolbarButton>
+      ) : null}
     </View>
   );
 }
@@ -413,13 +423,13 @@ function AddCustomModelSheet({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const { patchConfig } = useDaemonConfig(serverId);
+  const { canEdit, patchConfig } = useEditableDaemonConfig(serverId);
   const [input, setInput] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const trimmed = input.trim();
-  const canAdd = trimmed.length > 0 && !additionalModels.some((model) => model.id === trimmed);
+  const canAdd = canEdit && trimmed.length > 0 && !additionalModels.some((model) => model.id === trimmed);
 
   useEffect(() => {
     if (!visible) {

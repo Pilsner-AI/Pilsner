@@ -54,6 +54,7 @@ mod creations;
 mod swarm;
 pub use swarm::{PairedAgentOutcome, PairedAgentReceipt, PairedAgentRequest, PairedAgentStage};
 mod swarm_receipt;
+mod swarm_review;
 pub use creations::CreationClaim;
 mod search;
 mod session_metadata;

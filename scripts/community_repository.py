@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create one reproducible Community root commit without importing private Git history."""
+"""Create one reproducible public source root commit without importing private Git history."""
 import argparse
 import hashlib
 import os
@@ -23,7 +23,7 @@ def tree_entries(data):
         if (mode not in (b"100644", b"100755") or kind != b"blob"
                 or any(c in name for c in "\r\n\t\\")
                 or set(Path(name).parts) & FORBIDDEN or name in entries):
-            raise SystemExit(f"Unexpected Community tree entry: {name!r}")
+            raise SystemExit(f"Unexpected public source tree entry: {name!r}")
         entries[name] = (mode, oid)
     return entries
 
@@ -56,12 +56,12 @@ def prepare(export, output, ref):
         raise SystemExit("Export checksum mismatch")
     version = tomllib.loads((export / "Cargo.toml").read_text())["workspace"]["package"]["version"]
     if not re.fullmatch(r"\d+\.\d+\.\d+(?:-beta\.\d+)?", version):
-        raise SystemExit("Invalid Community release version")
+        raise SystemExit("Invalid public source release version")
     env = {k: os.environ[k] for k in ("PATH", "TMPDIR", "LANG") if k in os.environ}
     env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_ATTR_NOSYSTEM="1")
     for role in ("AUTHOR", "COMMITTER"):
-        env[f"GIT_{role}_NAME"] = "Pilsner Community"
-        env[f"GIT_{role}_EMAIL"] = "pilsner-community@users.noreply.github.com"
+        env[f"GIT_{role}_NAME"] = "pilsner-ai-internal-development[bot]"
+        env[f"GIT_{role}_EMAIL"] = "369487866+pilsner-ai-internal-development[bot]@users.noreply.github.com"
         env[f"GIT_{role}_DATE"] = f"@{stamp} +0000"
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         bare = Path(tmp).resolve() / "community.git"
@@ -79,13 +79,13 @@ def prepare(export, output, ref):
         source[checksum] = (b"100644", isolated("hash-object", "--stdin", data=manifest).strip())
         if source != built:
             raise SystemExit("Staged file bytes or executable modes differ from the allowlisted revision")
-        root = isolated("commit-tree", tree, "-m", f"Pilsner Community {version}").decode().strip()
+        root = isolated("commit-tree", tree, "-m", f"Pilsner {version}").decode().strip()
         isolated("update-ref", "refs/heads/main", root, "")
         if isolated("rev-list", "--all", "--parents").decode().split() != [root]:
-            raise SystemExit("Unexpected parent or reference in Community history")
+            raise SystemExit("Unexpected parent or reference in public source history")
         isolated("fsck", "--strict", "--no-reflogs")
         bare.rename(output)
-    print(f"Community {version}: {root}, tree {tree}, {len(built)} files, no parents")
+    print(f"public source {version}: {root}, tree {tree}, {len(built)} files, no parents")
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -14,6 +14,7 @@ import { startIsolatedHostDaemon } from "./isolated-host-daemon";
 import { buildAgentRoute } from "./mock-agent";
 import type { SeedDaemonClient } from "./seed-client";
 import { createTempGitRepo } from "./workspace";
+import type { AgentBackgroundWorkItemPayload } from "@getpaseo/protocol/messages";
 
 export const reasoningModel = "fixture/reasoning";
 export const plainModel = "fixture/plain";
@@ -22,21 +23,22 @@ export const rewindFileName = "qa.txt";
 export const rewindFileContents = "Native fixture write.\n";
 export const replyText = (model: string) => `Loopback reply from ${model}`;
 
-export function startOpenCodeLoopback({ warmCatalog = true } = {}) {
-  return startNativeLoopback("opencode", warmCatalog);
+export function startOpenCodeLoopback({ warmCatalog = true, nativeBackground = false } = {}) {
+  return startNativeLoopback("opencode", warmCatalog, nativeBackground);
 }
 
 export function startPiLoopback() {
   return startNativeLoopback("pi", false);
 }
 
-async function startNativeLoopback(provider: "opencode" | "pi", warmCatalog: boolean) {
+async function startNativeLoopback(provider: "opencode" | "pi", warmCatalog: boolean, nativeBackground = false) {
   if (process.env.PILSNER_OFFLINE !== "1") throw new Error("Run native fixtures in the offline launcher");
   const binaryEnv = provider === "opencode" ? "OPENCODE_TEST_BINARY" : "PI_TEST_BINARY";
   const command = process.env[binaryEnv];
   if (!command || !path.isAbsolute(command)) throw new Error(`Set ${binaryEnv} to an isolated vendor binary`);
   const root = await mkdtemp(path.join(tmpdir(), `browser-${provider}-`));
   const repo = await createTempGitRepo(`browser-${provider}-checkout-`);
+  let backgroundShellContract: boolean | null = null;
   const requests: Array<{ model: string; reasoning: unknown; prompts: string[] }> = [];
   const backend = createServer(async (request, response) => {
     if (request.method !== "POST" || request.url !== "/v1/chat/completions") {
@@ -67,11 +69,26 @@ async function startNativeLoopback(provider: "opencode" | "pi", warmCatalog: boo
         ? input.messages.filter((m: { role: string; tool_call_id?: string }) =>
             m.role === "tool" && m.tool_call_id?.startsWith("fixture_todos_")).length
         : undefined;
+      const backgroundPrompt = provider === "opencode" ? prompts.at(-1)?.match(/OPENCODE_FIXTURE_BG_(SINGLE|PAIR|HELLO)\b/)?.[1] : undefined;
+      const backgroundShell = input.tools?.find((tool: {
+        function?: { name?: string; parameters?: { properties?: Record<string, unknown> } };
+      }) => tool.function?.name === "shell" && Object.hasOwn(tool.function.parameters?.properties ?? {}, "background"));
+      const backgroundDurations = backgroundPrompt === "PAIR" ? [180, 181] : [120];
+      const backgroundOutputs = input.messages.filter((m: { role: string; tool_call_id?: string }) =>
+        m.role === "tool" && m.tool_call_id?.startsWith("fixture_background_"));
+      if (backgroundPrompt && backgroundPrompt !== "HELLO" && input.tools?.length) {
+        backgroundShellContract = backgroundShellContract === true || Boolean(backgroundShell);
+      }
       const statuses = [
         ["pending", "pending"], ["in_progress", "pending"],
         ["completed", "in_progress"], ["completed", "completed"],
       ];
-      const answer = taskStage === undefined ? replyText(input.model) : "TASKS_COMPLETE";
+      const answer = backgroundPrompt === "HELLO" ? "HELLO"
+        : backgroundPrompt ? backgroundShellContract && backgroundOutputs.length === backgroundDurations.length
+          && backgroundOutputs.every((m: { content: unknown }) =>
+            /running|started|shell[_ ]?id/i.test(JSON.stringify(m.content)) && !/error/i.test(JSON.stringify(m.content)),
+          ) ? "SPAWNED" : "BACKGROUND_TOOL_UNAVAILABLE"
+        : taskStage === undefined ? replyText(input.model) : "TASKS_COMPLETE";
       const packet = { id: "chatcmpl-fixture", model: input.model, created: 0 };
       if (input.stream) {
         response.writeHead(200, { "Content-Type": "text/event-stream" });
@@ -81,7 +98,24 @@ async function startNativeLoopback(provider: "opencode" | "pi", warmCatalog: boo
             choices: [{ index: 0, delta, finish_reason }],
           })}\n\n`,
         );
-        if (provider === "opencode" && taskStage !== undefined && taskStage < statuses.length) {
+        if (backgroundPrompt && backgroundPrompt !== "HELLO" && backgroundShell && backgroundOutputs.length < backgroundDurations.length) {
+          chunk({ role: "assistant", tool_calls: backgroundDurations.slice(backgroundOutputs.length)
+            .map((seconds, index) => {
+              const job = backgroundOutputs.length + index;
+              const command = nativeBackground
+                ? `test -z "$OPENCODE_SERVER_PASSWORD" && printf %s "$$" > .fixture-background-${job}.pid && exec sleep ${seconds}`
+                : `sleep ${seconds}`;
+              return {
+                index, id: `fixture_background_${job}`, type: "function", function: {
+                  name: backgroundShell.function.name,
+                  arguments: JSON.stringify(nativeBackground
+                    ? { command, background: true, persistent: false }
+                    : { command, background: true, description: command }),
+                },
+              };
+            }) }, null);
+          chunk({}, "tool_calls");
+        } else if (provider === "opencode" && taskStage !== undefined && taskStage < statuses.length) {
           const todo = input.tools?.find((tool: { function?: { name?: string } }) =>
             tool.function?.name?.toLowerCase() === "todowrite");
           if (!todo?.function?.name) throw new Error("Native OpenCode TodoWrite unavailable");
@@ -138,6 +172,7 @@ async function startNativeLoopback(provider: "opencode" | "pi", warmCatalog: boo
       model: reasoningModel,
       small_model: plainModel,
       enabled_providers: ["fixture"],
+      ...(nativeBackground ? { permission: "allow" } : {}),
       provider: {
         fixture: {
           npm: "@ai-sdk/openai-compatible",
@@ -167,11 +202,27 @@ async function startNativeLoopback(provider: "opencode" | "pi", warmCatalog: boo
   let route: Awaited<ReturnType<typeof startLoopbackDaemonRoute>> | undefined;
   let daemon: Awaited<ReturnType<typeof startIsolatedHostDaemon>> | undefined;
   let client: Pick<SeedDaemonClient, "close"> | undefined;
+  const backgroundProcess = async (index: number) => {
+    const value = (await readFile(path.join(repo.path, `.fixture-background-${index}.pid`), "utf8")).trim();
+    if (!/^[1-9][0-9]{1,8}$/.test(value)) throw new Error("Invalid synthetic background process ID");
+    try {
+      const stat = await readFile(`/proc/${value}/stat`, "utf8");
+      const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      return fields[0] === "Z" ? null : fields[19];
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+  };
+  const observedProcesses = new Map<number, string>();
   const close = async () => {
     try {
       await route?.close();
       await client?.close();
       await daemon?.close();
+      for (const [index, started] of observedProcesses) {
+        await expect.poll(() => backgroundProcess(index), { timeout: 15_000 }).not.toBe(started);
+      }
     } finally {
       backend.closeAllConnections();
       await new Promise<void>((resolve) => backend.close(() => resolve()));
@@ -180,7 +231,12 @@ async function startNativeLoopback(provider: "opencode" | "pi", warmCatalog: boo
   };
   try {
     if (provider === "opencode") {
-      expect((await runVendor("models", "--verbose")).stdout).toContain(reasoningModel);
+      if (nativeBackground) {
+        expect((await runVendor("--version")).stdout.trim()).toBe("opencode v2.7.0");
+        expect((await runVendor("--standalone", "models")).stdout).toContain(plainModel);
+      } else {
+        expect((await runVendor("models", "--verbose")).stdout).toContain(reasoningModel);
+      }
     } else {
       await mkdir(piDir);
       await writeFile(path.join(piDir, "models.json"), JSON.stringify({
@@ -206,7 +262,11 @@ async function startNativeLoopback(provider: "opencode" | "pi", warmCatalog: boo
               .filter((id) => id !== provider).map((id) => [id, { disabled: true }]),
           ),
           [provider]: provider === "opencode"
-            ? { command, defaultModel: reasoningModel, defaultModeId: "build", probe: true, env: environment }
+            ? {
+                command, defaultModel: nativeBackground ? plainModel : reasoningModel,
+                defaultModeId: "build", probe: !nativeBackground, env: environment,
+                ...(nativeBackground ? { models: [{ id: plainModel, label: "Plain fixture", isDefault: true }] } : {}),
+              }
             : { command, defaultModel: plainModel, env: nativeEnvironment,
                 args: ["--offline", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-themes"],
                 models: [{ id: plainModel, label: "Plain fixture", isDefault: true }] },
@@ -215,6 +275,8 @@ async function startNativeLoopback(provider: "opencode" | "pi", warmCatalog: boo
     });
     daemon = hostDaemon;
     type NativeClient = Omit<SeedDaemonClient, "fetchAgent"> & {
+      listAgentBackgroundWork(agentId: string): Promise<AgentBackgroundWorkItemPayload[]>;
+      stopAgentBackgroundWork(agentId: string, item: AgentBackgroundWorkItemPayload): Promise<void>;
       fetchAgent(options: { agentId: string }): Promise<{ agent: {
         model: string | null;
         thinkingOptionId: string | null;
@@ -264,6 +326,25 @@ async function startNativeLoopback(provider: "opencode" | "pi", warmCatalog: boo
     }
     return {
       requests,
+      async observeBackgroundProcesses(count: number) {
+        for (let index = 0; index < count; index++) {
+          await expect.poll(() => backgroundProcess(index).catch(() => null), { timeout: 10_000 }).not.toBeNull();
+          const started = await backgroundProcess(index);
+          if (!started) throw new Error("Synthetic background process exited before it could be observed");
+          observedProcesses.set(index, started);
+        }
+      },
+      async expectBackgroundProcessStopped(index: number) {
+        const started = observedProcesses.get(index);
+        if (!started) throw new Error("Missing observed synthetic background process");
+        await expect.poll(() => backgroundProcess(index), { timeout: 10_000 }).not.toBe(started);
+      },
+      async expectBackgroundProcessRunning(index: number) {
+        const started = observedProcesses.get(index);
+        if (!started) throw new Error("Missing observed synthetic background process");
+        expect(await backgroundProcess(index)).toBe(started);
+      },
+      getBackgroundShellContract: () => backgroundShellContract,
       cwd: repo.path,
       workspace,
       client: seed,

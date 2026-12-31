@@ -21,8 +21,8 @@ export async function requestPermissionsAsync() {
   return DENIED_NOTIFICATION_PERMISSION;
 }
 
-export async function getExpoPushTokenAsync() {
-  return { data: "" };
+export async function getDevicePushTokenAsync() {
+  return { type: "android", data: "" };
 }
 
 export async function setNotificationChannelAsync() {
@@ -35,8 +35,12 @@ export function addNotificationResponseReceivedListener() {
   return { remove() {} };
 }
 
-export async function getLastNotificationResponseAsync() {
+export function getLastNotificationResponse() {
   return null;
+}
+
+export async function getLastNotificationResponseAsync() {
+  return getLastNotificationResponse();
 }
 
 export function clearLastNotificationResponse(): void {}

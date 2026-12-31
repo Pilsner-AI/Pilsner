@@ -17,7 +17,9 @@ attribution and notices when redistributing the software.
 
 Enterprise management, the official managed host and commercial services are
 proprietary features unlocked by an Enterprise license in the same Pilsner product.
-Their licenses do not modify
+An official host download includes the proprietary runtime executables and
+their notices. The independently buildable public source excludes their source,
+the license issuer, and commercial services. Their licenses do not modify
 upstream terms or the rights granted by any third-party dependency.
 
 Before distributing a particular build, generate a dependency inventory from

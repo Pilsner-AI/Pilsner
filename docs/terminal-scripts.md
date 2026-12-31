@@ -52,6 +52,33 @@ Use the ordinary terminal replay and observe calls for its output. The worker
 rejects a second start for the same workspace and name while its child is
 running. Two workspaces can run the same script name independently.
 
+Use `pilsner script wait NAME TERMINAL_ID --workspace WORKSPACE_ID` after a
+start, or pass `--timeout-ms 0` for an immediate snapshot. `--json` includes
+the exact workspace, script and terminal IDs with a structured result.
+The worker reports `exited` with an exit code or `signaled` with the native
+signal name. A live snapshot reports `pending`; a positive wait of at most
+5,000 ms reports `timeout` if the child is still running. Neither result
+stops it. Use `pilsner terminal capture TERMINAL_ID --workspace WORKSPACE_ID`
+to inspect retained output separately. Both operations check workspace and
+terminal read access.
+
+The daemon advertises `workspaceScriptWait`. The native session exchange
+is `workspace.script.wait.request` / `workspace.script.wait.response`;
+the structured RPC is `script.wait`. The wait accepts `workspaceId`,
+`scriptName`, the exact `terminalId`, and optional `timeoutMs` (default 0).
+The terminal ID is never resolved by prefix or replaced with the latest
+run. `unavailable` distinguishes `notFound` (including a closed or replaced
+run), `waitFailed`, `workerUnavailable`, and `olderWorker`. Wait never
+starts a worker or a script. A caller can reconnect and submit another
+wait for the same terminal on a surviving worker.
+
+On workers supporting exact results, keyed starts retain the original
+terminal ID for ten minutes (up to 512 unexpired receipts per worker).
+Replay with the same workspace, script and operation key cannot launch
+another process within that window, even if the original run has exited.
+The receipts live in the worker and do not survive its loss. An older
+worker keeps the previous start behavior.
+
 `list_scripts` reconciles running and finished runs after daemon reconnect.
 `stop_script` stops the child and retains its PTY replay and exit status.
 The next run with the same name replaces that entry; explicitly closing the

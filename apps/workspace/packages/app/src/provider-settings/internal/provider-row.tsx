@@ -13,6 +13,7 @@ export interface ProviderRowProps {
   enabled: boolean;
   /** The Enabled switch is being saved. */
   toggling: boolean;
+  canEdit?: boolean;
   onOpen: (provider: string) => void;
   onToggle: (provider: string, enabled: boolean) => void;
 }
@@ -28,6 +29,7 @@ export function ProviderRow({
   summary,
   enabled,
   toggling,
+  canEdit = true,
   onOpen,
   onToggle,
 }: ProviderRowProps) {
@@ -45,11 +47,11 @@ export function ProviderRow({
         <Switch
           value={enabled}
           onValueChange={handleToggle}
-          disabled={toggling}
+          disabled={!canEdit || toggling}
           accessibilityLabel={t("settings.providers.enableProvider", { name: label })}
         />
       ) : null,
-    [enabled, handleToggle, hasSwitch, label, t, toggling],
+    [canEdit, enabled, handleToggle, hasSwitch, label, t, toggling],
   );
   return (
     <SettingsDetailRow

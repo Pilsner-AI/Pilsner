@@ -13,7 +13,7 @@ This is an [Expo](https://expo.dev) project created with [`create-expo-app`](htt
 2. Start the app
 
    ```bash
-   npx expo start
+   npm start
    ```
 
 In the output, you'll find options to open the app in a
@@ -21,7 +21,16 @@ In the output, you'll find options to open the app in a
 - [development build](https://docs.expo.dev/develop/development-builds/introduction/)
 - [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
 - [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
+
+Pilsner uses Expo as a local build tool. Use the npm scripts, which turn off
+Expo networking and telemetry. Use local Android and iOS development builds
+for native features. The installed app uses native APNs or FCM tokens only
+when a supporting host is connected; the host sends generic alerts through an
+operator-run Unix socket adapter. An adapter receives the original version 1
+JSON format with `tokens` entries prefixed `apns:` or `fcm:`; the part after
+the prefix is the provider token. The adapter must be configured for the
+correct app identity, APNs environment, or Firebase project. Expo-hosted
+registration and delivery are unavailable.
 
 You can start developing by editing the files inside the **app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
 
@@ -51,4 +60,4 @@ Join our community of developers creating universal apps.
 
 ## Dictation debugging
 
-Set `EXPO_PUBLIC_ENABLE_AUDIO_DEBUG=1` before running `npx expo start` to render the in-app audio debug card. Pair it with the server-side `STT_DEBUG_AUDIO_DIR` flag so every dictation includes a copyable path to the saved raw audio file.
+Set `EXPO_PUBLIC_ENABLE_AUDIO_DEBUG=1` before running `npm start` to render the in-app audio debug card. Pair it with the server-side `STT_DEBUG_AUDIO_DIR` flag so every dictation includes a copyable path to the saved raw audio file.

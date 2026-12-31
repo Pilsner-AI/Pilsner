@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the public site catalog from published Community release metadata."""
+"""Build the public site catalog from published Pilsner release metadata."""
 from pathlib import Path
 import argparse
 import json
@@ -34,7 +34,7 @@ def release_version(release, *, beta):
     if (release.get("draft") is not False or release.get("prerelease") is not beta
             or not release.get("published_at") or not tag.startswith("v")
             or release.get("html_url") != f"{RELEASES}/tag/{tag}"):
-        raise Refusal("expected a published Community release")
+        raise Refusal("expected a published Pilsner release")
     version = Version.parse(tag[1:])
     if bool(version.beta) != beta:
         raise Refusal("release tag and channel do not match")
@@ -63,7 +63,7 @@ def rows(release, version):
 def catalog(get=fetch):
     repo = get("")
     if repo.get("private") is not False or repo.get("full_name") != REPO:
-        raise Refusal("expected the public Community repository")
+        raise Refusal("expected the public Pilsner repository")
     try:
         latest = get("/releases/latest")
     except HTTPError as error:

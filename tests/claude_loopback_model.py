@@ -127,6 +127,7 @@ def reply(document, root, number, tools):
                 "command": "sleep 120", "description": "Run the background fixture",
                 "run_in_background": True,
             }), results
+        assert all(not error for _, error, _ in results), results
         answer = "SPAWNED"
     elif marker == "CLAUDE_FIXTURE_BACKGROUND_DUAL":
         if names.count("Bash") < 2:
@@ -136,6 +137,7 @@ def reply(document, root, number, tools):
                 "command": command, "description": f"Run {command} in the background",
                 "run_in_background": True,
             }), results
+        assert all(not error for _, error, _ in results), results
         answer = "SPAWNED"
     elif marker == "CLAUDE_FIXTURE_MONITOR_DUAL":
         if names.count("Monitor") < 2:
@@ -145,6 +147,7 @@ def reply(document, root, number, tools):
                 "command": "sleep 150", "timeout_ms": 150000, "persistent": False,
                 "description": f"probe monitor {'one' if index == 0 else 'two'}",
             }), results
+        assert all(not error for _, error, _ in results), results
         answer = "SPAWNED"
     elif marker == "CLAUDE_FIXTURE_MONITOR_SINGLE":
         if "Monitor" not in names:
@@ -153,6 +156,7 @@ def reply(document, root, number, tools):
                 "command": "sleep 150", "timeout_ms": 150000, "persistent": False,
                 "description": "Watch the build",
             }), results
+        assert all(not error for _, error, _ in results), results
         answer = "SPAWNED"
     elif marker == "CLAUDE_FIXTURE_HELLO":
         answer = "HELLO"

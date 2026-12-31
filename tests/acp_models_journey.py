@@ -16,6 +16,9 @@ NO_PROBE = "fixture-no-probe"
 ROUTER_MODEL = "anthropic/claude/synthetic"
 MODEL = f"openrouter/{ROUTER_MODEL}"
 PRIVATE = "synthetic-private-selection-detail"
+REPLAY = "fixture transcript replay"
+UNSCOPED = "fixture unscoped chunk"
+FOREIGN = "fixture foreign chunk"
 
 
 def peer(alias, dialect, root):
@@ -34,6 +37,11 @@ def peer(alias, dialect, root):
 
     def reply(request, result):
         emit(id=request["id"], result=result)
+
+    def chunk(text, **scope):
+        emit(method="session/update", params={**scope, "update": {
+            "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text},
+        }})
 
     def selector(key, current, choices):
         return {"id": key, "type": "select", "currentValue": current,
@@ -63,6 +71,8 @@ def peer(alias, dialect, root):
             assert params["cwd"] == os.getcwd() and params["mcpServers"] == []
             if method == "session/load":
                 assert params["sessionId"] == session
+                chunk(REPLAY, sessionId=session)
+                emit(id=4, result={"stopReason": "end_turn"})
             log(method, session=session)
             result = {"sessionId": session, "configOptions": options()}
             if dialect == "goose":
@@ -118,9 +128,10 @@ def peer(alias, dialect, root):
                 assert (selected_provider, selected_model) == ("openrouter", ROUTER_MODEL)
             else:
                 assert selected_mode == ("accept_edits" if legacy else "workspace_session")
-            emit(method="session/update", params={"sessionId": session, "update": {
-                "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"{dialect} answered"},
-            }})
+            if dialect == "goose":
+                chunk(UNSCOPED)
+                chunk(FOREIGN, sessionId="another-session")
+            chunk(f"{dialect} answered {params['prompt'][0]['text']}", sessionId=session)
             reply(request, {"stopReason": "end_turn"})
         elif method == "session/close":
             assert params["sessionId"] == session
@@ -198,6 +209,9 @@ def exercise(binary, root):
         resumed = cli("wait", aid, "--timeout", "30s")
         assert resumed["status"] == "idle" and resumed["sessionId"] == created["sessionId"], resumed
         check_goose(journal(aid)[len(first):], "session/load", "resumed")
+        history = json.dumps(cli("logs", aid, "--filter", "text"))
+        assert "goose answered first" in history and "goose answered resumed" in history, history
+        assert all(marker not in history for marker in (REPLAY, UNSCOPED, FOREIGN)), history
 
         for failure, diagnostic in [
             ("rejected", "Provider rejected Goose provider selection"),

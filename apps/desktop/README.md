@@ -38,11 +38,25 @@ import the upstream Node daemon and are not the Pilsner entry point.
 
 The package builds the renderer with the Electron overlay, then stages the Rust
 CLI, terminal worker, MCP and automation binaries next to the native addon and
-renderer. The installed app's resources include `legal/NOTICE` with the
+renderer. A Linux x86-64 package also requires `pilsner-debug-worker` next to
+the bundled CLI, under `resources/bin`. The installed app's resources
+include `legal/NOTICE` with the
 Pilsner trademark attribution and the accompanying licenses under `legal/`.
 A plain web export does not include the native browser pane. To build
 the renderer on its own, run `npm --prefix apps/desktop run build:renderer`.
 Build on the target OS and architecture.
+
+On a loopback Linux x86-64 host with Bubblewrap, the owner can open a
+`.elf` file in a trusted workspace and select **Debug static Linux
+executable**. The sandbox stops at entry, steps one instruction and
+continues to exit. It reports both instruction addresses, the outcome
+and any console output. This supports static, single-threaded
+executables; it does not attach to a running process or set breakpoints.
+Set `PILSNER_CLANGD_EXECUTABLE` to an absolute clangd path in the
+daemon's environment before starting the host to enable **Inspect symbol
+at cursor** for saved C and C++ source. Each action uses only the
+selected file, so clangd does not read project headers or build settings.
+
 By default the packaged app starts or attaches to the loopback daemon in
 `PILSNER_HOME` (normally `~/.pilsner`). Closing the desktop leaves it running.
 Use `pilsner daemon stop` with the same home to stop it. Set
@@ -113,3 +127,86 @@ closes the app, reopens it against the same process and verifies new live
 updates. It checks unsent draft recovery, isolation between profiles and,
 when packaged, dispatch from the adjacent Rust CLI. It stops the fixture
 daemon on exit.
+
+## Native Windows installer smoke
+
+Run this check in an authorized, offline Windows x64 VM using a clean,
+disposable interactive Windows account and x64 Node 26. Provide the standard
+per-user NSIS Setup and independently recorded SHA-256 values for the
+Setup, `resources/app.asar` and `resources/bin/pilsner.exe`. Keep the Setup filename unchanged.
+Set `--scratch` to an existing local directory inside the guest and
+`--evidence` to a new JSON file.
+
+```powershell
+node apps/desktop/scripts/windows_desktop_smoke.mjs --disposable-guest `
+  --candidate 'D:\Artifacts\Pilsner Setup 0.2.0-beta.3.exe' `
+  --candidate-version '0.2.0-beta.3' --candidate-sha256 '<setup SHA-256>' `
+  --candidate-asar '<unpacked app.asar SHA-256>' --candidate-cli '<pilsner.exe SHA-256>' `
+  --scratch 'D:\Smoke' `
+  --evidence 'D:\Smoke\windows-desktop.json'
+```
+
+The runner installs silently to a new path containing spaces, checks the
+uninstall entry and four bundled Rust executables, opens the actual installed
+renderer, and tests its daemon status IPC and native Node-API projection.
+It uninstalls and checks that the install directory and registration disappear
+while fixture daemon data remains. The report records the fixture directory.
+
+To check passkeys, use a disposable Windows account with a platform
+authenticator. Add `--passkeys` to the native run. In the installed app,
+open **Fixture Workspace > Browser**, choose the local route and enter the
+printed localhost address. Choose **Create fixture passkey**, complete the
+Windows prompt, then choose **Sign in with fixture passkey** and authenticate
+again. Keep the tab open until the check finishes.
+
+The test verifies the signed response and checks that **Verified** appears
+inside the app. Record the Windows Hello prompt separately: an assertion
+alone cannot identify the provider. Use only the disposable account and
+revert the guest after the test. Uninstalling Pilsner does not erase a
+passkey saved by Windows.
+
+To exercise upgrade and rollback, also specify `--baseline`,
+`--baseline-version`, `--baseline-sha256`, `--baseline-asar` and `--baseline-cli`
+for a separate reviewed NSIS Setup using an older storage schema. The runner
+installs the candidate over the baseline, checks the original workspace receipt
+and host identity, then uninstalls it, reinstalls the baseline, and recovers
+the automatic pre-migration backup into a fresh home. Revert the guest snapshot
+after the run, including after failures.
+
+Add `--verify-only` to check the Setup hash without running an installer.
+With `--seven-zip /absolute/path/to/7z`, the same command also reads the
+standard NSIS x64 payload and checks the embedded ASAR and CLI SHA-256
+for each supplied Setup. It uses temporary space in `--scratch` (or the
+system temporary directory) and leaves native checks marked as not run.
+The native smoke does not verify Authenticode, the interactive setup
+screens, or an automatic update feed.
+
+## Enterprise setup
+
+Pilsner works locally without activation. The full desktop distribution
+includes the license and managed host helpers alongside its CLI in
+`resources/bin`. The Mac App Store client connects to a separately running
+host and does not include the local setup launcher.
+
+On a device prepared by your administrator, choose **File > Enterprise
+Setup...**. If prompted, choose the configuration JSON from your
+administrator, review the organization, machine and management address,
+and choose **Import Configuration**. Paste the separate one-use invitation
+into the setup page and choose **Activate machine**. Closing the setup
+window stops its loopback service. When Pilsner confirms the signed license
+and policy allow workspace access, choose **Restart Pilsner** to use the
+managed host. If the policy is pending, ask your administrator to install it.
+
+The configuration and invitation serve different purposes. Pilsner checks
+the configuration against verifier keys installed independently by your
+administrator. It sends the invitation through the local setup page; it is
+not a command-line argument. Keep the invitation private and do not forward
+the local setup listener.
+
+Each desktop profile keeps its managed host and workspace state separate
+from its ordinary local home. A profile prepared for Enterprise uses the
+managed deployment on restart. If setup is incomplete or the signed policy
+no longer allows access at startup, the desktop offers **Open Enterprise Setup** and
+does not start an ordinary host in its place. Administrators can find the
+provisioning and recovery steps in the
+[managed deployment guide](../../docs/enterprise-setup.md).

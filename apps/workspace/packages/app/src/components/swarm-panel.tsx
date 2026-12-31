@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { SwarmScheduleForm, swarmScheduleBinding, swarmScheduleKey } from "./schedules/swarm-schedule-form";
+import { SwarmReviewComparison } from "./swarm-review-comparison";
 import { SwarmApprovalCard } from "./swarm-approval-card";
 import { handoffsUnavailable, PairedSwarmHandoffs } from "./paired-swarm-handoffs";
 import { boundMeasurementGraph, incomingAgentDispatchAttempt, ownerAgentRequestAttempt, ownerMeasurementDispatchAttempt, pairedDestinationLabel, pairedDispatchAttempt, pairedRunOffer } from "./paired-swarm-dispatch";
@@ -41,7 +42,9 @@ export function SwarmPanel({ client, workspaceId, connected, visible, onClose, r
   const [editorDirty, setEditorDirty] = useState(false);
   const [scheduleReview, setScheduleReview] = useState<string | null>(null);
   const source = copySource?.workspaceId === workspaceId ? copySource : null;
-  const [detailState, setDetail] = useState<{ client: DaemonClient; scope: string; epoch: number; detail: SwarmInspect } | null>(null);
+  const [detailState, setDetail] = useState<{
+    client: DaemonClient; scope: string; epoch: number; detail: SwarmInspect; reviewEvidenceUnavailable?: boolean;
+  } | null>(null);
   const [runChoice, setRunChoice] = useState<{ swarmId: string; runId: string } | null>(null);
   const [policyDraft, setPolicyDraft] = useState<{ scope: string; revision?: number; value: SwarmPolicy } | null>(null);
   const [overrideSelection, setOverrideSelection] = useState<string | null>(null);
@@ -268,29 +271,33 @@ export function SwarmPanel({ client, workspaceId, connected, visible, onClose, r
     return !requestedRun || result.runId === undefined || result.runId === requestedRun;
   }, [requestedRun, selectedId, workspaceId, reviewKind]);
 
+  const invalidateReviewEvidence = useCallback((epoch: number) => {
+    if (reviewKind) {
+      setDetail(null);
+      setReviewUnavailable(true);
+      return;
+    }
+    setDetail((previous) => previous?.client === client && previous?.scope === snapshotScope &&
+      previous.epoch === epoch ? { ...previous, reviewEvidenceUnavailable: true } : previous);
+  }, [client, reviewKind, snapshotScope]);
+
   const readDetail = useCallback(async () => {
     if (!client || !canView || !selectedId) return;
     const generation = writeScope.current;
     // A poll that started before a scoped write must not restore a stale review.
-    if (reviewKind) reviewRefresh.current += 1;
+    reviewRefresh.current += 1;
     const result = await client.inspectSwarm(selectedId, undefined, requestedRun).catch((caught: unknown) => {
-      if (reviewKind && generation === writeScope.current) {
-        setDetail(null);
-        setReviewUnavailable(true);
-      }
+      if (generation === writeScope.current) invalidateReviewEvidence(generation);
       throw caught;
     });
     if (generation !== writeScope.current) return;
     if (!matchesDetail(result)) {
-      if (reviewKind) {
-        setDetail(null);
-        setReviewUnavailable(true);
-      }
+      invalidateReviewEvidence(generation);
       return;
     }
     setReviewUnavailable(false);
     setDetail({ client, scope: snapshotScope, epoch: generation, detail: result });
-  }, [client, canView, requestedRun, selectedId, snapshotScope, matchesDetail, reviewKind]);
+  }, [client, canView, requestedRun, selectedId, snapshotScope, matchesDetail, invalidateReviewEvidence]);
 
   useEffect(() => {
     if (!visible || !client || !canView || !selectedId) return;
@@ -301,22 +308,20 @@ export function SwarmPanel({ client, workspaceId, connected, visible, onClose, r
       inspectBusy.current.add(snapshotScope);
       const refreshId = reviewRefresh.current;
       const isCurrent = () => current && generation === writeScope.current &&
-        (!reviewKind || (reviewRefresh.current === refreshId && !writeLock.current));
+        reviewRefresh.current === refreshId && !writeLock.current;
       try {
         const result = await client.inspectSwarm(selectedId, undefined, requestedRun);
         if (!isCurrent()) return;
         if (matchesDetail(result)) {
           setReviewUnavailable(false);
           setDetail({ client, scope: snapshotScope, epoch: generation, detail: result });
-        } else if (reviewKind) {
-          setDetail(null);
-          setReviewUnavailable(true);
+        } else {
+          invalidateReviewEvidence(generation);
         }
       } catch (caught) {
-        if (isCurrent() && reviewKind) {
-          setDetail(null);
-          setReviewUnavailable(true);
-        } else if (isCurrent() && (initial || paired)) {
+        if (!isCurrent()) return;
+        invalidateReviewEvidence(generation);
+        if (!reviewKind && (initial || paired)) {
           setError(caught instanceof Error ? caught.message : "Could not inspect swarm");
           if (paired) {
             setAccess("unavailable");
@@ -331,7 +336,7 @@ export function SwarmPanel({ client, workspaceId, connected, visible, onClose, r
     void refresh(true);
     const timer = setInterval(() => void refresh(false), 2500);
     return () => { current = false; clearInterval(timer); };
-  }, [client, canView, selectedId, requestedRun, snapshotScope, visible, workspaceId, paired, matchesDetail, reviewKind]);
+  }, [client, canView, selectedId, requestedRun, snapshotScope, visible, workspaceId, paired, matchesDetail, reviewKind, invalidateReviewEvidence]);
 
   useEffect(() => {
     setCancelRunId("");
@@ -591,6 +596,8 @@ export function SwarmPanel({ client, workspaceId, connected, visible, onClose, r
                       onDecide={(decision, reason) => decideApproval(approval, decision, reason)} />
                   ))}
                 </> : <>
+                  {visible && !paired ? <SwarmReviewComparison key={JSON.stringify([info?.serverId, snapshotScope, scopedRun.id])}
+                    detail={detail} workspaceId={workspaceId} runId={scopedRun.id} /> : null}
                   {!evidenceSteps.length ? <Text style={styles.notice} accessibilityLiveRegion="polite">No evidence is pending for this Swarm run.</Text> : null}
                   {evidenceSteps.map(({ node, attempt }) => (
                     <SwarmNodeControls key={JSON.stringify([snapshotScope, attempt.id])} node={node} run={scopedRun} detail={detail}
@@ -863,6 +870,10 @@ export function SwarmPanel({ client, workspaceId, connected, visible, onClose, r
               </View> : null}
               {selectedRun && detail ? <View style={styles.subpanel}>
                 <Text style={styles.sectionTitle}>Execution and evidence</Text>
+                {visible && !paired ? detailState?.reviewEvidenceUnavailable
+                  ? <Text style={styles.hint} accessibilityLiveRegion="polite">Reviewer evidence is unavailable until the run can be inspected again.</Text>
+                  : <SwarmReviewComparison key={JSON.stringify([info?.serverId, snapshotScope, selectedRun.id])}
+                    detail={detail} workspaceId={workspaceId} runId={selectedRun.id} /> : null}
                 {detail.policyRevision === undefined ? <Text style={styles.hint}>This host does not report revisioned Swarm controls.</Text> : null}
                 {detail.swarm.nodes.map((node) => {
                   const host = managedHub && node.hubMeasurement && node.pairedMeasurement?.managed && node.hostId

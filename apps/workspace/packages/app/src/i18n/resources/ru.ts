@@ -2074,10 +2074,8 @@ export const ru: TranslationResources = {
         phone: {
           label: "Мобильный",
           title: "Агенты всегда под рукой",
-          description:
-            "Полнофункциональное нативное мобильное приложение позволяет управлять любым компьютером с Pilsner с телефона",
-          appStore: "App Store",
-          googlePlay: "Google Play",
+          description: "Подключитесь к хосту с телефона, чтобы следить за агентами, проверять изменения и отправлять инструкции.",
+          downloads: "Скачать Pilsner",
         },
       },
     },
@@ -3431,6 +3429,7 @@ export const ru: TranslationResources = {
       },
     },
     about: {
+      notices: "Лицензии и уведомления",
       trademarkNotice: "Pilsner — товарный знак MCP Capital LLC.",
       title: "О приложении",
       appVersion: "Версия приложения",
@@ -3675,6 +3674,7 @@ export const ru: TranslationResources = {
       },
     },
     host: {
+      editOnHost: "Измените эту настройку на хосте.",
       password: {
         guidance:
           "Удалите этот хост и добавьте его снова с паролем, который запрашивает этот демон.",

@@ -694,27 +694,33 @@ describe("fake acme integration end-to-end engine contract", () => {
     expect(acme.activeLeases.size).toBe(0);
     expect(runner.cancelled.length).toBe(1);
 
-    // 4. Async agent paused mid-flight -> lease revoked; resumed -> runs cleanly -> sleeps with 0 leases
+    // 4. Pausing revokes leases. Resuming must not start the interrupted attempt again.
     const rPauseTarget = await engine.start({ workflowId: "acme-auth-test" });
     expect(acme.activeLeases.size).toBe(1);
     const rPaused = await engine.pause(rPauseTarget.id);
     expect(rPaused.status).toBe("paused");
     expect(acme.activeLeases.size).toBe(0);
+    const mintedAtPause = acme.mintedLeases.length;
+    const startedAtPause = runner.requests.length;
+    await expect(engine.resume(rPauseTarget.id)).rejects.toThrow("may already have made changes");
+    expect((await engine.getRun(rPauseTarget.id))?.status).toBe("paused");
+    expect(acme.mintedLeases).toHaveLength(mintedAtPause);
+    expect(runner.requests).toHaveLength(startedAtPause);
 
     runner.setHandler(() => ({
       status: "completed",
       output: { outcome: "ok", required_num: 42 },
     }));
-    const rResumed = await engine.resume(rPauseTarget.id);
-    expect(rResumed.status).toBe("waiting");
-    expect(rResumed.currentState).toBe("nap");
+    const sleeping = await engine.start({ workflowId: "acme-auth-test" });
+    expect(sleeping.status).toBe("waiting");
+    expect(sleeping.currentState).toBe("nap");
     expect(acme.activeLeases.size).toBe(0);
 
     // Pause while waiting on sleep -> clock passes -> tick ignores paused -> resume completes!
-    await engine.pause(rPauseTarget.id);
+    await engine.pause(sleeping.id);
     clock.advance(10 * 60_000);
     expect((await engine.tick()).wokenRuns).toHaveLength(0);
-    const rFinished = await engine.resume(rPauseTarget.id);
+    const rFinished = await engine.resume(sleeping.id);
     expect(rFinished.status).toBe("done");
     expect(acme.revokedLeases.length).toBe(acme.mintedLeases.length);
   });

@@ -20,7 +20,7 @@ COPY enterprise/ enterprise/
 COPY enterprise-host/ enterprise-host/
 RUN cargo build --locked --release --manifest-path enterprise-host/Cargo.toml
 
-# Keep the signed runtime layers identical to the Community host. Both
+# Keep the signed runtime layers identical to the standard host. Both
 # builds can reuse them even when only the Rust applications have changed.
 FROM ${DEBIAN_IMAGE} AS common
 RUN if [ -f /etc/apt/sources.list.d/debian.sources ]; then sed -i -e 's|https://deb.debian.org|http://deb.debian.org|g' -e 's|http://deb.debian.org|http://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources; fi \

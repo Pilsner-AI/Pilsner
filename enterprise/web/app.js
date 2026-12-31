@@ -43,7 +43,7 @@ function action(target, handler) {
 
 async function refresh(session) {
   const detail = await request(machine(session) + "/license", {}, session);
-  el("edition").textContent = human(detail.edition);
+  el("edition").textContent = detail.edition === "enterprise" ? "Enterprise" : "No active Enterprise license";
   el("reason").textContent = human(detail.reason);
   el("expiration").textContent = utc(detail.expires_at);
   el("revision").textContent = text(detail.revision);

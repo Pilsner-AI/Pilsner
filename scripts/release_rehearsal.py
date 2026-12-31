@@ -167,8 +167,10 @@ def entries(markdown):
     versions = [item.version for item in result]
     if len(set(versions)) != len(versions) or versions != sorted(versions, key=Version.rank, reverse=True):
         raise Refusal("release entries must be unique and newest first")
-    if sum(version.beta is not None for version in versions) > 1:
-        raise Refusal("keep one current beta entry")
+    # Earlier notes in the active beta series stay readable after an upgrade.
+    # Ordering above determines the current entry; publication selects one beta.
+    if len({version.core for version in versions if version.beta is not None}) > 1:
+        raise Refusal("keep one current beta series")
     return result
 
 

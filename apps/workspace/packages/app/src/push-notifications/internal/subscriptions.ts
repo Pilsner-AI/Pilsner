@@ -1,7 +1,9 @@
+// Modified for Pilsner: negotiate workflow review push per host.
 import { parseServerInfoStatusPayload } from "@getpaseo/protocol/messages";
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   normalizeNotificationPreferences,
+  notificationPreferencesForPushRegistration,
   type NotificationPreferences,
 } from "@getpaseo/protocol/notification-preferences";
 import type { QueryClient } from "@tanstack/react-query";
@@ -12,138 +14,301 @@ import {
   type AppSettings,
   type SettingsDeps,
 } from "@/hooks/use-settings/storage";
-import type { RevokePushNotificationsInput, StartPushNotificationsInput } from "./types";
+import {
+  MAX_HELD_PUSH_TOKENS,
+  type PushTokenService,
+  type RevokePushNotificationsInput,
+  type StartPushNotificationsInput,
+  type TokenResolution,
+} from "./types";
 
-async function defaultResolveToken(serverId: string): Promise<string | null> {
-  const { resolveExpoPushToken } = await import("./expo-token");
-  return resolveExpoPushToken(serverId);
+import { trackPushRegistration } from "./health";
+
+const REGISTRATION_RENEWAL_MS = 12 * 60 * 60 * 1000;
+const activeSubscriptions = new Map<string, () => void>();
+const registrationQueue = new Map<string, Promise<void>>();
+
+function serializeRegistration(serverId: string, task: () => Promise<void>): Promise<void> {
+  const previous = registrationQueue.get(serverId);
+  const job = previous ? previous.catch(() => {}).then(task) : task();
+  registrationQueue.set(serverId, job);
+  return job.finally(() => {
+    if (registrationQueue.get(serverId) === job) registrationQueue.delete(serverId);
+  });
 }
 
 async function loadInitialAppSettings(settingsDeps?: SettingsDeps): Promise<AppSettings> {
-  if (settingsDeps) {
-    return loadAppSettingsFromStoragePure(settingsDeps);
-  }
+  if (settingsDeps) return loadAppSettingsFromStoragePure(settingsDeps);
   const { loadAppSettingsFromStorage } = await import("@/hooks/use-settings");
   return loadAppSettingsFromStorage();
 }
 
 function readCachedPreferences(queryClient: QueryClient): NotificationPreferences | null {
   const cached = queryClient.getQueryData<AppSettings>(APP_SETTINGS_QUERY_KEY);
-  if (!cached) {
-    return null;
-  }
-  return normalizeNotificationPreferences(cached.notifications);
+  return cached ? normalizeNotificationPreferences(cached.notifications) : null;
 }
 
-export function startSubscription(input: StartPushNotificationsInput): () => void {
-  let stopped = false;
-  let token: string | null = null;
-  let lastRegisteredSignature: string | null = null;
-  const queryClient = input.queryClient ?? appQueryClient;
-  const resolveToken = input.resolveToken ?? defaultResolveToken;
+function reportFailure(): void {
+  console.warn("[PushNotifications] Could not update push registration");
+}
 
+export function startSubscription(input: StartPushNotificationsInput, service?: PushTokenService): () => void {
+  const { client, serverId } = input;
+  activeSubscriptions.get(serverId)?.();
+  const queryClient = input.queryClient ?? appQueryClient;
   const initialCached = readCachedPreferences(queryClient);
   let preferences: NotificationPreferences = initialCached ?? DEFAULT_NOTIFICATION_PREFERENCES;
   let preferencesReady = initialCached !== null;
+  let stopped = false;
+  let connected = client.isConnected;
+  let socketEpoch = 0;
+  let resolutionEpoch = 0;
+  let preferenceEpoch = 0;
+  let target: TokenResolution | undefined;
+  let lastRegistration: { token: string; preferences: string; sentAt: number } | undefined;
+  let queuedRefresh: { event?: unknown; canPrompt: boolean } | undefined;
+  let resolving = false;
+  let reconciling = false;
+  let dirty = false;
 
-  const register = (force = false) => {
-    if (stopped || !token || !preferencesReady || !input.client.isConnected) {
+  const health = trackPushRegistration(serverId, connected ? "checking" : "offline", () => {
+    if (!preferencesReady || !preferences.enabled || !connected || !client.isConnected) return;
+    lastRegistration = undefined;
+    refresh();
+  });
+
+  const supportsNativeTokens = () => !service?.requiresNativeHost ||
+    client.getLastServerInfoMessage()?.features?.pilsnerNativePushTokens === true;
+  const supportsRevocation = () => client.getLastServerInfoMessage()?.features?.pushTokenRevocation === true;
+  // COMPAT(pushNotificationPreferences): added in v0.18.0, remove gate after 2027-06-01.
+  const supportsPreferences = () => client.getLastServerInfoMessage()?.features?.pushNotificationPreferences === true;
+  const supportsWorkflowReviewPush = () =>
+    client.getLastServerInfoMessage()?.features?.pilsnerWorkflowReviewPush === true;
+
+  async function reconcile() {
+    const chosen = target;
+    if (!chosen || chosen.kind === "unavailable" || stopped || !connected || !client.isConnected) return;
+    if (chosen.kind === "granted" && !preferencesReady) return;
+    if (chosen.kind === "granted" && !preferences.enabled && !supportsPreferences()) {
+      health.set("not_registered");
       return;
     }
-    // COMPAT(pushNotificationPreferences): added in v0.18.0, remove gate after 2027-06-01.
-    const supportsPreferences =
-      input.client.getLastServerInfoMessage()?.features?.pushNotificationPreferences === true;
-    const signature = supportsPreferences
-      ? `${token}:${JSON.stringify(preferences)}`
-      : `${token}:legacy`;
-    if (!force && signature === lastRegisteredSignature) {
+    const epoch = socketEpoch;
+    const resolution = resolutionEpoch;
+    const preference = preferenceEpoch;
+    const current = () => !stopped && connected && client.isConnected &&
+      socketEpoch === epoch && resolutionEpoch === resolution && preferenceEpoch === preference;
+    const revoke = supportsRevocation();
+    const wirePreferences = supportsPreferences()
+      ? notificationPreferencesForPushRegistration(preferences, supportsWorkflowReviewPush())
+      : undefined;
+    const signature = wirePreferences ? JSON.stringify(wirePreferences) : "legacy";
+    // Do not read storage again for a preference/status event that has no wire effect.
+    if (chosen.kind === "granted" && lastRegistration?.token === chosen.token &&
+        lastRegistration.preferences === signature &&
+        Date.now() - lastRegistration.sentAt < REGISTRATION_RENEWAL_MS) { health.set("sent"); return; }
+    const held = service ? await service.readHeld(serverId) : [];
+    if (!current()) return;
+
+    if (chosen.kind === "denied") {
+      health.set("not_registered");
+      if (!revoke || !held.length) return;
+      const revokeable = supportsNativeTokens() ? held : held.filter(isLegacyHostedToken);
+      for (const token of revokeable) {
+        if (!current()) return;
+        await client.unregisterPushToken(token);
+      }
+      if (current() && revokeable.length) {
+        await service?.writeHeld(serverId, held.filter((token) => !revokeable.includes(token)));
+      }
       return;
     }
-    lastRegisteredSignature = signature;
-    if (supportsPreferences) {
-      input.client.registerPushToken(token, preferences);
-    } else {
-      input.client.registerPushToken(token);
+
+    const token = chosen.token;
+    // The old token must be acknowledged as removed, or proven on the same
+    // legacy socket immediately before the replacement. Rotation is never blind.
+    const otherTokens = held.filter((prior) => prior !== token);
+    let proofs = held;
+    if (revoke && otherTokens.length) {
+      for (const prior of otherTokens) {
+        if (!current()) return;
+        await client.unregisterPushToken(prior);
+      }
+      if (!current()) return;
+      proofs = held.includes(token) ? [token] : [];
     }
-  };
+    const nextProofs = proofs.includes(token) ? proofs : [...proofs, token];
+    if (nextProofs.length > MAX_HELD_PUSH_TOKENS) { health.set("failed"); return; }
+    if (service && nextProofs !== held) {
+      // Registration has no wire ACK. Save its token before sending while
+      // retaining any prior proof that the host did not acknowledge removing.
+      await service.writeHeld(serverId, nextProofs);
+    }
+    if (!current()) return;
+    const send = (value: string) => {
+      if (wirePreferences) client.registerPushToken(value, wirePreferences);
+      else client.registerPushToken(value);
+    };
+    if (!revoke && lastRegistration?.token !== token) {
+      for (const prior of otherTokens) {
+        if (!current()) return;
+        send(prior);
+      }
+    }
+    if (!current()) return;
+    send(token);
+    lastRegistration = { token, preferences: signature, sentAt: Date.now() };
+    health.set("sent");
+  }
+
+  function scheduleReconcile(): void {
+    if (stopped) return;
+    dirty = true;
+    if (reconciling) return;
+    reconciling = true;
+    const work = async () => {
+      try {
+        while (dirty && !stopped) {
+          dirty = false;
+          try {
+            await (service ? serializeRegistration(serverId, reconcile) : reconcile());
+          } catch {
+            if (!stopped) {
+              health.set(connected ? "failed" : "offline");
+              reportFailure();
+            }
+          }
+        }
+      } finally {
+        reconciling = false;
+      }
+    };
+    void work();
+  }
+
+  function refresh(event?: unknown, canPrompt = false): void {
+    if (stopped) return;
+    // Foreground and token changes also invalidate an in-flight resolution;
+    // coalesce them and do not act on the older result.
+    resolutionEpoch += 1;
+    target = undefined;
+    queuedRefresh = { event, canPrompt: canPrompt || queuedRefresh?.canPrompt === true };
+    if (connected) health.set("checking");
+    if (resolving) return;
+    resolving = true;
+    const work = async () => {
+      try {
+        while (queuedRefresh && !stopped) {
+          const next = queuedRefresh;
+          queuedRefresh = undefined;
+          const epoch = resolutionEpoch;
+          try {
+            const result: TokenResolution | undefined = !supportsNativeTokens()
+              ? { kind: "denied" }
+              : input.resolveToken
+              ? await input.resolveToken(serverId).then((token): TokenResolution =>
+                  token ? { kind: "granted", token } : { kind: "denied" })
+              : await service?.resolve(next);
+            if (stopped || epoch !== resolutionEpoch) continue;
+            target = result;
+            if (!result || result.kind === "unavailable") health.set(connected ? "failed" : "offline");
+            else if (result.kind === "denied") health.set(connected ? "not_registered" : "offline");
+            scheduleReconcile();
+          } catch {
+            if (!stopped && epoch === resolutionEpoch) {
+              health.set(connected ? "failed" : "offline");
+              reportFailure();
+            }
+          }
+        }
+      } finally {
+        resolving = false;
+      }
+    };
+    void work();
+  }
+
+  const readFeatures = () =>
+    [supportsPreferences(), supportsRevocation(), supportsNativeTokens(), supportsWorkflowReviewPush()] as const;
+  let features = readFeatures();
+  const unsubscribeConnection = client.subscribeConnectionStatus((state) => {
+    const nextConnected = state.status === "connected";
+    if (nextConnected === connected) return;
+    connected = nextConnected;
+    socketEpoch += 1;
+    lastRegistration = undefined;
+    health.set(connected ? "checking" : "offline");
+    if (connected) {
+      if (service) refresh();
+      else scheduleReconcile();
+    }
+  });
+  const unsubscribeStatus = client.on?.("status", (message) => {
+    if (message.type !== "status" || !parseServerInfoStatusPayload(message.payload)) return;
+    const next = readFeatures();
+    if (features.every((value, i) => value === next[i])) return;
+    const nativeChanged = features[2] !== next[2];
+    features = next;
+    preferenceEpoch += 1;
+    if (nativeChanged) refresh();
+    else scheduleReconcile();
+  });
+  const unsubscribeQueryCache = queryClient.getQueryCache().subscribe((event) => {
+    if (event.query.queryKey[0] !== APP_SETTINGS_QUERY_KEY[0]) return;
+    const cached = readCachedPreferences(queryClient);
+    if (!cached) return;
+    preferences = cached;
+    preferencesReady = true;
+    // Discard a stale opt-in while the device token or revocation is in flight.
+    preferenceEpoch += 1;
+    scheduleReconcile();
+  });
+  const unsubscribeRefresh = service?.subscribe((event) => refresh(event));
+
+  function stop(): void {
+    if (stopped) return;
+    stopped = true;
+    health.close();
+    unsubscribeConnection();
+    unsubscribeStatus?.();
+    unsubscribeQueryCache();
+    unsubscribeRefresh?.();
+    if (activeSubscriptions.get(serverId) === stop) activeSubscriptions.delete(serverId);
+  }
+  activeSubscriptions.set(serverId, stop);
 
   if (!preferencesReady) {
-    void loadInitialAppSettings(input.settingsDeps)
-      .then((loaded) => {
-        if (stopped) return undefined;
-        const latestCached = readCachedPreferences(queryClient);
-        preferences = latestCached ?? normalizeNotificationPreferences(loaded.notifications);
-        preferencesReady = true;
-        register();
-        return undefined;
-      })
-      .catch(() => {
-        if (stopped) return undefined;
-        preferencesReady = true;
-        register();
-        return undefined;
-      });
+    void loadInitialAppSettings(input.settingsDeps).then((loaded) => {
+      if (stopped) return;
+      preferences = readCachedPreferences(queryClient) ?? normalizeNotificationPreferences(loaded.notifications);
+      preferencesReady = true;
+      scheduleReconcile();
+    }).catch(() => {
+      if (stopped) return;
+      preferencesReady = true;
+      scheduleReconcile();
+    });
   }
-
-  void resolveToken(input.serverId)
-    .then((resolved) => {
-      if (stopped) return undefined;
-      token = resolved;
-      register();
-      return undefined;
-    })
-    .catch((error) => console.warn("[PushNotifications] Failed to register push token", error));
-
-  const unsubscribeConnection = input.client.subscribeConnectionStatus((state) => {
-    if (state.status === "connected") {
-      lastRegisteredSignature = null;
-      register(true);
-    } else {
-      lastRegisteredSignature = null;
-    }
-  });
-
-  const unsubscribeStatus =
-    input.client.on?.("status", (message) => {
-      if (message.type === "status" && parseServerInfoStatusPayload(message.payload)) {
-        register();
-      }
-    }) ?? (() => undefined);
-
-  const unsubscribeQueryCache = queryClient.getQueryCache().subscribe((event) => {
-    if (event.query.queryKey[0] !== APP_SETTINGS_QUERY_KEY[0]) {
-      return;
-    }
-    const nextPreferences = readCachedPreferences(queryClient);
-    if (!nextPreferences) {
-      return;
-    }
-    preferences = nextPreferences;
-    preferencesReady = true;
-    register();
-  });
-
-  return () => {
-    stopped = true;
-    unsubscribeConnection();
-    unsubscribeStatus();
-    unsubscribeQueryCache();
-  };
+  refresh();
+  return stop;
 }
 
-export async function revokeSubscription(input: RevokePushNotificationsInput): Promise<void> {
-  const { readCachedExpoPushToken, removeCachedExpoPushToken } = await import("./expo-token");
-  const token = await readCachedExpoPushToken(input.serverId);
-  if (
-    token &&
-    input.client?.isConnected &&
-    input.client.getLastServerInfoMessage()?.features?.pushTokenRevocation === true
-  ) {
-    try {
-      await input.client.unregisterPushToken(token);
-    } catch (error) {
-      console.warn("[PushNotifications] Failed to revoke push token", error);
+const isLegacyHostedToken = (token: string) => /^(?:Expo|Exponent)PushToken\[/.test(token);
+
+export async function revokeSubscription(input: RevokePushNotificationsInput, service: PushTokenService): Promise<void> {
+  const { client, serverId } = input;
+  activeSubscriptions.get(serverId)?.();
+  await serializeRegistration(serverId, async () => {
+    if (!client?.isConnected || client.getLastServerInfoMessage()?.features?.pushTokenRevocation !== true) return;
+    const held = await service.readHeld(serverId);
+    if (!held.length) return;
+    const revokeable = !service.requiresNativeHost ||
+      client.getLastServerInfoMessage()?.features?.pilsnerNativePushTokens === true
+      ? held : held.filter(isLegacyHostedToken);
+    for (const token of revokeable) {
+      if (!client.isConnected) return;
+      await client.unregisterPushToken(token);
     }
-  }
-  await removeCachedExpoPushToken(input.serverId);
+    if (revokeable.length) await service.writeHeld(serverId, held.filter((token) => !revokeable.includes(token)));
+  });
 }

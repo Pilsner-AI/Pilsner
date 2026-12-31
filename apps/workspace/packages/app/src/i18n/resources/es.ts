@@ -2084,10 +2084,8 @@ export const es: TranslationResources = {
         phone: {
           label: "Móvil",
           title: "Lleva tus agentes contigo",
-          description:
-            "La app móvil nativa completa te permite controlar cualquier ordenador con Pilsner desde tu teléfono",
-          appStore: "App Store",
-          googlePlay: "Google Play",
+          description: "Conéctate a tu host desde el móvil para seguir a los agentes, revisar cambios y enviar instrucciones.",
+          downloads: "Descargas de Pilsner",
         },
       },
     },
@@ -3436,6 +3434,7 @@ export const es: TranslationResources = {
       },
     },
     about: {
+      notices: "Licencias y avisos",
       trademarkNotice: "Pilsner es una marca comercial de MCP Capital LLC.",
       title: "Acerca de",
       appVersion: "Versión de la aplicación",
@@ -3679,6 +3678,7 @@ export const es: TranslationResources = {
       },
     },
     host: {
+      editOnHost: "Cambia este ajuste en el host.",
       password: {
         guidance: "Elimina este host y vuelve a añadirlo con la contraseña que pide este daemon.",
       },

@@ -28,7 +28,7 @@ PNG = base64.b64decode(
 )
 
 
-def upload(wire, name):
+def begin_upload(wire, name):
     ident = str(uuid4())
     request = ident.encode("ascii")
     prefix = bytes([len(request)]) + request
@@ -40,6 +40,17 @@ def upload(wire, name):
         "size": len(PNG), "modifiedAt": modified,
     }).encode("utf-8")
     wire._send(2, b"\x10" + prefix + struct.pack("!H", len(metadata)) + metadata)
+    return ident, prefix
+
+
+def upload(wire, name, other=None):
+    ident, prefix = begin_upload(wire, name)
+    if other is not None:
+        wire.send("ping", requestId="begin-barrier")
+        wire.receive("pong", "begin-barrier")
+        other.send("file.upload.cancel", requestId=ident)
+        other.send("ping", requestId="cancel-barrier")
+        other.receive("pong", "cancel-barrier")
     wire._send(2, b"\x11" + prefix + PNG)
     wire._send(2, b"\x12" + prefix)
     reply = wire.receive("file.upload.response", ident, timeout=15)
@@ -130,7 +141,18 @@ def exercise(binary, root):
         private.append(token)
         labels = ("active", "archived", "queued", "backup", "old", "ten-day", "fresh")
         with Wire(endpoint["listen"], token, str(uuid4())) as wire:
-            uploads = {label: upload(wire, f"private-fixture-{label}.png") for label in labels}
+            assert wire.server_info["features"]["fileUploadCancel"]
+            pending = [begin_upload(wire, "canceled.png") for _ in range(4)]
+            for ident, prefix in pending:
+                wire._send(2, b"\x11" + prefix + PNG)
+                wire.send("file.upload.cancel", requestId=ident)
+            with Wire(endpoint["listen"], token, str(uuid4())) as other:
+                uploads = {label: upload(wire, f"private-fixture-{label}.png", other if label == "active" else None)
+                           for label in labels}
+            for _, prefix in pending:
+                wire._send(2, b"\x12" + prefix)
+            wire.send("ping", requestId="late-frame-barrier")
+            wire.receive("pong", "late-frame-barrier", reject_unexpected=("file.upload.response",))
         private.extend(field for desc in uploads.values()
                        for field in (desc["id"], desc["fileName"], desc["path"]))
         for desc in uploads.values():

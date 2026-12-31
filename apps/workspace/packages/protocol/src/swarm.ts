@@ -111,6 +111,8 @@ export type SwarmNode = z.infer<typeof SwarmNodeSchema>;
 export type SwarmRun = z.infer<typeof SwarmRunSchema>;
 export const SwarmAttemptSchema = z.object({
   id: z.string(), runId: z.string(), nodeId: z.string(), attempt: z.number().int().min(1),
+  reviewer: z.object({ agentId: z.string().min(1), provider: z.string().min(1), model: z.string().min(1) }).optional(),
+  reviewerEvidence: z.string().min(1).max(4096).optional(),
   status: z.string(), agentId: z.string().nullable().optional(), failureReason: z.string().nullable().optional(), startedAt: z.string().nullable().optional(), finishedAt: z.string().nullable().optional(),
 });
 export const SwarmPolicySchema = z.object({

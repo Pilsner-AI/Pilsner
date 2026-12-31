@@ -1,9 +1,6 @@
 import { createHostClient } from "@getpaseo/client/node";
 import { expect } from "@playwright/test";
-import { spawn } from "node:child_process";
-import path from "node:path";
-import { once } from "node:events";
-import { killProcessTree } from "../support/helpers/spawn-node";
+import { startSetupRelay } from "../support/helpers/onboarding";
 import { rustHostTicket } from "../support/helpers/rust-host";
 import { test } from "../support/fixtures";
 import { startTailscaleTestDaemon } from "../support/helpers/tailscale-daemon";
@@ -34,27 +31,7 @@ import {
 async function startLocalRelay() {
   const cli = process.env.PILSNER_E2E_BINARY;
   if (!cli) throw new Error("This qualification needs the Rust daemon and relay binaries");
-  const child = spawn(path.join(path.dirname(cli), "pilsner-relay"), ["--listen", "127.0.0.1:0"], {
-    stdio: ["ignore", "ignore", "pipe"],
-  });
-  const abort = new AbortController();
-  const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(5000)]);
-  try {
-    const [chunk] = await Promise.race([
-      once(child.stderr!, "data", { signal }),
-      once(child, "exit", { signal }).then(() => {
-        throw new Error("Local relay failed to start");
-      }),
-    ]);
-    const endpoint = /listening on (127\.0\.0\.1:\d+)/u.exec(String(chunk))?.[1];
-    if (!endpoint) throw new Error("Local relay did not publish its loopback endpoint");
-    return { endpoint, close: () => killProcessTree(child) };
-  } catch (error) {
-    await killProcessTree(child);
-    throw error;
-  } finally {
-    abort.abort();
-  }
+  return startSetupRelay(cli);
 }
 
 async function expectNativeInvitation(page: import("@playwright/test").Page) {
@@ -122,7 +99,7 @@ test("lists authenticated devices and navigates the self-hosted invitation", asy
     await viewer.close();
     await forged.close();
     await daemon.close();
-    await relay.close();
+    await relay.stop();
   }
 });
 
@@ -142,7 +119,7 @@ test("opens relay consent in browser web", async ({ page }) => {
     await expectNativeInvitation(page);
   } finally {
     await daemon.close();
-    await relay.close();
+    await relay.stop();
   }
 });
 

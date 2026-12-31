@@ -17,6 +17,8 @@ import { ACP_PROVIDER_ICON_SVGS } from "@/assets/acp-provider-icons";
 import { ACP_PROVIDER_CATALOG } from "@/data/acp-provider-catalog";
 import { resolveProviderIconName } from "@/components/provider-icon-name";
 
+export const storeProviderIdentities = false;
+
 export interface ProviderIconProps {
   size: number;
   color: string;

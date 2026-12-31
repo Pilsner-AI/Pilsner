@@ -1,4 +1,90 @@
-# Hub calendar scheduling
+# Hub scheduling
+
+## Queue a saved Swarm from Hub
+
+Use a registered worker on a Unix host. Give it access to the Swarm's
+workspace, then [schedule a saved local Swarm](swarms.md#schedule-a-saved-swarm).
+One limit covers the local timer, **Run now**, and all Hub requests. The
+earliest of the schedule expiry and the last allowed start ends pickup.
+
+1. On the host, open the Swarm in **Schedules**. Select **Refresh Hub
+   status**, check the worker and origin, and choose **Copy Swarm Hub
+   target**. The address identifies the fixed workflow. It contains no
+   worker key and grants no access.
+2. In that Hub's console, open **New Swarm trigger**, paste the address,
+   select **Fill Swarm target fields**, and give the trigger a name.
+   Manual requests are available by default. Optionally select a recurring
+   interval (60 seconds to seven days) or an authenticated webhook.
+   **Review Swarm trigger** shows the sources and the exact host, worker,
+   workspace, schedule, policy revision and workflow digest. Publish it.
+3. On the host, refresh Hub status. Select **Review enable pickup** and
+   confirm the trigger name and revision shown in Hub. **Enable Hub Swarm
+   pickup** permits pending requests for that exact revision to start
+   immediately. On managed hosts, this also requires a signed
+   `swarm_hub_dispatch` grant.
+4. For a manual request, select the trigger in **Existing Swarm triggers**,
+   review one request and choose **Queue Swarm request**. If the reply
+   is lost, retry that same request. For a webhook, review and rotate the
+   selected revision's key, then configure the caller with the displayed
+   path and bearer key. The webhook is a signal: its body cannot supply
+   instructions or change the saved workflow.
+5. Check **Activity** for host admission and the Swarm run ID. The same
+   ID appears in the host's invocation log. Follow the actual run and
+   pending decisions in **Swarms**. Admission does not send a prompt,
+   dispatch a child or grant an approval.
+
+Disable pickup from the same detail screen to stop accepting Hub requests
+while leaving the local timer running. Pause or remove the timer to stop
+both. A host restart clears pickup consent. If Hub loses a final report,
+the host can reconcile the existing receipt without a new start, even
+after the final slot has been used. A changed trigger needs a new review,
+and changing a Swarm trigger revision retires its old webhook key.
+
+## Request a Research measurement from Hub
+
+Use a registered worker with access to the measurement workspace. On the
+owning host, create a built-in source-size experiment in **Research**.
+Choose **Schedule experiment** and set a cadence, a run limit (1 to 32)
+and an expiry. Hub requests and timed runs share those limits.
+
+1. In **Schedules**, open the saved experiment, choose **Refresh Hub
+   status**, verify the worker and Hub, and select **Copy Hub target**.
+   This copies routing IDs and the Hub origin. It does not grant access.
+2. On that Hub, open your organization and **New Research trigger**.
+   Paste into **Saved Hub target**, choose **Fill target fields**, and
+   enter a unique name. Choose **Manual dispatch**, a daily time and time
+   zone, or an [approved direct message](../crates/hub/README.md#private-command-inboxes).
+   Review the target and any upcoming occurrences, then choose
+   **Publish Research trigger**. This creates a new trigger without
+   overwriting an existing one.
+3. To request a manual run, select the saved trigger, choose **Review
+   measurement request**, check the saved revision and target, then
+   **Queue measurement**. If the response is lost, retry that same
+   confirmation to recover its receipt. Refresh and review again if the
+   trigger changed.
+4. On the owning host, refresh Hub status and choose **Review enable
+   pickup**. Verify the schedule, worker and limits. **Enable Hub pickup**
+   allows queued requests to start immediately. Check the invocation log
+   for the experiment run, then review its measurement in **Research**.
+
+This control is for local owners on supported Unix hosts. Each change needs
+a fresh review on the same connection. Refresh and review again to disable
+pickup. Disabling pickup leaves the local timer and accepted work alone.
+Pausing the schedule or restarting the host turns off this pickup; resuming
+the timer alone does not enable it. An independently configured connector
+has its own allowlist. A Hub receipt confirms admission, not a successful
+evaluation or a decision to keep the result.
+
+For a [one-use Swarm transfer](swarms.md#use-a-hub-research-transfer),
+use a manual-only trigger and an unused, expiring schedule limited to one
+run. Ordinary worker polling cannot claim these reservations.
+If the Swarm runs on a paired source, enable **Allow paired Hub transfers**
+on the destination during pickup review. This requires an Interact pairing,
+workspace Editor or Admin access, and a fixed commit. It is off by default.
+The timer, ordinary Hub deliveries and the paired transfer share the same
+one-run limit. A host restart clears pickup permission for new work.
+
+## Calendar rules
 
 Put `recurrence` under `on.schedule.tick` in a Hub trigger. The local start
 anchors the interval and supplies omitted calendar and clock fields. It does

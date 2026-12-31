@@ -5,6 +5,7 @@ productName: Pilsner
 electronVersion: 44.12.2
 npmRebuild: false
 beforePack: ./scripts/build-editor-targets.cjs
+afterPack: ./scripts/package-debug-worker.cjs
 publish: null
 protocols:
   - name: Pilsner application link
@@ -18,10 +19,12 @@ files:
   - native-entry.cjs
   - ssh-transport.cjs
   - launch.cjs
+  - enterprise-setup.cjs
   - app-log.cjs
   - browser.cjs
   - browser-passkeys.cjs
   - browser-passkey-picker.cjs
+  - mac-touch-id.cjs
   - browser-proxy.cjs
   - dist/editor-targets.cjs
   - dist/browser-features.cjs
@@ -35,7 +38,11 @@ files:
   - stdio-bridge.cjs
   - window-state.cjs
 mac:
-  icon: ../workspace/packages/desktop/assets/icon.icns
+  icon: ../workspace/packages/desktop/assets/icon.icon
+  category: public.app-category.developer-tools
+  darkModeSupport: true
+  extendInfo:
+    NSLocalNetworkUsageDescription: Connect to Pilsner hosts that you choose on your local network.
 win:
   icon: ../workspace/packages/desktop/assets/icon.ico
   legalTrademarks: Pilsner is a trademark of MCP Capital LLC.

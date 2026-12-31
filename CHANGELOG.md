@@ -1,6 +1,22 @@
 # Pilsner
 
-Beta downloads are prereleases until the Community qualification record is complete.
+Beta downloads are prereleases.
+
+## 0.2.0-beta.6 - 2026-12-31
+
+- Use one Pilsner installation for local work and licensed Enterprise hosts
+- Check an Enterprise license with the installed tools and use the same host package for a managed deployment
+
+### Improved
+
+- Open Enterprise Setup from the direct desktop app, confirm the organization and machine, and activate with a one-use invitation
+- Keep local work available without a Pilsner account or license
+
+### Fixed
+
+- Refuse a managed desktop connection if its license or policy is no longer valid, without switching to local owner access
+- Restore secure Relay connections in independently built mobile clients
+- Fix a Windows build error in Swarm measurement dispatch
 
 ## 0.2.0-beta.5 - 2026-12-31
 

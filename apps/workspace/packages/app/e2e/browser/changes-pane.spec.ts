@@ -724,6 +724,27 @@ test("Changes shows no base on a checkout that is not a Paseo worktree", async (
   await expect(page.getByTestId("workspace-base-branch-trigger")).toHaveCount(0);
 });
 
+test("desktop Changes offers repository actions without starting a Git operation", async ({ page }) => {
+  const workspace = await createWorkspaceWithMountedTabDiff();
+  await openWorkspaceChanges(page, workspace);
+  const before = execFileSync("git", ["status", "--porcelain=v1"], {
+    cwd: workspace.repoPath,
+    encoding: "utf8",
+  });
+  const header = page.getByTestId("changes-repository-header").filter({ visible: true });
+  const actions = header.getByTestId("changes-actions-menu-trigger");
+  await actions.focus();
+  await page.keyboard.press("Enter");
+  const menu = page.getByTestId("changes-primary-cta-menu");
+  await expect(menu.getByTestId("changes-menu-commit")).toBeVisible();
+  await expect(menu.getByTestId("changes-menu-push")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  expect(
+    execFileSync("git", ["status", "--porcelain=v1"], { cwd: workspace.repoPath, encoding: "utf8" }),
+  ).toBe(before);
+});
+
 test("Changes keeps a manual comparison when checkout dirtiness changes", async ({ page }) => {
   const workspace = await createWorkspaceWithMountedTabDiff();
   await openWorkspaceChanges(page, workspace);

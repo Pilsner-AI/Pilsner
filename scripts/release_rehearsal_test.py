@@ -26,6 +26,16 @@ DAY = date(2026, 12, 26)
 
 
 class ReleaseScenario(unittest.TestCase):
+    def test_preserve_ordered_notes_for_one_beta_series(self):
+        latest = "## 1.5.0-beta.10 - 2026-12-31\n\n- Newest\n"
+        previous = "## 1.5.0-beta.9 - 2026-12-30\n\n- Previous\n"
+        self.assertEqual([str(item.version) for item in entries(latest + previous)],
+                         ["1.5.0-beta.10", "1.5.0-beta.9"])
+        for invalid in (previous + latest, latest + latest,
+                        latest + previous.replace("1.5.0-", "1.4.0-")):
+            with self.assertRaises(Refusal):
+                entries(invalid)
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory(prefix="pilsner-release-rehearsal-")
         self.addCleanup(self.directory.cleanup)

@@ -1,6 +1,6 @@
 const { app, BrowserWindow, clipboard, Menu } = require("electron");
 
-function installMenu(ipcMain, { openWindow, activeBrowser, trustedFrame }) {
+function installMenu(ipcMain, { openWindow, openEnterpriseSetup, activeBrowser, trustedFrame }) {
   const capturing = new WeakSet();
   let lastFocused;
   const focused = () => BrowserWindow.getFocusedWindow() ??
@@ -25,8 +25,12 @@ function installMenu(ipcMain, { openWindow, activeBrowser, trustedFrame }) {
     });
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       ...(isMac ? [{ role: "appMenu" }] : []),
-      { label: "File", submenu: [
+      { label: isMac ? "File" : "&File", submenu: [
         { label: "New Window", id: "new-window", accelerator: "CmdOrCtrl+Shift+N", click: openWindow },
+        ...(openEnterpriseSetup ? [
+          { label: "Enterprise Setup...", id: "enterprise-setup", accelerator: "CmdOrCtrl+Alt+E",
+            enabled, click: openEnterpriseSetup },
+        ] : []),
         { role: "close" },
       ] },
       { role: "editMenu" },

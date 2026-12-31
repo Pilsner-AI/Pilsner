@@ -342,7 +342,7 @@ provider latency or application performance against Paseo.
 
 ## Fresh and reused daemon homes
 
-The 2026-12-15 Linux diagnostic used the optimized CLI from Community export
+The 2026-12-15 Linux diagnostic used the optimized CLI from public source export
 `d9e4d4f` and the two frozen source workers on an i5-14600K with Node 22.23.3.
 Six rotating trials per program measured first authentication, shutdown and
 restart on the same home. The benchmark verified the host identity across

@@ -8,7 +8,7 @@ const FDROID_ABI_VERSION_CODE_SUFFIXES = {
   x86_64: 4,
 };
 
-function getNativeReleaseVersion(version) {
+function getNativeReleaseVersion(version, iosRevision, androidRevision) {
   const match = versionPattern.exec(version);
   if (!match) {
     throw new Error(`Cannot derive native release version from unsupported version: ${version}`);
@@ -28,26 +28,34 @@ function getNativeReleaseVersion(version) {
   }
 
   const slot = betaNumber ?? stableBuildSlot;
-  // Reserve the last digit for ABI splits even on universal builds.
+  // Preserve slots 1-4 for F-Droid splits and 5-9 for production beta rebuilds.
   const core = major * 10_000 + minor * 100 + patch;
-  const versionCode = (core * 1_000 + slot) * 10;
+  if (androidRevision !== undefined && (betaNumber === null ||
+    typeof androidRevision !== "string" || !/^[1-5]$/.test(androidRevision))) {
+    throw new Error("An Android rebuild requires a beta and a revision from 1 to 5");
+  }
+  const baseVersionCode = (core * 1_000 + slot) * 10;
   if (
-    !Number.isSafeInteger(versionCode) ||
+    !Number.isSafeInteger(baseVersionCode) ||
     core <= 0 ||
-    versionCode + 9 > 2_100_000_000
+    baseVersionCode + 9 > 2_100_000_000
   ) {
-    throw new Error(`Derived Android versionCode is out of range: ${versionCode}`);
+    throw new Error(`Derived Android versionCode is out of range: ${baseVersionCode}`);
   }
 
   const iosBuildNumber = (major * 1_000_000 + minor * 1_000 + patch) * 1_000 + slot;
   if (!Number.isSafeInteger(iosBuildNumber)) {
     throw new Error(`Derived iOS buildNumber is out of range: ${iosBuildNumber}`);
   }
+  // Rebuilds of one beta must sort below the next beta and the stable slot.
+  if (iosRevision !== undefined && (betaNumber === null || !/^[1-9]\d?$/.test(iosRevision))) {
+    throw new Error("An iOS rebuild requires a beta and a revision from 1 to 99");
+  }
 
   return {
     appVersion: `${major}.${minor}.${patch}`,
-    androidVersionCode: versionCode,
-    iosBuildNumber: String(iosBuildNumber),
+    androidVersionCode: baseVersionCode + (androidRevision === undefined ? 0 : 4 + Number(androidRevision)),
+    iosBuildNumber: iosRevision === undefined ? String(iosBuildNumber) : `${iosBuildNumber}.${iosRevision}`,
   };
 }
 

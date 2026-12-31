@@ -3396,7 +3396,7 @@ export function HostRuntimeStoreProvider({
   return createElement(HostRuntimeStoreContext.Provider, { value: store }, children);
 }
 
-function useHostRuntimeStore(): HostRuntimeStore {
+export function useHostRuntimeStore(): HostRuntimeStore {
   return useContext(HostRuntimeStoreContext) ?? getHostRuntimeStore();
 }
 

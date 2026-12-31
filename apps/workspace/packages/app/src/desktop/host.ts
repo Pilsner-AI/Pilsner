@@ -264,6 +264,7 @@ export interface DesktopInvokeBridge {
 
 export interface DesktopHostBridge {
   platform?: string;
+  supportsAppUpdates?: boolean;
   deviceName?: string;
   osVersion?: string;
   windowChromeMode?: string;

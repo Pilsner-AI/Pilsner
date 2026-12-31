@@ -1,13 +1,10 @@
 const { execFileSync } = require("node:child_process");
 const { copyFileSync, mkdirSync } = require("node:fs");
 const path = require("node:path");
+const { cargoTarget, releaseDir } = require("./cargo-target.cjs");
 
 const workspace = path.resolve(__dirname, "../../..");
-const args = process.argv.slice(2);
-if (args.length && (args.length !== 2 || args[0] !== "--target")) {
-  throw new Error("Usage: build-engine.cjs [--target Rust-target]");
-}
-const target = args[1];
+const target = cargoTarget(process.argv.slice(2), process.env.CARGO_BUILD_TARGET);
 const platform = target
   ? target.includes("windows")
     ? "win32"
@@ -24,7 +21,7 @@ const file =
 const options = { cwd: workspace, encoding: "utf8" };
 execFileSync(
   "cargo",
-  ["build", "--locked", "--release", "-p", "pilsner-client-ffi", ...args],
+  ["build", "--locked", "--release", "-p", "pilsner-client-ffi", ...(target ? ["--target", target] : [])],
   { ...options, stdio: "inherit" }
 );
 const { target_directory: output } = JSON.parse(
@@ -37,6 +34,6 @@ const { target_directory: output } = JSON.parse(
 const resources = path.resolve(__dirname, "../resources");
 mkdirSync(resources, { recursive: true });
 copyFileSync(
-  path.join(output, ...(target ? [target] : []), "release", file),
+  path.join(releaseDir(output, target), file),
   path.join(resources, "pilsner-client-engine.node")
 );

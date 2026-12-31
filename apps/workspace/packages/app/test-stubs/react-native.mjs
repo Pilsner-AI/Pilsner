@@ -12,3 +12,10 @@ export const ToastAndroid = {
   show() {},
   showWithGravity() {},
 };
+
+
+// Native commands have no effect in the browser; native component tests can
+// replace this function to inspect calls and event counts.
+export function codegenNativeCommands({ supportedCommands }) {
+  return Object.fromEntries(supportedCommands.map(command => [command, () => {}]));
+}

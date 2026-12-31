@@ -1,4 +1,4 @@
-// Modified for Pilsner: show the trademark attribution in About.
+// Modified for Pilsner: show the trademark and bundled notices in About.
 import { useSettingsContentPresented } from "@/navigation/settings-presentation";
 import { registerRouteLeaveGuard } from "@/navigation/route-leave-guard";
 import { AppearanceText as Text } from "@/appearance/text";
@@ -84,6 +84,7 @@ import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-moda
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { CommunityLinks } from "@/components/community-links";
+import { SoftwareNoticesRow } from "@/screens/settings/software-notices";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { DesktopPermissionsSection } from "@/desktop/components/desktop-permissions-section";
@@ -584,6 +585,7 @@ function AboutSection({ appVersionText, isDesktopApp, diagnostics }: AboutSectio
             <Text style={styles.aboutValue}>{appVersionText}</Text>
           </SettingsRow>
           <WhatsNewRow />
+          <SoftwareNoticesRow />
           {isDesktopApp ? <DesktopAppUpdateRow /> : null}
         </SettingsCard>
         <Text style={styles.trademarkNotice}>{t("settings.about.trademarkNotice")}</Text>

@@ -2064,10 +2064,8 @@ export const en = {
         phone: {
           label: "Mobile",
           title: "Take your agents with you",
-          description:
-            "The fully featured native mobile app allows you to control any Pilsner computer from your phone",
-          appStore: "App Store",
-          googlePlay: "Google Play",
+          description: "Connect to your host from a phone to follow agents, review changes, and send instructions.",
+          downloads: "Pilsner downloads",
         },
       },
     },
@@ -3559,6 +3557,7 @@ export const en = {
       },
     },
     about: {
+      notices: "Licenses and notices",
       trademarkNotice: "Pilsner is a trademark of MCP Capital LLC.",
       title: "About",
       appVersion: "App version",
@@ -3798,6 +3797,7 @@ export const en = {
       },
     },
     host: {
+      editOnHost: "Change this setting on the host.",
       password: {
         guidance: "Remove this host and add it again with the password this daemon asks for.",
       },

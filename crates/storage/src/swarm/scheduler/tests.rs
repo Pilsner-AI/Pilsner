@@ -1170,6 +1170,228 @@ fn approval_nodes_require_a_vote_and_never_wait_for_a_worker() -> Result<()> {
     Ok(())
 }
 
+struct ReviewFixture {
+    _dir: tempfile::TempDir,
+    store: Store,
+    graph: SwarmDefinition,
+    initial: SwarmRun,
+    attempt: SwarmAttempt,
+    worker: String,
+    turn: String,
+}
+
+fn start_review(adapter: &str) -> Result<ReviewFixture> {
+    let (dir, mut store, mut graph) = before()?;
+    let mut review = target("review", &[]);
+    review.kind = SwarmNodeKind::Review;
+    review.agent_id = Some("one".into());
+    review.provider = Some("mock".into());
+    review.prompt = Some("Verify the release notes".into());
+    graph.nodes = vec![review];
+    store.0.execute("INSERT INTO agents(id,workspace_id,provider,model,title,status,background) VALUES ('one',?1,'mock','original','Review','idle',0)", [&graph.workspace_id])?;
+    store.create_swarm(&graph)?;
+    store.update_swarm_policy(
+        &graph.id,
+        &SwarmPolicy {
+            provider_allowlist: vec!["mock".into()],
+            ..Default::default()
+        },
+        1,
+        &actor("admin", CollaborationRole::Admin),
+        NOW,
+    )?;
+    let initial = store.start_swarm(&graph.id, &operator(), "run", 2, NOW)?;
+    let attempt = last(&store, &initial, "review")?;
+    let claim = claim_for(&initial, &attempt, 2, 0);
+    store
+        .claim_swarm_attempt(&initial.id, &claim, NOW)?
+        .unwrap();
+    let key = format!("swarm-agent-v1:{}", attempt.id);
+    let (turn, _) = store.enqueue_swarm_turn("one", &key, "Verify the release notes")?;
+    store.claim_swarm_turn("one", &turn, adapter)?.unwrap();
+    store.record("one", "turn_started", json!({"turnId":turn}))?;
+    Ok(ReviewFixture {
+        _dir: dir,
+        store,
+        graph,
+        initial,
+        attempt,
+        worker: claim.worker_id,
+        turn,
+    })
+}
+
+#[test]
+fn review_requires_the_final_visible_answer_not_combined_progress() -> Result<()> {
+    for adapter in ["codex", "claude", "pi", "omp"] {
+        for stream_last in [true, false] {
+            let ReviewFixture {
+                _dir,
+                mut store,
+                graph,
+                initial,
+                attempt,
+                worker,
+                turn,
+            } = start_review(adapter)?;
+            for (index, reply) in ["Checking the source.", "    Confirmed.\n"]
+                .into_iter()
+                .enumerate()
+            {
+                if index == 0 || stream_last {
+                    store.record("one", "text_delta", json!({"turnId": turn, "text": reply}))?;
+                }
+                let (kind, payload) = match adapter {
+                    "codex" => (
+                        "item/completed",
+                        json!({"params":{"item":{"id":index,"type":"agentMessage","text":reply}}}),
+                    ),
+                    _ => (
+                        if adapter == "claude" {
+                            "assistant"
+                        } else {
+                            "message_end"
+                        },
+                        json!({"message":{"role":"assistant","content":[{"type":"text","text":reply}]}}),
+                    ),
+                };
+                store.record(
+                    "one",
+                    "native",
+                    json!({"turnId":turn, "kind":kind, "payload":payload}),
+                )?;
+            }
+            store.record(
+                "one",
+                "completed",
+                json!({"turnId":turn,"metrics":[{"label":"Model","value":"original"}]}),
+            )?;
+            store.finish_swarm_attempt(&attempt.id, 2, &worker, &completed(true, 0), NOW)?;
+            let report = store.local_swarm_review(
+                &graph.workspace_id,
+                &initial.id,
+                "review",
+                &attempt.id,
+                "one",
+            )?;
+            assert_eq!(
+                report.as_ref().map(|(_, text)| text.as_str()),
+                stream_last.then_some("    Confirmed.\n"),
+                "{adapter}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn local_review_is_bound_to_the_actual_turn_and_not_the_mutable_agent() -> Result<()> {
+    let ReviewFixture {
+        _dir: dir,
+        mut store,
+        graph,
+        initial,
+        attempt,
+        worker,
+        turn,
+    } = start_review("mock")?;
+    store.record(
+        "one",
+        "reasoning_delta",
+        json!({"turnId":turn,"text":"private chain"}),
+    )?;
+    let output = store.record(
+        "one",
+        "text_delta",
+        json!({"turnId":turn,"text":"README.md:12 matches. pass"}),
+    )?;
+    store.record(
+        "one",
+        "text_delta",
+        json!({"turnId":turn,"text":"word=private-value"}),
+    )?;
+    store.record(
+        "one",
+        "completed",
+        json!({"turnId":turn,"metrics":[{"label":"Model","value":"original"}]}),
+    )?;
+    let read = |db: &Store| {
+        db.local_swarm_review(
+            &graph.workspace_id,
+            &initial.id,
+            "review",
+            &attempt.id,
+            "one",
+        )
+    };
+    assert!(read(&store)?.is_none());
+    store.finish_swarm_attempt(&attempt.id, 2, &worker, &completed(true, 0), NOW)?;
+    store
+        .0
+        .execute("UPDATE agents SET model='different' WHERE id='one'", [])?;
+    drop(store);
+    let store = Store::open(&dir.path().join("host.db"))?;
+    assert!(read(&store)?.is_none(), "secret split across events");
+    let replace_first = |text: &str| -> Result<()> {
+        store.0.execute(
+            "UPDATE timeline SET data=json_set(data,'$.text',?2) WHERE seq=?1 AND agent_id='one'",
+            params![output.seq, text],
+        )?;
+        Ok(())
+    };
+    replace_first("README.md:12 matches.\n    Code: ")?;
+    let (identity, report) = read(&store)?.expect("exact report");
+    assert_eq!(identity.model, "original");
+    assert_eq!(
+        report,
+        "README.md:12 matches.\n    Code: word=private-value"
+    );
+    for unsafe_text in [
+        "{\"access_token\": \"sensitive\"}",
+        "Authorization: Bearer sample",
+        "a\0b",
+    ] {
+        replace_first(unsafe_text)?;
+        assert!(read(&store)?.is_none());
+    }
+    replace_first("First line.\n")?;
+    let metrics = |values: Value| -> Result<()> {
+        store.0.execute(
+            "UPDATE timeline SET data=json_set(data,'$.metrics',json(?1)) WHERE agent_id='one' AND kind='completed'",
+            [values.to_string()],
+        )?;
+        Ok(())
+    };
+    metrics(json!([]))?;
+    assert!(read(&store)?.is_none());
+    let model = json!({"label":"Model", "value":"original"});
+    metrics(json!([model, model]))?;
+    assert!(read(&store)?.is_none());
+    metrics(json!([model]))?;
+    assert!(read(&store)?.is_some());
+    assert!(
+        store
+            .local_swarm_review("other", &initial.id, "review", &attempt.id, "one")?
+            .is_none()
+    );
+    assert!(
+        store
+            .local_swarm_review(&graph.workspace_id, &initial.id, "review", "other", "one")?
+            .is_none()
+    );
+    store.0.execute(
+        "UPDATE timeline SET data=json_set(data,'$.text',?2) WHERE seq=?1 AND agent_id='one'",
+        params![output.seq, "x".repeat(4097)],
+    )?;
+    assert!(read(&store)?.is_none());
+    store.0.execute(
+        "UPDATE timeline SET retired_by=99 WHERE agent_id='one' AND seq=?1",
+        [output.seq],
+    )?;
+    assert!(read(&store)?.is_none());
+    Ok(())
+}
+
 #[test]
 fn restart_settles_exact_agent_receipts_and_never_replays() -> Result<()> {
     let (dir, mut store, mut graph) = before()?;
@@ -1216,7 +1438,7 @@ fn restart_settles_exact_agent_receipts_and_never_replays() -> Result<()> {
         if name == "pending" {
             pending = Some(message);
         } else {
-            store.claim_swarm_turn(name, &message)?.unwrap();
+            store.claim_swarm_turn(name, &message, "mock")?.unwrap();
             if name == "completed" {
                 store.record(name, "completed", json!({}))?;
             }
