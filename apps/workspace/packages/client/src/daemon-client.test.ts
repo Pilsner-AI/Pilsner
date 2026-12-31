@@ -10048,6 +10048,35 @@ test("uploadFile started while connecting waits for the connection and uploads",
   await expect(upload).resolves.toEqual({ requestId: "req-upload-connecting", file, error: null });
 });
 
+test("uploadFile refuses unsupported types and disguised video without any wire frame", async () => {
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test", clientId: "upload-type-check", logger: createMockLogger(),
+    reconnect: { enabled: false }, transportFactory: () => mock.transport,
+  });
+  clients.push(client);
+  const connecting = client.connect();
+  mock.triggerOpen();
+  await connecting;
+  const before = mock.sent.length;
+  const sample = new Uint8Array([0, 0, 0, 12, 102, 116, 121, 112, 105, 115, 111, 109]);
+  for (const [fileName, mimeType] of [
+    ["clip", "application/mp4"], ["clip.mov", ""], ["clip.bin", "application/octet-stream"],
+    ["renamed.txt", "application/octet-stream"],
+  ] as const) {
+    await expect(client.uploadFile({ fileName, mimeType, bytes: sample })).rejects.toThrow();
+  }
+  for (const length of [0, 512 * 1024 + 1]) {
+    await expect(client.uploadFile({
+      fileName: "notes.md", mimeType: "text/markdown", bytes: new Uint8Array(length),
+    })).rejects.toThrow(length ? "512 KiB" : "not empty");
+  }
+  await expect(client.uploadFile({
+    fileName: "preview.png", mimeType: "image/png", bytes: new Uint8Array(5 * 1024 * 1024 + 1),
+  })).rejects.toThrow("5 MiB");
+  expect(mock.sent).toHaveLength(before);
+});
+
 test("uploadFile stops sending chunks when the connection closes between sends", async () => {
   const mock = createMockTransport();
   const client = new DaemonClient({
@@ -10062,8 +10091,8 @@ test("uploadFile stops sending chunks when the connection closes between sends",
   mock.triggerOpen();
   await connection;
   const upload = client.uploadFile({
-    fileName: "test.bin",
-    mimeType: "application/octet-stream",
+    fileName: "test.png",
+    mimeType: "image/png",
     bytes: new Uint8Array(1024 * 1024),
   });
   const rejection = expect(upload).rejects.toThrow();
@@ -10098,8 +10127,8 @@ test.each([false, true])("uploadFile stops before FileEnd and releases a support
   const controller = new AbortController();
   const report = vi.fn(() => controller.abort());
   await expect(client.uploadFile({
-    fileName: "test.bin",
-    mimeType: "application/octet-stream",
+    fileName: "test.png",
+    mimeType: "image/png",
     bytes: new Uint8Array(128),
     chunkSize: 64,
     signal: controller.signal,
@@ -11903,8 +11932,8 @@ test.each([FileTransferOpcode.FileBegin, FileTransferOpcode.FileChunk, FileTrans
     blocked = true;
     const first = client.sendHostFrame("route", new Uint8Array([1]));
     const upload = client.uploadFile({
-      fileName: "file.bin",
-      mimeType: "application/octet-stream",
+      fileName: "file.png",
+      mimeType: "image/png",
       bytes: new Uint8Array([1, 2]),
       chunkSize: 1,
     });

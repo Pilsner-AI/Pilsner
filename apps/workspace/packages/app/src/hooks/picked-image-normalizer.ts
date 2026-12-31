@@ -1,3 +1,5 @@
+import { isVideoFile, rejectVideoUpload } from "@getpaseo/protocol/file-upload-types";
+
 export type PickedImageSource = { kind: "file_uri"; uri: string } | { kind: "blob"; blob: Blob };
 
 export interface PickedImageAttachmentInput {
@@ -8,6 +10,7 @@ export interface PickedImageAttachmentInput {
 
 export interface ExpoImagePickerAssetLike {
   uri: string;
+  type?: string | null;
   mimeType?: string | null;
   fileName?: string | null;
   file?: File | null;
@@ -197,9 +200,14 @@ export async function normalizePickedImageAssetsWith(
   render: RenderPickedImage,
   readHeader?: ReadPickedImageHeader,
 ): Promise<PickedImageAttachmentInput[]> {
+  if (assets.some((asset) => asset.type === "video" ||
+      isVideoFile(asset.fileName ?? asset.uri, asset.mimeType))) {
+    throw new Error("Video files cannot be attached.");
+  }
   return await Promise.all(
     assets.map(async (asset) => {
       const header = readHeader ? await readHeader(asset.uri) : null;
+      if (header) rejectVideoUpload(header);
       const supportedFormat = pickedAssetSupportedFormat(asset, header);
       if (supportedFormat) {
         return {

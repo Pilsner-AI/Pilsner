@@ -1,6 +1,7 @@
 // Pilsner: route supported history pages through the shared Rust engine.
 import { sameHubMeasurementPin, type SwarmHubTargetRequest } from "@getpaseo/protocol/swarm";
 import { scheduleAgentGuid } from "@getpaseo/protocol/schedule/agent-id";
+import { checkUploadBytes, requireFileUploadMimeType } from "@getpaseo/protocol/file-upload-types";
 import { canProject, project as projectInWorker } from "./pilsner-projection.js";
 import {
   DiffStreamRouter,
@@ -7695,10 +7696,12 @@ export class DaemonClientCore {
   }
 
   async uploadFile(input: FileUploadInput): Promise<FileUploadResult> {
+    const mimeType = requireFileUploadMimeType(input.fileName, input.mimeType);
     const bytes = asUint8Array(input.bytes);
     if (!bytes) {
       throw new Error("File bytes are required.");
     }
+    checkUploadBytes(mimeType, bytes);
     // The file frames bypass the send queue, so start only on an open connection.
     if (input.signal) {
       if (input.signal.aborted) throw this.toRequestAbortError(input.signal);
@@ -7717,7 +7720,7 @@ export class DaemonClientCore {
       message: {
         type: "file.upload.request",
         fileName: input.fileName,
-        mimeType: input.mimeType,
+        mimeType,
         size: bytes.byteLength,
         modifiedAt,
         requestId: resolvedRequestId,
@@ -7763,7 +7766,7 @@ export class DaemonClientCore {
           opcode: FileTransferOpcode.FileBegin,
           requestId: resolvedRequestId,
           metadata: {
-            mime: input.mimeType,
+            mime: mimeType,
             size: bytes.byteLength,
             encoding: "binary",
             modifiedAt,

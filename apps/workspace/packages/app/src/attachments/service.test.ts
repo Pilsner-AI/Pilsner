@@ -104,6 +104,17 @@ describe("attachment service", () => {
     ]);
   });
 
+  it("blocks a video container on the inline image path without returning a partial message", async () => {
+    const store = createRecordingStore();
+    store.encodeBase64 = async ({ attachment }) =>
+      attachment.id === "video" ? "AAAADGZ0eXBpc29t" : "iVBORw0KGgo=";
+    __setAttachmentStoreForTests(store);
+    await expect(encodeAttachmentsForSend([
+      createAttachment({ id: "still" }),
+      createAttachment({ id: "video", fileName: "renamed.png" }),
+    ])).rejects.toThrow("Video files cannot be attached");
+  });
+
   it("does not collect an attachment persisted while garbage collection is starting", async () => {
     let releaseSave: () => void = () => undefined;
     let reportSaveStarted: () => void = () => undefined;

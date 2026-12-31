@@ -1018,8 +1018,11 @@ or sharing the address never opens a run. The scoped endpoint is
 `GET /v1/organizations/{org}/activity/runs/{run}`; it omits prompts, raw events,
 worker output and credentials.
 A definitive connection failure or rate limit retries with bounded exponential
-backoff (six attempts total); any numeric Retry-After value is capped at five
-minutes. A timeout, server error, malformed acknowledgement, or interrupted
+backoff (six attempts total). For a rate-limited reply, Hub accepts
+`Retry-After` as seconds or a GMT HTTP date such as
+`Tue, 14 Nov 2023 22:13:35 GMT`. The wait is at least the normal backoff
+and at most five minutes. The retry deadline survives a restart.
+A timeout, server error, malformed acknowledgement, or interrupted
 delivery becomes `uncertain` rather than sending again. Look up the run
 reference in the original thread when reconciling an uncertain entry. Hub sends
 a stable Idempotency-Key, but does not assume that vendors honor it. There is

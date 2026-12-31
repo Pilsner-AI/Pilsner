@@ -1,6 +1,7 @@
 import { useCallback, useRef } from "react";
 import * as DocumentPicker from "expo-document-picker";
 import { File } from "expo-file-system";
+import { FILE_UPLOAD_MIME_TYPES, fileUploadExtensions, requireFileUploadMimeType } from "@getpaseo/protocol/file-upload-types";
 import { getDesktopHost, isElectronRuntime } from "@/desktop/host";
 import { isWeb } from "@/constants/platform";
 import { getMimeTypeFromPath } from "@/attachments/file-types";
@@ -10,7 +11,11 @@ import {
   type SelectedFile,
 } from "@/attachments/selected-file";
 
-async function pickFilesWithDesktopDialog(): Promise<SelectedFile[] | null> {
+function pickerTypes(imagesOnly: boolean) {
+  return FILE_UPLOAD_MIME_TYPES.filter((mime) => !imagesOnly || mime.startsWith("image/"));
+}
+
+async function pickFilesWithDesktopDialog(imagesOnly: boolean): Promise<SelectedFile[] | null> {
   const dialog = getDesktopHost()?.dialog;
   const dialogOpen = dialog?.open;
   if (typeof dialogOpen !== "function") {
@@ -19,7 +24,11 @@ async function pickFilesWithDesktopDialog(): Promise<SelectedFile[] | null> {
 
   const selection = await dialogOpen({
     directory: false,
-    multiple: true,
+    multiple: !imagesOnly,
+    filters: [{
+      name: imagesOnly ? "Images" : "Supported attachments",
+      extensions: fileUploadExtensions(imagesOnly),
+    }],
   });
 
   if (!selection) {
@@ -34,7 +43,7 @@ async function pickFilesWithDesktopDialog(): Promise<SelectedFile[] | null> {
   const result: SelectedFile[] = [];
 
   for (const filePath of paths) {
-    const fileName = filePath.split("/").pop() ?? filePath.split("\\").pop() ?? filePath;
+    const fileName = filePath.split(/[\\/]/).pop() ?? filePath;
     const mimeType = getMimeTypeFromPath(filePath);
     result.push({ fileName, mimeType, readBytes: () => readDesktopFileBytes(filePath) });
   }
@@ -42,11 +51,12 @@ async function pickFilesWithDesktopDialog(): Promise<SelectedFile[] | null> {
   return result;
 }
 
-function pickFilesWithWebInput(): Promise<SelectedFile[] | null> {
+function pickFilesWithWebInput(imagesOnly: boolean): Promise<SelectedFile[] | null> {
   return new Promise((resolve) => {
     const input = document.createElement("input");
     input.type = "file";
-    input.multiple = true;
+    input.accept = pickerTypes(imagesOnly).join(",");
+    input.multiple = !imagesOnly;
     input.style.display = "none";
 
     input.addEventListener("change", async () => {
@@ -73,9 +83,10 @@ function pickFilesWithWebInput(): Promise<SelectedFile[] | null> {
   });
 }
 
-async function pickFilesWithDocumentPicker(): Promise<SelectedFile[] | null> {
+async function pickFilesWithDocumentPicker(imagesOnly: boolean): Promise<SelectedFile[] | null> {
   const result = await DocumentPicker.getDocumentAsync({
-    multiple: true,
+    type: pickerTypes(imagesOnly),
+    multiple: !imagesOnly,
     copyToCacheDirectory: true,
   });
 
@@ -83,14 +94,14 @@ async function pickFilesWithDocumentPicker(): Promise<SelectedFile[] | null> {
     return null;
   }
 
-  return result.assets.map((asset) => ({
-    fileName: asset.name,
-    mimeType: asset.mimeType ?? getMimeTypeFromPath(asset.name),
-    readBytes: () => new File(asset.uri).bytes(),
-  }));
+  return result.assets.map((asset) => {
+    const mimeType = requireFileUploadMimeType(asset.name, asset.mimeType);
+    if (imagesOnly && !mimeType.startsWith("image/")) throw new Error("Choose an image file.");
+    return { fileName: asset.name, mimeType, readBytes: () => new File(asset.uri).bytes() };
+  });
 }
 
-export function useFilePicker() {
+export function useFilePicker(imagesOnly = false) {
   const isPickingRef = useRef(false);
 
   const pickFiles = useCallback(async (): Promise<SelectedFile[] | null> => {
@@ -101,21 +112,21 @@ export function useFilePicker() {
 
     try {
       if (isWeb && isElectronRuntime()) {
-        return await pickFilesWithDesktopDialog();
+        return await pickFilesWithDesktopDialog(imagesOnly);
       }
 
       if (isWeb) {
-        return await pickFilesWithWebInput();
+        return await pickFilesWithWebInput(imagesOnly);
       }
 
-      return await pickFilesWithDocumentPicker();
+      return await pickFilesWithDocumentPicker(imagesOnly);
     } catch (error) {
       console.error("[FilePicker] Failed to pick files:", error);
       throw error;
     } finally {
       isPickingRef.current = false;
     }
-  }, []);
+  }, [imagesOnly]);
 
   return { pickFiles };
 }

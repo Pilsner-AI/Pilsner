@@ -834,7 +834,7 @@ export const zhCN: TranslationResources = {
         complete: "路径已发送到终端",
         canceled: "已取消",
         read: "无法读取文件",
-        size: "文件超过 50 MB 限制",
+        size: "文件过大。图片上限为 5 MiB，文档上限为 512 KiB。",
         upload: "发送路径前上传失败",
         input: "无法确认路径是否已发送",
         full: "传输队列已满",

@@ -838,7 +838,7 @@ export const ptBR: TranslationResources = {
         complete: "Caminho enviado ao terminal",
         canceled: "Cancelado",
         read: "Não foi possível ler o arquivo",
-        size: "O arquivo excede o limite de 50 MB",
+        size: "Arquivo muito grande. Imagens: até 5 MiB. Documentos: até 512 KiB.",
         upload: "O envio do arquivo falhou antes de enviar o caminho",
         input: "Não foi possível confirmar o envio do caminho",
         full: "A fila de transferências está cheia",

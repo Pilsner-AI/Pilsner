@@ -22,6 +22,28 @@ import { trackPushRegistration } from "@/push-notifications/internal/health";
 beforeEach(() => { vi.stubGlobal("React", React); mock.read.mockReset(); mock.request.mockReset(); });
 afterEach(cleanup);
 
+it("can retry just an unconfirmed removal without enabling push or requesting permission", async () => {
+  mock.read.mockResolvedValue("unconfigured");
+  const remove = vi.fn();
+  const register = vi.fn();
+  const muted = trackPushRegistration("muted-host", "removal_failed", remove);
+  const other = trackPushRegistration("another-host", "failed", register);
+  try {
+    render(<DevicePushHealth enabled={false} />);
+    await expect.element(page.getByText(/may still receive alerts/)).toBeVisible();
+    const retry = page.getByRole("button", { name: "Retry removal" });
+    await retry.click();
+    expect(remove).toHaveBeenCalledExactlyOnceWith("remove");
+    expect(register).not.toHaveBeenCalled();
+    expect(mock.request).not.toHaveBeenCalled();
+    muted.set("not_registered");
+    await expect.element(retry).not.toBeInTheDocument();
+  } finally {
+    muted.close();
+    other.close();
+  }
+});
+
 it("requires opt-in before the permission prompt or registration retry", async () => {
   mock.read.mockResolvedValue("ask");
   mock.request.mockResolvedValue("allowed");

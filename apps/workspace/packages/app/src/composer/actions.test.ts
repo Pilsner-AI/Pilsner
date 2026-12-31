@@ -1579,6 +1579,25 @@ describe("findForgeItemByOption / isAttachmentSelectedForForgeItem", () => {
 });
 
 describe("file upload preparation", () => {
+  it.each([
+    ["movie.mp4", "video/mp4"],
+    ["clip", "application/mp4"],
+    ["movie.MOV", ""],
+    ["movie.mkv", "application/octet-stream"],
+  ])("refuses a mixed batch containing %s before reading any file", async (fileName, mimeType) => {
+    const readBytes = vi.fn(async () => new Uint8Array([1]));
+    const uploadFile = vi.fn();
+    await expect(uploadFileAttachments({
+      client: { uploadFile },
+      files: [
+        { fileName: "notes.md", mimeType: "text/markdown", readBytes },
+        { fileName, mimeType, readBytes },
+      ],
+    })).rejects.toThrow("Choose a PNG");
+    expect(readBytes).not.toHaveBeenCalled();
+    expect(uploadFile).not.toHaveBeenCalled();
+  });
+
   it("waits for file bytes and daemon acknowledgement before returning the attachment", async () => {
     let resolveRead!: (bytes: Uint8Array) => void;
     const read = new Promise<Uint8Array>((resolve) => {
@@ -1600,7 +1619,7 @@ describe("file upload preparation", () => {
         },
       },
       files: [
-        { fileName: "sample.bin", mimeType: "application/octet-stream", readBytes: () => read },
+        { fileName: "sample.txt", mimeType: "application/octet-stream", readBytes: () => read },
       ],
     });
     let completed = false;
@@ -1611,15 +1630,15 @@ describe("file upload preparation", () => {
     expect(sent).toEqual([]);
     resolveRead(new Uint8Array([1, 2]));
     await Promise.resolve();
-    expect(sent).toEqual(["sample.bin"]);
+    expect(sent).toEqual(["sample.txt"]);
     expect(completed).toBe(false);
     const file = {
       type: "uploaded_file" as const,
       id: "file-1",
-      fileName: "sample.bin",
-      mimeType: "application/octet-stream",
+      fileName: "sample.txt",
+      mimeType: "text/plain",
       size: 2,
-      path: "/uploads/sample.bin",
+      path: "/uploads/sample.txt",
     };
     acknowledge({ requestId: "req-1", file, error: null });
     await expect(upload).resolves.toEqual([{ kind: "file", attachment: file }]);
@@ -1639,15 +1658,15 @@ describe("file upload preparation", () => {
           },
           files: [
             {
-              fileName: "valid.bin",
-              mimeType: "application/octet-stream",
+              fileName: "valid.txt",
+              mimeType: "",
               readBytes: async () => new Uint8Array([1]),
             },
             {
-              fileName: "missing.bin",
-              mimeType: "application/octet-stream",
+              fileName: "missing.txt",
+              mimeType: "text/plain",
               readBytes: async () => {
-                if (failure === "oversized") return new Uint8Array(50 * 1024 * 1024 + 1);
+                if (failure === "oversized") return new Uint8Array(512 * 1024 + 1);
                 throw new Error("read failed");
               },
             },

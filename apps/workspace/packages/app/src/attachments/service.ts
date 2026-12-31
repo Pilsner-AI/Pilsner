@@ -1,4 +1,6 @@
+import { Buffer } from "buffer";
 import type { UploadedFileAttachment } from "@getpaseo/protocol/messages";
+import { requireFileUploadMimeType, rejectVideoUpload } from "@getpaseo/protocol/file-upload-types";
 import {
   collectPinnedUploadAttachmentIds,
   collectRetainedAttachmentIds,
@@ -130,16 +132,14 @@ export async function encodeAttachmentsForSend(
     return undefined;
   }
 
+  const files = attachments.map((attachment) => ({ attachment, mimeType: attachmentImageMime(attachment) }));
   return await withRetainedAttachments(attachments, async () => {
     const store = await getAttachmentStore();
     const encoded = await Promise.all(
-      attachments.map(async (attachment) => {
+      files.map(async ({ attachment, mimeType }) => {
+        let data: string;
         try {
-          const data = await store.encodeBase64({ attachment });
-          return {
-            data,
-            mimeType: attachment.mimeType,
-          };
+          data = await store.encodeBase64({ attachment });
         } catch (error) {
           console.error("[attachments] Failed to encode attachment for send", {
             id: attachment.id,
@@ -147,6 +147,14 @@ export async function encodeAttachmentsForSend(
           });
           return null;
         }
+        // Older hosts take inline images, bypassing the upload transport.
+        if (Buffer.byteLength(data, "base64") > FILE_UPLOAD_MAX_BYTES) {
+          throw new Error(i18n.t("composer.errors.fileTooLarge", {
+            size: "5 MiB", fileName: resolveUploadedImageFileName(attachment),
+          }));
+        }
+        rejectVideoUpload(Buffer.from(data.slice(0, 24), "base64"));
+        return { data, mimeType };
       }),
     );
 
@@ -172,6 +180,12 @@ function resolveUploadedImageFileName(attachment: AttachmentMetadata): string {
   }
   const ext = DEFAULT_UPLOAD_EXTENSION_BY_MIME[attachment.mimeType.toLowerCase()] ?? ".img";
   return `${attachment.id}${ext}`;
+}
+
+function attachmentImageMime(attachment: AttachmentMetadata): string {
+  const mime = requireFileUploadMimeType(resolveUploadedImageFileName(attachment), attachment.mimeType);
+  if (!mime.startsWith("image/")) throw new Error("Choose an image file.");
+  return mime;
 }
 
 export interface ImageUploadClient {
@@ -220,9 +234,10 @@ export async function uploadImageAttachments(input: {
     return undefined;
   }
 
+  const files = input.images.map((attachment) => ({ attachment, mimeType: attachmentImageMime(attachment) }));
   return await withRetainedAttachments(input.images, async () => {
     const uploaded: UploadedFileAttachment[] = [];
-    for (const attachment of input.images ?? []) {
+    for (const { attachment, mimeType } of files) {
       const fileName = resolveUploadedImageFileName(attachment);
       let bytes: Uint8Array;
       try {
@@ -235,12 +250,13 @@ export async function uploadImageAttachments(input: {
         });
         continue;
       }
+      rejectVideoUpload(bytes);
       if (bytes.byteLength > FILE_UPLOAD_MAX_BYTES) {
-        throw new Error(i18n.t("composer.errors.fileTooLarge", { size: "50MB", fileName }));
+        throw new Error(i18n.t("composer.errors.fileTooLarge", { size: "5 MiB", fileName }));
       }
       const response = await input.client.uploadFile({
         fileName,
-        mimeType: attachment.mimeType,
+        mimeType,
         bytes,
       });
       if (response.error || !response.file) {

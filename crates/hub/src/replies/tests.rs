@@ -1453,6 +1453,30 @@ async fn fixed_dispatch_notification_journey(open: impl Fn() -> Store) {
     task.abort();
 }
 
+#[test]
+fn retry_after_respects_backoff_cap_and_attempt_budget() {
+    let now = 1_700_000_000_000;
+    for (hint, delay) in [
+        ("15", 15_000),
+        ("Tue, 14 Nov 2023 22:13:35 GMT", 15_000),
+        ("Tue, 14 Nov 2023 22:00:00 GMT", 2_000),
+        ("invalid", 2_000),
+        ("9999999999999999999999", 300_000),
+        ("Tue, 14 Nov 2023 23:00:00 GMT", 300_000),
+    ] {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::RETRY_AFTER, hint.parse().unwrap());
+        assert_eq!(
+            Outcome::rate_limited(&headers).next(1, now),
+            ("ready", now + delay)
+        );
+        assert_eq!(
+            Outcome::rate_limited(&headers).next(ATTEMPTS, now),
+            ("failed", now)
+        );
+    }
+}
+
 #[tokio::test]
 async fn retries_definite_rejection_but_never_replays_an_ambiguous_send() {
     let dir = tempfile::tempdir().unwrap();
@@ -1466,13 +1490,27 @@ async fn retries_definite_rejection_but_never_replays_an_ambiguous_send() {
     );
     let keys = Arc::new(Mutex::new(Vec::new()));
     let copy = keys.clone();
+    // Use an exact HTTP second and keep SQLite latency out of the delivery clock.
+    let base = (now_ms() / 1_000 + 1) * 1_000;
+    let deadline = base + 17_000;
+    let retry_at = chrono::DateTime::from_timestamp_millis(deadline)
+        .unwrap()
+        .format("%a, %d %b %Y %T GMT")
+        .to_string();
     let app = Router::new().fallback(move |headers: HeaderMap| {
         let copy = copy.clone();
+        let retry_at = retry_at.clone();
         async move {
             let mut keys = copy.lock().unwrap();
             keys.push(headers["idempotency-key"].to_str().unwrap().to_owned());
             if keys.len() == 1 {
                 (StatusCode::TOO_MANY_REQUESTS, [(header::RETRY_AFTER, "0")]).into_response()
+            } else if keys.len() == 2 {
+                (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    [(header::RETRY_AFTER, retry_at)],
+                )
+                    .into_response()
             } else {
                 StatusCode::BAD_GATEWAY.into_response()
             }
@@ -1486,8 +1524,6 @@ async fn retries_definite_rejection_but_never_replays_an_ambiguous_send() {
     );
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let worker = ReplyWorker::configure(vec![config], |_| Some("fixture-token".into())).unwrap();
-    // SQLite commit latency must not consume the interval being tested.
-    let base = now_ms();
     worker.tick_with_clock(&store, move || base).await.unwrap();
     assert_eq!(reply_state(&store, &run)["reply_state"], "ready");
     worker
@@ -1499,12 +1535,28 @@ async fn retries_definite_rejection_but_never_replays_an_ambiguous_send() {
         .tick_with_clock(&store, move || base + 2_000)
         .await
         .unwrap();
+    assert_eq!(reply_state(&store, &run)["reply_state"], "ready");
+    drop(store);
+    let store = Store::open(&path, BOOTSTRAP).unwrap();
+    worker
+        .tick_with_clock(&store, move || deadline - 1)
+        .await
+        .unwrap();
+    assert_eq!(
+        keys.lock().unwrap().len(),
+        2,
+        "retried before the provider's HTTP date"
+    );
+    worker
+        .tick_with_clock(&store, move || deadline)
+        .await
+        .unwrap();
     assert_eq!(reply_state(&store, &run)["reply_state"], "uncertain");
     worker
         .tick_with_clock(&store, move || base + CLAIM_MS)
         .await
         .unwrap();
-    assert_eq!(*keys.lock().unwrap(), [run.clone(), run]);
+    assert_eq!(*keys.lock().unwrap(), [run.clone(), run.clone(), run]);
 
     let recovery = admit(
         &store,
@@ -1521,7 +1573,7 @@ async fn retries_definite_rejection_but_never_replays_an_ambiguous_send() {
     reopened.tick(now_ms() + CLAIM_MS + 1).unwrap();
     reopened.finish_reply(&job, "sent", now_ms()).unwrap(); // A stale sender cannot modify a settled claim.
     worker.tick(&reopened).await.unwrap();
-    assert_eq!(keys.lock().unwrap().len(), 2);
+    assert_eq!(keys.lock().unwrap().len(), 3);
     assert_eq!(
         reply_state(&reopened, &recovery)["reply_state"],
         "uncertain"

@@ -5,7 +5,7 @@ import { SettingsCard, SettingsRow, SettingsSection } from "@/components/setting
 import { Button } from "@/components/ui/button";
 import { readPushPermission, requestPushPermission } from "@/push-notifications";
 import {
-  getEmptyPushRegistrationHealth, getPushRegistrationHealth, retryPushRegistration,
+  getEmptyPushRegistrationHealth, getPushRegistrationHealth, retryPushRegistration, retryPushRemoval,
   subscribePushRegistration, type PushPermission,
 } from "@/push-notifications/internal/health";
 
@@ -78,8 +78,13 @@ export function DevicePushHealth({ enabled }: { enabled: boolean }) {
         {permission === "blocked" ? <Button variant="outline" onPress={() => void openSettings()}>Open device settings</Button> : null}
         {permission === "unavailable" ? <Button variant="outline" onPress={() => void update()}>Check permission</Button> : null}
       </SettingsRow>
-      {permission !== "unconfigured" ? <SettingsRow label="Host registration"
-        hint={!enabled ? "Notifications are paused in Pilsner." : permission === "allowed" ? registrationNotice(health) : permission === "unsupported" ? "Push registration is unavailable in this build." : "Device permission is needed before push registration."}>
+      {!enabled && health.removalFailed > 0 ? <SettingsRow label="Host registration"
+        hint="A host did not confirm removal. You may still receive alerts until it does.">
+        <Button variant="outline" onPress={retryPushRemoval} testID="notification-device-retry-removal">
+          Retry removal
+        </Button>
+      </SettingsRow> : permission !== "unconfigured" ? <SettingsRow label="Host registration"
+        hint={!enabled ? "Notifications are paused in Pilsner. Reconnect any offline hosts to update them." : permission === "allowed" ? registrationNotice(health) : permission === "unsupported" ? "Push registration is unavailable in this build." : "Device permission is needed before push registration."}>
         {permission === "allowed" ? <Button variant="outline" onPress={retryPushRegistration} disabled={!enabled || !health.connected || health.checking > 0}
           testID="notification-device-retry">
           Retry registration

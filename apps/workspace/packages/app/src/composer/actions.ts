@@ -1,7 +1,7 @@
 import type { SelectedFile } from "@/attachments/selected-file";
 import { prepareImageAttachmentsForSend, withRetainedAttachments } from "@/attachments/service";
-import { FILE_UPLOAD_MAX_BYTES } from "@/attachments/upload-limit";
 import type { AgentProvider, ProviderOptions } from "@getpaseo/protocol/agent-types";
+import { checkUploadBytes, requireFileUploadMimeType, uploadByteLimit } from "@getpaseo/protocol/file-upload-types";
 import { isLeadingSlashCommand } from "@getpaseo/protocol/timeline-turn";
 import { optimisticEnqueueAgentMessage } from "@/agent-queue";
 import type { SyncClient } from "@/sync";
@@ -167,16 +167,22 @@ export async function uploadFileAttachments(input: {
   const result: Extract<ComposerAttachment, { kind: "file" }>[] = [];
   const prepared: Array<{ fileName: string; mimeType: string; bytes: Uint8Array }> = [];
 
-  for (const file of input.files) {
+  const files = input.files.map((file) => ({
+    file, mimeType: requireFileUploadMimeType(file.fileName, file.mimeType),
+  }));
+  for (const { file, mimeType } of files) {
     const bytes = await file.readBytes();
-    if (bytes.byteLength > FILE_UPLOAD_MAX_BYTES) {
+    if (bytes.byteLength > uploadByteLimit(mimeType)) {
       throw new Error(
-        i18n.t("composer.errors.fileTooLarge", { size: "50MB", fileName: file.fileName }),
+        i18n.t("composer.errors.fileTooLarge", {
+          size: mimeType.startsWith("image/") ? "5 MiB" : "512 KiB", fileName: file.fileName,
+        }),
       );
     }
+    checkUploadBytes(mimeType, bytes);
     prepared.push({
       fileName: file.fileName,
-      mimeType: file.mimeType,
+      mimeType,
       bytes,
     });
   }
