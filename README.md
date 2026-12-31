@@ -73,7 +73,7 @@ operation whose acknowledgement was lost.
 
 [Direct a swarm](docs/swarms.md) · [Run an experiment](docs/research.md) · [Parallel worktrees](https://pilsner.app/guides/parallel-worktrees) · [Remote access](https://pilsner.app/guides/remote-development) · [Terminals and scripts](docs/terminal-scripts.md) · [Recovery](docs/recovery.md) · [CLI reference](docs/cli.md) · [Architecture](docs/architecture.md)
 
-Pilsner is in public beta. One release serves all installations. An [Enterprise license](https://pilsner.app/enterprise) unlocks additional features.
+Pilsner is in public beta. Run it locally without an account or license. [Set up Enterprise](docs/enterprise-setup.md) to unlock organization controls in the same installation.
 
 ## License
 
