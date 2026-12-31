@@ -2,6 +2,7 @@ import {
   planTimelineCatchUpAfter,
   planTimelineCatchUpPastApplied,
   planTimelineResumeFetch,
+  planTimelineTailFetch,
   type ProjectedTimelineForwardFetchPlan,
 } from "./timeline-sync-plan";
 import type { CachedTimeline } from "@/runtime/replica-cache";
@@ -346,6 +347,10 @@ function settleRecoveredTurn(input: {
 }): ProcessTimelineResponseOutput {
   const { session, payload, result, synchronized } = input;
   if (!synchronized || result.head.length === 0) return result;
+  // A directory snapshot can arrive before the page's newer live-frontier proof.
+  const live = payload.pilsnerLiveAssistantSeq;
+  const frontier = result.head.at(-1)?.timelineCursor;
+  if (live !== undefined && frontier?.epoch === payload.epoch && frontier.seq === live) return result;
 
   const agentId = payload.agentId;
   const turn = (session?.agents.get(agentId) ?? session?.agentDetails.get(agentId))?.turn;
@@ -1186,11 +1191,17 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
   const applyFreshnessAnswer = (
     checked: string[],
     timelines: Record<string, TimelineFreshness> | undefined,
+    agents: Record<string, AgentSnapshotPayload> | undefined,
   ) => {
     for (const agentId of checked) {
       endFreshnessCheck(agentId);
       // A gap found during the check still needs its fetch; "current" only speaks for the cursor.
       if (timelines?.[agentId] === "current" && !pendingCatchUps.has(agentId)) {
+        if (agents?.[agentId]?.status === "running") {
+          // Equal cursors confirm history coverage, not the live assistant frontier.
+          pendingCatchUps.set(agentId, { page: planTimelineTailFetch(), kind: "resume" });
+          continue;
+        }
         completeCurrentCatchUp(agentId);
       }
     }
@@ -1232,16 +1243,15 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     const checked = Object.keys(cursors ?? {});
     askDaemonAboutFreshness(checked);
     notifyListeners();
-    let timelines: Record<string, TimelineFreshness> | undefined;
+    let answer: Awaited<ReturnType<ViewedTimelineSyncPorts["observe"]>["ready"]>;
     try {
       const previous = observation;
       const handle = ports.observe(requested, cursors);
       observation = { handle, generation };
       // A subscription routes events only once the daemon accepts it, so the old one delivers until then.
-      const answer = await handle.ready.finally(() => {
+      answer = await handle.ready.finally(() => {
         void previous?.handle.release().catch(ports.reportError);
       });
-      timelines = answer ? answer.timelines : undefined;
     } catch (error) {
       if (isReconcileSuperseded(generation)) return;
       membershipNeedsRetry = true;
@@ -1254,7 +1264,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     }
     if (isReconcileSuperseded(generation)) return;
     acknowledged = requested;
-    applyFreshnessAnswer(checked, timelines);
+    applyFreshnessAnswer(checked, answer?.timelines, answer?.agents);
     startAcknowledgedCatchUps();
   };
 

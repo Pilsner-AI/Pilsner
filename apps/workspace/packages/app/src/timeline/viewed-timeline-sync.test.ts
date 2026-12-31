@@ -1,6 +1,10 @@
 import { expect, test, vi } from "vitest";
 import { DaemonClient, type DaemonTransport } from "@getpaseo/client/internal/daemon-client";
-import type { SessionInboundMessage, SessionOutboundMessage } from "@getpaseo/protocol/messages";
+import type {
+  AgentSnapshotPayload,
+  SessionInboundMessage,
+  SessionOutboundMessage,
+} from "@getpaseo/protocol/messages";
 import type { ProjectedTimelineForwardFetchPlan } from "./timeline-sync-plan";
 import {
   consumeForcedTimelineTailReplacement,
@@ -30,7 +34,10 @@ function deferred<T>(): Deferred<T> {
 interface MembershipRequest {
   agentIds: string[];
   cursors: Record<string, { epoch: string; seq: number }> | undefined;
-  succeed(timelines?: Record<string, "current" | "behind">): void;
+  succeed(
+    timelines?: Record<string, "current" | "behind">,
+    agents?: Record<string, AgentSnapshotPayload>,
+  ): void;
   fail(message: string): void;
 }
 
@@ -220,11 +227,14 @@ class TimelineWorld {
     },
     observe: (agentIds, cursors) => {
       if (this.observeMembership) return this.observeMembership(agentIds, cursors);
-      const result = deferred<{ timelines?: Record<string, "current" | "behind"> }>();
+      const result = deferred<{
+        timelines?: Record<string, "current" | "behind">;
+        agents?: Record<string, AgentSnapshotPayload>;
+      }>();
       this.memberships.push({
         agentIds,
         cursors,
-        succeed: (timelines) => result.resolve({ timelines }),
+        succeed: (timelines, agents) => result.resolve({ timelines, agents }),
         fail: (message) => result.reject(new Error(message)),
       });
       this.releaseMembershipWaiter();
@@ -1482,6 +1492,29 @@ test("a chat the daemon reports current finishes catching up without a fetch", a
   await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("ready"));
   expect(world.appliedCurrent).toEqual(["agent-a"]);
   expect(world.reportedCurrent).toEqual([{ agentId: "agent-a", status: "ready" }]);
+  world.expectNoPendingFetch();
+  world.sync.dispose();
+});
+
+test("a running chat at the cached frontier fetches a tail before settling", async () => {
+  const world = freshnessWorld();
+  world.cursors.set("agent-a", { epoch: "epoch-a", endSeq: 42 });
+  world.sync.setConnected(true);
+  world.show("pane", ["agent-a"]);
+
+  const membership = await world.nextMembership();
+  expect(membership.cursors).toEqual({ "agent-a": { epoch: "epoch-a", seq: 42 } });
+  membership.succeed(
+    { "agent-a": "current" },
+    { "agent-a": { status: "running" } as AgentSnapshotPayload },
+  );
+
+  const fetch = await world.nextFetch("agent-a");
+  expect(fetch.request.direction).toBe("tail");
+  expect(world.appliedCurrent).toEqual([]);
+  expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("pending");
+  fetch.respond({ hasNewer: false, seq: 42 });
+  await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("ready"));
   world.expectNoPendingFetch();
   world.sync.dispose();
 });
