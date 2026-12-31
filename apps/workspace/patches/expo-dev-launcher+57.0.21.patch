@@ -1,0 +1,218 @@
+diff --git a/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/services/HttpClientService.kt b/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/services/HttpClientService.kt
+--- a/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/services/HttpClientService.kt
++++ b/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/services/HttpClientService.kt
+@@ -31,54 +31,18 @@
+
+ class HttpClientService() {
+-  private var currentSession: String? = null
+-
+   val httpClient = OkHttpClientProvider.getOkHttpClient().newBuilder()
+-    .addInterceptor { chain ->
+-      val originalRequest = chain.request()
+-      val session = currentSession
+-      if (session == null || !originalRequest.url.toString().startsWith(restEndpoint)) {
+-        return@addInterceptor chain.proceed(originalRequest)
++    .followRedirects(false)
++    .followSslRedirects(false)
++    .addInterceptor { chain ->
++      val host = chain.request().url.host.trimEnd('.')
++      if (listOf("expo.dev", "exp.host", "expo.io", "expo.fyi").any { host == it || host.endsWith(".$it") }) {
++        throw java.io.IOException("Expo-hosted endpoints are disabled")
+       }
+-
+-      val newRequest = originalRequest.newBuilder()
+-        .header("expo-session", session)
+-        .build()
+-      chain.proceed(newRequest)
++      chain.proceed(chain.request())
+     }
+     .build()
+
+-  internal fun setSession(sessionSecret: String?) {
+-    currentSession = sessionSecret
+-  }
++  internal fun setSession(sessionSecret: String?) = Unit
+
+-  suspend fun fetchDevelopmentSession(): List<DevelopmentSession> {
+-    if (currentSession === null) {
+-      return emptyList()
+-    }
+-
+-    val request = Request.Builder()
+-      .url("$restEndpoint/development-sessions")
+-      .header("content-type", "application/json")
+-      .build()
+-
+-    val response = request.await(httpClient)
+-
+-    if (!response.isSuccessful) {
+-      throw IllegalStateException("Failed to fetch development session: ${response.code} ${response.message}")
+-    }
+-
+-    val body = response.body?.string()
+-    if (body == null) {
+-      return emptyList()
+-    }
+-
+-    return buildList {
+-      val json = JSONObject(body)
+-      val data = json.getJSONArray("data")
+-      for (index in 0 until data.length()) {
+-        val item = data.getJSONObject(index)
+-        add(DevelopmentSession(json = item))
+-      }
+-    }
+-  }
++  suspend fun fetchDevelopmentSession(): List<DevelopmentSession> = emptyList()
+ }
+diff --git a/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/compose/AuthActivity.kt b/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/compose/AuthActivity.kt
+--- a/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/compose/AuthActivity.kt
++++ b/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/compose/AuthActivity.kt
+@@ -87,19 +87,6 @@
+     super.onCreate(savedInstanceState)
+
+-    if (consumeAuthRedirect(intent)) {
+-      wasStarted = true // guard onResume's RESULT_CANCELED path on this instance
+-      startActivity(
+-        Intent(this, DevLauncherActivity::class.java)
+-          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+-      )
+-      finishAndRemoveTask()
+-      return
+-    }
+-
+-    val extraType = intent.getStringExtra(AUTH_REQUEST_TYPE_KEY)
+-    if (extraType != null) {
+-      wasStarted = true
+-      openWebBrowserAsync(startUrl = createAuthUrl(type = AuthRequestType.fromString(extraType)))
+-    }
++    setResult(RESULT_CANCELED)
++    finish()
+   }
+
+diff --git a/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/DevLauncherController.kt b/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/DevLauncherController.kt
+--- a/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/DevLauncherController.kt
++++ b/node_modules/expo-dev-launcher/android/src/debug/java/expo/modules/devlauncher/DevLauncherController.kt
+@@ -137,4 +137,8 @@
+       val devLauncherUrl = DevLauncherUrl(url)
+       val parsedUrl = devLauncherUrl.url
++      val host = parsedUrl.host?.lowercase()?.trimEnd('.') ?: ""
++      require(listOf("expo.dev", "exp.host", "expo.io", "expo.fyi").none {
++        host == it || host.endsWith(".$it")
++      }) { "Expo-hosted projects are disabled. Use a local Metro server." }
+       var parsedProjectUrl = projectUrl ?: url
+
+diff --git a/node_modules/expo-dev-launcher/ios/SwiftUI/GraphQL/APIClient.swift b/node_modules/expo-dev-launcher/ios/SwiftUI/GraphQL/APIClient.swift
+--- a/node_modules/expo-dev-launcher/ios/SwiftUI/GraphQL/APIClient.swift
++++ b/node_modules/expo-dev-launcher/ios/SwiftUI/GraphQL/APIClient.swift
+@@ -42,38 +42,5 @@
+
+   func request<T: Decodable>(_ query: String, variables: [String: Any]? = nil) async throws -> T {
+-    guard let url = URL(string: apiEndpoint) else {
+-      throw APIError.invalidURL
+-    }
+-
+-    var request = URLRequest(url: url)
+-    request.httpMethod = "POST"
+-    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+-    request.setValue(sessionSecret, forHTTPHeaderField: "expo-session")
+-    request.httpBody = try JSONSerialization.data(withJSONObject: [
+-      "query": query,
+-      "variables": variables ?? [:]
+-    ])
+-
+-    do {
+-      let (data, response) = try await session.data(for: request)
+-      guard let httpResponse = response as? HTTPURLResponse else {
+-        throw APIError.invalidResponse
+-      }
+-
+-      guard httpResponse.statusCode == 200 else {
+-        let errorMessage = String(data: data, encoding: .utf8) ?? "Unknown error"
+-        throw APIError.httpError(statusCode: httpResponse.statusCode, message: errorMessage)
+-      }
+-
+-      do {
+-        return try JSONDecoder().decode(T.self, from: data)
+-      } catch {
+-        throw APIError.decodingError(error)
+-      }
+-    } catch let error as APIError {
+-      throw error
+-    } catch {
+-      throw APIError.networkError(error)
+-    }
++    throw APIError.invalidURL
+   }
+ }
+diff --git a/node_modules/expo-dev-launcher/ios/SwiftUI/DevLauncherViewModel.swift b/node_modules/expo-dev-launcher/ios/SwiftUI/DevLauncherViewModel.swift
+--- a/node_modules/expo-dev-launcher/ios/SwiftUI/DevLauncherViewModel.swift
++++ b/node_modules/expo-dev-launcher/ios/SwiftUI/DevLauncherViewModel.swift
+@@ -591,45 +591,5 @@
+
+   private func performAuthentication(isSignUp: Bool) async throws -> Bool {
+-    #if os(tvOS)
+-    throw Exception(name: "NotImplementedError", description: "Not implemented on tvOS")
+-    #else
+-    return try await withCheckedThrowingContinuation { continuation in
+-      let websiteOrigin = APIClient.shared.websiteOrigin
+-      let authType = isSignUp ? "signup" : "login"
+-      let scheme = getURLScheme()
+-      let redirectBase = "\(scheme)://auth"
+-
+-      guard let encodedRedirectURI = redirectBase.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+-        let url = URL(string: "\(websiteOrigin)/\(authType)?confirm_account=1&app_redirect_uri=\(encodedRedirectURI)") else {
+-        continuation.resume(throwing: AuthError.invalidURL)
+-        return
+-      }
+-
+-      let session = ASWebAuthenticationSession(
+-        url: url,
+-        callbackURLScheme: scheme
+-      ) { callbackURL, error in
+-        if let error {
+-          continuation.resume(throwing: error)
+-          return
+-        }
+-
+-        guard let callbackURL,
+-          let components = URLComponents(url: callbackURL, resolvingAgainstBaseURL: false),
+-          let sessionSecret = components.queryItems?.first(where: { $0.name == "session_secret" })?.value else {
+-          continuation.resume(throwing: AuthError.noSessionSecret)
+-          return
+-        }
+-
+-        UserDefaults.standard.set(sessionSecret, forKey: sessionKey)
+-        APIClient.shared.setSession(sessionSecret)
+-        continuation.resume(returning: true)
+-      }
+-
+-      session.presentationContextProvider = presentationContext
+-      session.prefersEphemeralWebBrowserSession = true
+-      session.start()
+-    }
+-    #endif
++    return false
+   }
+
+diff --git a/node_modules/expo-dev-launcher/ios/EXDevLauncherController.m b/node_modules/expo-dev-launcher/ios/EXDevLauncherController.m
+--- a/node_modules/expo-dev-launcher/ios/EXDevLauncherController.m
++++ b/node_modules/expo-dev-launcher/ios/EXDevLauncherController.m
+@@ -396,4 +396,17 @@
+   EXDevLauncherUrl *devLauncherUrl = [[EXDevLauncherUrl alloc] init:url];
+   NSURL *expoUrl = devLauncherUrl.url;
++  NSString *host = expoUrl.host.lowercaseString ?: @"";
++  if ([host hasSuffix:@"."]) {
++    host = [host substringToIndex:host.length - 1];
++  }
++  for (NSString *blocked in @[@"expo.dev", @"exp.host", @"expo.io", @"expo.fyi"]) {
++    if ([host isEqualToString:blocked] || [host hasSuffix:[@"." stringByAppendingString:blocked]]) {
++      if (onError) {
++        onError([NSError errorWithDomain:@"PilsnerOfflineDevLauncher" code:1
++                               userInfo:@{NSLocalizedDescriptionKey: @"Expo-hosted projects are disabled. Use a local Metro server."}]);
++      }
++      return;
++    }
++  }
+   _possibleManifestURL = expoUrl;
+   BOOL isEASUpdate = [self isEASUpdateURL:expoUrl];

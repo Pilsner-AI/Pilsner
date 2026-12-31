@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -72,25 +73,44 @@ def provider():
 
 def acp_provider():
     session = "acp-fixture-session"
+    models = {"currentModelId": "fixture-acp",
+              "availableModels": [{"modelId": "fixture-acp", "name": "Fixture"}]}
 
     def emit(**values):
         print(json.dumps({"jsonrpc": "2.0", **values}), flush=True)
 
-    def update(update_kind, **fields):
-        emit(method="session/update", params={"sessionId": session,
+    def update(update_kind, session_id=session, **fields):
+        emit(method="session/update", params={"sessionId": session_id,
              "update": {"sessionUpdate": update_kind, **fields}})
 
     for line in sys.stdin:
         request = json.loads(line)
         method = request["method"]
         if method == "initialize":
-            emit(id=request["id"], result={"protocolVersion": 1, "agentCapabilities": {}})
+            emit(id=request["id"], result={"protocolVersion": 1, "agentCapabilities": {"loadSession": True}})
         elif method == "session/new":
-            emit(id=request["id"], result={"sessionId": session, "models": {
-                "currentModelId": "fixture-acp",
-                "availableModels": [{"modelId": "fixture-acp", "name": "Fixture"}],
-            }})
+            emit(id=request["id"], result={"sessionId": session, "models": models})
+        elif method == "session/load":
+            assert request["params"]["sessionId"] == session
+            update("usage_update", used=999, size=999, cost={"currency": "USD", "amount": 99})
+            emit(id=request["id"], result={"models": models})
         elif method == "session/prompt":
+            prompt = request["params"]["prompt"][0]["text"]
+            if prompt == "Resume ACP usage fixture":
+                update("usage_update", used=4000, size=16000, cost={"currency": "EUR", "amount": 2})
+                update("agent_message_chunk", content={"type": "text", "text": "ACP resume complete"})
+                emit(id=request["id"], result={"stopReason": "end_turn"})
+                continue
+            update("usage_update", used=32000, size=128000, cost={"currency": "USD", "amount": 0.08})
+            update("usage_update", used=32000, size=128000, cost={"currency": "USD", "amount": 0.08})
+            update("usage_update", session_id="foreign", used=1, size=10, cost={"currency": "USD", "amount": 99})
+            update("usage_update", session_id=None, used=1, size=10)
+            update("usage_update", used=-1, size=128000)
+            update("usage_update", used=1, size=0)
+            update("usage_update", used=2**53, size=128000)
+            update("usage_update", used=64000)
+            update("usage_update", cost={"currency": "USD", "amount": 0.12})
+            update("usage_update", used=15000, cost={"currency": "USD", "amount": 0.08})
             update("plan", entries=[{"content": "Inspect source", "priority": "high",
                                      "status": "in_progress"}])
             update("tool_call", toolCallId="acp-read", kind="read", title="Read project",
@@ -146,6 +166,14 @@ def exercise(binary, root):
     def subscribe(peer, agent):
         return peer.request("agent.timeline.set_subscription.request",
                             "agent.timeline.set_subscription.response", agentIds=[agent])
+
+    def usage_events(agent):
+        db = sqlite3.connect(f"{(home / 'data/pilsner.db').as_uri()}?mode=ro", uri=True)
+        try:
+            return [json.loads(data)["usage"] for (data,) in db.execute(
+                "SELECT data FROM timeline WHERE agent_id=? AND kind='usage_updated' ORDER BY seq", (agent,))]
+        finally:
+            db.close()
 
     capture = {}
     with FixtureHost(binary, home, env) as daemon:
@@ -204,6 +232,37 @@ def exercise(binary, root):
                     "canonical": peer.shots["canonical"],
                     "projected": peer.shots["projected"],
                 }
+        structured = capture["structured-acp"]
+        agent = structured["agent"]
+        original = usage_events(agent)
+        assert original == [
+            {"contextWindowUsedTokens": 32000, "contextWindowMaxTokens": 128000, "totalCostUsd": 0.08},
+            {"contextWindowUsedTokens": 64000, "contextWindowMaxTokens": 128000, "totalCostUsd": 0.08},
+            {"contextWindowUsedTokens": 64000, "contextWindowMaxTokens": 128000, "totalCostUsd": 0.12},
+            {"contextWindowUsedTokens": 15000, "contextWindowMaxTokens": 128000, "totalCostUsd": 0.12},
+        ], original
+        assert structured["status"][-1]["message"]["payload"]["agent"]["lastUsage"] == original[-1]
+        listen = daemon.restart()["listen"]
+        token = (home / "runtime/local-credential").read_text().strip()
+        with CapturePeer(listen, token, uuid4().hex, True) as peer:
+            def snapshot_usage():
+                return peer.request("fetch_agent_request", "fetch_agent_response", agentId=agent)["agent"]["lastUsage"]
+
+            assert snapshot_usage() == original[-1]
+            subscribe(peer, agent)
+            peer.capture.clear()
+            cli("send", agent, "--no-wait", "Resume ACP usage fixture")
+            for _ in range(30):
+                body = peer.receive("agent_stream", timeout=15)
+                assert body["event"]["type"] != "turn_failed", body
+                if body["event"]["type"] == "turn_completed":
+                    break
+            else:
+                raise AssertionError("ACP resume did not complete")
+            resumed = usage_events(agent)[len(original):]
+            assert resumed == [{"contextWindowUsedTokens": 4000, "contextWindowMaxTokens": 16000}], resumed
+            assert snapshot_usage() == resumed[-1]
+        print("PASS: scoped ACP usage events, partial updates, cumulative costs and reconnect", flush=True)
     return capture
 
 

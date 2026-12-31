@@ -1,5 +1,5 @@
 [Unit]
-Description=Pilsner Community development host
+Description=Pilsner development host
 After=network-online.target
 Wants=network-online.target
 

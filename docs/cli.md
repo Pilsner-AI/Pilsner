@@ -24,6 +24,64 @@ separate installations. The default is ~/.pilsner; the default bind address is
 127.0.0.1:0 to choose an available port. The local CLI reads its actual endpoint.
 Use --json for script output and --key to preserve operation identity on retry.
 
+## License and managed startup
+
+Pilsner works locally without activation. On a prepared desktop, use
+**File > Enterprise Setup...** to import the administrator's configuration
+and activate the machine with its separate one-use invitation. Follow the
+[Enterprise setup guide](enterprise-setup.md) for provisioning and recovery.
+
+For a local headless deployment, use the CLI and both helpers from the same
+distribution. Use the same private host home, management database, trust file
+and machine ID throughout. The following Unix example uses placeholders;
+create these private directories and use the paths supplied by your
+administrator:
+
+```sh
+MANAGED_HOME=/absolute/private/pilsner-host
+MANAGEMENT_DB=/absolute/private/state/host-policy.sqlite
+TRUST_FILE=/absolute/private/config/enterprise/trust.json
+DEPLOYMENT=/absolute/private/config/enterprise/deployment.json
+SIGNED_LICENSE=/absolute/private/incoming/license.json
+SIGNED_POLICY=/absolute/private/incoming/policy.json
+
+pilsner --home "$MANAGED_HOME" license import "$SIGNED_LICENSE" \
+  --organization example-org --machine example-machine \
+  --db "$MANAGEMENT_DB" --trust-file "$TRUST_FILE"
+pilsner --home "$MANAGED_HOME" --json license status \
+  --organization example-org --machine example-machine \
+  --db "$MANAGEMENT_DB" --trust-file "$TRUST_FILE"
+pilsner-enterprise --db "$MANAGEMENT_DB" --trust-file "$TRUST_FILE" \
+  install-policy example-org example-machine "$SIGNED_POLICY"
+pilsner --home "$MANAGED_HOME" daemon run \
+  --managed-deployment "$DEPLOYMENT" --listen 127.0.0.1:0
+```
+
+`license install` is an alias for `license import`. After successful import,
+`pilsner --home "$MANAGED_HOME" license status` reuses the saved scope. Pass
+`--machine` if no machine was saved. If omitted on initial import, the
+database defaults to `<home>/enterprise/management.db`. Pilsner can use a
+protected `<home>/enterprise/trust.json` or the distribution's
+`enterprise/trust.json`; pass `--trust-file` for a different approved file.
+For enrollment or an existing deployment, always specify the same
+`--db` the managed host uses. This includes the desktop-managed
+`enterprise-host` home: its setup database can be elsewhere in the desktop
+profile. License status verifies a machine's seat and does not authorize
+operations or determine the local owner.
+
+For headless startup, the [deployment file](enterprise-setup.md#headless-example)
+must point to that exact absolute database path, with matching trusted public
+keys and an administrator-defined local identity. Use the selected managed home
+for `pilsner daemon status` and `pilsner daemon stop`. To restart a managed
+host, stop it and run the same explicit `daemon run --managed-deployment`
+command. Ordinary startup does not replace a managed host if its deployment
+is unavailable. An expired license or policy does not let an existing managed
+session switch to local recovery. An independently authenticated local
+owner can reconnect for the recovery that the managed host permits; see the
+[recovery guidance](enterprise-setup.md#deployment-requirements).
+
+## Work with agents and workspaces
+
 `pilsner run` streams by default. Use `--format json` for a compact result
 with agentId, status, provider, cwd and title; `--json` keeps the raw record.
 For example:

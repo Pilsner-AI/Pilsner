@@ -2082,10 +2082,8 @@ export const fr: TranslationResources = {
         phone: {
           label: "Mobile",
           title: "Emportez vos agents partout",
-          description:
-            "L'application mobile native complète vous permet de contrôler n'importe quel ordinateur Pilsner depuis votre téléphone",
-          appStore: "App Store",
-          googlePlay: "Google Play",
+          description: "Connectez-vous à votre hôte depuis un téléphone pour suivre les agents, vérifier les modifications et envoyer des instructions.",
+          downloads: "Téléchargements de Pilsner",
         },
       },
     },
@@ -3439,6 +3437,7 @@ export const fr: TranslationResources = {
       },
     },
     about: {
+      notices: "Licences et mentions légales",
       trademarkNotice: "Pilsner est une marque de MCP Capital LLC.",
       title: "À propos",
       appVersion: "Version de l’application",
@@ -3684,6 +3683,7 @@ export const fr: TranslationResources = {
       },
     },
     host: {
+      editOnHost: "Modifiez ce paramètre sur l’hôte.",
       password: {
         guidance:
           "Supprimez cet hôte puis ajoutez-le à nouveau avec le mot de passe demandé par ce daemon.",

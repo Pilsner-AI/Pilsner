@@ -5,6 +5,8 @@ import { crc32, deflateSync } from "node:zlib";
 import type { Page } from "@playwright/test";
 import { test, expect } from "../support/fixtures";
 import { holdFileUploadResponse } from "../support/helpers/file-upload-gate";
+import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
+import { parseWsJsonFrame } from "../support/helpers/ws-frames";
 import { clickNewTerminal, gotoWorkspace } from "../support/helpers/launcher";
 import { installLocalDesktopHost } from "../support/helpers/local-desktop-host";
 import { clickSettingsBackToWorkspace, openSettingsSection } from "../support/helpers/settings";
@@ -557,7 +559,8 @@ test.describe("Terminal protocol queries", () => {
       await pasteImage(page, pngBytes(4));
       await upload.waitUntilHeld();
       await pasteImage(page, pngBytes(5));
-      await expect(page.getByTestId("terminal-file-uploading")).toHaveText("Uploading file…");
+      await expect(page.getByTestId("terminal-file-transfers").getByText("Waiting for the host…")).toBeVisible();
+      await expect(page.getByTestId("terminal-file-transfers").getByText("Queued")).toBeVisible();
 
       await typeLine(page, "describe");
       await expectTerminalOutput(terminal.id, "TYPED:describe");
@@ -570,7 +573,7 @@ test.describe("Terminal protocol queries", () => {
         output.indexOf(fileRead(pngBytes(5), "upload")),
       );
       await expect(page.getByTestId("terminal-file-uploading")).toHaveCount(0);
-      await expect(page.getByTestId("app-toast-message")).toHaveText("File uploaded");
+      await expect(page.getByTestId("terminal-file-transfers").getByText("Path sent to terminal")).toHaveCount(2);
     } finally {
       await harness.killTerminal(terminal.id);
     }
@@ -585,12 +588,58 @@ test.describe("Terminal protocol queries", () => {
 
       await terminalInput(page).press("Control+c");
       await expectTerminalOutput(terminal.id, "INTERRUPTED");
+      await expect(page.getByTestId("terminal-file-transfers").getByText("Canceled")).toBeVisible();
       await expect(page.getByTestId("terminal-file-uploading")).toHaveCount(0);
       upload.release();
 
       await pasteImage(page, pngBytes(7));
       await expectTerminalOutput(terminal.id, fileRead(pngBytes(7), "upload"));
       expect(await terminalOutput(terminal.id)).not.toContain(fileRead(pngBytes(6), "upload"));
+    } finally {
+      await harness.killTerminal(terminal.id);
+    }
+  });
+
+  test("retrying a failed observation reattaches without sending blind input", async ({ page }) => {
+    const observations: string[] = [];
+    let interrupt: (() => void) | undefined;
+    await page.routeWebSocket(daemonWsRoutePattern(), (browser) => {
+      const server = browser.connectToServer();
+      browser.onMessage((message) => server.send(message));
+      server.onMessage((message) => {
+        browser.send(message);
+        const frame = parseWsJsonFrame<{
+          message?: { type: string; payload: { terminalId: string; subscriptionId: string } };
+        }>(message);
+        if (frame?.message?.type !== "subscribe_terminal_response") return;
+        const { terminalId, subscriptionId } = frame.message.payload;
+        observations.push(terminalId);
+        interrupt = () =>
+          browser.send(JSON.stringify({
+            ...frame,
+            message: {
+              type: "terminal_stream_exit",
+              payload: { terminalId, subscriptionId, error: "Snapshot unavailable" },
+            },
+          }));
+      });
+    });
+    const terminal = await openFileReceiver(page, "retry-stream");
+    try {
+      await waitForTerminalContent(page, (text) => text.includes("FILE_RECEIVER_READY"), 10000);
+      expect(observations).toEqual([terminal.id]);
+      interrupt!();
+      const retry = page.getByTestId("terminal-retry-observation");
+      await expect(retry).toBeVisible();
+      await typeLine(page, "blind");
+      await retry.click();
+      await expect(retry).toBeHidden();
+      await expect.poll(() => observations.length).toBe(2);
+      await expect(page.getByTestId("terminal-attach-loading")).toBeHidden();
+      await typeLine(page, "restored");
+      await expectTerminalOutput(terminal.id, "TYPED:restored");
+      expect(observations).toEqual([terminal.id, terminal.id]);
+      expect(await terminalOutput(terminal.id)).not.toContain("blind");
     } finally {
       await harness.killTerminal(terminal.id);
     }
@@ -606,9 +655,11 @@ test.describe("Terminal protocol queries", () => {
       await upload.waitUntilHeld();
 
       await upload.disconnect();
-      await expect(page.getByTestId("app-toast-message")).toHaveText(
+      const transfers = page.getByTestId("terminal-file-transfers");
+      await expect(transfers.getByRole("status")).toHaveText(
         "Failed to paste file: Host is not connected",
       );
+      await expect(transfers.getByRole("button", { name: "Retry" })).toHaveCount(0);
 
       await typeLine(page, "after");
       await expectTerminalOutput(terminal.id, "TYPED:after");

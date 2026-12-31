@@ -34,7 +34,7 @@ Use Python 3.11+, Git and the Node and Rust versions pinned by
 Run browser journeys separately against those binaries. Use a clean public
 history, never the private branch history.
 
-For the first Community commit, run
+For the first public source commit, run
 `python3 -B scripts/community_repository.py EXPORT NEW_BARE_REPOSITORY --ref COMMIT`.
 Use the exact exported directory and the immutable revision that passed
 verification. The tool recomputes the manifest, checks every Git blob and
@@ -91,7 +91,7 @@ app and Rust package recommendations and check the public registries. Run
 the offline consistency check in every client build. A registry update is
 a reviewed source change, separate from application builds.
 
-When a stable or beta Community release is public, run `scripts/public_downloads.py`
+When a stable or beta Pilsner release is public, run `scripts/public_downloads.py`
 without GitHub credentials and pass the resulting file to the static exporter
 with `--releases`. Compare every displayed hash with the signed distribution
 record and an independent download. Before the first stable release, the

@@ -57,7 +57,15 @@ function ad(...args) {
 }
 
 function snapshot(name) {
-  const output = ad("snapshot", "--raw", "--json");
+  const read = () => ad("snapshot", "--raw", "--json");
+  let output;
+  try {
+    output = read();
+  } catch (error) {
+    // Only repeat a read. A timed-out gesture might already have reached the phone.
+    if (!fixtureProvider || !String(error.stdout).includes("Daemon request timed out")) throw error;
+    output = read();
+  }
   fs.writeFileSync(path.join(artifactsDir, `${name}.json`), output);
   ad("screenshot", path.join(artifactsDir, `${name}.png`));
   return JSON.parse(output);
@@ -648,8 +656,23 @@ const hosts = [
   ["new-workspace", newWorkspaceUrl],
 ];
 for (const [host, url] of hosts) {
-  ad("open", url, "--platform", "ios", ...deviceArgs);
-  await waitFor(host, (snap) => Boolean(nodeById(snap, "message-input-root")), 60_000);
+  if (fixtureProvider) {
+    // The driver's 15-second simctl timeout can expire before a local VM
+    // finishes launching the URL. Address only the fixture's own simulator.
+    execFileSync("xcrun", ["simctl", "openurl", udid, url], { timeout: 90_000 });
+  } else {
+    ad("open", url, "--platform", "ios", ...deviceArgs);
+  }
+  let acceptedLink = false;
+  await waitFor(host, (snap) => {
+    const alert = snap.data.nodes.find((node) => node.type === "Alert");
+    if (alert && fixtureProvider && !acceptedLink && /^Open in ["\u201c]Pilsner["\u201d]\?$/.test(alert.label)) {
+      acceptedLink = true;
+      ad("press", 'label="Open"');
+      return false;
+    }
+    return !alert && Boolean(nodeById(snap, "message-input-root"));
+  }, 60_000);
   await runHost(host);
 }
 process.stdout.write(`Composer autocomplete placement passed. Artifacts: ${artifactsDir}\n`);

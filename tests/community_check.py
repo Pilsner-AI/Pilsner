@@ -34,6 +34,7 @@ JOURNEYS = (
     "paired_route_wire_journey", "background_visibility_journey",
     "paired_experiment_journey", "paired_experiment_journey --cross-host",
     "paired_experiment_journey --paired-agents", "swarm_dispatch_journey",
+    "swarm_reviewer_evidence_journey",
     "agent_skills_journey",
     "agent_delete_journey", "agent_resume_journey", "provider_children_journey",
     "upload_retention_journey",
@@ -124,7 +125,7 @@ def main():
     # Never expose disposable credentials to other users of the build host.
     os.umask(0o077)
     if any((ROOT / name).exists() for name in (".git", "enterprise", "enterprise-host", "commercial")):
-        raise SystemExit("Expected an independent Community export")
+        raise SystemExit("Expected an independent public source export")
     target = os.environ.get("CARGO_TARGET_DIR", "")
     if not Path(target).is_absolute() or Path(target).resolve().is_relative_to(ROOT):
         raise SystemExit("Use an absolute CARGO_TARGET_DIR outside the exported tree")
@@ -149,7 +150,7 @@ def main():
         subprocess.run([sys.executable, "-B", ROOT / "tests" / f"{script}.py", binary, *args],
                        cwd=ROOT, check=True, timeout=240)
     verify_files(manifest)
-    print(f"PASS: {len(JOURNEYS)} offline Community journeys", flush=True)
+    print(f"PASS: {len(JOURNEYS)} offline public source journeys", flush=True)
 
 
 if __name__ == "__main__":

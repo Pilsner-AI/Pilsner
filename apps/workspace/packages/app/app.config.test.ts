@@ -59,6 +59,16 @@ describe("Android app config", () => {
     }
   });
 
+  it("disables backup and device transfer without blocking local HTTP hosts", async () => {
+    const { application } = (await resolveAndroidMods()).manifest.manifest;
+    expect(application[0].$).toMatchObject({
+      "android:allowBackup": "false",
+      "android:fullBackupContent": "@xml/pilsner_full_backup_rules",
+      "android:dataExtractionRules": "@xml/pilsner_data_extraction_rules",
+      "android:usesCleartextTraffic": "true",
+    });
+  }, 30_000);
+
   it.each([
     ["Google Play", "0"],
     ["F-Droid", "1"],
@@ -132,6 +142,7 @@ it("preserves local host access and all orientations on iPhone and iPad", async 
     });
     const plist = exp._internal.modResults.ios.infoPlist;
     expect(plist.NSLocalNetworkUsageDescription).toMatch(/Pilsner host.*local network/i);
+    expect(plist.NSCameraUsageDescription).toMatch(/pairing QR codes and take photos to attach to drafts/);
     const orientations = [
       "UIInterfaceOrientationPortrait",
       "UIInterfaceOrientationPortraitUpsideDown",

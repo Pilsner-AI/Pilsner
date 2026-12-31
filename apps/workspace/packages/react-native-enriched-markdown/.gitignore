@@ -8,3 +8,4 @@
 # Android build output when Gradle builds this library from source.
 /android/.cxx/
 /android/.gradle/
+/android/build/

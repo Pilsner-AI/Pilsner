@@ -25,7 +25,7 @@ start a developer's provider, access a real agent transcript, replace a checkout
 or modify an existing Paseo installation in a fixture. Test with temporary homes,
 synthetic providers and loopback ports. Never put credentials or release keys in Git.
 
-Community must resolve and build without enterprise/ or commercial/. Original core
+The public source workspace must resolve and build without enterprise/ or commercial/. Original core
 uses FSL-1.1-ALv2. Preserve attribution for upstream code; mark modified files.
 Public SDK and wire contracts use Apache-2.0. Do not copy AGPL importer code.
 Capture observed evidence and limitations; a fixture is not live qualification.

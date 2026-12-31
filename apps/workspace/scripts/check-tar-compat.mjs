@@ -1,19 +1,16 @@
-// Benign round trips through the three tar consumers, with no downloads.
+// Benign round trips through the tar consumers, with no downloads.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 assert.ok(process.env.ELECTRON_BUILDER_7ZIP_PATH, "Set ELECTRON_BUILDER_7ZIP_PATH to an installed 7za binary");
 const require = createRequire(import.meta.url);
-const app = fileURLToPath(new URL("../packages/app", import.meta.url));
 const builder = dirname(require.resolve("app-builder-lib/package.json"));
 const gyp = dirname(require.resolve("node-gyp/package.json"));
-const eas = dirname(require.resolve("eas-cli/package.json", { paths: [app] }));
-const tarConsumers = [builder, gyp, eas].map((parent) => createRequire(join(parent, "package.json")));
+const tarConsumers = [builder, gyp].map((parent) => createRequire(join(parent, "package.json")));
 for (const consumer of tarConsumers) {
   assert.equal(consumer("tar/package.json").version, "8.2.3");
 }
@@ -41,28 +38,6 @@ try {
   await require(join(builder, "out/util/electronGet.js")).extractArchive(builderArchive, out);
   assert.equal(readFileSync(join(out, "fixture.txt"), "utf8"), payload);
   console.log("PASS: app-builder-lib creates and extracts a packaging tarball");
-
-  const { path: easArchive, cleanupAsync } = await require(join(eas, "build/simulator/appArchive.js"))
-    .createAppArchiveAsync(fixture, { handleInterrupt: false });
-  try {
-    const { makeProjectMetadataFileAsync } = require(join(eas, "build/build/utils/repository.js"));
-    const metadata = await makeProjectMetadataFileAsync(easArchive);
-    assert.deepEqual(JSON.parse(readFileSync(metadata.path, "utf8")).archiveContent, ["Fixture.app/fixture.txt"]);
-    const { extractAppFromLocalArchiveAsync } = require(join(eas, "build/utils/download.js"));
-    const originalPath = process.env.PATH;
-    try {
-      const withoutSystemTar = join(temp, "empty-path");
-      mkdirSync(withoutSystemTar);
-      process.env.PATH = withoutSystemTar;
-      const extracted = await extractAppFromLocalArchiveAsync(easArchive, "IOS");
-      assert.equal(readFileSync(join(extracted, "fixture.txt"), "utf8"), payload);
-    } finally {
-      process.env.PATH = originalPath;
-    }
-  } finally {
-    await cleanupAsync();
-  }
-  console.log("PASS: eas-cli creates, lists and extracts an app archive through its JS fallback");
 
   const gypScript = join(gyp, "bin/node-gyp.js");
   const nodeRoot = resolve(process.argv[2] ?? join(dirname(process.execPath), ".."));

@@ -364,7 +364,7 @@ impl Host {
                         host.queue_changed(&aid);
                         return Ok(None);
                     }
-                    db.claim_swarm_turn(&aid, &head.id)
+                    db.claim_swarm_turn(&aid, &head.id, adapter.id())
                 } else if let Some((grant, child)) = delegation {
                     principal.check(policy.as_ref(), "agent.turn", &checked)?;
                     child_delegations.with_grant(&grant, || {

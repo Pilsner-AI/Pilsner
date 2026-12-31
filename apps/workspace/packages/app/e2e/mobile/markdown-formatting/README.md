@@ -21,7 +21,7 @@ registerRootComponent(MarkdownFormattingRegression);
 Start Metro in `packages/app`:
 
 ```sh
-APP_VARIANT=development npx expo start --localhost --port 8096
+APP_VARIANT=development EXPO_OFFLINE=1 EXPO_NO_TELEMETRY=1 npx --no-install expo start --localhost --port 8096
 ```
 
 With one Android emulator running, open that bundle:

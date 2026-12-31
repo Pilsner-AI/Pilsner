@@ -67,6 +67,11 @@ to disable forwarding. Reload applies changes. For standalone launches
 `off` (none) or `on` (all). Configure the proxy to replace client-supplied
 scheme headers. Restart after replacing the served HTML entry point.
 
+Password and paired-reader sessions cannot list or decide pending provider
+requests. Their agent snapshots omit live request content. A controlled
+Research review or Swarm action has separate workspace and device checks.
+Organization sessions still require the configured provider approval policy.
+
 Saved tool approvals require a local owner and private loopback listener.
 An automatic approval checks the active turn's principal, workspace, agent,
 provider and request against current permission rules. A password turn or

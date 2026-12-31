@@ -4,7 +4,6 @@ import {
   connectWorkspaceSetupClient,
   setupCommandOutput,
   createWorkspaceThroughDaemon,
-  openProjectViaDaemon,
   openWorkspaceScriptsMenu,
   seedProjectForWorkspaceSetup,
   startWorkspaceScriptFromMenu,
@@ -23,6 +22,10 @@ test("scripts menu resizes when a service row grows after launch", async ({ page
         setup: ["echo setup complete | tee .fixture-setup"],
       },
       scripts: {
+        check: {
+          type: "script",
+          command: "echo ran >> .fixture-check; exit 17",
+        },
         web: {
           type: "service",
           command:
@@ -33,11 +36,11 @@ test("scripts menu resizes when a service row grows after launch", async ({ page
   });
 
   try {
-    const source = process.env.PILSNER_E2E_BINARY
-      ? await openProjectViaDaemon(client, repo.path)
-      : null;
-    if (!source) await seedProjectForWorkspaceSetup(client, repo.path);
-    const completed = source
+    // createWorkspaceThroughDaemon creates and trusts the source. Creating a
+    // second source for the same directory makes the trusted ID ambiguous.
+    const rustHost = Boolean(process.env.PILSNER_E2E_BINARY);
+    if (!rustHost) await seedProjectForWorkspaceSetup(client, repo.path);
+    const completed = rustHost
       ? null
       : waitForWorkspaceSetupProgress(
           client,
@@ -49,7 +52,7 @@ test("scripts menu resizes when a service row grows after launch", async ({ page
       cwd: repo.path,
       worktreeSlug: `script-menu-resize-${Date.now()}`,
     });
-    if (source) {
+    if (rustHost) {
       // createWorkspaceThroughDaemon already starts the trusted setup.
       await expect
         .poll(async () => (await client.fetchWorkspaceSetupStatus(workspace.id)).snapshot?.status)
@@ -96,6 +99,22 @@ test("scripts menu resizes when a service row grows after launch", async ({ page
     expect(after.height).toBeGreaterThan(before.height);
     expect(after.scrollHeight).toBeLessThanOrEqual(after.clientHeight + 1);
     expect(after.childHeight).toBeGreaterThan(before.height);
+    if (rustHost) {
+      await expect(menu).toContainText("Run did not finish during the wait.");
+      const recheck = page.getByTestId("workspace-script-web-check-result");
+      await recheck.click();
+      await expect(menu).toContainText("Checking run result");
+      await expect(menu).toContainText("Run did not finish during the wait.");
+      const service = (await client.listWorkspaceScripts(workspace.id)).scripts
+        ?.find((script) => script.scriptName === "web");
+      expect(service?.lifecycle).toBe("running");
+      await startWorkspaceScriptFromMenu(page, "check");
+      await expect(menu).toContainText("Run exited with code 17.");
+      const run = (await client.listWorkspaceScripts(workspace.id)).scripts
+        ?.find((script) => script.scriptName === "check");
+      expect(run?.exitCode).toBe(17);
+      expect(await readFile(join(workspace.workspaceDirectory, ".fixture-check"), "utf8")).toBe("ran\n");
+    }
   } finally {
     if (serviceWorkspaceId) {
       await client.stopWorkspaceScript(serviceWorkspaceId, "web").catch(() => undefined);

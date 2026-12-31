@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert } from "react-native";
 import { useToast } from "@/contexts/toast-api-context";
-import { useDaemonConfig } from "@/hooks/use-daemon-config";
+import { useEditableDaemonConfig } from "@/hooks/use-daemon-config";
 import {
   buildAcpProviderConfigPatch,
   getAcpProviderCatalog,
@@ -16,6 +16,7 @@ import { confirmDialog } from "@/utils/confirm-dialog";
 export type ProviderEntry = NonNullable<ReturnType<typeof useProvidersSnapshot>["entries"]>[number];
 
 export interface ProviderConfigActions {
+  canEdit: boolean;
   /** The provider whose Enabled switch is being saved. */
   togglingProviderId: string | null;
   setEnabled: (providerId: string, enabled: boolean) => void;
@@ -39,7 +40,7 @@ export interface ProviderConfigActions {
 export function useProviderConfigActions(serverId: string): ProviderConfigActions {
   const { t } = useTranslation();
   const toast = useToast();
-  const { config, patchConfig } = useDaemonConfig(serverId);
+  const { config, canEdit, patchConfig } = useEditableDaemonConfig(serverId);
   const { entries, refresh } = useProvidersSnapshot(serverId);
   const supportsProviderRemoval = useHostFeature(serverId, "providerRemoval");
   const [togglingProviderId, setTogglingProviderId] = useState<string | null>(null);
@@ -50,6 +51,7 @@ export function useProviderConfigActions(serverId: string): ProviderConfigAction
 
   const setEnabled = useCallback(
     (providerId: string, enabled: boolean) => {
+      if (!canEdit) return;
       setTogglingProviderId(providerId);
       void patchConfig({ providers: { [providerId]: { enabled } } })
         .catch((error: unknown) => {
@@ -62,14 +64,14 @@ export function useProviderConfigActions(serverId: string): ProviderConfigAction
           setTogglingProviderId((current) => (current === providerId ? null : current));
         });
     },
-    [patchConfig, t],
+    [canEdit, patchConfig, t],
   );
 
   // Config owns derived providers and the opt-in bundled catalog providers.
   const canRemove = useCallback(
     (entry: ProviderEntry) => {
       const providerConfig = config?.providers?.[entry.provider];
-      if (!supportsProviderRemoval || entry.source !== "custom" || !providerConfig) return false;
+      if (!canEdit || !supportsProviderRemoval || entry.source !== "custom" || !providerConfig) return false;
       return Boolean(
         providerConfig.extends ||
         getAcpProviderCatalog().some(
@@ -77,12 +79,12 @@ export function useProviderConfigActions(serverId: string): ProviderConfigAction
         ),
       );
     },
-    [config, supportsProviderRemoval],
+    [canEdit, config, supportsProviderRemoval],
   );
 
   const remove = useCallback(
     async (entry: ProviderEntry, providerLabel: string) => {
-      if (removingRef.current) return false;
+      if (!canEdit || removingRef.current) return false;
       removingRef.current = entry.provider;
       try {
         const confirmed = await confirmDialog({
@@ -107,7 +109,7 @@ export function useProviderConfigActions(serverId: string): ProviderConfigAction
         removingRef.current = null;
       }
     },
-    [patchConfig, t],
+    [canEdit, patchConfig, t],
   );
 
   // A sheet outlives each opening, so a finished removal ends here rather than with the sheet.
@@ -117,7 +119,7 @@ export function useProviderConfigActions(serverId: string): ProviderConfigAction
 
   const add = useCallback(
     async (entry: AcpProviderCatalogItem) => {
-      if (addingRef.current) return false;
+      if (!canEdit || addingRef.current) return false;
       addingRef.current = entry.id;
       setAddingProviderId(entry.id);
       try {
@@ -136,10 +138,11 @@ export function useProviderConfigActions(serverId: string): ProviderConfigAction
         setAddingProviderId((current) => (current === entry.id ? null : current));
       }
     },
-    [patchConfig, refresh, serverId, toast],
+    [canEdit, patchConfig, refresh, serverId, toast],
   );
 
   return {
+    canEdit,
     togglingProviderId,
     setEnabled,
     canRemove,

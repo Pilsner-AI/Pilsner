@@ -1,0 +1,45 @@
+diff --git a/node_modules/expo-notifications/src/index.ts b/node_modules/expo-notifications/src/index.ts
+--- a/node_modules/expo-notifications/src/index.ts
++++ b/node_modules/expo-notifications/src/index.ts
+@@ -14,5 +14,4 @@
+ export { getDevicePushTokenAsync } from './getDevicePushTokenAsync';
+ export { unregisterForNotificationsAsync } from './unregisterForNotificationsAsync';
+-export { getExpoPushTokenAsync } from './getExpoPushTokenAsync';
+ export { subscribeToTopicAsync, unsubscribeFromTopicAsync } from './topicSubscription';
+ export { getPresentedNotificationsAsync } from './getPresentedNotificationsAsync';
+@@ -38,5 +37,4 @@
+ export { getNextTriggerDateAsync } from './getNextTriggerDateAsync';
+ export { useLastNotificationResponse } from './useLastNotificationResponse';
+-export { setAutoServerRegistrationEnabledAsync } from './DevicePushTokenAutoRegistration.fx';
+ export { registerTaskAsync, BackgroundNotificationTaskResult } from './registerTaskAsync';
+ export { unregisterTaskAsync } from './unregisterTaskAsync';
+diff --git a/node_modules/expo-notifications/build/index.js b/node_modules/expo-notifications/build/index.js
+--- a/node_modules/expo-notifications/build/index.js
++++ b/node_modules/expo-notifications/build/index.js
+@@ -10,5 +10,4 @@
+ export { getDevicePushTokenAsync } from './getDevicePushTokenAsync';
+ export { unregisterForNotificationsAsync } from './unregisterForNotificationsAsync';
+-export { getExpoPushTokenAsync } from './getExpoPushTokenAsync';
+ export { subscribeToTopicAsync, unsubscribeFromTopicAsync } from './topicSubscription';
+ export { getPresentedNotificationsAsync } from './getPresentedNotificationsAsync';
+@@ -34,5 +33,4 @@
+ export { getNextTriggerDateAsync } from './getNextTriggerDateAsync';
+ export { useLastNotificationResponse } from './useLastNotificationResponse';
+-export { setAutoServerRegistrationEnabledAsync } from './DevicePushTokenAutoRegistration.fx';
+ export { registerTaskAsync, BackgroundNotificationTaskResult } from './registerTaskAsync';
+ export { unregisterTaskAsync } from './unregisterTaskAsync';
+diff --git a/node_modules/expo-notifications/build/index.d.ts b/node_modules/expo-notifications/build/index.d.ts
+--- a/node_modules/expo-notifications/build/index.d.ts
++++ b/node_modules/expo-notifications/build/index.d.ts
+@@ -1,5 +1,4 @@
+ export { getDevicePushTokenAsync } from './getDevicePushTokenAsync';
+ export { unregisterForNotificationsAsync } from './unregisterForNotificationsAsync';
+-export { getExpoPushTokenAsync } from './getExpoPushTokenAsync';
+ export { subscribeToTopicAsync, unsubscribeFromTopicAsync } from './topicSubscription';
+ export { getPresentedNotificationsAsync } from './getPresentedNotificationsAsync';
+@@ -25,5 +24,4 @@
+ export { getNextTriggerDateAsync } from './getNextTriggerDateAsync';
+ export { useLastNotificationResponse } from './useLastNotificationResponse';
+-export { setAutoServerRegistrationEnabledAsync } from './DevicePushTokenAutoRegistration.fx';
+ export { registerTaskAsync, BackgroundNotificationTaskResult } from './registerTaskAsync';
+ export { unregisterTaskAsync } from './unregisterTaskAsync';

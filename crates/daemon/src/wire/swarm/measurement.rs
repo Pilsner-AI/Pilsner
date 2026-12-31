@@ -757,7 +757,7 @@ impl Monitor {
             placement(&task.node),
             Placement::SendResearch | Placement::SendHubResearch
         );
-        let expected_hub = if task.node.is_paired_hub_measurement() {
+        let expected_hub: Option<String> = if task.node.is_paired_hub_measurement() {
             #[cfg(unix)]
             {
                 Some(hub::reservation(self, launch).await?)

@@ -1,5 +1,5 @@
 //! A local, ticket-only stdio bridge for the packaged desktop main process.
-use crate::daemon_lifecycle::{Ready, desktop_reattach, desktop_start};
+use crate::daemon_lifecycle::{Ready, desktop_managed_start, desktop_reattach_pid, desktop_start};
 use anyhow::{Result, anyhow, ensure};
 use clap::Args;
 use serde::Deserialize;
@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::{
     io::{self, BufRead, Read, Write},
     net::SocketAddr,
-    path::Path,
+    path::{Path, PathBuf},
     time::Duration,
 };
 use tokio::time::timeout;
@@ -20,6 +20,8 @@ const TICKET_LIMIT: Duration = Duration::from_secs(1);
 pub(super) struct Options {
     #[arg(long)]
     listen: Option<SocketAddr>,
+    #[arg(long, value_name = "PATH")]
+    managed_deployment: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -40,7 +42,13 @@ pub(super) async fn execute(home: &Path, host: Option<&str>, options: Options) -
     #[cfg(unix)]
     isolate_desktop_descriptors()?;
 
-    let (ready, started) = desktop_start(home, options.listen).await?;
+    let (ready, started, managed_child) = if let Some(deployment) = options.managed_deployment {
+        let (ready, child) = desktop_managed_start(home, options.listen, &deployment).await?;
+        (ready, true, Some(child))
+    } else {
+        let (ready, started) = desktop_start(home, options.listen).await?;
+        (ready, started, None)
+    };
     ensure!(
         supports_tickets(&ready),
         "The daemon does not support locally authenticated desktop tickets"
@@ -62,13 +70,22 @@ pub(super) async fn execute(home: &Path, host: Option<&str>, options: Options) -
         server: server.clone(),
         advertised: ready.endpoint.listen.parse()?,
         ready: Some(ready),
+        managed_child,
     };
     let stdin = io::stdin();
     let mut input = stdin.lock();
     while let Some(id) = ticket_id(&mut input)? {
         send(bridge.ticket(home, id).await)?;
     }
-    if let Some(ready) = bridge.ready {
+    if let Some(mut child) = bridge.managed_child {
+        if !matches!(child.try_wait(), Ok(None)) {
+            return Ok(());
+        }
+        if let Some(mut ready) = desktop_reattach_pid(home, &bridge.server, child.id()).await {
+            let _ = timeout(TICKET_LIMIT, ready.client.request("daemon.stop", json!({}))).await;
+            let _ = timeout(Duration::from_secs(10), child.wait()).await;
+        }
+    } else if let Some(ready) = bridge.ready {
         let _ = ready.client.close().await;
     }
     Ok(())
@@ -78,6 +95,7 @@ struct Bridge {
     server: String,
     advertised: SocketAddr,
     ready: Option<Ready>,
+    managed_child: Option<tokio::process::Child>,
 }
 
 fn supports_tickets(ready: &Ready) -> bool {
@@ -88,15 +106,31 @@ fn supports_tickets(ready: &Ready) -> bool {
 impl Bridge {
     async fn ticket(&mut self, home: &Path, id: u64) -> Value {
         let error = || json!({"type":"error","id":id});
+        let managed = self.managed_child.is_some();
+        let pid = if let Some(child) = &mut self.managed_child {
+            if !matches!(child.try_wait(), Ok(None)) {
+                self.ready = None;
+                return error();
+            }
+            let Some(pid) = child.id() else {
+                return error();
+            };
+            Some(pid)
+        } else {
+            None
+        };
         if let Some(ready) = &mut self.ready
-            && let Some(reply) = issue(ready, home, id).await
+            && let Some(reply) = issue(ready, home, id, managed).await
         {
             return reply;
         }
         self.ready = None;
-        let Some(mut ready) = desktop_reattach(home, &self.server)
+        let Some(mut ready) = desktop_reattach_pid(home, &self.server, pid)
             .await
-            .filter(supports_tickets)
+            .filter(|ready| {
+                supports_tickets(ready)
+                    && (!managed || ready.client.info["pilsnerManagedLocal"] == true)
+            })
         else {
             return error();
         };
@@ -104,6 +138,9 @@ impl Bridge {
             return error();
         };
         if listen != self.advertised {
+            if managed {
+                return error();
+            }
             // The renderer must select the new endpoint before a ticket is issued.
             let reply = json!({"type":"endpoint","id":id,"serverId":self.server,
                 "listen":ready.endpoint.listen,"pid":ready.endpoint.pid});
@@ -111,7 +148,7 @@ impl Bridge {
             self.ready = Some(ready);
             return reply;
         }
-        match issue(&mut ready, home, id).await {
+        match issue(&mut ready, home, id, managed).await {
             Some(reply) => {
                 self.ready = Some(ready);
                 reply
@@ -122,13 +159,20 @@ impl Bridge {
 }
 
 /// A lost socket or a replaced endpoint gets one fresh verification attempt.
-async fn issue(ready: &mut Ready, home: &Path, id: u64) -> Option<Value> {
-    if !ready.still_current(home) {
+async fn issue(ready: &mut Ready, home: &Path, id: u64, managed: bool) -> Option<Value> {
+    if !ready.still_current(home) || managed && ready.client.info["pilsnerManagedLocal"] != true {
         return None;
     }
     let reply = timeout(
         TICKET_LIMIT,
-        ready.client.request("desktop.ticket", json!({})),
+        ready.client.request(
+            "desktop.ticket",
+            if managed {
+                json!({"managedOnly":true})
+            } else {
+                json!({})
+            },
+        ),
     )
     .await
     .ok()?

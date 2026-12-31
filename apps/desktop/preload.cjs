@@ -9,6 +9,7 @@ if (process.isMainFrame && process.argv.includes("--pilsner-editor-targets")) {
   };
 }
 if (process.isMainFrame && process.argv.includes("--pilsner-navigation")) {
+  desktop.supportsAppUpdates = false;
   const chromeArgument = "--paseo-window-chrome-mode=";
   const chromeMode = process.argv.find(value => value.startsWith(chromeArgument))?.slice(chromeArgument.length);
   if (["native-mac", "custom-windows", "custom-linux"].includes(chromeMode)) {

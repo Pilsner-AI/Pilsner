@@ -22,27 +22,22 @@ const fingerprint = parent(root, "@expo/fingerprint");
 const builder = parent(root, "app-builder-lib");
 const universal = parent(builder, "@electron/universal");
 const eslint = parent(root, "@typescript-eslint/typescript-estree");
-const eas = parent(app, "eas-cli");
-const oclif = parent(eas, "@oclif/core");
 const expo = parent(app, "expo");
 const expoModules = parent(root, "expo-module-scripts");
 const jestExpo = parent(expoModules, "jest-expo");
 const jestConfig = parent(jestExpo, "@expo/config");
-const easConfig = parent(eas, "@expo/config");
 const expoConfig = parent(expo, "@expo/config");
 const legacyMetro = parent(expo, "@expo/metro-config");
 const cacheConfig = parent(parent(expo, "@expo/local-build-cache-provider"), "@expo/config");
-const additionalConfigs = [jestConfig, easConfig, expoConfig, cacheConfig];
+const additionalConfigs = [jestConfig, expoConfig, cacheConfig];
 for (const load of [plugins, config, fingerprint, legacyMetro, expoModules, ...additionalConfigs,
-  parent(jestConfig, "@expo/config-plugins"), parent(easConfig, "@expo/config-plugins"),
-  parent(eas, "@expo/config-plugins")]) {
+  parent(jestConfig, "@expo/config-plugins")]) {
   checkVersion(load, "glob", "15.0.14");
 }
-for (const load of [fingerprint, builder, universal, eslint, oclif]) {
+for (const load of [fingerprint, builder, universal, eslint]) {
   checkVersion(load, "minimatch", "11.0.31");
   checkVersion(parent(load, "minimatch"), "brace-expansion", "5.1.6");
 }
-checkVersion(config, "sucrase", "3.35.1");
 checkVersion(parent(fingerprint, "glob"), "minimatch", "11.0.31");
 checkVersion(parent(app, "minimatch"), "brace-expansion", "5.1.6");
 
@@ -66,10 +61,8 @@ try {
   for (const load of [config, ...additionalConfigs]) {
     assert.equal(load("./build/Config.js").getDefaultTarget(sandbox), "bare");
   }
-  for (const load of [parent(jestConfig, "@expo/config-plugins"),
-    parent(easConfig, "@expo/config-plugins"), parent(eas, "@expo/config-plugins")]) {
-    assert.equal(load("./build/android/Paths.js").getProjectFilePath(sandbox, "MainActivity"), android);
-  }
+  assert.equal(parent(jestConfig, "@expo/config-plugins")("./build/android/Paths.js")
+    .getProjectFilePath(sandbox, "MainActivity"), android);
   assert.equal(plugins("./build/android/Paths.js").getProjectFilePath(sandbox, "MainActivity"), android);
   assert.equal(plugins("./build/ios/Paths.js").getAppDelegateFilePath(sandbox), ios);
   symlinkSync(dirname(app.resolve("expo/package.json")),
@@ -104,14 +97,6 @@ try {
   console.log("PASS: Metro workspaces, Expo module README discovery, and Jest Expo config helpers");
 
   write("src/nested/value.ts", "export const value: number = 42;\n");
-  write("src/excluded.txt", "ignored\n");
-  write("tsconfig.json", '{"include":["src/**/*.ts"],"compilerOptions":{"outDir":"lib","module":"commonjs"}}');
-  mkdirSync(join(sandbox, "lib/src"), { recursive: true });
-  const transform = parent(config, "sucrase");
-  execFileSync(process.execPath, [transform.resolve("./bin/sucrase"), "--project", "."],
-    { cwd: sandbox, timeout: 30_000 });
-  assert.equal(createRequire(join(sandbox, "package.json"))("./lib/src/nested/value.js").value, 42);
-  console.log("PASS: Sucrase discovers and compiles recursive TypeScript inputs");
 
   const { FileMatcher } = builder("./out/fileMatcher.js");
   const include = write("package-data/bin/tool.js", "ok");
@@ -137,14 +122,6 @@ try {
   assert.equal(asar.extractFile(outputAsarPath, "x64-diagnostic.txt").toString(), "only x64");
   console.log("PASS: Electron packager filters files and universal ASAR enforces its allowlist");
 
-  const Loader = oclif("./lib/config/plugin-loader.js").default;
-  const loader = new Loader({});
-  const calls = [];
-  loader.loadPlugins = (_from, _type, names) => { calls.push(...names); };
-  await loader.loadCorePlugins({ rootPlugin: { root: sandbox, pjson: {
-    oclif: { plugins: ["@fixture/*"] }, dependencies: { "@fixture/support": "1", unrelated: "1" },
-  } } });
-  assert.deepEqual(calls, ["@fixture/support"]);
   const source = "export const fixture = 1;";
   const filePath = write("lint/fixture.ts", source);
   write("tsconfig.json", '{"files":["./src/nested/value.ts"]}');
@@ -153,7 +130,7 @@ try {
   assert.equal(parser.parseAndGenerateServices(source, project).ast.type, "Program");
   const unrelated = write("lint/other.ts", source);
   assert.throws(() => parser.parseAndGenerateServices(source, { ...project, filePath: unrelated }), /allowDefaultProject/);
-  console.log("PASS: oclif plugin selection and ESLint default project filtering");
+  console.log("PASS: ESLint default project filtering");
 } finally {
   rmSync(sandbox, { force: true, recursive: true });
 }

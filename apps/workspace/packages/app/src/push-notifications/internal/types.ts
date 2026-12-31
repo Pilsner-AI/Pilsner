@@ -29,3 +29,18 @@ export interface RevokePushNotificationsInput {
   > | null;
   serverId: string;
 }
+
+export const MAX_HELD_PUSH_TOKENS = 8;
+
+export type TokenResolution =
+  | { kind: "granted"; token: string }
+  | { kind: "denied" }
+  | { kind: "unavailable" };
+
+export interface PushTokenService {
+  requiresNativeHost?: boolean;
+  resolve(input: { event?: unknown; canPrompt: boolean }): Promise<TokenResolution>;
+  subscribe(refresh: (event?: unknown) => void): () => void;
+  readHeld(serverId: string): Promise<string[]>;
+  writeHeld(serverId: string, tokens: string[]): Promise<void>;
+}

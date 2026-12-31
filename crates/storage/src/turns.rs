@@ -1147,33 +1147,40 @@ impl Store {
     }
     pub fn claim(&mut self, agent: &str) -> Result<Option<(String, Event)>> {
         Ok(self
-            .claim_inner(agent, false, None, "msg")?
+            .claim_inner(agent, false, None, "msg", None)?
             .map(|p| (p.text, p.event)))
     }
     pub fn claim_with_parts(&mut self, agent: &str) -> Result<Option<ClaimedPrompt>> {
-        self.claim_inner(agent, true, None, "msg")
+        self.claim_inner(agent, true, None, "msg", None)
     }
     pub fn claim_authorized(
         &mut self,
         agent: &str,
         expected: &str,
     ) -> Result<Option<ClaimedPrompt>> {
-        self.claim_inner(agent, true, Some(expected), "msg")
+        self.claim_inner(agent, true, Some(expected), "msg", None)
     }
     pub fn claim_delegated(
         &mut self,
         agent: &str,
         expected: &str,
     ) -> Result<Option<ClaimedPrompt>> {
-        self.claim_inner(agent, true, Some(expected), DELEGATED_MESSAGE_KIND)
+        self.claim_inner(agent, true, Some(expected), DELEGATED_MESSAGE_KIND, None)
     }
 
     pub fn claim_swarm_turn(
         &mut self,
         agent: &str,
         expected: &str,
+        adapter: &str,
     ) -> Result<Option<ClaimedPrompt>> {
-        self.claim_inner(agent, true, Some(expected), SWARM_MESSAGE_KIND)
+        self.claim_inner(
+            agent,
+            true,
+            Some(expected),
+            SWARM_MESSAGE_KIND,
+            Some(adapter),
+        )
     }
     fn claim_inner(
         &mut self,
@@ -1181,6 +1188,7 @@ impl Store {
         accept_parts: bool,
         expected: Option<&str>,
         message_prefix: &str,
+        swarm_adapter: Option<&str>,
     ) -> Result<Option<ClaimedPrompt>> {
         let tx = self.0.transaction()?;
         if tx
@@ -1284,6 +1292,9 @@ impl Store {
             }
             None => append(&tx, agent, "user_message", &data)?,
         };
+        if let Some(adapter) = swarm_adapter {
+            crate::swarm_review::bind_turn(&tx, agent, &msg, &event, adapter)?;
+        }
         if parts.output_schema.is_some() {
             tx.execute(
                 "INSERT INTO run_output_turn(agent_id,start_seq) VALUES(?1,?2)
@@ -1887,7 +1898,10 @@ mod swarm_queue_tests {
             db.update_pending("fixture-agent", &message, "promote", None)
                 .is_err()
         );
-        assert!(db.claim_swarm_turn("fixture-agent", &message).is_err());
+        assert!(
+            db.claim_swarm_turn("fixture-agent", &message, "mock")
+                .is_err()
+        );
         db.claim_authorized("fixture-agent", &neighbor)?
             .context("neighbor claim")?;
         db.record("fixture-agent", "completed", json!({}))?;

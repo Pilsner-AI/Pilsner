@@ -173,7 +173,7 @@ try {
   const initial = join(temp, "license-first.json");
   await privateFile(initial, license(1));
   await upload("license", initial);
-  assert.equal(await page.locator("#edition").innerText(), "enterprise");
+  assert.equal(await page.locator("#edition").innerText(), "Enterprise");
   await notice("Showing 2 machines for " + org + ".");
   assert.equal(await inventory.locator("#fleet-revision").innerText(), "1");
   assert.equal(await inventory.locator("#fleet-capacity").innerText(), "3");

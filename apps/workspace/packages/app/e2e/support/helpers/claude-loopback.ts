@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -29,6 +29,11 @@ export async function startClaudeLoopback() {
     if (!/^\d+$/.test(port)) throw new Error("Missing loopback model port");
     const config = path.join(root, "config");
     await mkdir(config, { mode: 0o700 });
+    // Claude normally auto-allows low-risk commands. Require a decision for
+    // these specific fixture tools without affecting any other profile.
+    await writeFile(path.join(config, "settings.json"), JSON.stringify({
+      permissions: { ask: ["Bash(sleep 20)", "Bash(sleep 120)", "Bash(sleep 180)", "Bash(sleep 181)", "Monitor"] },
+    }), { mode: 0o600 });
     const env = {
       CLAUDE_CONFIG_DIR: config, ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`,
       ANTHROPIC_API_KEY: "fixture-only", DISABLE_TELEMETRY: "1",
@@ -38,7 +43,12 @@ export async function startClaudeLoopback() {
       CLAUDE_CODE_ENABLE_TASKS: "true", CLAUDE_CODE_ENABLE_TODO_TOOLS: "true", CLAUDE_CODE_TASK_LIST_ID: "pilsner-fixture",
     };
     host = await startAcpVendorHost("claude", {
-      command, probe: false, defaultModel: "haiku", models: [{ id: "haiku", isDefault: true }],
+      command, probe: false, defaultModel: "haiku", defaultModeId: "default",
+      models: [{ id: "haiku", isDefault: true }, { id: "opus" }],
+      modes: [
+        { id: "default", label: "Default", args: ["--permission-mode", "default"] },
+        { id: "plan", label: "Plan", args: ["--permission-mode", "plan"] },
+      ],
     }, env);
     return { ...host, root, close };
   } catch (error) {

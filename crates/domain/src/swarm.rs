@@ -554,6 +554,14 @@ pub struct SwarmRun {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SwarmReviewer {
+    pub agent_id: String,
+    pub provider: String,
+    pub model: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SwarmAttempt {
     pub id: String,
     pub run_id: String,

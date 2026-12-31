@@ -37,7 +37,7 @@ import {
 import { LocalDaemonSection } from "@/desktop/components/desktop-updates-section";
 import { ConnectedDevicesView } from "@/devices";
 import { useActiveRefusalHost } from "@/hosts/host-refusal-sheet-state";
-import { useDaemonConfig } from "@/hooks/use-daemon-config";
+import { useDaemonConfig, useEditableDaemonConfig } from "@/hooks/use-daemon-config";
 import { useIsLocalDaemon } from "@/hooks/use-is-local-daemon";
 import { useHostFeature } from "@/runtime/host-features";
 import {
@@ -782,8 +782,9 @@ function UpdateDaemonCard({ host }: { host: HostProfile }) {
 }
 
 function AutoArchiveMergedWorkspacesCard({ serverId }: { serverId: string }) {
+  const { t } = useTranslation();
   const isConnected = useHostRuntimeIsConnected(serverId);
-  const { config, patchConfig } = useDaemonConfig(serverId);
+  const { config, canEdit, patchConfig } = useEditableDaemonConfig(serverId);
 
   const handleValueChange = useCallback(
     (next: boolean) => {
@@ -804,11 +805,12 @@ function AutoArchiveMergedWorkspacesCard({ serverId }: { serverId: string }) {
     <SettingsCard testID="host-page-auto-archive-merged-workspaces-card">
       <SettingsRow
         label="Archive merged PR workspaces"
-        hint="Automatically archive clean Pilsner workspaces after their pull request is merged"
+        hint={canEdit ? "Automatically archive clean Pilsner workspaces after their pull request is merged" : t("settings.host.editOnHost")}
       >
         <Switch
           value={config?.autoArchiveAfterMerge === true}
           onValueChange={handleValueChange}
+          disabled={!canEdit}
           accessibilityLabel="Archive merged PR workspaces"
           testID="host-page-auto-archive-merged-workspaces-switch"
         />
@@ -818,8 +820,9 @@ function AutoArchiveMergedWorkspacesCard({ serverId }: { serverId: string }) {
 }
 
 function EnableTerminalAgentHooksCard({ serverId }: { serverId: string }) {
+  const { t } = useTranslation();
   const isConnected = useHostRuntimeIsConnected(serverId);
-  const { config, patchConfig } = useDaemonConfig(serverId);
+  const { config, canEdit, patchConfig } = useEditableDaemonConfig(serverId);
 
   const handleValueChange = useCallback(
     (next: boolean) => {
@@ -840,11 +843,12 @@ function EnableTerminalAgentHooksCard({ serverId }: { serverId: string }) {
     <SettingsCard testID="host-page-terminal-agent-hooks-card">
       <SettingsRow
         label="Enable terminal agent hooks"
-        hint="Get notifications and status from terminal agents. This installs hooks in your agent config files."
+        hint={canEdit ? "Get notifications and status from terminal agents. This installs hooks in your agent config files." : t("settings.host.editOnHost")}
       >
         <Switch
           value={config?.enableTerminalAgentHooks === true}
           onValueChange={handleValueChange}
+          disabled={!canEdit}
           accessibilityLabel="Enable terminal agent hooks"
           testID="host-page-terminal-agent-hooks-switch"
         />
@@ -856,7 +860,7 @@ function EnableTerminalAgentHooksCard({ serverId }: { serverId: string }) {
 function AppendSystemPromptRow({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const isConnected = useHostRuntimeIsConnected(serverId);
-  const { config, patchConfig } = useDaemonConfig(serverId);
+  const { config, canEdit, patchConfig } = useEditableDaemonConfig(serverId);
   const persistedPrompt = config?.appendSystemPrompt ?? "";
   const [draft, setDraft] = useState(persistedPrompt);
   const [isEditing, setIsEditing] = useState(false);
@@ -869,6 +873,13 @@ function AppendSystemPromptRow({ serverId }: { serverId: string }) {
   useEffect(() => {
     setDraft(persistedPrompt);
   }, [persistedPrompt]);
+
+  useEffect(() => {
+    if (!canEdit) {
+      setIsEditing(false);
+      setDraft(persistedPrompt);
+    }
+  }, [canEdit, persistedPrompt]);
 
   const hasChanges = draft !== persistedPrompt;
 
@@ -906,15 +917,15 @@ function AppendSystemPromptRow({ serverId }: { serverId: string }) {
     <>
       <SettingsRow
         label={t("settings.host.orchestration.systemPrompt.title")}
-        hint={t("settings.host.orchestration.systemPrompt.hint")}
+        hint={t(canEdit ? "settings.host.orchestration.systemPrompt.hint" : "settings.host.editOnHost")}
         testID="host-page-append-system-prompt-card"
       >
-        <Button variant="outline" onPress={handleOpen} testID="host-page-append-system-prompt-edit">
+        <Button variant="outline" onPress={handleOpen} disabled={!canEdit} testID="host-page-append-system-prompt-edit">
           {t("settings.host.orchestration.systemPrompt.edit")}
         </Button>
       </SettingsRow>
 
-      {isEditing ? (
+      {isEditing && canEdit ? (
         <AdaptiveModalSheet
           header={header}
           visible

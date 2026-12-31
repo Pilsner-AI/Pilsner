@@ -28,7 +28,7 @@ cancellable operations and advertise only verified capabilities. Heavy operation
 must not block terminal traffic or other sessions. Keep the stable client usable
 through disconnects, process crashes, provider failures and schema upgrades.
 
-The Community host is authoritative for its local resources. Projects preserve
+The Pilsner host is authoritative for its local resources. Projects preserve
 lexical identity; workspaces may share a checkout. Worktree creation reserves
 identity before side effects and reports incomplete setup. Never discard dirty
 work silently. Agents, provider processes, open tabs and archived records are
@@ -39,7 +39,7 @@ when an external result is unknown. A client disconnect is not a cancellation.
 Maintain direct, VPN, SSH and self-hosted encrypted relay connections. Access
 must use revocable identities and explicit subscriptions. Keep local scheduling,
 MCP, provider customization, editing, terminals, browser tools, Git, mobile,
-notifications, first-party integrations and customer-operated Hub in Community.
+notifications, first-party integrations and customer-operated Hub in Pilsner.
 Hub accepts verified events, deduplicates delivery, applies trigger and workspace
 grants, dispatches to authorized machines, reuses conversation affinity and
 records completion. Support embedded and PostgreSQL deployments.
@@ -61,7 +61,7 @@ and reversible; pending work stays inert. Verify ordinary development, three
 parallel worktrees, remote continuation, Hub follow-ups, identity and policy
 onboarding, offline expiry, owner recovery, and purchase through reactivation.
 Require direct evidence for desktop, browsers, mobile, Linux, Windows and macOS.
-Test signed updates and rollback, release artifacts, clean Community builds,
+Test signed updates and rollback, release artifacts, clean public source builds,
 deployment and recovery. Measure performance and exercise restart recovery. The owner removed the long soak requirement.
 
 Integrate isolated worktrees on private main. Keep build output on the dedicated

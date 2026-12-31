@@ -12,7 +12,8 @@ import { verifyPluginTranslations } from "../support/helpers/plugin-translations
 import { approveClientPluginsInUi } from "../support/helpers/plugin-execution-approval";
 import { copyPluginExample, pluginRequirements } from "../support/helpers/plugin-fixture";
 import { expectProviderIcon, readIconPaths } from "../support/helpers/plugin-provider-icons";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { silentPluginWav } from "../support/helpers/plugin-audio";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -195,7 +196,7 @@ test("plugin host UI renders provider icons and preserves modal contexts", async
   const afterFileUrl = pathToFileURL(afterPath).href;
   await writeFile(beforePath, TINY_PNG);
   await writeFile(afterPath, TINY_PNG);
-  const audio = await readFile(path.resolve(__dirname, "../../assets/audio/thinking-tone.wav"));
+  const audio = silentPluginWav();
   await writeFile(
     path.join(directory, "index.client.tsx"),
     `const AUDIO_BASE64 = ${JSON.stringify(audio.toString("base64"))};\nconst SCREENSHOT_PATH = ${JSON.stringify(beforePath)};\nconst SCREENSHOT_FILE_URL = ${JSON.stringify(afterFileUrl)};\n${PLUGIN_SOURCE}`,

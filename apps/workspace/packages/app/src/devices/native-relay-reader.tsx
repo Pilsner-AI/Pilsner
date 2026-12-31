@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
@@ -16,6 +16,27 @@ import type {
 const key = "devices.nativeRelay";
 const queueKey = "devices.hosts.agentReader.queue";
 const maxPromptBytes = 12 * 1024;
+const refreshDelays = [500, 1000, 2000, 4000, 8000];
+type RefreshCycle = { timer?: ReturnType<typeof setTimeout> };
+
+function hasNewAnswer(previous: RelayLine[], current: RelayLine[]) {
+  // A bounded tail can lose its oldest lines as newer messages arrive.
+  let overlap = Math.min(previous.length, current.length);
+  while (
+    overlap > 0 &&
+    !current.slice(0, overlap).every((line, index) => {
+      const old = previous[previous.length - overlap + index];
+      return line.role === old.role && line.text === old.text;
+    })
+  ) {
+    overlap--;
+  }
+  // Without an overlap we cannot distinguish new rows from replaced history.
+  return (
+    (overlap > 0 || previous.length === 0) &&
+    current.slice(overlap).some((line) => line.role === "assistant")
+  );
+}
 
 export function NativeRelayReader({
   link,
@@ -103,7 +124,7 @@ export function NativeRelayReader({
       </View>
       {agent ? (
         <Conversation
-          key={agent.id}
+          key={JSON.stringify([host.registrationId, agent.id])}
           link={link}
           registrationId={host.registrationId}
           agent={agent}
@@ -167,13 +188,30 @@ function Conversation({
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const generation = useRef(0);
+  const action = useRef(0);
+  const latestTail = useRef<RelayLine[]>([]);
+  const refresh = useRef<RefreshCycle | null>(null);
+
+  const cancelRefresh = useCallback(() => {
+    action.current++;
+    clearTimeout(refresh.current?.timer);
+    refresh.current = null;
+  }, []);
 
   const load = useCallback(
-    async (direction: "tail" | "before" | "after", cursor?: RelayCursor) => {
+    async (
+      direction: "tail" | "before" | "after",
+      cursor?: RelayCursor,
+      automatic?: RefreshCycle,
+    ) => {
       if (pending.current) return;
       const request = generation.current;
-      pending.current = true;
-      setBusy(true);
+      const current = () =>
+        request === generation.current && (!automatic || refresh.current === automatic);
+      if (!automatic) {
+        pending.current = true;
+        setBusy(true);
+      }
       try {
         const reply = await link({
           op: "timeline",
@@ -182,14 +220,19 @@ function Conversation({
           direction,
           ...(cursor ? { cursor } : {}),
         });
-        if (request !== generation.current) return;
+        if (!current()) return;
         if (!reply.ok) {
+          cancelRefresh();
           onReadFailure(reply.error);
           return;
         }
         const page = reply.result;
         setCanQueue(page.canQueue);
-        if (!page.canQueue) setInteractive(false);
+        if (!page.canQueue) {
+          cancelRefresh();
+          setInteractive(false);
+        }
+        if (direction === "tail") latestTail.current = page.lines;
         setLines((previous) =>
           direction === "before"
             ? [...page.lines, ...previous]
@@ -199,39 +242,87 @@ function Conversation({
         );
         if (direction !== "after") setEarlier(page.earlier);
         if (direction !== "before") setNewer(page.newer);
+        return page;
       } catch {
-        if (request === generation.current) onReadFailure("unavailable");
+        if (current()) {
+          cancelRefresh();
+          onReadFailure("unavailable");
+        }
       } finally {
-        if (request === generation.current) {
+        if (!automatic && request === generation.current) {
           pending.current = false;
           setBusy(false);
         }
       }
     },
-    [agent.id, link, onReadFailure, registrationId],
+    [agent.id, cancelRefresh, link, onReadFailure, registrationId],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    latestTail.current = [];
+    setLines([]);
+    setEarlier(null);
+    setNewer(null);
+    setCanQueue(false);
+    setInteractive(false);
     void load("tail");
     return () => {
+      cancelRefresh();
       generation.current++;
       pending.current = false;
     };
-  }, [load]);
+  }, [cancelRefresh, load]);
+
+  useLayoutEffect(() => {
+    if (!listAllowsQueue) cancelRefresh();
+  }, [cancelRefresh, listAllowsQueue]);
+
+  const manualLoad = (direction: "tail" | "before" | "after", cursor?: RelayCursor) => {
+    cancelRefresh();
+    void load(direction, cursor);
+  };
+
+  function beginQueue() {
+    cancelRefresh();
+    const started = action.current;
+    const baseline = latestTail.current;
+    return () => {
+      if (action.current !== started) return;
+      const cycle: RefreshCycle = {};
+      refresh.current = cycle;
+      function schedule(attempt: number) {
+        cycle.timer = setTimeout(async () => {
+          if (refresh.current !== cycle) return;
+          const page = await load("tail", undefined, cycle);
+          if (refresh.current !== cycle) return;
+          if (
+            !page?.canQueue ||
+            hasNewAnswer(baseline, page.lines) ||
+            attempt + 1 >= refreshDelays.length
+          ) {
+            cancelRefresh();
+            return;
+          }
+          schedule(attempt + 1);
+        }, refreshDelays[attempt]);
+      }
+      schedule(0);
+    };
+  }
   return (
     <>
       <Text style={styles.heading}>{agent.title || agent.id}</Text>
       <Text style={styles.note}>
-        {t(`${key}.${interactive && canQueue ? "interact" : "observe"}`)}
+        {t(`${key}.${interactive && listAllowsQueue && canQueue ? "interact" : "observe"}`)}
       </Text>
       <View style={styles.actions}>
         {earlier ? (
-          <Button variant="secondary" disabled={busy} onPress={() => void load("before", earlier)}>
+          <Button variant="secondary" disabled={busy} onPress={() => manualLoad("before", earlier)}>
             {t(`${key}.earlier`)}
           </Button>
         ) : null}
         {newer ? (
-          <Button variant="secondary" disabled={busy} onPress={() => void load("after", newer)}>
+          <Button variant="secondary" disabled={busy} onPress={() => manualLoad("after", newer)}>
             {t(`${key}.newer`)}
           </Button>
         ) : null}
@@ -239,7 +330,7 @@ function Conversation({
           variant="secondary"
           disabled={busy}
           loading={busy}
-          onPress={() => void load("tail")}
+          onPress={() => manualLoad("tail")}
         >
           {t(`${key}.refresh`)}
         </Button>
@@ -258,7 +349,13 @@ function Conversation({
       {listAllowsQueue && canQueue ? (
         <>
           <View style={styles.actions}>
-            <Button variant="secondary" onPress={() => setInteractive((value) => !value)}>
+            <Button
+              variant="secondary"
+              onPress={() => {
+                cancelRefresh();
+                setInteractive((value) => !value);
+              }}
+            >
               {t(`${key}.${interactive ? "switchObserve" : "switchInteract"}`)}
             </Button>
           </View>
@@ -268,6 +365,7 @@ function Conversation({
               registrationId={registrationId}
               agentId={agent.id}
               enabled={interactive && !busy}
+              beginQueue={beginQueue}
             />
           </View>
         </>
@@ -281,11 +379,13 @@ function Prompt({
   registrationId,
   agentId,
   enabled,
+  beginQueue,
 }: {
   link: RelayLink;
   registrationId: string;
   agentId: string;
   enabled: boolean;
+  beginQueue: () => () => void;
 }) {
   const { t } = useTranslation();
   const [text, setText] = useState("");
@@ -296,7 +396,7 @@ function Prompt({
   const active = useRef(true);
   const tooLong = new TextEncoder().encode(text).byteLength > maxPromptBytes;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     active.current = true;
     return () => {
       active.current = false;
@@ -304,6 +404,7 @@ function Prompt({
   }, []);
   async function send() {
     if (!enabled || pending.current || !text.trim() || tooLong) return;
+    const refreshAfterAcceptance = beginQueue();
     pending.current = true;
     setStatus("pending");
     try {
@@ -315,6 +416,7 @@ function Prompt({
         setText("");
         setInputKey((key) => key + 1);
         setStatus("accepted");
+        refreshAfterAcceptance();
       } else {
         setStatus(reply.ok ? "uncertain" : reply.error);
       }

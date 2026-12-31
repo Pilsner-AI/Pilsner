@@ -28,7 +28,7 @@ programs. Ordinary local operation needs none of them. The relay forwards
 protected records without endpoint decryption. Hub supports SQLite and
 PostgreSQL; execution is limited to locally granted workspace targets.
 
-The Community dependency graph terminates at the daemon access-policy trait.
+The public source dependency graph terminates at the daemon access-policy trait.
 The private managed host imports that interface and the independent management
 workspace. Payment reconciliation and signing run separately. No customer host
 requires an issuer process. See licensing.md for artifact boundaries.

@@ -1471,6 +1471,18 @@ export function createWorkflowEngineImpl(options: WorkflowEngineOptions): Workfl
         throw new Error(`cannot resume run "${runId}" in status "${run.status}"`);
       }
 
+      // Cancel stops the execution, but does not establish which effects already happened.
+      const interrupted = run.attempts.at(-1);
+      if (
+        interrupted?.stepId === run.currentState &&
+        interrupted.status === "cancelled" &&
+        interrupted.error === "paused"
+      ) {
+        throw new Error(
+          `Step "${interrupted.stepId}" may already have made changes. Check the destination before starting a new run.`,
+        );
+      }
+
       const workflow = getWorkflowOrThrow(run.workflowId);
       const restoreStatus = run.pausedFromStatus ?? "running";
 

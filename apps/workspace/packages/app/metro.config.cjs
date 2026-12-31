@@ -7,6 +7,27 @@ const appNodeModulesRoot = path.resolve(projectRoot, "node_modules");
 const appSrcRoot = path.resolve(projectRoot, "src");
 const isWatchdogBuild = process.env.PASEO_WATCHDOG_BUILD === "1";
 const isFdroidBuild = process.env.PASEO_FDROID_BUILD === "1";
+// Apple and Google production clients, plus the explicit Mac App Store export.
+const nativeStoreIdentity =
+  (process.env.APP_VARIANT ?? "production") === "production" &&
+  !isFdroidBuild && !isWatchdogBuild && process.env.PASEO_PROFILE_BUILD !== "1";
+const webStoreIdentity = process.env.PILSNER_STORE_CLIENT === "1";
+const storeIdentityModules = new Map([
+  // The client also has a legacy usage-report fallback outside the provider atlas.
+  ["./legacy-usage-icons.js", "assets/legacy-usage-icons.store.ts"],
+  ["@/components/provider-icons", "components/provider-icons.store.tsx"],
+  ["@/assets/acp-provider-icons", "assets/acp-provider-icons.store.ts"],
+  ["@/components/remote-avatar-source", "components/remote-avatar-source.store.ts"],
+  ["@/components/icons/apple-icon", "components/icons/connection-glyphs.store.tsx"],
+  ["@/components/icons/codeberg-icon", "components/icons/connection-glyphs.store.tsx"],
+  ["@/components/icons/editor-target-icon", "components/icons/connection-glyphs.store.tsx"],
+  ["@/components/icons/forgejo-icon", "components/icons/connection-glyphs.store.tsx"],
+  ["@/components/icons/gitea-icon", "components/icons/connection-glyphs.store.tsx"],
+  ["@/components/icons/github-icon", "components/icons/connection-glyphs.store.tsx"],
+  ["@/components/icons/gitlab-icon", "components/icons/connection-glyphs.store.tsx"],
+  ["@/components/icons/google-play-icon", "components/icons/connection-glyphs.store.tsx"],
+  ["@/components/icons/tailscale-icon", "components/icons/connection-glyphs.store.tsx"],
+]);
 const isWebProfilingBuild = process.env.PASEO_WEB_PROFILING === "1";
 const fdroidModuleOverrides = {
   "expo-camera": path.resolve(appSrcRoot, "fdroid/expo-camera.tsx"),
@@ -22,7 +43,7 @@ if (!config.resolver.assetExts.includes("woff2")) {
   config.resolver.assetExts.push("woff2");
 }
 // The suffix invalidates transform caches written before inline requires.
-config.cacheVersion = `${isWatchdogBuild ? "watchdog" : "standard"}-inline-requires`;
+config.cacheVersion = `${isWatchdogBuild ? "watchdog" : "standard"}-inline-requires-${nativeStoreIdentity}-${webStoreIdentity}`;
 
 if (isWebProfilingBuild) {
   config.transformer.minifierConfig = {
@@ -125,6 +146,11 @@ webSingletons["@dnd-kit/core"] = path.join(
 );
 
 config.resolver.resolveRequest = (context, moduleName, platform) => {
+  const storeModule = storeIdentityModules.get(moduleName);
+  if (storeModule && ((platform === "web" && webStoreIdentity) ||
+      ((platform === "android" || platform === "ios") && nativeStoreIdentity))) {
+    return defaultResolveRequest(context, path.join(appSrcRoot, storeModule), platform);
+  }
   if (platform === "web" && Object.hasOwn(webSingletons, moduleName)) {
     return defaultResolveRequest(context, webSingletons[moduleName], platform);
   }

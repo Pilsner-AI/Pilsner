@@ -1,4 +1,5 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { silentPluginWav } from "./plugin-audio";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
@@ -84,7 +85,7 @@ async function createProbe(page: Page, withWorkspace: WithWorkspace) {
   const directory = await mkdtemp(path.join(tmpdir(), "paseo-plugin-nav-lifetime-"));
   const client = await connectDaemonClient<DaemonClient>({ clientIdPrefix: "plugin-nav-lifetime" });
   const previous = await client.getDaemonConfig();
-  const audio = await readFile(path.resolve(__dirname, "../../../assets/audio/thinking-tone.wav"));
+  const audio = silentPluginWav();
   const workspace = await withWorkspace({ prefix: "plugin-nav-" });
 
   try {

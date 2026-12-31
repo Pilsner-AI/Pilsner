@@ -498,7 +498,7 @@ pub fn with_search(html: &str) -> String {
             "/docs",
             "Pilsner documentation",
             "Start the daemon, create a workspace and run your first agent.",
-            "help install start community cli owner sso scim identity support security",
+            "help install start local cli owner sso scim identity support security",
         );
         add(
             "/",
@@ -514,8 +514,8 @@ pub fn with_search(html: &str) -> String {
         );
         add(
             "/pricing",
-            "Pricing and editions",
-            "Compare Community and Enterprise and count enrolled machines.",
+            "Pricing and licensing",
+            "See what's free, what an Enterprise license unlocks, and how to count enrolled machines.",
             "license billing",
         );
         for guide in GUIDES {

@@ -2017,9 +2017,8 @@ export const zhCN: TranslationResources = {
         phone: {
           label: "移动端",
           title: "随身带上你的代理",
-          description: "功能完整的原生移动应用让你可以在手机上控制任意一台 Pilsner 电脑",
-          appStore: "App Store",
-          googlePlay: "Google Play",
+          description: "从手机连接到主机，跟踪智能体、审查更改并发送指令。",
+          downloads: "下载 Pilsner",
         },
       },
     },
@@ -3329,6 +3328,7 @@ export const zhCN: TranslationResources = {
       },
     },
     about: {
+      notices: "许可证和声明",
       trademarkNotice: "Pilsner 是 MCP Capital LLC 的商标。",
       title: "关于",
       appVersion: "应用版本",
@@ -3566,6 +3566,7 @@ export const zhCN: TranslationResources = {
       },
     },
     host: {
+      editOnHost: "请在主机上更改此设置。",
       password: {
         guidance: "移除此主机，然后使用此守护进程要求的密码重新添加。",
       },

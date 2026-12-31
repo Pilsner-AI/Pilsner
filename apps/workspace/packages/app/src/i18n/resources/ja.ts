@@ -2054,10 +2054,8 @@ export const ja: TranslationResources = {
         phone: {
           label: "モバイル",
           title: "エージェントを持ち歩く",
-          description:
-            "フル機能のネイティブモバイルアプリで、スマートフォンからどの Pilsner コンピューターでも操作できます",
-          appStore: "App Store",
-          googlePlay: "Google Play",
+          description: "スマートフォンからホストに接続し、エージェントの進捗を確認したり、変更をレビューしたり、指示を送ったりできます。",
+          downloads: "Pilsner のダウンロード",
         },
       },
     },
@@ -3392,6 +3390,7 @@ export const ja: TranslationResources = {
       },
     },
     about: {
+      notices: "ライセンスと著作権表示",
       trademarkNotice: "Pilsner は MCP Capital LLC の商標です。",
       title: "アプリ情報",
       appVersion: "アプリバージョン",
@@ -3635,6 +3634,7 @@ export const ja: TranslationResources = {
       },
     },
     host: {
+      editOnHost: "この設定はホスト側で変更してください。",
       password: {
         guidance:
           "このホストを削除し、このデーモンが求めるパスワードを入力して追加し直してください。",

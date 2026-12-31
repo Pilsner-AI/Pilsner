@@ -42,7 +42,16 @@ pub(super) fn prepare(cli: &mut crate::Cli, raw: Option<std::ffi::OsString>) -> 
         cli.command = Some(Daemon(Start(self::Start::default())));
     }
     let launch = match &mut cli.command {
-        Some(Daemon(Run(launch))) => launch,
+        Some(Daemon(Run {
+            launch,
+            managed_deployment,
+        })) => {
+            ensure!(
+                managed_deployment.is_none() || raw.is_none(),
+                "Managed startup does not accept PILSNER_DAEMON_PASSWORD."
+            );
+            launch
+        }
         Some(Daemon(Start(start))) => &mut start.launch,
         Some(Daemon(Restart(restart))) => &mut restart.start.launch,
         Some(Daemon(BackgroundWorker {
@@ -119,6 +128,34 @@ fn deadline(raw: &str) -> std::result::Result<Duration, &'static str> {
     Ok(Duration::from_millis((seconds * 1000.0).ceil() as u64))
 }
 
+pub(super) async fn foreground(
+    home: PathBuf,
+    host: Option<&str>,
+    has_key: bool,
+    launch: Launch,
+    deployment: Option<PathBuf>,
+) -> Result<()> {
+    let Some(deployment) = deployment else {
+        return worker(home, host, launch, false).await;
+    };
+    ensure!(
+        unscoped() && host.is_none() && !has_key,
+        "Managed startup requires an unscoped local Pilsner home."
+    );
+    check_home(&home)?;
+    let (helper, deployment) = crate::license::managed_inputs(&deployment)?;
+    init_home(&home)?;
+    {
+        let _guard = lock(&home).map_err(|Failure(_, message)| anyhow!("{message}"))?;
+        ensure!(
+            !owned(&home).map_err(|Failure(_, message)| anyhow!("{message}"))?,
+            "Stop the current daemon before starting the managed deployment."
+        );
+        crate::license::mark_managed(&home)?;
+    }
+    crate::license::run_managed(&helper, &home, &deployment, launch.listen, launch.web).await
+}
+
 pub(super) async fn worker(
     home: PathBuf,
     host: Option<&str>,
@@ -136,6 +173,7 @@ pub(super) async fn worker(
     check_home(&home).map_err(|_| anyhow!(
         "The selected Pilsner home and its runtime directories must be private and must not use symlinks."
     ))?;
+    ensure!(!crate::license::is_managed(&home)?, "{MANAGED_START}");
     if !background || !cfg!(unix) {
         return pilsner_daemon::serve_standalone(home, launch.listen, launch.web, launch.options)
             .await
@@ -218,6 +256,17 @@ const START_FAILED: Failure = Failure(
     "DAEMON_START_FAILED",
     "The daemon exited or never reported ready. Check daemon status and logs.",
 );
+const MANAGED_START: &str =
+    "This home uses a managed deployment. Run pilsner daemon run --managed-deployment PATH.";
+const MANAGED_LIFECYCLE: Failure = Failure("DAEMON_MANAGED_DEPLOYMENT_REQUIRED", MANAGED_START);
+
+fn require_unmanaged(home: &Path) -> Outcome<()> {
+    match crate::license::is_managed(home) {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(MANAGED_LIFECYCLE),
+        Err(_) => Err(UNSAFE),
+    }
+}
 const STOP_FAILED: Failure = Failure(
     "DAEMON_STOP_NOT_CONFIRMED",
     "Daemon shutdown could not be confirmed. Check daemon status before retrying.",
@@ -455,13 +504,82 @@ pub(super) async fn desktop_start(
         .map_err(|Failure(_, message)| anyhow!("{message}"))
 }
 
+pub(super) async fn desktop_managed_start(
+    home: &Path,
+    listen: Option<SocketAddr>,
+    deployment: &Path,
+) -> Result<(Ready, tokio::process::Child)> {
+    ensure!(
+        unscoped(),
+        "Open the desktop bridge outside an agent or workspace launch."
+    );
+    ensure!(
+        listen.is_none_or(|addr| addr.ip().is_loopback()),
+        "Desktop bridge requires a loopback listener"
+    );
+    check_home(home)?;
+    let (helper, deployment) = crate::license::managed_inputs(deployment)?;
+    init_home(home)?;
+    let _guard = lock(home).map_err(|Failure(_, message)| anyhow!("{message}"))?;
+    ensure!(
+        owns_home_paths(home, &["", "runtime"]),
+        "Desktop managed startup requires an owned local home."
+    );
+    ensure!(
+        !owned(home).map_err(|Failure(_, message)| anyhow!("{message}"))?,
+        "Stop the current daemon before starting the managed desktop deployment."
+    );
+    crate::license::mark_managed(home)?;
+    let cmd = crate::license::managed_command(
+        &helper,
+        home,
+        &deployment,
+        Some(
+            listen
+                .unwrap_or_else(|| SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
+                .to_string(),
+        ),
+        None,
+    );
+    let mut child = tokio::process::Command::from(cmd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .context("Could not launch the Pilsner managed host.")?;
+    let pid = child
+        .id()
+        .context("Managed host did not report its process identity.")?;
+    let end = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < end {
+        ensure!(
+            child.try_wait()?.is_none(),
+            "The managed host exited before it was ready."
+        );
+        if let Some(ready) = probe(home, Some(pid), None, end, Listener::Loopback).await {
+            ensure!(
+                ready.client.info["pilsnerManagedLocal"] == true,
+                "The managed host did not authorize a managed desktop session."
+            );
+            return Ok((ready, child));
+        }
+        pause(end).await;
+    }
+    anyhow::bail!("The managed host did not report ready.")
+}
+
 /// Reconnect only to the original published host; never initialize or start it.
-pub(super) async fn desktop_reattach(home: &Path, server: &str) -> Option<Ready> {
+pub(super) async fn desktop_reattach_pid(
+    home: &Path,
+    server: &str,
+    pid: Option<u32>,
+) -> Option<Ready> {
     let end = Instant::now() + PROBE;
     if !desktop_owner(home) || !owned(home).ok()? {
         return None;
     }
-    let ready = probe(home, None, Some(server), end, Listener::Loopback).await?;
+    let ready = probe(home, pid, Some(server), end, Listener::Loopback).await?;
     desktop_owner(home).then_some(ready)
 }
 
@@ -505,6 +623,7 @@ async fn local(home: &Path, key: Option<&str>, op: Operation) -> Outcome<Report>
             let end = Instant::now() + start.timeout.unwrap_or(Duration::from_secs(30));
             init_home(home).map_err(|_| UNSAFE)?;
             let _lock = lock(home)?;
+            require_unmanaged(home)?;
             let (ready, spawned) =
                 start_local(home, start.launch, end, None, Listener::Local).await?;
             let action = if spawned {
@@ -584,6 +703,7 @@ async fn local(home: &Path, key: Option<&str>, op: Operation) -> Outcome<Report>
                 ));
             }
             let _lock = lock(home)?;
+            require_unmanaged(home)?;
             let ready = wait_ready(home, end, Listener::Local)
                 .await?
                 .ok_or(REPLACED)?;
@@ -663,6 +783,7 @@ async fn start_local_with_replacement(
     listener: Listener,
     update: Option<&pilsner_daemon::PendingDaemonUpdate>,
 ) -> Outcome<(Ready, bool)> {
+    require_unmanaged(home)?;
     if let Some(ready) = wait_ready(home, end, listener).await? {
         return if previous.is_none() {
             Ok((ready, false))
@@ -1000,7 +1121,7 @@ fn check_launch_listener(home: &Path, start: &Launch, listener: Listener) -> Out
     Ok(())
 }
 
-fn check_home(home: &Path) -> Result<bool> {
+pub(super) fn check_home(home: &Path) -> Result<bool> {
     ensure!(home.is_absolute() && home.parent().is_some() && !home.ends_with(".paseo"));
     let mut prefix = PathBuf::new();
     for part in home.components() {

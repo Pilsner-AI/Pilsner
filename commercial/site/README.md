@@ -1,6 +1,6 @@
 # Pilsner storefront
 
-The [Rust server](../billing/README.md) embeds the product demo, edition comparison, docs, release catalog, customer account, and sales page. The interactive workspace uses local samples only. Switching tasks changes the example conversation, branch, files, diff and test output without launching a process or sending prompts.
+The [Rust server](../billing/README.md) embeds the product demo, pricing and licensing, docs, release catalog, customer account, and sales page. The interactive workspace uses local samples only. Switching tasks changes the example conversation, branch, files, diff and test output without launching a process or sending prompts.
 
 An unconfigured instance is a preview: checkout and release downloads remain disabled. A billing access key is required for purchases and account management. The browser handoff goes to Stripe-hosted Checkout or Portal and never asks for payment details in the Pilsner interface. Sales submissions are available to the local operator.
 
@@ -33,7 +33,7 @@ over HTTPS. Expect 404 for /account, /sales, /api/catalog, /_headers,
 /wrangler.jsonc and unregistered routes. Never point Wrangler at this
 source directory or the billing server.
 
-After publishing Community packages, generate the download catalog from
+After publishing Pilsner packages, generate the download catalog from
 the public repository without credentials. Give each export a new path:
 
     python3 -B scripts/public_downloads.py BUILD/releases.tsv

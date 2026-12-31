@@ -648,6 +648,66 @@ authenticated normalized `POST /v1/organizations/{org}/events` endpoint also
 accepts `{delivery_key,event}`. Native ingress does not set up OAuth, register
 provider apps, subscribe to Discord Gateway mentions, or send run results.
 
+### Private command inboxes
+
+The Hub console can accept **direct** commands from Telegram, WhatsApp
+Business Cloud and a self-hosted Signal bridge. Each connection belongs
+to one organization. Use a separate secret per endpoint and account.
+These are inbound commands only; they do not enable replies, agent chat
+tools, attachment downloads or group commands.
+
+Set `PILSNER_HUB_<PROVIDER>_ORG` to the organization slug and optionally
+`PILSNER_HUB_<PROVIDER>_CONNECTION` to a connection slug. The default slug
+is the lowercase provider name. Set the following additional variables
+under the same prefix, then restart Hub:
+
+| Provider | Additional settings | Receiver |
+| --- | --- | --- |
+| `TELEGRAM` | `BOT_ID` (numeric), `SECRET_TOKEN` (24-256 letters, digits, hyphens or underscores) | Register `POST /integrations/telegram/events` for message updates. Use the same `secret_token` in Telegram's webhook configuration. This is not the bot API token. |
+| `WHATSAPP` | `PHONE_NUMBER_ID` (Meta's numeric ID, not the display number), `APP_SECRET`, independent `VERIFY_TOKEN` | Set the callback to `/integrations/whatsapp/events`, verify with GET and subscribe to messages. Hub verifies the POST signature over the original bytes. Redact the GET query in proxy logs. |
+| `SIGNAL` | `ACCOUNT_ID` (lowercase account UUID), `SIGNING_SECRET` | The local bridge posts a signed command to `/integrations/signal/events`. This is not a Signal-operated webhook. |
+
+Secrets are 24-1024 bytes unless the table states a lower ceiling. Use
+HTTPS and configure them on the server, never in the trigger. For Signal,
+pipe the newline-delimited JSON-RPC receive notifications from your
+existing signal-cli process into `pilsner-hub --signal-bridge`. Configure
+that process with the same `PILSNER_HUB_SIGNAL_ACCOUNT_ID` and
+`PILSNER_HUB_SIGNAL_SIGNING_SECRET`, plus
+`PILSNER_HUB_SIGNAL_BRIDGE_ACCOUNT` (the exact local signal-cli account,
+international number with leading plus or a lowercase UUID) and
+`PILSNER_HUB_SIGNAL_BRIDGE_URL` (full endpoint URL). It requires no Hub
+administrator credential. Plain HTTP is limited to loopback. The bridge
+does not follow redirects or use HTTP proxies. It forwards the mapped
+account, sender UUID, timestamp and command, not the raw notification.
+Signal encryption terminates at your signal-cli process. The bridge and
+Hub handle the command in plaintext.
+
+In **Triggers**, choose **New trigger**, name it, open **Form** and
+select a service under **Direct messages**. Check the connection, enter
+one to 128 exact sender IDs, and choose the workspace, agent and runtime.
+Use numeric Telegram user IDs, WhatsApp numbers with country code and
+digits only, or lowercase hyphenated Signal account UUIDs. Wildcards
+are refused. Use **New agent**, or continue only for the same sender on
+the same connection and receiving account. Include `${{ pilsner.prompt }}`
+in the agent prompt to pass the command as untrusted data. Omit it for a
+fixed task. Validate and save. Send `/pilsner check the tests` in a direct
+conversation. Each matching agent rule can start a run.
+
+For a saved measurement choose **New Research trigger**, fill the target
+from Pilsner Schedules and select the service under **Hub signal**. Review
+the sender list, connection, worker and saved schedule before publishing.
+Use the exact command shown, for example `/pilsner research bench 1` for
+revision 1 of `bench`. The reserved word `research` never dispatches an
+ordinary agent. Extra arguments and stale revisions cannot select another
+target. The worker receives the saved schedule, not message text. The
+target host must independently authorize pickup.
+
+Messages must be fresh within five minutes; commands are limited to
+16 KiB. Each connection accepts up to 60 new command receipts per minute.
+A WhatsApp batch may contain up to 32 messages and commits atomically.
+Duplicate delivery retains the original outcome, including a refusal.
+See [Activity and recovery](../../docs/hub-events.md) for the data retained.
+
 Linear `issue_entered_scope` runs when a new issue matches the trigger or an
 update changes it from outside to inside that trigger's scope. For Linear
 events, use provider IDs in `project`, `states`, `assignees`, `labels`, and
@@ -672,6 +732,27 @@ eight seconds, then gives the agent only the generated local paths. The
 files are removed when the connector finishes or stops the job; after an
 unclean exit, they are removed when the connector restarts. Files come from
 outside the workspace and should be treated as untrusted input.
+
+## Swarm Research transfers
+
+An operator with dispatch authority can reserve a manual Research trigger
+for [one Swarm step](../../docs/swarms.md#use-a-hub-research-transfer).
+The confirmation uses the saved revision and exact worker, workspace and
+schedule. A reservation expires after ten minutes or at the trigger
+deadline, whichever is sooner. A worker can hold at most 16 pending offers.
+
+The transfer contains routing IDs, the Hub origin, trigger revision and
+expiry. It contains no worker token or lease. Only the registered worker
+can claim the offer, once. The host independently checks the schedule and
+owner's permissions. The Hub operator can cancel an unused offer. Worker
+revocation, a changed grant or replacing the trigger invalidates the offer.
+A failed or uncertain claim cannot be reissued by ordinary worker polling.
+Check the Research result on the owning host before starting another run.
+
+A paired source may direct a reserved measurement when the destination
+owner explicitly enables paired transfers on that one-use schedule. The
+destination checks the paired device's current workspace grant and redeems
+the reservation itself. Keep and Discard remain on the destination.
 
 ## Worker enrollment
 
@@ -892,13 +973,18 @@ source or time range, runs by exact project slug, workflow or standalone
 trigger name, assigned worker and status,
 and unmatched events by reason. Select any number of sources or run statuses.
 For run statuses, Any failure selects Failed, Timed out and Rejected.
+Under **Review filter**, **Needs attention** finds failed, interrupted,
+timed-out and rejected work, plus failed or unconfirmed completion replies.
+The filter also finds reply problems on successful runs. Select **Review**
+for the current run and delivery states. An activity-only key can review
+these states; reconciling an unconfirmed reply also requires dispatch access.
 Search matches literal text in the visible summary fields and run or receipt
 references. Filter changes return the affected list to page one.
 Project rows include `project_slug` and use the workflow name from the
 revision that actually ran. Use `view=runs&project=payments&trigger=deploy`
 to exclude a standalone trigger with the same name.
 
-The URL fragment shares the activity view, source, time range, status,
+The URL fragment shares the activity view, source, time range, status, review filter,
 reason and sort. It does not include the organization, access key,
 worker, project or trigger name, search, page cursor or open record. Opening a
 shared link still requires authorized organization access. Back and
@@ -913,6 +999,8 @@ response, offset and `summary` option still apply when `view` is omitted.
 The paged API accepts comma-separated `provider` values and, for runs,
 comma-separated `status` values. A row must match one value from each supplied
 list and satisfy the other filters. Omit a list to allow all its values.
+With `view=runs`, set `needs_attention=true` to apply the review filter before
+pagination. It can be combined with the other run filters.
 The paged API accepts `q` up to 120 bytes. Runs accept `worker` (an exact
 enrolled name) or `daemon` (the corresponding worker UUID). Search never
 looks at worker output, prompts, credentials, delivery destinations, or raw events.
@@ -945,6 +1033,87 @@ The SQLite fixtures exercise authenticated routing and send only to local
 mock receivers. They do not qualify live vendor compatibility or credentials.
 The PostgreSQL outbox test requires an isolated local test database:
 `cargo test --locked -p pilsner-hub postgres_reply_claim -- --ignored`.
+
+### Workflow notifications
+
+For a fixed Research or Swarm schedule, set **Dispatch notification
+connection** when reviewing a new trigger in the console, or set
+`run.notify: workflow-receiver` in its YAML. This selects an existing
+operator-configured connection slug in the same organization. The trigger
+cannot supply an endpoint or credential. Leave the connection blank for
+no outbound notification. Manual request review shows the saved connection
+before dispatch. Reserving or canceling an unused Research transfer does
+not create a notification. The actual host pickup does.
+
+Add an entry like this to the Hub reply configuration:
+
+```json
+{"org":"team","connection":"workflow-receiver","service":"notification","endpoint":"https://receiver.example.test/workflow-status","token_env":"HUB_WORKFLOW_NOTIFY_TOKEN"}
+```
+
+The receiver must verify the bearer token and deduplicate by
+`Idempotency-Key` (the Hub run UUID). Hub posts this JSON once per terminal
+dispatch state, using the same key on a retry:
+
+```json
+{"event":"workflow.dispatch.terminal","version":1,"run_id":"f2847eb7-a31a-4dee-8f8a-1f659e7d599b","status":"succeeded"}
+```
+
+The dispatch status is `succeeded`, `failed`, `interrupted`, or `timed_out`.
+Here `succeeded` means the host accepted dispatch. It contains no
+workspace, report details, sender, or worker identity. A successful HTTP
+response acknowledges delivery; existing outbox retry and manual
+reconciliation rules apply. Review delivery under **Completion reply**.
+Pending notifications are refused when the published trigger revision is
+no longer current or the worker grant is revoked. Revocation cannot retract
+a request the receiver has already received.
+
+For 24 hours after accepting a fixed schedule, Hub also accepts a separate
+terminal result from the enrolled worker that accepted that exact local run.
+The worker re-reads durable local status after restart. The result is
+`completed`, `discarded` (Research only), `failed`, or `canceled`; the
+first result is immutable. An optional callback sends this second event as
+`workflow.run.terminal` with its own stable `Idempotency-Key`. The body
+uses the same four fields and omits the worker's local run ID. Activity
+shows dispatch and workflow outcome separately. Approval, evaluator detail,
+and budget reasons are not sent. A lost acknowledgement leaves the outcome
+notification unconfirmed. Find it under **Needs attention**, open its run,
+and check the receiver for the **Outcome delivery ID**. An operator with
+activity and dispatch access can mark that outcome delivered or queue a
+retry, with the same delivery ID. A receiver that does not deduplicate may
+process it twice. Hub checks the current attempt, delivery window, and
+worker and trigger scope before queuing another send; it never automatically
+resends an uncertain delivery. The audit log records the run, delivery ID,
+attempt, and operator decision. This does not reconcile the dispatch reply.
+
+To opt in to additional notices, select categories in the fixed schedule
+trigger review or set `run.notify_events` to the desired values:
+`review_needed`, `budget_exhausted`, and `evaluator_blocked`. The same
+`run.notify` connection is required. Hub accepts notices within the same
+24-hour window and only for the enrolled worker's exact admitted local run.
+Each selected category is recorded once per Hub run and appears with its
+delivery state in Activity. Hub skips a queued review notice if it has
+already received that run's terminal result.
+
+```json
+{"event":"workflow.run.notice","version":1,"run_id":"f2847eb7-a31a-4dee-8f8a-1f659e7d599b","status":"review_needed"}
+```
+
+Each notice has its own stable `Idempotency-Key`. The status identifies
+the category without exposing the local run ID, evidence, or failure reason.
+Hub does not automatically resend a notice when delivery is uncertain.
+Open **Activity**, filter to **Needs attention**, and review the run. Check
+the receiver for that category's delivery ID and attempt. With activity
+and dispatch access, choose **Mark notice delivered** or **Retry notice**
+and confirm the exact receipt. A retry preserves the ID; a receiver without
+deduplication could process it twice. These decisions affect only that
+notice, not the dispatch, workflow outcome or other notices on this run.
+Expired or revoked deliveries and obsolete review requests cannot be retried.
+
+The SQLite and isolated PostgreSQL fixtures use the same loopback receiver
+journey. Run the database case with a disposable `PILSNER_TEST_POSTGRES_URL`:
+`cargo test --locked -p pilsner-hub postgres_fixed_dispatch_notifications -- --ignored`.
+
 ## Schedule presets
 
 Open **Schedule presets** above the trigger YAML editor and choose a frequency.
@@ -1000,3 +1169,20 @@ preserving interval alignment. Up to three times are shown. A disabled
 trigger, an exhausted calendar and a trigger without a schedule each have
 a separate status. The same read-only view is available with `configure`
 access via `GET /v1/organizations/{org}/triggers/{name}/schedule`.
+
+## Hub database initialization
+
+New SQLite and PostgreSQL databases initialize directly at schema 32 in
+one transaction. Existing versioned databases use the frozen historical
+startup steps; unsupported versions and unversioned databases containing
+user relations are refused. Schema 32 remains compatible with the previous
+schema 32 binary. The PostgreSQL baseline leaves database options, roles,
+ownership, and the caller's schema search path to the deployment.
+
+Keep both version 32 baselines and historical steps fixed when adding a
+new migration. Add the next step for both fresh and existing databases.
+The SQLite test compares the full object catalog. To independently compare
+PostgreSQL columns, defaults, constraints, indexes, and sequences, run
+`scripts/ci/hub_postgres.py --schema-only` in the guarded offline launcher
+with the private fixture engine. It uses two disposable databases from the
+cached PostgreSQL image.

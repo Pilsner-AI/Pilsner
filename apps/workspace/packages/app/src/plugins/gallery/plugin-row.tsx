@@ -2,6 +2,7 @@ import ChevronRight from "lucide-react-native/icons/chevron-right";
 import { useCallback, useMemo, type ReactNode } from "react";
 import { Image, Text, View, type PressableStateCallbackType } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import { remoteAvatarSource } from "@/components/remote-avatar-source";
 import { createCardRowGeometry } from "@/components/ui/control-geometry";
 import { foregroundIconColorMapping, mutedIconColorMapping } from "@/components/ui/icon-color";
 import { PressHighlight } from "@/components/ui/press-highlight";
@@ -34,8 +35,8 @@ export function PluginTile({
 
 /** A listing author's GitHub picture, before their name in a meta line. */
 export function AuthorAvatar({ url }: { url: string }) {
-  const source = useMemo(() => ({ uri: url }), [url]);
-  return <Image source={source} style={styles.avatar} accessibilityIgnoresInvertColors />;
+  const source = useMemo(() => remoteAvatarSource(url), [url]);
+  return source ? <Image source={source} style={styles.avatar} accessibilityIgnoresInvertColors /> : null;
 }
 
 /** A line of facts, led by the author's picture when the plugin is listed. */

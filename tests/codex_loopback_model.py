@@ -152,6 +152,35 @@ def serve(root):
                             "name": tool_name, "call_id": call_id, "arguments": json.dumps(arguments)}
                     if namespace:
                         item["namespace"] = namespace
+            durations = {
+                "CODEX_FIXTURE_BG_SINGLE": [120],
+                "CODEX_FIXTURE_BG_PAIR": [180, 181],
+            }.get(marker)
+            if durations:
+                outputs = {
+                    entry.get("call_id"): str(entry.get("output"))
+                    for entry in document["input"]
+                    if entry.get("type") == "function_call_output"
+                }
+                index = next((i for i, _ in enumerate(durations)
+                              if f"call_fixture_background_{i}" not in outputs), len(durations))
+                if index < len(durations):
+                    tool_name = "exec_command"
+                    if not any(tool.get("name") == tool_name for tool in document.get("tools", [])):
+                        self.send_error(400, "Fixture requires native exec_command")
+                        return
+                    call_id = f"call_fixture_background_{index}"
+                    item = {"id": f"fc_{serial}", "type": "function_call", "status": "completed",
+                            "name": tool_name, "call_id": call_id,
+                            "arguments": json.dumps({"cmd": f"sleep {durations[index]}", "yield_time_ms": 1000})}
+                else:
+                    running = all("Process running with session ID" in outputs[f"call_fixture_background_{i}"]
+                                  for i in range(len(durations)))
+                    marker = "SPAWNED" if running else "BACKGROUND_TOOL_FAILED"
+                    item["content"][0]["text"] = marker
+            elif marker == "CODEX_FIXTURE_BG_HELLO":
+                marker = "HELLO"
+                item["content"][0]["text"] = marker
             if marker == "CODEX_FIXTURE_DISCARD" and not tool_output:
                 tools = {tool.get("name"): tool.get("type") for tool in document.get("tools", [])}
                 path = root / "Codex lifecycle fixture" / "tracked.txt"

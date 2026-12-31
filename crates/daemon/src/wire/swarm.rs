@@ -276,7 +276,7 @@ async fn apply(
             let workspace = db.swarm_workspace(swarm)?;
             let actor = authority.authorize(db, &workspace, &body)?;
             if message == "workspace.swarm.inspect.request" {
-                let mut response = inspect(db, swarm, &body, &now, authority.principal.origin)?;
+                let mut response = inspect(db, swarm, &body, &now, &authority)?;
                 if let Some(digest) = schedule::digest(db, &authority, swarm) {
                     response["scheduleDefinitionDigest"] = digest;
                 }
@@ -727,7 +727,14 @@ fn hide_local_instructions(graph: &mut SwarmDefinition) {
     }
 }
 
-fn inspect(db: &mut Store, swarm: &str, body: &Value, now: &str, origin: Origin) -> Result<Value> {
+fn inspect(
+    db: &mut Store,
+    swarm: &str,
+    body: &Value,
+    now: &str,
+    authority: &Authority,
+) -> Result<Value> {
+    let origin = authority.principal.origin;
     db.refresh_swarm_deadline(swarm, now)?;
     let runs = db.swarm_runs(swarm)?;
     let run = if body.get("runId").is_some() {
@@ -758,7 +765,57 @@ fn inspect(db: &mut Store, swarm: &str, body: &Value, now: &str, origin: Origin)
         "attempts":[],"approvals":[],"evaluations":[],"artifacts":[]
     });
     if let Some(id) = id {
-        response["attempts"] = json!(db.swarm_attempts(id)?);
+        let attempts = db.swarm_attempts(id)?;
+        response["attempts"] = json!(attempts);
+        if authority.caps.local_owner
+            && matches!(origin, Origin::Local | Origin::ManagedLocal)
+            && !authority.host.remote_listener
+        {
+            for (index, attempt) in attempts.iter().enumerate() {
+                if attempt.status != "completed" {
+                    continue;
+                }
+                let Some(node) = definition.nodes.iter().find(|node| {
+                    node.id == attempt.node_id
+                        && node.kind == SwarmNodeKind::Review
+                        && node.topology == SwarmTopology::Local
+                        && !node.is_paired_placement()
+                }) else {
+                    continue;
+                };
+                let Some(agent) = node.agent_id.as_deref() else {
+                    continue;
+                };
+                let Ok(record) = db.agent(agent) else {
+                    continue;
+                };
+                if record.workspace_id != definition.workspace_id
+                    || record.archived
+                    || swarm_agent::check_scope(
+                        db,
+                        &authority.host,
+                        &authority.principal,
+                        &record,
+                        "fetch_agent_timeline_request",
+                        None,
+                    )
+                    .is_err()
+                {
+                    continue;
+                }
+                if let Some((reviewer, text)) = db.local_swarm_review(
+                    &definition.workspace_id,
+                    id,
+                    &node.id,
+                    &attempt.id,
+                    agent,
+                )? && node.provider.as_deref() == Some(&reviewer.provider)
+                {
+                    response["attempts"][index]["reviewer"] = json!(reviewer);
+                    response["attempts"][index]["reviewerEvidence"] = json!(text);
+                }
+            }
+        }
         let mut approvals = db.swarm_approvals(id)?;
         if origin == Origin::Device {
             // The frozen approval scope carries its own copy of the local instructions.

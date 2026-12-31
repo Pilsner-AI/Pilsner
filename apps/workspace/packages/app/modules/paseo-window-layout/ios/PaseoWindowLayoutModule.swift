@@ -1,9 +1,13 @@
 import ExpoModulesCore
+import Metal
 import UIKit
 
 public final class PaseoWindowLayoutModule: Module {
+  private static let hasMetalDevice = MTLCreateSystemDefaultDevice() != nil
+
   public func definition() -> ModuleDefinition {
     Name("PaseoWindowLayout")
+    Function("hasMetalDevice") { PaseoWindowLayoutModule.hasMetalDevice }
     View(WindowLayoutView.self) {
       Events("onGeometryChange")
     }

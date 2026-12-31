@@ -7,6 +7,11 @@ text in operational fields such as the source, workspace and trigger.
 It does not search the original event body, prompts or worker output.
 The reply column reports delivery state and attempts separately from
 the run outcome. A successful run need not have a successful reply.
+In **Activity > Runs**, set **Review filter** to **Needs attention** to find
+failed, interrupted, timed-out or rejected work and failed or unconfirmed
+completion replies. Select **Review** for the current states. Only an
+operator whose key also has `dispatch` access can reconcile an unconfirmed
+reply. This filter stays in the console and does not send notifications.
 
 Open an organization using a key with the `activity` scope. Under
 **Activity > Unmatched events**, select **Review** for a receipt. Hub shows
@@ -24,8 +29,23 @@ eligible unmatched provider receipt. Hub evaluates the saved event against the
 current enabled triggers and their filters. This can queue runs for more than
 one matching trigger, using the revisions active when dispatched. Hub never
 modifies the original receipt or rebuilds provider reply authority for an
-operator retry. Manual, scheduled, and direct webhook events cannot be
-dispatched again from this view.
+operator retry. Manual, scheduled, direct webhook, and private message
+events cannot be dispatched again from this view.
+
+For a [Telegram, WhatsApp or Signal command](../crates/hub/README.md#private-command-inboxes),
+filter Activity by service. A command that did not match leaves a receipt
+without its sender ID or message body. Fix the rule and send a **new**
+command. A delivery retry cannot revive a rejected command. Look for a
+run before sending another command if the delivery status is uncertain.
+The approved sender list remains in the trigger configuration. A matched
+agent run retains its rendered prompt, including any command text the
+author chose to include.
+
+The Signal bridge retries transient transport and server errors up to
+three attempts within 70 seconds. It honors numeric retry delays up to
+60 seconds when the message will still be fresh. The bridge is a live
+stream, not a durable queue. If delivery fails it reports a generic error
+and returns a failure status at end of input. Hub receipts survive restarts.
 
 If no current trigger can queue the event, the attempt returns a conflict and
 leaves no additional receipt or run. Once it queues work, Hub stores the new
@@ -48,7 +68,7 @@ filter parameters. The browser requests summary pages without worker output.
 ### Slack and Discord tools
 
 Use **Integration access** in the trigger form or declare the scope in YAML.
-Grants are optional and can be used with any ordinary trigger source.
+Grants are optional. Direct-message and Research triggers cannot use them.
 The connection must be configured for this organization in Hub's reply
 configuration. Tokens remain on Hub.
 

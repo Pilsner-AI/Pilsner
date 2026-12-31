@@ -136,8 +136,10 @@ try {
   });
   assert.equal((await observed.ready).terminalId, ref.id);
   const subscriptionId = observed.subscriptionId;
+  // The shell must read its size after resize. Separate SDK sockets have no
+  // ordering guarantee; keep both inputs on the streaming connection.
   streamClient.sendTerminalInput(ref.id, { type: "resize", rows: 23, cols: 65 });
-  send("printf '%s%s:' FINAL _SIZE; stty size");
+  streamClient.sendTerminalInput(ref.id, { type: "input", data: "printf '%s%s:' FINAL _SIZE; stty size\r" });
   await captured(ref, "FINAL_SIZE:23 65");
   send("printf '%s' FARE; printf '%s\\n' WELL; exit 0");
   await until("native exit was not delivered", () => events.length > 0);

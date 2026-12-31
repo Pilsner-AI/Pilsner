@@ -2060,10 +2060,8 @@ export const ko: TranslationResources = {
         phone: {
           label: "모바일",
           title: "어디서나 에이전트와 함께",
-          description:
-            "모든 기능을 갖춘 네이티브 모바일 앱으로 휴대폰에서 어떤 Pilsner 컴퓨터든 제어할 수 있습니다",
-          appStore: "App Store",
-          googlePlay: "Google Play",
+          description: "휴대폰에서 호스트에 연결하여 에이전트를 확인하고 변경 사항을 검토하고 지시를 보내세요.",
+          downloads: "Pilsner 다운로드",
         },
       },
     },
@@ -3444,6 +3442,7 @@ export const ko: TranslationResources = {
       },
     },
     about: {
+      notices: "라이선스 및 고지",
       trademarkNotice: "Pilsner는 MCP Capital LLC의 상표입니다.",
       title: "정보",
       appVersion: "앱 버전",
@@ -3684,6 +3683,7 @@ export const ko: TranslationResources = {
       },
     },
     host: {
+      editOnHost: "이 설정은 호스트에서 변경하세요.",
       password: {
         guidance: "이 호스트를 제거한 뒤 이 데몬이 요구하는 비밀번호로 다시 추가하세요.",
       },

@@ -1,19 +1,38 @@
 const { execFileSync } = require("node:child_process");
-const { copyFileSync, mkdirSync } = require("node:fs");
+const { copyFileSync, mkdirSync, rmSync } = require("node:fs");
 const { join, resolve } = require("node:path");
+const { cargoTarget, releaseDir } = require("./cargo-target.cjs");
+const { helper, supportsDebugWorker } = require("./package-debug-worker.cjs");
 
 const cwd = resolve(__dirname, "../../..");
+const target = cargoTarget(process.argv.slice(2), process.env.CARGO_BUILD_TARGET);
+const windows = target ? target.includes("-windows-") : process.platform === "win32";
 const options = { cwd, encoding: "utf8" };
+const effectiveTarget = target ??
+  /^host: (\S+)$/m.exec(execFileSync("rustc", ["--version", "--verbose"], options))?.[1];
+const buildDebugWorker = supportsDebugWorker(effectiveTarget);
+const buildArgs = ["build", "--release", "--locked", ...(target ? ["--target", target] : [])];
 const packages = ["pilsner-cli", "pilsner-terminal-worker", "pilsner-mcp", "pilsner-automation"];
 execFileSync("cargo", [
-  "build", "--release", "--locked", ...packages.flatMap(name => ["-p", name]),
+  ...buildArgs, ...packages.flatMap(name => ["-p", name]),
 ], { cwd, stdio: "inherit" });
+if (buildDebugWorker) {
+  execFileSync("cargo", [...buildArgs, "-p", "pilsner-runtime", "--bin", helper],
+    { cwd, stdio: "inherit" });
+}
 const { target_directory } = JSON.parse(execFileSync(
   "cargo", ["metadata", "--no-deps", "--locked", "--format-version", "1"], options,
 ));
 const bin = resolve(__dirname, "../resources/bin");
 mkdirSync(bin, { recursive: true });
 for (const name of packages) {
-  const file = (name === "pilsner-cli" ? "pilsner" : name) + (process.platform === "win32" ? ".exe" : "");
-  copyFileSync(join(target_directory, "release", file), join(bin, file));
+  const file = (name === "pilsner-cli" ? "pilsner" : name) + (windows ? ".exe" : "");
+  copyFileSync(join(releaseDir(target_directory, target), file), join(bin, file));
+}
+const stagedHelper = join(bin, helper);
+if (buildDebugWorker) {
+  copyFileSync(join(releaseDir(target_directory, target), helper), stagedHelper);
+} else {
+  // A previous target may have staged this optional companion.
+  rmSync(stagedHelper, { force: true });
 }

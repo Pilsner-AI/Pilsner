@@ -2051,10 +2051,8 @@ export const ar: TranslationResources = {
         phone: {
           label: "الجوال",
           title: "خذ وكلاءك معك",
-          description:
-            "يتيح لك تطبيق الجوال الأصلي كامل الميزات التحكم في أي كمبيوتر يعمل عليه Pilsner من هاتفك",
-          appStore: "App Store",
-          googlePlay: "Google Play",
+          description: "اتصل بالمضيف من هاتفك لمتابعة الوكلاء ومراجعة التغييرات وإرسال التعليمات.",
+          downloads: "تنزيلات Pilsner",
         },
       },
     },
@@ -3423,6 +3421,7 @@ export const ar: TranslationResources = {
       },
     },
     about: {
+      notices: "التراخيص والإشعارات",
       trademarkNotice: "Pilsner علامة تجارية لشركة MCP Capital LLC.",
       title: "عن",
       appVersion: "نسخة التطبيق",
@@ -3663,6 +3662,7 @@ export const ar: TranslationResources = {
       },
     },
     host: {
+      editOnHost: "غيّر هذا الإعداد على المضيف.",
       password: {
         guidance: "أزل هذا المضيف ثم أضفه مرة أخرى بكلمة المرور التي يطلبها هذا الخادم.",
       },

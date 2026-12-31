@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 
 import { SwarmPanel } from "./swarm-panel";
+import { comparisonFixture } from "./swarm-review-comparison.fixture";
 
 vi.mock("./swarm-graph-feed", () => ({ startSwarmGraphFeed: () => ({ stop() {} }) }));
 beforeEach(() => vi.stubGlobal("React", React));
@@ -75,6 +76,56 @@ it("saves the source and pinned host together before allowing an explicit source
 
 const approvalCode = "Ab9_-".repeat(8) + "Z42";
 const button = (name: string) => page.getByRole("button", { name, exact: true });
+
+it("hides reviewer reports after inspection is refused and starts a fresh comparison on recovery", async () => {
+  const original = comparisonFixture();
+  let detail = original;
+  let authorized = true;
+  const inspectSwarm = vi.fn(async () => {
+    if (!authorized) throw new Error("Inspection is no longer authorized");
+    return detail;
+  });
+  const client = {
+    getLastServerInfoMessage: () => ({ serverId: "local" }),
+    listSwarms: async () => ({ swarms: [original.swarm] }),
+    fetchAgents: async () => ({ entries: [] }),
+    inspectSwarm,
+  } as unknown as DaemonClient;
+  render(<SwarmPanel client={client} workspaceId="workspace" connected visible onClose={() => {}} />);
+  const selectReviewers = async () => {
+    await button("Open comparison").click();
+    await button("First reviewer: first / fixture: Fixture A").click();
+    await button("Second reviewer: second / fixture: Fixture B").click();
+  };
+  await selectReviewers();
+  const originalReport = page.getByText("The manual has a contents page.", { exact: true });
+  const classification = page.getByText("Agreement: both support", { exact: true });
+  await expect.element(originalReport).toBeVisible();
+  await page.getByRole("textbox", { name: "New control" }).fill("Index");
+  await button("Add control").click();
+  await button("First reviewer supports Index").click();
+  await button("Second reviewer supports Index").click();
+  await page.getByRole("textbox", { name: "First reviewer exact quote for Index" }).fill("contents page");
+  await page.getByRole("textbox", { name: "Second reviewer exact quote for Index" }).fill("lacks an index");
+  await expect.element(classification).toBeVisible();
+
+  authorized = false;
+  await expect.element(originalReport, { timeout: 4_000 }).not.toBeInTheDocument();
+  await expect.element(classification).not.toBeInTheDocument();
+
+  detail = {
+    ...original,
+    attempts: original.attempts.map((attempt) => attempt.id === "a"
+      ? { ...attempt, reviewerEvidence: "The updated manual has a contents page." }
+      : attempt),
+  };
+  authorized = true;
+  await selectReviewers();
+  await expect.element(page.getByText("The updated manual has a contents page.", { exact: true })).toBeVisible();
+  await expect.element(originalReport).not.toBeInTheDocument();
+  await expect.element(classification).not.toBeInTheDocument();
+  await expect.element(page.getByRole("textbox", { name: "First reviewer exact quote for Index" })).not.toBeInTheDocument();
+}, 15_000);
 
 it("opens only scoped managed agent destinations and clears them after revocation", async () => {
   await page.viewport(390, 844);

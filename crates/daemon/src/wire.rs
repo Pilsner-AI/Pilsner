@@ -428,7 +428,7 @@ async fn authenticate(
     let origin = host.policy.bind(origin)?;
     let admitted = (local || password_lease.is_some() || session.is_some())
         && ingress.is_none_or(|ingress| ingress.active() && password_lease.is_some())
-        && grant.is_none_or(|issued_as| issued_as == origin)
+        && crate::desktop_tickets::matches_admission(grant, origin)
         && host
             .policy
             .authorize(origin, session.as_deref(), "connect", &Value::Null)
@@ -608,6 +608,7 @@ async fn authenticate(
         "experimentSweeps":1,
         "swarmCommands":1,
         "hostname":"Pilsner","version":env!("CARGO_PKG_VERSION"),"localCredentialAuth":local,
+        "pilsnerManagedLocal":desktop_issuer && origin == Origin::ManagedLocal,
         "passwordConfigured":configured,"capabilities":capabilities,"features":features});
     let actor = access::Principal {
         origin,
@@ -3771,6 +3772,7 @@ pub(super) async fn session(
                             Some("pilsner.request") if m["action"]=="desktop.ticket" => {
                                 let req = &m["requestId"];
                                 let ticket = if desktop_issuer && req.as_str().is_some_and(|s| !s.is_empty() && s.len() <= 512)
+                                    && (m["args"]["managedOnly"] != true || crate::desktop_tickets::managed_binding(h.policy.as_ref(), origin))
                                     && authorized("desktop.ticket",&Value::Null).is_ok() {
                                     h.desktop_tickets.issue(origin, std::time::Instant::now())
                                 } else { None };

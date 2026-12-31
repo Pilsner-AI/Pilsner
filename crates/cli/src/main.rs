@@ -24,6 +24,7 @@ mod directory;
 mod hooks;
 mod hub;
 mod launch_scope;
+mod license;
 mod links;
 mod output;
 mod permit;
@@ -194,10 +195,8 @@ enum Command {
         #[arg(default_value = "{}")]
         params: String,
     },
-    License {
-        #[arg(default_value = "status")]
-        operation: String,
-    },
+    /// Check or import an Enterprise license for this Pilsner installation.
+    License(license::Options),
 }
 
 #[derive(Subcommand)]
@@ -209,7 +208,13 @@ enum Daemon {
         snapshot: PathBuf,
     },
     #[command(alias = "foreground")]
-    Run(daemon_lifecycle::Launch),
+    Run {
+        #[command(flatten)]
+        launch: daemon_lifecycle::Launch,
+        /// Run with an operator-controlled managed deployment file.
+        #[arg(long, value_name = "PATH")]
+        managed_deployment: Option<PathBuf>,
+    },
     #[command(hide = true)]
     BackgroundWorker {
         #[command(flatten)]
@@ -884,8 +889,18 @@ async fn execute(mut cli: Cli) -> Result<()> {
             print_result(&links::execute(&home, op).await?, cli.json);
             return Ok(());
         }
-        Command::Daemon(Daemon::Run(launch)) => {
-            return daemon_lifecycle::worker(home, cli.host.as_deref(), launch, false).await;
+        Command::Daemon(Daemon::Run {
+            launch,
+            managed_deployment,
+        }) => {
+            return daemon_lifecycle::foreground(
+                home,
+                cli.host.as_deref(),
+                cli.key.is_some(),
+                launch,
+                managed_deployment,
+            )
+            .await;
         }
         Command::Daemon(Daemon::BackgroundWorker { launch, .. }) => {
             return daemon_lifecycle::worker(home, cli.host.as_deref(), launch, true).await;
@@ -988,16 +1003,12 @@ async fn execute(mut cli: Cli) -> Result<()> {
             print_result(&result, cli.json);
             return Ok(());
         }
-        Command::License { operation } => {
+        Command::License(options) => {
             ensure!(
-                operation == "status",
-                "license import requires the Enterprise application"
+                !remote && cli.key.is_none(),
+                "Licensing applies only to the selected local Pilsner installation"
             );
-            print_result(
-                &json!({"edition":"community","activationRequired":false}),
-                cli.json,
-            );
-            return Ok(());
+            return license::execute(&home, options, cli.json).await;
         }
         _ => {}
     }
@@ -1306,7 +1317,7 @@ fn main() -> Result<std::process::ExitCode> {
         if matches!(
             cli.command,
             None | Some(Command::Daemon(
-                Daemon::Run(_)
+                Daemon::Run { .. }
                     | Daemon::BackgroundWorker { .. }
                     | Daemon::Start(_)
                     | Daemon::Restart(_)

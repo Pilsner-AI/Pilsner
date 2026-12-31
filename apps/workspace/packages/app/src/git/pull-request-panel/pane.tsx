@@ -16,6 +16,7 @@ import RotateCw from "lucide-react-native/icons/rotate-cw";
 import type { PressableStateCallbackType } from "react-native";
 import { useTranslation } from "react-i18next";
 import { openForgeUrl } from "@/git/open-forge-url";
+import { remoteAvatarSource } from "@/components/remote-avatar-source";
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -739,7 +740,7 @@ function ActivityAvatar({ activity, size }: { activity: PrPaneActivity; size: nu
   );
   const imageStyle = useMemo(() => ({ width: size, height: size, borderRadius: size / 2 }), [size]);
   const imageSource = useMemo(
-    () => (activity.avatarUrl ? { uri: activity.avatarUrl } : null),
+    () => remoteAvatarSource(activity.avatarUrl),
     [activity.avatarUrl],
   );
   return (

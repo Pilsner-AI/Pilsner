@@ -1,6 +1,12 @@
 # Pilsner automation
 
-Keep `pilsner-automation --home PATH serve` running next to the local host.
+Saved local Swarm timers run in the loopback host itself. Create one in
+**Swarms** and use **Schedules** to inspect it or manage the timer. The
+host and standalone scheduler reserve work under the same dispatch lock.
+The host does not activate old prompt or Research schedules by itself.
+
+For agent and Research timers, keep `pilsner-automation --home PATH serve`
+running next to the local host.
 It makes authenticated requests through the Pilsner CLI. The service does
 not start the daemon or connect to a remote host. Override the executable
 with `--cli PATH` or `PILSNER_CLI` when it is outside PATH.

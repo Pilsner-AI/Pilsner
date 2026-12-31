@@ -8,7 +8,7 @@ export function ProviderGlyph({
   provider,
   size = ICON_SIZE.md,
 }: {
-  serverId: string;
+  serverId?: string;
   provider: string;
   size?: number;
 }) {

@@ -7,7 +7,7 @@ const playwright = require(process.env.PILSNER_PLAYWRIGHT_MODULE || "playwright"
 
 const publicRoutes = [
   ["/", "Direct your coding agents"],
-  ["/pricing", "Choose your setup"],
+  ["/pricing", "One app, free to start"],
   ["/docs", "Documentation"],
   ["/download", "Bring it local"],
   ["/compare", "Compare coding agent tools"],
@@ -149,6 +149,9 @@ async function checkPublicControls(page, route) {
     assert(await page.locator("#tour-result").isVisible());
   }
   if (route === "/pricing") {
+    assert.equal(await page.getByRole("heading", { name: "Enterprise license", exact: true }).count(), 1);
+    assert.equal(await page.getByRole("link", { name: "Contact sales for pricing" }).count(), 1);
+    assert.doesNotMatch(await page.locator("main").innerText(), /\bcommunity\b|compare editions|before launch/i);
     const total = page.locator("#machine-count");
     assert.equal(await total.innerText(), "3 enrolled machines");
     await page.locator("#viewer-count").fill("200");

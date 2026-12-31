@@ -1,9 +1,10 @@
 /* Pilsner's local renderer launcher. The inherited Electron integration remains in apps/workspace. */
-const { app, BrowserWindow, ipcMain, protocol, screen, session, shell } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, powerMonitor, protocol, screen, session, shell } = require("electron");
 const { createAppLog } = require("./app-log.cjs");
 const { installProjection } = require("./projection.cjs");
 const { installBrowser } = require("./browser.cjs");
 const { installMenu } = require("./menu.cjs");
+const { createDesktopLauncher, openSetupWindow } = require("./enterprise-setup.cjs");
 const { installNavigation, linkFromArgv, parseInternalLink } = require("./navigation.cjs");
 const { startDesktopBridge } = require("./stdio-bridge.cjs");
 const { commands: cliInstallCommands } = require("./cli-install.cjs");
@@ -42,15 +43,23 @@ if (process.platform === "linux") app.setDesktopName(appId + ".desktop");
 let renderer;
 let bridge;
 let readLocalDaemonStatus;
+let managedUnavailable = false;
 let registerBrowser;
 let registerMenu;
 const registered = new WeakSet();
 const bundledRenderer = !process.env.PILSNER_DESKTOP_RENDERER &&
   (app.isPackaged || !!process.env.PILSNER_DESKTOP_CLI);
+const enterpriseSetup = createDesktopLauncher({
+  bundledRenderer, packaged: app.isPackaged, mas: process.mas,
+  resources: process.resourcesPath, profile, override: process.env.PILSNER_DESKTOP_ENTERPRISE_SETUP_DIR,
+  dialog, focusedWindow: focusedAppWindow,
+  restart: () => { app.relaunch(); app.quit(); },
+  openPage: url => openSetupWindow({ BrowserWindow, session }, url),
+});
 const launchFeatures = bundledRenderer ? require("./dist/launch-features.cjs") : null;
 launchFeatures?.protectConsoleStreams();
 const appLog = launchFeatures && createAppLog(profile, launchFeatures.tailFile);
-const attachments = launchFeatures?.createDesktopAttachmentManager(selectedHome);
+let attachments;
 const attachmentCommands = {
   write_attachment_base64: "writeAttachmentBase64",
   write_attachment_bytes: "writeAttachmentBytes",
@@ -216,17 +225,31 @@ function installOpener() {
 }
 
 async function connectLocal() {
-  if (!bundledRenderer || process.env.PILSNER_DESKTOP_LOCAL === "0") return;
+  if (!bundledRenderer) return;
+  if (process.env.PILSNER_DESKTOP_LOCAL === "0") {
+    attachments = launchFeatures.createDesktopAttachmentManager(selectedHome);
+    return;
+  }
   if (!app.isPackaged && !process.env.PILSNER_HOME) {
     throw new Error("Desktop development requires an isolated PILSNER_HOME.");
   }
   const binary = nativeBinary();
   const env = await withLoginEnvironment(process.env);
+  let managed;
+  try {
+    managed = await enterpriseSetup?.prepareHost();
+  } catch {
+    managedUnavailable = true;
+    return;
+  }
+  const home = managed?.home ?? selectedHome;
+  if (managed) env.PILSNER_HOME = home;
   bridge = await startDesktopBridge({
     binary,
     env,
-    home: selectedHome,
-    listen: app.isPackaged ? undefined : "127.0.0.1:0",
+    home,
+    managedDeployment: managed?.managedDeployment,
+    listen: managed ? managed.listen : app.isPackaged ? undefined : "127.0.0.1:0",
     onEndpoint(change) {
       if (!bridge || bridge.serverId !== change.serverId) return;
       appLog.write("Local host endpoint changed");
@@ -238,8 +261,14 @@ async function connectLocal() {
         }
       }
     },
+  }).catch(error => {
+    if (!managed) throw error;
+    managedUnavailable = true;
+    return null;
   });
-  readLocalDaemonStatus = nativeEntry.daemonStatusReader({ binary, home: selectedHome, env });
+  if (!bridge) return;
+  attachments = launchFeatures.createDesktopAttachmentManager(home);
+  readLocalDaemonStatus = nativeEntry.daemonStatusReader({ binary, home, env });
   appLog.write("Local host connected");
   ipcMain.on("pilsner:desktop:listen", event => {
     event.returnValue = mayUseLocalHost(event) ? bridge.listen : null;
@@ -362,6 +391,9 @@ void app
   .whenReady()
   .then(async () => {
     if (process.platform === "darwin") {
+      if (bundledRenderer && app.isPackaged && !process.mas) {
+        require("./mac-touch-id.cjs").configureMacTouchId(app);
+      }
       app.setAboutPanelOptions({ credits: "Pilsner is a trademark of MCP Capital LLC." });
     }
     await configureWindowAppearance();
@@ -398,6 +430,11 @@ void app
         });
       };
       commands.desktop_app_logs = () => appLog.read();
+      commands.desktop_get_system_idle_time = () => powerMonitor.getSystemIdleTime() * 1000;
+      commands.desktop_get_runtime_info = () => ({
+        appVersion: app.getVersion(),
+        runningUnderARM64Translation: app.runningUnderARM64Translation === true,
+      });
       Object.assign(commands, cliInstallCommands({
         home: app.getPath("home"),
         source: app.isPackaged ? join(process.resourcesPath, "bin", "pilsner") : process.env.PILSNER_DESKTOP_CLI,
@@ -415,6 +452,7 @@ void app
           return status;
         }
         if (typeof command === "string" && Object.hasOwn(attachmentCommands, command)) {
+          if (!attachments) throw new Error("Local attachments are unavailable.");
           return attachments[attachmentCommands[command]](args ?? {}, event.sender.id);
         }
         if (typeof command === "string" && Object.hasOwn(transport, command)) return transport[command](event,args);
@@ -436,6 +474,7 @@ void app
     await connectLocal();
     registerMenu = installMenu(ipcMain, {
       openWindow: () => open(),
+      openEnterpriseSetup: enterpriseSetup ? () => void enterpriseSetup.open() : null,
       activeBrowser: contents => registerBrowser?.activeBrowser(contents),
       trustedFrame: isTrustedFrame,
     });
@@ -443,6 +482,7 @@ void app
     const projectPath = route || initialLink ? null : projectPathFromArgv(process.argv);
     const firstWindow = open({ route, projectPath });
     started = true;
+    if (managedUnavailable) void enterpriseSetup.showManagedUnavailable();
     if (upcomingLink) {
       receiveLink(upcomingLink, firstWindow);
       upcomingLink = null;
@@ -458,11 +498,12 @@ void app
     app.exit(1);
   });
 app.once("before-quit", (event) => {
-  if (!bridge) return;
+  if (!bridge && !enterpriseSetup) return;
   event.preventDefault();
   const current = bridge;
   bridge = undefined;
-  void Promise.all([current.close(), registerBrowser?.proxy.dispose()]).finally(() => app.quit());
+  void Promise.allSettled([current?.close(), enterpriseSetup?.close(), registerBrowser?.proxy.dispose()])
+    .then(() => app.quit());
 });
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();

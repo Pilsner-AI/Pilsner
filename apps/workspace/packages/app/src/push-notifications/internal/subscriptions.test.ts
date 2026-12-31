@@ -1,11 +1,13 @@
+// Modified for Pilsner: exercise live changes to workflow review push support.
 import { QueryClient } from "@tanstack/react-query";
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   type NotificationPreferences,
+  type NotificationPreferencesInput,
 } from "@getpaseo/protocol/notification-preferences";
 import type { ServerInfoStatusPayload, SessionOutboundMessage } from "@getpaseo/protocol/messages";
 import type { ConnectionState } from "@getpaseo/client/internal/daemon-client";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createFakeDesktopBridge, createInMemoryKeyValueStorage } from "@/hooks/use-settings/fakes";
 import {
   APP_SETTINGS_QUERY_KEY,
@@ -15,11 +17,14 @@ import {
   type SettingsDeps,
 } from "@/hooks/use-settings/storage";
 import { startSubscription } from "./subscriptions";
-import type { PushNotificationClient } from "./types";
+import type { PushNotificationClient, PushTokenService, TokenResolution } from "./types";
 
 function createFakePushClient(options?: {
   isConnected?: boolean;
   pushNotificationPreferences?: boolean;
+  pushTokenRevocation?: boolean;
+  pilsnerWorkflowReviewPush?: boolean;
+  unregister?: (token: string) => Promise<void>;
 }) {
   let connected = options?.isConnected ?? true;
   let serverInfo: ServerInfoStatusPayload = {
@@ -27,13 +32,11 @@ function createFakePushClient(options?: {
     serverId: "srv-test",
     hostname: "test-host",
     version: "0.18.0",
-    ...(options?.pushNotificationPreferences !== undefined
-      ? {
-          features: {
-            pushNotificationPreferences: options.pushNotificationPreferences,
-          },
-        }
-      : {}),
+    features: {
+      pushNotificationPreferences: options?.pushNotificationPreferences,
+      pushTokenRevocation: options?.pushTokenRevocation,
+      pilsnerWorkflowReviewPush: options?.pilsnerWorkflowReviewPush,
+    },
   };
 
   const connectionListeners = new Set<(state: ConnectionState) => void>();
@@ -41,21 +44,25 @@ function createFakePushClient(options?: {
   const registrations: Array<{
     token: string;
     preferencesProvided: boolean;
-    preferences: NotificationPreferences | undefined;
+    preferences: NotificationPreferencesInput | undefined;
   }> = [];
 
+  const revocations: string[] = [];
   const client: PushNotificationClient = {
     get isConnected() {
       return connected;
     },
-    registerPushToken(token: string, preferences?: NotificationPreferences) {
+    registerPushToken(token: string, preferences?: NotificationPreferencesInput) {
       registrations.push({
         token,
         preferencesProvided: arguments.length >= 2 && preferences !== undefined,
         preferences,
       });
     },
-    async unregisterPushToken() {},
+    async unregisterPushToken(token) {
+      revocations.push(token);
+      await options?.unregister?.(token);
+    },
     getLastServerInfoMessage() {
       return serverInfo;
     },
@@ -78,6 +85,7 @@ function createFakePushClient(options?: {
   return {
     client,
     registrations,
+    revocations,
     setConnected(nextConnected: boolean) {
       connected = nextConnected;
       const state: ConnectionState = nextConnected
@@ -129,6 +137,18 @@ async function flushMicrotasks(): Promise<void> {
   await Promise.resolve();
 }
 
+const PINNED_PREFERENCES: NotificationPreferencesInput = {
+  enabled: true,
+  events: {
+    agentPermission: true,
+    agentError: true,
+    agentFinished: false,
+    terminalNeedsInput: true,
+    terminalFinished: false,
+  },
+  plugins: { enabled: true, muted: [] },
+};
+
 describe("startSubscription push notification preferences sync", () => {
   it("sends current notification preferences on connect when pushNotificationPreferences is supported", async () => {
     const fake = createFakePushClient({
@@ -151,7 +171,7 @@ describe("startSubscription push notification preferences sync", () => {
       {
         token: "ExponentPushToken[device-1]",
         preferencesProvided: true,
-        preferences: DEFAULT_NOTIFICATION_PREFERENCES,
+        preferences: PINNED_PREFERENCES,
       },
     ]);
 
@@ -162,6 +182,7 @@ describe("startSubscription push notification preferences sync", () => {
     const fake = createFakePushClient({
       isConnected: true,
       pushNotificationPreferences: true,
+      pilsnerWorkflowReviewPush: true,
     });
     const { queryClient, settingsDeps } = makeSettingsEnv();
 
@@ -174,13 +195,16 @@ describe("startSubscription push notification preferences sync", () => {
     });
 
     await flushMicrotasks();
-    expect(fake.registrations).toHaveLength(1);
+    expect(fake.registrations.map(({ preferences }) => preferences)).toEqual([
+      DEFAULT_NOTIFICATION_PREFERENCES,
+    ]);
 
     const updatedPreferences: NotificationPreferences = {
       ...DEFAULT_NOTIFICATION_PREFERENCES,
       events: {
         ...DEFAULT_NOTIFICATION_PREFERENCES.events,
         agentFinished: true,
+        workflowReview: true,
       },
       plugins: {
         enabled: true,
@@ -199,6 +223,22 @@ describe("startSubscription push notification preferences sync", () => {
       token: "ExponentPushToken[device-1]",
       preferencesProvided: true,
       preferences: updatedPreferences,
+    });
+
+    await saveAppSettings({
+      queryClient,
+      deps: settingsDeps,
+      updates: {
+        notifications: {
+          ...updatedPreferences,
+          events: { ...updatedPreferences.events, workflowReview: false },
+        },
+      },
+    });
+    expect(fake.registrations).toHaveLength(3);
+    expect(fake.registrations[2]?.preferences).toEqual({
+      ...updatedPreferences,
+      events: { ...updatedPreferences.events, workflowReview: false },
     });
 
     stop();
@@ -279,19 +319,280 @@ describe("startSubscription push notification preferences sync", () => {
     expect(fake.registrations[1]).toEqual({
       token: "ExponentPushToken[upgrade-device]",
       preferencesProvided: true,
-      preferences: DEFAULT_NOTIFICATION_PREFERENCES,
+      preferences: PINNED_PREFERENCES,
     });
 
     fake.setConnected(false);
     fake.setConnected(true);
+    await flushMicrotasks();
 
     expect(fake.registrations).toHaveLength(3);
     expect(fake.registrations[2]).toEqual({
       token: "ExponentPushToken[upgrade-device]",
       preferencesProvided: true,
-      preferences: DEFAULT_NOTIFICATION_PREFERENCES,
+      preferences: PINNED_PREFERENCES,
     });
 
+    stop();
+  });
+
+  it("syncs the current opt-in after a live grant and omits it after revocation", async () => {
+    const fake = createFakePushClient({ pushNotificationPreferences: true });
+    const { queryClient, settingsDeps } = makeSettingsEnv();
+    const stop = startSubscription({
+      queryClient,
+      settingsDeps,
+      client: fake.client,
+      serverId: "srv-test",
+      resolveToken: async () => "fcm:workflow-device",
+    });
+    await flushMicrotasks();
+    expect(fake.registrations.map(({ preferences }) => preferences)).toEqual([PINNED_PREFERENCES]);
+
+    const optedIn = {
+      ...DEFAULT_NOTIFICATION_PREFERENCES,
+      events: { ...DEFAULT_NOTIFICATION_PREFERENCES.events, workflowReview: true },
+    };
+    await saveAppSettings({ queryClient, deps: settingsDeps, updates: { notifications: optedIn } });
+    expect(fake.registrations).toHaveLength(1);
+
+    fake.emitServerInfo({ pushNotificationPreferences: true, pilsnerWorkflowReviewPush: true });
+    await flushMicrotasks();
+    expect(fake.registrations.at(-1)?.preferences).toEqual(optedIn);
+
+    fake.emitServerInfo({ pushNotificationPreferences: true, pilsnerWorkflowReviewPush: false });
+    await flushMicrotasks();
+    expect(fake.registrations.map(({ preferences }) => preferences)).toEqual([
+      PINNED_PREFERENCES,
+      optedIn,
+      PINNED_PREFERENCES,
+    ]);
+    stop();
+  });
+});
+
+const OLD = "ExpoPushToken[old]";
+const NEW = "ExpoPushToken[new]";
+const LATEST = "ExpoPushToken[latest]";
+
+function nextResolution<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((settle) => { resolve = settle; });
+  return { promise, resolve };
+}
+
+function deviceService(initialHeld: string[] = []) {
+  let target: TokenResolution = { kind: "granted", token: OLD };
+  let held = [...initialHeld];
+  const listeners = new Set<(event?: unknown) => void>();
+  const service: PushTokenService = {
+    resolve: vi.fn(async () => target),
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    async readHeld() { return [...held]; },
+    async writeHeld(_serverId, tokens) { held = [...tokens]; },
+  };
+  return {
+    service,
+    held: () => held,
+    listeners,
+    setTarget(next: TokenResolution) { target = next; },
+    refresh(event?: unknown) {
+      for (const listener of listeners) listener(event);
+    },
+  };
+}
+
+function begin(fake: ReturnType<typeof createFakePushClient>, device: ReturnType<typeof deviceService>) {
+  return startSubscription({ ...makeSettingsEnv(), client: fake.client, serverId: "srv-test" }, device.service);
+}
+
+describe("device push registration lifecycle", () => {
+  it("does not send an old opt-in when reviews are disabled while reading device state", async () => {
+    const fake = createFakePushClient({
+      pushNotificationPreferences: true,
+      pilsnerWorkflowReviewPush: true,
+    });
+    const device = deviceService([OLD]);
+    const held = nextResolution<string[]>();
+    device.service.readHeld = vi.fn(() => held.promise);
+    const env = makeSettingsEnv({
+      ...DEFAULT_NOTIFICATION_PREFERENCES,
+      events: { ...DEFAULT_NOTIFICATION_PREFERENCES.events, workflowReview: true },
+    });
+    const stop = startSubscription({
+      ...env, client: fake.client, serverId: "srv-test",
+    }, device.service);
+    await vi.waitFor(() => expect(device.service.readHeld).toHaveBeenCalled());
+    await saveAppSettings({
+      queryClient: env.queryClient, deps: env.settingsDeps,
+      updates: { notifications: DEFAULT_NOTIFICATION_PREFERENCES },
+    });
+    held.resolve([OLD]);
+    await vi.waitFor(() => expect(fake.registrations).toHaveLength(1));
+    expect(fake.registrations[0]?.preferences).toEqual(DEFAULT_NOTIFICATION_PREFERENCES);
+    stop();
+  });
+
+  it("omits the opt-in if the grant is revoked while loading held tokens", async () => {
+    const fake = createFakePushClient({
+      pushNotificationPreferences: true,
+      pilsnerWorkflowReviewPush: true,
+    });
+    const device = deviceService([OLD]);
+    const held = nextResolution<string[]>();
+    device.service.readHeld = vi.fn(() => held.promise);
+    const stop = startSubscription({
+      ...makeSettingsEnv({
+        ...DEFAULT_NOTIFICATION_PREFERENCES,
+        events: { ...DEFAULT_NOTIFICATION_PREFERENCES.events, workflowReview: true },
+      }),
+      client: fake.client,
+      serverId: "srv-test",
+    }, device.service);
+
+    await vi.waitFor(() => expect(device.service.readHeld).toHaveBeenCalled());
+    fake.emitServerInfo({ pushNotificationPreferences: true });
+    held.resolve([OLD]);
+    await vi.waitFor(() => expect(fake.registrations).toHaveLength(1));
+    expect(fake.registrations[0]?.preferences).toEqual(PINNED_PREFERENCES);
+    stop();
+  });
+
+  it("only revokes legacy hosted tokens on an older host, then uses the native feature when announced", async () => {
+    const fake = createFakePushClient({ pushTokenRevocation: true });
+    const device = deviceService([OLD, "fcm:stored"]);
+    device.service.requiresNativeHost = true;
+    device.setTarget({ kind: "granted", token: "fcm:replacement" });
+    const stop = begin(fake, device);
+
+    await vi.waitFor(() => expect(device.held()).toEqual(["fcm:stored"]));
+    expect(fake.revocations).toEqual([OLD]);
+    expect(device.service.resolve).not.toHaveBeenCalled();
+    expect(fake.registrations).toEqual([]);
+    fake.emitServerInfo({ pushTokenRevocation: true, pilsnerNativePushTokens: true });
+    await vi.waitFor(() => expect(fake.registrations.map(({ token }) => token)).toEqual(["fcm:replacement"]));
+    expect(fake.revocations).toEqual([OLD, "fcm:stored"]);
+    expect(device.held()).toEqual(["fcm:replacement"]);
+    stop();
+  });
+
+  it("waits for supported revocation before rotating a stored token", async () => {
+    const ack = nextResolution<void>();
+    const fake = createFakePushClient({ pushTokenRevocation: true, unregister: () => ack.promise });
+    const device = deviceService([OLD]);
+    device.setTarget({ kind: "granted", token: NEW });
+    const stop = begin(fake, device);
+
+    await vi.waitFor(() => expect(fake.revocations).toEqual([OLD]));
+    expect(fake.registrations).toEqual([]);
+    expect(device.held()).toEqual([OLD]);
+    ack.resolve();
+    await vi.waitFor(() => expect(fake.registrations.map(({ token }) => token)).toEqual([NEW]));
+    expect(device.held()).toEqual([NEW]);
+    stop();
+  });
+
+  it("proves the stored legacy token on the connected socket before rotating", async () => {
+    const fake = createFakePushClient();
+    const device = deviceService([OLD]);
+    device.setTarget({ kind: "granted", token: NEW });
+    const stop = begin(fake, device);
+
+    await vi.waitFor(() => expect(fake.registrations.map(({ token }) => token)).toEqual([OLD, NEW]));
+    expect(fake.revocations).toEqual([]);
+    expect(device.held()).toEqual([OLD, NEW]);
+    device.refresh({ type: "ios", data: "new-apns-token" });
+    await vi.waitFor(() => expect(device.service.resolve).toHaveBeenCalledTimes(2));
+    expect(fake.registrations).toHaveLength(2);
+    stop();
+  });
+
+  it("retains the proof for OS denial while offline and revokes it when reconnected", async () => {
+    const fake = createFakePushClient({ isConnected: false, pushTokenRevocation: true });
+    const device = deviceService([OLD]);
+    device.setTarget({ kind: "denied" });
+    const stop = begin(fake, device);
+
+    await vi.waitFor(() => expect(device.service.resolve).toHaveBeenCalledTimes(1));
+    expect(fake.revocations).toEqual([]);
+    expect(device.held()).toEqual([OLD]);
+    fake.setConnected(true);
+    await vi.waitFor(() => expect(device.held()).toEqual([]));
+    expect(fake.revocations).toEqual([OLD]);
+    expect(fake.registrations).toEqual([]);
+    stop();
+  });
+
+  it("retains proof on revoke failure and retries only when triggered without logging raw errors", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const fake = createFakePushClient({
+      pushTokenRevocation: true,
+      unregister: vi.fn().mockRejectedValueOnce(new Error(OLD)).mockResolvedValue(undefined),
+    });
+    const device = deviceService([OLD]);
+    device.setTarget({ kind: "denied" });
+    const stop = begin(fake, device);
+
+    try {
+      await vi.waitFor(() => expect(warn).toHaveBeenCalled());
+      expect(warn.mock.calls).toEqual([["[PushNotifications] Could not update push registration"]]);
+      expect(fake.revocations).toEqual([OLD]);
+      expect(device.held()).toEqual([OLD]);
+      device.refresh();
+      await vi.waitFor(() => expect(device.held()).toEqual([]));
+      expect(fake.revocations).toEqual([OLD, OLD]);
+      expect(fake.registrations).toEqual([]);
+    } finally {
+      stop();
+      warn.mockRestore();
+    }
+  });
+
+  it("coalesces token changes, discards stale results and removes listeners on disposal", async () => {
+    const query = nextResolution<TokenResolution>();
+    const fake = createFakePushClient();
+    const device = deviceService();
+    vi.mocked(device.service.resolve).mockReturnValueOnce(query.promise);
+    const stop = begin(fake, device);
+    expect(device.listeners.size).toBe(1);
+
+    device.refresh({ data: "older-native-event" });
+    device.refresh({ data: "latest-native-event" });
+    device.setTarget({ kind: "granted", token: LATEST });
+    query.resolve({ kind: "granted", token: OLD });
+    await vi.waitFor(() => expect(fake.registrations.map(({ token }) => token)).toEqual([LATEST]));
+    expect(device.service.resolve).toHaveBeenCalledTimes(2);
+    expect(device.service.resolve).toHaveBeenLastCalledWith({
+      canPrompt: false, event: { data: "latest-native-event" },
+    });
+
+    const pending = nextResolution<TokenResolution>();
+    vi.mocked(device.service.resolve).mockReturnValueOnce(pending.promise);
+    device.refresh();
+    stop();
+    expect(device.listeners.size).toBe(0);
+    pending.resolve({ kind: "granted", token: NEW });
+    await flushMicrotasks();
+    expect(fake.registrations).toHaveLength(1);
+    expect(device.held()).toEqual([LATEST]);
+  });
+
+  it("drops the granted rotation after a newer OS denial during revocation", async () => {
+    const ack = nextResolution<void>();
+    const fake = createFakePushClient({ pushTokenRevocation: true, unregister: () => ack.promise });
+    const device = deviceService([OLD]);
+    device.setTarget({ kind: "granted", token: NEW });
+    const stop = begin(fake, device);
+
+    await vi.waitFor(() => expect(fake.revocations).toEqual([OLD]));
+    device.setTarget({ kind: "denied" });
+    device.refresh();
+    ack.resolve();
+    await vi.waitFor(() => expect(device.held()).toEqual([]));
+    expect(fake.registrations).toEqual([]);
     stop();
   });
 });

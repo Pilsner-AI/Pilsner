@@ -1,3 +1,4 @@
+// Modified for Pilsner: check that opting in leaves other event settings intact.
 import { DEFAULT_NOTIFICATION_PREFERENCES } from "@getpaseo/protocol/notification-preferences";
 import { describe, expect, it } from "vitest";
 import {
@@ -69,6 +70,22 @@ describe("notifications settings model", () => {
     expect(next.events.agentPermission).toBe(true);
     expect(next.events.agentError).toBe(true);
     expect(DEFAULT_NOTIFICATION_PREFERENCES.events.agentFinished).toBe(false);
+  });
+
+  it("keeps workflow review opt-in independent of the other event switches", () => {
+    expect(DEFAULT_NOTIFICATION_PREFERENCES.events.workflowReview).toBe(false);
+    const optedIn = setNotificationEventEnabled(
+      DEFAULT_NOTIFICATION_PREFERENCES,
+      "workflowReview",
+      true,
+    );
+    expect(optedIn.events).toEqual({
+      ...DEFAULT_NOTIFICATION_PREFERENCES.events,
+      workflowReview: true,
+    });
+    expect(setNotificationEventEnabled(optedIn, "workflowReview", false)).toEqual(
+      DEFAULT_NOTIFICATION_PREFERENCES,
+    );
   });
 
   it("detects when any connected host with serverInfo lacks pushNotificationPreferences", () => {
