@@ -28,7 +28,7 @@ Pilsner is a self-hosted development environment for people who work with
 coding agents every day. The host owns execution and persistence; clients are
 fast views into the same recoverable work.
 
-> **[Download Pilsner for Linux x86-64](https://github.com/Pilsner-AI/Pilsner/releases/tag/v0.2.0-beta.4)** · Public beta 4 includes the browser workspace. The release page has checksums and setup instructions.
+> **[Download beta 4 for Linux x86-64 or ARM64](https://github.com/Pilsner-AI/Pilsner/releases/tag/v0.2.0-beta.4)** · Both archives include the browser workspace and require glibc 2.39 or newer. [Open your first workspace](https://pilsner.app/docs#local).
 
 ## What makes it different
 
@@ -50,10 +50,10 @@ fast views into the same recoverable work.
   </tr>
 </table>
 
-## Start locally
+## Build from source
 
-Pilsner is designed to run locally without a vendor account or hosted control
-plane. You need Rust, Git, a C compiler, and OpenSSL development files.
+For the CLI, you need Rust, Git, a C compiler, and OpenSSL development files.
+The [Linux downloads](https://pilsner.app/download) include the compiled host and browser app.
 
 ```bash
 git clone https://github.com/Pilsner-AI/Pilsner.git

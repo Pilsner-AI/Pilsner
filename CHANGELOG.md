@@ -4,7 +4,7 @@ Beta downloads are prereleases until the Community qualification record is compl
 
 ## 0.2.0-beta.4 - 2026-12-30
 
-- Install the Linux x86-64 host and its browser workspace from one archive
+- Choose the Linux x86-64 or ARM64 archive for your host. Both include the browser workspace and require glibc 2.39 or newer
 - Reload a conversation mid-reply without losing formatting or code blocks
 - Open a registered Git worktree, compare local branches with their remote, or start from a pull request
 - Keep a saved conversation when its first prompt fails, then retry from the chat
