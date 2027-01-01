@@ -470,6 +470,7 @@ export const ko: TranslationResources = {
       details: "세부 정보",
     },
     dictation: {
+      noSpeech: "음성을 인식하지 못했습니다. 마이크를 확인하고 다시 시도하세요.",
       shareTitle: "마이크 오디오를 공유할까요?",
       shareMessage:
         "말하는 동안 Pilsner가 {{host}}에 음성을 전송합니다. 호스트는 음성을 텍스트로 변환하기 위해 OpenAI 같은 음성 서비스에 보낼 수 있습니다. 취소해도 이미 전송한 음성은 회수되지 않습니다.",

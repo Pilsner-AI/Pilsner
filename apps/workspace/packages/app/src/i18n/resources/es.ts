@@ -474,6 +474,7 @@ export const es: TranslationResources = {
       details: "Detalles",
     },
     dictation: {
+      noSpeech: "No se reconoció ningún mensaje de voz. Comprueba el micrófono e inténtalo de nuevo.",
       shareTitle: "¿Compartir el audio del micrófono?",
       shareMessage:
         "Mientras hablas, Pilsner envía el audio a {{host}}. El host puede enviarlo a un servicio como OpenAI para transcribirlo. Cancelar no retira el audio ya enviado.",
