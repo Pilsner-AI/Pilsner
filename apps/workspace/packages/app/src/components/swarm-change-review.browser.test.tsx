@@ -20,21 +20,25 @@ function fixture() {
   const agent = (id: string, model: string) => ({
     id, title: id, model, provider: "codex", workspaceId, cwd, options, status: "idle",
   });
-  const agents = [agent("Ada", "model-a"), agent("Bea", "model-b"), agent("Same", "MODEL-A"),
+  const agents = [agent("Ada", "model-a"), agent("Bea", "model-b"), agent("Same", "previous-a"),
+    agent("Retired", "unavailable"), agent("Unknown", "model-x"), agent("Ambiguous", "shared"),
     { ...agent("Writer", "model-z"), options: {} }, { ...agent("Other", "model-c"), workspaceId: "elsewhere" }];
   let saved: SwarmDefinition | undefined;
   let running = false;
-  const state = { loseReply: false, failBeforeSave: false, paired: false, network: false, wrongOptions: false,
+  const state = { loseReply: false, failBeforeSave: false, paired: false, network: false, wrongOptions: false, lock: true,
     files: [{ path }, { path: "../outside" }] };
+  const models = [
+    {provider:"codex", id:"model-a", aliases:["previous-a", "shared"], isSelectable:true},
+    {provider:"codex", id:"model-b", aliases:["shared"], isSelectable:true},
+    {provider:"codex", id:"unavailable", isSelectable:false},
+  ];
   const client = {
-    getLastServerInfoMessage: () => ({ serverId: "host", pairedSwarm: state.paired ? 1 : undefined, swarmSchedules: 1 }),
+    getLastServerInfoMessage: () => ({ serverId: "host", pairedSwarm: state.paired ? 1 : undefined, swarmSchedules: 1,
+      swarmReviewLock: state.lock ? 1 : undefined }),
     listSwarms: vi.fn(async () => ({ swarms: saved ? [saved] : [] })),
     fetchAgents: vi.fn(async () => ({ entries: agents.map(agent => ({ agent })) })),
     fetchAgent: vi.fn(async (id: string) => ({ agent: agents.find(item => item.id === id)! })),
-    listProviderModels: vi.fn(async () => ({provider: "codex", models: [
-      {provider:"codex", id:"model-a"}, {provider:"codex", id:"model-b"},
-      {provider:"codex", id:"unavailable", isSelectable:false},
-    ]})),
+    listProviderModels: vi.fn(async () => ({provider: "codex", models})),
     createAgent: vi.fn(async ({config}) => {
       const created = { ...agent("created-" + config.model, config.model), title:config.title,
         options:state.wrongOptions ? {} : config.providerOptions };
@@ -62,7 +66,7 @@ function fixture() {
   };
   const panel = (connected = true) => <SwarmPanel client={client as unknown as DaemonClient} workspaceId={workspaceId}
     checkoutDirectory={cwd} connected={connected} visible onClose={() => {}} />;
-  return { client, agents, state, panel };
+  return { client, agents, models, state, panel };
 }
 
 async function choose() {
@@ -71,7 +75,7 @@ async function choose() {
   await button(path).click();
   await button("Are the instructions accurate and complete?").click();
   await button("Ada / model-a").click();
-  await expect.element(button("Same / MODEL-A")).toBeDisabled();
+  await expect.element(button("Same / model-a")).toBeDisabled();
   await button("Bea / model-b").click();
 }
 
@@ -102,6 +106,10 @@ it("recovers the exact saved plan, then checks each explicit launch against the 
   const saved = client.createSwarm.mock.calls[0][0];
   expect(saved.budget).toEqual({wallClockSeconds:600,providerBudgetCents:160,maxParallel:2,maxDepth:1,maxChildren:2});
   expect(saved.nodes.map(node => node.agentId)).toEqual(["Ada","Bea"]);
+  expect(saved.readOnlyReview).toEqual([
+    {agentId:"Ada", provider:"codex", model:"model-a"},
+    {agentId:"Bea", provider:"codex", model:"model-b"},
+  ]);
   for (const node of saved.nodes) {
     expect(node).toMatchObject({kind:"review",topology:"local",maxAttempts:1,dependsOn:[],reservedCents:80});
     expect(node.prompt).toContain(sha);
@@ -130,6 +138,34 @@ it("recovers the exact saved plan, then checks each explicit launch against the 
   await expect.element(page.getByText(/Reviewers changed or are unavailable/)).toBeVisible();
   expect(client.commandSwarmNode).toHaveBeenCalledOnce();
 }, 20_000);
+
+it("keeps review history available without launching on an older host", async () => {
+  const { client, state, panel } = fixture();
+  const view = render(panel());
+  await choose();
+  await button("Save review plan").click();
+  await expect.element(button("Run")).toBeEnabled();
+  state.lock = false;
+  view.rerender(panel());
+  await expect.element(page.getByText(/Use a host that supports pinned reviews/)).toBeVisible();
+  await expect.element(button("Run")).toBeDisabled();
+  await expect.element(button("Prepare two reviews")).not.toBeInTheDocument();
+  expect(client.controlSwarm).not.toHaveBeenCalled();
+}, 15_000);
+
+it("does not accept a returned plan with different host model bindings", async () => {
+  const { client, panel } = fixture();
+  client.createSwarm.mockImplementationOnce(async definition => {
+    const saved = structuredClone(definition);
+    saved.readOnlyReview![0].model = "replacement";
+    return { swarm: saved };
+  });
+  render(panel());
+  await choose();
+  await button("Save review plan").click();
+  await expect.element(button("Check saved review")).toBeVisible();
+  expect(client.controlSwarm).not.toHaveBeenCalled();
+}, 15_000);
 
 it("refuses a removed change, clears choices on disconnect and does not load checkout data for paired devices", async () => {
   const { client, state, panel } = fixture();
@@ -172,7 +208,7 @@ it("creates restricted reviewers only after choosing a host model and rejects un
   await button("Prepare two reviews").click();
   await page.getByRole("button", {name:/Restore instructions/}).click();
   await button(path).click();
-  expect(client.listProviderModels).not.toHaveBeenCalled();
+  expect(client.listProviderModels).toHaveBeenCalledWith("codex", { cwd });
   await button("Add read-only reviewer").click();
   await expect.element(button("unavailable")).not.toBeInTheDocument();
   await button("model-a").click();
@@ -193,4 +229,47 @@ it("creates restricted reviewers only after choosing a host model and rejects un
   await expect.element(button("Save review plan")).toBeDisabled();
   expect(client.createSwarm).not.toHaveBeenCalled();
   expect(client.commandSwarmNode).not.toHaveBeenCalled();
+}, 15_000);
+
+it("reconciles existing reviewers with the host catalog at selection, save, run and dispatch", async () => {
+  const { client, models, panel } = fixture();
+  render(panel());
+  await choose();
+  for (const name of ["Retired / unavailable", "Unknown / model-x", "Ambiguous / shared"]) {
+    await expect.element(button(name)).not.toBeInTheDocument();
+  }
+  models[1].isSelectable = false;
+  await button("Save review plan").click();
+  await expect.element(page.getByText(/Could not confirm the change, selectable models/)).toBeVisible();
+  expect(client.createSwarm).not.toHaveBeenCalled();
+  models[1].isSelectable = true;
+  await button("Save review plan").click();
+  await expect.element(button("Run")).toBeEnabled();
+  client.listProviderModels.mockRejectedValueOnce(new Error("catalog offline"));
+  await button("Run").click();
+  await expect.element(page.getByText(/Reviewers changed or are unavailable/)).toBeVisible();
+  expect(client.controlSwarm).not.toHaveBeenCalled();
+  await button("Run").click();
+  await expect.element(button("Dispatch Review 1: model-a")).toBeEnabled();
+  models.splice(1, 1);
+  await button("Dispatch Review 1: model-a").click();
+  await expect.element(page.getByText(/Reviewers changed or are unavailable/)).toBeVisible();
+  expect(client.commandSwarmNode).not.toHaveBeenCalled();
+}, 20_000);
+
+it("checks a newly selected model again before creating an idle agent", async () => {
+  const { client, models, panel } = fixture();
+  render(panel());
+  await button("Prepare two reviews").click();
+  await button("Add read-only reviewer").click();
+  await button("model-a").click();
+  models[0].isSelectable = false;
+  await button("Create and select reviewer").click();
+  await expect.element(page.getByText(/That model is no longer selectable/)).toBeVisible();
+  await expect.element(button("model-a")).not.toBeInTheDocument();
+  expect(client.createAgent).not.toHaveBeenCalled();
+  await button("model-b").click();
+  await button("Create and select reviewer").click();
+  await expect.element(button("Read-only reviewer / model-b")).toHaveAttribute("aria-pressed", "true");
+  expect(client.createAgent).toHaveBeenCalledOnce();
 }, 15_000);

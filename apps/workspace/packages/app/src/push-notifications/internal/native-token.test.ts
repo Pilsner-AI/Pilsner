@@ -57,7 +57,7 @@ describe("Native push registration adapter", () => {
     mock.configuration.mockReturnValue({ hasFirebaseConfiguration: () => false });
     expect(await readPushPermission()).toBe("unconfigured");
     expect(await requestPushPermission()).toBe("unconfigured");
-    expect(await service.resolve({ canPrompt: true })).toEqual({ kind: "unavailable" });
+    expect(await service.resolve({ canPrompt: true })).toEqual({ kind: "denied" });
     expect(mock.setupChannel).not.toHaveBeenCalled();
     expect(mock.permissions).not.toHaveBeenCalled();
     expect(mock.ask).not.toHaveBeenCalled();
@@ -154,6 +154,30 @@ describe("Native push registration adapter", () => {
     dispose();
     expect(removeToken).toHaveBeenCalledOnce();
     expect(removeAppState).toHaveBeenCalledOnce();
+  });
+
+  it("rechecks a permission changed in Settings when returning to the foreground", async () => {
+    mock.addPushTokenListener.mockReturnValue({ remove: vi.fn() });
+    mock.addAppStateListener.mockReturnValue({ remove: vi.fn() });
+    const results: Array<ReturnType<typeof service.resolve>> = [];
+    const dispose = service.subscribe(() => results.push(service.resolve({ canPrompt: false })));
+    const onAppState = mock.addAppStateListener.mock.calls[0][1];
+    try {
+      onAppState("background");
+      mock.permissions.mockResolvedValue({ status: "denied", canAskAgain: false });
+      expect(results).toHaveLength(0);
+      onAppState("active");
+      expect(await results[0]).toEqual({ kind: "denied" });
+      expect(mock.nativeToken).not.toHaveBeenCalled();
+      onAppState("background");
+      mock.permissions.mockResolvedValue({ status: "granted", canAskAgain: true });
+      mock.nativeToken.mockResolvedValue({ type: "android", data: "fixture-restored" });
+      onAppState("active");
+      expect(await results[1]).toEqual({ kind: "granted", token: "fcm:fixture-restored" });
+      expect(mock.ask).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+    }
   });
 
   it("normalizes APNs data and refuses tokens from the wrong platform", async () => {

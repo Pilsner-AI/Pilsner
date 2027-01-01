@@ -490,6 +490,36 @@ describe("device push registration lifecycle", () => {
     }
   });
 
+  it("keeps the old registration proof until foreground permission loss is acknowledged, then restores push after a later grant", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const token = "fcm:synthetic-device";
+    const fake = createFakePushClient({
+      pushTokenRevocation: true, pilsnerNativePushTokens: true,
+      unregister: vi.fn().mockRejectedValueOnce(new Error(token)).mockResolvedValue(undefined),
+    });
+    const device = deviceService([token]);
+    device.service.requiresNativeHost = true;
+    device.setTarget({ kind: "granted", token });
+    const stop = startSubscription({ ...makeSettingsEnv(), client: fake.client, serverId: "srv-test" }, device.service);
+    try {
+      await vi.waitFor(() => expect(fake.registrations).toHaveLength(1));
+      device.setTarget({ kind: "denied" });
+      device.refresh();
+      await vi.waitFor(() => expect(getPushRegistrationHealth().removalFailed).toBe(1));
+      expect(device.held()).toEqual([token]);
+      retryPushRemoval();
+      await vi.waitFor(() => expect(device.held()).toEqual([]));
+      expect(fake.revocations).toEqual([token, token]);
+      expect(fake.registrations).toHaveLength(1);
+      device.setTarget({ kind: "granted", token });
+      device.refresh();
+      await vi.waitFor(() => expect(fake.registrations).toHaveLength(2));
+    } finally {
+      stop();
+      warn.mockRestore();
+    }
+  });
+
   it("does not send an old opt-in when reviews are disabled while reading device state", async () => {
     const fake = createFakePushClient({
       pushNotificationPreferences: true,

@@ -22,15 +22,16 @@ import { trackPushRegistration } from "@/push-notifications/internal/health";
 beforeEach(() => { vi.stubGlobal("React", React); mock.read.mockReset(); mock.request.mockReset(); });
 afterEach(cleanup);
 
-it("can retry just an unconfirmed removal without enabling push or requesting permission", async () => {
-  mock.read.mockResolvedValue("unconfigured");
+const removalStates = [[false, "unconfigured"], [true, "blocked"], [true, "unconfigured"]] as const;
+it.each(removalStates)("retries only the failed removal (enabled=%s, permission=%s)", async (enabled, permission) => {
+  mock.read.mockResolvedValue(permission);
   const remove = vi.fn();
   const register = vi.fn();
   const muted = trackPushRegistration("muted-host", "removal_failed", remove);
   const other = trackPushRegistration("another-host", "failed", register);
   try {
-    render(<DevicePushHealth enabled={false} />);
-    await expect.element(page.getByText(/may still receive alerts/)).toBeVisible();
+    render(<DevicePushHealth enabled={enabled} />);
+    await expect.element(page.getByText(/A host did not confirm removal/)).toBeVisible();
     const retry = page.getByRole("button", { name: "Retry removal" });
     await retry.click();
     expect(remove).toHaveBeenCalledExactlyOnceWith("remove");
@@ -77,13 +78,13 @@ it("directs blocked permission to the operating system without asking again", as
   expect(mock.request).not.toHaveBeenCalled();
 });
 
-it("explains the missing Firebase build and matching host setup without offering ineffective actions", async () => {
+it("points users of a build without background alerts to Needs you and their distributor", async () => {
   mock.read.mockResolvedValue("unconfigured");
   const retry = vi.fn();
   const host = trackPushRegistration("missing-firebase", "failed", retry);
   try {
     render(<DevicePushHealth enabled />);
-    await expect.element(page.getByText(/app distributor.*Firebase-enabled build.*same Firebase project/)).toBeVisible();
+    await expect.element(page.getByText(/cannot receive background alerts.*Needs you.*app distributor/)).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Allow notifications" })).not.toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Retry registration" })).not.toBeInTheDocument();
     expect(mock.request).not.toHaveBeenCalled();

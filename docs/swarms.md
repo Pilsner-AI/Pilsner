@@ -33,6 +33,28 @@ existing agents for this checkout with `sandbox_mode: read-only`,
 `approval_policy: never` and `web_search: disabled`. The shortcut does
 not change existing agents' settings.
 
+Both reviewers must use selectable Codex models from this host. The
+picker shows the model ID even if an existing agent uses an alias. Two
+aliases for the same model count as one choice. The panel rechecks the
+host's catalog before creating a reviewer, saving a plan, starting a run
+and dispatching either step. If a model is missing or no longer selectable,
+choose **Refresh changes and reviewers** and select a different pair. For
+a saved plan, prepare a new review. Check run history before replacing an
+interrupted run.
+
+**Prepare two reviews** requires a host that supports pinned reviews.
+Use a local owner connection and update the host if the control is missing.
+Plans saved before this feature remain available for inspection. Prepare a
+new plan to run them with pinned models.
+
+The host saves both agent IDs and their exact model IDs. It checks the
+assignments against its model catalog and read-only settings at launch,
+before dispatch and again when a queued turn reaches the worker. If an
+earlier message switches the model, the host withdraws the waiting review
+instead of running it on the new model. Check the attempt in run history.
+To change a reviewer or try again, prepare a new review; these plans cannot
+be reassigned, retried or scheduled.
+
 Both instructions name the full commit and relative file path and ask
 reviewers to compare that commit with its parent, ignoring later commits
 and uncommitted edits. The host does not create a separate checkout or
@@ -71,6 +93,13 @@ passage. Select **Copy follow-up** to put the disputed checks, reviewer
 names, quotes, and references on your clipboard. This does not start a
 new job or send the report anywhere. References identify what the reviewer
 quoted; they do not independently verify the file on disk.
+
+When two controls have the same judgments, exact quotes and source
+references from both reviewers, the panel marks the later one **Same
+evidence as**. The copied follow-up lists all matching control names
+with one set of evidence. Changing even one cited line keeps the checks
+separate. Each reviewer's attribution and quote are retained, even when
+both reviewers use identical words.
 
 The host uses the model setting recorded when each turn ran. That setting
 is not an independent attestation from the provider. The comparison omits

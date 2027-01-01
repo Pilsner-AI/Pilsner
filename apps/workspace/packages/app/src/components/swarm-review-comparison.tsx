@@ -5,7 +5,7 @@ import { copyToClipboard } from "@/utils/copy-to-clipboard";
 import { SwarmButton } from "./swarm-node-controls";
 import {
   collectReviewers, comparisonResult, emptyClaim, formatFollowUp, independentReviewers, quoteLimit,
-  reviewControlLimit, sourceReference, sourceReferenceLimit, supportedClaim, type Claim, type Control, type ReviewerRecord,
+  repeatedEvidence, reviewControlLimit, sourceReference, sourceReferenceLimit, supportedClaim, type Claim, type Control, type ReviewerRecord,
 } from "./swarm-review-comparison-model";
 
 export function SwarmReviewComparison({detail, workspaceId, runId}: {
@@ -32,6 +32,7 @@ function Comparison({reviewers, runId}: {reviewers: ReviewerRecord[]; runId: str
   const left = reviewers.find((record) => record.id === leftId);
   const right = reviewers.find((record) => record.id === rightId);
   const pair = left && right && independentReviewers(left, right) ? { left, right } : null;
+  const repeats = pair ? repeatedEvidence(controls, pair.left, pair.right) : null;
   const followUp = pair ? formatFollowUp(runId, controls, pair.left, pair.right) : null;
   const twoModels = reviewers.some((record) => reviewers.some((other) => independentReviewers(record, other)));
   const setClaim = (id: number, side: "left" | "right", claim: Claim) =>
@@ -87,7 +88,9 @@ function Comparison({reviewers, runId}: {reviewers: ReviewerRecord[]; runId: str
         {controls.map((control) => <View key={control.id} style={styles.control}>
           <View style={styles.row}>
             <Text accessibilityRole="header" selectable style={styles.heading}>{control.name}</Text>
-            <Text style={styles.result} accessibilityLiveRegion="polite">{comparisonResult(control, pair.left, pair.right)}</Text>
+            <Text style={styles.result} accessibilityLiveRegion="polite">{repeats?.has(control.id)
+              ? "Same evidence as: " + repeats.get(control.id)?.name
+              : comparisonResult(control, pair.left, pair.right)}</Text>
             <SwarmButton title="Remove" label={`Remove ${control.name}`} onPress={() => setControls(controls.filter((row) => row.id !== control.id))} />
           </View>
           <View style={[styles.reports, width >= 700 && styles.columns]}>
@@ -105,7 +108,7 @@ function Comparison({reviewers, runId}: {reviewers: ReviewerRecord[]; runId: str
           }} />
           <Text style={styles.note} accessibilityLiveRegion="polite">
             {followUp && copied?.text === followUp ? copied.message :
-              "Copy verified dissent and its quotes for a human handoff."}
+              "Copy dissent for human review. Matching verdicts, quotes and references are included once, with all control names."}
           </Text>
         </View> : null}
       </>}
@@ -175,6 +178,6 @@ const styles = StyleSheet.create({
   input: {flexGrow:1, minWidth:130, color:"#edf1f6", backgroundColor:"#101620",
     padding:9, borderRadius:6, borderWidth:1, borderColor:"#526375"},
   quote: {minHeight:65, textAlignVertical:"top"},
-  result: {color:"#f2bf70", fontWeight:"600"},
+  result: {color:"#f2bf70", fontWeight:"600", flexShrink:1},
   control: {gap:8, borderTopWidth:1, borderColor:"#3b4b59", paddingTop:9},
 });

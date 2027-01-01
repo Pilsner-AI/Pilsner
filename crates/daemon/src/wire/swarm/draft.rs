@@ -140,6 +140,7 @@ pub(super) fn save(db: &mut Store, auth: &Authority, body: &Value, now: &str) ->
     node.max_attempts = 1;
     let graph = SwarmDefinition {
         id,
+        read_only_review: None,
         workspace_id: workspace.to_owned(),
         owner_id: actor.id,
         title: title.to_owned(),

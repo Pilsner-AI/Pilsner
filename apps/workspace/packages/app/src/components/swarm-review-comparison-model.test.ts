@@ -1,5 +1,5 @@
 import {expect,it} from "vitest";
-import {collectReviewers, comparisonResult, formatFollowUp, independentReviewers, sourceReference, supportedClaim} from "./swarm-review-comparison-model";
+import {collectReviewers, comparisonResult, formatFollowUp, independentReviewers, repeatedEvidence, sourceReference, supportedClaim} from "./swarm-review-comparison-model";
 import {comparisonFixture} from "./swarm-review-comparison.fixture";
 
 it("requires an exact bounded path in the report and in the selected quote", () => {
@@ -44,6 +44,31 @@ it("rejects other scopes, incomplete provenance and duplicated attempt ids",()=>
     {...b,id:"f",runId:"different"},{...b,id:"g",reviewer:{...b.reviewer!,model:""}},{...b,id:"h",reviewerEvidence:"\u00e9".repeat(2049)}]};
   expect(collectReviewers(modified,"workspace","run")).toEqual([]);
   expect(collectReviewers(fixture,"workspace","run")).toHaveLength(3);
+});
+
+it("groups repeated evidence without merging reviewer attestations, verdicts or different citations", () => {
+  const [a, b] = collectReviewers(comparisonFixture(), "workspace", "run");
+  const quote = "guide.md:2 and guide.md:3 describe recovery.";
+  const first = {...a, report:quote};
+  const second = {...b, report:quote};
+  const claim = {finding:"supports", quote, reference:"guide.md:2"} as const;
+  const original = {id:1, name:"Recovery", left:claim, right:{...claim, finding:"disputes"}} as const;
+  const copy = {...original, id:2, name:"Recovery steps"};
+  const nextLine = {...original, id:3, name:"Next line", left:{...claim, reference:"guide.md:3"}};
+  const changed = {...original, id:4, name:"Different judgment", right:claim};
+  const incomplete = {...original, id:5, name:"Incomplete", left:{...claim, quote:"Not in report"}};
+  const controls = [original, copy, nextLine, changed, incomplete];
+  const repeated = repeatedEvidence(controls, first, second);
+  expect([...repeated.keys()]).toEqual([copy.id]);
+  expect(repeated.get(copy.id)).toBe(original);
+  const text = formatFollowUp("run", controls, first, second)!;
+  expect(text.match(/^Dissent:/gm)).toHaveLength(2);
+  expect(text).toContain("Same evidence: Recovery steps");
+  expect(text).toContain("Reported source: guide.md:3");
+  expect(text.match(/attempt a\)/g)).toHaveLength(2);
+  expect(text.match(/attempt b\)/g)).toHaveLength(2);
+  const invalid = {...copy, left:{...claim, reference:"guide.md:4"}};
+  expect(formatFollowUp("run", [original, invalid], first, second)).toBeNull();
 });
 
 it("discards reports for superseded, ambiguous, or misattributed reviews",()=>{

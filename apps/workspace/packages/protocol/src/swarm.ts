@@ -72,12 +72,16 @@ export const SwarmNodeSchema = z.object({
   (!node.pairedMeasurement || node.pairedMeasurement.workspaceId === node.hubMeasurement.workspaceId)
 ) : node.topology !== "hub", { path: ["hubMeasurement"], message: "Invalid pinned Hub measurement node" });
 export type SwarmNodeKind = z.infer<typeof SwarmNodeKindSchema>;
+const SwarmReviewerSchema = z.object({
+  agentId: z.string().min(1), provider: z.string().min(1), model: z.string().min(1),
+});
 export const SwarmDefinitionSchema = z.object({
   id: z.string().min(1),
   workspaceId: z.string().min(1),
   ownerId: z.string().min(1),
   title: z.string().min(1).max(256),
   nodes: z.array(SwarmNodeSchema),
+  readOnlyReview: z.tuple([SwarmReviewerSchema, SwarmReviewerSchema]).optional(),
   budget: SwarmBudgetSchema,
   autoApproveThrough: z.number().int().min(0).max(3),
   evaluatorRequired: z.boolean(),
@@ -111,7 +115,7 @@ export type SwarmNode = z.infer<typeof SwarmNodeSchema>;
 export type SwarmRun = z.infer<typeof SwarmRunSchema>;
 export const SwarmAttemptSchema = z.object({
   id: z.string(), runId: z.string(), nodeId: z.string(), attempt: z.number().int().min(1),
-  reviewer: z.object({ agentId: z.string().min(1), provider: z.string().min(1), model: z.string().min(1) }).optional(),
+  reviewer: SwarmReviewerSchema.optional(),
   reviewerEvidence: z.string().min(1).max(4096).optional(),
   status: z.string(), agentId: z.string().nullable().optional(), failureReason: z.string().nullable().optional(), startedAt: z.string().nullable().optional(), finishedAt: z.string().nullable().optional(),
 });

@@ -1,4 +1,5 @@
 import type { DaemonClient } from "@getpaseo/client";
+import type { AgentModelDefinition } from "@getpaseo/protocol/agent-types";
 import type { AgentSnapshotPayload, CheckoutCommit } from "@getpaseo/protocol/messages";
 import type { SwarmDefinition } from "@getpaseo/protocol/swarm";
 
@@ -20,11 +21,41 @@ export const reviewQuestions = [
   "Are the instructions accurate and complete?",
 ] as const;
 
-export function readOnlyReviewer(agent: AgentSnapshotPayload, workspaceId: string, cwd: string): Reviewer | null {
-  const model = agent.model?.trim();
+// Resolve aliases to one selectable host ID. An ambiguous or disabled reference
+// must never count as another independent model.
+export function reviewCatalog(models: AgentModelDefinition[]) {
+  const references = new Map<string, string | null>();
+  for (const entry of models) {
+    if (entry.provider !== "codex") continue;
+    const id = entry.isSelectable !== false && validReviewModel(entry.id) ? entry.id : null;
+    for (const ref of [entry.id, ...(entry.aliases ?? [])]) {
+      if (!validReviewModel(ref)) continue;
+      references.set(ref, references.has(ref) && references.get(ref) !== id ? null : id);
+    }
+  }
+  const ids = [...references.keys()].filter((id) => references.get(id) === id);
+  const resolve = (ref: string) => {
+    const id = references.get(ref);
+    return id && references.get(id) === id ? id : null;
+  };
+  return { ids, resolve };
+}
+
+export async function loadReviewCatalog(client: Pick<DaemonClient, "listProviderModels">, cwd: string) {
+  const result = await client.listProviderModels("codex", { cwd });
+  const catalog = reviewCatalog(result.models ?? []);
+  if (result.error || result.provider !== "codex" || !catalog.ids.length) {
+    throw new Error("The host did not confirm any selectable Codex models.");
+  }
+  return catalog;
+}
+
+export function readOnlyReviewer(agent: AgentSnapshotPayload, workspaceId: string, cwd: string,
+  catalog: ReturnType<typeof reviewCatalog>): Reviewer | null {
+  const model = agent.model && catalog.resolve(agent.model);
   if (agent.workspaceId !== workspaceId || agent.cwd !== cwd || !agent.id || agent.archivedAt ||
       agent.background || agent.internal || agent.providerUnavailable || agent.provider !== "codex" ||
-      !model || !validReviewModel(model) ||
+      !model ||
       !Object.entries(readOnlyOptions).every(([key, value]) => agent.options?.[key] === value)) return null;
   return { id: agent.id, title: agent.title?.trim() || agent.id, model };
 }
@@ -60,6 +91,10 @@ export function changeReviewPlan(id: string, workspaceId: string, source: Review
   ].join("\n");
   return {
     id, workspaceId, ownerId: "local-owner", title: "Compare " + source.path + " at " + source.sha.slice(0, 12),
+    readOnlyReview: [
+      {agentId: pair[0].id, provider: "codex", model: pair[0].model},
+      {agentId: pair[1].id, provider: "codex", model: pair[1].model},
+    ],
     createdAt: now, updatedAt: now, autoApproveThrough: 1, evaluatorRequired: false, budget,
     nodes: pair.map(({id: agentId, model}, index) => ({
       id: "review-" + (index + 1), title: "Review " + (index + 1) + ": " + model,
@@ -70,12 +105,16 @@ export function changeReviewPlan(id: string, workspaceId: string, source: Review
 }
 
 export function isChangeReview(swarm: SwarmDefinition) {
-  return swarm.id.startsWith("swarm_review_");
+  return !!swarm.readOnlyReview || swarm.id.startsWith("swarm_review_");
 }
 
 // Creation timestamps and ownership come from the host; all work and limits must round-trip.
 export function matchesReviewPlan(plan: SwarmDefinition, saved: SwarmDefinition) {
   return saved.id === plan.id && saved.workspaceId === plan.workspaceId && saved.title === plan.title &&
+    !!plan.readOnlyReview && plan.readOnlyReview.every((pin, i) => {
+      const current = saved.readOnlyReview?.[i];
+      return current?.agentId === pin.agentId && current.provider === pin.provider && current.model === pin.model;
+    }) &&
     saved.autoApproveThrough === plan.autoApproveThrough && saved.evaluatorRequired === plan.evaluatorRequired &&
     (Object.keys(plan.budget) as (keyof typeof plan.budget)[]).every(key => plan.budget[key] === saved.budget[key]) &&
     saved.nodes.length === 2 && plan.nodes.length === 2 && plan.nodes.every((node, i) => {
@@ -88,15 +127,18 @@ export function matchesReviewPlan(plan: SwarmDefinition, saved: SwarmDefinition)
     });
 }
 
-export async function checkReviewers(client: Pick<DaemonClient, "fetchAgent">, swarm: SwarmDefinition, cwd?: string | null) {
-  const refuse = () => { throw new Error("Reviewers changed or are unavailable. Check their models and read-only settings, then prepare a new review."); };
+export async function checkReviewers(client: Pick<DaemonClient, "fetchAgent" | "listProviderModels">, swarm: SwarmDefinition, cwd?: string | null) {
+  const refuse = () => { throw new Error("Reviewers changed or are unavailable. Check the host's selectable models and read-only settings, then prepare a new review."); };
   if (!cwd || swarm.nodes.length !== 2) return refuse();
+  const catalog = await loadReviewCatalog(client, cwd).catch(refuse);
   const pair = await Promise.all(swarm.nodes.map(async (node, index) => {
+    const pin = swarm.readOnlyReview?.[index];
     if (!node.agentId || node.kind !== "review" || node.provider !== "codex" || node.topology !== "local" ||
-        node.maxAttempts !== 1 || node.dependsOn.length) return refuse();
+        node.maxAttempts !== 1 || node.dependsOn.length || !pin || pin.agentId !== node.agentId || pin.provider !== "codex") return refuse();
     const result = await client.fetchAgent(node.agentId).catch(() => null);
-    const reviewer = result && readOnlyReviewer(result.agent, swarm.workspaceId, cwd);
-    if (!reviewer || reviewer.id !== node.agentId || node.title !== "Review " + (index + 1) + ": " + reviewer.model) return refuse();
+    const reviewer = result && readOnlyReviewer(result.agent, swarm.workspaceId, cwd, catalog);
+    if (!reviewer || reviewer.id !== node.agentId || pin.model !== reviewer.model ||
+        node.title !== "Review " + (index + 1) + ": " + reviewer.model) return refuse();
     return reviewer;
   }));
   if (!distinctPair(pair[0], pair[1])) refuse();

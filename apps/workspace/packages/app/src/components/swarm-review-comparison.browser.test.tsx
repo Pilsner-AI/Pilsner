@@ -75,3 +75,30 @@ it("selects two models and compares only exact evidence without submitting anyth
   rerender(<SwarmReviewComparison detail={detail} workspaceId="different" runId="run" />);
   await expect.element(page.getByTestId("review-comparison")).not.toBeInTheDocument();
 });
+
+it("labels a repeated finding and retains the other control when the original is removed", async () => {
+  await page.viewport(390, 844);
+  render(<SwarmReviewComparison detail={comparisonFixture()} workspaceId="workspace" runId="run" />);
+  const button = (name: string) => page.getByRole("button", {name, exact:true});
+  const input = (name: string) => page.getByRole("textbox", {name, exact:true});
+  await button("Open comparison").click();
+  await button("First reviewer: first / fixture: Fixture A").click();
+  await button("Second reviewer: second / fixture: Fixture B").click();
+  for (const name of ["Index", "Table of contents"]) {
+    await input("New control").fill(name);
+    await button("Add control").click();
+    await button("First reviewer supports " + name).click();
+    await button("Second reviewer disputes " + name).click();
+    await input("First reviewer exact quote for " + name).fill("has a contents page.");
+    await input("Second reviewer exact quote for " + name).fill("lacks an index.");
+  }
+  const duplicate = page.getByText("Same evidence as: Index");
+  await expect.element(duplicate).toBeVisible();
+  await button("Copy follow-up").click();
+  expect(copyToClipboard).toHaveBeenLastCalledWith(expect.stringContaining("Dissent: Index\nSame evidence: Table of contents"));
+  await button("Remove Index").click();
+  await expect.element(duplicate).not.toBeInTheDocument();
+  await expect.element(page.getByText("Dissent", {exact:true})).toBeVisible();
+  await button("Copy follow-up").click();
+  expect(copyToClipboard).toHaveBeenLastCalledWith(expect.stringContaining("Dissent: Table of contents"));
+}, 15_000);

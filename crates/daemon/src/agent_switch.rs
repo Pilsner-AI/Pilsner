@@ -335,6 +335,7 @@ impl Host {
         if is_swarm {
             template.retain_native_background = false;
         }
+        let swarm = swarm.map(|grant| (grant, wire::swarm_agent::BoundLaunch::from(&template)));
         let swarm_bound = if is_swarm {
             worker
                 .runtime
@@ -347,7 +348,7 @@ impl Host {
         let claim = self
             .db
             .call(move |db| {
-                if let Some(grant) = swarm {
+                if let Some((grant, launch)) = swarm {
                     if db
                         .next_dispatch(&aid)?
                         .is_none_or(|pending| pending.id != head.id)
@@ -356,7 +357,7 @@ impl Host {
                     }
                     if !swarm_bound
                         || grant
-                            .validate(db, &host, &principal, &aid, adapter)
+                            .validate(db, &host, &principal, &aid, &launch)
                             .and_then(|_| principal.check(policy.as_ref(), "agent.turn", &checked))
                             .is_err()
                     {

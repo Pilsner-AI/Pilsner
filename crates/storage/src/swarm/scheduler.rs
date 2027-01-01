@@ -166,6 +166,10 @@ impl Store {
         let tx = self.0.transaction_with_behavior(Immediate)?;
         let mut schedule = load(&tx, run_id)?;
         ensure!(
+            !schedule.graph.is_change_review(),
+            "review assignments are fixed"
+        );
+        ensure!(
             paired_agent::request_by_run(&tx, run_id)?.is_none(),
             "a paired agent offer has a fixed assignment"
         );
@@ -875,6 +879,13 @@ impl Store {
                 "swarm definition changed; refresh before starting"
             );
         }
+        if graph.is_change_review() {
+            ensure!(
+                expected_definition_digest.is_none() && actor.id == graph.owner_id,
+                "a review must be started directly by its owner"
+            );
+            validate_review_policy(&graph, &policy)?;
+        }
         validate_targets(&tx, &graph, &policy)?;
         for offer in graph
             .nodes
@@ -1076,6 +1087,10 @@ impl Store {
             }
             SwarmControl::Retry { node_id } => {
                 running(&schedule)?;
+                ensure!(
+                    !schedule.graph.is_change_review(),
+                    "prepare a new review instead of retrying"
+                );
                 let node = node(&schedule, &node_id)?;
                 let previous = attempts(&tx, run_id)?
                     .remove(&node_id)
@@ -1123,6 +1138,11 @@ impl Store {
         }
         running(&schedule)?;
         let attempt = ready_attempt(&tx, &schedule, &claim.attempt_id)?;
+        validate_review_policy(&schedule.graph, &schedule.policy)?;
+        ensure!(
+            !schedule.graph.is_change_review() || device_grant.is_none(),
+            "a review must be dispatched directly by its owner"
+        );
         let target = node(&schedule, &attempt.item.node_id)?;
         ensure!(
             claim.reserved_cents == target.reserved_cents,
@@ -1186,6 +1206,7 @@ impl Store {
         let attempt = find_attempt(&self.0, attempt_id)?;
         let schedule = load(&self.0, &attempt.item.run_id)?;
         running(&schedule)?;
+        validate_review_policy(&schedule.graph, &schedule.policy)?;
         policy_revision(&schedule, expected_policy_revision)?;
         ensure!(
             epoch(&self.0, now)? < schedule.deadline,
@@ -1514,7 +1535,8 @@ fn load(db: &Connection, run_id: &str) -> Result<Schedule> {
 
 fn scheduled_template(graph: &SwarmDefinition, host: &str) -> Result<()> {
     ensure!(
-        graph.owner_id == "local-owner"
+        !graph.is_change_review()
+            && graph.owner_id == "local-owner"
             && !graph.nodes.is_empty()
             && graph
                 .nodes
@@ -1524,6 +1546,16 @@ fn scheduled_template(graph: &SwarmDefinition, host: &str) -> Result<()> {
                     && !node.is_paired_placement()
                     && node.hub_measurement.is_none()),
         "scheduling requires a saved local owner workflow without transfers"
+    );
+    Ok(())
+}
+
+fn validate_review_policy(graph: &SwarmDefinition, policy: &SwarmPolicy) -> Result<()> {
+    graph.validate_review()?;
+    ensure!(
+        !graph.is_change_review()
+            || (!policy.network_allowed && policy.external_destinations.is_empty()),
+        "read-only reviews require network access and external destinations off"
     );
     Ok(())
 }
@@ -1716,8 +1748,22 @@ fn check_revision(
 
 fn dispatch(db: &Connection, schedule: &Schedule, attempt: Attempt) -> Result<SwarmDispatch> {
     let deadline_at = deadline_text(db, schedule.deadline)?;
+    let target = node(schedule, &attempt.item.node_id)?;
+    let read_only_reviewer = schedule
+        .graph
+        .read_only_review
+        .as_ref()
+        .map(|reviewers| {
+            reviewers
+                .iter()
+                .find(|reviewer| Some(&reviewer.agent_id) == target.agent_id.as_ref())
+                .cloned()
+                .context("review assignment no longer matches the saved plan")
+        })
+        .transpose()?;
     Ok(SwarmDispatch {
-        node: node(schedule, &attempt.item.node_id)?.clone(),
+        node: target.clone(),
+        read_only_reviewer,
         attempt: attempt.item,
         workspace_id: schedule.graph.workspace_id.clone(),
         policy: schedule.policy.clone(),

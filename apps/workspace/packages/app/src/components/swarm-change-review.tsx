@@ -4,12 +4,11 @@ import type { SwarmDefinition } from "@getpaseo/protocol/swarm";
 import { randomUUID } from "expo-crypto";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
-import { filterSelectableModels } from "@/provider-selection/model-catalog";
 
 import { SwarmButton } from "./swarm-node-controls";
 import {
   changeReviewPlan, checkReviewers, distinctPair, matchesReviewPlan, readOnlyReviewer,
-  reviewerRequest, reviewLimits, reviewPaths, reviewQuestions, validReviewModel, type Reviewer,
+  reviewerRequest, reviewLimits, reviewPaths, reviewQuestions, loadReviewCatalog, type Reviewer,
 } from "./swarm-change-review-model";
 
 type Props = {
@@ -56,14 +55,19 @@ export function SwarmChangeReview({ client, workspaceId, cwd, onSaved, onCancel 
     setModels([]);
     setModel("");
     try {
-      const [history, roster] = await Promise.all([
+      const [history, roster, catalog] = await Promise.all([
         client.listCheckoutCommits(cwd),
         client.fetchAgents({ filter: { workspaceId }, page: { limit: 200 } }),
+        loadReviewCatalog(client, cwd).catch(() => null),
       ]);
       if (id !== epoch.current) return;
       setCommits(history.commits.filter(item => reviewPaths(item).length).slice(0, 12));
+      if (!catalog) {
+        setError("Could not confirm selectable Codex models. Check the host's provider settings and refresh.");
+        return;
+      }
       setAgents(roster.entries.flatMap(({ agent }) => {
-        const reviewer = readOnlyReviewer(agent, workspaceId, cwd);
+        const reviewer = readOnlyReviewer(agent, workspaceId, cwd, catalog);
         return reviewer ? [reviewer] : [];
       }));
     } catch {
@@ -80,12 +84,9 @@ export function SwarmChangeReview({ client, workspaceId, cwd, onSaved, onCancel 
     setBusy(true);
     setError("");
     try {
-      const result = await client.listProviderModels("codex", { cwd });
+      const catalog = await loadReviewCatalog(client, cwd);
       if (id !== epoch.current) return;
-      const choices = filterSelectableModels(result.models ?? null)?.filter(item =>
-        item.provider === "codex" && validReviewModel(item.id)).map(item => item.id) ?? [];
-      if (result.error || result.provider !== "codex" || !choices.length) throw new Error();
-      setModels([...new Set(choices)]);
+      setModels(catalog.ids);
     } catch {
       if (id === epoch.current) setError("No Codex models are available. Check the host's provider settings and try again.");
     } finally {
@@ -102,9 +103,17 @@ export function SwarmChangeReview({ client, workspaceId, cwd, onSaved, onCancel 
     setBusy(true);
     setError("");
     try {
+      const catalog = await loadReviewCatalog(client, cwd);
+      if (id !== epoch.current) return;
+      if (!catalog.ids.includes(model)) {
+        setModel("");
+        setModels(catalog.ids);
+        setError("That model is no longer selectable. Choose another model.");
+        return;
+      }
       const created = await client.createAgent(reviewerRequest(workspaceId, cwd, model, key));
       if (id !== epoch.current) return;
-      const reviewer = readOnlyReviewer(created, workspaceId, cwd);
+      const reviewer = readOnlyReviewer(created, workspaceId, cwd, catalog);
       if (!reviewer || reviewer.model !== model || pair.some(item => !distinctPair(item, reviewer))) throw new Error();
       setAgents(items => [...items.filter(item => item.id !== reviewer.id), reviewer]);
       setPair(items => [...items, reviewer]);
@@ -143,7 +152,7 @@ export function SwarmChangeReview({ client, workspaceId, cwd, onSaved, onCancel 
         if (id === epoch.current) setError("Save not confirmed. Check this plan before retrying.");
       }
     } catch {
-      if (id === epoch.current) setError("Could not confirm the change and both read-only reviewers. Refresh before saving.");
+      if (id === epoch.current) setError("Could not confirm the change, selectable models and both read-only reviewers. Refresh before saving.");
     } finally {
       if (id === epoch.current) setBusy(false);
     }
@@ -191,7 +200,7 @@ export function SwarmChangeReview({ client, workspaceId, cwd, onSaved, onCancel 
     {reviewQuestions.map(item => <SwarmButton key={item} title={item} disabled={locked}
       pressed={question === item} onPress={() => setQuestion(item)} />)}
     <Text style={styles.label}>3. Choose two different models</Text>
-    <Text style={styles.hint}>Only existing Codex agents in this workspace with read-only sandbox, approval policy "never" and web search disabled are listed.</Text>
+    <Text style={styles.hint}>Only Codex agents in this workspace with a selectable host model, read-only sandbox, approval policy "never" and web search disabled are listed. Aliases are shown under the same model ID.</Text>
     {!busy && !agents.some(a => agents.some(b => distinctPair(a, b))) ?
       <Text style={styles.warning}>Choose or create two read-only reviewers with different models.</Text> : null}
     <View style={styles.row}>{agents.map(agent => {

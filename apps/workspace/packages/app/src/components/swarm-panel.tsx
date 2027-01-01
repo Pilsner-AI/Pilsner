@@ -120,7 +120,8 @@ export function SwarmPanel({ client, workspaceId, checkoutDirectory, connected, 
   const hasPolicyEdits = policyDraft?.scope === policyScope;
   const canSavePolicy = canEditPolicy && hasPolicyEdits && policyDraft.revision === detail?.policyRevision;
   const changeReview = !!selected && isChangeReview(selected);
-  const reviewBlocked = changeReview && (!checkoutDirectory || !detail || !selected ||
+  const reviewLock = info?.swarmReviewLock === 1;
+  const reviewBlocked = changeReview && (!reviewLock || !checkoutDirectory || !detail || !selected ||
     !matchesReviewPlan(selected, detail.swarm) || detail.policy.networkAllowed || detail.policy.externalDestinations.length > 0 ||
     detail.policyRevision === undefined || detailState?.reviewEvidenceUnavailable);
   const reviewEpoch = useRef(0);
@@ -644,7 +645,7 @@ export function SwarmPanel({ client, workspaceId, checkoutDirectory, connected, 
             {loading ? <ActivityIndicator color="#f1b24a" /> : null}
             {access === "unavailable" && connected ? <Text style={styles.notice}>Swarms are unavailable on this connection. Ask the workspace owner to grant access.</Text> : null}
             {canView && paired ? <Text style={styles.hint}>Paired device: inspect runs, pause, resume, cancel or stop.{pairedRetry ? " Retry eligible failed steps here." : ""}{pairedDestination ? " Start approved source measurements here." : ""} Manage the workflow on its host.</Text> : null}
-            {canView && visible && !paired && checkoutDirectory && client && info?.serverId ? (
+            {canView && visible && !paired && checkoutDirectory && client && info?.serverId && reviewLock ? (
               reviewSetup ? <SwarmChangeReview key={JSON.stringify([workspaceId, info.serverId, checkoutDirectory])}
                 client={client} workspaceId={workspaceId} cwd={checkoutDirectory}
                 onCancel={() => setReviewSetup(false)}
@@ -691,7 +692,9 @@ export function SwarmPanel({ client, workspaceId, checkoutDirectory, connected, 
             {!reviewSetup && canView && swarms.length ? <ScrollView horizontal contentContainerStyle={styles.swarmTabs}>{swarms.map((swarm) => <Pressable key={swarm.id} onPress={() => setSelected(swarm)} style={[styles.swarmTab, selected?.id === swarm.id && styles.swarmTabSelected]}><Text style={styles.swarmTabText}>{swarm.title}</Text></Pressable>)}</ScrollView> : null}
             {!reviewSetup && canView && selected && selectedId ? <View style={styles.graphCard}>
               {reviewBlocked && !paired ? <Text style={styles.notice}>
-                Check the saved review and workspace connection. Turn off network access and remove external destinations before launching.
+                {!reviewLock ? "Use a host that supports pinned reviews and connect as its local owner." :
+                  !selected.readOnlyReview ? "This earlier plan has no pinned reviewer models. Prepare a new review to run it." :
+                  "Check the saved review and workspace connection. Turn off network access and remove external destinations before launching."}
               </Text> : null}
               {changeReview && !paired ? <Text selectable style={styles.hint}>
                 {selected.nodes[0]?.prompt}{"\n"}Review the provider policy, then choose Run and dispatch each step separately. If interrupted, check run history before starting again.

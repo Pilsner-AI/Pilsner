@@ -46,8 +46,10 @@ export function DevicePushHealth({ enabled }: { enabled: boolean }) {
     const generation = ++epoch.current;
     try {
       const next = await requestPushPermission();
-      if (generation === epoch.current) setPermission(next);
-      if (next === "allowed") retryPushRegistration();
+      if (generation === epoch.current) {
+        setPermission(next);
+        if (next === "allowed") retryPushRegistration();
+      }
     } catch {
       if (generation === epoch.current) setPermission("unavailable");
     } finally {
@@ -64,7 +66,7 @@ export function DevicePushHealth({ enabled }: { enabled: boolean }) {
     ask: "Allow notifications if you want alerts from connected hosts while the app is in the background.",
     blocked: "The operating system blocks alerts. You can allow them in device settings.",
     unsupported: "This build cannot register for mobile push.",
-    unconfigured: "This Android build has no Firebase configuration for push alerts. Ask your app distributor for a Firebase-enabled build. Your host operator needs a delivery adapter for the same Firebase project.",
+    unconfigured: "This Android build cannot receive background alerts. You can still review activity in Needs you. Ask your app distributor for a build with background alerts.",
     unavailable: "Could not check notification permission. Check again or review your device settings.",
   };
   return <SettingsSection title="Mobile delivery on this device" testID="notification-device-health">
@@ -78,8 +80,8 @@ export function DevicePushHealth({ enabled }: { enabled: boolean }) {
         {permission === "blocked" ? <Button variant="outline" onPress={() => void openSettings()}>Open device settings</Button> : null}
         {permission === "unavailable" ? <Button variant="outline" onPress={() => void update()}>Check permission</Button> : null}
       </SettingsRow>
-      {!enabled && health.removalFailed > 0 ? <SettingsRow label="Host registration"
-        hint="A host did not confirm removal. You may still receive alerts until it does.">
+      {health.removalFailed > 0 ? <SettingsRow label="Host registration"
+        hint={!enabled ? "A host did not confirm removal. You may still receive alerts until it does." : "A host did not confirm removal of an old notification registration."}>
         <Button variant="outline" onPress={retryPushRemoval} testID="notification-device-retry-removal">
           Retry removal
         </Button>

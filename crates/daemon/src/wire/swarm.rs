@@ -250,6 +250,7 @@ async fn apply(
                             .context("invalid swarm definition")?;
                     let actor = authority.authorize(db, &graph.workspace_id, &body)?;
                     ensure!(actor.role.can_edit(), "swarm creation requires editor role");
+                    swarm_agent::check_review_plan(db, &authority.host, &authority.principal, authority.caps.local_owner, &graph)?;
                     for node in graph.nodes.iter().filter(|n| n.topology == SwarmTopology::Hub || n.hub_measurement.is_some()) {
                         #[cfg(unix)]
                         hub_measurement::authorize(db, &authority, &graph.workspace_id, node)?;
@@ -383,7 +384,7 @@ async fn apply(
                 let incoming = response["runId"].as_str().map(|run| paired_agent::incoming(db, &authority, run)).transpose()?.flatten();
                 if let Some(incoming) = incoming {
                     response["incomingPairedAgent"] = incoming;
-                } else if authority
+                } else if !swarm.starts_with("swarm_review_") && authority
                     .reassign(
                         &json!({"swarmId":swarm,"workspaceId":workspace,"runId":response["runId"]}),
                     )
@@ -722,6 +723,7 @@ fn review_change(
 }
 
 fn hide_local_instructions(graph: &mut SwarmDefinition) {
+    graph.read_only_review = None;
     for node in &mut graph.nodes {
         node.prompt = None;
     }
@@ -917,6 +919,16 @@ impl Command<'_> {
             } else {
                 None
             };
+            if self.swarm.starts_with("swarm_review_") {
+                let graph = db.swarm_definition(self.swarm)?;
+                swarm_agent::check_review_plan(
+                    db,
+                    &self.authority.host,
+                    &self.authority.principal,
+                    self.authority.caps.local_owner,
+                    &graph,
+                )?;
+            }
             db.start_swarm_bound(self.swarm, self.actor, key, self.policy, self.now, digest)?
         } else {
             let current = self.selected(db)?;
