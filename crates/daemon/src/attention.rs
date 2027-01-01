@@ -16,6 +16,23 @@ struct Activity {
     last: Option<i64>,
     focused: Option<String>,
     focused_terminal: Option<String>,
+    mobile: bool,
+    app_visible: Option<bool>,
+}
+
+impl Activity {
+    fn alert_activity(&self, terminal: bool, now: i64) -> Option<i64> {
+        // A still-connected phone may have suspended its JS runtime.
+        let subscribed = if terminal {
+            self.terminals
+        } else {
+            self.enabled
+        };
+        if !subscribed || (self.mobile && self.app_visible == Some(false)) {
+            return None;
+        }
+        self.last.filter(|at| now.saturating_sub(*at) <= 180_000)
+    }
 }
 
 pub(super) struct Socket {
@@ -41,23 +58,22 @@ impl Presence {
     #[cfg(unix)]
     pub(super) fn has_recent_subscriber(&self, terminal: bool) -> bool {
         let now = chrono::Utc::now().timestamp_millis();
-        self.0.lock().unwrap().values().any(|state| {
-            (if terminal {
-                state.terminals
-            } else {
-                state.enabled
-            }) && state
-                .last
-                .is_some_and(|at| now.saturating_sub(at) <= 180_000)
-        })
-    }
-
-    pub fn connect(&self) -> Socket {
-        let id = pilsner_domain::id("socket");
         self.0
             .lock()
             .unwrap()
-            .insert(id.clone(), Activity::default());
+            .values()
+            .any(|state| state.alert_activity(terminal, now).is_some())
+    }
+
+    pub fn connect(&self, mobile: bool) -> Socket {
+        let id = pilsner_domain::id("socket");
+        self.0.lock().unwrap().insert(
+            id.clone(),
+            Activity {
+                mobile,
+                ..Activity::default()
+            },
+        );
         Socket {
             id,
             presence: self.clone(),
@@ -71,11 +87,8 @@ impl Presence {
     fn recipient(&self, target: &str, terminal: bool, now: i64) -> Option<String> {
         let peers = self.0.lock().unwrap();
         let mut best = None;
-        for (id, state) in peers
-            .iter()
-            .filter(|(_, p)| if terminal { p.terminals } else { p.enabled })
-        {
-            let Some(at) = state.last.filter(|at| now.saturating_sub(*at) <= 180_000) else {
+        for (id, state) in peers.iter() {
+            let Some(at) = state.alert_activity(terminal, now) else {
                 continue;
             };
             let focused = if terminal {
@@ -121,6 +134,9 @@ impl Socket {
                 at.timestamp_millis()
                     .min(chrono::Utc::now().timestamp_millis()),
             );
+            if let Some(visible) = message["appVisible"].as_bool() {
+                state.app_visible = Some(visible);
+            }
             state.focused = focused.map(str::to_owned);
             state.focused_terminal = terminal.map(str::to_owned);
         }
@@ -131,6 +147,49 @@ impl Socket {
 impl Drop for Socket {
     fn drop(&mut self) {
         self.presence.0.lock().unwrap().remove(&self.id);
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn mobile_visibility_switches_alerts_without_silencing_desktop() {
+    let presence = Presence::default();
+    let phone = presence.connect(true);
+    let desktop = presence.connect(false);
+    phone.enable(true, true);
+    desktop.enable(true, true);
+    let now = chrono::Utc::now();
+    let recent = now.timestamp_millis();
+    let earlier = (now - chrono::Duration::seconds(10)).to_rfc3339();
+    desktop.heartbeat(&json!({"lastActivityAt":earlier,"appVisible":false}));
+    let mobile = |visible| json!({"lastActivityAt":now.to_rfc3339(),"appVisible":visible});
+    phone.heartbeat(&mobile(true));
+    for terminal in [false, true] {
+        assert_eq!(
+            presence.recipient("other", terminal, recent).as_ref(),
+            Some(&phone.id)
+        );
+    }
+    phone.heartbeat(&mobile(false));
+    for terminal in [false, true] {
+        assert_eq!(
+            presence.recipient("other", terminal, recent).as_ref(),
+            Some(&desktop.id)
+        );
+        assert!(presence.has_recent_subscriber(terminal));
+    }
+    drop(desktop);
+    for terminal in [false, true] {
+        assert_eq!(presence.recipient("other", terminal, recent), None);
+        assert!(!presence.has_recent_subscriber(terminal));
+    }
+    phone.heartbeat(&mobile(true));
+    for terminal in [false, true] {
+        assert!(presence.has_recent_subscriber(terminal));
+        assert_eq!(
+            presence.recipient("other", terminal, recent).as_ref(),
+            Some(&phone.id)
+        );
     }
 }
 
