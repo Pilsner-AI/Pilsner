@@ -19,11 +19,12 @@ jobs:
     env:
       CARGO_BUILD_JOBS: '3'
       CARGO_PROFILE_DEV_DEBUG: '0'
-      BETA3_SHA: 'dc4886251ea714fc6a6c2968483da6f910343c91'
+      # Beta 3's workspace crate only declares its digest dependency on Linux.
+      BASELINE_SHA: '9144c393bbe79b306ea063edd402becd27fad4f6'
       GIT_TERMINAL_PROMPT: '0'
       GIT_CONFIG_NOSYSTEM: '1'
     steps:
-      - name: Build the exact public revision and the pinned beta 3 baseline
+      - name: Build the public revision and the schema 37 Windows baseline
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
@@ -32,14 +33,14 @@ jobs:
           if (Test-Path $root) { throw 'Test directory already exists' }
           New-Item -ItemType Directory $root | Out-Null
           $env:GIT_CONFIG_GLOBAL = 'NUL'
-          $base = $env:BETA3_SHA
+          $base = $env:BASELINE_SHA
           $source = 'https://github.com/Pilsner-AI/Pilsner.git'
-          foreach ($entry in @(@{ Name='candidate'; Ref=$env:GITHUB_SHA; SHA=$env:GITHUB_SHA }, @{ Name='baseline'; Ref='refs/tags/v0.2.0-beta.3'; SHA=$base })) {
+          foreach ($entry in @(@{ Name='candidate'; SHA=$env:GITHUB_SHA }, @{ Name='baseline'; SHA=$base })) {
             $tree = Join-Path $root $entry.Name
             git init -q $tree
             git -C $tree config --local core.longpaths true
             git -C $tree config --local core.autocrlf false
-            git -C $tree -c credential.helper= fetch --depth=1 --no-tags $source $entry.Ref
+            git -C $tree -c credential.helper= fetch --depth=1 --no-tags $source $entry.SHA
             git -C $tree checkout -q --detach FETCH_HEAD
             if ((git -C $tree rev-parse HEAD) -cne $entry.SHA) { throw 'Wrong public source revision' }
           }
@@ -63,7 +64,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $root = Join-Path $env:RUNNER_TEMP 'pilsner-native'
-          $base = $env:BETA3_SHA
+          $base = $env:BASELINE_SHA
           python -B "$root/candidate/scripts/windows_source_smoke.py" --scratch $root `
             --candidate "$root/candidate-target/x86_64-pc-windows-msvc/debug/pilsner.exe" --candidate-revision $env:GITHUB_SHA `
             --baseline "$root/baseline-target/x86_64-pc-windows-msvc/debug/pilsner.exe" --baseline-revision $base
