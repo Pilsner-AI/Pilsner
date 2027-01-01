@@ -2971,7 +2971,7 @@ pub(super) async fn session(
     let mut provider_queries = tokio::task::JoinSet::<(Value, Value)>::new();
     let mut usage = tokio::task::JoinSet::<Vec<Value>>::new();
     let mut watches = HashSet::new();
-    let presence = h.presence.connect();
+    let presence = h.presence.connect(mobile);
     let request_caps = RequestCapabilities {
         local_owner,
         providers: catalog_caps,

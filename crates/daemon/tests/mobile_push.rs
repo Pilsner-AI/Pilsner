@@ -270,6 +270,27 @@ async fn local_adapter_receives_only_opted_in_generic_alerts() -> Result<()> {
         reply["payload"]["appliedPaths"],
         json!(["mobilePushDelivery"])
     );
+    a.session(
+        json!({"type":"session.events.set_subscription.request","requestId":"alerts",
+        "events":["agent_attention_required","terminal_attention_required"],"notifications":true}),
+    )
+    .await?;
+    a.expect("session.events.set_subscription.response", Some("alerts"))
+        .await?;
+    let heartbeat = |visible| {
+        json!({"type":"client_heartbeat","deviceType":"mobile",
+        "appVisible":visible,"lastActivityAt":chrono::Utc::now().to_rfc3339()})
+    };
+    a.session(heartbeat(true)).await?;
+    a.barrier().await?;
+    finish(&mut client, "foreground watch handles the event").await?;
+    assert!(
+        timeout(Duration::from_millis(400), adapter.accept())
+            .await
+            .is_err()
+    );
+    a.session(heartbeat(false)).await?;
+    a.barrier().await?;
     finish(&mut client, "enabled private name").await?;
     let (stream, _) = timeout(Duration::from_secs(5), adapter.accept())
         .await
