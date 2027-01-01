@@ -10,11 +10,12 @@ use futures_util::{SinkExt, StreamExt};
 use pilsner_relay::protected::{self, Channel, Frame, Initiator, Kind, WireFrame};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{collections::HashSet, future::Future, sync::Arc, time::Duration};
 use tokio::{
     net::TcpStream,
     task::JoinSet,
-    time::{MissedTickBehavior, timeout},
+    time::{Instant, MissedTickBehavior, timeout},
 };
 use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream, connect_async_with_config,
@@ -26,6 +27,54 @@ type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 const DEADLINE: Duration = Duration::from_secs(10);
 const MAX_WIRE: usize = MAX_MESSAGE + 2048;
 const MAX_SESSIONS: usize = 32;
+
+const INITIAL_RECONNECT_MS: u64 = 200;
+const MAX_RECONNECT_MS: u64 = 120_000;
+const HEALTHY_CONTROL_SPAN: Duration = Duration::from_secs(10);
+
+struct ReconnectBackoff {
+    next_ms: u64,
+    jitter_permille: u64,
+}
+
+impl ReconnectBackoff {
+    fn new(host_id: &str) -> Self {
+        let id = Sha256::digest(host_id.as_bytes());
+        Self {
+            next_ms: INITIAL_RECONNECT_MS,
+            jitter_permille: u64::from(u16::from_be_bytes([id[0], id[1]])) % 201,
+        }
+    }
+
+    fn after_attempt(&mut self, healthy: bool) -> Duration {
+        if healthy {
+            self.next_ms = INITIAL_RECONNECT_MS;
+        }
+        let wait_ms = self.next_ms + self.next_ms * self.jitter_permille / 1000;
+        self.next_ms = (self.next_ms * 2).min(MAX_RECONNECT_MS);
+        Duration::from_millis(wait_ms)
+    }
+}
+
+#[derive(Default)]
+struct ControlHealth {
+    ping_outstanding: bool,
+    first_pong: Option<Instant>,
+    healthy: bool,
+}
+
+impl ControlHealth {
+    fn observe(&mut self, message: &Value, now: Instant) {
+        if message["type"] != "pong" || !self.ping_outstanding {
+            return;
+        }
+        self.ping_outstanding = false;
+        // A relay that answers once and immediately closes must not keep
+        // returning to the fast retry schedule.
+        let first_pong = *self.first_pong.get_or_insert(now);
+        self.healthy |= now.duration_since(first_pong) >= HEALTHY_CONTROL_SPAN;
+    }
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct DeviceRevoked;
@@ -288,26 +337,25 @@ impl RelayHost {
         Shutdown: Future<Output = ()>,
     {
         let handler = Arc::new(service);
-        let mut backoff = Duration::from_millis(200);
+        let mut backoff = ReconnectBackoff::new(self.owner.server_id());
         tokio::pin!(shutdown);
         loop {
-            let start = tokio::time::Instant::now();
+            let mut health = ControlHealth::default();
             tokio::select! {
-                _=&mut shutdown=>return Ok(()),
-                _=self.control(handler.clone())=>{}
+                biased;
+                _ = &mut shutdown => return Ok(()),
+                _ = self.control(handler.clone(), &mut health) => {}
             }
-            if start.elapsed() > Duration::from_secs(10) {
-                backoff = Duration::from_millis(200);
-            }
+            let delay = backoff.after_attempt(health.healthy);
             tokio::select! {
-                _=&mut shutdown=>return Ok(()),
-                _=tokio::time::sleep(backoff)=>{}
+                biased;
+                _ = &mut shutdown => return Ok(()),
+                _ = tokio::time::sleep(delay) => {}
             }
-            backoff = (backoff * 2).min(Duration::from_secs(5));
         }
     }
 
-    async fn control<F, Fut>(&self, service: Arc<F>) -> Result<()>
+    async fn control<F, Fut>(&self, service: Arc<F>, health: &mut ControlHealth) -> Result<()>
     where
         F: Fn(RequestContext, Operation) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<Value>> + Send + 'static,
@@ -321,7 +369,7 @@ impl RelayHost {
         keepalive.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let mut peers = JoinSet::new();
         let mut active = HashSet::new();
-        let mut last_received = tokio::time::Instant::now();
+        let mut last_received = Instant::now();
         loop {
             tokio::select! {
                 finished=peers.join_next(), if !peers.is_empty()=>{
@@ -330,12 +378,14 @@ impl RelayHost {
                 _=keepalive.tick()=>{
                     ensure!(last_received.elapsed()<=Duration::from_secs(15),"relay control lane heartbeat expired");
                     timeout(DEADLINE,control.send(Message::Text(r#"{"type":"ping"}"#.into()))).await??;
+                    health.ping_outstanding=true;
                 }
                 frame=next(&mut control)=>{
                     let Message::Text(frame)=frame? else { continue; };
                     if frame.len()>24*1024 { continue; }
                     let Ok(request)=serde_json::from_str::<Value>(&frame) else { continue; };
-                    last_received=tokio::time::Instant::now();
+                    last_received=Instant::now();
+                    health.observe(&request,last_received);
                     let ids:Vec<&str>=match request["type"].as_str() {
                         Some("sync")=>request["connectionIds"].as_array().into_iter().flatten()
                             .filter_map(Value::as_str).take(256).collect(),
@@ -564,5 +614,168 @@ impl ProtectedSocket {
         );
         serde_json::from_slice(&record.bytes)
             .map_err(|_| anyhow::anyhow!("invalid protected host message"))
+    }
+}
+
+#[cfg(test)]
+mod reconnect_tests {
+    use super::*;
+    use serde_json::json;
+    use tempfile::TempDir;
+    use tokio::{net::TcpListener, sync::oneshot};
+
+    #[test]
+    fn backoff_starts_quickly_and_sustained_failures_are_spread_over_two_minutes() {
+        let mut backoff = ReconnectBackoff::new("srv_fixture");
+        let initial = backoff.after_attempt(false);
+        assert!((Duration::from_millis(200)..=Duration::from_millis(240)).contains(&initial));
+        for n in 1..=9 {
+            let delay = backoff.after_attempt(false);
+            assert!(
+                (initial * (1 << n)..=initial * (1 << n) + Duration::from_millis(1 << n))
+                    .contains(&delay)
+            );
+        }
+        let capped = backoff.after_attempt(false);
+        assert!((Duration::from_secs(120)..=Duration::from_secs(144)).contains(&capped));
+        for _ in 0..32 {
+            assert_eq!(backoff.after_attempt(false), capped);
+        }
+        assert_ne!(
+            backoff.jitter_permille,
+            ReconnectBackoff::new("srv_other").jitter_permille
+        );
+        assert_eq!(backoff.after_attempt(true), initial);
+    }
+
+    #[test]
+    fn reset_requires_sustained_replies_to_sent_pings_on_one_connection() {
+        let start = Instant::now();
+        let pong = json!({"type":"pong","ts":32});
+        let mut delay = ReconnectBackoff::new("srv_fixture");
+        let fast = delay.after_attempt(false);
+        for n in 1..=4 {
+            let mut attempt = ControlHealth::default();
+            attempt.observe(&pong, start); // unsolicited
+            attempt.ping_outstanding = true;
+            attempt.observe(&json!({"type":"sync","connectionIds":[]}), start);
+            assert!(attempt.first_pong.is_none());
+            attempt.observe(&pong, start);
+            attempt.observe(&pong, start + Duration::from_secs(15)); // duplicate
+            assert!(!attempt.healthy);
+            assert!(delay.after_attempt(attempt.healthy) >= fast * (1 << n));
+        }
+        let mut attempt = ControlHealth::default();
+        for seconds in [0, 5] {
+            attempt.ping_outstanding = true;
+            attempt.observe(&pong, start + Duration::from_secs(seconds));
+            assert!(!attempt.healthy);
+        }
+        attempt.ping_outstanding = true;
+        attempt.observe(&pong, start + HEALTHY_CONTROL_SPAN);
+        assert!(attempt.healthy);
+        assert_eq!(delay.after_attempt(attempt.healthy), fast);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_pong_connections_back_off_and_a_sustained_connection_restores_fast_retry() {
+        let root = TempDir::new().unwrap();
+        let owner = Owner::open(root.path(), "srv_flapping").unwrap();
+        let mut backoff = ReconnectBackoff::new(owner.server_id());
+        let first = backoff.after_attempt(false);
+        let second = backoff.after_attempt(false);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint =
+            RelayEndpoint::parse(&format!("ws://{}", listener.local_addr().unwrap())).unwrap();
+        let host = RelayHost::new(owner, endpoint);
+        let (stop, shutdown) = oneshot::channel();
+        let task = tokio::spawn(async move {
+            host.serve(
+                async {
+                    let _ = shutdown.await;
+                },
+                |_, _| async { Ok(Value::Null) },
+            )
+            .await
+        });
+
+        let (mut stream, _) = listener.accept().await.unwrap();
+        for (replies, delay) in [(1, first), (1, second), (4, first)] {
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            for _ in 0..replies {
+                assert_eq!(
+                    ws.next().await.unwrap().unwrap(),
+                    Message::Text(r#"{"type":"ping"}"#.into())
+                );
+                ws.send(Message::Text(r#"{"type":"pong","ts":1}"#.into()))
+                    .await
+                    .unwrap();
+            }
+            let closed = Instant::now();
+            ws.close(None).await.unwrap();
+            drop(ws);
+            (stream, _) = timeout(Duration::from_secs(3), listener.accept())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(
+                (delay..=delay + Duration::from_millis(30)).contains(&closed.elapsed()),
+                "observed {:?}, retry delay {delay:?}",
+                closed.elapsed()
+            );
+        }
+        stop.send(()).unwrap();
+        task.await.unwrap().unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn timed_out_handshakes_do_not_restore_fast_retry_and_shutdown_interrupts_wait() {
+        let root = TempDir::new().unwrap();
+        let owner = Owner::open(root.path(), "srv_stalled").unwrap();
+        let mut backoff = ReconnectBackoff::new(owner.server_id());
+        let first = backoff.after_attempt(false);
+        let second = backoff.after_attempt(false);
+        let third = backoff.after_attempt(false);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint =
+            RelayEndpoint::parse(&format!("ws://{}", listener.local_addr().unwrap())).unwrap();
+        let host = RelayHost::new(owner, endpoint);
+        let (stop, shutdown) = oneshot::channel();
+        let task = tokio::spawn(async move {
+            host.serve(
+                async {
+                    let _ = shutdown.await;
+                },
+                |_, _| async { Ok(Value::Null) },
+            )
+            .await
+        });
+
+        // Hold the TCP streams without a WebSocket response so each dial reaches
+        // the real ten-second control handshake timeout.
+        let mut sockets = Vec::new();
+        let mut attempts = Vec::new();
+        for _ in 0..3 {
+            let (socket, _) = listener.accept().await.unwrap();
+            sockets.push(socket);
+            attempts.push(Instant::now());
+        }
+        let interval = |i: usize| attempts[i + 1] - attempts[i];
+        for (observed, wait) in [(interval(0), first), (interval(1), second)] {
+            assert!(
+                (DEADLINE + wait..=DEADLINE + wait + Duration::from_millis(30)).contains(&observed),
+                "observed {observed:?}, retry delay {wait:?}"
+            );
+        }
+        tokio::time::sleep(DEADLINE + third / 2).await;
+        let stopping = Instant::now();
+        stop.send(()).unwrap();
+        task.await.unwrap().unwrap();
+        assert!(stopping.elapsed() < third / 2);
+        assert!(
+            timeout(Duration::from_millis(5), listener.accept())
+                .await
+                .is_err()
+        );
     }
 }
