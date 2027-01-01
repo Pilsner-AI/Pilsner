@@ -26,7 +26,7 @@ function fixture() {
   let saved: SwarmDefinition | undefined;
   let running = false;
   const state = { loseReply: false, failBeforeSave: false, paired: false, network: false, wrongOptions: false, lock: true,
-    files: [{ path }, { path: "../outside" }] };
+    files: [{ path }, { path: "../outside" }], runStatus: "running" };
   const models = [
     {provider:"codex", id:"model-a", aliases:["previous-a", "shared"], isSelectable:true},
     {provider:"codex", id:"model-b", aliases:["shared"], isSelectable:true},
@@ -56,12 +56,16 @@ function fixture() {
       swarm: saved!, policyRevision: 3, canManagePolicy: true, canReassign: true,
       policy: {providerAllowlist:["codex"], hostAllowlist:[], externalDestinations:[], networkAllowed:state.network, requireTwoPersonR3:false},
       runId: running ? "run" : null,
-      runs: running ? [{id:"run",swarmId:saved!.id,status:"running",revision:1,createdAt:"now",spentCents:0,spentSeconds:0,activeChildren:0}] : [],
+      runs: running ? [{id:"run",swarmId:saved!.id,status:state.runStatus,revision:1,createdAt:"now",spentCents:0,spentSeconds:0,activeChildren:0}] : [],
       attempts: running ? saved!.nodes.map(node => ({nodeId:node.id, id:node.id+"-attempt",runId:"run",
         agentId:node.agentId,attempt:1,status:"queued"})) : [],
       approvals:[], evaluations:[],artifacts:[],
     })),
-    controlSwarm: vi.fn(async () => { running = true; return { accepted:true,swarmId:saved!.id,runId:"run",revision:1,policyRevision:3 }; }),
+    controlSwarm: vi.fn(async ({ action }: { action: string }) => {
+      running = true;
+      if (action === "cancel") state.runStatus = "canceled";
+      return { accepted:true,swarmId:saved!.id,runId:"run",revision:1,policyRevision:3 };
+    }),
     commandSwarmNode: vi.fn(async command => ({...command,accepted:true,revision:2,policyRevision:3})),
   };
   const panel = (connected = true) => <SwarmPanel client={client as unknown as DaemonClient} workspaceId={workspaceId}
@@ -137,6 +141,30 @@ it("recovers the exact saved plan, then checks each explicit launch against the 
   await button("Dispatch Review 2: model-b").click();
   await expect.element(page.getByText(/Reviewers changed or are unavailable/)).toBeVisible();
   expect(client.commandSwarmNode).toHaveBeenCalledOnce();
+}, 20_000);
+
+it("lets an owner cancel a queued pinned review without offering unsupported controls", async () => {
+  const { client, state, panel } = fixture();
+  state.runStatus = "queued";
+  render(panel());
+  await choose();
+  await button("Save review plan").click();
+  await button("Run").click();
+  await expect.element(button("Cancel run")).toBeEnabled();
+  await expect.element(button("Pause")).toBeDisabled();
+  await expect.element(button("Resume")).toBeDisabled();
+  await expect.element(button("Schedule Swarm")).not.toBeInTheDocument();
+  await expect.element(button("Retry Review 1: model-a")).not.toBeInTheDocument();
+  await expect.element(button("Reassign Review 1: model-a")).not.toBeInTheDocument();
+  await expect.element(page.getByText(/Pinned reviews run manually/)).toBeVisible();
+  await expect.element(page.getByText(/Swarm scheduling is unavailable on this connection/)).not.toBeInTheDocument();
+  await button("Cancel run").click();
+  await button("Confirm cancellation").click();
+  await vi.waitFor(() => expect(client.controlSwarm).toHaveBeenLastCalledWith(expect.objectContaining({
+    action: "cancel", runId: "run", expectedRunRevision: 1, expectedPolicyRevision: 3,
+  })));
+  await expect.element(button("Cancel run")).toBeDisabled();
+  expect(client.controlSwarm.mock.calls.map(([request]) => request.action)).toEqual(["run", "cancel"]);
 }, 20_000);
 
 it("keeps review history available without launching on an older host", async () => {
