@@ -124,6 +124,18 @@
     <p class="eyebrow">06 / Identity</p>
     <h2>Directory</h2>
     <p>Look up users and groups, or revoke a user's current sessions by directory ID.</p>
+    <details>
+      <summary>Connect and verify a directory</summary>
+      <label>Organization SCIM URL<input id="scim-url" readonly placeholder="Connect to show the URL"></label>
+      <p>Use this URL from the public HTTPS management console in your directory's provisioning settings. Use a separate, organization-scoped provisioner token, and keep it in the directory's credential settings.</p>
+      <button type="button" class="secondary" id="scim-discovery" disabled>Check SCIM discovery</button>
+      <p id="scim-note" class="notice" role="status">Connect as an organization administrator to check discovery.</p>
+      <ol>
+        <li>Use the directory's own test connection with its provisioner token. Provision one test user and group, then choose <strong>Load users</strong> and <strong>Load groups</strong> to verify them here.</li>
+        <li>Link the verified OIDC subject or SAML NameID to that directory user's ID using the administrator tools. Email and display name do not create a link.</li>
+        <li>In a separate browser profile, choose <strong>Sign in with SSO</strong> for the configured provider. Disable the test user in the directory, then verify that sign-in and previously active sessions no longer work after the update reaches Pilsner. Preserve independent local owner access.</li>
+      </ol>
+    </details>
     <div class="actions"><button type="button" class="secondary" id="users">Load users</button><button type="button" class="secondary" id="groups">Load groups</button></div>
     <ul id="directory-list" class="directory" aria-label="Directory results"></ul>
     <form id="revoke">
