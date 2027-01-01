@@ -8,21 +8,106 @@ its workers in `resources/bin` (with `.exe` on Windows). The Linux CLI
 distribution puts the helpers beside `pilsner`. The issuer and its signing
 keys are separate. Local Pilsner use does not require enrollment.
 
+## Find the console on Linux
+
+Both **0.2.0-beta.6 Linux downloads** include the management and
+enrollment helpers. The management console opens at
+<http://127.0.0.1:8890/console> by default. The workspace on port 7878
+is a separate service. You can use the helpers without starting it.
+
+In web and desktop builds with **Settings > General > Enterprise setup**,
+choose **Manage an organization** or **Enroll this computer**. The guide
+can open the default local console or copy a Linux command template. It
+does not start a service or grant access. The beta 6 download predates
+this Settings entry. Follow the steps below for that release.
+
+### Manage an organization
+
+If an operator already runs management, use the HTTPS console address and
+administrator credential they supplied. To start a local console yourself,
+first obtain the organization's ID and independently verified public keys
+from the issuer. The service operator must provision an administrator
+credential for that exact ID. A workspace password or signed license does
+not create one.
+
+The operator's private `credentials.json` is a JSON array. Each administrator
+entry has `organization_id`, `role` set to `"administrator"`, and
+`token_sha256`. Generate a separate random token (at least 32 random bytes,
+encoded as unpadded Base64URL). Store the hex SHA-256 digest of the encoded
+token, without a newline, in `token_sha256`; give the token itself only to
+that administrator through a private channel. To serve another organization,
+add its own entry and restart the management service. Entering a new ID in
+the console cannot authorize it.
+
+From the extracted `pilsner-0.2.0-beta.6` directory, replace the example
+paths. Use a private state directory (mode `0700`) and keep the process running:
+
+```sh
+./pilsner-enterprise --db /path/to/private/management.sqlite \
+  --trust-file /path/to/trusted/trust.json serve \
+  --credentials-file /path/to/private/credentials.json
+```
+
+1. On that computer, open <http://127.0.0.1:8890/console>. Enter
+   **Organization** and **Management token**, leave **Machine** blank,
+   and choose **Connect**. Keep the token out of addresses and commands.
+2. Under **License and machine setup**, choose **License revision**, select
+   the signed license and choose **Install document**. If the machine is
+   missing, have the issuer assign its ID and install the updated license.
+3. Choose **Policy lease**, enter **Policy machine ID** and install its
+   matching signed policy. Under **Machine inventory**, choose
+   **Invite machine**, then **Create setup link**. Share the one-use link
+   privately. For another computer, use the operator's HTTPS console when
+   creating the invitation: a loopback address points back to the recipient's
+   own computer. Keep the management listener on loopback.
+
+### Enroll from the Linux archive
+
+Get the assigned IDs, HTTPS management origin and public verifier file from
+your administrator separately from the invitation. Prepare a private state
+directory (mode `0700`). Use the policy database configured for this machine
+in its [deployment](#headless-example). Replace every example value:
+
+```sh
+./pilsner-enterprise --db /path/to/private/host-policy.sqlite \
+  --trust-file /path/to/trusted/trust.json setup ORG MACHINE \
+  --management-origin https://management.example \
+  --key-file /path/to/private/machine.key
+```
+
+Open the local address printed in the terminal on that machine. The page
+closes after 15 minutes or Ctrl-C. Paste the invitation into the page and
+choose **Activate machine**. Keep the machine key private and reuse it if
+you need to retry. If policy is pending, contact the administrator. Once the
+signed license and policy are installed, follow the
+[managed startup instructions](cli.md#license-and-managed-startup) and
+[configure policy refresh](fleet-refresh.md). Enrollment does not switch an
+ordinary workspace to managed mode.
+
 ## Enroll a machine
+
+Use these steps in the full desktop app. The Mac App Store, iOS and
+Android clients connect to hosts that have already been enrolled.
 
 1. **Administrator:** Assign the machine ID through your issuer. In the
    management console's **License and machine setup** panel, install the
    updated signed license and the signed policy for that machine. Prepare the
    device with independent trust and a deployment binding as described
    below. In **Machine inventory**, choose **Invite machine**, then
-   **Create setup link**. Send the one-use invitation privately and separately
-   from the configuration JSON.
-2. **Recipient:** Choose **File > Enterprise Setup...**. If prompted, select
+   **Create setup link** when the recipient is ready.
+2. **Administrator:** In **Send the desktop configuration**, check the
+   organization, machine and HTTPS management address. Choose the same
+   public `trust.json` you installed on the receiving machine, then click
+   **Download recipient configuration**. The console reads the file in your
+   browser. Send `pilsner-desktop-setup.json` to the recipient and share
+   the one-use link separately through a private channel. Never send the
+   host's `deployment.json`.
+3. **Recipient:** Choose **File > Enterprise Setup...**. If prompted, select
    the configuration JSON from your administrator. Confirm the organization,
    machine and management address, then choose **Import Configuration**.
    Paste the separate invitation into the setup page and choose
    **Activate machine**. Pilsner generates and keeps the machine key locally.
-3. **Recipient:** Close the setup window and choose **Restart Pilsner** when
+4. **Recipient:** Close the setup window and choose **Restart Pilsner** when
    prompted. Pilsner checks that the signed license and policy grant workspace
    access before it starts the managed host. If policy is pending, ask your
    administrator to install it; the invitation alone grants no workspace access.
@@ -46,14 +131,30 @@ contains the public `license_keys` and `policy_keys` maps and can include
 `max_lease_seconds`. A recipient's configuration cannot introduce new trust
 keys: its `trust` object must match the independently installed verifier keys.
 
-For desktop enrollment through the file picker, send a version 1 JSON object
-with exactly these fields: `version` (the number `1`), `organization`,
-`machine`, `managementOrigin`, and `trust`. Use the management service's
-HTTPS origin without a path, query, or fragment. The portable file contains
-no private key, invitation, signing key, credential or local path.
+The export is available to administrators on the HTTPS console while the
+invitation is active. Each public key map must contain at least one key ID
+mapped to a 32-byte Ed25519 public key in hex. If present,
+`max_lease_seconds` must be an integer from 1 to 86400. Both the verifier
+file and the download must fit in 64 KiB. The download contains only
+`version` (the number `1`), `organization`, `machine`, `managementOrigin`
+(the console's HTTPS origin) and `trust`. It contains no invitation,
+management token, signing key, local identity or filesystem path.
 
-The private desktop `deployment.json` must bind the same `organization`
-and `machine` and supply an administrator-chosen `local_subject`. Add
+### Administrator-only desktop binding
+
+Install a separate `deployment.json` on the receiving host. For example, if
+the signed policy grants workspace access to `operator` on `build-01`:
+
+```json
+{
+  "organization": "example",
+  "machine": "build-01",
+  "local_subject": "operator"
+}
+```
+
+Use the licensed organization and machine IDs and the policy subject
+assigned to the local user. Add
 `local_groups`, `repository`, or other supported policy fields as needed.
 The desktop takes the database path and verification keys from setup and
 independent trust; omit those fields from its deployment unless they match
