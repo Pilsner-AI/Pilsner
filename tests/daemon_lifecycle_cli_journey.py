@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 
 SECRET = "synthetic-lifecycle-password"
@@ -151,7 +152,20 @@ def exercise(binary, root):
                 "PILSNER_HOST": f"ws://{remote_port}/ws", "PILSNER_PASSWORD": SECRET,
             })
             assert result == {"action": "shutdown_requested", "host": "Remote endpoint"}
-            print("PASS: remote stop reports request acknowledgement without claiming exit")
+            # A remote acknowledgement precedes endpoint removal and lock release.
+            # Check completion independently before the cleanup command inspects the home.
+            end = time.monotonic() + 15
+            with host_lock.open("rb") as lock:
+                while True:
+                    try:
+                        fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        if time.monotonic() >= end:
+                            raise AssertionError("remote stop did not release the host lock") from None
+                        time.sleep(0.025)
+                assert not endpoint.exists(), "remote stop left a stale endpoint"
+            print("PASS: remote stop acknowledged, endpoint removed and host lock released")
         finally:
             report("stop")
 

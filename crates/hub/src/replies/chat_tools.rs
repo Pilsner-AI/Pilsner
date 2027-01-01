@@ -531,7 +531,7 @@ impl Sender {
                 }
             })?;
         match response.status() {
-            StatusCode::TOO_MANY_REQUESTS => Err(Outcome::Retry(None)),
+            StatusCode::TOO_MANY_REQUESTS => Err(Outcome::rate_limited(response.headers())),
             status if status.is_success() => {
                 let created = chat_json(response).await.map_err(|_| Outcome::Uncertain)?;
                 if matches(&created) {

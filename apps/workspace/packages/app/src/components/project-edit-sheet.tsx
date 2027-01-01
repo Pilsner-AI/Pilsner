@@ -1,4 +1,5 @@
 import { Buffer } from "buffer";
+import { requireFileUploadMimeType, rejectVideoUpload } from "@getpaseo/protocol/file-upload-types";
 import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
@@ -48,7 +49,7 @@ export function ProjectEditSheet({
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const toast = useToast();
-  const { pickFiles } = useFilePicker();
+  const { pickFiles } = useFilePicker(true);
   const size: ControlSize = "md";
   const [form] = useState(() => openProjectEditForm(snapshot));
   const state = useSyncExternalStore(form.subscribe, form.getState, form.getState);
@@ -77,16 +78,20 @@ export function ProjectEditSheet({
   const chooseImage = useCallback(async () => {
     const file = (await pickFiles())?.[0];
     if (!file) return;
+    const mimeType = requireFileUploadMimeType(file.fileName, file.mimeType);
+    if (!mimeType.startsWith("image/")) throw new Error("Choose a PNG, JPEG, GIF, or WebP image.");
+    const bytes = await file.readBytes();
+    rejectVideoUpload(bytes);
     form.setPickedImage({
       fileName: file.fileName,
-      mimeType: file.mimeType,
-      data: Buffer.from(await file.readBytes()).toString("base64"),
+      mimeType,
+      data: Buffer.from(bytes).toString("base64"),
     });
   }, [form, pickFiles]);
 
   const handleChooseImage = useCallback(() => {
-    void chooseImage();
-  }, [chooseImage]);
+    void chooseImage().catch((error) => form.setError({ scope: "icon", message: toErrorMessage(error) }));
+  }, [chooseImage, form]);
 
   const header = useMemo<SheetHeader>(() => ({ title: t("settings.project.edit.title") }), [t]);
 

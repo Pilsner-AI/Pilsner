@@ -9,6 +9,8 @@ import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, Text
 
 import { SwarmScheduleForm, swarmScheduleBinding, swarmScheduleKey } from "./schedules/swarm-schedule-form";
 import { SwarmReviewComparison } from "./swarm-review-comparison";
+import { SwarmChangeReview } from "./swarm-change-review";
+import { checkReviewers, isChangeReview, matchesReviewPlan } from "./swarm-change-review-model";
 import { SwarmApprovalCard } from "./swarm-approval-card";
 import { handoffsUnavailable, PairedSwarmHandoffs } from "./paired-swarm-handoffs";
 import { boundMeasurementGraph, incomingAgentDispatchAttempt, ownerAgentRequestAttempt, ownerMeasurementDispatchAttempt, pairedDestinationLabel, pairedDispatchAttempt, pairedRunOffer } from "./paired-swarm-dispatch";
@@ -23,13 +25,14 @@ import { SwarmManagedApprovalField, useSwarmManagedApproval } from "./swarm-mana
 type SwarmPanelProps = {
   client: DaemonClient | null;
   workspaceId: string;
+  checkoutDirectory?: string | null;
   connected: boolean;
   visible: boolean;
   onClose: () => void;
   reviewTarget?: { subjectId: string; runId: string; kind: "swarmApproval" | "swarmEvidence" };
 };
 
-export function SwarmPanel({ client, workspaceId, connected, visible, onClose, reviewTarget }: SwarmPanelProps) {
+export function SwarmPanel({ client, workspaceId, checkoutDirectory, connected, visible, onClose, reviewTarget }: SwarmPanelProps) {
   const { t } = useTranslation();
   const [queueChoice, setQueueChoice] = useState<string | null>(null);
   const queueKeys = useRef(new Map<string, string>());
@@ -40,6 +43,7 @@ export function SwarmPanel({ client, workspaceId, connected, visible, onClose, r
   const [copySource, setCopySource] = useState<SwarmDefinition | null>(null);
   const [editorRevision, setEditorRevision] = useState(0);
   const [editorDirty, setEditorDirty] = useState(false);
+  const [reviewSetup, setReviewSetup] = useState(false);
   const [scheduleReview, setScheduleReview] = useState<string | null>(null);
   const source = copySource?.workspaceId === workspaceId ? copySource : null;
   const [detailState, setDetail] = useState<{
@@ -115,7 +119,15 @@ export function SwarmPanel({ client, workspaceId, connected, visible, onClose, r
   const policyApprovalRequired = detail?.policyApprovalRequired === true;
   const hasPolicyEdits = policyDraft?.scope === policyScope;
   const canSavePolicy = canEditPolicy && hasPolicyEdits && policyDraft.revision === detail?.policyRevision;
-  const scheduleSupported = !paired && !reviewKind && info?.swarmSchedules === 1;
+  const changeReview = !!selected && isChangeReview(selected);
+  const reviewBlocked = changeReview && (!checkoutDirectory || !detail || !selected ||
+    !matchesReviewPlan(selected, detail.swarm) || detail.policy.networkAllowed || detail.policy.externalDestinations.length > 0 ||
+    detail.policyRevision === undefined || detailState?.reviewEvidenceUnavailable);
+  const reviewEpoch = useRef(0);
+  useLayoutEffect(() => () => { reviewEpoch.current++; }, [
+    client, visible, connected, checkoutDirectory, snapshotScope, selectedRun?.id, selectedRun?.revision, detail?.policyRevision,
+  ]);
+  const scheduleSupported = !paired && !reviewKind && !changeReview && info?.swarmSchedules === 1;
   const scheduleBinding = scheduleSupported && detail && detail.swarm.id === selectedId
     ? swarmScheduleBinding(detail, info.serverId, workspaceId) : null;
   const scheduleKey = scheduleBinding ? swarmScheduleKey(scheduleBinding) : null;
@@ -176,6 +188,7 @@ export function SwarmPanel({ client, workspaceId, connected, visible, onClose, r
 
   useLayoutEffect(() => {
     setAccess("checking");
+    setReviewSetup(false);
     setQueueChoice(null);
     setOverrideSelection(null);
     setReviewUnavailable(false);
@@ -184,7 +197,7 @@ export function SwarmPanel({ client, workspaceId, connected, visible, onClose, r
     setWriting(false);
     writeLock.current = false;
     return () => { writeScope.current += 1; };
-  }, [client, connected, visible, workspaceId, reviewKind, reviewTarget?.subjectId, reviewTarget?.runId]);
+  }, [client, connected, visible, workspaceId, checkoutDirectory, reviewKind, reviewTarget?.subjectId, reviewTarget?.runId]);
 
   useEffect(() => {
     if (reviewKind || !visible || !client || !canView || !managedResearch || !measurementSourceId) return;
@@ -262,7 +275,7 @@ export function SwarmPanel({ client, workspaceId, connected, visible, onClose, r
       }] : []));
     }).catch(() => { if (current) setAgents([]); });
     return () => { current = false; };
-  }, [client, connected, visible, workspaceId, reviewKind]);
+  }, [client, connected, visible, workspaceId, checkoutDirectory, reviewKind]);
 
   const matchesDetail = useCallback((result: SwarmInspect) => {
     if (result.swarm.id !== selectedId || result.swarm.workspaceId !== workspaceId) return false;
@@ -448,11 +461,16 @@ export function SwarmPanel({ client, workspaceId, connected, visible, onClose, r
 
   const control = async (action: SwarmControlInput["action"], nodeId?: string) => {
     if (!client || !connected || !selectedId || !runReady || (action !== "run" && (!selectedRun || !writable))) return;
-    if (action === "run" && (paired || detail?.incomingPairedAgent || blockedByPlacement || blockedByMeasurements || blockedByAgents || blockedByHubMeasurement ||
+    if (action === "run" && (reviewBlocked || paired || detail?.incomingPairedAgent || blockedByPlacement || blockedByMeasurements || blockedByAgents || blockedByHubMeasurement ||
       (measurementNodes.length > 0 && !writable) || policyDraft?.scope === policyScope || hasLiveRun || missingProviders.length)) return;
     if (action === "retry" && (!nodeId || detail?.swarm.nodes.some(node => node.id === nodeId && !!node.hubMeasurement) || selectedRun?.status !== "running" ||
       (paired && !pairedRetry) || !(detail?.retryableNodeIds?.includes(nodeId) ?? !paired))) return;
     const accepted = await write(async () => {
+      if (action === "run" && selected && isChangeReview(selected)) {
+        const epoch = reviewEpoch.current;
+        await checkReviewers(client, selected, checkoutDirectory);
+        if (epoch !== reviewEpoch.current) throw new Error("The selected review changed. Check the current plan.");
+      }
       const result = await client.controlSwarm({
         swarmId: selectedId, action, nodeId,
         runId: action === "run" ? undefined : selectedRun?.id,
@@ -626,7 +644,20 @@ export function SwarmPanel({ client, workspaceId, connected, visible, onClose, r
             {loading ? <ActivityIndicator color="#f1b24a" /> : null}
             {access === "unavailable" && connected ? <Text style={styles.notice}>Swarms are unavailable on this connection. Ask the workspace owner to grant access.</Text> : null}
             {canView && paired ? <Text style={styles.hint}>Paired device: inspect runs, pause, resume, cancel or stop.{pairedRetry ? " Retry eligible failed steps here." : ""}{pairedDestination ? " Start approved source measurements here." : ""} Manage the workflow on its host.</Text> : null}
-            <View style={!canView || paired ? { display: "none" } : undefined}>
+            {canView && visible && !paired && checkoutDirectory && client && info?.serverId ? (
+              reviewSetup ? <SwarmChangeReview key={JSON.stringify([workspaceId, info.serverId, checkoutDirectory])}
+                client={client} workspaceId={workspaceId} cwd={checkoutDirectory}
+                onCancel={() => setReviewSetup(false)}
+                onSaved={saved => {
+                  setSwarms(current => [saved, ...current.filter(item => item.id !== saved.id)]);
+                  setSelected(saved);
+                  setRunChoice(null);
+                  setReviewSetup(false);
+                }} /> :
+              <SwarmButton title="Prepare two reviews" disabled={editorDirty || saving || writing}
+                onPress={() => setReviewSetup(true)} />
+            ) : null}
+            <View style={!canView || paired || reviewSetup ? { display: "none" } : undefined}>
             <SwarmDagEditor
               key={JSON.stringify([workspaceId, editorRevision])}
               workspaceId={workspaceId}
@@ -657,12 +688,18 @@ export function SwarmPanel({ client, workspaceId, connected, visible, onClose, r
               }}
             />
             </View>
-            {canView && swarms.length ? <ScrollView horizontal contentContainerStyle={styles.swarmTabs}>{swarms.map((swarm) => <Pressable key={swarm.id} onPress={() => setSelected(swarm)} style={[styles.swarmTab, selected?.id === swarm.id && styles.swarmTabSelected]}><Text style={styles.swarmTabText}>{swarm.title}</Text></Pressable>)}</ScrollView> : null}
-            {canView && selected && selectedId ? <View style={styles.graphCard}>
+            {!reviewSetup && canView && swarms.length ? <ScrollView horizontal contentContainerStyle={styles.swarmTabs}>{swarms.map((swarm) => <Pressable key={swarm.id} onPress={() => setSelected(swarm)} style={[styles.swarmTab, selected?.id === swarm.id && styles.swarmTabSelected]}><Text style={styles.swarmTabText}>{swarm.title}</Text></Pressable>)}</ScrollView> : null}
+            {!reviewSetup && canView && selected && selectedId ? <View style={styles.graphCard}>
+              {reviewBlocked && !paired ? <Text style={styles.notice}>
+                Check the saved review and workspace connection. Turn off network access and remove external destinations before launching.
+              </Text> : null}
+              {changeReview && !paired ? <Text selectable style={styles.hint}>
+                {selected.nodes[0]?.prompt}{"\n"}Review the provider policy, then choose Run and dispatch each step separately. If interrupted, check run history before starting again.
+              </Text> : null}
               <View style={styles.graphHeader}>
                 <View><Text style={styles.sectionTitle}>{selected.title}</Text><Text style={styles.hint}>{selected.nodes.length} nodes · evaluator {selected.evaluatorRequired ? "required" : "optional"} · {selectedRun?.status ?? "draft"}</Text></View>
                 <View style={styles.controlRow}>
-                  {!paired && !detail?.incomingPairedAgent ? <SwarmButton title="Run" disabled={!connected || writing || !runReady || hasLiveRun || blockedByPlacement || blockedByMeasurements || blockedByAgents || blockedByHubMeasurement || (measurementNodes.length > 0 && !writable) || missingProviders.length > 0 || policyDraft?.scope === policyScope} onPress={() => void control("run")} /> : null}
+                  {!paired && !detail?.incomingPairedAgent ? <SwarmButton title="Run" disabled={!connected || writing || reviewBlocked || !runReady || hasLiveRun || blockedByPlacement || blockedByMeasurements || blockedByAgents || blockedByHubMeasurement || (measurementNodes.length > 0 && !writable) || missingProviders.length > 0 || policyDraft?.scope === policyScope} onPress={() => void control("run")} /> : null}
                   {scheduleBinding ? <SwarmButton title="Schedule Swarm" testID="swarm-schedule-open" expanded={scheduleReview !== null}
                     disabled={!canSchedule} onPress={() => setScheduleReview(scheduleReview ? null : scheduleKey)} /> : null}
                   <SwarmButton title="Pause" disabled={!writable || (selectedRun?.status !== "running" && selectedRun?.status !== "queued")} onPress={() => void control("pause")} />
@@ -883,7 +920,7 @@ export function SwarmPanel({ client, workspaceId, connected, visible, onClose, r
                   const measurementDestination = sourceId && host && (!node.hubMeasurement || !hasPolicyEdits) ? { ...host, sourceId } : undefined;
                   const agentHost = measurementHosts.find(entry => entry.serverId === node.hostId && entry.registrationId === node.pairedAgent?.registrationId);
                   const agentDestination = agentSourceId && agentHost ? { ...agentHost, sourceId: agentSourceId } : undefined;
-                  return <SwarmNodeControls key={`${snapshotScope}:${selectedRun.id}:${node.id}:${node.agentId ?? ""}`} node={node} run={selectedRun} detail={detail} writable={writable && !paired} agents={agents}
+                  return <SwarmNodeControls key={`${snapshotScope}:${selectedRun.id}:${node.id}:${node.agentId ?? ""}`} node={node} run={selectedRun} detail={detail} writable={writable && !paired && !reviewBlocked} agents={changeReview ? agents.filter(agent => agent.id === node.agentId) : agents}
                     overrideSelection={overrideSelection} onSelectOverride={setOverrideSelection}
                     onReviewOverride={client && !paired ? (review) => client.reviewSwarmChange(selected.id, review) : undefined}
                     pairedRetry={writable && pairedRetry}
@@ -908,11 +945,19 @@ export function SwarmPanel({ client, workspaceId, connected, visible, onClose, r
                       if (detail.incomingPairedAgent && (action.action === "handoff" || action.action === "reassign" ||
                           (action.action === "dispatch" && incomingAgentDispatchAttempt(detail, selectedRun, node)?.id !== attempt.id))) return Promise.resolve(false);
                       const managedOverride = action.action === "override" && action.approval !== undefined;
+                      if (changeReview && action.action === "reassign") return Promise.resolve(false);
                       const command: SwarmNodeCommand = { ...action, swarmId: selected.id, runId: selectedRun.id, nodeId: node.id, attemptId: attempt.id, idempotencyKey: randomUUID(), expectedRunRevision: selectedRun.revision, expectedPolicyRevision: detail.policyRevision };
                       return write(async () => {
+                        if (changeReview && action.action === "dispatch") {
+                          const epoch = reviewEpoch.current;
+                          await checkReviewers(client, detail.swarm, checkoutDirectory);
+                          if (reviewBlocked || epoch !== reviewEpoch.current || (attempt.agentId && attempt.agentId !== node.agentId)) {
+                            throw new Error("Review assignment changed. Check the current run.");
+                          }
+                        }
                         const result = await client.commandSwarmNode(command);
                         if (!result.accepted) throw new Error("This node action was not accepted.");
-                        if ((managedOverride || paired || node.hubMeasurement || node.pairedMeasurement || node.pairedAgent || detail.incomingPairedAgent) && (result.swarmId !== command.swarmId || result.runId !== command.runId ||
+                        if ((changeReview || managedOverride || paired || node.hubMeasurement || node.pairedMeasurement || node.pairedAgent || detail.incomingPairedAgent) && (result.swarmId !== command.swarmId || result.runId !== command.runId ||
                             result.nodeId !== command.nodeId || result.attemptId !== command.attemptId ||
                             result.policyRevision !== command.expectedPolicyRevision ||
                             result.revision <= command.expectedRunRevision)) {
@@ -932,7 +977,7 @@ export function SwarmPanel({ client, workspaceId, connected, visible, onClose, r
                 ))}
               </View> : null}
               {!paired ? <View style={styles.subpanel}><Text style={styles.sectionTitle}>Agent handoffs</Text><Text style={styles.hint}>Messages are scoped to this workspace and run, with explicit sender and recipient identities.</Text>{graphMessages.map((message) => <View key={message.id} style={styles.approval}><View style={styles.approvalCopy}><Text style={styles.nodeTitle}>{message.senderId} → {message.recipientId}</Text><Text style={styles.nodeDeps}>{message.body}</Text></View></View>)}<Text style={styles.hint} accessibilityLiveRegion="polite">{graphState?.status === "live" ? "Live handoffs" : graphState?.status === "snapshot" ? "Handoff snapshot" : graphState?.status === "unavailable" ? "Handoffs unavailable" : connected ? "Loading handoffs" : "Handoffs disconnected"}</Text><View style={styles.controlRow}>{handoffTargets.map((target) => <SwarmButton key={target.id} title={target.label} label={`Send handoff to ${target.label}`} pressed={recipientId === target.id} onPress={() => setRecipientId(target.id)} />)}</View><View style={styles.controlRow}><TextInput value={messageBody} onChangeText={setMessageBody} style={styles.messageInput} placeholder="Send a bounded handoff" placeholderTextColor="#748091" accessibilityLabel="Agent handoff message"/><SwarmButton title="Send" disabled={!connected || !recipientId || !messageBody.trim()} onPress={() => void sendGraphMessage()} /></View></View> : null}
-            </View> : canView ? <Text style={styles.empty}>{paired ? "No swarms on this host yet." : "Create a swarm to start drawing its execution graph."}</Text> : null}
+            </View> : !reviewSetup && canView ? <Text style={styles.empty}>{paired ? "No swarms on this host yet." : "Create a swarm to start drawing its execution graph."}</Text> : null}
             </>}
           </ScrollView>
         </View>

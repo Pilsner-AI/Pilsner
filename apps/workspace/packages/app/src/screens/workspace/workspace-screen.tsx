@@ -3678,6 +3678,7 @@ function WorkspaceScreenContent({
         <SwarmPanel
           client={client}
           workspaceId={normalizedWorkspaceId}
+          checkoutDirectory={isGitCheckout ? workspaceDirectory : null}
           connected={isConnected}
           visible={isRouteFocused && isSwarmPanelVisible}
           onClose={closeSwarmPanel}

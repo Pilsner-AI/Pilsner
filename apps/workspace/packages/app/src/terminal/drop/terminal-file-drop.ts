@@ -1,4 +1,4 @@
-import { getMimeTypeFromPath } from "@/attachments/file-types";
+import { requireFileUploadMimeType } from "@getpaseo/protocol/file-upload-types";
 import { readDesktopFileBytes } from "@/attachments/selected-file";
 import type { DroppedItem } from "@/components/file-drop/types";
 import type { DesktopHostBridge } from "@/desktop/host";
@@ -32,7 +32,7 @@ function fileNameFromPath(path: string): string {
 async function readDesktopFile(path: string): Promise<TerminalFile> {
   return {
     fileName: fileNameFromPath(path),
-    mimeType: getMimeTypeFromPath(path),
+    mimeType: requireFileUploadMimeType(fileNameFromPath(path)),
     bytes: await readDesktopFileBytes(path),
   };
 }
@@ -45,7 +45,7 @@ export type TerminalDropDelivery =
 /**
  * A dropped file pastes its own path only when the host is the machine the file
  * sits on. Anywhere else the host cannot read the client's disk, so the bytes are
- * uploaded and the host path is pasted instead. The file's type plays no part.
+ * uploaded if the host accepts its type, then the resulting path is pasted.
  */
 export function routeTerminalDrop(
   item: DroppedItem,

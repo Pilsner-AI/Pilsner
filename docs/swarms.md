@@ -23,6 +23,37 @@ template. Each run saves its own instructions, assignments and policy revision.
 
 ## Compare two reviewer reports
 
+On the host owner's connection in a Git workspace, choose **Prepare two
+reviews** in **Swarms**. Pick one file from a recent commit, one shared
+question about behavior, recovery or documentation, and two Codex agents
+with different models. To add one, choose **Add read-only reviewer**, pick
+a model listed by the host, then choose **Create and select reviewer**.
+This creates an idle agent without sending a prompt. You can also select
+existing agents for this checkout with `sandbox_mode: read-only`,
+`approval_policy: never` and `web_search: disabled`. The shortcut does
+not change existing agents' settings.
+
+Both instructions name the full commit and relative file path and ask
+reviewers to compare that commit with its parent, ignoring later commits
+and uncommitted edits. The host does not create a separate checkout or
+limit which files the agent can read. Check quoted references against
+the selected revision before relying on either report.
+
+Choose 1 to 60 minutes and 1 to 2,500 cents per reviewer. **Save review
+plan** creates two independent local steps, each with one attempt. Both
+reservations count toward the displayed total. If saving is interrupted,
+choose **Check saved review**. Retry with the same plan ID only if the
+host does not have it. After reconnecting, check the Swarm list first.
+
+Review **Policy guardrails**, allow the selected provider and keep network
+access and external destinations off. Choose **Run**, then **Dispatch
+agent** on each step. The panel checks each reviewer's settings again
+before launch. If a model or assignment changes, prepare a new plan.
+Use the run history to check an interrupted dispatch before starting
+again. The shortcut uses the host's existing budget and policy checks;
+the reservation is not a guarantee of the final provider bill.
+
+For a custom workflow, use the visual editor instead.
 On the host owner's connection, add two **Review** steps in one workspace.
 Choose a different agent and model for each. Give both the same question
 and the source references to check. Set the budget and review each dispatch

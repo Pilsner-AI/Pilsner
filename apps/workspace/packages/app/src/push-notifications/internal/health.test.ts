@@ -13,7 +13,7 @@ it("reports aggregate registration requests and retries only current, connected 
   try {
     obsolete.set("sent");
     obsolete.close();
-    expect(getPushRegistrationHealth()).toEqual({ connected: 1, sent: 0, checking: 0, failed: 1 });
+    expect(getPushRegistrationHealth()).toEqual({ connected: 1, sent: 0, checking: 0, failed: 1, removalFailed: 0 });
     retryPushRegistration();
     expect(oldRetry).not.toHaveBeenCalled();
     expect(offlineRetry).not.toHaveBeenCalled();
@@ -22,12 +22,12 @@ it("reports aggregate registration requests and retries only current, connected 
     retryPushRegistration();
     expect(retry).toHaveBeenCalledOnce();
     active.set("sent");
-    expect(getPushRegistrationHealth()).toEqual({ connected: 1, sent: 1, checking: 0, failed: 0 });
+    expect(getPushRegistrationHealth()).toEqual({ connected: 1, sent: 1, checking: 0, failed: 0, removalFailed: 0 });
     expect(listener).toHaveBeenCalled();
   } finally {
     active.close();
     offline.close();
     unsubscribe();
   }
-  expect(getPushRegistrationHealth()).toEqual({ connected: 0, sent: 0, checking: 0, failed: 0 });
+  expect(getPushRegistrationHealth()).toEqual({ connected: 0, sent: 0, checking: 0, failed: 0, removalFailed: 0 });
 });

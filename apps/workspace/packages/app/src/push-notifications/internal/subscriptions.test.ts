@@ -17,12 +17,14 @@ import {
   type SettingsDeps,
 } from "@/hooks/use-settings/storage";
 import { startSubscription } from "./subscriptions";
+import { getPushRegistrationHealth, retryPushRemoval } from "./health";
 import type { PushNotificationClient, PushTokenService, TokenResolution } from "./types";
 
 function createFakePushClient(options?: {
   isConnected?: boolean;
   pushNotificationPreferences?: boolean;
   pushTokenRevocation?: boolean;
+  pilsnerNativePushTokens?: boolean;
   pilsnerWorkflowReviewPush?: boolean;
   unregister?: (token: string) => Promise<void>;
 }) {
@@ -35,6 +37,7 @@ function createFakePushClient(options?: {
     features: {
       pushNotificationPreferences: options?.pushNotificationPreferences,
       pushTokenRevocation: options?.pushTokenRevocation,
+      pilsnerNativePushTokens: options?.pilsnerNativePushTokens,
       pilsnerWorkflowReviewPush: options?.pilsnerWorkflowReviewPush,
     },
   };
@@ -410,6 +413,83 @@ function begin(fake: ReturnType<typeof createFakePushClient>, device: ReturnType
 }
 
 describe("device push registration lifecycle", () => {
+  it.each(["apns:" + "a".repeat(64), "fcm:synthetic-device"])(
+    "revokes a muted device while native token resolution is still pending (%s)",
+    async (token) => {
+      const query = nextResolution<TokenResolution>();
+      const ack = nextResolution<void>();
+      const fake = createFakePushClient({
+        pushNotificationPreferences: true, pushTokenRevocation: true, pilsnerNativePushTokens: true,
+        unregister: () => ack.promise,
+      });
+      const device = deviceService([token]);
+      device.service.requiresNativeHost = true;
+      vi.mocked(device.service.resolve).mockReturnValueOnce(query.promise);
+      const env = makeSettingsEnv();
+      const stop = startSubscription({ ...env, client: fake.client, serverId: "srv-test" }, device.service);
+      try {
+        expect(device.service.resolve).toHaveBeenCalledTimes(1);
+        await saveAppSettings({
+          queryClient: env.queryClient, deps: env.settingsDeps,
+          updates: { notifications: { ...DEFAULT_NOTIFICATION_PREFERENCES, enabled: false } },
+        });
+        await vi.waitFor(() => expect(fake.revocations).toEqual([token]));
+        expect(device.held()).toEqual([token]);
+        ack.resolve();
+        await vi.waitFor(() => expect(device.held()).toEqual([]));
+        query.resolve({ kind: "granted", token });
+        await flushMicrotasks();
+        expect(fake.registrations).toEqual([]);
+
+        device.setTarget({ kind: "granted", token });
+        await saveAppSettings({
+          queryClient: env.queryClient, deps: env.settingsDeps,
+          updates: { notifications: DEFAULT_NOTIFICATION_PREFERENCES },
+        });
+        await vi.waitFor(() => expect(fake.registrations.map((registration) => registration.token)).toEqual([token]));
+      } finally {
+        stop();
+      }
+    },
+  );
+
+  it.each(["reconnect", "settings"])("retries an unacknowledged mute via %s without querying the native token", async (method) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const token = "fcm:stored";
+    const fake = createFakePushClient({
+      isConnected: false, pushTokenRevocation: true, pilsnerNativePushTokens: true,
+      unregister: vi.fn().mockRejectedValueOnce(new Error(token)).mockResolvedValue(undefined),
+    });
+    const device = deviceService([token]);
+    device.service.requiresNativeHost = true;
+    device.setTarget({ kind: "unavailable" });
+    const stop = startSubscription({
+      ...makeSettingsEnv({ ...DEFAULT_NOTIFICATION_PREFERENCES, enabled: false }),
+      client: fake.client, serverId: "srv-test",
+    }, device.service);
+    try {
+      expect(fake.revocations).toEqual([]);
+      fake.setConnected(true);
+      await vi.waitFor(() => expect(warn).toHaveBeenCalled());
+      expect(device.held()).toEqual([token]);
+      expect(getPushRegistrationHealth().removalFailed).toBe(1);
+      if (method === "reconnect") {
+        fake.setConnected(false);
+        fake.setConnected(true);
+      } else {
+        retryPushRemoval();
+      }
+      await vi.waitFor(() => expect(device.held()).toEqual([]));
+      expect(getPushRegistrationHealth().removalFailed).toBe(0);
+      expect(fake.revocations).toEqual([token, token]);
+      expect(device.service.resolve).not.toHaveBeenCalled();
+      expect(fake.registrations).toEqual([]);
+    } finally {
+      stop();
+      warn.mockRestore();
+    }
+  });
+
   it("does not send an old opt-in when reviews are disabled while reading device state", async () => {
     const fake = createFakePushClient({
       pushNotificationPreferences: true,

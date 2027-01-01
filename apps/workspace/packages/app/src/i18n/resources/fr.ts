@@ -840,7 +840,7 @@ export const fr: TranslationResources = {
         complete: "Chemin envoyé au terminal",
         canceled: "Annulé",
         read: "Impossible de lire le fichier",
-        size: "Le fichier dépasse la limite de 50 Mo",
+        size: "Fichier trop volumineux. Images : 5 Mio maximum. Documents : 512 Kio maximum.",
         upload: "Échec de l’envoi du fichier avant l’envoi du chemin",
         input: "Impossible de confirmer l’envoi du chemin",
         full: "La file de transferts est pleine",

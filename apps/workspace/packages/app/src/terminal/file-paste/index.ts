@@ -1,4 +1,4 @@
-import { FILE_UPLOAD_MAX_BYTES } from "@/attachments/upload-limit";
+import { checkUploadBytes, requireFileUploadMimeType, uploadByteLimit } from "@getpaseo/protocol/file-upload-types";
 import { prepareTerminalPath } from "../drop/terminal-path";
 
 /** File bytes from a paste or drop gesture, before they become a file on the host. */
@@ -235,10 +235,11 @@ export class TerminalFilePasteQueue {
           this.dismiss(id); // A clipboard gesture that contained only text.
           return;
         }
-        file = result;
-        if (file.bytes.byteLength > FILE_UPLOAD_MAX_BYTES) {
+        file = { ...result, mimeType: requireFileUploadMimeType(result.fileName, result.mimeType) };
+        if (file.bytes.byteLength > uploadByteLimit(file.mimeType)) {
           throw new TerminalFileTooLargeError(file.fileName);
         }
+        checkUploadBytes(file.mimeType, file.bytes);
         reason = "upload";
         this.update(
           id,
@@ -324,10 +325,11 @@ function toShellSafeFileName(fileName: string): string {
 }
 
 export async function readTerminalFile(file: File): Promise<TerminalFile> {
-  if (file.size > FILE_UPLOAD_MAX_BYTES) throw new TerminalFileTooLargeError(file.name);
+  const mimeType = requireFileUploadMimeType(file.name, file.type);
+  if (file.size > uploadByteLimit(mimeType)) throw new TerminalFileTooLargeError(file.name);
   return {
     fileName: file.name,
-    mimeType: file.type,
+    mimeType,
     bytes: new Uint8Array(await file.arrayBuffer()),
   };
 }
@@ -337,12 +339,13 @@ export function terminalFileFromBase64(input: {
   mimeType: string;
   data: string;
 }): TerminalFile {
+  const mimeType = requireFileUploadMimeType(input.fileName, input.mimeType);
   const binary = atob(input.data);
   const bytes = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index += 1) {
     bytes[index] = binary.charCodeAt(index);
   }
-  return { fileName: input.fileName, mimeType: input.mimeType, bytes };
+  return { fileName: input.fileName, mimeType, bytes };
 }
 
 /** File extension for a clipboard image, which arrives as bytes with only a MIME type. */

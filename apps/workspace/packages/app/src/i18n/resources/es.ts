@@ -839,7 +839,7 @@ export const es: TranslationResources = {
         complete: "Ruta enviada al terminal",
         canceled: "Cancelado",
         read: "No se pudo leer el archivo",
-        size: "El archivo supera el límite de 50 MB",
+        size: "Archivo demasiado grande. Imágenes: hasta 5 MiB. Documentos: hasta 512 KiB.",
         upload: "Error de carga antes de enviar la ruta",
         input: "No se pudo confirmar el envío de la ruta",
         full: "La cola de transferencias está llena",

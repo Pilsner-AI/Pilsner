@@ -1,4 +1,4 @@
-// Modified for Pilsner: negotiate workflow review push per host.
+// Modified for Pilsner: negotiate workflow review push and revoke muted devices.
 import { parseServerInfoStatusPayload } from "@getpaseo/protocol/messages";
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
@@ -71,8 +71,9 @@ export function startSubscription(input: StartPushNotificationsInput, service?: 
   let reconciling = false;
   let dirty = false;
 
-  const health = trackPushRegistration(serverId, connected ? "checking" : "offline", () => {
-    if (!preferencesReady || !preferences.enabled || !connected || !client.isConnected) return;
+  const health = trackPushRegistration(serverId, connected ? "checking" : "offline", (action) => {
+    if (!preferencesReady || !connected || !client.isConnected) return;
+    if (action === "remove" ? !muteByRevoking() : !preferences.enabled) return;
     lastRegistration = undefined;
     refresh();
   });
@@ -84,35 +85,23 @@ export function startSubscription(input: StartPushNotificationsInput, service?: 
   const supportsPreferences = () => client.getLastServerInfoMessage()?.features?.pushNotificationPreferences === true;
   const supportsWorkflowReviewPush = () =>
     client.getLastServerInfoMessage()?.features?.pilsnerWorkflowReviewPush === true;
+  const muteByRevoking = () =>
+    service?.requiresNativeHost === true && preferencesReady && !preferences.enabled && supportsRevocation();
 
   async function reconcile() {
+    if (stopped || !connected || !client.isConnected) return;
     const chosen = target;
-    if (!chosen || chosen.kind === "unavailable" || stopped || !connected || !client.isConnected) return;
-    if (chosen.kind === "granted" && !preferencesReady) return;
-    if (chosen.kind === "granted" && !preferences.enabled && !supportsPreferences()) {
-      health.set("not_registered");
-      return;
-    }
+    const shouldRemove = muteByRevoking() || chosen?.kind === "denied";
     const epoch = socketEpoch;
     const resolution = resolutionEpoch;
     const preference = preferenceEpoch;
     const current = () => !stopped && connected && client.isConnected &&
       socketEpoch === epoch && resolutionEpoch === resolution && preferenceEpoch === preference;
     const revoke = supportsRevocation();
-    const wirePreferences = supportsPreferences()
-      ? notificationPreferencesForPushRegistration(preferences, supportsWorkflowReviewPush())
-      : undefined;
-    const signature = wirePreferences ? JSON.stringify(wirePreferences) : "legacy";
-    // Do not read storage again for a preference/status event that has no wire effect.
-    if (chosen.kind === "granted" && lastRegistration?.token === chosen.token &&
-        lastRegistration.preferences === signature &&
-        Date.now() - lastRegistration.sentAt < REGISTRATION_RENEWAL_MS) { health.set("sent"); return; }
-    const held = service ? await service.readHeld(serverId) : [];
-    if (!current()) return;
-
-    if (chosen.kind === "denied") {
-      health.set("not_registered");
-      if (!revoke || !held.length) return;
+    if (shouldRemove) {
+      lastRegistration = undefined;
+      const held = revoke && service ? await service.readHeld(serverId) : [];
+      if (!current()) return;
       const revokeable = supportsNativeTokens() ? held : held.filter(isLegacyHostedToken);
       for (const token of revokeable) {
         if (!current()) return;
@@ -121,8 +110,24 @@ export function startSubscription(input: StartPushNotificationsInput, service?: 
       if (current() && revokeable.length) {
         await service?.writeHeld(serverId, held.filter((token) => !revokeable.includes(token)));
       }
+      if (current()) health.set("not_registered");
       return;
     }
+
+    if (chosen?.kind !== "granted" || !preferencesReady) return;
+    if (!preferences.enabled && !supportsPreferences()) {
+      health.set("not_registered");
+      return;
+    }
+    const wirePreferences = supportsPreferences()
+      ? notificationPreferencesForPushRegistration(preferences, supportsWorkflowReviewPush())
+      : undefined;
+    const signature = wirePreferences ? JSON.stringify(wirePreferences) : "legacy";
+    // Do not read storage again for a preference/status event that has no wire effect.
+    if (lastRegistration?.token === chosen.token && lastRegistration.preferences === signature &&
+        Date.now() - lastRegistration.sentAt < REGISTRATION_RENEWAL_MS) { health.set("sent"); return; }
+    const held = service ? await service.readHeld(serverId) : [];
+    if (!current()) return;
 
     const token = chosen.token;
     // The old token must be acknowledged as removed, or proven on the same
@@ -174,7 +179,7 @@ export function startSubscription(input: StartPushNotificationsInput, service?: 
             await (service ? serializeRegistration(serverId, reconcile) : reconcile());
           } catch {
             if (!stopped) {
-              health.set(connected ? "failed" : "offline");
+              health.set(!connected ? "offline" : muteByRevoking() ? "removal_failed" : "failed");
               reportFailure();
             }
           }
@@ -192,8 +197,14 @@ export function startSubscription(input: StartPushNotificationsInput, service?: 
     // coalesce them and do not act on the older result.
     resolutionEpoch += 1;
     target = undefined;
-    queuedRefresh = { event, canPrompt: canPrompt || queuedRefresh?.canPrompt === true };
     if (connected) health.set("checking");
+    if (muteByRevoking()) {
+      // An unavailable or stalled APNs/FCM lookup must not hold off revocation.
+      queuedRefresh = undefined;
+      scheduleReconcile();
+      return;
+    }
+    queuedRefresh = { event, canPrompt: canPrompt || queuedRefresh?.canPrompt === true };
     if (resolving) return;
     resolving = true;
     const work = async () => {
@@ -248,20 +259,23 @@ export function startSubscription(input: StartPushNotificationsInput, service?: 
     const next = readFeatures();
     if (features.every((value, i) => value === next[i])) return;
     const nativeChanged = features[2] !== next[2];
+    const mutedCapabilityChanged = !preferences.enabled && features[1] !== next[1];
     features = next;
     preferenceEpoch += 1;
-    if (nativeChanged) refresh();
+    if (nativeChanged || mutedCapabilityChanged) refresh();
     else scheduleReconcile();
   });
   const unsubscribeQueryCache = queryClient.getQueryCache().subscribe((event) => {
     if (event.query.queryKey[0] !== APP_SETTINGS_QUERY_KEY[0]) return;
     const cached = readCachedPreferences(queryClient);
     if (!cached) return;
+    const wasMuted = muteByRevoking();
     preferences = cached;
     preferencesReady = true;
     // Discard a stale opt-in while the device token or revocation is in flight.
     preferenceEpoch += 1;
-    scheduleReconcile();
+    if (wasMuted !== muteByRevoking()) refresh();
+    else scheduleReconcile();
   });
   const unsubscribeRefresh = service?.subscribe((event) => refresh(event));
 
@@ -282,7 +296,8 @@ export function startSubscription(input: StartPushNotificationsInput, service?: 
       if (stopped) return;
       preferences = readCachedPreferences(queryClient) ?? normalizeNotificationPreferences(loaded.notifications);
       preferencesReady = true;
-      scheduleReconcile();
+      if (muteByRevoking()) refresh();
+      else scheduleReconcile();
     }).catch(() => {
       if (stopped) return;
       preferencesReady = true;

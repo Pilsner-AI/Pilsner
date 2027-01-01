@@ -833,7 +833,7 @@ export const en = {
         complete: "Path sent to terminal",
         canceled: "Canceled",
         read: "Couldn't read the file",
-        size: "File exceeds the 50 MB limit",
+        size: "File too large. Images: up to 5 MiB. Documents: up to 512 KiB.",
         upload: "Upload failed before sending the path",
         input: "Couldn't confirm that the path was sent",
         full: "Transfer queue is full",

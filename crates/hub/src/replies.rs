@@ -312,10 +312,10 @@ impl ReplyWorker {
                 } else {
                     Outcome::Failed
                 };
-                let (state, delay) = outcome.next(job.attempts);
                 let db = store.clone();
                 tokio::task::spawn_blocking(move || {
-                    db.finish_reply(&job, state, clock().saturating_add(delay))
+                    let (state, due) = outcome.next(job.attempts, clock());
+                    db.finish_reply(&job, state, due)
                 })
                 .await??;
             }
@@ -349,10 +349,10 @@ impl ReplyWorker {
                         } else {
                             Outcome::Failed
                         };
-                        let (state, delay) = outcome.next(job.attempts);
                         let db = store.clone();
                         tokio::task::spawn_blocking(move || {
-                            db.finish_reply(&job, state, clock().saturating_add(delay))
+                            let (state, due) = outcome.next(job.attempts, clock());
+                            db.finish_reply(&job, state, due)
                         })
                         .await??;
                     }
@@ -367,10 +367,10 @@ impl ReplyWorker {
             .await??
             {
                 let outcome = sender.send_chat_post(&self.client, &job).await;
-                let (state, delay) = outcome.next(job.attempts);
                 let db = store.clone();
                 tokio::task::spawn_blocking(move || {
-                    db.finish_chat_post(&job, state, clock().saturating_add(delay))
+                    let (state, due) = outcome.next(job.attempts, clock());
+                    db.finish_chat_post(&job, state, due)
                 })
                 .await??;
             }
@@ -383,24 +383,44 @@ impl ReplyWorker {
 enum Outcome {
     Sent,
     Retry(Option<i64>),
+    RetryAt(i64),
     Failed,
     Uncertain,
 }
 
 impl Outcome {
-    fn next(self, attempts: i64) -> (&'static str, i64) {
-        match self {
-            Self::Retry(delay) if attempts < ATTEMPTS => {
-                let backoff = 1_000 * 2_i64.pow(attempts.clamp(1, ATTEMPTS) as u32);
-                (
-                    "ready",
-                    delay.unwrap_or_default().clamp(0, 300_000).max(backoff),
-                )
-            }
-            Self::Retry(_) | Self::Failed => ("failed", 0),
-            Self::Sent => ("sent", 0),
-            Self::Uncertain => ("uncertain", 0),
+    fn rate_limited(headers: &header::HeaderMap) -> Self {
+        let Some(value) = headers
+            .get(header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+        else {
+            return Self::Retry(None);
+        };
+        let value = value.trim();
+        if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
+            let seconds = value.parse::<i64>().unwrap_or(i64::MAX);
+            return Self::Retry(Some(seconds.saturating_mul(1_000)));
         }
+        // Resolve an absolute HTTP date against the same clock used to commit the outbox row.
+        match chrono::NaiveDateTime::parse_from_str(value, "%a, %d %b %Y %T GMT") {
+            Ok(at) => Self::RetryAt(at.and_utc().timestamp_millis()),
+            Err(_) => Self::Retry(None),
+        }
+    }
+
+    fn next(self, attempts: i64, now: i64) -> (&'static str, i64) {
+        let delay = match self {
+            Self::Retry(delay) => delay.unwrap_or_default(),
+            Self::RetryAt(at) => at.saturating_sub(now),
+            Self::Failed => return ("failed", now),
+            Self::Sent => return ("sent", now),
+            Self::Uncertain => return ("uncertain", now),
+        };
+        if attempts >= ATTEMPTS {
+            return ("failed", now);
+        }
+        let backoff = 1_000 * 2_i64.pow(attempts.clamp(1, ATTEMPTS) as u32);
+        ("ready", now.saturating_add(delay.clamp(backoff, 300_000)))
     }
 }
 
@@ -561,14 +581,7 @@ impl Sender {
         };
         let code = response.status();
         if code == StatusCode::TOO_MANY_REQUESTS {
-            return Outcome::Retry(
-                response
-                    .headers()
-                    .get(header::RETRY_AFTER)
-                    .and_then(|value| value.to_str().ok())
-                    .and_then(|value| value.parse::<i64>().ok())
-                    .map(|seconds| seconds.saturating_mul(1000)),
-            );
+            return Outcome::rate_limited(response.headers());
         }
         if code.is_server_error() || code == StatusCode::REQUEST_TIMEOUT {
             return Outcome::Uncertain;
@@ -597,7 +610,9 @@ impl Sender {
         };
         match self.service {
             Service::Slack if body["ok"] == true => Outcome::Sent,
-            Service::Slack if body["error"] == "ratelimited" => Outcome::Retry(None),
+            Service::Slack if body["error"] == "ratelimited" => {
+                Outcome::rate_limited(response.headers())
+            }
             Service::Slack
                 if body["ok"] == false
                     && matches!(

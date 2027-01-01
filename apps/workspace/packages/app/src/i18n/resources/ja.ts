@@ -839,7 +839,7 @@ export const ja: TranslationResources = {
         complete: "ターミナルにパスを送信しました",
         canceled: "キャンセル済み",
         read: "ファイルを読み込めませんでした",
-        size: "ファイルが 50 MB の上限を超えています",
+        size: "ファイルが大きすぎます。画像は 5 MiB、文書は 512 KiB までです。",
         upload: "パスの送信前にアップロードに失敗しました",
         input: "パスが送信されたか確認できませんでした",
         full: "転送キューがいっぱいです",

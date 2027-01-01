@@ -1,9 +1,10 @@
 export type PushPermission = "allowed" | "ask" | "blocked" | "unsupported" | "unconfigured" | "unavailable";
-export type RegistrationState = "offline" | "checking" | "not_registered" | "sent" | "failed";
+export type RegistrationState = "offline" | "checking" | "not_registered" | "sent" | "failed" | "removal_failed";
 
-const registrations = new Map<string, { state: RegistrationState; retry: () => void }>();
+type Retry = (action: "register" | "remove") => void;
+const registrations = new Map<string, { state: RegistrationState; retry: Retry }>();
 const listeners = new Set<() => void>();
-const empty = Object.freeze({ connected: 0, sent: 0, checking: 0, failed: 0 });
+const empty = Object.freeze({ connected: 0, sent: 0, checking: 0, failed: 0, removalFailed: 0 });
 let snapshot = empty;
 
 function update() {
@@ -13,13 +14,14 @@ function update() {
     if (state === "sent") next.sent += 1;
     if (state === "checking") next.checking += 1;
     if (state === "failed") next.failed += 1;
+    if (state === "removal_failed") next.removalFailed += 1;
   }
   if (Object.keys(next).every((key) => next[key as keyof typeof next] === snapshot[key as keyof typeof next])) return;
   snapshot = next;
   listeners.forEach((listener) => listener());
 }
 
-export function trackPushRegistration(serverId: string, initial: RegistrationState, retry: () => void) {
+export function trackPushRegistration(serverId: string, initial: RegistrationState, retry: Retry) {
   const entry = { state: initial, retry };
   registrations.set(serverId, entry);
   update();
@@ -47,6 +49,12 @@ export const getEmptyPushRegistrationHealth = () => empty;
 
 export function retryPushRegistration() {
   for (const entry of registrations.values()) {
-    if (entry.state !== "offline" && entry.state !== "checking") entry.retry();
+    if (entry.state !== "offline" && entry.state !== "checking") entry.retry("register");
+  }
+}
+
+export function retryPushRemoval() {
+  for (const entry of registrations.values()) {
+    if (entry.state === "removal_failed") entry.retry("remove");
   }
 }

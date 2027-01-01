@@ -835,7 +835,7 @@ export const ko: TranslationResources = {
         complete: "터미널에 경로를 보냈습니다",
         canceled: "취소됨",
         read: "파일을 읽을 수 없습니다",
-        size: "파일이 50MB 제한을 초과합니다",
+        size: "파일이 너무 큽니다. 이미지는 최대 5 MiB, 문서는 최대 512 KiB입니다.",
         upload: "경로를 보내기 전에 업로드가 실패했습니다",
         input: "경로가 전송되었는지 확인하지 못했습니다",
         full: "전송 대기열이 가득 찼습니다",
