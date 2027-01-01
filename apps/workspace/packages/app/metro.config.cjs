@@ -12,9 +12,12 @@ const nativeStoreIdentity =
   (process.env.APP_VARIANT ?? "production") === "production" &&
   !isFdroidBuild && !isWatchdogBuild && process.env.PASEO_PROFILE_BUILD !== "1";
 const webStoreIdentity = process.env.PILSNER_STORE_CLIENT === "1";
-const appleStorePluginModules = new Map([
+const appleStoreModules = new Map([
   [path.join(appSrcRoot, "plugins/evaluate.ts"), "plugins/evaluate.store.ts"],
   [path.join(appSrcRoot, "plugins/client-execution.ts"), "plugins/client-execution.store.ts"],
+  // Avoid redistributing unverified platform marks in Apple Store builds.
+  [path.join(appSrcRoot, "components/material-file-icon.tsx"), "components/material-file-icon.store.tsx"],
+  [path.join(appSrcRoot, "plugins/gallery/funding-button.tsx"), "plugins/gallery/funding-button.store.tsx"],
 ]);
 const storeIdentityModules = new Map([
   // Store clients connect to a managed host and cannot launch a local console.
@@ -184,7 +187,7 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
     if (file === path.join(appSrcRoot, "plugins/uncaught-errors.ts")) {
       throw new Error("Host plugin script evaluation cannot be bundled into an Apple Store client.");
     }
-    const substitute = appleStorePluginModules.get(file);
+    const substitute = appleStoreModules.get(file);
     if (substitute) {
       return defaultResolveRequest(context, path.join(appSrcRoot, substitute), platform);
     }
