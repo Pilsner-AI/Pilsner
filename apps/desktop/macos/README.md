@@ -21,6 +21,19 @@ the permissions of the connected session. The renderer has no preload,
 Node integration, or unsigned extension point. It opens HTTPS links in
 the default browser.
 
+## Recover after a graphics failure
+
+If the Store client reports that its graphics process stopped, quit Pilsner
+and reopen it. The next launch uses software rendering. Pilsner will not
+restart itself or switch rendering modes in the middle of a session.
+
+To try the normal graphics settings again, choose **Pilsner > Try Hardware
+Acceleration on Next Launch**, then quit and reopen the app. This native
+menu is available in software mode even if the workspace cannot draw. It
+uses the Mac's preferred language. A failed retry can select software
+rendering again on a later launch. The preference is an empty file in the
+Store client's own profile, separate from the full desktop app.
+
 ## Build and check on a Mac
 
 Use the repo's Rust and Node versions on a native macOS runner with Xcode 26

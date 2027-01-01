@@ -121,7 +121,12 @@ export function useWorkspaceExplorerControls({
       headerAction: compact ? null : (
         <WorkspaceExplorerToggle {...props} mobile={false} style={styles.headerAction} />
       ),
-      compactAction: <WorkspaceExplorerToggle {...props} mobile />,
+      // The compact dock owns Close while it overlays the workspace header.
+      compactAction: compact && expanded ? (
+        <View pointerEvents="none" style={headerIconSlotStyle.slot} />
+      ) : (
+        <WorkspaceExplorerToggle {...props} mobile />
+      ),
       dockAction: compact ? (
         <SidebarCloseButton
           label={props.label}
