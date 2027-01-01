@@ -473,6 +473,10 @@ export const ptBR: TranslationResources = {
       details: "Detalhes",
     },
     dictation: {
+      shareTitle: "Compartilhar o áudio do microfone?",
+      shareMessage:
+        "Enquanto você fala, o Pilsner envia o áudio para {{host}}. O host pode enviá-lo a um serviço como a OpenAI para transcrição. Cancelar não desfaz o envio do áudio já transmitido.",
+      shareStart: "Compartilhar e iniciar",
       insecureContext: "Abra o Pilsner por HTTPS ou em localhost para usar o microfone.",
       unsupported: "O ditado não está disponível neste navegador.",
       noMicrophone: "Conecte um microfone e tente novamente.",

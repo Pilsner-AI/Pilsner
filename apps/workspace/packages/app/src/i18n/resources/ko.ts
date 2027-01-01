@@ -470,6 +470,10 @@ export const ko: TranslationResources = {
       details: "세부 정보",
     },
     dictation: {
+      shareTitle: "마이크 오디오를 공유할까요?",
+      shareMessage:
+        "말하는 동안 Pilsner가 {{host}}에 음성을 전송합니다. 호스트는 음성을 텍스트로 변환하기 위해 OpenAI 같은 음성 서비스에 보낼 수 있습니다. 취소해도 이미 전송한 음성은 회수되지 않습니다.",
+      shareStart: "공유하고 시작",
       insecureContext: "마이크를 사용하려면 HTTPS 또는 localhost에서 Pilsner를 여세요.",
       unsupported: "이 브라우저에서는 받아쓰기를 사용할 수 없습니다.",
       noMicrophone: "마이크를 연결한 후 다시 시도하세요.",

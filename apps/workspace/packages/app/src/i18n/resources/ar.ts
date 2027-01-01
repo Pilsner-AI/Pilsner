@@ -469,6 +469,10 @@ export const ar: TranslationResources = {
       details: "تفاصيل",
     },
     dictation: {
+      shareTitle: "هل تريد مشاركة صوت الميكروفون؟",
+      shareMessage:
+        "يرسل Pilsner الصوت إلى {{host}} أثناء حديثك. قد يرسله المضيف إلى خدمة مثل OpenAI لتحويله إلى نص. لا يؤدي الإلغاء إلى استرجاع الصوت الذي أُرسل بالفعل.",
+      shareStart: "مشاركة وبدء التسجيل",
       insecureContext: "افتح Pilsner عبر HTTPS أو localhost لاستخدام الميكروفون.",
       unsupported: "الإملاء غير متاح في هذا المتصفح.",
       noMicrophone: "صِل ميكروفونًا وحاول مرة أخرى.",

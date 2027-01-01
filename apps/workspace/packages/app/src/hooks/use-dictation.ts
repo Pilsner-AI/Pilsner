@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { AudioCaptureStartError, type AudioCaptureStartFailure } from "@/audio";
+import { confirmAudioSharing } from "@/audio/confirm-sharing";
 import { DictationStreamSender } from "@/dictation/dictation-stream-sender";
 import { useDictationAudioSource } from "@/hooks/use-dictation-audio-source";
 import { generateMessageId } from "@/types/stream";
@@ -73,6 +74,8 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
 
   const durationIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const attemptGuardRef = useRef(new AttemptGuard());
+  const approvedHost = useRef<string | null>(null);
+  const captureClient = useRef<typeof client>(null);
   const actionGateRef = useRef<{ starting: boolean; confirming: boolean; cancelling: boolean }>({
     starting: false,
     confirming: false,
@@ -87,10 +90,6 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
       createDictationId: generateMessageId,
     });
   }
-  useEffect(() => {
-    senderRef.current?.setClient(client);
-  }, [client]);
-
   const stopDurationTracking = useCallback(() => {
     if (durationIntervalRef.current) {
       clearInterval(durationIntervalRef.current);
@@ -157,7 +156,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
       if (next.status !== "connected") {
         return;
       }
-      if (!isRecordingRef.current) {
+      if (!isRecordingRef.current || client.getLastServerInfoMessage()?.serverId !== approvedHost.current) {
         return;
       }
       void startNewStream("reconnect").catch((err) => {
@@ -231,6 +230,11 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
 
   const audio = useDictationAudioSource({
     onPcmSegment: (audioData) => {
+      if (
+        !client ||
+        captureClient.current !== client ||
+        client.getLastServerInfoMessage()?.serverId !== approvedHost.current
+      ) return;
       senderRef.current?.enqueueSegment(audioData);
     },
     onError: (err) => {
@@ -266,28 +270,53 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
       return;
     }
 
-    actionGateRef.current.starting = true;
-    setError(null);
-    setStartError(null);
-    setPartialTranscript("");
-    setDuration(0);
-    setIsProcessing(false);
-    setStatus("recording");
-    clearStreamingState();
-
+    const host = client?.getLastServerInfoMessage();
+    if (!client?.isConnected || !host) return;
+    const attempt = attemptGuardRef.current.next();
+    const targetIsCurrent = () =>
+      attemptGuardRef.current.isCurrent(attempt) &&
+      client.getLastServerInfoMessage()?.serverId === host.serverId;
     let captureStarted = false;
+    actionGateRef.current.starting = true;
     try {
+      if (approvedHost.current !== host.serverId) {
+        const allowed = await confirmAudioSharing(host.hostname || host.serverId);
+        if (!allowed || !targetIsCurrent() || !client.isConnected || canStart?.() === false) return;
+      }
+      approvedHost.current = host.serverId;
+      setError(null);
+      setStartError(null);
+      setPartialTranscript("");
+      setDuration(0);
+      setIsProcessing(false);
+      setStatus("recording");
+      clearStreamingState();
+
+      captureClient.current = client;
       await audio.start();
+      if (!targetIsCurrent() || captureClient.current !== client) {
+        captureClient.current = null;
+        await audio.stop().catch(() => undefined);
+        clearStreamingState();
+        setStatus("idle");
+        return;
+      }
       captureStarted = true;
       isRecordingRef.current = true;
       setIsRecording(true);
       if (enableDuration) {
         startDurationTracking();
       }
-      if (client?.isConnected) {
+      if (client.isConnected) {
         await startNewStream("start");
       }
     } catch (err) {
+      if (!targetIsCurrent()) return;
+      if (!captureClient.current) {
+        reportError(err, "Could not confirm microphone sharing");
+        return;
+      }
+      captureClient.current = null;
       await audio.stop().catch(() => undefined);
       stopDurationTracking();
       isRecordingRef.current = false;
@@ -316,6 +345,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
 
   const cancelDictation = useCallback(async () => {
     attemptGuardRef.current.cancel();
+    captureClient.current = null;
     if (actionGateRef.current.cancelling) {
       return;
     }
@@ -370,6 +400,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     try {
       await audio.stop();
       attemptGuardRef.current.assertCurrent(attemptId);
+      captureClient.current = null;
 
       setStatus("uploading");
       isRecordingRef.current = false;
@@ -385,6 +416,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
       attemptGuardRef.current.assertCurrent(attemptId);
       handleStreamingTranscriptionSuccess(transcriptText, generateMessageId());
     } catch (err) {
+      if (!attemptGuardRef.current.isCurrent(attemptId)) return;
       if (err instanceof Error && err.name === "AttemptCancelledError") {
         return;
       }
@@ -405,6 +437,9 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     if (!senderRef.current?.hasSegments()) {
       return;
     }
+    if (!client || !approvedHost.current ||
+        client.getLastServerInfoMessage()?.serverId !== approvedHost.current) return;
+    const attempt = attemptGuardRef.current.next();
     setError(null);
     setStatus("uploading");
     setIsProcessing(true);
@@ -417,8 +452,10 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
       senderRef.current.resetStreamForReplay();
       const finalSeq = senderRef.current.getFinalSeq();
       const text = await ensureFinalTranscript(finalSeq);
+      attemptGuardRef.current.assertCurrent(attempt);
       handleStreamingTranscriptionSuccess(text, generateMessageId());
     } catch (err) {
+      if (!attemptGuardRef.current.isCurrent(attempt)) return;
       if (err instanceof Error && err.name === "AttemptCancelledError") {
         return;
       }
@@ -442,6 +479,8 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
   }, [clearStreamingState]);
 
   const reset = useCallback(() => {
+    attemptGuardRef.current.cancel();
+    captureClient.current = null;
     setIsRecording(false);
     isRecordingRef.current = false;
     setIsProcessing(false);
@@ -457,13 +496,18 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
   useEffect(() => {
     const attemptGuard = attemptGuardRef.current;
     const audioStop = audioStopRef;
+    const sender = senderRef.current;
+    sender?.setClient(client);
+    reset();
     return () => {
       attemptGuard.cancel();
+      approvedHost.current = null;
+      captureClient.current = null;
       stopDurationTracking();
       void audioStop.current().catch(() => undefined);
-      senderRef.current?.dispose();
+      sender?.dispose();
     };
-  }, [stopDurationTracking]);
+  }, [client, reset, stopDurationTracking]);
 
   return {
     isRecording,

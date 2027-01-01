@@ -118,6 +118,38 @@ const promiseOutcome = async <T>(promise: Promise<T>, timeoutMs: number) => {
 };
 
 describe("DictationStreamSender", () => {
+  it("drops buffered audio when the destination changes, even during stream startup", async () => {
+    const first = new FakeDaemonClient();
+    const next = new FakeDaemonClient();
+    const sender = new DictationStreamSender({ client: first, format: "audio/pcm" });
+    sender.enqueueSegment("first host only");
+    sender.setClient(next);
+    await tick();
+    expect(sender.hasSegments()).toBe(false);
+    sender.enqueueSegment("new host only");
+    await tick();
+    expect(next.chunks.map(({ audio }) => audio)).toEqual(["new host only"]);
+    sender.dispose();
+    expect(sender.hasSegments()).toBe(false);
+  });
+
+  it("rejects a late transcript instead of returning it to the new host", async () => {
+    const first = new FakeDaemonClient();
+    const sender = new DictationStreamSender({ client: first, format: "audio/pcm" });
+    let finish!: () => void;
+    first.finishDictationStream = (dictationId) =>
+      new Promise((resolve) => {
+        finish = () => resolve({ dictationId, text: "old host" });
+      });
+    sender.enqueueSegment("private");
+    await tick();
+    const result = sender.finish(0);
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    sender.setClient(new FakeDaemonClient());
+    finish();
+    await expect(result).rejects.toThrow("Dictation target changed");
+  });
+
   it("enqueues segments and sends them after stream start", async () => {
     const client = new FakeDaemonClient();
     const ids = ["d1"];

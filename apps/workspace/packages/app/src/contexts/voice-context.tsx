@@ -10,6 +10,7 @@ import {
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 import { useSessionStore } from "@/stores/session-store";
 import { createAudioEngine } from "@/audio";
+import { confirmAudioSharing } from "@/audio/confirm-sharing";
 import type { AudioEngine } from "@/audio";
 import { pluginAudioOutput } from "@/plugins/audio-output";
 import {
@@ -136,6 +137,7 @@ export function VoiceProvider({ children }: VoiceProviderProps) {
 
     runtime = createVoiceRuntime({
       engine,
+      confirmAudioSharing,
       getServerInfo: (serverId) =>
         useSessionStore.getState().getSession(serverId)?.serverInfo ?? null,
       activateKeepAwake: async (tag) => {

@@ -473,6 +473,10 @@ export const ru: TranslationResources = {
       details: "Подробности",
     },
     dictation: {
+      shareTitle: "Передавать звук с микрофона?",
+      shareMessage:
+        "Пока вы говорите, Pilsner отправляет звук на хост {{host}}. Хост может передать его для расшифровки сервису распознавания речи, например OpenAI. Отмена не отзывает уже отправленный звук.",
+      shareStart: "Разрешить и начать",
       insecureContext: "Чтобы использовать микрофон, откройте Pilsner по HTTPS или на localhost.",
       unsupported: "Диктовка недоступна в этом браузере.",
       noMicrophone: "Подключите микрофон и попробуйте снова.",

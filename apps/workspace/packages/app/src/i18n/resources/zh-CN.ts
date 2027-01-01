@@ -469,6 +469,10 @@ export const zhCN: TranslationResources = {
       details: "详情",
     },
     dictation: {
+      shareTitle: "共享麦克风音频？",
+      shareMessage:
+        "你说话时，Pilsner 会将音频实时发送给 {{host}}。该主机可能会将音频转发给 OpenAI 等语音服务进行转写。取消操作无法撤回已发送的音频。",
+      shareStart: "共享并开始",
       insecureContext: "请通过 HTTPS 或 localhost 打开 Pilsner，以使用麦克风。",
       unsupported: "此浏览器无法使用听写。",
       noMicrophone: "请连接麦克风，然后重试。",

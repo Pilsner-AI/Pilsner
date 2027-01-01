@@ -474,6 +474,10 @@ export const ja: TranslationResources = {
       details: "詳細",
     },
     dictation: {
+      shareTitle: "マイクの音声を共有しますか？",
+      shareMessage:
+        "話している間、Pilsner は音声を {{host}} に送信します。ホストは文字起こしのために OpenAI などの音声サービスに音声を転送する場合があります。キャンセルしても、送信済みの音声は取り消せません。",
+      shareStart: "共有して開始",
       insecureContext: "マイクを使用するには、HTTPS または localhost で Pilsner を開いてください。",
       unsupported: "このブラウザーでは音声入力を利用できません。",
       noMicrophone: "マイクを接続して、もう一度お試しください。",
