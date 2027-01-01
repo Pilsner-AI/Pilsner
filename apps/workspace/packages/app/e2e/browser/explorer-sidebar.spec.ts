@@ -265,6 +265,9 @@ test("tablet prototype keeps Explorer tabs when resizing down to a phone", async
     await page.screenshot({ path: testInfo.outputPath("tablet-agent-draft.png") });
     await resizeToLayout(page, "compact");
     await revealPhoneExplorer(page);
+    await page.getByRole("button", { name: "Close Explorer sidebar", exact: true }).click();
+    await expect(explorerSidebar(page)).toBeHidden();
+    await revealPhoneExplorer(page);
     await expect(
       explorerSidebar(page).getByRole("button", { name: "New tab", exact: true }),
     ).toBeVisible();
@@ -283,9 +286,9 @@ async function openExplorerAgentDraft(page: Parameters<typeof ensureExplorerSide
 async function revealPhoneExplorer(page: Parameters<typeof ensureExplorerSidebar>[0]) {
   await page.getByRole("button", { name: "Open Explorer sidebar", exact: true }).click();
   await expect(explorerSidebar(page)).toBeVisible();
-  await expect(
-    explorerSidebar(page).getByRole("button", { name: "Close Explorer sidebar", exact: true }),
-  ).toBeInViewport({ ratio: 1 });
+  const close = page.getByRole("button", { name: "Close Explorer sidebar", exact: true });
+  await expect(close).toHaveCount(1);
+  await expect(close).toBeInViewport({ ratio: 1 });
 }
 
 async function cycleWorkspaceTheme(page: Parameters<typeof ensureExplorerSidebar>[0]) {
