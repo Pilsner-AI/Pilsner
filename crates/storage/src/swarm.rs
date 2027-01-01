@@ -146,7 +146,8 @@ impl Store {
                 definition.owner_id,
                 definition.title,
                 serde_json::to_string(&definition.budget)?,
-                serde_json::json!({"autoApproveThrough": definition.auto_approve_through}).to_string(),
+                serde_json::json!({"autoApproveThrough": definition.auto_approve_through,
+                    "readOnlyReview": definition.read_only_review}).to_string(),
                 definition.evaluator_required,
                 definition.created_at,
             ],
@@ -231,17 +232,16 @@ impl Store {
         let mut result = Vec::new();
         for row in rows {
             let (id, workspace, owner, title, budget, policy, evaluator, created, updated) = row?;
+            let policy: serde_json::Value = serde_json::from_str(&policy)?;
             result.push(SwarmDefinition {
+                read_only_review: serde_json::from_value(policy["readOnlyReview"].clone())?,
                 nodes: self.swarm_nodes(&id)?,
                 id,
                 workspace_id: workspace,
                 owner_id: owner,
                 title,
                 budget: serde_json::from_str(&budget)?,
-                auto_approve_through:
-                    serde_json::from_str::<serde_json::Value>(&policy)?["autoApproveThrough"]
-                        .as_u64()
-                        .unwrap_or(2) as u8,
+                auto_approve_through: policy["autoApproveThrough"].as_u64().unwrap_or(2) as u8,
                 evaluator_required: evaluator,
                 created_at: created,
                 updated_at: updated,
@@ -659,6 +659,7 @@ mod tests {
         )?;
         let definition = SwarmDefinition {
             id: id("swarm"),
+            read_only_review: None,
             workspace_id: workspace.id.clone(),
             owner_id: "owner".into(),
             title: "Ship".into(),

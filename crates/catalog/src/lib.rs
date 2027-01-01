@@ -237,7 +237,57 @@ pub struct ServiceTier {
     pub description: String,
 }
 
+fn configured_model<'a>(profile: &'a Profile, id: &'a str) -> &'a str {
+    profile
+        .models
+        .iter()
+        .find(|model| model.aliases.iter().any(|alias| alias == id))
+        .map_or(id, |model| model.id.as_str())
+}
+
 impl Catalog {
+    /// Check the configured and discovered entries without probing or doing I/O.
+    /// Requiring the launch-time resolution as well as the advertised ID keeps
+    /// aliases from silently moving a pinned turn to another model.
+    pub fn permits_pinned_codex_model(
+        &self,
+        context: &DiscoveryContext,
+        configured: &str,
+        pinned: &str,
+    ) -> bool {
+        if !self.is_codex("codex") {
+            return false;
+        }
+        let profile = &self.profiles["codex"].profile;
+        if configured_model(profile, configured) != pinned {
+            return false;
+        }
+        let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let cached = cache.get(&("codex".to_owned(), fingerprint(context)));
+        if cached.is_some_and(|entry| entry.error.is_some()) {
+            return false;
+        }
+        let configured_models = profile.models.iter().map(|item| (&item.id, &item.aliases));
+        let discovered = cached
+            .and_then(|entry| entry.success.as_ref())
+            .into_iter()
+            .flat_map(|(catalog, _)| &catalog.models)
+            .map(|item| (&item.id, &item.aliases));
+        let mut found = false;
+        for (id, aliases) in configured_models.chain(discovered) {
+            if id == pinned {
+                found = true;
+            } else if id == configured
+                || aliases
+                    .iter()
+                    .any(|alias| alias == pinned || alias == configured)
+            {
+                return false;
+            }
+        }
+        found
+    }
+
     pub fn enabled_adapter(&self, provider: &str) -> Option<Adapter> {
         self.profiles
             .get(provider)
@@ -280,13 +330,9 @@ impl Catalog {
             return CodexControls::default();
         }
         let profile = &self.profiles[provider].profile;
-        let model = model.or(profile.default_model.as_deref()).map(|id| {
-            profile
-                .models
-                .iter()
-                .find(|m| m.aliases.iter().any(|a| a == id))
-                .map_or(id, |m| m.id.as_str())
-        });
+        let model = model
+            .or(profile.default_model.as_deref())
+            .map(|id| configured_model(profile, id));
         let key = (provider.to_owned(), fingerprint(context));
         let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         let Some((catalog, _)) = cache.get(&key).and_then(|v| v.success.as_ref()) else {
@@ -533,14 +579,7 @@ impl Catalog {
         let model = options.model.as_ref().or(profile.default_model.as_ref());
         if let Some(id) = model {
             config::validate_value(id, "model ID")?;
-            request.model = Some(
-                profile
-                    .models
-                    .iter()
-                    .find(|m| m.aliases.contains(id))
-                    .map(|m| m.id.clone())
-                    .unwrap_or_else(|| id.to_owned()),
-            );
+            request.model = Some(configured_model(profile, id).to_owned());
             request.acp_allow_unadvertised_model = profile.adapter == Adapter::Acp
                 && (profile.default_model.as_ref() == Some(id)
                     || profile

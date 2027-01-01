@@ -61,6 +61,14 @@ describe("swarm wire contracts", () => {
     expect(SessionInboundMessageSchema.parse(request)).toEqual(request);
     const response = { type: "workspace.swarm.create.response" as const, payload: { requestId: "req-1", swarm: definition } };
     expect(SessionOutboundMessageSchema.parse(response)).toEqual(response);
+    const pins = ["one", "two"].map((model) => ({agentId: "reviewer-" + model, model, provider: "codex"}));
+    const pinned = { ...definition, readOnlyReview: pins };
+    const create = { ...request, definition: pinned };
+    expect(SessionInboundMessageSchema.parse(create)).toEqual(create);
+    const saved = { ...response, payload: { ...response.payload, swarm: pinned } };
+    expect(SessionOutboundMessageSchema.parse(saved)).toEqual(saved);
+    expect(SessionInboundMessageSchema.safeParse({ ...create,
+      definition: { ...pinned, readOnlyReview: pins.slice(1) } }).success).toBe(false);
   });
 
   it("validates the control-center snapshot and approval decision", () => {

@@ -2,7 +2,10 @@
 use super::{Host, RequestCapabilities, json};
 use crate::access::Principal;
 use anyhow::{Context, Result, ensure};
-use pilsner_domain::swarm::{SwarmNode, SwarmNodeKind, SwarmPolicy, SwarmTopology};
+use pilsner_domain::swarm::{
+    SwarmDefinition, SwarmNode, SwarmNodeKind, SwarmPolicy, SwarmReviewer, SwarmTopology,
+};
+use pilsner_providers::LaunchRequest;
 use pilsner_storage::{Agent, Store};
 use std::sync::Arc;
 
@@ -168,6 +171,104 @@ pub(super) fn check_scope(
     actor.check(host.policy.as_ref(), method, &resource)
 }
 
+// Only carry the effective provider controls into the database writer.
+pub(crate) struct BoundLaunch {
+    provider: pilsner_providers::Provider,
+    model: Option<String>,
+    cwd: std::path::PathBuf,
+    native_approval: Option<pilsner_domain::native_approval::NativeOptions>,
+}
+
+impl From<&LaunchRequest> for BoundLaunch {
+    fn from(launch: &LaunchRequest) -> Self {
+        Self {
+            provider: launch.provider,
+            model: launch.model.clone(),
+            cwd: launch.cwd.clone(),
+            native_approval: launch.native_approval.clone(),
+        }
+    }
+}
+
+fn check_reviewer(
+    db: &Store,
+    host: &Host,
+    agent: &Agent,
+    pin: &SwarmReviewer,
+    launch: Option<&BoundLaunch>,
+) -> Result<()> {
+    let settings = host
+        .config
+        .try_read()
+        .context("provider settings are changing")?;
+    let workspace = db.workspace(&agent.workspace_id)?;
+    let context = crate::dispatch::workspace_context(workspace.cwd.into());
+    let configured = agent
+        .model
+        .as_deref()
+        .context("reviewer has no selected model")?;
+    ensure!(
+        !agent.background
+            && agent.id == pin.agent_id
+            && agent.provider == "codex"
+            && settings
+                .catalog
+                .permits_pinned_codex_model(&context, configured, &pin.model),
+        "reviewer model changed or is unavailable; prepare a new review"
+    );
+    let native = pilsner_domain::native_approval::select(&agent.provider_options)
+        .map_err(|message| anyhow::anyhow!(message))?;
+    ensure!(
+        native.as_ref().is_some_and(|(adapter, options)| *adapter
+            == pilsner_domain::native_approval::Adapter::Codex
+            && options
+                .get("sandbox_mode")
+                .is_some_and(|v| v == "read-only")
+            && options.get("approval_policy").is_some_and(|v| v == "never")
+            && options.get("web_search").is_some_and(|v| v == "disabled")),
+        "reviewer no longer has the required read-only settings"
+    );
+    if let Some(launch) = launch {
+        ensure!(
+            launch.provider == pilsner_providers::Provider::Codex
+                && launch.model.as_deref() == Some(pin.model.as_str())
+                && launch.native_approval == native
+                && launch.cwd == context.cwd,
+            "review launch no longer matches the pinned model and settings"
+        );
+    }
+    Ok(())
+}
+
+pub(super) fn check_review_plan(
+    db: &Store,
+    host: &Host,
+    actor: &Principal,
+    owner: bool,
+    graph: &SwarmDefinition,
+) -> Result<()> {
+    if !graph.is_change_review() {
+        return Ok(());
+    }
+    graph.validate_review()?;
+    ensure!(
+        owner
+            && !host.remote_listener
+            && actor.session.is_none()
+            && matches!(
+                actor.origin,
+                crate::access::Origin::Local | crate::access::Origin::ManagedLocal
+            ),
+        "read-only reviews require a local owner connection"
+    );
+    for reviewer in graph.read_only_review.iter().flatten() {
+        let agent = active_agent(db, &reviewer.agent_id, &graph.workspace_id, Some("codex"))?;
+        check_scope(db, host, actor, &agent, "fetch_agent_request", None)?;
+        check_reviewer(db, host, &agent, reviewer, None)?;
+    }
+    Ok(())
+}
+
 impl QueueGrant {
     pub(crate) fn validate(
         &self,
@@ -175,7 +276,7 @@ impl QueueGrant {
         host: &Host,
         actor: &Principal,
         id: &str,
-        adapter: pilsner_providers::Provider,
+        launch: &BoundLaunch,
     ) -> Result<()> {
         ensure!(
             self.local_owner && self.agent == id && !*host.stop.borrow(),
@@ -201,10 +302,13 @@ impl QueueGrant {
             "swarm agent target changed"
         );
         ensure!(
-            adapter == pilsner_providers::Provider::Mock || claim.reserved_cents > 0,
+            launch.provider == pilsner_providers::Provider::Mock || claim.reserved_cents > 0,
             "swarm provider requires a positive budget reservation"
         );
         let agent = active_agent(db, id, &self.workspace, Some(&self.provider))?;
+        if let Some(pin) = &claim.read_only_reviewer {
+            check_reviewer(db, host, &agent, pin, Some(launch))?;
+        }
         check_scope(
             db,
             host,
@@ -268,6 +372,9 @@ pub(super) async fn dispatch(
                 "invalid frozen swarm prompt"
             );
             let agent = active_agent(db, &agent_id, &frozen.workspace_id, Some(&provider))?;
+            if let Some(pin) = &frozen.read_only_reviewer {
+                check_reviewer(db, &current, &agent, pin, None)?;
+            }
             check_scope(db, &current, &actor, &agent, "agent.send", Some(prompt))?;
             ensure!(!*current.stop.borrow(), "host is shutting down");
             let (message_id, new) = db.enqueue_swarm_turn(&agent_id, &key, prompt)?;

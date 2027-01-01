@@ -20,6 +20,7 @@ fn before() -> Result<(tempfile::TempDir, Store, SwarmDefinition)> {
     let (workspace, _, _) = store.open_project("swarm", "/swarm-fixture", "swarm", false)?;
     let graph = SwarmDefinition {
         id: id("swarm"),
+        read_only_review: None,
         workspace_id: workspace.id,
         owner_id: "operator".into(),
         title: "Fixture swarm".into(),

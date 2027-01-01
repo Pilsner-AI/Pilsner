@@ -73,7 +73,7 @@ export function startSubscription(input: StartPushNotificationsInput, service?: 
 
   const health = trackPushRegistration(serverId, connected ? "checking" : "offline", (action) => {
     if (!preferencesReady || !connected || !client.isConnected) return;
-    if (action === "remove" ? !muteByRevoking() : !preferences.enabled) return;
+    if (action === "remove" ? !shouldRemoveRegistration() : !preferences.enabled) return;
     lastRegistration = undefined;
     refresh();
   });
@@ -87,11 +87,12 @@ export function startSubscription(input: StartPushNotificationsInput, service?: 
     client.getLastServerInfoMessage()?.features?.pilsnerWorkflowReviewPush === true;
   const muteByRevoking = () =>
     service?.requiresNativeHost === true && preferencesReady && !preferences.enabled && supportsRevocation();
+  const shouldRemoveRegistration = () => muteByRevoking() || target?.kind === "denied";
 
   async function reconcile() {
     if (stopped || !connected || !client.isConnected) return;
     const chosen = target;
-    const shouldRemove = muteByRevoking() || chosen?.kind === "denied";
+    const shouldRemove = shouldRemoveRegistration();
     const epoch = socketEpoch;
     const resolution = resolutionEpoch;
     const preference = preferenceEpoch;
@@ -100,17 +101,24 @@ export function startSubscription(input: StartPushNotificationsInput, service?: 
     const revoke = supportsRevocation();
     if (shouldRemove) {
       lastRegistration = undefined;
-      const held = revoke && service ? await service.readHeld(serverId) : [];
-      if (!current()) return;
-      const revokeable = supportsNativeTokens() ? held : held.filter(isLegacyHostedToken);
-      for (const token of revokeable) {
+      try {
+        const held = revoke && service ? await service.readHeld(serverId) : [];
         if (!current()) return;
-        await client.unregisterPushToken(token);
+        const revokeable = supportsNativeTokens() ? held : held.filter(isLegacyHostedToken);
+        for (const token of revokeable) {
+          if (!current()) return;
+          await client.unregisterPushToken(token);
+        }
+        if (current() && revokeable.length) {
+          await service?.writeHeld(serverId, held.filter((token) => !revokeable.includes(token)));
+        }
+        if (current()) health.set("not_registered");
+      } catch {
+        if (current()) {
+          health.set("removal_failed");
+          reportFailure();
+        }
       }
-      if (current() && revokeable.length) {
-        await service?.writeHeld(serverId, held.filter((token) => !revokeable.includes(token)));
-      }
-      if (current()) health.set("not_registered");
       return;
     }
 
@@ -179,7 +187,7 @@ export function startSubscription(input: StartPushNotificationsInput, service?: 
             await (service ? serializeRegistration(serverId, reconcile) : reconcile());
           } catch {
             if (!stopped) {
-              health.set(!connected ? "offline" : muteByRevoking() ? "removal_failed" : "failed");
+              health.set(connected ? "failed" : "offline");
               reportFailure();
             }
           }

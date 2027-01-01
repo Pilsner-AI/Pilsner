@@ -630,6 +630,13 @@ async fn authenticate(
     if local_owner && swarm::schedule::owner(host, &actor) {
         info["swarmSchedules"] = json!(1);
     }
+    if local_owner
+        && !host.remote_listener
+        && actor.session.is_none()
+        && matches!(actor.origin, Origin::Local | Origin::ManagedLocal)
+    {
+        info["swarmReviewLock"] = json!(1);
+    }
     #[cfg(unix)]
     if hub_pickup::available(host, &actor, local_owner) {
         info["hubExperimentPickup"] = json!(1);

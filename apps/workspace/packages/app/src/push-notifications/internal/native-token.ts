@@ -109,7 +109,8 @@ export const nativePushTokenService: PushTokenService = {
   requiresNativeHost: true,
   async resolve({ event, canPrompt }) {
     if (!supportsNotifications()) return { kind: "denied" };
-    if (missingFirebaseConfiguration()) return { kind: "unavailable" };
+    // A build without Firebase cannot use old registrations either.
+    if (missingFirebaseConfiguration()) return { kind: "denied" };
     if (Platform.OS === "android") {
       await Notifications.setNotificationChannelAsync("default", {
         name: "default",

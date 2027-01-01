@@ -4826,6 +4826,7 @@ export const ServerInfoStatusPayloadSchema = z
     managedSwarmOffers: z.number().int().optional(),
     hubExperimentPickup: z.literal(1).optional(),
     swarmSchedules: z.number().int().optional(),
+    swarmReviewLock: z.number().int().optional(),
     swarmHubSchedules: z.number().int().optional(),
     capabilities: ServerCapabilitiesFromUnknownSchema.optional(),
     // COMPAT(providersSnapshot): added in v0.1.48, remove gating when all clients use snapshot

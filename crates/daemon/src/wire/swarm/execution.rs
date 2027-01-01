@@ -88,6 +88,13 @@ impl Job {
         let graph = db
             .swarm_run_definition(&run.id)?
             .context("swarm run has no frozen definition")?;
+        swarm_agent::check_review_plan(
+            db,
+            host,
+            &command.authority.principal,
+            command.authority.caps.local_owner,
+            &graph,
+        )?;
         let target = graph
             .nodes
             .iter()

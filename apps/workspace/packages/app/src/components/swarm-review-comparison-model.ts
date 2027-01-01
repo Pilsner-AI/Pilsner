@@ -90,10 +90,29 @@ export function sourceReference(claim: Claim, report: string): string | null {
   return null;
 }
 
+// Compare complete pairs, never individual quotes. Equal wording from the two
+// reviewers is still two attestations, and a different citation is new evidence.
+export function repeatedEvidence(controls: Control[], left: ReviewerRecord, right: ReviewerRecord) {
+  const first = new Map<string, Control>();
+  const repeats = new Map<number, Control>();
+  for (const control of controls) {
+    if (comparisonResult(control, left, right) === "Evidence incomplete") continue;
+    const sides = [[control.left, left], [control.right, right]] as const;
+    if (sides.some(([claim, record]) => claim.reference && !sourceReference(claim, record.report))) continue;
+    const key = JSON.stringify(sides.map(([claim, record]) =>
+      [record.id, claim.finding, claim.quote, claim.reference || null]));
+    const original = first.get(key);
+    if (original) repeats.set(control.id, original);
+    else first.set(key, control);
+  }
+  return repeats;
+}
+
 export function formatFollowUp(runId: string, controls: Control[], left: ReviewerRecord, right: ReviewerRecord): string | null {
+  const repeats = repeatedEvidence(controls, left, right);
   const sections: string[] = [];
   for (const control of controls) {
-    if (comparisonResult(control, left, right) !== "Dissent") continue;
+    if (repeats.has(control.id) || comparisonResult(control, left, right) !== "Dissent") continue;
     const sides = [[control.left, left], [control.right, right]] as const;
     const entries: string[] = [];
     for (const [claim, record] of sides) {
@@ -106,7 +125,9 @@ export function formatFollowUp(runId: string, controls: Control[], left: Reviewe
         claim.quote,
       );
     }
-    sections.push([`Dissent: ${control.name}`, ...entries].join("\n"));
+    const related = controls.filter((other) => repeats.get(other.id) === control);
+    sections.push([`Dissent: ${control.name}`, ...related.map((other) => `Same evidence: ${other.name}`),
+      ...entries].join("\n"));
   }
   return sections.length ? [`Swarm review follow-up (run ${runId})`, ...sections].join("\n\n") : null;
 }

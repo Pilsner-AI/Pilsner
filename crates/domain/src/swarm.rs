@@ -320,6 +320,9 @@ pub struct SwarmDefinition {
     pub title: String,
     #[serde(default)]
     pub nodes: Vec<SwarmNode>,
+    /// An ordered pair of pinned Codex reviewers. Absent on ordinary workflows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_only_review: Option<[SwarmReviewer; 2]>,
     #[serde(default)]
     pub budget: SwarmBudget,
     #[serde(default)]
@@ -338,6 +341,49 @@ pub fn swarm_binding(value: &str) -> bool {
 }
 
 impl SwarmDefinition {
+    pub fn is_change_review(&self) -> bool {
+        self.read_only_review.is_some() || self.id.starts_with("swarm_review_")
+    }
+
+    pub fn validate_review(&self) -> anyhow::Result<()> {
+        if !self.is_change_review() {
+            return Ok(());
+        }
+        let Some(reviewers) = &self.read_only_review else {
+            anyhow::bail!("prepare a new review with pinned models");
+        };
+        anyhow::ensure!(
+            self.id.starts_with("swarm_review_")
+                && self.nodes.len() == 2
+                && self.nodes[0].prompt.is_some()
+                && self.nodes[0].prompt == self.nodes[1].prompt
+                && reviewers[0].agent_id != reviewers[1].agent_id
+                && reviewers[0].model.to_lowercase() != reviewers[1].model.to_lowercase(),
+            "a read-only review requires two distinct local reviewers and models"
+        );
+        for (node, reviewer) in self.nodes.iter().zip(reviewers) {
+            anyhow::ensure!(
+                node.kind == SwarmNodeKind::Review
+                    && node.topology == SwarmTopology::Local
+                    && node.host_id.is_none()
+                    && !node.is_paired_placement()
+                    && node.experiment_id.is_none()
+                    && node.hub_measurement.is_none()
+                    && node.agent_id.as_ref() == Some(&reviewer.agent_id)
+                    && node.provider.as_deref() == Some("codex")
+                    && reviewer.provider == "codex"
+                    && !reviewer.model.is_empty()
+                    && reviewer.model.len() <= 120
+                    && reviewer.model.trim() == reviewer.model
+                    && !reviewer.model.chars().any(char::is_control)
+                    && node.depends_on.is_empty()
+                    && node.max_attempts == 1,
+                "invalid read-only reviewer binding"
+            );
+        }
+        Ok(())
+    }
+
     pub fn paired_agent_offer_node(&self) -> anyhow::Result<&SwarmNode> {
         let [node] = self.nodes.as_slice() else {
             anyhow::bail!("paired agent offer requires exactly one local agent step");
@@ -360,6 +406,7 @@ impl SwarmDefinition {
     }
 
     pub fn validate(&self) -> anyhow::Result<()> {
+        self.validate_review()?;
         anyhow::ensure!(
             swarm_identifier(&self.id)
                 && swarm_identifier(&self.workspace_id)
@@ -693,6 +740,7 @@ pub enum SwarmControl {
 pub struct SwarmDispatch {
     pub attempt: SwarmAttempt,
     pub node: SwarmNode,
+    pub read_only_reviewer: Option<SwarmReviewer>,
     pub workspace_id: String,
     pub policy: SwarmPolicy,
     pub policy_revision: i64,
@@ -816,6 +864,7 @@ mod tests {
     fn definition(nodes: Vec<SwarmNode>) -> SwarmDefinition {
         SwarmDefinition {
             id: "swarm".into(),
+            read_only_review: None,
             workspace_id: "workspace".into(),
             owner_id: "owner".into(),
             title: "Ship feature".into(),
