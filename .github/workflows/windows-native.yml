@@ -54,7 +54,13 @@ jobs:
             $targetDir = Join-Path $root "$entry-target"
             Push-Location $tree
             try {
-              rustup run $toolchain cargo build --locked --target x86_64-pc-windows-msvc --target-dir $targetDir -p pilsner-cli --bin pilsner
+              $buildArgs = @('--locked', '--target', 'x86_64-pc-windows-msvc', '--target-dir', $targetDir, '-p', 'pilsner-cli', '--bin', 'pilsner')
+              if ($entry -eq 'baseline') {
+                # The schema 37 source predates the CLI's main-thread stack reserve.
+                rustup run $toolchain cargo rustc @buildArgs -- -C link-arg=/STACK:8388608
+              } else {
+                rustup run $toolchain cargo build @buildArgs
+              }
             } finally {
               Pop-Location
             }

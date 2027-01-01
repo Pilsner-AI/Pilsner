@@ -5,9 +5,23 @@ import json
 import os
 from pathlib import Path
 import platform
+import struct
 import tempfile
 
-from windows_native_smoke import REF, require, sha256, windows_fixture, recovery_smoke
+from windows_native_smoke import REF, check_pe, require, sha256, windows_fixture, recovery_smoke
+
+
+def stack_reserve(path):
+    check_pe(path)
+    with path.open("rb") as image:
+        image.seek(60)
+        pe_offset, = struct.unpack("<I", image.read(4))
+        # PE32+ SizeOfStackReserve follows the signature, COFF header and
+        # the first 72 bytes of the optional header.
+        image.seek(pe_offset + 24 + 72)
+        reserve, = struct.unpack("<Q", image.read(8))
+    require(reserve >= 8 * 1024 * 1024, "Windows CLI main-thread stack reserve is too small")
+    return reserve
 
 
 def main():
@@ -23,7 +37,7 @@ def main():
     def evidence(path, revision):
         require(path.name.lower() == "pilsner.exe" and path.is_file(), "expected source-built pilsner.exe")
         require(REF.fullmatch(revision), "expected a full source revision")
-        return {"commit": revision, "binary_sha256": sha256(path)}
+        return {"commit": revision, "binary_sha256": sha256(path), "stack_reserve": stack_reserve(path)}
 
     current, previous = args.candidate.resolve(strict=True), args.baseline.resolve(strict=True)
     require(current.parent != previous.parent, "candidate and baseline must be separate builds")
