@@ -10,6 +10,14 @@ it("does not represent provider acceptance as device delivery or render untruste
   expect(describeDeliveryHealth({ ...base, status: { ...base.status, lastError: "invalid_device" } }, true)).toContain("Retry registration on the affected device");
 });
 
+it("gives actionable checks for send rejection without reporting a confirmed mismatch", () => {
+  const health = (lastError: string) =>
+    describeDeliveryHealth({ ...base, status: { ...base.status, failed: 1, lastError } }, true);
+  expect(health("invalid_credentials")).toContain("Firebase project in the installed Android build");
+  expect(health("provider_rejected")).toContain("APNs topic and sandbox or production endpoint");
+  expect(health("provider_rejected")).not.toContain("Retry registration");
+});
+
 it("distinguishes offline, disabled, and no registered device", () => {
   expect(describeDeliveryHealth(base, false)).toMatch(/Reconnect/);
   expect(describeDeliveryHealth({ ...base, mode: "expo" }, true)).toMatch(/retired/);

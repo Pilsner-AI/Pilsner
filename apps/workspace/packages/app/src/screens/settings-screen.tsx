@@ -124,6 +124,7 @@ import {
   HostTerminalsPage,
 } from "@/screens/settings/host-page";
 import { ClientHostDetailPage, ClientHostsSection } from "@/screens/settings/client-hosts-page";
+import { clientPluginExecutionAvailable } from "@/plugins/client-execution";
 import {
   pluginExecutionApprovals,
   usePluginExecutionApprovalBypass,
@@ -372,7 +373,7 @@ function GeneralSection({ settings, handleLanguageChange }: GeneralSectionProps)
         </SettingsRow>
         {isNative ? null : <ShowSetupAgainRow />}
         {isNative ? null : <EnterpriseSetupRow />}
-        <PluginExecutionBypassRow />
+        {clientPluginExecutionAvailable ? <PluginExecutionBypassRow /> : null}
         {getExternalProtocolApprovalsHandle() ? <ExternalAppLinksRow /> : null}
       </SettingsCard>
     </SettingsSection>

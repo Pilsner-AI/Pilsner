@@ -8,6 +8,10 @@ its workers in `resources/bin` (with `.exe` on Windows). The Linux CLI
 distribution puts the helpers beside `pilsner`. The issuer and its signing
 keys are separate. Local Pilsner use does not require enrollment.
 
+Use an official distribution for the licensed helpers and the management
+console. The standalone source export builds the workspace and clients
+without those helpers. A workspace login cannot open an administrator session.
+
 ## Find the console on Linux
 
 Both **0.2.0-beta.6 Linux downloads** include the management and
@@ -80,9 +84,29 @@ closes after 15 minutes or Ctrl-C. Paste the invitation into the page and
 choose **Activate machine**. Keep the machine key private and reuse it if
 you need to retry. If policy is pending, contact the administrator. Once the
 signed license and policy are installed, follow the
-[managed startup instructions](cli.md#license-and-managed-startup) and
-[configure policy refresh](fleet-refresh.md). Enrollment does not switch an
-ordinary workspace to managed mode.
+[managed startup instructions](cli.md#license-and-managed-startup). Arrange
+for the operator to run `refresh-policy` under a supervisor using the same
+machine key, trust file and policy database. Enrollment does not switch an ordinary
+workspace to managed mode.
+
+## Verify directory provisioning
+
+In management consoles with **Directory > Connect and verify a directory**,
+connect as an administrator through the organization's HTTPS address. The
+beta 6 Linux downloads predate this discovery panel.
+
+1. Copy the **Organization SCIM URL** into your directory provider's
+   provisioning settings. If the URL is blank, reopen the console through
+   its public HTTPS address. A loopback address points to the wrong machine.
+2. Choose **Check SCIM discovery**. This checks the server's description
+   of users and groups using your administrator session. It cannot verify
+   your directory provider's credentials or delivery.
+3. Give the directory provider a separate **provisioner** token for this
+   organization. Use the provider's connection test, then provision one
+   test user and one group containing that user. In the console, choose
+   **Load users** and **Load groups** and compare the names and IDs with
+   the provider's records. Verify group membership in the provider's
+   provisioning log. Set up single sign-on separately.
 
 ## Enroll a machine
 

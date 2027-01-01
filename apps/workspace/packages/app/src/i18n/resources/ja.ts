@@ -622,6 +622,9 @@ export const ja: TranslationResources = {
       copied: "コピーしました",
     },
     linkActions: {
+      openExternalImage: "外部画像を開く",
+      openExternalImageWithAlt: "外部画像を開く：{{alt}}",
+      externalImage: "外部画像",
       openInPaseo: "Pilsner で開く",
       openInDefaultBrowser: "既定のブラウザで開く",
       openInExternalApp: "外部アプリで開く",

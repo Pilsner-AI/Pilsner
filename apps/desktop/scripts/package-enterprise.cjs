@@ -1,6 +1,7 @@
 const { execFileSync } = require("node:child_process");
 const { existsSync, lstatSync } = require("node:fs");
 const { join, resolve } = require("node:path");
+const { releaseEnvironment } = require("./cargo-target.cjs");
 
 // Only the distribution checkout includes the release builder. Old source
 // snapshots can contain earlier management manifests without that builder.
@@ -19,7 +20,7 @@ function packageEnterprise({ appOutDir, electronPlatformName, arch, packager }, 
   run(process.platform === "win32" ? "python" : "python3", [
     "-B", builder, "--target", cpu + "-" + platform, "--resources", resources,
     "--version", packager.appInfo.version,
-  ], { cwd: root, stdio: "inherit" });
+  ], { cwd: root, env: releaseEnvironment(root), stdio: "inherit" });
 }
 
 module.exports = { packageEnterprise };

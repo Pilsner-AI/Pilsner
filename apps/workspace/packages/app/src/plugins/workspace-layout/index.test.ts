@@ -24,8 +24,10 @@ import { createPluginAgentActionContext, createPluginWorkspaceActionContext } fr
 import { createPluginClientStateSource } from "../client-state/source";
 import { buildPluginCommandCenterContributions } from "../command-center/contributions";
 import { pluginExecutionApprovals } from "../execution-approval";
-import { pluginRegistry } from "../registry";
+import { setupLegacyPluginRegistry } from "@/test/legacy-plugin-registry";
 import { pluginWorkspaceLayoutSource } from "./index";
+
+const pluginRegistry = setupLegacyPluginRegistry();
 
 const SERVER_ID = "server-layout";
 const WORKSPACE_ID = "workspace-1";

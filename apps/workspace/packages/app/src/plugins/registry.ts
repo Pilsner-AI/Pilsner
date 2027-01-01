@@ -16,6 +16,7 @@ import {
 } from "./server-channel";
 import { createPluginSubscribe } from "./subscriptions";
 import { runPluginClientBundle } from "./evaluate";
+import { clientPluginExecutionAvailable } from "./client-execution";
 import type { InstalledPlugin } from "./types";
 
 type CatalogPlugin = Awaited<ReturnType<DaemonClient["getPluginCatalog"]>>[number];
@@ -56,6 +57,7 @@ export class PluginRegistry {
   }
 
   private isAllowed(serverId: string, pluginId: string): boolean {
+    if (!clientPluginExecutionAvailable) return false;
     return this.dependencies.isExecutionApproved === null
       ? true
       : this.dependencies.isExecutionApproved(serverId, pluginId);

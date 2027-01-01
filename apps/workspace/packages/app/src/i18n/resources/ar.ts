@@ -617,6 +617,9 @@ export const ar: TranslationResources = {
       copied: "تم النسخ",
     },
     linkActions: {
+      openExternalImage: "فتح الصورة الخارجية",
+      openExternalImageWithAlt: "فتح الصورة الخارجية: {{alt}}",
+      externalImage: "صورة خارجية",
       openInPaseo: "فتح في Pilsner",
       openInDefaultBrowser: "فتح في المتصفح الافتراضي",
       openInExternalApp: "فتح في تطبيق خارجي",

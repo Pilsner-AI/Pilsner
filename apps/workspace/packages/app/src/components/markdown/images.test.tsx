@@ -2,6 +2,10 @@
 import { Image } from "react-native";
 import type { ReactNode } from "react";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { createInstance } from "i18next";
+import { I18nextProvider } from "react-i18next";
+import { en } from "@/i18n/resources/en";
+import { ja } from "@/i18n/resources/ja";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { defaultWorkspaceImageReadCoordinator } from "@/assistant-image/file-acquisition";
@@ -9,6 +13,9 @@ import { __setAttachmentStoreForTests } from "@/attachments/store";
 import type { AttachmentStore } from "@/attachments/types";
 import { useMarkdownSource, type MarkdownImageContext } from "./images";
 import { PENDING_MARKDOWN_IMAGE } from "./source";
+
+const storePolicy = vi.hoisted(() => ({ linkRemoteMarkdownImages: false }));
+vi.mock("@/components/markdown/remote-images", () => storePolicy);
 
 const memoryStore: AttachmentStore = {
   storageType: "web-indexeddb",
@@ -56,6 +63,7 @@ function createHostFiles() {
 }
 
 beforeEach(() => {
+  storePolicy.linkRemoteMarkdownImages = false;
   __setAttachmentStoreForTests(memoryStore);
 });
 
@@ -70,12 +78,22 @@ function renderMarkdownSource(
   text: string,
   initialProps: MarkdownImageContext,
   options?: Parameters<typeof useMarkdownSource>[2],
+  language: "en" | "ja" = "en",
 ) {
   // No retries: a failed read settles at once. For a host's Markdown this is the state once the
   // retries have run out on a host that is slow to connect.
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const i18n = createInstance();
+  void i18n.init({
+    lng: language,
+    resources: { en: { translation: en }, ja: { translation: ja } },
+    initAsync: false,
+    interpolation: { escapeValue: false },
+  });
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    </I18nextProvider>
   );
   const rendered = renderHook(
     (props: MarkdownImageContext) => useMarkdownSource(text, props, options),
@@ -129,6 +147,60 @@ it("never calls client.readFile when destinations are restricted to https", asyn
     expect(result.current.markdown).toBe("Local Relative Unc RemoteFile");
   });
   expect(files.reads).toEqual([]);
+});
+
+it("offers an explicit link instead of loading remote images in Store clients, while rendering host images", async () => {
+  storePolicy.linkRemoteMarkdownImages = true;
+  const getSize = vi.spyOn(Image, "getSize").mockImplementation((_uri, success) => {
+    success(16, 16);
+  });
+  const files = createHostFiles();
+  const { result } = renderMarkdownSource(
+    [
+      "![Remote][picture]",
+      '<img src="https://images.example.test/inline.png" alt="Inline">',
+      "[![Linked](https://images.example.test/inside.png)](https://example.test/)",
+      "![Insecure](http://images.example.test/plain.png)",
+      "![Chart](chart.png)",
+      "[picture]: https://images.example.test/remote.png?a=1&b=2",
+    ].join("\n\n"),
+    { serverId: "srv_store_markdown", workspaceRoot: "/repo", client: files },
+  );
+
+  await waitFor(() => expect(result.current.markdown).toContain("![Chart](<blob:chart>)"));
+  expect(result.current.markdown).toContain(
+    "[Open external image: Remote](<https://images.example.test/remote.png?a=1&amp;b=2>)",
+  );
+  expect(result.current.markdown).toContain(
+    "[Open external image: Inline](<https://images.example.test/inline.png>)",
+  );
+  expect(result.current.markdown).toContain("[Linked](https://example.test/)");
+  expect(result.current.markdown).not.toContain("plain.png");
+  expect(getSize.mock.calls.map(([uri]) => uri)).toEqual(["blob:chart"]);
+  expect(files.reads).toEqual([{ cwd: "/repo", path: "chart.png" }]);
+});
+
+it("localizes Store image links and fallback text without changing destinations", () => {
+  storePolicy.linkRemoteMarkdownImages = true;
+  const { result } = renderMarkdownSource(
+    "![Chart](https://images.example.test/open.png) ![](https://images.example.test/plain.png) ![](http://images.example.test/blocked.png)",
+    {},
+    undefined,
+    "ja",
+  );
+  expect(result.current.markdown).toBe(
+    "[外部画像を開く：Chart](<https://images.example.test/open.png>) [外部画像を開く](<https://images.example.test/plain.png>) 外部画像",
+  );
+});
+
+it("keeps direct remote image rendering in standard clients", async () => {
+  const getSize = vi.spyOn(Image, "getSize").mockImplementation((_uri, success) => {
+    success(16, 16);
+  });
+  const url = "https://images.example.test/standard.png";
+  const { result } = renderMarkdownSource(`![Remote](${url})`, {});
+  await waitFor(() => expect(result.current.markdown).toBe(`![Remote](${url})`));
+  expect(getSize).toHaveBeenCalledExactlyOnceWith(url, expect.any(Function), expect.any(Function));
 });
 
 it("never calls client.readFile for UNC, remote file URI, or Windows device paths in host Markdown", async () => {

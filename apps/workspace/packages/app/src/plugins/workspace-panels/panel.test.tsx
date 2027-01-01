@@ -15,9 +15,11 @@ import { useSessionStore, type Agent, type WorkspaceDescriptor } from "@/stores/
 import { collectAllTabs, useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { seedSessionHosts, seedSessionWorkspaces } from "@/test/seed-session";
 import { pluginExecutionApprovals } from "../execution-approval";
-import { pluginRegistry } from "../registry";
+import { setupLegacyPluginRegistry } from "@/test/legacy-plugin-registry";
 import { pluginWorkspaceLayoutSource } from "../workspace-layout";
 import { pluginPanelRegistration } from "./panel";
+
+const pluginRegistry = setupLegacyPluginRegistry();
 
 const SERVER_ID = "server-panel-test";
 const WORKSPACE_ID = "workspace-panel-test";

@@ -618,6 +618,9 @@ export const ko: TranslationResources = {
       copied: "복사됨",
     },
     linkActions: {
+      openExternalImage: "외부 이미지 열기",
+      openExternalImageWithAlt: "외부 이미지 열기: {{alt}}",
+      externalImage: "외부 이미지",
       openInPaseo: "Pilsner에서 열기",
       openInDefaultBrowser: "기본 브라우저에서 열기",
       openInExternalApp: "외부 앱에서 열기",

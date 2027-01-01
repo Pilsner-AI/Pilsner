@@ -2,8 +2,10 @@ import appPackage from "../../../package.json";
 import { describe, expect, it, vi } from "vitest";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { pluginExecutionApprovals } from "../execution-approval";
-import { pluginRegistry } from "../registry";
+import { setupLegacyPluginRegistry } from "@/test/legacy-plugin-registry";
 import { panelTargetSupportsHost, resolvePluginPanelOpenLocation } from "./locations";
+
+const pluginRegistry = setupLegacyPluginRegistry();
 
 const audio = { play: async () => 0 };
 

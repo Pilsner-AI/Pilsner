@@ -8,6 +8,8 @@ import {
   type PluginListing,
 } from "@getpaseo/protocol/plugin-registry";
 
+import { clientPluginExecutionAvailable } from "../client-execution";
+
 export type DirectorySort = "popular" | "recent" | "name";
 export const ALL_CATEGORIES = "all";
 
@@ -43,6 +45,7 @@ export function listingSource(listing: PluginListing): string {
 
 /** Image media in display order for `language`, falling back to default images when localized media is video-only. */
 export function listingImages(listing: PluginListing, language: string): string[] {
+  if (!clientPluginExecutionAvailable) return [];
   const media = pluginLocalizedMedia(listing, language);
   const images = media.filter((url) => pluginMediaKind(url) === "image");
   if (images.length > 0 || media === listing.media) return images;
@@ -51,6 +54,7 @@ export function listingImages(listing: PluginListing, language: string): string[
 
 /** First image URL for a card thumbnail in `language`, falling back to default media if localized media is video-only. */
 export function listingFirstImage(listing: PluginListing, language: string): string | undefined {
+  if (!clientPluginExecutionAvailable) return undefined;
   return pluginFirstMediaImage({ plugin: listing, locale: language });
 }
 

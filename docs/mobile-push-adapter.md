@@ -34,6 +34,38 @@ and an adapter authorized to send for that same Firebase project. If
 permission alone cannot enable them. Open **Needs you** to review
 activity in the app.
 
+## Match the adapter to the installed build
+
+Use **Adapter setup > Open setup guide** in the host's Mobile notifications
+settings to find the adapter instructions. The app changes the daemon's
+delivery method; it does not install or start the adapter or provision
+sending access. The adapter is an optional tool built from source on Unix.
+Keep the adapter profile and any sending credentials on the host, outside
+Pilsner's configuration.
+
+- **Publisher build:** The Android package uses the publisher's Firebase
+  project. Your own Firebase project cannot send to that installation.
+  Delivery needs sender authorization for the publisher's project; the
+  bundled client configuration and Play signing certificate do not grant it.
+  For an Apple distribution, delivery similarly needs an APNs sender
+  authorized for that exact app's bundle ID and environment. Do not ask for
+  the publisher's private keys. If there is no authorized sender for your
+  deployment, use **Needs you** in the app or use an operator-built app.
+- **Operator build:** Build and sign the Android app with your own Firebase
+  client configuration. Match the adapter's `fcm.project_id` to the project
+  ID in that build and authorize its service account to send to that project.
+  For your own Apple build, use a sender authorized for its bundle ID, set
+  `apns.topic` to that ID, and use `sandbox` for a development entitlement or
+  `production` for a production entitlement.
+
+A successful device registration does not check sender authorization. In
+**Host delivery: last 24 hours**, a provider refusal may mean a credential
+or project mismatch. An Apple provider rejection may mean the topic or
+environment does not match. Compare the installed build's configuration
+with the adapter's settings before retrying. The status does not expose
+tokens or provider response text, and a provider acceptance does not prove
+the phone displayed the notification.
+
 On the phone, **Settings > Notifications > Workflow reviews** is off by
 default. Turn it on for Swarm approvals, evidence requests and Research
 results awaiting Keep or Discard. Only a mobile owner connection with

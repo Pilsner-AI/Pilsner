@@ -4,6 +4,7 @@ import { hostSupportsFeature } from "@/runtime/host-features";
 import { isHostRuntimeConnected, type HostRuntimeSnapshot } from "@/runtime/host-runtime";
 import type { DaemonServerInfo } from "@/stores/session-store";
 import { syncPluginCatalog } from "./catalog-sync-model";
+import { clientPluginExecutionAvailable } from "./client-execution";
 import type { PluginExecutionApprovals } from "./execution-approval/store";
 import type { PluginRegistry } from "./registry";
 import { createHostServerChannel, type ServerChannel } from "./server-channel";
@@ -71,6 +72,7 @@ function sameHostSyncInput(left: HostSyncInput, right: HostSyncInput): boolean {
  * root tree remounts, and transient DaemonClient failovers/swaps never dispose active plugins.
  */
 export function startPluginCatalogSync(deps: PluginCatalogSyncDeps): () => void {
+  if (!clientPluginExecutionAvailable) return () => undefined;
   const existingStop = activeSyncsByRegistry.get(deps.registry);
   if (existingStop) {
     return existingStop;

@@ -11,8 +11,11 @@ function supportsDebugWorker(rustTarget) {
 }
 
 async function afterPack(context) {
+  await stageDebugWorker(context);
   packageEnterprise(context);
-  const { appOutDir, electronPlatformName, arch, packager } = context;
+}
+
+async function stageDebugWorker({ appOutDir, electronPlatformName, arch, packager }) {
   if (electronPlatformName !== "linux" || arch !== electronX64) return;
   const source = join(packager.projectDir, "resources", "bin", helper);
   const entry = await lstat(source).catch(error => {

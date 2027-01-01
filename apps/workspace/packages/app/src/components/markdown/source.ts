@@ -219,6 +219,7 @@ export function prepareMarkdownSource(
   workspaceRoot?: string,
   options: {
     supportsSvg?: boolean;
+    linkRemoteImages?: { open(escapedAlt: string): string; fallback: string };
     commandNames?: ReadonlySet<string>;
     /** Regex source for forge references such as `#12`; see `@/git/forge-shorthand`. */
     forgeReferencePattern?: string;
@@ -280,8 +281,24 @@ export function prepareMarkdownSource(
     node: Extract<Nodes, { type: "image" | "imageReference" }>,
     start: number,
     end: number,
+    insideLink: boolean,
   ) {
     const target = node.type === "image" ? node : definitions.get(node.identifier);
+    if (options.linkRemoteImages && target && /^https?:/i.test(target.url)) {
+      const safe = pluginOverviewUrl(target.url);
+      const alt = escapeMarkdownText(node.alt ?? "");
+      // Make the network request an explicit link action, before image decoding or rendering.
+      const destination = safe
+        ?.replace(/&/g, "&amp;")
+        .replace(/</g, "%3C")
+        .replace(/>/g, "%3E")
+        .replace(/\|/g, "%7C");
+      const text = destination && !insideLink
+        ? `[${options.linkRemoteImages.open(alt)}](<${destination}>)`
+        : alt || options.linkRemoteImages.fallback;
+      edits.push({ start, end, text });
+      return;
+    }
     if (
       (httpsOnly && !pluginOverviewUrl(target?.url)) ||
       (target &&
@@ -385,7 +402,7 @@ export function prepareMarkdownSource(
     );
     if (text !== slice) edits.push({ start, end, text });
   }
-  function visit(node: Nodes, previous?: Nodes) {
+  function visit(node: Nodes, previous?: Nodes, insideLink = false) {
     const position = node.position;
     if (position?.start.offset !== undefined && position.end.offset !== undefined) {
       const start = position.start.offset;
@@ -403,13 +420,15 @@ export function prepareMarkdownSource(
       }
       if (node.type === "tableRow") adaptTableRow(start, end);
       if (node.type === "image" || node.type === "imageReference") {
-        if (!isOffsetInRanges(start, mathRanges)) collectImage(node, start, end);
+        if (!isOffsetInRanges(start, mathRanges)) collectImage(node, start, end, insideLink);
         return;
       }
       if (node.type === "text") adaptTextNode(start, end);
     }
     if ("children" in node)
-      node.children.forEach((child, index) => visit(child, node.children[index - 1]));
+      node.children.forEach((child, index) =>
+        visit(child, node.children[index - 1], insideLink || node.type === "link" || node.type === "linkReference"),
+      );
   }
   visit(getTree());
   return {

@@ -185,7 +185,7 @@ refresh_on_reconnect   ok</code></pre>
     </section>
   </div>
   <section data-page="/pricing" hidden class="subpage shell">
-    <header class="page-head"><p class="eyebrow"><span></span> PRICING</p><h1>One app, free to start<span class="period">.</span></h1><p class="intro">Pilsner<sup aria-hidden="true">&trade;</sup> is free for individuals and teams. An Enterprise license unlocks organization controls on enrolled hosts. Everyone uses the same app.</p></header>
+    <header class="page-head"><p class="eyebrow"><span></span> PRICING</p><h1>One app, free to start<span class="period">.</span></h1><p class="intro">Pilsner<sup aria-hidden="true">&trade;</sup> is free for individuals and teams. Use the same download for Enterprise. Enroll your host and apply your organization’s policy to unlock licensed features.</p></header>
     <div class="plans">
       <article class="plan"><p class="index">INCLUDED</p><h2>Pilsner</h2><p class="price">Free</p><p class="note">The complete local workbench for individuals and teams.</p><ul><li>Agents, Swarms, and experiments</li><li>Git worktrees, diffs, and terminals</li><li>Shared workspaces and self-hosted remote access</li></ul><a class="button ghost" href="/download">Open downloads <span>&#8594;</span></a></article>
       <article class="plan featured"><p class="index">OPTIONAL LICENSE</p><h2>Enterprise license</h2>
@@ -225,20 +225,30 @@ refresh_on_reconnect   ok</code></pre>
       </nav>
       <div class="prose">
         <article id="local"><h2>Your first workspace</h2>
-          <p>These examples use the development CLI. Download the public build or <a href="/#workspace">try the Atlas demo</a> in your browser.</p>
-          <p>On the machine with your Git checkout, start the daemon and register your repository. Replace the sample path with its absolute path.</p>
-          <pre><code>pilsner daemon start
-pilsner workspace create /absolute/path/to/atlas
+          <p>Open Pilsner in your web browser, then choose a Git checkout on the host. If you have just downloaded the Linux beta, <a href="#start-linux-host">start the host and set a password</a> first.</p>
+          <ol>
+            <li>Choose <strong>Direct connection</strong>. For a local host, enter <code>127.0.0.1</code>, port <code>7878</code>, and your daemon password, then choose <strong>Connect</strong>. Follow the welcome guide or select <strong>Skip setup</strong>.</li>
+            <li>In <strong>Workspaces</strong>, choose <strong>Add project</strong> and <strong>Existing</strong>. Select your checkout or type its full path on the host, then choose <strong>Open project</strong>.</li>
+            <li>On <strong>New workspace</strong>, keep <strong>Project directory</strong> for an existing checkout. Choose <strong>Create</strong> with the prompt empty to open it without starting an agent. For a separate checkout, see <a href="/guides/parallel-worktrees">working in Git worktrees</a>.</li>
+            <li>Use <strong>Diff</strong> to review changes. To ask an agent a question, first <a href="/providers">set up that provider on the host</a>; then open <strong>Agent</strong> and choose from the available models.</li>
+          </ol>
+          <p>Once the agent is running, learn how to <a href="/guides/queue-and-steer">queue or steer a follow-up</a> or <a href="/guides/resume-a-session">reopen the original conversation after a disconnect</a>.</p>
+          <p>Try the <a href="/#workspace">Atlas browser demo</a> with sample data, or <a href="/download?channel=beta">download the Linux beta</a>.</p>
+          <h3 id="start-linux-host">Linux prerequisite: start the host</h3>
+          <p>Verify and extract the archive first. In a terminal in the extracted directory, run:</p>
+          <pre><code>export PATH="$PWD:$PATH"
+pilsner daemon start --listen 127.0.0.1:7878 --web "$PWD/web"
+pilsner daemon set-password</code></pre>
+          <p>Set a private password at the prompts and open <code>http://127.0.0.1:7878</code> on that machine. Keep the listener local. When you are done, run <code>pilsner daemon stop</code>.</p>
+          <details class="guide-alternative"><summary>Terminal alternative: open a checkout</summary>
+            <pre><code>pilsner workspace create /absolute/path/to/atlas
 pilsner provider ls</code></pre>
-          <p>If Codex is installed and signed in on this host, use that workspace ID to request a first review. Use the returned agent ID to inspect its work.</p>
-          <pre><code>pilsner run --provider codex --workspace WORKSPACE_ID \
-  "Explain how Atlas ranks an exact search result."
-pilsner logs AGENT_ID --tail 20</code></pre>
-          <p>Need a different tool? <a href="/providers">Compare agent controls</a> or <a href="/workflows">try the Atlas walkthrough</a> before starting a second task.</p>
-          <a href="/download">See available downloads &#8594;</a></article>
+            <p>Use the <a href="/guides#cli">CLI tutorials</a> to start or inspect an agent from a terminal.</p>
+          </details>
+        </article>
         <article id="memory"><h2>Workspace memory and compaction.</h2><p>Workspace memory keeps searchable notes with source references. It redacts secrets and stays local unless you explicitly promote an entry to shared scope.</p></article>
         <article id="packages"><h2>Trusted capability packages.</h2><p>Skills declare the capabilities they need. Package resolution uses lockfiles, and workspace policy controls which operations can run.</p></article>
-        <article id="enroll"><h2>Enroll a managed machine.</h2><p>In the management console, open <strong>License and machine setup</strong> and install the signed license and policy for the host. Under <strong>Machine inventory</strong>, choose <strong>Invite machine</strong>. Send the recipient the one-use invitation privately.</p><p>On a provisioned desktop, open <strong>File &gt; Enterprise Setup</strong>, check the organization and machine, then paste the invitation and choose <strong>Activate machine</strong>. Browsers, phones, and the Mac App Store client connect to an enrolled host.</p><details class="guide-alternative"><summary>Terminal alternative: install the signed license</summary><pre><code>pilsner-enterprise --db DB --trust-file TRUST \
+        <article id="enroll"><h2>Enroll a managed machine.</h2><p>In the management console, open <strong>License and machine setup</strong> and install the signed license and policy for the host. Under <strong>Machine inventory</strong>, choose <strong>Invite machine</strong>. Send the recipient the one-use invitation privately.</p><p>On a provisioned desktop, open <strong>File &gt; Enterprise Setup</strong>, check the organization and machine, then paste the invitation and choose <strong>Activate machine</strong>. Browsers, phones, and the Mac App Store client connect to an enrolled host. The iOS, Android, and Mac App Store test apps are remote clients: they connect to a separate host.</p><details class="guide-alternative"><summary>Terminal alternative: install the signed license</summary><pre><code>pilsner-enterprise --db DB --trust-file TRUST \
   install-license ORG pilsner-license.json</code></pre></details></article>
         <article id="policy"><h2>Install a policy lease.</h2><p>A lease belongs to one machine and the current license revision. If a lease is missing or expired while the license is active, managed actions are denied. When a license expires, managed access ends. The local owner must sign in separately for recovery. Renew before expiry and distribute the new license and leases.</p><pre><code>pilsner-enterprise --db DB --trust-file TRUST \
   install-policy ORG MACHINE signed-policy.json</code></pre></article>
@@ -251,10 +261,10 @@ pilsner logs AGENT_ID --tail 20</code></pre>
     </div>
   </section>
   <section data-page="/download" hidden class="subpage shell">
-    <header class="page-head"><p class="eyebrow"><span></span> BUILDS / 04</p><h1>Bring it local<span class="period">.</span></h1><p class="intro">The public beta is available now. Choose a build below, verify its SHA-256 checksum, and run Pilsner<sup aria-hidden="true">&trade;</sup> on the machine where your agents and repositories live. Enterprise customers can download a license from their account.</p></header>
+    <header class="page-head"><p class="eyebrow"><span></span> BUILDS / 04</p><h1>Bring it local<span class="period">.</span></h1><p class="intro">Download the Pilsner<sup aria-hidden="true">&trade;</sup> beta for Linux x86-64 or ARM64. Verify the SHA-256 checksum, then run it on the machine where your agents and repositories live. The iOS, Android, and Mac App Store clients are in testing. Enterprise customers can download a license from their account.</p></header>
     <div class="release-list" id="releases"><p class="inset">The public release catalog is being refreshed.</p></div><!-- service --><a class="button ghost" href="/account">Open billing account <span>&#8594;</span></a><!-- /service -->
     <div class="prose release-help">
-      <article><h2>Before you install.</h2><p>Choose a build for the machine that will run the agents. Have Git, a checkout, and a signed-in coding tool ready there. You can <a href="/#workspace">try the workspace demo</a> without installing anything.</p></article>
+      <article><h2>Before you install.</h2><p>Choose the architecture of the host that runs the agents. On Linux, check it with <code>uname -m</code>: choose x86_64 for Intel or AMD, or ARM64 for aarch64. Both Linux builds require glibc 2.39 or newer. The x86-64 build also needs the OpenSSL 3 runtime for its Hub executable. Have Git and a checkout ready. Sign in to a supported coding tool on that host if you want to run an agent. You can <a href="/#workspace">try the workspace demo</a> without installing anything.</p></article>
       <article><h2>Verify a download.</h2><p>When a build is available, compare the full SHA-256 value beside the download with the result for your local file. Replace <code>FILENAME</code> with the path to the package.</p>
         <pre><code># Linux
 sha256sum FILENAME
@@ -262,7 +272,12 @@ sha256sum FILENAME
 shasum -a 256 FILENAME
 # Windows PowerShell
 Get-FileHash FILENAME -Algorithm SHA256</code></pre>
-        <p>If the values differ, discard the file and check the release entry before trying again. Once installed, <a href="/docs#local">start a local workspace</a>.</p>
+        <p>Use the checksum for the exact filename shown in the catalog. The linked GitHub release may also provide separate checksum files.</p>
+        <p>If the values differ, discard the file and check the release entry before trying again.</p>
+      </article>
+      <article><h2>Extract the archive.</h2><p>From the directory containing the verified Linux archive, replace <code>FILENAME</code> with its name:</p>
+        <pre><code>tar -xzf FILENAME</code></pre>
+        <p>Open the extracted folder and keep the executables next to <code>web/</code>. Follow <a href="/docs#local">the browser and first workspace setup</a>, or read <code>START-HERE.txt</code> in the archive for upgrade and rollback instructions.</p>
       </article>
     </div>
   </section>
