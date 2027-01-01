@@ -6,7 +6,7 @@ Choose a target from the same source checkout:
 | --- | --- | --- |
 | `direct` | Developer ID signed `app.pilsner.desktop` DMG and ZIP | Bundles the Rust CLI, local daemon bridge, terminal worker, automation, and client addon |
 | `direct-smoke` | Local ad hoc signed direct application | Same bundled host |
-| `store-smoke` | Local ad hoc signed `app.pilsner.mac` application using regular Electron | Connects to a separately installed host |
+| `store-smoke` | Local ad hoc signed `app.pilsner.mobile` application using regular Electron | Connects to a separately installed host |
 | `mas-dev` | Development signed App Sandbox application using Electron MAS | Connects to a separately installed host |
 | `mas` | Signed installer for App Store Connect using Electron MAS | Connects to a separately installed host |
 
@@ -112,9 +112,15 @@ before advertising the feature as qualified.
 
 ## App Sandbox and signing
 
-Use `app.pilsner.mac` for the sandboxed macOS app in App Store Connect.
-Both Mac builds display **Pilsner**. Separate identifiers and local profiles
-let the client and the full desktop app coexist without sharing credentials.
+In App Store Connect, open **Apps > Pilsner** and select **macOS** under
+the existing iOS app. For initial setup, choose **Add Platform > macOS**.
+Both Store clients use the same product name and bundle ID
+(`app.pilsner.mobile`). Each platform has its own signed binary, provisioning
+profile and review information. Use a Mac App Store Connect distribution
+profile for that explicit App ID, never the iOS profile.
+
+The direct Mac app still uses `app.pilsner.desktop`. Both Mac builds display
+**Pilsner** and use separate local profiles and credentials.
 Install signing identities in a temporary keychain and set
 `PILSNER_MAC_PROVISIONING_PROFILE` to an absolute path outside Git. Set
 `PILSNER_MAC_BUILD_NUMBER` to the reserved positive build number for an

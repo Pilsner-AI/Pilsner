@@ -127,6 +127,22 @@ it("follows system rotation on Android", async () => {
   expect(activity.$["android:screenOrientation"]).toBe("unspecified");
 }, 30_000);
 
+it("shares one App Store record across iPhone, iPad and the Mac Store client", async () => {
+  const previous = process.env.APP_VARIANT;
+  try {
+    process.env.APP_VARIANT = "production";
+    const { exp } = await getPrebuildConfigAsync(__dirname, { platforms: ["ios"] });
+    const mac = require("../../../desktop/macos/electron-builder.store.json");
+    expect(exp.ios.bundleIdentifier).toBe("app.pilsner.mobile");
+    expect(exp.ios.supportsTablet).toBe(true);
+    expect(mac.appId).toBe(exp.ios.bundleIdentifier);
+    expect(mac.productName).toBe(exp.name);
+  } finally {
+    if (previous === undefined) delete process.env.APP_VARIANT;
+    else process.env.APP_VARIANT = previous;
+  }
+}, 30_000);
+
 it("preserves local host access and all orientations on iPhone and iPad", async () => {
   const { mkdtemp, rm } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
