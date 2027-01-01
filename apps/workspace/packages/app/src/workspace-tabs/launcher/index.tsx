@@ -14,6 +14,8 @@ import SquareTerminal from "lucide-react-native/icons/square-terminal";
 import invariant from "tiny-invariant";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
+import { canEditHostSettings } from "@/hooks/host-settings-access";
+import { useHostRuntimeSnapshot } from "@/runtime/host-runtime";
 import { pluginIconComponent } from "@/plugins/icons";
 import { useInstalledPlugins } from "@/plugins/registry";
 import type { InstalledPlugin } from "@/plugins/types";
@@ -110,6 +112,7 @@ export function useWorkspaceTabLaunchCatalog(input: {
   const launcher = useContext(NewTabLauncherContext);
   invariant(launcher, "NewTabLauncherProvider is required");
   const { config } = useDaemonConfig(serverId);
+  const canEditProfiles = canEditHostSettings(useHostRuntimeSnapshot(serverId), serverId);
   const plugins = useInstalledPlugins();
   const isCompact = useIsCompactFormFactor();
 
@@ -224,11 +227,13 @@ export function useWorkspaceTabLaunchCatalog(input: {
           panelKind: "terminal",
           launch: launchSelection({ kind: "terminal", profile }),
         })),
-        accessory: {
-          id: "edit-terminal-profiles",
-          label: t("workspace.tabs.actions.editTerminalProfiles"),
-          run: editTerminalProfiles,
-        },
+        ...(canEditProfiles ? {
+          accessory: {
+            id: "edit-terminal-profiles",
+            label: t("workspace.tabs.actions.editTerminalProfiles"),
+            run: editTerminalProfiles,
+          },
+        } : {}),
       });
     }
     if (surface !== "menu") return groups;
@@ -239,6 +244,7 @@ export function useWorkspaceTabLaunchCatalog(input: {
       return items.length > 0 ? [{ ...group, items }] : [];
     });
   }, [
+    canEditProfiles,
     config?.terminalProfiles,
     editTerminalProfiles,
     isCompact,
