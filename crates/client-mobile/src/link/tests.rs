@@ -157,6 +157,16 @@ fn review_then_pair_and_read_through_real_relay() {
                     Operation::Experiment{request} => {
                         assert_eq!(ctx.scope,Scope::Interact);
                         assert!(grant.load(Ordering::SeqCst));
+                        if request["type"] == "workspace.experiment.decision.request" {
+                            if request["requestId"] == "refuse" {
+                                return Err(std::io::Error::other("private fixture refusal").into());
+                            }
+                            // A reply that cannot be correlated is not a confirmed outcome.
+                            return Ok(json!({"type":"session","message":{
+                                "type":"workspace.experiment.decision.response",
+                                "payload":{"requestId":"other-id"}
+                            }}));
+                        }
                         assert_eq!(request["type"], "workspace.experiment.list.request");
                         json!({"type":"session","message":{"type":"workspace.experiment.list.response","payload":{
                             "requestId":request["requestId"],"workspaceId":request["workspaceId"],"experiments":[]
@@ -197,6 +207,9 @@ fn review_then_pair_and_read_through_real_relay() {
                     Operation::QueuePrompt{id,message_id,..} => {
                         assert_eq!(ctx.scope,Scope::Interact);
                         counter.fetch_add(1,Ordering::SeqCst);
+                        if message_id == "host-error" {
+                            return Err(std::io::Error::other("private fixture error after recording a send").into());
+                        }
                         if message_id=="lost" { json!({"accepted":true}) } else {
                             json!({"agentId":id,"messageId":message_id,"accepted":true,"activeTurnBehavior":"queue"})
                         }
@@ -253,6 +266,15 @@ fn review_then_pair_and_read_through_real_relay() {
             )
         };
         let list = "workspace.experiment.list.request";
+        let decide = |request_id| {
+            call(
+                &dir,
+                json!({"op":"research","registrationId":id,"request":{
+                    "type":"workspace.experiment.decision.request","requestId":request_id,
+                    "runId":"run_one","decision":"discard","reason":"synthetic reason","idempotencyKey":"fixture"
+                }}),
+            )
+        };
         let memory = || {
             call(
                 &dir,
@@ -294,6 +316,8 @@ fn review_then_pair_and_read_through_real_relay() {
                 research(list)["result"]["payload"]["experiments"],
                 json!([])
             );
+            assert_eq!(decide("refuse"), json!({"ok":false,"error":HOST_ERROR}));
+            assert_eq!(decide("wrong-id"), json!({"ok":false,"error":UNCERTAIN}));
         } else {
             assert_eq!(memory()["error"], UNAVAILABLE);
             assert_eq!(packages()["error"], UNAVAILABLE);
@@ -387,7 +411,8 @@ fn review_then_pair_and_read_through_real_relay() {
         if scope == Scope::Interact {
             assert_eq!(queue("sample")["result"]["accepted"], true);
             assert_eq!(queue("lost")["error"], "uncertain");
-            assert_eq!(calls.load(Ordering::SeqCst), 2);
+            assert_eq!(queue("host-error"), json!({"ok":false,"error":"hostError"}));
+            assert_eq!(calls.load(Ordering::SeqCst), 3);
         } else {
             assert_eq!(queue("refused")["error"], "unavailable");
             assert_eq!(calls.load(Ordering::SeqCst), 0);

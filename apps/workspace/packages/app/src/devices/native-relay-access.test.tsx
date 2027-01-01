@@ -248,6 +248,26 @@ async function sendPrompt() {
   await act(async () => click(`${queueKey}.send`));
 }
 
+test("host queue errors preserve the draft and reuse the message ID on explicit retry", async () => {
+  const conversation = await openConversation({ queue: () => ({ ok: false, error: "hostError" }) });
+  await sendPrompt();
+  expect(screen.getByText(`${queueKey}.hostError`)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: `${relayKey}.retryQueue` })).toBeNull();
+  const draft = screen.getByRole<HTMLInputElement>("textbox", { name: `${queueKey}.label` });
+  expect(draft.value).toBe("Follow-up");
+  await act(async () => click(`${relayKey}.refresh`));
+  await tick(60_000);
+  expect(conversation.reads()).toHaveLength(2);
+  const [original] = conversation.writes();
+  expect(conversation.writes()).toHaveLength(1);
+  expect(draft.value).toBe("Follow-up");
+  await act(async () => click(`${queueKey}.send`));
+  expect(conversation.writes()).toEqual([original, original]);
+  input(`${queueKey}.label`, "An edited draft");
+  await act(async () => click(`${queueKey}.send`));
+  expect(conversation.writes()[2]?.messageId).not.toBe(original?.messageId);
+});
+
 test("refreshes the same tail until a delayed answer, preserving a new draft", async () => {
   let reads = 0;
   const userLine = { role: "user", text: "Follow-up" } satisfies RelayLine;

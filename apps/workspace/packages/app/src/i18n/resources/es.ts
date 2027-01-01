@@ -2403,6 +2403,7 @@ export const es: TranslationResources = {
           pending: "Poniendo en cola…",
           accepted: "Mensaje en cola.",
           uncertain: "No se pudo confirmar que el mensaje esté en cola. Inténtalo de nuevo para reenviar el mismo mensaje.",
+          hostError: "El host informó de un error al poner el mensaje en cola. Actualiza la conversación antes de volver a intentarlo.",
           tooLong: "Introduce un mensaje de hasta 12 KiB.",
         },
       },

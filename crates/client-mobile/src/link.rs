@@ -1,6 +1,6 @@
 //! Device-local host links. Only the native adapter supplies the private directory.
 use pilsner_host_links::{
-    LinkClient, Operation, PairingReview, RegistrationSummary, Registry, Scope,
+    LinkClient, Operation, OperationRefused, PairingReview, RegistrationSummary, Registry, Scope,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -21,6 +21,7 @@ const REVIEW_TTL: Duration = Duration::from_secs(120);
 const INVALID: &str = "invalid";
 const UNAVAILABLE: &str = "unavailable";
 const UNCERTAIN: &str = "uncertain";
+const HOST_ERROR: &str = "hostError";
 type Result<T> = std::result::Result<T, &'static str>;
 
 #[derive(Deserialize)]
@@ -297,6 +298,7 @@ async fn workspace_operation(
         .ok_or(INVALID)?
         .to_owned();
     let write = research_write(&request) || swarm_write(&request);
+    let decision = !swarm && kind == "workspace.experiment.decision.request";
     let needs_retry = swarm && request["action"] == "retry";
     let needs_dispatch = swarm && kind == "workspace.swarm.node.request";
     let needs_run_creation = swarm && request["action"] == "run";
@@ -324,7 +326,14 @@ async fn workspace_operation(
         return Err(UNAVAILABLE);
     }
     let failure = if write { UNCERTAIN } else { UNAVAILABLE };
-    let mut result = link.request(op).await.map_err(|_| failure)?;
+    let mut result = link.request(op).await.map_err(|error| {
+        // A negative reply confirms the host reported an error, not that a write rolled back.
+        if decision && error.is::<OperationRefused>() {
+            HOST_ERROR
+        } else {
+            failure
+        }
+    })?;
     let message = result.pointer_mut("/message").ok_or(failure)?.take();
     if result["type"] != "session"
         || message["type"] != response
@@ -610,7 +619,14 @@ async fn dispatch(directory: &Path, request: Request) -> Result<Value> {
             if !can_queue(&link, &status) {
                 return Err(UNAVAILABLE);
             }
-            let result = link.request(op).await.map_err(|_| UNCERTAIN)?;
+            let result = link.request(op).await.map_err(|error| {
+                // A correlated host failure does not undo an earlier admission.
+                if error.is::<OperationRefused>() {
+                    HOST_ERROR
+                } else {
+                    UNCERTAIN
+                }
+            })?;
             if result != expected {
                 return Err(UNCERTAIN);
             }

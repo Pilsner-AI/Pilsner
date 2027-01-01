@@ -5,6 +5,14 @@ from route import PRIVATE, everything, select
 
 
 class Routing(unittest.TestCase):
+    def test_push_adapter_and_delivery_journeys_run_in_core(self):
+        for path in ("tools/mobile-push-adapter/src/service.rs", "tools/mobile-push-adapter/Cargo.lock",
+                     "tests/mobile_push_adapter_journey.py", "tests/mobile_push_fcm_journey.py"):
+            with self.subTest(path=path):
+                selected = select([path])
+                self.assertTrue(selected["core"] and selected["export"])
+                self.assertFalse(selected["web"] or selected["private"])
+
     def test_core_changes_check_public_and_dependent_managed_host(self):
         self.assertEqual(select(["crates/daemon/src/lib.rs"]), {
             "core": True, "web": True, "export": True, "packages": False,

@@ -29,6 +29,8 @@ def select(paths):
                 "crates/cli/src/main.rs", "crates/hub/src/main.rs", "crates/relay/src/main.rs",
             }:
                 enable("packages")
+        elif path.startswith("tools/mobile-push-adapter/"):
+            enable("core", "export")
         elif path.startswith("tests/"):
             enable("core", "export")
             if path.startswith("tests/sdk_") or path in {

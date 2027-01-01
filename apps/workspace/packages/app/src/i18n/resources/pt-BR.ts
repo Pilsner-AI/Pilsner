@@ -2386,6 +2386,7 @@ export const ptBR: TranslationResources = {
           pending: "Colocando na fila…",
           accepted: "Mensagem na fila.",
           uncertain: "Não foi possível confirmar que a mensagem entrou na fila. Tente novamente para reenviar a mesma mensagem.",
+          hostError: "O host informou um erro ao colocar a mensagem na fila. Atualize a conversa antes de tentar novamente.",
           tooLong: "Digite uma mensagem de até 12 KiB.",
         },
       },

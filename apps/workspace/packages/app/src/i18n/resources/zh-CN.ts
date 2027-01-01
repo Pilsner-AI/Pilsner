@@ -2324,6 +2324,7 @@ export const zhCN: TranslationResources = {
           pending: "正在加入队列…",
           accepted: "消息已加入队列。",
           uncertain: "无法确认消息是否已加入队列。重试将重新发送同一条消息。",
+          hostError: "主机报告将消息加入队列时出错。请先刷新对话，再重试。",
           tooLong: "请输入不超过 12 KiB 的消息。",
         },
       },

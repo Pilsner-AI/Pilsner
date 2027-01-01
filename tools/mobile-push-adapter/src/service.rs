@@ -273,6 +273,20 @@ impl Drop for Endpoint {
 
 pub(crate) async fn serve(endpoint: &Endpoint, providers: Providers) -> Result<(), &'static str> {
     let providers = Arc::new(providers);
+    serve_with(endpoint, move |token| {
+        let providers = providers.clone();
+        async move { providers.send(&token).await }
+    })
+    .await
+}
+
+pub(crate) async fn serve_with<F>(
+    endpoint: &Endpoint,
+    provider: impl Fn(Zeroizing<String>) -> F + Clone + Send + 'static,
+) -> Result<(), &'static str>
+where
+    F: Future<Output = Outcome> + Send + 'static,
+{
     let receipts = Arc::new(Receipts::default());
     let capacity = Arc::new(Semaphore::new(MAX_CLIENTS));
     loop {
@@ -284,13 +298,10 @@ pub(crate) async fn serve(endpoint: &Endpoint, providers: Providers) -> Result<(
         let Ok(permit) = capacity.clone().try_acquire_owned() else {
             continue;
         };
-        let (receipts, providers) = (receipts.clone(), providers.clone());
+        let (receipts, provider) = (receipts.clone(), provider.clone());
         tokio::spawn(async move {
             let _permit = permit;
-            handle(socket, &receipts, |token| async move {
-                providers.send(&token).await
-            })
-            .await;
+            handle(socket, &receipts, provider).await;
         });
     }
 }
