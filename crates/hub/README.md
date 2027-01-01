@@ -631,7 +631,14 @@ Without a catalog the provider lists are empty.
 
 For native GitHub intake, set `PILSNER_HUB_GITHUB_ORG` and
 `PILSNER_HUB_GITHUB_SECRET` and configure the sender at
-`POST /integrations/github/events`. Optional `PILSNER_HUB_GITHUB_CONNECTION`
+`POST /integrations/github/events`. In the repository's **Settings > Webhooks**,
+choose **Add webhook**, enter the HTTPS endpoint and the matching secret,
+and select only the events your triggers use. Both **application/json** and
+**application/x-www-form-urlencoded** are supported. Check **Recent Deliveries**
+for an accepted ping. A ping creates no run; send a matching event and
+check **Activity > Runs** to verify your trigger.
+
+Optional `PILSNER_HUB_GITHUB_CONNECTION`
 specifies the rule connection slug (default `github`). The signed body and
 delivery are checked before mapping issues, PRs, comments, labels, and pushes.
 Hub also accepts signed native requests from these providers:

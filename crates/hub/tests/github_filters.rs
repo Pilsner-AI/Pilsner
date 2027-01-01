@@ -1,7 +1,7 @@
 use axum::{
     Router,
     body::{Body, to_bytes},
-    http::{Request, StatusCode},
+    http::{Request, StatusCode, header},
 };
 use hmac::{Hmac, KeyInit, Mac};
 use pilsner_hub::{
@@ -22,13 +22,23 @@ fn yaml(source: &str, filters: &str) -> String {
 }
 
 async fn signed(app: &Router, kind: &str, delivery: &str, raw: Value) -> Value {
-    let body = raw.to_string();
+    signed_payload(app, kind, delivery, "application/json", &raw.to_string()).await
+}
+
+async fn signed_payload(
+    app: &Router,
+    kind: &str,
+    delivery: &str,
+    content_type: &str,
+    body: &str,
+) -> Value {
     let mut mac = Hmac::<sha2::Sha256>::new_from_slice(SIGNING).unwrap();
     mac.update(body.as_bytes());
     let response = app
         .clone()
         .oneshot(
             Request::post("/integrations/github/events")
+                .header(header::CONTENT_TYPE, content_type)
                 .header("x-github-event", kind)
                 .header("x-github-delivery", delivery)
                 .header(
@@ -38,7 +48,7 @@ async fn signed(app: &Router, kind: &str, delivery: &str, raw: Value) -> Value {
                         base16ct::lower::encode_string(&mac.finalize().into_bytes())
                     ),
                 )
-                .body(Body::from(body))
+                .body(Body::from(body.to_owned()))
                 .unwrap(),
         )
         .await
@@ -67,6 +77,63 @@ fn association_filters_validate_the_event_and_git_hub_enum() {
         )
         .is_ok()
     );
+}
+
+#[tokio::test]
+async fn repository_webhook_ping_and_issue_support_the_default_form_encoding() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(&temp.path().join("hub.sqlite"), BOOTSTRAP).unwrap();
+    store.create_org("demo", "Demo").unwrap();
+    store
+        .save_trigger(
+            "demo",
+            "review",
+            &yaml(
+                "github.issue_created",
+                "{from_users: [fixture], repo: fixtures/project}",
+            ),
+            Some(0),
+        )
+        .unwrap();
+    let app = router(AppState {
+        store: store.clone(),
+        integration: Some(GitHubIngress {
+            org: "demo".into(),
+            connection: "github".into(),
+            secret: SIGNING.into(),
+        }),
+    });
+    let ping = json!({"zen":"Keep+small","hook_id":42,"hook":{"type":"Repository","id":42}});
+    assert_eq!(
+        signed(&app, "ping", "json-ping", ping).await,
+        json!({"ignored":true})
+    );
+    let form = "application/x-www-form-urlencoded; charset=UTF-8";
+    assert_eq!(
+        signed_payload(&app, "ping", "form-ping", form,
+                       "payload=%7B%22zen%22%3A%22Keep%2Bsmall%22%2C%22hook_id%22%3A42%2C%22hook%22%3A%7B%22type%22%3A%22Repository%22%2C%22id%22%3A42%7D%7D").await,
+        json!({"ignored":true})
+    );
+    assert!(store.activity("demo", 20, 0, None).unwrap().runs.is_empty());
+    let body = concat!(
+        "payload=%7B%22action%22%3A%22opened%22%2C%22repository%22%3A%7B%22full_name%22%3A%22",
+        "fixtures%2Fproject%22%7D%2C%22issue%22%3A%7B%22number%22%3A42%2C%22title%22%3A%22",
+        "One+%2B+two%22%7D%2C%22sender%22%3A%7B%22login%22%3A%22fixture%22%7D%7D"
+    );
+    let accepted = signed_payload(&app, "issues", "form-issue", form, body).await;
+    assert_eq!(accepted["run_ids"].as_array().unwrap().len(), 1);
+    let db = rusqlite::Connection::open(temp.path().join("hub.sqlite")).unwrap();
+    let title: String = db
+        .query_row(
+            "SELECT json_extract(request, '$.body') FROM receipts WHERE id=?1",
+            [accepted["receipt_id"].as_str().unwrap()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(title, "One + two\n");
+    let replay = signed_payload(&app, "issues", "form-issue", form, body).await;
+    assert_eq!(accepted["receipt_id"], replay["receipt_id"]);
+    assert_eq!(store.activity("demo", 20, 0, None).unwrap().runs.len(), 1);
 }
 
 #[tokio::test]
