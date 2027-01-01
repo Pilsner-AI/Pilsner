@@ -1353,6 +1353,28 @@ async fn script() -> impl IntoResponse {
     )
 }
 
+// GitHub signs the original request, including the form wrapper. Decode only
+// after verification so the two delivery formats use the same admission path.
+fn github_payload(headers: &HeaderMap, body: &[u8]) -> Result<Value, Fault> {
+    #[derive(Deserialize)]
+    struct Envelope {
+        payload: String,
+    }
+    let media_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(';').next())
+        .unwrap_or_default()
+        .trim();
+    let invalid = || Fault::Invalid("invalid GitHub payload".into());
+    if media_type.eq_ignore_ascii_case("application/x-www-form-urlencoded") {
+        let form: Envelope = serde_urlencoded::from_bytes(body).map_err(|_| invalid())?;
+        serde_json::from_str(&form.payload).map_err(|_| invalid())
+    } else {
+        serde_json::from_slice(body).map_err(|_| invalid())
+    }
+}
+
 async fn github_event(
     State(s): State<AppState>,
     h: HeaderMap,
@@ -1380,8 +1402,7 @@ async fn github_event(
             .get("x-github-delivery")
             .and_then(|v| v.to_str().ok())
             .ok_or_else(|| Fault::Invalid("missing GitHub delivery identifier".into()))?;
-        let raw: Value = serde_json::from_slice(&body)
-            .map_err(|_| Fault::Invalid("invalid GitHub payload".into()))?;
+        let raw = github_payload(&h, &body)?;
         // A reply from the configured GitHub App must never trigger another run.
         if kind == "issue_comment"
             && (raw["sender"]["type"] == "Bot"

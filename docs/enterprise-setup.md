@@ -87,7 +87,8 @@ ordinary workspace to managed mode.
 ## Enroll a machine
 
 Use these steps in the full desktop app. The Mac App Store, iOS and
-Android clients connect to hosts that have already been enrolled.
+Android test clients connect to hosts that have already been enrolled. If
+you downloaded the public Linux archive, [use the Linux enrollment steps](#enroll-from-the-linux-archive).
 
 1. **Administrator:** Assign the machine ID through your issuer. In the
    management console's **License and machine setup** panel, install the

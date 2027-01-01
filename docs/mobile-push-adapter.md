@@ -21,9 +21,18 @@ option appears only on hosts that support receipts.
 The equivalent saved configuration sets `mobilePushDelivery` to a boolean
 and `mobilePushTransport` to `socket` or `socketReceipts`. If a previous release was configured
 for Expo, delivery stays off until the owner switches to the local adapter.
-Reconnect the updated mobile app and allow notifications on the device.
+Reconnect the updated mobile app and open **Settings > Notifications**.
+Under **Mobile delivery on this device**, allow notifications or open the
+device settings if permission was blocked. If a host did not confirm
+removal of an old registration, reconnect it and choose **Retry removal**.
 Legacy registrations can be revoked but are never forwarded.
 Managed and routed registrations remain unsupported.
+
+Android background alerts require an app build with Firebase configuration
+and an adapter authorized to send for that same Firebase project. If
+**Android push setup** reports that background alerts are unavailable,
+permission alone cannot enable them. Open **Needs you** to review
+activity in the app.
 
 On the phone, **Settings > Notifications > Workflow reviews** is off by
 default. Turn it on for Swarm approvals, evidence requests and Research

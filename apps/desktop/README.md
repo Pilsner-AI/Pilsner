@@ -10,16 +10,20 @@ Existing saved connections keep their settings.
 
 ## Use a passkey on a website
 
-In the desktop **Browser**, use a local tab and open the site's HTTPS
-address. Choose the site's passkey sign-in option. Check the site name
+In the full desktop app's **Browser**, use a local tab and open the site's
+HTTPS address. The browser pane and a compatible authenticator must both
+be available. Choose the site's passkey sign-in option. Check the site name
 in the account chooser, then select your account and follow the
 authenticator prompt. Cancel returns you to the site without choosing a
 credential.
 
 If your passkey is only available in another browser, choose **Open site
 in system browser**. This opens the site's origin without copying a private
-link, a sign-in token or the tab's session. Sign in again there. The
-desktop browser pane is separate from the web and mobile clients.
+link, a sign-in token or the tab's session. Sign in again there. This is also the fallback when the native provider is unavailable.
+[Touch ID](macos/README.md#build-and-check-on-a-mac) requires a signed direct
+Mac build with the matching entitlement and Touch ID hardware. It does not
+sync passkeys with iCloud Keychain. The Mac App Store client does not
+include the desktop browser pane.
 
 ## Build from source
 
@@ -61,7 +65,9 @@ By default the packaged app starts or attaches to the loopback daemon in
 `PILSNER_HOME` (normally `~/.pilsner`). Closing the desktop leaves it running.
 Use `pilsner daemon stop` with the same home to stop it. Set
 `PILSNER_DESKTOP_LOCAL=0` for a client-only window. The shell has no update
-feed. Native macOS and Windows builds have not been qualified.
+feed. The public Linux beta contains the host and browser workspace. The
+Mac App Store client is in testing; a signed and notarized direct Mac
+release and a qualified Windows installer are separate from that beta.
 
 The bundled renderer requests a new one-use ticket for each connection.
 Its stable `pilsner-app://workspace/` origin preserves browser storage across
@@ -104,8 +110,9 @@ node apps/desktop/scripts/test-engine.cjs \
 
 The [Expo mobile app](../mobile/README.md) uses the same Rust client engine
 through a C interface, with JNI on Android and a Swift module on iOS. The C
-and JNI layers have host tests; mobile builds and devices have not been
-qualified.
+and JNI layers have host tests. The iOS and Android clients remain in
+testing; the [mobile guide](../mobile/README.md) covers host connection
+and local builds.
 
 With the engine and web export built, run the Linux launch check from
 the repository root in a disposable profile:

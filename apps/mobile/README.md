@@ -1,15 +1,20 @@
 # Pilsner mobile
 
+The iOS and Android apps are in testing. Both connect to a Pilsner host
+running on another machine.
+
+Open **Add host** and choose **Direct connection**, or use a pairing link
+or QR code provided by your host. Use an address the phone can reach.
+On a phone, `localhost` points to the phone itself.
+For optional background alerts, see [Mobile push adapter](../../docs/mobile-push-adapter.md#enable-the-local-adapter).
+
+## Build locally
+
 iOS and Android share the Expo app in `apps/workspace/packages/app`. Configure
 the workspace dependencies first. Use `npm --prefix apps/workspace run build:app-deps`
 then run Expo prebuild for the chosen platform from the app directory. Android
 and iOS projects are generated with `app.pilsner.mobile`; the development
 variant adds `.debug`. App links use the `pilsner` scheme.
-
-Use the host connection UI to add a reachable Pilsner daemon. The loopback
-default is for the machine running the browser or app. This checkout has no
-Expo account, release credentials, update service, or App Store submission ID.
-Native generation and device qualification are separate checks.
 
 The Expo app discovers the Pilsner projection module on Android and iOS. A
 build with its Rust library installed uses the shared client engine for
