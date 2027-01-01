@@ -22,7 +22,7 @@ async function run(bundle, evidence, cliPath) {
   });
   const plist = key => execFileSync("/usr/libexec/PlistBuddy",
     ["-c", "Print :" + key, join(contents, "Info.plist")], { encoding: "utf8" }).trim();
-  assert.equal(plist("CFBundleIdentifier"), "app.pilsner.mac");
+  assert.equal(plist("CFBundleIdentifier"), "app.pilsner.mobile");
   assert.equal(plist("CFBundleDisplayName"), "Pilsner");
   assert.equal(plist("CFBundleIconName"), "Icon");
   assert(statSync(join(resources, "Assets.car")).size > 0);

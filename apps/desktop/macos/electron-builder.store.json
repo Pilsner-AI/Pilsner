@@ -1,5 +1,5 @@
 {
-  "appId": "app.pilsner.mac",
+  "appId": "app.pilsner.mobile",
   "productName": "Pilsner",
   "electronVersion": "44.12.2",
   "npmRebuild": false,
