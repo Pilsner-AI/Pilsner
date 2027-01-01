@@ -462,6 +462,7 @@ export function SwarmPanel({ client, workspaceId, checkoutDirectory, connected, 
 
   const control = async (action: SwarmControlInput["action"], nodeId?: string) => {
     if (!client || !connected || !selectedId || !runReady || (action !== "run" && (!selectedRun || !writable))) return;
+    if (action === "pause" && selectedRun?.status !== "running") return;
     if (action === "run" && (reviewBlocked || paired || detail?.incomingPairedAgent || blockedByPlacement || blockedByMeasurements || blockedByAgents || blockedByHubMeasurement ||
       (measurementNodes.length > 0 && !writable) || policyDraft?.scope === policyScope || hasLiveRun || missingProviders.length)) return;
     if (action === "retry" && (!nodeId || detail?.swarm.nodes.some(node => node.id === nodeId && !!node.hubMeasurement) || selectedRun?.status !== "running" ||
@@ -705,13 +706,16 @@ export function SwarmPanel({ client, workspaceId, checkoutDirectory, connected, 
                   {!paired && !detail?.incomingPairedAgent ? <SwarmButton title="Run" disabled={!connected || writing || reviewBlocked || !runReady || hasLiveRun || blockedByPlacement || blockedByMeasurements || blockedByAgents || blockedByHubMeasurement || (measurementNodes.length > 0 && !writable) || missingProviders.length > 0 || policyDraft?.scope === policyScope} onPress={() => void control("run")} /> : null}
                   {scheduleBinding ? <SwarmButton title="Schedule Swarm" testID="swarm-schedule-open" expanded={scheduleReview !== null}
                     disabled={!canSchedule} onPress={() => setScheduleReview(scheduleReview ? null : scheduleKey)} /> : null}
-                  <SwarmButton title="Pause" disabled={!writable || (selectedRun?.status !== "running" && selectedRun?.status !== "queued")} onPress={() => void control("pause")} />
+                  <SwarmButton title="Pause" disabled={!writable || selectedRun?.status !== "running"} onPress={() => void control("pause")} />
                   <SwarmButton title="Resume" disabled={!writable || selectedRun?.status !== "paused"} onPress={() => void control("resume")} />
                   <SwarmButton title="Cancel run" disabled={!canEndRun} expanded={!!runId && cancelRunId === runId} onPress={() => setCancelRunId(cancelRunId === runId ? "" : runId ?? "")} />
                   <SwarmButton title="Emergency stop" danger disabled={!canEndRun} onPress={() => void control("emergencyStop")} />
                 </View>
               </View>
-              {!paired && !reviewKind && info && !scheduleSupported ? <Text style={styles.hint}>
+              {!paired && changeReview ? <Text style={styles.hint}>
+                Pinned reviews run manually. Prepare a new review to use different reviewers or rerun failed work.
+              </Text> : null}
+              {!paired && !reviewKind && info && !changeReview && !scheduleSupported ? <Text style={styles.hint}>
                 Swarm scheduling is unavailable on this connection. Use an updated host and connect as its local owner to schedule.
               </Text> : null}
               {scheduleBinding && (editorDirty || hasPolicyEdits) ? <Text style={styles.hint}>
