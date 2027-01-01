@@ -154,6 +154,62 @@ describe("voice runtime", () => {
     });
   });
 
+  it.each(["initialize", "enable", "capture"] as const)(
+    "honors Stop while waiting for %s",
+    async (phase) => {
+      const { runtime, engine } = createRuntime();
+      const adapter = createSessionAdapter();
+      runtime.registerSession(adapter);
+      let release!: () => void;
+      let entered!: () => void;
+      const pending = new Promise<void>((resolve) => { release = resolve; });
+      const started = new Promise<void>((resolve) => { entered = resolve; });
+      const wait = async () => {
+        entered();
+        await pending;
+      };
+      if (phase === "initialize") vi.mocked(engine.initialize).mockImplementationOnce(wait);
+      if (phase === "enable") vi.mocked(adapter.setVoiceMode).mockImplementationOnce(wait);
+      if (phase === "capture") vi.mocked(engine.startCapture).mockImplementationOnce(wait);
+      const opening = runtime.startVoice("server-1", "agent-1");
+      await started;
+      await runtime.stopVoice();
+      release();
+      await opening;
+      expect(runtime.getSnapshot().phase).toBe("disabled");
+      if (phase === "capture") expect(engine.stopCapture).toHaveBeenCalledTimes(2);
+      else expect(engine.startCapture).not.toHaveBeenCalled();
+    },
+  );
+
+  it("checks the connected host during consent and before sending or resuming", async () => {
+    let recipient = "server-1";
+    let approve!: (value: boolean) => void;
+    const consent = vi.fn().mockImplementationOnce(() =>
+      new Promise<boolean>((resolve) => { approve = resolve; }),
+    ).mockResolvedValue(true);
+    const { runtime, engine } = createRuntime({ confirmAudioSharing: consent });
+    const adapter = createSessionAdapter();
+    adapter.connectedServerId = () => recipient;
+    runtime.registerSession(adapter);
+    const opening = runtime.startVoice("server-1", "agent-1");
+    recipient = "server-2";
+    approve(true);
+    await opening;
+    expect(engine.startCapture).not.toHaveBeenCalled();
+    recipient = "server-1";
+    await runtime.startVoice("server-1", "agent-1");
+    expect(consent).toHaveBeenCalledTimes(2);
+    recipient = "server-2";
+    runtime.handleCapturePcm(new Uint8Array([1, 2]));
+    runtime.updateSessionConnection("server-1", false);
+    runtime.updateSessionConnection("server-1", true);
+    runtime.handleCapturePcm(new Uint8Array([3, 4]));
+    expect(adapter.sendVoiceAudioChunk).not.toHaveBeenCalled();
+    expect(adapter.setVoiceMode).toHaveBeenCalledTimes(1);
+    expect(engine.stopCapture).toHaveBeenCalled();
+  });
+
   it("streams continuous PCM chunks and waits after receiving a transcript", async () => {
     const adapter = createSessionAdapter();
     const { runtime } = createRuntime();
