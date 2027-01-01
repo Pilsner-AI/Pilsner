@@ -24,7 +24,11 @@ const idle = { ...definition, id: "idle-exp", title: "Unmeasured result" };
 type Request = ({ op: "research" } & RelayOperations["research"]["input"])
   | ({ op: "swarm" } & RelayOperations["swarm"]["input"]);
 
-function setup({ runId: initialRun = "measured-run", wrongReceipt = false } = {}) {
+function setup({ runId: initialRun = "measured-run", wrongReceipt = false, decisionFailure }: {
+  runId?: string;
+  wrongReceipt?: boolean;
+  decisionFailure?: "hostError" | "uncertain";
+} = {}) {
   let authorized = false;
   let decided = false;
   let changed = false;
@@ -68,8 +72,9 @@ function setup({ runId: initialRun = "measured-run", wrongReceipt = false } = {}
     }
     if (request.type === "workspace.experiment.decision.request") {
       expect(request.runId).toBe(initialRun);
-      expect(request.decision).toBe("keep");
+      expect(request.decision).toBe(decisionFailure ? "discard" : "keep");
       expect(request.reason).toBe("Verified the measurement");
+      if (decisionFailure) return { ok: false, error: decisionFailure };
       decided = true;
       return result("workspace.experiment.decision.response", { requestId: wrongReceipt ? "old" : requestId, applied: true, decision: {
         id: "kept", runId: request.runId, decision: request.decision, reason: request.reason,
@@ -157,7 +162,7 @@ it.each([false, true])("invalidates a Swarm after a correlated review (wrong rec
   await page.getByRole("textbox", { name: "Review reason" }).fill("Verified the measurement");
   await page.getByRole("button", { name: "Keep result" }).click();
   if (wrongReceipt) {
-    await screen.findByText("The host did not confirm the review.");
+    await screen.findByText("The host did not confirm the review. Use Refresh reviews to check the result before trying again.");
     expect(screen.getByRole("button", { name: "Saved workflow" })).toBeVisible();
   } else {
     await screen.findByText("No measurements need review.");
@@ -200,4 +205,23 @@ it("removes active review controls on a Swarm refusal and retains a local draft"
   fixture.grant();
   click("Open Research");
   await expect.element(page.getByRole("textbox", { name: "Experiment title" })).toHaveValue("Unsubmitted measurement");
+});
+
+it.each([
+  ["hostError", "The host reported an error while saving the review."],
+  ["uncertain", "The host did not confirm the review."],
+] as const)("explains a decision failure (%s) without claiming that the run changed", async (failure, message) => {
+  const fixture = setup({ decisionFailure: failure });
+  fixture.grant();
+  await selectWorkspace();
+  click("Needs you: Research reviews");
+  fireEvent.click(await screen.findByRole("button", { name: "Review result for Measured result" }));
+  await page.getByRole("textbox", { name: "Review reason" }).fill("Verified the measurement");
+  await page.getByRole("button", { name: "Discard result" }).click();
+  await screen.findByText(`${message} Use Refresh reviews to check the result before trying again.`);
+  expect(screen.getByText("Run status: paused")).toBeVisible();
+  expect(screen.getByRole("textbox", { name: "Review reason" })).toHaveValue("Verified the measurement");
+  await page.getByRole("button", { name: "Refresh reviews" }).click();
+  await screen.findByRole("button", { name: "Review result for Measured result" });
+  expect(fixture.requests().filter(type => type.endsWith(".decision.request"))).toHaveLength(1);
 });

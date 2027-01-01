@@ -2400,6 +2400,7 @@ export const fr: TranslationResources = {
           pending: "Mise en attente…",
           accepted: "Message mis en attente.",
           uncertain: "Impossible de confirmer la mise en attente. Réessayez pour renvoyer le même message.",
+          hostError: "L’hôte a signalé une erreur lors de la mise en attente du message. Actualisez la conversation avant de réessayer.",
           tooLong: "Saisissez un message de 12 Kio maximum.",
         },
       },

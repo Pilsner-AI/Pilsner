@@ -2407,6 +2407,7 @@ export const en = {
           pending: "Queueing…",
           accepted: "Message queued.",
           uncertain: "Could not confirm that the message was queued. Try again to resend the same message.",
+          hostError: "The host reported an error while queueing the message. Refresh the conversation before trying again.",
           tooLong: "Enter a message of at most 12 KiB.",
         },
       },

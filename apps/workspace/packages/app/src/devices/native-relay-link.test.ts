@@ -40,3 +40,35 @@ test("sends UTF-8 JSON to the native method without exposing transport exception
   ).toEqual({ ok: false, error: "uncertain" });
   expect(link).toHaveBeenCalledTimes(2);
 });
+
+test("relays only an allowlisted host decision error and keeps a missing reply uncertain", async () => {
+  const encode = (reply: unknown) => new TextEncoder().encode(JSON.stringify(reply));
+  fixture.module = { link: vi.fn()
+    .mockResolvedValueOnce(encode({ ok: false, error: "hostError", detail: "private fixture refusal" }))
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce(encode({ ok: false, error: "hostError" })) };
+  const { nativeRelayLink } = await import("./native-relay-link.native");
+  const request = {
+    op: "research", registrationId: "reg_1", request: {
+      type: "workspace.experiment.decision.request", requestId: "review_1",
+      runId: "run_1", decision: "discard", reason: "Synthetic reason", idempotencyKey: "decision_1",
+    },
+  } as const;
+  expect(await nativeRelayLink?.(request)).toEqual({ ok: false, error: "hostError" });
+  expect(await nativeRelayLink?.(request)).toEqual({ ok: false, error: "uncertain" });
+  expect(await nativeRelayLink?.({ op: "list" })).toEqual({ ok: false, error: "unavailable" });
+});
+
+test("queue distinguishes a sanitized host error from a missing reply", async () => {
+  const error = new TextEncoder().encode(JSON.stringify({
+    ok: false, error: "hostError", detail: "private fixture error",
+  }));
+  fixture.module = { link: vi.fn().mockResolvedValueOnce(error).mockResolvedValueOnce(null) };
+  const { nativeRelayLink } = await import("./native-relay-link.native");
+  const queue = {
+    op: "queue", registrationId: "reg_1", agentId: "agent_1",
+    prompt: "Synthetic prompt", messageId: "msg_1",
+  } as const;
+  expect(await nativeRelayLink?.(queue)).toEqual({ ok: false, error: "hostError" });
+  expect(await nativeRelayLink?.(queue)).toEqual({ ok: false, error: "uncertain" });
+});

@@ -26,6 +26,14 @@ import { PairedPackageInventory } from "@/components/paired-package-inventory";
 type Props = { host: RelayRegistration; link: RelayLink; onBack: () => void };
 const accessNotice = "Research is unavailable on this connection. Ask the workspace owner to grant access.";
 
+function reviewError(mode: "research" | "reviews" | null, hostError: boolean) {
+  const refresh = mode === "reviews" ? "Refresh reviews" : "Refresh Research";
+  const message = hostError
+    ? "The host reported an error while saving the review."
+    : "The host did not confirm the review.";
+  return new Error(`${message} Use ${refresh} to check the result before trying again.`);
+}
+
 export function NativeRelayWorkspace({ host, link, onBack }: Props) {
   const { t } = useTranslation();
   const [hostDetails, setHostDetails] = useState(false);
@@ -157,10 +165,16 @@ function PairedResearch({ host, workspace, link, form, setForm, invalidateSwarms
   const call = useCallback(async (request: ResearchRequest) => {
     if (!host.enabled) throw new Error(accessNotice);
     const reply = await link({ op: "research", registrationId, request });
-    if (!reply.ok) throw new Error(reply.error === "uncertain"
-      ? "The host did not confirm the action. Refresh before trying again." : accessNotice);
+    if (!reply.ok) {
+      if (request.type === "workspace.experiment.decision.request" &&
+          (reply.error === "hostError" || reply.error === "uncertain")) {
+        throw reviewError(mode, reply.error === "hostError");
+      }
+      throw new Error(reply.error === "uncertain"
+        ? "The host did not confirm the action. Refresh before trying again." : accessNotice);
+    }
     return reply.result;
-  }, [host.enabled, link, registrationId]);
+  }, [host.enabled, link, mode, registrationId]);
 
   async function act(task: () => Promise<void>, clearAccess = false) {
     if (inFlight.current) return;
@@ -317,14 +331,16 @@ function PairedResearch({ host, workspace, link, form, setForm, invalidateSwarms
     if (decisionKeys.current.size >= 32) decisionKeys.current.clear();
     decisionKeys.current.set(key, idempotencyKey);
     const requestId = randomUUID();
-    const reply = WorkspaceExperimentDecisionResponseSchema.parse(await call({
+    const result = WorkspaceExperimentDecisionResponseSchema.safeParse(await call({
       type: "workspace.experiment.decision.request", requestId, runId: run.id,
       decision, reason: text, idempotencyKey, ...(sweepDigest ? { sweepDigest } : {}),
-    })).payload;
+    }));
     if (!mounted.current) return;
+    if (!result.success) throw reviewError(mode, false);
+    const reply = result.data.payload;
     const parsed = reply.decision;
     if (reply.requestId !== requestId || parsed.runId !== run.id || parsed.decision !== decision || parsed.idempotencyKey !== idempotencyKey
-        || parsed.reason !== text) throw new Error("The host did not confirm the review.");
+        || parsed.reason !== text) throw reviewError(mode, false);
     if (run.id.startsWith("exprun_swarm_")) invalidateSwarms();
     decisionKeys.current.delete(key);
     if (mounted.current) setReason("");

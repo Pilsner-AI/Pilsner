@@ -110,7 +110,7 @@ export type RelayOperations = {
   };
 };
 
-export type RelayFailure = "invalid" | "unavailable" | "uncertain";
+export type RelayFailure = "invalid" | "unavailable" | "uncertain" | "hostError";
 export type RelayReply<T> = { ok: true; result: T } | { ok: false; error: RelayFailure };
 export type RelayLink = <K extends keyof RelayOperations>(
   request: { op: K } & RelayOperations[K]["input"],

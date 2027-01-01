@@ -23,7 +23,9 @@ export const nativeRelayLink: RelayLink | null =
             reply?.ok === false &&
             (reply.error === "invalid" ||
               reply.error === "unavailable" ||
-              reply.error === "uncertain")
+              reply.error === "uncertain" ||
+              (reply.error === "hostError" && (request.op === "queue" ||
+                (request.op === "research" && wireType === "workspace.experiment.decision.request"))))
           ) {
             return { ok: false, error: reply.error };
           }

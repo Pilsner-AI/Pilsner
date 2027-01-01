@@ -14,6 +14,7 @@ ALLOW = [
     "docs/images", "docs/enterprise-setup.md", "docs/imports.md", "docs/roam.md", "docs/swarms.md", "docs/research.md",
     "crates", "apps/workspace", "apps/mobile", "apps/desktop", "tools/mobile-push-adapter",
     "tests/workspace_folder_journey.py", "tests/mobile_push_adapter_journey.py",
+    "tests/mobile_push_fcm_journey.py",
     "tests/host_journey.py", "tests/index_journey.py", "tests/ssh_journey.py",
     "tests/tailscale_cli_journey.py",
     "tests/frame_transport.mjs", "tests/frozen_host.py",

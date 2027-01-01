@@ -2373,6 +2373,7 @@ export const ko: TranslationResources = {
           pending: "대기열에 추가 중…",
           accepted: "메시지를 대기열에 추가했습니다.",
           uncertain: "메시지가 대기열에 추가되었는지 확인할 수 없습니다. 다시 시도하면 같은 메시지를 보냅니다.",
+          hostError: "메시지를 대기열에 추가하는 중 호스트에서 오류를 보고했습니다. 다시 시도하기 전에 대화를 새로 고치세요.",
           tooLong: "12 KiB 이하의 메시지를 입력하세요.",
         },
       },

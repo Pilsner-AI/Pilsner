@@ -10,7 +10,7 @@ case "$job" in
     dependencies)
         inputs=("${root[@]}" enterprise enterprise-host commercial/billing commercial/issuer scripts/cargo_snapshot.py)
         ;;
-    core) inputs+=("${root[@]}" tests apps/workspace/scripts/test-support/options-provider.py) ;;
+    core) inputs+=("${root[@]}" tests tools/mobile-push-adapter apps/workspace/scripts/test-support/options-provider.py) ;;
     managed-host) inputs+=("${root[@]}" enterprise enterprise-host) ;;
     enterprise) inputs+=(enterprise) ;;
     issuer) inputs+=(enterprise commercial/issuer) ;;

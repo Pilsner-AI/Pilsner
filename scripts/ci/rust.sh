@@ -31,6 +31,9 @@ case "$mode" in
     case "$workspace" in
       core)
         cp -a /source/tests .
+        mkdir -p tools
+        cp -a /source/tools/mobile-push-adapter tools/
+        cargo +1.100.1 fetch --locked --manifest-path tools/mobile-push-adapter/Cargo.toml
         mkdir -p apps/workspace/scripts/test-support
         cp /source/apps/workspace/scripts/test-support/options-provider.py apps/workspace/scripts/test-support/
         ;;
@@ -62,9 +65,17 @@ case "$mode" in
             --ignored
     fi
     if [[ "$workspace" == core ]]; then
+        adapter=tools/mobile-push-adapter/Cargo.toml
+        cargo +1.100.1 fmt --manifest-path "$adapter" --check
+        cargo +1.100.1 clippy --manifest-path "$adapter" --locked --all-targets -- -D warnings
+        cargo +1.100.1 test --manifest-path "$adapter" --locked
+        cargo +1.100.1 build --manifest-path "$adapter" --locked
         cargo +1.100.1 build --locked -p pilsner-cli -p pilsner-terminal-worker -p pilsner-relay \
             -p pilsner-mcp -p pilsner-automation -p pilsner-hub -p pilsner-hub-connector
         python3 tests/host_journey.py target/debug/pilsner
+        python3 -B tests/mobile_push_adapter_journey.py "$PWD/target/debug/pilsner" \
+            "${CARGO_TARGET_DIR:-$PWD/tools/mobile-push-adapter/target}/debug/pilsner-mobile-push-adapter"
+        python3 -B tests/mobile_push_fcm_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/hub_project_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/hub_sequence_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/hub_sequence_journey.py "$PWD/target/debug/pilsner" --finish-execution-mcp

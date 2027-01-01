@@ -4,6 +4,9 @@ compile_error!("the mobile push adapter requires a Unix domain socket");
 mod provider;
 mod service;
 
+#[cfg(test)]
+mod connected_test;
+
 use std::{
     env,
     path::{Path, PathBuf},

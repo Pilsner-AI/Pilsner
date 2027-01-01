@@ -388,8 +388,7 @@ impl Fcm {
         if status == StatusCode::UNAUTHORIZED {
             clear_bearer(&self.bearer, &bearer).await;
         }
-        let value = body(response).await;
-        fcm_outcome(status, value.as_ref(), &self.config.project_id)
+        fcm_response(response, &self.config.project_id).await
     }
 }
 
@@ -429,6 +428,35 @@ fn fcm_request(
             "data": { "pilsnerActivity": "1" },
             "android": { "ttl": "0s" },
         }}))
+}
+
+async fn fcm_response(response: Response, project: &str) -> Outcome {
+    let status = response.status();
+    let value = body(response).await;
+    fcm_outcome(status, value.as_ref(), project)
+}
+
+#[cfg(test)]
+pub(crate) async fn send_fixture_fcm(
+    client: &Client,
+    address: std::net::SocketAddrV4,
+    token: &str,
+) -> Outcome {
+    let Some(token) = token.strip_prefix("fcm:") else {
+        return Outcome::InvalidDevice;
+    };
+    assert!(address.ip().is_loopback());
+    let mut request = fcm_request(client, "fixture", token, "fixture-only-bearer")
+        .build()
+        .expect("build fixture request");
+    // Preserve the production path, headers and JSON while routing to loopback.
+    *request.url_mut() = format!("http://{address}{}", request.url().path())
+        .parse()
+        .expect("valid loopback URL");
+    match client.execute(request).await {
+        Ok(response) => fcm_response(response, "fixture").await,
+        Err(_) => Outcome::ProviderUnavailable,
+    }
 }
 
 async fn body(mut response: Response) -> Option<Value> {
