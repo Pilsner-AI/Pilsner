@@ -2111,6 +2111,7 @@ export const zhCN: TranslationResources = {
   },
   devices: {
     pairedSwarm: {
+      checkingWorkspaceAccess: "正在检查工作区访问权限…",
       backToPairedHosts: "返回已配对的主机",
       backToWorkspaces: "返回工作区列表",
       queueRun: "将群组运行加入队列",

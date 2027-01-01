@@ -28,7 +28,9 @@ export function NativeRelayAccess({
 }) {
   const { t } = useTranslation();
   const [registrations, setRegistrations] = useState<RelayRegistration[]>([]);
-  const [activeHost, setActiveHost] = useState<{ host: RelayRegistration; view: "agents" | "workspaces" } | null>(null);
+  const [activeHost, setActiveHost] = useState<{
+    host: RelayRegistration; view: "agents" | "workspaces"; grantCheckUntil?: number;
+  } | null>(null);
   const [forgetHost, setForgetHost] = useState<RelayRegistration | null>(null);
   const [adding, setAdding] = useState(Boolean(initialInvitation));
   const [review, setReview] = useState<RelayReview | null>(null);
@@ -39,6 +41,7 @@ export function NativeRelayAccess({
   const [error, setError] = useState<RelayFailure | "expired" | null>(null);
   const draft = useRef("");
   const currentReview = useRef<RelayReview | null>(null);
+  const recentPair = useRef<{ id: string; until: number } | null>(null);
   const pending = useRef(false);
   const lifetime = useRef(0);
 
@@ -124,6 +127,7 @@ export function NativeRelayAccess({
       setLabel("");
       setBusy(false);
       setActiveHost(null);
+      recentPair.current = null;
       setForgetHost(null);
       setError(null);
     });
@@ -182,6 +186,7 @@ export function NativeRelayAccess({
       if (!isCurrent()) return;
       cancel();
       if (reply.ok) {
+        recentPair.current = { id: reply.result.registrationId, until: Date.now() + 15_000 };
         setRegistrations((items) => [
           ...items.filter((item) => item.registrationId !== reply.result.registrationId),
           reply.result,
@@ -220,7 +225,8 @@ export function NativeRelayAccess({
 
   if (activeHost) {
     const props = { link, host: activeHost.host, onBack: () => setActiveHost(null) };
-    return activeHost.view === "agents" ? <NativeRelayReader {...props} /> : <NativeRelayWorkspace {...props} />;
+    return activeHost.view === "agents" ? <NativeRelayReader {...props} /> :
+      <NativeRelayWorkspace {...props} grantCheckUntil={activeHost.grantCheckUntil} />;
   }
 
   return (
@@ -253,7 +259,12 @@ export function NativeRelayAccess({
                     {t(`${key}.read`)}
                   </Button>
                   <Button variant="secondary" disabled={busy || !host.enabled}
-                    onPress={() => setActiveHost({ host, view: "workspaces" })}>
+                    onPress={() => {
+                      const pair = recentPair.current;
+                      const grantCheckUntil = pair?.id === host.registrationId ? pair.until : undefined;
+                      if (grantCheckUntil !== undefined) recentPair.current = null;
+                      setActiveHost({ host, view: "workspaces", grantCheckUntil });
+                    }}>
                     {t(`${key}.workspaces`)}
                   </Button>
                   <Button

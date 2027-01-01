@@ -2158,6 +2158,7 @@ export const en = {
   },
   devices: {
     pairedSwarm: {
+      checkingWorkspaceAccess: "Checking workspace access…",
       backToPairedHosts: "Back to paired hosts",
       backToWorkspaces: "Back to workspaces",
       queueRun: "Queue Swarm run",

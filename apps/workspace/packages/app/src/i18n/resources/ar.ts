@@ -2145,6 +2145,7 @@ export const ar: TranslationResources = {
   },
   devices: {
     pairedSwarm: {
+      checkingWorkspaceAccess: "جارٍ التحقق من صلاحية الوصول إلى مساحات العمل…",
       backToPairedHosts: "العودة إلى المضيفين المقترنين",
       backToWorkspaces: "العودة إلى مساحات العمل",
       queueRun: "إضافة تشغيل السرب إلى قائمة الانتظار",

@@ -2154,6 +2154,7 @@ export const ko: TranslationResources = {
   },
   devices: {
     pairedSwarm: {
+      checkingWorkspaceAccess: "작업공간 접근 권한을 확인하는 중…",
       backToPairedHosts: "페어링된 호스트로 돌아가기",
       backToWorkspaces: "작업공간 목록으로 돌아가기",
       queueRun: "스웜 실행을 대기열에 추가",

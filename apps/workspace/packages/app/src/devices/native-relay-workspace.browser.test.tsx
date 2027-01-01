@@ -98,6 +98,55 @@ const click = (name: string) => fireEvent.click(screen.getByRole("button", { nam
 const selectWorkspace = async () => fireEvent.click(await screen.findByRole("button", { name: workspace.name }));
 const unavailable = "Research is unavailable on this connection. Ask the workspace owner to grant access.";
 
+const directory = (...items: (typeof workspace)[]) =>
+  ({ ok: true, result: { workspaces: items, nextCursor: null } });
+
+function pairedDirectory(link: unknown, current = host, until = Date.now() + 15_000) {
+  return <I18nextProvider i18n={i18n}>
+    <NativeRelayWorkspace host={current} link={link as RelayLink} onBack={() => {}} grantCheckUntil={until} />
+  </I18nextProvider>;
+}
+
+it("finds a delayed workspace grant after pairing without replaying the join", async () => {
+  const link = vi.fn().mockResolvedValueOnce(directory()).mockResolvedValue(directory(workspace));
+  render(pairedDirectory(link));
+  await screen.findByText("Checking workspace access…");
+  expect(screen.queryByText("No workspaces available.")).toBeNull();
+  await screen.findByRole("button", { name: workspace.name });
+  expect(link.mock.calls.map(([request]) => request.op)).toEqual(["workspaces", "workspaces"]);
+});
+
+it("settles an empty list and makes only one request on manual refresh", async () => {
+  const link = vi.fn().mockResolvedValue(directory());
+  render(pairedDirectory(link));
+  await screen.findByText("No workspaces available.", {}, { timeout: 3500 });
+  expect(link).toHaveBeenCalledTimes(3);
+  link.mockResolvedValue(directory(workspace));
+  await page.getByRole("button", { name: "Refresh workspaces" }).click();
+  await screen.findByRole("button", { name: workspace.name });
+  expect(link).toHaveBeenCalledTimes(4);
+});
+
+it("does not repeat denied reads or retry an old registration", async () => {
+  const link = vi.fn().mockResolvedValueOnce({ ok: false, error: "invalid" }).mockResolvedValue(directory());
+  const view = render(pairedDirectory(link));
+  await screen.findByRole("alert");
+  expect(link).toHaveBeenCalledOnce();
+  view.rerender(pairedDirectory(link, { ...host, registrationId: "other" }, Date.now() - 1));
+  await screen.findByText("No workspaces available.");
+  expect(link).toHaveBeenCalledTimes(2);
+});
+
+it("cancels a pending grant check when the host changes", async () => {
+  const link = vi.fn().mockResolvedValueOnce(directory()).mockResolvedValue(directory(workspace));
+  const view = render(pairedDirectory(link));
+  await screen.findByText("Checking workspace access…");
+  view.rerender(pairedDirectory(link, { ...host, registrationId: "other", serverId: "other-server" }));
+  await screen.findByRole("button", { name: workspace.name });
+  await act(() => new Promise<void>(resolve => setTimeout(resolve, 450)));
+  expect(link.mock.calls.map(([request]) => request.registrationId)).toEqual([host.registrationId, "other"]);
+});
+
 it("names each destination and leaves the parent sheet open when returning to workspaces", async () => {
   const onBack = vi.fn();
   const link = vi.fn(async () => ({ ok: true, result: { workspaces: [workspace], nextCursor: null } }));
