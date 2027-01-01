@@ -77,11 +77,11 @@ def fcm():
 
 
 @contextmanager
-def adapter(test_binary, env, socket, address):
+def adapter(test_binary, env, socket, fixture_env, case="loopback_adapter"):
     with subprocess.Popen(
-        [test_binary, "--ignored", "--exact", "connected_test::loopback_adapter"],
+        [test_binary, "--ignored", "--exact", f"connected_test::{case}"],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        env={**env, "PILSNER_FCM_FIXTURE": address},
+        env={**env, **fixture_env},
     ) as child:
         try:
             wait(lambda: socket.is_socket() and child.poll() is None, "adapter did not bind")
@@ -100,7 +100,8 @@ def adapter(test_binary, env, socket, address):
             assert not socket.exists(), "fixture adapter left its socket"
 
 
-def exercise(binary, adapter_test, root):
+@contextmanager
+def push_host(binary, root, token):
     home, checkout = root / "host", root / "checkout"
     home.mkdir(mode=0o700)
     checkout.mkdir()
@@ -120,11 +121,10 @@ def exercise(binary, adapter_test, root):
         credential = (home / "runtime/local-credential").read_text().strip()
         phone = uuid4().hex
         with Wire(listen, credential, phone, client_type="mobile") as mobile:
-            mobile.send("register_push_token", token=TOKEN)
+            mobile.send("register_push_token", token=token)
             mobile.send("ping", requestId="barrier")
             mobile.receive("pong", "barrier")
-        with fcm() as (address, requests), adapter(adapter_test, env, socket, address), \
-                Wire(listen, credential, uuid4().hex, client_type="cli") as owner, \
+        with Wire(listen, credential, uuid4().hex, client_type="cli") as owner, \
                 Wire(listen, credential, phone, client_type="mobile") as background:
             # A suspended app can retain an open socket and an active subscription.
             background.send("session.events.set_subscription.request", requestId="watch",
@@ -146,7 +146,7 @@ def exercise(binary, adapter_test, root):
                 owner.send("get_daemon_config_request", requestId=rid)
                 push = owner.receive("get_daemon_config_response", rid)["config"]["mobilePush"]
                 assert push["mode"] == "socket" and push["providerReceipts"]
-                assert "fixture-only" not in json.dumps(push)
+                assert token.split(":", 1)[1] not in json.dumps(push)
                 return push["status"]
 
             assert status()["devices"] == 1
@@ -160,37 +160,51 @@ def exercise(binary, adapter_test, root):
                      "fixture agent did not produce completion attention")
                 return agent
 
-            first = finish_agent("Private first fixture title")
-            assert requests.get(timeout=15) == (1, True, 503)
+            def unregister():
+                rid = uuid4().hex
+                background.send("push.unregister.request", token=token, requestId=rid)
+                background.receive("push.unregister.response", rid)
+                assert status()["devices"] == 0
 
-            def retry_recorded():
-                current = status()
-                return (current["pending"] == 1 and current["accepted"] == current["failed"] == 0
-                        and current["lastError"] == "provider_unavailable")
+            yield env, socket, status, finish_agent, unregister
 
-            wait(retry_recorded, "host did not persist the retryable provider receipt")
-            assert requests.get(timeout=15) == (2, True, 200)
-            wait(lambda: status()["accepted"] == 1, "host did not persist FCM acceptance")
-            result = status()
-            assert result["devices"] == 1
-            assert result["pending"] == result["handedOff"] == result["failed"] == 0
-            assert result["lastError"] is None
 
-            rid = uuid4().hex
-            background.send("push.unregister.request", token=TOKEN, requestId=rid)
-            background.receive("push.unregister.response", rid)
-            assert status()["devices"] == 0
-            assert finish_agent("Private second fixture title") != first
-            # The daemon polls the outbox every two seconds.
-            try:
-                requests.get(timeout=4.5)
-            except Empty:
-                pass
-            else:
-                raise AssertionError("extra provider request after revocation")
-            final = status()
-            assert final["accepted"] == 1 and final["lastError"] is None
-            assert final["devices"] == final["pending"] == final["handedOff"] == final["failed"] == 0
+def assert_no_delivery(requests):
+    # The daemon polls the outbox every two seconds.
+    try:
+        requests.get(timeout=4.5)
+    except Empty:
+        pass
+    else:
+        raise AssertionError("extra provider request after revocation")
+
+
+def exercise(binary, adapter_test, root):
+    with push_host(binary, root, TOKEN) as (env, socket, status, finish_agent, unregister), \
+            fcm() as (address, requests), \
+            adapter(adapter_test, env, socket, {"PILSNER_FCM_FIXTURE": address}):
+        first = finish_agent("Private first fixture title")
+        assert requests.get(timeout=15) == (1, True, 503)
+
+        def retry_recorded():
+            current = status()
+            return (current["pending"] == 1 and current["accepted"] == current["failed"] == 0
+                    and current["lastError"] == "provider_unavailable")
+
+        wait(retry_recorded, "host did not persist the retryable provider receipt")
+        assert requests.get(timeout=15) == (2, True, 200)
+        wait(lambda: status()["accepted"] == 1, "host did not persist FCM acceptance")
+        result = status()
+        assert result["devices"] == 1
+        assert result["pending"] == result["handedOff"] == result["failed"] == 0
+        assert result["lastError"] is None
+
+        unregister()
+        assert finish_agent("Private second fixture title") != first
+        assert_no_delivery(requests)
+        final = status()
+        assert final["accepted"] == 1 and final["lastError"] is None
+        assert final["devices"] == final["pending"] == final["handedOff"] == final["failed"] == 0
     print("PASS: two private FCM requests (503 then 200), one host acceptance, zero after revocation")
 
 

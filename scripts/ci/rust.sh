@@ -76,6 +76,7 @@ case "$mode" in
         python3 -B tests/mobile_push_adapter_journey.py "$PWD/target/debug/pilsner" \
             "${CARGO_TARGET_DIR:-$PWD/tools/mobile-push-adapter/target}/debug/pilsner-mobile-push-adapter"
         python3 -B tests/mobile_push_fcm_journey.py "$PWD/target/debug/pilsner"
+        python3 -B tests/mobile_push_apns_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/hub_project_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/hub_sequence_journey.py "$PWD/target/debug/pilsner"
         python3 -B tests/hub_sequence_journey.py "$PWD/target/debug/pilsner" --finish-execution-mcp

@@ -237,13 +237,7 @@ impl Apns {
             .send()
             .await
             .ok()?;
-            let status = response.status();
-            let value = if status.is_success() {
-                None
-            } else {
-                body(response).await
-            };
-            Some((status, value))
+            Some(apns_response(response).await)
         })
         .await
     }
@@ -436,6 +430,46 @@ async fn fcm_response(response: Response, project: &str) -> Outcome {
     fcm_outcome(status, value.as_ref(), project)
 }
 
+async fn apns_response(response: Response) -> (StatusCode, Option<Value>) {
+    let status = response.status();
+    let value = if status.is_success() {
+        None
+    } else {
+        body(response).await
+    };
+    (status, value)
+}
+
+#[cfg(test)]
+impl Providers {
+    pub(crate) async fn send_fixture_apns(
+        &self,
+        client: &Client,
+        address: std::net::SocketAddrV4,
+        token: &str,
+    ) -> Outcome {
+        let Some(token) = token.strip_prefix("apns:") else {
+            return Outcome::InvalidDevice;
+        };
+        let apns = self.apns.as_ref().expect("fixture APNs profile");
+        apns.deliver(|bearer| async move {
+            let request = loopback_request(
+                apns_request(
+                    client,
+                    apns.config.environment,
+                    &apns.config.topic,
+                    token,
+                    &bearer,
+                ),
+                address,
+            );
+            let response = client.execute(request).await.ok()?;
+            Some(apns_response(response).await)
+        })
+        .await
+    }
+}
+
 #[cfg(test)]
 pub(crate) async fn send_fixture_fcm(
     client: &Client,
@@ -445,18 +479,28 @@ pub(crate) async fn send_fixture_fcm(
     let Some(token) = token.strip_prefix("fcm:") else {
         return Outcome::InvalidDevice;
     };
-    assert!(address.ip().is_loopback());
-    let mut request = fcm_request(client, "fixture", token, "fixture-only-bearer")
-        .build()
-        .expect("build fixture request");
-    // Preserve the production path, headers and JSON while routing to loopback.
-    *request.url_mut() = format!("http://{address}{}", request.url().path())
-        .parse()
-        .expect("valid loopback URL");
+    let request = loopback_request(
+        fcm_request(client, "fixture", token, "fixture-only-bearer"),
+        address,
+    );
     match client.execute(request).await {
         Ok(response) => fcm_response(response, "fixture").await,
         Err(_) => Outcome::ProviderUnavailable,
     }
+}
+
+#[cfg(test)]
+fn loopback_request(
+    builder: reqwest::RequestBuilder,
+    address: std::net::SocketAddrV4,
+) -> reqwest::Request {
+    assert!(address.ip().is_loopback());
+    let mut request = builder.build().expect("build fixture request");
+    // Preserve the production path, headers and JSON while routing to loopback.
+    *request.url_mut() = format!("http://{address}{}", request.url().path())
+        .parse()
+        .expect("valid loopback URL");
+    request
 }
 
 async fn body(mut response: Response) -> Option<Value> {
