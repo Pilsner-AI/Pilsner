@@ -437,8 +437,6 @@ describe("device push registration lifecycle", () => {
         expect(device.held()).toEqual([token]);
         ack.resolve();
         await vi.waitFor(() => expect(device.held()).toEqual([]));
-        query.resolve({ kind: "granted", token });
-        await flushMicrotasks();
         expect(fake.registrations).toEqual([]);
 
         device.setTarget({ kind: "granted", token });
@@ -447,6 +445,10 @@ describe("device push registration lifecycle", () => {
           updates: { notifications: DEFAULT_NOTIFICATION_PREFERENCES },
         });
         await vi.waitFor(() => expect(fake.registrations.map((registration) => registration.token)).toEqual([token]));
+        query.resolve({ kind: "denied" });
+        await flushMicrotasks();
+        expect(fake.revocations).toEqual([token]);
+        expect(device.held()).toEqual([token]);
       } finally {
         stop();
       }
@@ -688,6 +690,141 @@ describe("device push registration lifecycle", () => {
     await flushMicrotasks();
     expect(fake.registrations).toHaveLength(1);
     expect(device.held()).toEqual([LATEST]);
+  });
+
+  it("revokes on foreground permission loss without waiting for an in-flight token lookup", async () => {
+    const token = "fcm:synthetic-held";
+    const lookup = nextResolution<TokenResolution>();
+    const fake = createFakePushClient({ pushTokenRevocation: true, pilsnerNativePushTokens: true });
+    const device = deviceService([token]);
+    Object.assign(device.service, {
+      requiresNativeHost: true,
+      isExplicitlyDenied: vi.fn().mockResolvedValue(true),
+    });
+    vi.mocked(device.service.resolve).mockReturnValueOnce(lookup.promise);
+    const stop = begin(fake, device);
+    try {
+      expect(device.service.resolve).toHaveBeenCalledTimes(1);
+      device.refresh();
+      await vi.waitFor(() => expect(fake.revocations).toEqual([token]));
+      await vi.waitFor(() => expect(device.held()).toEqual([]));
+      lookup.resolve({ kind: "granted", token });
+      await flushMicrotasks();
+      expect(fake.registrations).toEqual([]);
+    } finally {
+      stop();
+    }
+  });
+
+  it("restores registration after denial even if the obsolete native lookup never settles", async () => {
+    const token = "fcm:restored";
+    const oldLookup = nextResolution<TokenResolution>();
+    const fake = createFakePushClient({ pushTokenRevocation: true, pilsnerNativePushTokens: true });
+    const device = deviceService([token]);
+    device.service.isExplicitlyDenied = vi.fn().mockResolvedValue(true);
+    vi.mocked(device.service.resolve).mockReturnValueOnce(oldLookup.promise);
+    const stop = begin(fake, device);
+    try {
+      device.refresh();
+      await vi.waitFor(() => expect(device.held()).toEqual([]));
+      expect(fake.revocations).toEqual([token]);
+      device.setTarget({ kind: "granted", token });
+      device.refresh({ data: token });
+      await vi.waitFor(() => expect(fake.registrations.map(({ token }) => token)).toEqual([token]));
+      oldLookup.resolve({ kind: "denied" });
+      await flushMicrotasks();
+      expect(fake.revocations).toEqual([token]);
+    } finally {
+      stop();
+    }
+  });
+
+  it("ignores an older denial when a later passive probe observes a restored grant", async () => {
+    const token = "fcm:restored";
+    const lookup = nextResolution<TokenResolution>();
+    const older = nextResolution<boolean>();
+    const latest = nextResolution<boolean>();
+    const fake = createFakePushClient({ pushTokenRevocation: true, pilsnerNativePushTokens: true });
+    const device = deviceService([token]);
+    device.service.isExplicitlyDenied = vi.fn()
+      .mockReturnValueOnce(older.promise).mockReturnValueOnce(latest.promise);
+    vi.mocked(device.service.resolve).mockReturnValueOnce(lookup.promise);
+    const stop = begin(fake, device);
+    try {
+      device.refresh();
+      device.setTarget({ kind: "granted", token });
+      device.refresh();
+      latest.resolve(false);
+      older.resolve(true);
+      await flushMicrotasks();
+      expect(fake.revocations).toEqual([]);
+      lookup.resolve({ kind: "denied" });
+      await vi.waitFor(() => expect(fake.registrations.map(({ token }) => token)).toEqual([token]));
+    } finally {
+      stop();
+    }
+  });
+
+  it("does not let a delayed foreground probe revoke a newer completed registration", async () => {
+    const token = "fcm:restored";
+    const lookup = nextResolution<TokenResolution>();
+    const probe = nextResolution<boolean>();
+    const fake = createFakePushClient({ pushTokenRevocation: true, pilsnerNativePushTokens: true });
+    const device = deviceService([token]);
+    device.service.isExplicitlyDenied = vi.fn().mockReturnValueOnce(probe.promise);
+    vi.mocked(device.service.resolve).mockReturnValueOnce(lookup.promise);
+    const stop = begin(fake, device);
+    try {
+      device.setTarget({ kind: "granted", token });
+      device.refresh();
+      lookup.resolve({ kind: "unavailable" });
+      await vi.waitFor(() => expect(fake.registrations.map((r) => r.token)).toEqual([token]));
+      probe.resolve(true);
+      await flushMicrotasks();
+      expect(fake.revocations).toEqual([]);
+      expect(device.held()).toEqual([token]);
+    } finally {
+      stop();
+    }
+  });
+
+  it("does not revoke after the subscription is disposed during a passive probe", async () => {
+    const lookup = nextResolution<TokenResolution>();
+    const probe = nextResolution<boolean>();
+    const fake = createFakePushClient({ pushTokenRevocation: true });
+    const device = deviceService([OLD]);
+    device.service.isExplicitlyDenied = vi.fn().mockReturnValueOnce(probe.promise);
+    vi.mocked(device.service.resolve).mockReturnValueOnce(lookup.promise);
+    const stop = begin(fake, device);
+    device.refresh();
+    stop();
+    probe.resolve(true);
+    lookup.resolve({ kind: "denied" });
+    await flushMicrotasks();
+    expect(fake.revocations).toEqual([]);
+    expect(device.held()).toEqual([OLD]);
+  });
+
+  it("preserves the held proof and uses the queued lookup after a passive probe fails", async () => {
+    const lookup = nextResolution<TokenResolution>();
+    const fake = createFakePushClient({ pushTokenRevocation: true });
+    const device = deviceService([OLD]);
+    device.service.isExplicitlyDenied = vi.fn().mockRejectedValueOnce(new Error("probe unavailable"));
+    vi.mocked(device.service.resolve).mockReturnValueOnce(lookup.promise);
+    const stop = begin(fake, device);
+    try {
+      device.refresh();
+      await flushMicrotasks();
+      expect(fake.revocations).toEqual([]);
+      expect(device.held()).toEqual([OLD]);
+      device.setTarget({ kind: "denied" });
+      lookup.resolve({ kind: "granted", token: OLD });
+      await vi.waitFor(() => expect(fake.revocations).toEqual([OLD]));
+      await vi.waitFor(() => expect(device.held()).toEqual([]));
+      expect(fake.registrations).toEqual([]);
+    } finally {
+      stop();
+    }
   });
 
   it("drops the granted rotation after a newer OS denial during revocation", async () => {

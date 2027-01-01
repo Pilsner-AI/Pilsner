@@ -66,6 +66,36 @@ describe("Native push registration adapter", () => {
     expect(await readPushPermission()).toBe("unsupported");
   });
 
+  it("reads an Android denial without prompting, setting a channel, or getting a token", async () => {
+    mock.permissions.mockResolvedValue({ status: "denied", canAskAgain: true });
+    expect(await service.isExplicitlyDenied?.()).toBe(true);
+    mock.permissions.mockResolvedValue({ status: "granted", canAskAgain: true });
+    expect(await service.isExplicitlyDenied?.()).toBe(false);
+    expect(mock.setupChannel).not.toHaveBeenCalled();
+    expect(mock.ask).not.toHaveBeenCalled();
+    expect(mock.nativeToken).not.toHaveBeenCalled();
+  });
+
+  it("discards a passive denial sampled before an explicit prompt starts", async () => {
+    let finishRead!: (permission: { status: string; canAskAgain: boolean }) => void;
+    let finishPrompt!: (permission: { status: string; canAskAgain: boolean }) => void;
+    mock.permissions
+      .mockImplementationOnce(() => new Promise((resolve) => { finishRead = resolve; }))
+      .mockResolvedValueOnce({ status: "undetermined", canAskAgain: true })
+      .mockResolvedValueOnce({ status: "undetermined", canAskAgain: true });
+    mock.ask.mockImplementationOnce(() => new Promise((resolve) => { finishPrompt = resolve; }));
+
+    const probe = service.isExplicitlyDenied?.();
+    const prompt = requestPushPermission();
+    await vi.waitFor(() => expect(mock.ask).toHaveBeenCalledTimes(1));
+    expect(await service.isExplicitlyDenied?.()).toBe(false);
+    finishPrompt({ status: "granted", canAskAgain: true });
+    await expect(prompt).resolves.toBe("allowed");
+    finishRead({ status: "denied", canAskAgain: true });
+    await expect(probe).resolves.toBe(false);
+    expect(mock.nativeToken).not.toHaveBeenCalled();
+  });
+
   it("continues normal eligibility on iOS and when Android resources are present", async () => {
     mock.configuration.mockReturnValue({ hasFirebaseConfiguration: () => true });
     expect(await service.resolve({ canPrompt: false })).toEqual({

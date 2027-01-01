@@ -67,7 +67,7 @@ export function startSubscription(input: StartPushNotificationsInput, service?: 
   let target: TokenResolution | undefined;
   let lastRegistration: { token: string; preferences: string; sentAt: number } | undefined;
   let queuedRefresh: { event?: unknown; canPrompt: boolean } | undefined;
-  let resolving = false;
+  let resolutionWorker: object | undefined;
   let reconciling = false;
   let dirty = false;
 
@@ -199,6 +199,13 @@ export function startSubscription(input: StartPushNotificationsInput, service?: 
     void work();
   }
 
+  function releaseTokenLookup(): void {
+    // Native token calls cannot be cancelled. Their old epochs prevent late
+    // results from taking effect; a future opt-in must get a fresh worker.
+    queuedRefresh = undefined;
+    resolutionWorker = undefined;
+  }
+
   function refresh(event?: unknown, canPrompt = false): void {
     if (stopped) return;
     // Foreground and token changes also invalidate an in-flight resolution;
@@ -208,16 +215,33 @@ export function startSubscription(input: StartPushNotificationsInput, service?: 
     if (connected) health.set("checking");
     if (muteByRevoking()) {
       // An unavailable or stalled APNs/FCM lookup must not hold off revocation.
-      queuedRefresh = undefined;
+      releaseTokenLookup();
       scheduleReconcile();
       return;
     }
     queuedRefresh = { event, canPrompt: canPrompt || queuedRefresh?.canPrompt === true };
-    if (resolving) return;
-    resolving = true;
+    if (resolutionWorker) {
+      // Firebase/APNs token lookup can still be pending after returning from system settings.
+      // Check for a definitive denial without waiting for that earlier lookup.
+      if (!queuedRefresh.canPrompt && service?.isExplicitlyDenied) {
+        const epoch = resolutionEpoch;
+        void service.isExplicitlyDenied().then((denied) => {
+          if (!denied || stopped || epoch !== resolutionEpoch) return;
+          // A completed refresh read OS permission after the passive probe began.
+          if (target?.kind === "granted" || target?.kind === "denied") return;
+          resolutionEpoch += 1;
+          releaseTokenLookup();
+          target = { kind: "denied" };
+          scheduleReconcile();
+        }).catch(() => { /* The normal token resolution path still handles a failed probe. */ });
+      }
+      return;
+    }
+    const worker = {};
+    resolutionWorker = worker;
     const work = async () => {
       try {
-        while (queuedRefresh && !stopped) {
+        while (resolutionWorker === worker && queuedRefresh && !stopped) {
           const next = queuedRefresh;
           queuedRefresh = undefined;
           const epoch = resolutionEpoch;
@@ -241,7 +265,7 @@ export function startSubscription(input: StartPushNotificationsInput, service?: 
           }
         }
       } finally {
-        resolving = false;
+        if (resolutionWorker === worker) resolutionWorker = undefined;
       }
     };
     void work();
