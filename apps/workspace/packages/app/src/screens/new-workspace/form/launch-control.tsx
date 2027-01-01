@@ -23,6 +23,8 @@ import {
 } from "@getpaseo/protocol/terminal-profiles";
 import type { TerminalProfile } from "@getpaseo/protocol/messages";
 import { buildSettingsHostSectionRoute } from "@/utils/host-routes";
+import { canEditHostSettings } from "@/hooks/host-settings-access";
+import { useHostRuntimeSnapshot } from "@/runtime/host-runtime";
 import type { Theme } from "@/styles/theme";
 import {
   BLANK_TERMINAL_PROFILE_ID,
@@ -122,6 +124,7 @@ export function LaunchControl({
 }: LaunchControlProps) {
   const { t } = useTranslation();
   const router = useRouter();
+  const canEditProfiles = canEditHostSettings(useHostRuntimeSnapshot(serverId), serverId);
   const [open, setOpen] = useState(false);
 
   const selectedProfile = useMemo(() => resolveLaunchProfile(target, profiles), [target, profiles]);
@@ -216,14 +219,18 @@ export function LaunchControl({
             onSelect={selectTerminalProfile}
           />
         ))}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          testID="new-workspace-launch-manage-profiles"
-          onSelect={openProfileSettings}
-          muted
-        >
-          {t("newWorkspace.launch.manageProfiles")}
-        </DropdownMenuItem>
+        {canEditProfiles ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              testID="new-workspace-launch-manage-profiles"
+              onSelect={openProfileSettings}
+              muted
+            >
+              {t("newWorkspace.launch.manageProfiles")}
+            </DropdownMenuItem>
+          </>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );

@@ -1,11 +1,12 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { pluginExecutionApprovals } from "@/plugins/execution-approval";
-import { pluginRegistry } from "@/plugins/registry";
+import { setupLegacyPluginRegistry } from "@/test/legacy-plugin-registry";
 import type { NewTabSelection } from "@/workspace-tabs/new-tab";
 import { buildPluginWorkspaceTabLaunchItems } from "./index";
 
 const SERVER_ID = "server-launcher";
+const pluginRegistry = setupLegacyPluginRegistry();
 const fakeDaemon = {
   observeEvents: () => ({
     ready: Promise.resolve({ subscriptionId: "events" }),

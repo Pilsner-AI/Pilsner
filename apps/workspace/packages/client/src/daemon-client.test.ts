@@ -1331,10 +1331,12 @@ test("uses a local credential over a saved password when the desktop bridge prov
     transportFactory,
   });
   clients.push(client);
+  expect(client.getConnectionAuthKind()).toBeUndefined();
   const connected = client.connect();
   await vi.waitFor(() => expect(transportFactory).toHaveBeenCalled());
   mock.triggerOpen({ preserveSent: true });
   await connected;
+  expect(client.getConnectionAuthKind()).toBe("localCredential");
   expect(transportFactory).toHaveBeenCalledWith({ url: "ws://test", headers: {} });
   expect(JSON.parse(assertStr(mock.sent[0]))).toMatchObject({
     type: "hello",
@@ -1390,6 +1392,7 @@ test("falls back to password when localCredential is rejected with hello.rejecte
   const connected = client.connect();
   await vi.waitFor(() => expect(transportFactory).toHaveBeenCalledTimes(1));
   attempt1.triggerOpen({ preserveSent: true, skipServerInfo: true });
+  expect(client.getConnectionAuthKind()).toBeUndefined();
   expect(JSON.parse(assertStr(attempt1.sent[0]))).toMatchObject({
     type: "hello",
     auth: { kind: "localCredential", token: "rejected-local-token" },
@@ -1413,6 +1416,7 @@ test("falls back to password when localCredential is rejected with hello.rejecte
   });
   attempt2.triggerOpen({ preserveSent: true });
   await connected;
+  expect(client.getConnectionAuthKind()).toBe("password");
 
   expect(JSON.parse(assertStr(attempt2.sent[0]))).toMatchObject({
     type: "hello",
@@ -1538,12 +1542,15 @@ test("remembers rejected localCredential token across reconnects", async () => {
   await vi.waitFor(() => expect(transportFactory).toHaveBeenCalledTimes(2));
   attempt2.triggerOpen({ preserveSent: true });
   await connectPromise;
+  expect(client.getConnectionAuthKind()).toBe("password");
 
   // Transient disconnect should reconnect directly with password, skipping the rejected token.
   attempt2.triggerClose({ code: 1006, reason: "Abnormal closure" });
+  expect(client.getConnectionAuthKind()).toBeUndefined();
   await vi.waitFor(() => expect(transportFactory).toHaveBeenCalledTimes(3));
   attempt3.triggerOpen({ preserveSent: true });
   await vi.waitFor(() => expect(client.isConnected).toBe(true));
+  expect(client.getConnectionAuthKind()).toBe("password");
   expect(JSON.parse(assertStr(attempt3.sent[0]))).toMatchObject({
     type: "hello",
     auth: { kind: "password", password: "user-password" },

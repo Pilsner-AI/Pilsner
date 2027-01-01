@@ -33,6 +33,7 @@ import { Shortcut } from "@/components/ui/shortcut";
 import { TerminalProfileIcon } from "@/components/terminal-profile-icon";
 import { useActiveWorkspaceArchive } from "@/hooks/use-active-workspace-archive";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
+import { canEditHostSettings } from "@/hooks/host-settings-access";
 import { useShortcutKeys } from "@/keyboard";
 import {
   getTerminalProfileIcon,
@@ -45,6 +46,7 @@ import {
   type UseWorkspaceScriptsMenuPagesInput,
 } from "@/screens/workspace/scripts";
 import { usePluginWorkspaceMenu } from "@/plugins";
+import { useHostRuntimeSnapshot } from "@/runtime/host-runtime";
 
 const ThemedEllipsis = withUnistyles(Ellipsis);
 const ThemedArchive = withUnistyles(Archive);
@@ -111,6 +113,7 @@ export interface WorkspaceHeaderWorkspaceActions {
 }
 
 interface WorkspaceHeaderWorkspaceActionItemsProps extends WorkspaceHeaderWorkspaceActions {
+  normalizedServerId: string;
   /** Compact sheet only: restores the most recently closed tab in the workspace. */
   reopenClosedTabItem?: ReactElement | null;
   /** The row leading to the workspace's archived agents, when its host can list them. */
@@ -118,6 +121,7 @@ interface WorkspaceHeaderWorkspaceActionItemsProps extends WorkspaceHeaderWorksp
 }
 
 function WorkspaceHeaderWorkspaceActionItems({
+  normalizedServerId,
   currentBranchName,
   showWorkspaceSetup,
   importAgentDisabled,
@@ -135,6 +139,10 @@ function WorkspaceHeaderWorkspaceActionItems({
   archivedAgentsTrigger,
 }: WorkspaceHeaderWorkspaceActionItemsProps) {
   const { t } = useTranslation();
+  const runtime = useHostRuntimeSnapshot(normalizedServerId);
+  const directPassword =
+    runtime?.activeConnection?.type === "directTcp" &&
+    runtime.client?.getConnectionAuthKind?.() === "password";
   return (
     <>
       <DropdownMenuItem
@@ -154,25 +162,29 @@ function WorkspaceHeaderWorkspaceActionItems({
           {t("workspace.header.actions.copyBranchName")}
         </DropdownMenuItem>
       ) : null}
-      <DropdownMenuItem
-        testID="workspace-header-collaboration"
-        leading={MENU_USERS_ICON}
-        onSelect={onOpenCollaboration}
-      >
-        Share workspace
-      </DropdownMenuItem>
-      <DropdownMenuItem testID="workspace-header-swarms" leading={MENU_SWARM_ICON} onSelect={onOpenSwarms}>
-        Swarms
-      </DropdownMenuItem>
-      <DropdownMenuItem testID="workspace-header-experiments" leading={MENU_SWARM_ICON} onSelect={onOpenExperiments}>
-        Research & experiments
-      </DropdownMenuItem>
-      <DropdownMenuItem testID="workspace-header-memory" leading={MENU_SWARM_ICON} onSelect={onOpenMemory}>
-        Workspace memory
-      </DropdownMenuItem>
-      <DropdownMenuItem testID="workspace-header-capability-packages" leading={MENU_SWARM_ICON} onSelect={onOpenCapabilityPackages}>
-        Capability packages
-      </DropdownMenuItem>
+      {!directPassword ? (
+        <>
+          <DropdownMenuItem
+            testID="workspace-header-collaboration"
+            leading={MENU_USERS_ICON}
+            onSelect={onOpenCollaboration}
+          >
+            Share workspace
+          </DropdownMenuItem>
+          <DropdownMenuItem testID="workspace-header-swarms" leading={MENU_SWARM_ICON} onSelect={onOpenSwarms}>
+            Swarms
+          </DropdownMenuItem>
+          <DropdownMenuItem testID="workspace-header-experiments" leading={MENU_SWARM_ICON} onSelect={onOpenExperiments}>
+            Research & experiments
+          </DropdownMenuItem>
+          <DropdownMenuItem testID="workspace-header-memory" leading={MENU_SWARM_ICON} onSelect={onOpenMemory}>
+            Workspace memory
+          </DropdownMenuItem>
+          <DropdownMenuItem testID="workspace-header-capability-packages" leading={MENU_SWARM_ICON} onSelect={onOpenCapabilityPackages}>
+            Capability packages
+          </DropdownMenuItem>
+        </>
+      ) : null}
       <DropdownMenuItem
         testID="workspace-header-import-agent"
         leading={MENU_IMPORT_ICON}
@@ -249,6 +261,7 @@ export function WorkspaceHeaderMenuDesktop({
       >
         <WorkspaceHeaderWorkspaceActionItems
           {...workspaceActions}
+          normalizedServerId={normalizedServerId}
           archivedAgentsTrigger={archivedAgents.trigger}
         />
       </DropdownMenuContent>
@@ -335,6 +348,8 @@ export function WorkspaceHeaderMenuMobile({
   const { t } = useTranslation();
   const router = useRouter();
   const triggerStyle = useIconButtonChromeStyle({ size: "large" });
+  const runtime = useHostRuntimeSnapshot(normalizedServerId);
+  const canEditProfiles = canEditHostSettings(runtime, normalizedServerId);
   const { config } = useDaemonConfig(normalizedServerId);
   const profiles = useMemo(
     () => resolveTerminalProfiles(config?.terminalProfiles),
@@ -444,6 +459,7 @@ export function WorkspaceHeaderMenuMobile({
         ) : null}
         <WorkspaceHeaderWorkspaceActionItems
           {...workspaceActions}
+          normalizedServerId={normalizedServerId}
           reopenClosedTabItem={reopenClosedTabItem}
           archivedAgentsTrigger={archivedAgents.trigger}
         />
@@ -466,13 +482,17 @@ export function WorkspaceHeaderMenuMobile({
             onCreateTerminalWithProfile={handleCreateTerminalWithProfile}
           />
         ))}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          testID="workspace-header-edit-terminal-profiles"
-          onSelect={handleEditProfiles}
-        >
-          {t("workspace.tabs.actions.editTerminalProfiles")}
-        </DropdownMenuItem>
+        {canEditProfiles ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              testID="workspace-header-edit-terminal-profiles"
+              onSelect={handleEditProfiles}
+            >
+              {t("workspace.tabs.actions.editTerminalProfiles")}
+            </DropdownMenuItem>
+          </>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );

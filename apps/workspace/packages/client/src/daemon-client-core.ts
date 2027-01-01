@@ -1901,6 +1901,7 @@ export class DaemonClientCore {
   private transport: DaemonTransport | null = null;
   private frameTransport: FrameTransport | null = null;
   private helloAuth: HelloAuth;
+  private sentHelloAuthKind?: NonNullable<HelloAuth>["kind"];
   private transportCleanup: Array<() => void> = [];
   private rawMessageListeners: Set<(message: SessionOutboundMessage) => void> = new Set();
   private messageHandlers: Map<
@@ -2699,6 +2700,10 @@ export class DaemonClientCore {
 
   getConnectionState(): ConnectionState {
     return this.connectionState;
+  }
+
+  getConnectionAuthKind(): NonNullable<HelloAuth>["kind"] | undefined {
+    return this.isConnected ? this.sentHelloAuthKind : undefined;
   }
 
   subscribeConnectionStatus(listener: (status: ConnectionState) => void): () => void {
@@ -9717,6 +9722,7 @@ export class DaemonClientCore {
           new Set(advertised.map((codec) => codec.id))
         );
       }
+      this.sentHelloAuthKind = auth?.kind;
       this.sendJsonMessage("hello", "hello", {
         type: "hello",
         ...(this.config.sessionPermissions

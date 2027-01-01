@@ -1082,7 +1082,7 @@ function TerminalProfileRow({
 function TerminalProfilesSection({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const isConnected = useHostRuntimeIsConnected(serverId);
-  const { config, patchConfig } = useDaemonConfig(serverId);
+  const { config, canEdit, patchConfig } = useEditableDaemonConfig(serverId);
   const [editingProfile, setEditingProfile] = useState<{
     id: string;
     draft: ProfileDraft;
@@ -1252,6 +1252,16 @@ function TerminalProfilesSection({ serverId }: { serverId: string }) {
           </Text>
         </View>
       </View>
+    );
+  }
+
+  if (!canEdit) {
+    return (
+      <SettingsSection title={t("settings.host.terminalProfiles.sectionTitle")}>
+        <SettingsCard>
+          <SettingsRow label={t("settings.host.editOnHost")} />
+        </SettingsCard>
+      </SettingsSection>
     );
   }
 
