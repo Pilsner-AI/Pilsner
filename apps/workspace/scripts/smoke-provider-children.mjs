@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 assert.ok(process.argv[2], "Pass the path to the Rust pilsner executable");
@@ -146,6 +147,25 @@ try {
   assert.deepEqual([...live.keys()].sort(), [firstTitle, secondTitle]);
   assert.notEqual(live.get(firstTitle), live.get(secondTitle));
 
+  // Live updates can render the child before the history round trip finishes.
+  const fetchResult = async (id, start) => {
+    const deadline = performance.now() + 15_000;
+    while (performance.now() < deadline) {
+      const frames = childFrames.slice(start).filter(([, , body]) =>
+        body.parentAgentId === parentId && body.subagentId === id);
+      const request = frames.find(([event, type]) =>
+        event === "framesent" && type === "agent.provider_subagents.timeline.get.request")?.[2];
+      if (request?.requestId) {
+        const response = frames.find(([event, type, body]) =>
+          event === "framereceived" && type === "agent.provider_subagents.timeline.get.response" &&
+          body.requestId === request.requestId);
+        if (response) return response[2];
+      }
+      await delay(25);
+    }
+    assert.fail(`Opening ${id} should fetch its history from the daemon`);
+  };
+
   const history = async (title, expected, excluded) => {
     const id = live.get(title);
     assert.equal(await row(title).getAttribute("data-testid"), `subagents-track-row-${id}`);
@@ -163,10 +183,7 @@ try {
       return true;
     }, expected);
     await noText(excluded);
-    const [, , body] = childFrames.slice(frameStart).find(([, type, body]) =>
-      type === "agent.provider_subagents.timeline.get.response" &&
-      body.parentAgentId === parentId && body.subagentId === id) ?? [];
-    assert.ok(body, `Opening ${id} should fetch its history from the daemon`);
+    const body = await fetchResult(id, frameStart);
     assert.equal(body.projection, "projected");
     assert.equal(body.error, null);
     assert.deepEqual(body.rows.flatMap(({ item }) => item.text == null ? [] : [item.text]), expected);

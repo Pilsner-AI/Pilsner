@@ -488,6 +488,18 @@ async fn scim_and_saml_provision_group_authenticate_deprovision_and_revoke() {
         .next()
         .unwrap();
     let session = session_cookie.split_once('=').unwrap().1;
+    let read_session = || {
+        app.clone().oneshot(
+            Request::builder()
+                .uri("/v1/organizations/org/sso/session")
+                .header(header::COOKIE, session_cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    let current = read_session().await.unwrap();
+    assert_eq!(current.status(), StatusCode::OK);
+    assert_eq!(current.headers()[header::CACHE_CONTROL], "no-store");
     assert_eq!(
         store
             .session_identity("org", session, NOW)
@@ -569,6 +581,10 @@ async fn scim_and_saml_provision_group_authenticate_deprovision_and_revoke() {
         call(&app, "PATCH", &user_path, disable).await.0,
         StatusCode::OK
     );
+    assert_eq!(
+        read_session().await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
     assert!(
         store
             .session_identity("org", session, NOW)
@@ -580,6 +596,11 @@ async fn scim_and_saml_provision_group_authenticate_deprovision_and_revoke() {
     assert_eq!(
         call(&app, "PATCH", &user_path, enable).await.0,
         StatusCode::OK
+    );
+    // Reactivation requires a fresh sign-in; the old browser cookie stays revoked.
+    assert_eq!(
+        read_session().await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
     );
     assert!(
         store

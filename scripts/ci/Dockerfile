@@ -1,8 +1,9 @@
 FROM rust:1.100.1-bookworm AS rust-base
+FROM node:26.15.1-bookworm AS node
 FROM rust-base AS rust-checks
 RUN rustup component add --toolchain 1.100.1 rustfmt clippy
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
 
-FROM node:26.15.1-bookworm AS node
 FROM rust-base AS web
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
