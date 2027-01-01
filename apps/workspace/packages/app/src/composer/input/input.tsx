@@ -1683,6 +1683,10 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     } = useDictation({
       client,
       onTranscript: handleDictationTranscript,
+      onEmptyTranscript: () => {
+        sendAfterTranscriptRef.current = false;
+        toast.show(t("message.dictation.noSpeech"), { durationMs: 4000 });
+      },
       onError: handleDictationError,
       canStart: canStartDictation,
       canConfirm: canConfirmDictation,

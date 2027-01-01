@@ -473,6 +473,7 @@ export const ptBR: TranslationResources = {
       details: "Detalhes",
     },
     dictation: {
+      noSpeech: "Nenhuma fala foi reconhecida. Verifique o microfone e tente novamente.",
       shareTitle: "Compartilhar o áudio do microfone?",
       shareMessage:
         "Enquanto você fala, o Pilsner envia o áudio para {{host}}. O host pode enviá-lo a um serviço como a OpenAI para transcrição. Cancelar não desfaz o envio do áudio já transmitido.",

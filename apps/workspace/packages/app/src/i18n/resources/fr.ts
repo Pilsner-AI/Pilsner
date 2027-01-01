@@ -474,6 +474,7 @@ export const fr: TranslationResources = {
       details: "Détails",
     },
     dictation: {
+      noSpeech: "Aucune parole reconnue. Vérifiez votre micro et réessayez.",
       shareTitle: "Partager le son du micro ?",
       shareMessage:
         "Pilsner envoie votre voix à {{host}} pendant que vous parlez. Cet hôte peut la transmettre à un service comme OpenAI pour la transcrire. Annuler ne supprime pas le son déjà envoyé.",

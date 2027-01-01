@@ -52,6 +52,37 @@ function mount(initialProps = host("first")) {
 afterEach(() => vi.clearAllMocks());
 
 describe("dictation consent", () => {
+  it.each(["no frames", "empty response"])("ends a silent recording without inserting or sending (%s)", async cause => {
+    ask.mockResolvedValueOnce(true);
+    const target = host("first");
+    let acknowledge: (message: unknown) => void = () => {};
+    const client = {
+      ...target,
+      subscribeRawMessages: (listener: typeof acknowledge) => {
+        acknowledge = listener;
+        return () => { acknowledge = () => {}; };
+      },
+      sendDictationStreamChunk: (dictationId: string, ackSeq: number) =>
+        acknowledge({ type: "dictation_stream_ack", payload: { dictationId, ackSeq } }),
+      finishDictationStream: vi.fn(async (dictationId: string) => ({ dictationId, text: "  " })),
+    };
+    const onTranscript = vi.fn();
+    const onEmptyTranscript = vi.fn();
+    const hook = renderHook(() => useDictation({
+      client: client as unknown as DaemonClient, onTranscript, onEmptyTranscript,
+    }));
+    await act(() => hook.result.current.startDictation());
+    if (cause === "empty response") audio.send("AAAAAA==");
+    await act(() => hook.result.current.confirmDictation());
+    expect(hook.result.current.status).toBe("idle");
+    expect(hook.result.current.isRecording).toBe(false);
+    expect(onTranscript).not.toHaveBeenCalled();
+    expect(onEmptyTranscript).toHaveBeenCalledOnce();
+    expect(target.cancelDictationStream).toHaveBeenCalledTimes(cause === "no frames" ? 1 : 0);
+    expect(client.finishDictationStream).toHaveBeenCalledTimes(cause === "empty response" ? 1 : 0);
+    hook.unmount();
+  });
+
   it("releases the microphone when the initial stream loses its connection", async () => {
     ask.mockResolvedValueOnce(true);
     const client = host("first");

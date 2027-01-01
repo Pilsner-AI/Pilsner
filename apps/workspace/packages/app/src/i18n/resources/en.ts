@@ -468,6 +468,7 @@ export const en = {
       details: "Details",
     },
     dictation: {
+      noSpeech: "No speech was recognized. Check your microphone and try again.",
       shareTitle: "Share microphone audio?",
       shareMessage:
         "As you speak, Pilsner sends audio to {{host}}. The host may send it to a speech service such as OpenAI for transcription. Canceling won’t recall audio already sent.",

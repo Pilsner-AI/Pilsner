@@ -469,6 +469,7 @@ export const zhCN: TranslationResources = {
       details: "详情",
     },
     dictation: {
+      noSpeech: "未识别到语音。请检查麦克风，然后重试。",
       shareTitle: "共享麦克风音频？",
       shareMessage:
         "你说话时，Pilsner 会将音频实时发送给 {{host}}。该主机可能会将音频转发给 OpenAI 等语音服务进行转写。取消操作无法撤回已发送的音频。",

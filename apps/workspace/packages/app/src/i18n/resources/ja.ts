@@ -474,6 +474,7 @@ export const ja: TranslationResources = {
       details: "詳細",
     },
     dictation: {
+      noSpeech: "音声を認識できませんでした。マイクを確認して、もう一度お試しください。",
       shareTitle: "マイクの音声を共有しますか？",
       shareMessage:
         "話している間、Pilsner は音声を {{host}} に送信します。ホストは文字起こしのために OpenAI などの音声サービスに音声を転送する場合があります。キャンセルしても、送信済みの音声は取り消せません。",

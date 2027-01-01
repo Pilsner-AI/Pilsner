@@ -21,6 +21,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
   const {
     client,
     onTranscript,
+    onEmptyTranscript,
     onPartialTranscript,
     onError,
     onPermanentFailure,
@@ -189,11 +190,12 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
       clearStreamingState();
 
       if (!transcriptText) {
+        onEmptyTranscript?.();
         return;
       }
       onTranscriptRef.current?.(transcriptText, { requestId });
     },
-    [clearStreamingState],
+    [clearStreamingState, onEmptyTranscript],
   );
 
   const handleDictationFailure = useCallback(
@@ -403,6 +405,8 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
 
       const finalSeq = senderRef.current?.getFinalSeq() ?? -1;
       if (finalSeq < 0) {
+        // The host already opened a stream, but there's no final chunk to acknowledge.
+        senderRef.current?.cancel();
         handleStreamingTranscriptionSuccess("", generateMessageId());
         return;
       }
