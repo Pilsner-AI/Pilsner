@@ -23,6 +23,7 @@ const HeldPushTokensSchema = z.array(CachedPushToken).max(MAX_HELD_PUSH_TOKENS);
 const ANDROID_DENIED_KEY = "@pilsner:android-notification-denied";
 let androidDenied = false;
 let requestingPermission: Promise<boolean> | undefined;
+let permissionPromptEpoch = 0;
 
 function supportsNotifications(): boolean {
   return (Platform.OS === "ios" || Platform.OS === "android") &&
@@ -70,16 +71,19 @@ async function ensurePushPermission(canPrompt: boolean): Promise<boolean> {
     return false;
   }
   // Multiple connected hosts share one native permission prompt.
-  requestingPermission ??= Notifications.requestPermissionsAsync()
-    .then(async (requested) => {
-      const granted = requested.status === Notifications.PermissionStatus.GRANTED;
-      if (Platform.OS === "android" && !granted) {
-        androidDenied = true;
-        await AsyncStorage.setItem(ANDROID_DENIED_KEY, "1").catch(() => {});
-      }
-      return granted;
-    })
-    .finally(() => { requestingPermission = undefined; });
+  if (!requestingPermission) {
+    permissionPromptEpoch += 1;
+    requestingPermission = Notifications.requestPermissionsAsync()
+      .then(async (requested) => {
+        const granted = requested.status === Notifications.PermissionStatus.GRANTED;
+        if (Platform.OS === "android" && !granted) {
+          androidDenied = true;
+          await AsyncStorage.setItem(ANDROID_DENIED_KEY, "1").catch(() => {});
+        }
+        return granted;
+      })
+      .finally(() => { requestingPermission = undefined; });
+  }
   return requestingPermission;
 }
 
@@ -107,6 +111,14 @@ export async function requestPushPermission(): Promise<PushPermission> {
 
 export const nativePushTokenService: PushTokenService = {
   requiresNativeHost: true,
+  async isExplicitlyDenied() {
+    if (!supportsNotifications() || missingFirebaseConfiguration()) return true;
+    if (requestingPermission) return false;
+    const epoch = permissionPromptEpoch;
+    const { status } = await Notifications.getPermissionsAsync();
+    return epoch === permissionPromptEpoch && !requestingPermission &&
+      status !== Notifications.PermissionStatus.GRANTED;
+  },
   async resolve({ event, canPrompt }) {
     if (!supportsNotifications()) return { kind: "denied" };
     // A build without Firebase cannot use old registrations either.

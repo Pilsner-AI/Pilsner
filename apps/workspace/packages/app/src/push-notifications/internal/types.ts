@@ -40,6 +40,7 @@ export type TokenResolution =
 export interface PushTokenService {
   requiresNativeHost?: boolean;
   resolve(input: { event?: unknown; canPrompt: boolean }): Promise<TokenResolution>;
+  isExplicitlyDenied?(): Promise<boolean>;
   subscribe(refresh: (event?: unknown) => void): () => void;
   readHeld(serverId: string): Promise<string[]>;
   writeHeld(serverId: string, tokens: string[]): Promise<void>;
