@@ -150,11 +150,11 @@ try {
   const notice = (value) => inventory.getByRole("status").getByText(value, { exact: true }).waitFor();
   const denied = "Could not load the fleet inventory. Check your management access and refresh to try again.";
 
-  async function connect(organization, token) {
-    await scope.getByLabel("Organization").fill(organization);
-    await scope.getByLabel("Machine").fill(machine);
-    await scope.getByLabel("Management token").fill(token);
-    await scope.getByRole("button", { name: "Connect" }).click();
+  async function connect(organization, token, connection = scope) {
+    await connection.getByLabel("Organization").fill(organization);
+    await connection.getByLabel("Machine").fill(machine);
+    await connection.getByLabel("Management token").fill(token);
+    await connection.getByRole("button", { name: "Connect" }).click();
   }
 
   async function upload(kind, path) {
@@ -170,6 +170,51 @@ try {
   await connect(org, administrator);
   await page.locator("#notice").getByText("Connected to " + org + " / " + machine + ".", { exact: true }).waitFor();
   await notice(denied);
+  const directory = page.locator("#directory");
+  await directory.getByText("Connect and verify a directory", { exact: true }).click();
+  const discovery = directory.getByRole("button", { name: "Check SCIM discovery" });
+  const scimUrl = directory.getByLabel("Organization SCIM URL");
+  assert.equal(await scimUrl.inputValue(), "", "HTTP must not advertise a provisioning URL");
+  await discovery.click();
+  await directory.getByText("Discovery responds for Users and Groups.", { exact: false }).waitFor();
+
+  const secure = await browser.newPage({ viewport: { width: 390, height: 850 } });
+  secure.setDefaultTimeout(7_500);
+  secure.on("pageerror", (error) => errors.push(error.name));
+  const secureOrigin = "https://console.test";
+  // Exercise the browser's HTTPS branch while all API traffic goes to the real loopback service.
+  await secure.route(secureOrigin + "/**", async (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    await route.fulfill({ response: await route.fetch({ url: origin + pathname + search }) });
+  });
+  await secure.goto(secureOrigin + "/console");
+  const secureDirectory = secure.locator("#directory");
+  await secureDirectory.getByText("Connect and verify a directory", { exact: true }).click();
+  const secureDiscovery = secureDirectory.getByRole("button", { name: "Check SCIM discovery" });
+  const secureUrl = secureDirectory.getByLabel("Organization SCIM URL");
+  const secureNote = secureDirectory.locator("#scim-note");
+  const secureScope = secure.locator("#scope");
+  const connected = () => secure.locator("#notice")
+    .getByText("Connected to " + org + " / " + machine + ".", { exact: true }).waitFor();
+  assert.ok(await secureDiscovery.isDisabled());
+  assert.equal(await secureUrl.inputValue(), "");
+  await connect(org, administrator, secureScope);
+  await connected();
+  assert.equal(await secureUrl.inputValue(), secureOrigin + "/v1/organizations/" + org + "/scim/v2");
+  assert.equal(await secureUrl.getAttribute("readonly"), "");
+  await secureDiscovery.click();
+  await secureNote.getByText(/Discovery responds for Users and Groups.*does not test the directory's token/).waitFor();
+  await connect(org, reader, secureScope);
+  await connected();
+  await secureDiscovery.click();
+  await secureNote.getByText(/Discovery check failed/).waitFor();
+  await connect(org + "-other", administrator, secureScope);
+  await secure.locator("#notice.error").waitFor();
+  assert.equal(await secureUrl.inputValue(), "");
+  assert.ok(await secureDiscovery.isDisabled());
+  assert.match(await secureNote.innerText(), /Connect as an organization administrator/);
+  await secure.close();
+  console.log("PASS Directory panel: HTTP/HTTPS, scoped discovery, reader denial and cleared organization");
   const initial = join(temp, "license-first.json");
   await privateFile(initial, license(1));
   await upload("license", initial);

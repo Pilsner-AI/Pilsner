@@ -922,12 +922,22 @@ action("scope", async (values) => {
   resetHolds();
   void loadHolds();
   el("directory-list").replaceChildren();
+  el("scim-url").value = "";
+  el("scim-discovery").disabled = true;
+  el("scim-note").textContent = "Connect as an organization administrator to check discovery.";
   for (const field of ["edition", "reason", "expiration", "revision"]) el(field).textContent = "-";
   resetFleet();
   fleetNote("Connect to see the fleet inventory.");
   message("Connecting...");
   void loadFleet();
   await refresh(session);
+  session.abort.signal.throwIfAborted();
+  const https = location.protocol === "https:";
+  el("scim-url").value = https ? `${location.origin}/v1/organizations/${id(session.org)}/scim/v2` : "";
+  el("scim-discovery").disabled = false;
+  el("scim-note").textContent = https
+    ? "Check that this organization advertises Users and Groups."
+    : "You can test locally. Open the HTTPS console to get the URL for your directory.";
   message(`Connected to ${session.org} / ${session.machine}.`);
 });
 
@@ -969,6 +979,33 @@ async function directory(resource) {
 
 action("users", () => directory("Users"));
 action("groups", () => directory("Groups"));
+action("scim-discovery", async (_values, session) => {
+  const button = el("scim-discovery");
+  const note = el("scim-note");
+  button.disabled = true;
+  note.textContent = "Checking discovery...";
+  try {
+    const [config, schemas, resources] = await Promise.all(
+      ["ServiceProviderConfig", "Schemas", "ResourceTypes"].map(
+        (resource) => request(`/scim/v2/${resource}`, {}, session),
+      ),
+    );
+    if (session !== scope) return;
+    const has = (list, key, value) => Array.isArray(list) && list.some((row) => row?.[key] === value);
+    if (!has(config?.authenticationSchemes, "type", "oauthbearertoken")
+        || !["User", "Group"].every((name) => has(resources?.Resources, "id", name)
+          && has(schemas?.Resources, "id", `urn:ietf:params:scim:schemas:core:2.0:${name}`))) {
+      throw new Error("Discovery did not report the required descriptors.");
+    }
+    note.textContent = "Discovery responds for Users and Groups. This does not test the directory's token or provisioning.";
+  } catch (error) {
+    if (session === scope && error.name !== "AbortError") {
+      note.textContent = "Discovery check failed. Connect with an administrator token for this organization and try again.";
+    }
+  } finally {
+    if (session === scope) button.disabled = false;
+  }
+});
 action("revoke", async (values) => {
   const result = await request(`/users/${id(values.get("user"))}/sessions`, {method:"DELETE"});
   el("revoke").reset();

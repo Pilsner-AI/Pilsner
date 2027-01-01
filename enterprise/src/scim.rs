@@ -28,6 +28,16 @@ pub(crate) fn router(state: Management) -> Router {
             get(configuration),
         )
         .route(
+            "/v1/organizations/{org}/scim/v2/ResourceTypes",
+            get(resource_types),
+        )
+        .route(
+            "/v1/organizations/{org}/scim/v2/ResourceTypes/{id}",
+            get(resource_types),
+        )
+        .route("/v1/organizations/{org}/scim/v2/Schemas", get(schemas))
+        .route("/v1/organizations/{org}/scim/v2/Schemas/{id}", get(schemas))
+        .route(
             "/v1/organizations/{org}/scim/v2/Users",
             get(list_users).post(create_user),
         )
@@ -115,14 +125,29 @@ fn value(code: StatusCode, payload: Value) -> Response {
         .into_response()
 }
 
+fn created(location: String, payload: Value) -> Response {
+    (
+        [
+            (header::LOCATION, location.clone()),
+            (header::CONTENT_LOCATION, location),
+        ],
+        value(StatusCode::CREATED, payload),
+    )
+        .into_response()
+}
+
 fn prefix(org: &str) -> String {
     format!("/v1/organizations/{org}/scim/v2")
+}
+
+fn resource_location(org: &str, collection: &str, id: &str) -> String {
+    format!("{}/{collection}/{id}", prefix(org))
 }
 
 fn user_payload(org: &str, record: &Principal) -> Value {
     let mut output = json!({
         "schemas":[USER], "id":record.id, "userName":record.user_name, "active":record.active,
-        "meta": {"resourceType":"User", "location":format!("{}/Users/{}",prefix(org),record.id)}
+        "meta": {"resourceType":"User", "location":resource_location(org, "Users", &record.id)}
     });
     if let Some(name) = &record.display_name {
         output["displayName"] = json!(name);
@@ -133,12 +158,17 @@ fn user_payload(org: &str, record: &Principal) -> Value {
     output
 }
 
-fn group_payload(org: &str, record: &Group) -> Value {
+fn group_payload(org: &str, record: &Group, include_members: bool) -> Value {
     let mut output = json!({
         "schemas":[GROUP], "id":record.id, "displayName":record.display_name,
-        "members":record.members.iter().map(|id| json!({"value":id,"type":"User","$ref":format!("{}/Users/{id}",prefix(org))})).collect::<Vec<_>>(),
-        "meta":{"resourceType":"Group","location":format!("{}/Groups/{}",prefix(org),record.id)}
+        "meta":{"resourceType":"Group","location":resource_location(org, "Groups", &record.id)}
     });
+    if include_members {
+        let members = record.members.iter().map(
+            |id| json!({"value":id,"type":"User","$ref":format!("{}/Users/{id}",prefix(org))}),
+        );
+        output["members"] = Value::Array(members.collect());
+    }
     if let Some(id) = &record.external_id {
         output["externalId"] = json!(id);
     }
@@ -218,6 +248,20 @@ struct Page {
     filter: Option<String>,
     start_index: Option<usize>,
     count: Option<usize>,
+    excluded_attributes: Option<String>,
+}
+
+impl Page {
+    fn include_group_members(&self) -> bool {
+        !self
+            .excluded_attributes
+            .as_deref()
+            .is_some_and(|attributes| {
+                attributes
+                    .split(',')
+                    .any(|attribute| attribute.trim().eq_ignore_ascii_case("members"))
+            })
+    }
 }
 
 fn equality(filter: Option<&str>, allowed: &[&str]) -> Result<Option<(String, String)>, ScimError> {
@@ -273,6 +317,102 @@ async fn configuration(
     ))
 }
 
+#[derive(Deserialize)]
+struct DiscoveryPath {
+    org: String,
+    id: Option<String>,
+}
+
+fn discovery(path: DiscoveryPath, page: Page, records: [Value; 2]) -> Result<Response, ScimError> {
+    if page.filter.is_some() {
+        return Err(ScimError(
+            StatusCode::FORBIDDEN,
+            "Discovery resources do not support filters.",
+            Some("invalidFilter"),
+        ));
+    }
+    let body = match path.id {
+        Some(id) => records
+            .into_iter()
+            .find(|record| record["id"] == id)
+            .ok_or(ScimError(
+                StatusCode::NOT_FOUND,
+                "Resource not found.",
+                None,
+            ))?,
+        None => page_data(&page, records.into()),
+    };
+    Ok(value(StatusCode::OK, body))
+}
+
+const RESOURCES: [(&str, &str, &str); 2] = [("User", "/Users", USER), ("Group", "/Groups", GROUP)];
+
+async fn resource_types(
+    State(app): State<Management>,
+    Path(path): Path<DiscoveryPath>,
+    headers: HeaderMap,
+    Query(page): Query<Page>,
+) -> Result<Response, ScimError> {
+    app.authorize_provisioning(&headers, &path.org)?;
+    let base = prefix(&path.org);
+    let records = RESOURCES.map(|(name, endpoint, schema)| json!({
+        "schemas":["urn:ietf:params:scim:schemas:core:2.0:ResourceType"],
+        "id":name, "name":name, "endpoint":endpoint, "schema":schema,
+        "meta":{"resourceType":"ResourceType", "location":format!("{base}/ResourceTypes/{name}")}
+    }));
+    discovery(path, page, records)
+}
+
+fn attributes(schema: &str) -> Value {
+    let text = |name: &str, required, uniqueness: &str| {
+        json!({
+            "name":name, "type":"string", "multiValued":false, "required":required,
+            "caseExact":name=="externalId", "mutability":"readWrite", "returned":"default",
+            "uniqueness":uniqueness
+        })
+    };
+    let external = text("externalId", false, "server");
+    if schema == USER {
+        json!([
+            text("userName", true, "server"), text("displayName", false, "none"), external,
+            {"name":"active", "type":"boolean", "multiValued":false, "required":false,
+             "mutability":"readWrite", "returned":"default"}
+        ])
+    } else {
+        json!([
+            text("displayName", true, "server"), external,
+            {"name":"members", "type":"complex", "multiValued":true, "required":false,
+             "mutability":"readWrite", "returned":"default", "subAttributes":[
+                {"name":"value", "type":"string", "multiValued":false, "required":true,
+                 "caseExact":true, "mutability":"immutable", "returned":"default", "uniqueness":"none"},
+                {"name":"$ref", "type":"reference", "referenceTypes":["User"], "multiValued":false,
+                 "required":false, "mutability":"readOnly", "returned":"default"},
+                {"name":"type", "type":"string", "canonicalValues":["User"], "multiValued":false,
+                 "required":false, "caseExact":false, "mutability":"readOnly", "returned":"default",
+                 "uniqueness":"none"}
+             ]}
+        ])
+    }
+}
+
+async fn schemas(
+    State(app): State<Management>,
+    Path(path): Path<DiscoveryPath>,
+    headers: HeaderMap,
+    Query(page): Query<Page>,
+) -> Result<Response, ScimError> {
+    app.authorize_provisioning(&headers, &path.org)?;
+    let base = prefix(&path.org);
+    let records = RESOURCES.map(|(name, _, schema)| {
+        json!({
+            "schemas":["urn:ietf:params:scim:schemas:core:2.0:Schema"],
+            "id":schema, "name":name, "attributes":attributes(schema),
+            "meta":{"resourceType":"Schema", "location":format!("{base}/Schemas/{schema}")}
+        })
+    });
+    discovery(path, page, records)
+}
+
 async fn list_users(
     State(app): State<Management>,
     Path(org): Path<String>,
@@ -318,7 +458,7 @@ async fn list_groups(
             },
             None => true,
         })
-        .map(|g| group_payload(&org, g))
+        .map(|g| group_payload(&org, g, page.include_group_members()))
         .collect();
     Ok(value(StatusCode::OK, page_data(&page, groups)))
 }
@@ -335,7 +475,10 @@ async fn create_user(
     let Json(user) = app
         .db(move |store, now| store.identity_write(|store| store.put_user(&scope, None, user, now)))
         .await?;
-    Ok(value(StatusCode::CREATED, user_payload(&org, &user)))
+    Ok(created(
+        resource_location(&org, "Users", &user.id),
+        user_payload(&org, &user),
+    ))
 }
 
 async fn create_group(
@@ -352,7 +495,10 @@ async fn create_group(
             store.identity_write(|store| store.put_group(&scope, None, group, now))
         })
         .await?;
-    Ok(value(StatusCode::CREATED, group_payload(&org, &group)))
+    Ok(created(
+        resource_location(&org, "Groups", &group.id),
+        group_payload(&org, &group, true),
+    ))
 }
 
 async fn read_user(
@@ -372,13 +518,17 @@ async fn read_group(
     State(app): State<Management>,
     Path((org, id)): Path<(String, String)>,
     headers: HeaderMap,
+    Query(page): Query<Page>,
 ) -> Result<Response, ScimError> {
     app.authorize_provisioning(&headers, &org)?;
     let scope = org.clone();
     let Json(group) = app
         .db(move |store, now| store.group(&scope, &id, now))
         .await?;
-    Ok(value(StatusCode::OK, group_payload(&org, &group)))
+    Ok(value(
+        StatusCode::OK,
+        group_payload(&org, &group, page.include_group_members()),
+    ))
 }
 
 async fn replace_user(
@@ -412,7 +562,7 @@ async fn replace_group(
             store.identity_write(|store| store.put_group(&scope, Some(&id), group, now))
         })
         .await?;
-    Ok(value(StatusCode::OK, group_payload(&org, &group)))
+    Ok(value(StatusCode::OK, group_payload(&org, &group, true)))
 }
 
 async fn delete_user(
@@ -454,7 +604,7 @@ struct Operation {
 }
 
 impl Patch {
-    fn normalize(self) -> Result<Vec<(String, String, Value)>, ScimError> {
+    fn normalize(self, schema: &str) -> Result<Vec<(String, String, Value)>, ScimError> {
         if !self.schemas.iter().any(|schema| schema == PATCH)
             || !(1..=100).contains(&self.operations.len())
         {
@@ -467,6 +617,11 @@ impl Patch {
                 return Err(invalid());
             }
             if let Some(path) = entry.path {
+                let path = path
+                    .strip_prefix(schema)
+                    .and_then(|suffix| suffix.strip_prefix(':'))
+                    .map(str::to_owned)
+                    .unwrap_or(path);
                 expanded.push((op, path, entry.value));
             } else if op != "remove" {
                 let Value::Object(fields) = entry.value else {
@@ -495,7 +650,7 @@ async fn patch_user(
     Json(body): Json<Patch>,
 ) -> Result<Response, ScimError> {
     app.authorize_provisioning(&headers, &org)?;
-    let changes = body.normalize()?;
+    let changes = body.normalize(USER)?;
     let scope = org.clone();
     let Json(user) = app
         .db(move |store, now| {
@@ -542,7 +697,7 @@ async fn patch_group(
     Json(body): Json<Patch>,
 ) -> Result<Response, ScimError> {
     app.authorize_provisioning(&headers, &org)?;
-    let changes = body.normalize()?;
+    let changes = body.normalize(GROUP)?;
     let scope = org.clone();
     let Json(group) = app
         .db(move |store, now| {
@@ -597,5 +752,5 @@ async fn patch_group(
             })
         })
         .await?;
-    Ok(value(StatusCode::OK, group_payload(&org, &group)))
+    Ok(value(StatusCode::OK, group_payload(&org, &group, true)))
 }

@@ -32,7 +32,28 @@ Use the console's Machine inventory or the scoped reader endpoint
 
 ## Directory and sign-in
 
-Use a separate management credential with the `provisioner` role to grant an IdP access only to SCIM. The organization's SCIM base URL is `/v1/organizations/{org}/scim/v2`. Users and Groups support create, enumerate, find by equality filter, read, replace, patch, and delete. Disable a user with `active: false` to revoke sessions immediately without removing the directory record. Group changes apply to the next authenticated request. Management administrators can revoke all active sessions for an individual user with `revoke-sessions ORG USER_ID` or `DELETE /v1/organizations/{org}/users/{user}/sessions`. Non-core SCIM attributes are not persisted; advanced filters, bulk, sort, password writes, and ETags are unavailable.
+Open **Directory > Connect and verify a directory** in the HTTPS management
+console. Copy the **Organization SCIM URL** to your identity provider, then
+choose **Check SCIM discovery**. The check uses your administrator session.
+Use a separate, organization-scoped `provisioner` credential in the provider
+and [verify delivery with a test user and group](../docs/enterprise-setup.md#verify-directory-provisioning).
+
+The SCIM base path is `/v1/organizations/{org}/scim/v2`. Use
+`/ServiceProviderConfig`, `/ResourceTypes` and `/Schemas` to discover the
+supported mappings. Users and Groups support create, enumerate, equality
+filters, read, replace, patch and delete. Creation returns the resource URL
+in `Location`, `Content-Location` and `meta.location`. Group reads accept
+`excludedAttributes=members`. Explicit PATCH paths accept bare attributes
+or the corresponding core schema URI, such as
+`urn:ietf:params:scim:schemas:core:2.0:User:active`.
+
+Disable a user with `active: false` to revoke sessions immediately without
+removing the directory record. Group changes apply to the next authenticated
+request. To end all sessions for one user, choose **Revoke sessions** in
+Directory, use `revoke-sessions ORG USER_ID`, or call
+`DELETE /v1/organizations/{org}/users/{user}/sessions`. Non-core SCIM
+attributes are not persisted. Advanced filters, bulk, sort, password
+writes and ETags are unavailable.
 
 With `serve --sso-file PATH`, configure a private JSON array of providers. Each entry has `organization_id`, an administrator-defined `id`, and a nested `protocol` object:
 
