@@ -85,9 +85,10 @@ build can verify the Apple App Sandbox.
 
 For direct distribution use `node apps/desktop/scripts/build-macos.cjs
 direct` with a Developer ID Application identity and notarization
-credentials configured through Electron Builder. Do not distribute an
-unnotarized package. Use `direct-smoke` for a local package and give its
-startup a disposable `PILSNER_HOME`.
+credentials configured through Electron Builder. The build checks the
+notary configuration before compiling, then verifies the ticket stapled
+to the signed app before packaging the DMG and ZIP. Use `direct-smoke`
+for a local package and give its startup a disposable `PILSNER_HOME`.
 
 To opt in to the native Touch ID WebAuthn authenticator, set
 `PILSNER_MAC_TOUCH_ID_PROFILE` to the Developer ID provisioning profile for
