@@ -9,6 +9,7 @@ export function startPushNotifications(input: StartPushNotificationsInput): () =
 export function revokePushNotifications(input: RevokePushNotificationsInput): Promise<void> {
   return revokeSubscription(input, nativePushTokenService).catch(() => {
     console.warn("[PushNotifications] Could not remove push registration");
+    if (input.discardHeld) throw new Error("Could not clear the old push registration");
   });
 }
 

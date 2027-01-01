@@ -2079,6 +2079,8 @@ export class HostRuntimeStore {
   private bootPromise: Promise<void> | null = null;
   private registryLoad: Promise<void> | null = null;
   private readonly hostConfirmations = new HostConfirmations();
+  private readonly relayReplacement = new Map<string, symbol>();
+  private readonly hostRemoval = new Map<string, symbol>();
   private storage: HostRuntimeStorage;
   private replicaCache: ReplicaCache;
   private readonly revokePushNotifications: typeof revokePushNotifications;
@@ -2754,12 +2756,20 @@ export class HostRuntimeStore {
   }
 
   async removeHost(serverId: string): Promise<void> {
-    await this.revokePushNotifications({ client: this.getClient(serverId), serverId });
-    this.onHostTrustReset(serverId);
-    const remaining = this.hosts.filter((daemon) => daemon.serverId !== serverId);
-    this.unreadableHosts = forgetUnreadableHost(this.unreadableHosts, serverId);
-    this.setHostsAndSync(remaining);
-    await this.persistHosts();
+    const removal = Symbol();
+    this.relayReplacement.delete(serverId);
+    this.hostRemoval.set(serverId, removal);
+    try {
+      await this.revokePushNotifications({ client: this.getClient(serverId), serverId });
+      if (this.hostRemoval.get(serverId) !== removal) return;
+      this.onHostTrustReset(serverId);
+      const remaining = this.hosts.filter((daemon) => daemon.serverId !== serverId);
+      this.unreadableHosts = forgetUnreadableHost(this.unreadableHosts, serverId);
+      this.setHostsAndSync(remaining);
+      await this.persistHosts();
+    } finally {
+      if (this.hostRemoval.get(serverId) === removal) this.hostRemoval.delete(serverId);
+    }
   }
 
   async removeConnection(serverId: string, connectionId: string): Promise<void> {
@@ -2799,17 +2809,41 @@ export class HostRuntimeStore {
     connection: HostConnection;
     existingClient?: DaemonClient;
   }): Promise<HostProfile> {
+    const { serverId } = input;
+    if (this.hostRemoval.has(serverId)) throw new Error("Host is being removed. Try pairing again.");
     const now = new Date().toISOString();
-    const { profiles: next, identityReplaced } = upsertHostConnectionInProfiles({
-      profiles: this.hosts,
-      serverId: input.serverId,
-      label: input.label,
-      connection: input.connection,
-      password: input.password,
-      now,
-    });
+    const update = () =>
+      upsertHostConnectionInProfiles({
+        profiles: this.hosts,
+        serverId: input.serverId,
+        label: input.label,
+        connection: input.connection,
+        password: input.password,
+        now,
+      });
+    let { profiles: next, identityReplaced } = update();
     if (identityReplaced) {
-      this.onHostTrustReset(input.serverId);
+      const original = this.hosts.find((host) => host.serverId === serverId);
+      if (!original) throw new Error("Saved host changed during pairing. Try pairing again.");
+      const replacement = Symbol();
+      this.relayReplacement.set(serverId, replacement);
+      try {
+        // Revoke on the old socket before closing it or publishing the new identity.
+        await this.revokePushNotifications({
+          client: this.getClient(serverId),
+          serverId,
+          discardHeld: true,
+        });
+        if (this.relayReplacement.get(serverId) !== replacement ||
+            this.hosts.find((host) => host.serverId === serverId) !== original ||
+            this.hostRemoval.has(serverId)) {
+          throw new Error("Saved host changed during pairing. Try pairing again.");
+        }
+      } finally {
+        if (this.relayReplacement.get(serverId) === replacement) this.relayReplacement.delete(serverId);
+      }
+      ({ profiles: next, identityReplaced } = update());
+      if (identityReplaced) this.onHostTrustReset(input.serverId);
     }
     this.setHostsAndSync(next, {
       initialConnectionByServerId: input.existingClient

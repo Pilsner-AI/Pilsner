@@ -1,0 +1,69 @@
+name: Windows host upgrade and restore
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: public-windows-native-host
+  cancel-in-progress: false
+
+jobs:
+  native:
+    if: github.repository == 'Pilsner-AI/Pilsner' && github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CARGO_BUILD_JOBS: '3'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      BETA3_SHA: 'dc4886251ea714fc6a6c2968483da6f910343c91'
+      GIT_TERMINAL_PROMPT: '0'
+      GIT_CONFIG_NOSYSTEM: '1'
+    steps:
+      - name: Build the exact public revision and the pinned beta 3 baseline
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:GITHUB_SHA -cnotmatch '^[0-9a-f]{40}$') { throw 'Expected a full revision' }
+          $root = Join-Path $env:RUNNER_TEMP 'pilsner-native'
+          if (Test-Path $root) { throw 'Test directory already exists' }
+          New-Item -ItemType Directory $root | Out-Null
+          $env:GIT_CONFIG_GLOBAL = 'NUL'
+          $base = $env:BETA3_SHA
+          $source = 'https://github.com/Pilsner-AI/Pilsner.git'
+          foreach ($entry in @(@{ Name='candidate'; Ref=$env:GITHUB_SHA; SHA=$env:GITHUB_SHA }, @{ Name='baseline'; Ref='refs/tags/v0.2.0-beta.3'; SHA=$base })) {
+            $tree = Join-Path $root $entry.Name
+            git init -q $tree
+            git -C $tree config --local core.longpaths true
+            git -C $tree config --local core.autocrlf false
+            git -C $tree -c credential.helper= fetch --depth=1 --no-tags $source $entry.Ref
+            git -C $tree checkout -q --detach FETCH_HEAD
+            if ((git -C $tree rev-parse HEAD) -cne $entry.SHA) { throw 'Wrong public source revision' }
+          }
+          $toolchain = '1.100.1-x86_64-pc-windows-msvc'
+          rustup toolchain install $toolchain --profile minimal
+          rustup run $toolchain rustc --version --verbose
+          foreach ($entry in @('candidate','baseline')) {
+            $tree = Join-Path $root $entry
+            $toolchainSpec = Get-Content -Raw (Join-Path $tree 'rust-toolchain.toml')
+            if ($toolchainSpec -notmatch '(?m)^channel = "1\.100\.1"\r?$') { throw 'Review changed source toolchain' }
+            $targetDir = Join-Path $root "$entry-target"
+            Push-Location $tree
+            try {
+              rustup run $toolchain cargo build --locked --target x86_64-pc-windows-msvc --target-dir $targetDir -p pilsner-cli --bin pilsner
+            } finally {
+              Pop-Location
+            }
+          }
+      - name: Exercise native launch, upgrade and point-in-time restore
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $root = Join-Path $env:RUNNER_TEMP 'pilsner-native'
+          $base = $env:BETA3_SHA
+          python -B "$root/candidate/scripts/windows_source_smoke.py" --scratch $root `
+            --candidate "$root/candidate-target/x86_64-pc-windows-msvc/debug/pilsner.exe" --candidate-revision $env:GITHUB_SHA `
+            --baseline "$root/baseline-target/x86_64-pc-windows-msvc/debug/pilsner.exe" --baseline-revision $base
