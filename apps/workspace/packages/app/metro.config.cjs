@@ -13,6 +13,8 @@ const nativeStoreIdentity =
   !isFdroidBuild && !isWatchdogBuild && process.env.PASEO_PROFILE_BUILD !== "1";
 const webStoreIdentity = process.env.PILSNER_STORE_CLIENT === "1";
 const storeIdentityModules = new Map([
+  // Store clients connect to a managed host and cannot launch a local console.
+  ["@/screens/settings/enterprise-setup", "screens/settings/enterprise-setup.store.tsx"],
   // The client also has a legacy usage-report fallback outside the provider atlas.
   ["./legacy-usage-icons.js", "assets/legacy-usage-icons.store.ts"],
   ["@/components/provider-icons", "components/provider-icons.store.tsx"],
