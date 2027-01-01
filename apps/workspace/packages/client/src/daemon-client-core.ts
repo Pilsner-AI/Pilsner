@@ -10442,6 +10442,20 @@ export class DaemonClientCore {
     if (consumerMessage.type === "status") {
       const serverInfo = this.codec.parseServerInfo(consumerMessage.payload);
       if (serverInfo) {
+        // A reconnect can reach a new machine at the same address. Check before
+        // publishing connected state or restoring any queued work.
+        if (this.destinationServerId && serverInfo.serverId !== this.destinationServerId) {
+          const reason = "Host identity changed. Reconnect from the host picker.";
+          this.setReconnectEnabled(false);
+          this.disposeTransport(1008, "Host identity changed");
+          this.scheduleReconnect({
+            failure: new DaemonConnectionError(reason, "DAEMON_CONNECTION_LOST"),
+            reason,
+            event: "CONNECT_FAILED",
+            reasonCode: "host_identity_changed",
+          });
+          return;
+        }
         this.applyServerFrameNegotiation(serverInfo);
         this.lastServerInfoMessage = serverInfo;
         this.destinationServerId = serverInfo.serverId;

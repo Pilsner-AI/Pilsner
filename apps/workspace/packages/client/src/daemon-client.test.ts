@@ -76,7 +76,6 @@ function createMockTransport() {
   let onOpen: () => void = () => {};
   let onClose: (_event?: unknown) => void = () => {};
   let onError: (_event?: unknown) => void = () => {};
-  let serverInfoOrdinal = 1;
 
   const transport: DaemonTransport = {
     send: (data) => {
@@ -112,6 +111,7 @@ function createMockTransport() {
     transport,
     sent,
     triggerOpen: (options?: {
+      serverId?: string;
       preserveSent?: boolean;
       features?: Record<string, boolean>;
       skipServerInfo?: boolean;
@@ -137,7 +137,7 @@ function createMockTransport() {
             type: "status",
             payload: {
               status: "server_info",
-              serverId: `srv_test_${serverInfoOrdinal++}`,
+              serverId: options?.serverId ?? "srv_test_1",
               hostname: null,
               version: null,
               features: options?.features ?? { ownedSubscriptions: true },
@@ -7558,6 +7558,41 @@ test("returns renameBranch business failures", async () => {
     currentBranch: null,
     error: { code: "NOT_ALLOWED", message: "Branch already exists" },
   });
+});
+
+test("does not restore a workspace subscription when the same address reports a different host", async () => {
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "identity_change_test",
+    logger: createMockLogger(),
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  clients.push(client);
+  const first = client.connect();
+  mock.triggerOpen({ serverId: "original" });
+  await first;
+  const observation = client.observeCheckoutDiff("/tmp/original", { mode: "base", baseRef: "main" });
+  await vi.waitFor(() => expect(mock.sent).toHaveLength(1));
+  mock.triggerMessage(wrapSessionMessage({
+    type: "subscribe_checkout_diff_response",
+    payload: {
+      requestId: parseSentFrame(mock.sent[0]).requestId,
+      subscriptionId: "original-diff",
+      cwd: "/tmp/original",
+      files: [],
+      error: null,
+    },
+  }));
+  await observation.ready;
+  mock.triggerClose();
+  const reconnect = client.connect();
+  mock.triggerOpen({ serverId: "replacement" });
+  await expect(reconnect).rejects.toThrow("Host identity changed");
+  expect(client.isConnected).toBe(false);
+  expect(client.getLastServerInfoMessage()).toBeNull();
+  expect(mock.sent).toEqual([]);
 });
 
 test("resubscribes checkout diff streams after reconnect", async () => {

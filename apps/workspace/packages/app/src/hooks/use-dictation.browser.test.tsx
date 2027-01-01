@@ -19,11 +19,22 @@ const ask = vi.hoisted(() => vi.fn<(options: { message: string }) => Promise<boo
 vi.mock("@/utils/confirm-dialog", () => ({ confirmDialog: ask }));
 
 function host(serverId: string) {
+  let destination: string | null = serverId;
+  let notify: ((state: { status: string }) => void) | undefined;
   return {
-    isConnected: true,
-    getLastServerInfoMessage: () => ({ serverId, hostname: serverId + ".local" }),
+    get isConnected() { return destination !== null; },
+    getLastServerInfoMessage: () => destination
+      ? { serverId: destination, hostname: destination + ".local" }
+      : null,
+    changeConnection(id: string | null) {
+      destination = id;
+      notify?.({ status: id ? "connected" : "disconnected" });
+    },
     subscribeRawMessages: () => () => {},
-    subscribeConnectionStatus: () => () => {},
+    subscribeConnectionStatus: (listener: (state: { status: string }) => void) => {
+      notify = listener;
+      return () => { notify = undefined; };
+    },
     on: () => () => {},
     startDictationStream: vi.fn(async () => {}),
     sendDictationStreamChunk: vi.fn(),
@@ -31,16 +42,71 @@ function host(serverId: string) {
   };
 }
 
-function mount() {
+function mount(initialProps = host("first")) {
   return renderHook(
     (client) => useDictation({ client: client as unknown as DaemonClient, onTranscript: vi.fn() }),
-    { initialProps: host("first") },
+    { initialProps },
   );
 }
 
 afterEach(() => vi.clearAllMocks());
 
 describe("dictation consent", () => {
+  it("releases the microphone when the initial stream loses its connection", async () => {
+    ask.mockResolvedValueOnce(true);
+    const client = host("first");
+    let reject!: (err: Error) => void;
+    client.startDictationStream.mockImplementationOnce(() => new Promise<void>((_, fail) => {
+      reject = fail;
+    }));
+    const hook = mount(client);
+    let start!: Promise<void>;
+    await act(async () => { start = hook.result.current.startDictation(); });
+    audio.send("before disconnect");
+    await act(async () => {
+      reject(new Error("disconnected"));
+      client.changeConnection(null);
+      await start;
+    });
+    expect(hook.result.current.status).toBe("idle");
+    expect(audio.stop).toHaveBeenCalledTimes(1);
+    act(() => client.changeConnection("other"));
+    await act(() => hook.result.current.confirmDictation());
+    expect(client.sendDictationStreamChunk).not.toHaveBeenCalled();
+    hook.unmount();
+  });
+
+  it("stops a recording when the same connection returns with a different host", async () => {
+    ask.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    const client = host("first");
+    const hook = mount(client);
+    await act(() => hook.result.current.startDictation());
+    act(() => client.changeConnection(null));
+    audio.send("offline frame");
+    act(() => client.changeConnection("other"));
+    expect(hook.result.current.status).toBe("idle");
+    expect(audio.stop).toHaveBeenCalledTimes(1);
+    await act(() => hook.result.current.startDictation());
+    expect(ask.mock.calls[1]?.[0].message).toContain("other.local");
+    expect(client.sendDictationStreamChunk).not.toHaveBeenCalled();
+    hook.unmount();
+  });
+
+  it("settles a canceled microphone request even when native startup rejects later", async () => {
+    ask.mockResolvedValueOnce(true);
+    let reject!: (err: Error) => void;
+    audio.start.mockImplementationOnce(() => new Promise<void>((_, fail) => { reject = fail; }));
+    const hook = mount();
+    let start!: Promise<void>;
+    await act(async () => { start = hook.result.current.startDictation(); });
+    await act(() => hook.result.current.cancelDictation());
+    reject(new Error("microphone unavailable"));
+    await act(() => start);
+    expect(hook.result.current.status).toBe("idle");
+    expect(hook.result.current.startError).toBeNull();
+    hook.unmount();
+  });
+
   it("identifies the recipient, starts only after consent, and stops on a host switch", async () => {
     ask.mockResolvedValueOnce(false).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
     const hook = mount();

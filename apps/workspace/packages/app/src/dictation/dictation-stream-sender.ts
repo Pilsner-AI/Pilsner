@@ -33,6 +33,7 @@ export interface DictationStreamSenderParams {
   client: DictationStreamClient | null;
   format: string;
   createDictationId?: () => string;
+  canDeliver?: () => boolean;
 }
 
 interface DictationFinishResult {
@@ -56,6 +57,7 @@ export class DictationStreamSender {
   private client: DictationStreamClient | null = null;
   private readonly format: string;
   private readonly createDictationId: () => string;
+  private readonly canDeliver: () => boolean;
 
   private dictationId: string | null = null;
   private sendSeq = 0;
@@ -73,6 +75,7 @@ export class DictationStreamSender {
   constructor(params: DictationStreamSenderParams) {
     this.format = params.format;
     this.createDictationId = params.createDictationId ?? generateMessageId;
+    this.canDeliver = params.canDeliver ?? (() => true);
     this.setClient(params.client);
   }
 
@@ -169,6 +172,10 @@ export class DictationStreamSender {
       }
       return 0;
     }
+    if (!this.canDeliver()) {
+      this.clearAll();
+      return 0;
+    }
 
     let sent = 0;
     while (this.sendSeq < this.segments.length && sent < MAX_CHUNKS_PER_FLUSH_TURN) {
@@ -195,6 +202,10 @@ export class DictationStreamSender {
   async restartStream(reason: string): Promise<void> {
     const client = this.client;
     if (!client?.isConnected) {
+      return;
+    }
+    if (!this.canDeliver()) {
+      this.clearAll();
       return;
     }
 
@@ -264,11 +275,11 @@ export class DictationStreamSender {
 
     this.flush();
     await this.waitForFlushDrain(finalSeq);
-    if (client !== this.client || this.dictationId !== dictationId) {
+    if (client !== this.client || this.dictationId !== dictationId || !this.canDeliver()) {
       throw new Error("Dictation target changed");
     }
     const result = await client.finishDictationStream(dictationId, finalSeq);
-    if (client !== this.client || this.dictationId !== dictationId) {
+    if (client !== this.client || this.dictationId !== dictationId || !this.canDeliver()) {
       throw new Error("Dictation target changed");
     }
     return result;
@@ -277,7 +288,7 @@ export class DictationStreamSender {
   cancel(): void {
     const client = this.client;
     const dictationId = this.dictationId;
-    if (client?.isConnected && dictationId) {
+    if (client?.isConnected && dictationId && this.canDeliver()) {
       client.cancelDictationStream(dictationId);
     }
     this.resetStreamForReplay();

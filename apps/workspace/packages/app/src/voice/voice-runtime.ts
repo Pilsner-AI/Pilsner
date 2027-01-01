@@ -52,6 +52,7 @@ export interface VoiceRuntimeTelemetrySnapshot {
 
 export interface VoiceSessionAdapter {
   serverId: string;
+  connectedServerId?(): string | null;
   setVoiceMode(enabled: boolean, agentId?: string): Promise<void>;
   sendVoiceAudioChunk(audioData: string, mimeType: string): Promise<void>;
   audioPlayed(chunkId: string): Promise<void>;
@@ -265,6 +266,14 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
       return null;
     }
     return sessions.get(state.snapshot.activeServerId) ?? null;
+  }
+
+  function matchesDestination(session: RuntimeSessionState): boolean {
+    const { adapter } = session;
+    const current = adapter.connectedServerId
+      ? adapter.connectedServerId()
+      : deps.getServerInfo(adapter.serverId)?.serverId;
+    return session.connected && sessions.get(adapter.serverId) === session && current === adapter.serverId;
   }
 
   function decodeAudioChunk(base64: string): Uint8Array {
@@ -498,6 +507,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
       if (
         !activeSession?.audioApproved ||
         !state.transportReady ||
+        !matchesDestination(activeSession) ||
         !state.snapshot.isVoiceMode ||
         chunk.byteLength === 0
       ) {
@@ -545,13 +555,17 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
   }
 
   async function performLocalStop(): Promise<void> {
+    const generation = state.generation;
+    state.transportReady = false;
     stopCue();
     uploader.reset();
     resetPlaybackState();
     deps.engine.stop();
     deps.engine.clearQueue();
     await deps.engine.stopCapture().catch(() => undefined);
+    if (generation !== state.generation) return;
     await deps.deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => undefined);
+    if (generation !== state.generation) return;
     getActiveSession()?.adapter.setAssistantAudioPlaying(false);
     resetToDisabledState();
   }
@@ -566,16 +580,17 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
     }
 
     const activeSession = getActiveSession();
-    if (!activeSession?.audioApproved || !activeSession.connected) {
+    if (!activeSession?.audioApproved || !matchesDestination(activeSession)) {
       return;
     }
 
+    const generation = state.generation;
     patchSnapshot((prev) => ({ ...prev, isVoiceSwitching: true }));
     try {
       await activeSession.adapter.setVoiceMode(true, state.snapshot.activeAgentId);
-      state.transportReady = true;
+      if (state.generation === generation) state.transportReady = matchesDestination(activeSession);
     } finally {
-      patchSnapshot((prev) => ({ ...prev, isVoiceSwitching: false }));
+      if (state.generation === generation) patchSnapshot((prev) => ({ ...prev, isVoiceSwitching: false }));
     }
   }
 
@@ -626,11 +641,23 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
         return;
       }
       session.connected = connected;
+      if (connected && !matchesDestination(session)) {
+        session.audioApproved = false;
+        if (state.snapshot.activeServerId === serverId) {
+          state.generation += 1;
+          void performLocalStop();
+        }
+        return;
+      }
       if (state.snapshot.activeServerId !== serverId) {
         return;
       }
       if (!connected) {
         state.transportReady = false;
+        if (state.snapshot.phase === "starting") {
+          state.generation += 1;
+          void performLocalStop();
+        }
         return;
       }
       void resyncVoiceMode(serverId);
@@ -713,7 +740,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
       if (!session) {
         throw new Error(`Voice runtime is not ready for host ${serverId}`);
       }
-      if (!session.connected) {
+      if (!matchesDestination(session)) {
         throw new Error(`Host ${serverId} is not connected`);
       }
 
@@ -732,8 +759,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
         if (
           !allowed ||
           before !== state.generation ||
-          sessions.get(serverId) !== session ||
-          !session.connected
+          !matchesDestination(session)
         ) return;
         session.audioApproved = true;
       }
@@ -741,6 +767,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
       const previousServerId = state.snapshot.activeServerId;
       const previousAgentId = state.snapshot.activeAgentId;
       const generation = state.generation + 1;
+      const current = () => state.generation === generation && matchesDestination(session);
       let enabledCurrentVoiceMode = false;
       state.generation = generation;
       state.transportReady = false;
@@ -759,21 +786,33 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
           (previousServerId !== serverId || previousAgentId !== agentId)
         ) {
           const previousSession = sessions.get(previousServerId);
-          if (previousSession) {
+          if (previousSession && matchesDestination(previousSession)) {
             previousSession.adapter.setAssistantAudioPlaying(false);
             await previousSession.adapter.setVoiceMode(false);
           }
         }
 
+        if (!current()) return;
         await deps.activateKeepAwake(KEEP_AWAKE_TAG).catch((error) => {
           console.warn("[VoiceRuntime] Failed to activate keep-awake:", error);
         });
 
+        if (!current()) {
+          if (state.snapshot.phase === "disabled") {
+            await deps.deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => undefined);
+          }
+          return;
+        }
         await deps.engine.initialize();
+        if (!current()) return;
         await session.adapter.setVoiceMode(true, agentId);
         enabledCurrentVoiceMode = true;
+        if (!current()) return;
         await deps.engine.startCapture();
-        if (state.generation !== generation) {
+        if (!current()) {
+          if (state.snapshot.phase !== "starting" && !state.transportReady) {
+            await deps.engine.stopCapture().catch(() => undefined);
+          }
           return;
         }
 
@@ -789,11 +828,17 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
           isMuted: deps.engine.isMuted(),
         }));
       } catch (error) {
-        if (enabledCurrentVoiceMode) {
+        if (state.generation !== generation) return;
+        if (enabledCurrentVoiceMode && matchesDestination(session)) {
           await session.adapter.setVoiceMode(false).catch(() => undefined);
         }
         await performLocalStop();
         throw error;
+      } finally {
+        if (state.generation === generation && !matchesDestination(session) &&
+            state.snapshot.phase === "starting") {
+          await performLocalStop();
+        }
       }
     },
 
@@ -816,7 +861,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
         deps.engine.clearQueue();
         activeSession?.adapter.setAssistantAudioPlaying(false);
         try {
-          if (activeSession) {
+          if (activeSession && matchesDestination(activeSession)) {
             await activeSession.adapter.setVoiceMode(false);
           }
         } finally {

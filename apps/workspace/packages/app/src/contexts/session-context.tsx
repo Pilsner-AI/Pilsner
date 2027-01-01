@@ -224,6 +224,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
   useEffect(() => {
     const unregister = voiceRuntime?.registerSession({
       serverId,
+      connectedServerId: () => client?.getLastServerInfoMessage()?.serverId ?? null,
       setVoiceMode: async (enabled, agentId) => {
         if (!client) {
           throw new Error(t("common.errors.daemonUnavailable"));
