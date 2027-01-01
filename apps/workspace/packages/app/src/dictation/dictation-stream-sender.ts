@@ -85,7 +85,8 @@ export class DictationStreamSender {
       this.clientCleanup();
       this.clientCleanup = null;
     }
-    this.resetStreamForReplay();
+    // A reconnect uses the same client. A replacement must never inherit audio.
+    this.clearAll();
     this.client = client;
 
     if (!client) {
@@ -111,6 +112,7 @@ export class DictationStreamSender {
 
   dispose(): void {
     this.setClient(null);
+    this.clearAll();
   }
 
   getFinalSeq(): number {
@@ -262,7 +264,14 @@ export class DictationStreamSender {
 
     this.flush();
     await this.waitForFlushDrain(finalSeq);
-    return client.finishDictationStream(dictationId, finalSeq);
+    if (client !== this.client || this.dictationId !== dictationId) {
+      throw new Error("Dictation target changed");
+    }
+    const result = await client.finishDictationStream(dictationId, finalSeq);
+    if (client !== this.client || this.dictationId !== dictationId) {
+      throw new Error("Dictation target changed");
+    }
+    return result;
   }
 
   cancel(): void {

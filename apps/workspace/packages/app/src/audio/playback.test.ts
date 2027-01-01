@@ -100,6 +100,7 @@ test("ending the voice waiting cue leaves a plugin's active audio playing", asyn
   };
   const runtime = createVoiceRuntime({
     engine,
+    confirmAudioSharing: async () => true,
     getServerInfo: () => ({
       serverId: "host",
       hostname: "host",

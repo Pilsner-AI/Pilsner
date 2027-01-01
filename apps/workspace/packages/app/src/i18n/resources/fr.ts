@@ -474,6 +474,10 @@ export const fr: TranslationResources = {
       details: "Détails",
     },
     dictation: {
+      shareTitle: "Partager le son du micro ?",
+      shareMessage:
+        "Pilsner envoie votre voix à {{host}} pendant que vous parlez. Cet hôte peut la transmettre à un service comme OpenAI pour la transcrire. Annuler ne supprime pas le son déjà envoyé.",
+      shareStart: "Partager et démarrer",
       insecureContext: "Ouvrez Pilsner via HTTPS ou sur localhost pour utiliser le microphone.",
       unsupported: "La dictée est indisponible dans ce navigateur.",
       noMicrophone: "Connectez un microphone, puis réessayez.",

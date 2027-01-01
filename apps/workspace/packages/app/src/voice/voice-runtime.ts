@@ -61,6 +61,7 @@ export interface VoiceSessionAdapter {
 
 export interface VoiceRuntimeDeps {
   engine: AudioEngine;
+  confirmAudioSharing(host: string): Promise<boolean>;
   getServerInfo(serverId: string): DaemonServerInfo | null;
   activateKeepAwake(tag: string): Promise<void>;
   deactivateKeepAwake(tag: string): Promise<void>;
@@ -70,6 +71,7 @@ export interface VoiceRuntimeDeps {
 interface RuntimeSessionState {
   adapter: VoiceSessionAdapter;
   connected: boolean;
+  audioApproved?: boolean;
 }
 
 interface ContinuousVoiceUploader {
@@ -494,7 +496,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
     pushPcmChunk(chunk) {
       const activeSession = getActiveSession();
       if (
-        !activeSession ||
+        !activeSession?.audioApproved ||
         !state.transportReady ||
         !state.snapshot.isVoiceMode ||
         chunk.byteLength === 0
@@ -564,7 +566,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
     }
 
     const activeSession = getActiveSession();
-    if (!activeSession || !activeSession.connected) {
+    if (!activeSession?.audioApproved || !activeSession.connected) {
       return;
     }
 
@@ -607,9 +609,12 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
       });
 
       return () => {
+        if (sessions.get(adapter.serverId)?.adapter !== adapter) return;
         const activeServerId = state.snapshot.activeServerId;
         sessions.delete(adapter.serverId);
         if (activeServerId === adapter.serverId) {
+          state.generation += 1;
+          state.transportReady = false;
           void performLocalStop();
         }
       };
@@ -719,6 +724,18 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
       });
       if (unavailableMessage) {
         throw new Error(unavailableMessage);
+      }
+
+      if (!session.audioApproved) {
+        const before = state.generation;
+        const allowed = await deps.confirmAudioSharing(serverInfo?.hostname || serverId);
+        if (
+          !allowed ||
+          before !== state.generation ||
+          sessions.get(serverId) !== session ||
+          !session.connected
+        ) return;
+        session.audioApproved = true;
       }
 
       const previousServerId = state.snapshot.activeServerId;

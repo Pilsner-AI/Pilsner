@@ -131,7 +131,8 @@ export default {
       infoPlist: {
         NSLocalNetworkUsageDescription:
           "Connect to the Pilsner host you choose on your local network to view workspaces and control agents.",
-        NSMicrophoneUsageDescription: "This app needs access to the microphone for voice commands.",
+        NSMicrophoneUsageDescription:
+          "Pilsner streams your voice to your selected host for dictation and voice conversations. The host may send audio to its transcription provider.",
         ITSAppUsesNonExemptEncryption: false,
         // Preserve the existing iOS mode independently of the Android service settings.
         UIBackgroundModes: ["audio"],

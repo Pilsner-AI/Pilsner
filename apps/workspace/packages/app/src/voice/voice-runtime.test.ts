@@ -73,12 +73,14 @@ function createServerInfo(): DaemonServerInfo {
 
 function createRuntime(options?: {
   engine?: AudioEngine;
+  confirmAudioSharing?: (host: string) => Promise<boolean>;
   getServerInfo?: (serverId: string) => DaemonServerInfo | null;
 }) {
   const engine = options?.engine ?? createAudioEngineMock();
   const deactivateKeepAwake = vi.fn().mockResolvedValue(undefined);
   const runtime = createVoiceRuntime({
     engine,
+    confirmAudioSharing: options?.confirmAudioSharing ?? (async () => true),
     getServerInfo: options?.getServerInfo ?? (() => createServerInfo()),
     activateKeepAwake: vi.fn().mockResolvedValue(undefined),
     deactivateKeepAwake,
@@ -95,6 +97,43 @@ describe("voice runtime", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("asks before capture and keeps consent scoped to the connected session", async () => {
+    const consent = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+      .mockResolvedValue(false);
+    const { runtime, engine } = createRuntime({ confirmAudioSharing: consent });
+    const first = createSessionAdapter();
+    const unregister = runtime.registerSession(first);
+    await runtime.startVoice("server-1", "agent-1");
+    expect(consent).toHaveBeenCalledWith("host");
+    expect(engine.initialize).not.toHaveBeenCalled();
+    expect(first.setVoiceMode).not.toHaveBeenCalled();
+    await runtime.startVoice("server-1", "agent-1");
+    expect(engine.startCapture).toHaveBeenCalledTimes(1);
+    await runtime.stopVoice();
+    unregister();
+    const second = createSessionAdapter();
+    runtime.registerSession(second);
+    await runtime.startVoice("server-1", "agent-1");
+    expect(consent).toHaveBeenCalledTimes(3);
+    expect(second.setVoiceMode).not.toHaveBeenCalled();
+    expect(engine.startCapture).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores an answer given after the requesting connection was replaced", async () => {
+    let accept!: (value: boolean) => void;
+    const { runtime, engine } = createRuntime({
+      confirmAudioSharing: () => new Promise<boolean>((resolve) => { accept = resolve; }),
+    });
+    const unregister = runtime.registerSession(createSessionAdapter());
+    const starting = runtime.startVoice("server-1", "agent-1");
+    unregister();
+    runtime.registerSession(createSessionAdapter());
+    accept(true);
+    await starting;
+    expect(engine.startCapture).not.toHaveBeenCalled();
+    expect(runtime.getSnapshot().phase).toBe("disabled");
   });
 
   it("starts voice when adapter is ready", async () => {

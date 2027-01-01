@@ -468,6 +468,10 @@ export const en = {
       details: "Details",
     },
     dictation: {
+      shareTitle: "Share microphone audio?",
+      shareMessage:
+        "As you speak, Pilsner sends audio to {{host}}. The host may send it to a speech service such as OpenAI for transcription. Canceling won’t recall audio already sent.",
+      shareStart: "Share and start",
       insecureContext: "Open Pilsner over HTTPS or localhost to use the microphone.",
       unsupported: "Dictation is unavailable in this browser.",
       noMicrophone: "Connect a microphone and try again.",
