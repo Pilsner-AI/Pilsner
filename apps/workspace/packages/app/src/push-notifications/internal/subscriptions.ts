@@ -255,7 +255,6 @@ export function startSubscription(input: StartPushNotificationsInput, service?: 
             if (stopped || epoch !== resolutionEpoch) continue;
             target = result;
             if (!result || result.kind === "unavailable") health.set(connected ? "failed" : "offline");
-            else if (result.kind === "denied") health.set(connected ? "not_registered" : "offline");
             scheduleReconcile();
           } catch {
             if (!stopped && epoch === resolutionEpoch) {
@@ -343,19 +342,28 @@ export function startSubscription(input: StartPushNotificationsInput, service?: 
 const isLegacyHostedToken = (token: string) => /^(?:Expo|Exponent)PushToken\[/.test(token);
 
 export async function revokeSubscription(input: RevokePushNotificationsInput, service: PushTokenService): Promise<void> {
-  const { client, serverId } = input;
+  const { client, serverId, discardHeld } = input;
   activeSubscriptions.get(serverId)?.();
   await serializeRegistration(serverId, async () => {
-    if (!client?.isConnected || client.getLastServerInfoMessage()?.features?.pushTokenRevocation !== true) return;
-    const held = await service.readHeld(serverId);
-    if (!held.length) return;
-    const revokeable = !service.requiresNativeHost ||
-      client.getLastServerInfoMessage()?.features?.pilsnerNativePushTokens === true
-      ? held : held.filter(isLegacyHostedToken);
-    for (const token of revokeable) {
-      if (!client.isConnected) return;
-      await client.unregisterPushToken(token);
+    try {
+      if (!client?.isConnected || client.getLastServerInfoMessage()?.features?.pushTokenRevocation !== true) return;
+      const held = await service.readHeld(serverId);
+      const revokeable = !service.requiresNativeHost ||
+        client.getLastServerInfoMessage()?.features?.pilsnerNativePushTokens === true
+        ? held : held.filter(isLegacyHostedToken);
+      for (const token of revokeable) {
+        if (!client.isConnected) return;
+        await client.unregisterPushToken(token);
+      }
+      if (revokeable.length && !discardHeld) {
+        await service.writeHeld(serverId, held.filter((token) => !revokeable.includes(token)));
+      }
+    } catch (error) {
+      if (!discardHeld) throw error;
+      reportFailure();
+    } finally {
+      // Old-host proofs cannot authorize or be presented to the replacement.
+      if (discardHeld) await service.writeHeld(serverId, []);
     }
-    if (revokeable.length) await service.writeHeld(serverId, held.filter((token) => !revokeable.includes(token)));
   });
 }

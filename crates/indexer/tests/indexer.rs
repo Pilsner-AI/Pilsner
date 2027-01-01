@@ -158,6 +158,15 @@ fn git(path: &Path, args: &[&str]) {
 
 #[tokio::test]
 async fn watcher_renames_update_only_the_affected_index_and_git_status() {
+    check_watched_rename(false).await;
+}
+
+#[tokio::test]
+async fn watcher_indexes_a_write_after_the_rename_snapshot() {
+    check_watched_rename(true).await;
+}
+
+async fn check_watched_rename(write_after_git: bool) {
     let (_dir, root) = fixture();
     let first = root.join("first");
     let second = root.join("second");
@@ -178,30 +187,41 @@ async fn watcher_renames_update_only_the_affected_index_and_git_status() {
     let mut events = index.subscribe();
 
     fs::rename(first.join("start.txt"), first.join("renamed.txt")).unwrap();
-    fs::write(first.join("renamed.txt"), "replacementword").unwrap();
-    // Filesystem notifications can be delayed while the watcher drains a
-    // rename burst and refreshes Git metadata. Keep the assertion bounded,
-    // but leave enough headroom for the self-hosted runner under load.
+    let replace = || fs::write(first.join("renamed.txt"), "replacementword").unwrap();
+    if !write_after_git {
+        replace();
+    }
+    // A later write changes the index without changing Git's untracked status.
+    // Require both notifications without assuming they arrive in one batch.
+    let mut git_seen = false;
+    let mut indexed = false;
     let result = tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            let event = events.recv().await.unwrap();
-            match event {
-                IndexEvent::Git { workspace_id } if workspace_id == "one" => {
-                    let found = index.search("one", "replacementword", 5).unwrap();
-                    if !found.is_empty() {
-                        break found[0].path.clone();
+        while !git_seen || !indexed {
+            match events.recv().await.unwrap() {
+                IndexEvent::Git { workspace_id } => {
+                    assert_eq!(workspace_id, "one");
+                    if write_after_git && !git_seen {
+                        replace();
                     }
+                    git_seen = true;
                 }
-                IndexEvent::Git { workspace_id } | IndexEvent::Files { workspace_id, .. } => {
-                    assert_eq!(workspace_id, "one")
+                IndexEvent::Files { workspace_id, .. } => {
+                    assert_eq!(workspace_id, "one");
+                    indexed = index
+                        .search("one", "replacementword", 5)
+                        .unwrap()
+                        .iter()
+                        .any(|hit| hit.path == "renamed.txt");
                 }
                 _ => {}
             }
         }
     })
-    .await
-    .unwrap();
-    assert_eq!(result, "renamed.txt");
+    .await;
+    assert!(
+        result.is_ok(),
+        "rename timed out: git={git_seen}, indexed={indexed}"
+    );
     assert!(index.search("one", "initialword", 5).unwrap().is_empty());
     assert_eq!(
         index.search("two", "initialword", 5).unwrap()[0].path,

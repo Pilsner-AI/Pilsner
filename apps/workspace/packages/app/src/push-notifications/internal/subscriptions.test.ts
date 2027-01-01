@@ -16,7 +16,7 @@ import {
   type AppSettings,
   type SettingsDeps,
 } from "@/hooks/use-settings/storage";
-import { startSubscription } from "./subscriptions";
+import { revokeSubscription, startSubscription } from "./subscriptions";
 import { getPushRegistrationHealth, retryPushRemoval } from "./health";
 import type { PushNotificationClient, PushTokenService, TokenResolution } from "./types";
 
@@ -413,6 +413,39 @@ function begin(fake: ReturnType<typeof createFakePushClient>, device: ReturnType
 }
 
 describe("device push registration lifecycle", () => {
+  it("never presents the old proof to a replacement after the old host refuses removal", async () => {
+    const logger = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const device = deviceService([OLD]);
+    const original = createFakePushClient({
+      pushTokenRevocation: true, unregister: async () => { throw new Error(OLD); },
+    });
+    const fresh = createFakePushClient();
+    try {
+      await revokeSubscription({ client: original.client, serverId: "srv-test", discardHeld: true }, device.service);
+      expect(original.revocations).toEqual([OLD]);
+      expect(device.held()).toEqual([]);
+      expect(logger.mock.calls.flat().join(" ")).not.toContain(OLD);
+      device.setTarget({ kind: "granted", token: NEW });
+      const stop = begin(fresh, device);
+      try {
+        await vi.waitFor(() => expect(fresh.registrations.map(({ token }) => token)).toEqual([NEW]));
+      } finally {
+        stop();
+      }
+    } finally {
+      logger.mockRestore();
+    }
+  });
+
+  it("blocks identity replacement if an old proof cannot be erased locally", async () => {
+    const device = deviceService([OLD]);
+    const fail = vi.spyOn(device.service, "writeHeld").mockRejectedValue(new Error("fixture storage failure"));
+    await expect(revokeSubscription({ client: null, serverId: "srv-test", discardHeld: true }, device.service))
+      .rejects.toThrow("fixture storage failure");
+    expect(fail).toHaveBeenCalledWith("srv-test", []);
+    expect(device.held()).toEqual([OLD]);
+  });
+
   it.each(["apns:" + "a".repeat(64), "fcm:synthetic-device"])(
     "revokes a muted device while native token resolution is still pending (%s)",
     async (token) => {
@@ -519,6 +552,30 @@ describe("device push registration lifecycle", () => {
     } finally {
       stop();
       warn.mockRestore();
+    }
+  });
+
+  it("reports a foreground permission removal in progress until the host acknowledges it", async () => {
+    let acknowledge = () => {};
+    const pending = new Promise<void>((resolve) => { acknowledge = resolve; });
+    const token = "fcm:synthetic-device";
+    const fake = createFakePushClient({
+      pushTokenRevocation: true, pilsnerNativePushTokens: true, unregister: () => pending,
+    });
+    const device = deviceService([token]);
+    device.service.requiresNativeHost = true;
+    device.setTarget({ kind: "denied" });
+    const stop = startSubscription({ ...makeSettingsEnv(), client: fake.client, serverId: "srv-test" }, device.service);
+    try {
+      await vi.waitFor(() => expect(fake.revocations).toEqual([token]));
+      expect(getPushRegistrationHealth().checking).toBe(1);
+      expect(device.held()).toEqual([token]);
+      acknowledge();
+      await vi.waitFor(() => expect(device.held()).toEqual([]));
+      await vi.waitFor(() => expect(getPushRegistrationHealth().checking).toBe(0));
+    } finally {
+      acknowledge();
+      stop();
     }
   });
 

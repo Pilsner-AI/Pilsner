@@ -587,6 +587,7 @@ function createPairingStore(
     serverIdForHost?: (host: HostProfile) => string;
     storage?: HostRuntimeStorage;
     probeSecurityFloor?: "legacy" | "protected";
+    revokePushNotifications?: NonNullable<ConstructorParameters<typeof HostRuntimeStore>[0]>["revokePushNotifications"];
   } = {},
 ): HostRuntimeStore {
   const recordRelayDial = (host: HostProfile, connection: HostConnection): void => {
@@ -598,6 +599,7 @@ function createPairingStore(
   };
   return new HostRuntimeStore({
     storage: input.storage ?? createMemoryHostRuntimeStorage(),
+    revokePushNotifications: input.revokePushNotifications,
     deps: {
       createClient: ({ host, connection }) => {
         recordRelayDial(host, connection);
@@ -5140,6 +5142,52 @@ describe("HostRuntimeStore", () => {
         "@pilsner:e2e": "1",
       });
 
+    it.each(["remove", "replace", "unrelated"] as const)(
+      "rejects stale identity replacement without losing unrelated changes (%s)",
+      async (change) => {
+        const revoking = createDeferred<void>();
+        const resume = createDeferred<void>();
+        let replacements = 0;
+        const store = createPairingStore({
+          storage: savedStorage(),
+          revokePushNotifications: async (input) => {
+            if (input.discardHeld && ++replacements === 1) {
+              revoking.resolve();
+              await resume.promise;
+            }
+          },
+        });
+        answerHostConfirmations(store, true);
+        const replace = (key: string) => store.importConnectionLink(
+          encodeOfferUrl(makeOffer({ daemonPublicKeyB64: key })), "openProject",
+        );
+        const first = replace("pk_pending");
+        try {
+          await revoking.promise;
+          if (change === "remove") {
+            await store.removeHost("srv_offer");
+          } else if (change === "replace") {
+            await replace("pk_newest");
+          } else {
+            await store.upsertDirectConnection({ serverId: "srv_unrelated", endpoint: "127.0.0.1:59992" });
+          }
+          resume.resolve();
+          if (change === "unrelated") {
+            await expect(first).resolves.toMatchObject({ status: "connected", serverId: "srv_offer" });
+            expect(store.getHosts().map((host) => host.serverId)).toContain("srv_unrelated");
+          } else {
+            await expect(first).rejects.toThrow("Saved host changed during pairing");
+            const saved = store.getHosts().find((host) => host.serverId === "srv_offer");
+            if (change === "remove") expect(saved).toBeUndefined();
+            else expect(saved?.connections[0]).toMatchObject({ daemonPublicKeyB64: "pk_newest" });
+          }
+        } finally {
+          resume.resolve();
+          store.syncHosts([]);
+        }
+      },
+    );
+
     it.each([
       ["the same relay", "relay.paseo.sh:443"],
       ["another relay", "relay.example:443"],
@@ -6302,11 +6350,20 @@ describe("HostRuntimeStore initial connection hint bootstrap", () => {
     expect(store.getHosts()).toHaveLength(0);
   });
 
-  it("resets host trust on host removal and relay identity key replacement", async () => {
+  it("revokes the old push registration before replacing a relay identity and resets host trust", async () => {
     const resetHosts: string[] = [];
+    const revokedClients: Array<Pick<DaemonClient, "isConnected"> | null> = [];
     const store = new HostRuntimeStore({
       storage: createMemoryHostRuntimeStorage(),
       onHostTrustReset: (serverId) => resetHosts.push(serverId),
+      revokePushNotifications: async ({ client, serverId }) => {
+        expect(serverId).toBe("srv_rotated");
+        if (revokedClients.length === 0) {
+          expect(client?.isConnected).toBe(true);
+          expect(resetHosts).toEqual([]);
+        }
+        revokedClients.push(client);
+      },
       deps: {
         createClient: () => new FakeDaemonClient() as unknown as DaemonClient,
         connectToDaemon: async ({ host }) => ({
@@ -6334,12 +6391,17 @@ describe("HostRuntimeStore initial connection hint bootstrap", () => {
     await vi.waitFor(() => expect(store.getPendingHostConfirmation()).not.toBeNull());
     store.answerHostConfirmation(store.getPendingHostConfirmation()!.id, true);
     await initialImport;
+    await waitForHostOnline(store, "srv_rotated");
     expect(resetHosts).toEqual([]);
+    expect(revokedClients).toEqual([]);
+    const oldClient = store.getClient("srv_rotated");
+    expect(oldClient).toBeTruthy();
 
     const rotatedImport = store.importConnectionLink(offerUrl("new-daemon-key"), "openProject");
     await vi.waitFor(() => expect(store.getPendingHostConfirmation()?.kind).toBe("keyChanged"));
     store.answerHostConfirmation(store.getPendingHostConfirmation()!.id, true);
     await rotatedImport;
+    expect(revokedClients).toEqual([oldClient]);
     expect(resetHosts).toEqual(["srv_rotated"]);
 
     await store.removeHost("srv_rotated");

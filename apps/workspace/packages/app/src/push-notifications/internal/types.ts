@@ -28,6 +28,7 @@ export interface RevokePushNotificationsInput {
     "isConnected" | "unregisterPushToken" | "getLastServerInfoMessage"
   > | null;
   serverId: string;
+  discardHeld?: boolean;
 }
 
 export const MAX_HELD_PUSH_TOKENS = 8;
