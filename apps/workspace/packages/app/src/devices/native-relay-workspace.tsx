@@ -34,21 +34,40 @@ function reviewError(mode: "research" | "reviews" | null, hostError: boolean) {
   return new Error(`${message} Use ${refresh} to check the result before trying again.`);
 }
 
-export function NativeRelayWorkspace({ host, link, onBack }: Props) {
+export function NativeRelayWorkspace(props: Props & { grantCheckUntil?: number }) {
+  const { registrationId, serverId, enabled } = props.host;
+  return <WorkspaceDirectory key={JSON.stringify([registrationId, serverId, enabled])} {...props} />;
+}
+
+function WorkspaceDirectory({ host, link, onBack, grantCheckUntil }: Props & { grantCheckUntil?: number }) {
   const { t } = useTranslation();
   const [hostDetails, setHostDetails] = useState(false);
   const [workspace, select] = useState<RelayWorkspace | null>(null);
   const [workspaces, setWorkspaces] = useState<RelayWorkspace[]>([]);
   const [next, setNext] = useState<string | null>(null);
   const [error, setError] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(true);
+  const [checkingAccess, setCheckingAccess] = useState(false);
   const sequence = useRef(0);
-  const load = useCallback(async (cursor?: string) => {
+  const load = useCallback(async (cursor?: string, initialUntil = 0) => {
     const seq = ++sequence.current;
     setBusy(true);
     setError(false);
     try {
-      const reply = await link({ op: "workspaces", registrationId: host.registrationId, cursor });
+      if (!host.enabled) throw new Error("Paired host disabled");
+      const read = () => link({ op: "workspaces", registrationId: host.registrationId, cursor });
+      let reply = await read();
+      // Pairing can complete just before the host applies a workspace grant.
+      for (const delay of [300, 700]) {
+        if (seq !== sequence.current) return;
+        if (cursor || !reply.ok || reply.result.nextCursor || reply.result.workspaces.length ||
+            Date.now() + delay >= initialUntil) break;
+        setCheckingAccess(true);
+        await new Promise<void>(resolve => setTimeout(resolve, delay));
+        if (seq !== sequence.current) return;
+        if (Date.now() >= initialUntil) break;
+        reply = await read();
+      }
       if (!reply.ok) throw new Error("Workspace list unavailable");
       if (seq !== sequence.current) return;
       setWorkspaces(items => [...new Map([...(cursor ? items : []), ...reply.result.workspaces]
@@ -57,13 +76,13 @@ export function NativeRelayWorkspace({ host, link, onBack }: Props) {
     } catch {
       if (seq === sequence.current) { setWorkspaces([]); setNext(null); setError(true); }
     } finally {
-      if (seq === sequence.current) setBusy(false);
+      if (seq === sequence.current) { setBusy(false); setCheckingAccess(false); }
     }
-  }, [host.registrationId, link]);
+  }, [host.enabled, host.registrationId, link]);
   useEffect(() => {
-    void load();
+    void load(undefined, grantCheckUntil);
     return () => { sequence.current += 1; };
-  }, [load]);
+  }, [grantCheckUntil, load]);
 
   return <View style={styles.section} testID="native-relay-workspaces">
     <Button variant="secondary" onPress={() => workspace ? select(null) : onBack()}>
@@ -89,6 +108,9 @@ export function NativeRelayWorkspace({ host, link, onBack }: Props) {
       </Button>)}
       {next ? <Button disabled={busy} variant="secondary" onPress={() => void load(next)}>More workspaces</Button> : null}
       {error ? <Text accessibilityRole="alert" style={styles.note}>The paired workspace list is unavailable.</Text> : null}
+      {checkingAccess ? <Text accessibilityLiveRegion="polite" style={styles.note}>
+        {t("devices.pairedSwarm.checkingWorkspaceAccess")}
+      </Text> : null}
       {!busy && !error && workspaces.length === 0 ? <Text style={styles.note}>No workspaces available.</Text> : null}
       <Button disabled={busy} loading={busy} variant="secondary" onPress={() => void load()}>Refresh workspaces</Button>
     </>}

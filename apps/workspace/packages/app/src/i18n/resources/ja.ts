@@ -2148,6 +2148,7 @@ export const ja: TranslationResources = {
   },
   devices: {
     pairedSwarm: {
+      checkingWorkspaceAccess: "ワークスペースへのアクセス権を確認しています…",
       backToPairedHosts: "ペアリング済みホストに戻る",
       backToWorkspaces: "ワークスペース一覧に戻る",
       queueRun: "スウォームの実行をキューに追加",

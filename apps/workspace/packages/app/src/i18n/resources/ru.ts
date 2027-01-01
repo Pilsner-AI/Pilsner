@@ -2168,6 +2168,7 @@ export const ru: TranslationResources = {
   },
   devices: {
     pairedSwarm: {
+      checkingWorkspaceAccess: "Проверяем доступ к рабочим пространствам…",
       backToPairedHosts: "К сопряжённым хостам",
       backToWorkspaces: "К рабочим пространствам",
       queueRun: "Поставить запуск роя в очередь",

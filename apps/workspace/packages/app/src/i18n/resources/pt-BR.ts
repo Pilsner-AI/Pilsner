@@ -2162,6 +2162,7 @@ export const ptBR: TranslationResources = {
   },
   devices: {
     pairedSwarm: {
+      checkingWorkspaceAccess: "Verificando o acesso aos espaços de trabalho…",
       backToPairedHosts: "Voltar aos hosts pareados",
       backToWorkspaces: "Voltar aos espaços de trabalho",
       queueRun: "Colocar execução do enxame na fila",
