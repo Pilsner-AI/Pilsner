@@ -12,6 +12,10 @@ const nativeStoreIdentity =
   (process.env.APP_VARIANT ?? "production") === "production" &&
   !isFdroidBuild && !isWatchdogBuild && process.env.PASEO_PROFILE_BUILD !== "1";
 const webStoreIdentity = process.env.PILSNER_STORE_CLIENT === "1";
+const appleStorePluginModules = new Map([
+  [path.join(appSrcRoot, "plugins/evaluate.ts"), "plugins/evaluate.store.ts"],
+  [path.join(appSrcRoot, "plugins/client-execution.ts"), "plugins/client-execution.store.ts"],
+]);
 const storeIdentityModules = new Map([
   // Store clients connect to a managed host and cannot launch a local console.
   ["@/screens/settings/enterprise-setup", "screens/settings/enterprise-setup.store.tsx"],
@@ -20,6 +24,7 @@ const storeIdentityModules = new Map([
   ["@/components/provider-icons", "components/provider-icons.store.tsx"],
   ["@/assets/acp-provider-icons", "assets/acp-provider-icons.store.ts"],
   ["@/components/remote-avatar-source", "components/remote-avatar-source.store.ts"],
+  ["@/components/markdown/remote-images", "components/markdown/remote-images.store.ts"],
   ["@/components/icons/apple-icon", "components/icons/connection-glyphs.store.tsx"],
   ["@/components/icons/codeberg-icon", "components/icons/connection-glyphs.store.tsx"],
   ["@/components/icons/editor-target-icon", "components/icons/connection-glyphs.store.tsx"],
@@ -171,7 +176,20 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
     return resolveWithCustomWebOverlay(context, fdroidModuleOverrides[moduleName], platform);
   }
 
-  return resolveWithCustomWebOverlay(context, moduleName, platform);
+  const resolved = resolveWithCustomWebOverlay(context, moduleName, platform);
+  const appleStoreClient = (platform === "ios" && nativeStoreIdentity) ||
+    (platform === "web" && webStoreIdentity);
+  if (appleStoreClient && resolved.type === "sourceFile") {
+    const file = path.normalize(resolved.filePath);
+    if (file === path.join(appSrcRoot, "plugins/uncaught-errors.ts")) {
+      throw new Error("Host plugin script evaluation cannot be bundled into an Apple Store client.");
+    }
+    const substitute = appleStorePluginModules.get(file);
+    if (substitute) {
+      return defaultResolveRequest(context, path.join(appSrcRoot, substitute), platform);
+    }
+  }
+  return resolved;
 };
 
 if (process.env.PASEO_SERVE_SIM_PREVIEW === "1") {

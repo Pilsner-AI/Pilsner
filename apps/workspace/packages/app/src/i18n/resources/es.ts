@@ -622,6 +622,9 @@ export const es: TranslationResources = {
       copied: "Copiado",
     },
     linkActions: {
+      openExternalImage: "Abrir imagen externa",
+      openExternalImageWithAlt: "Abrir imagen externa: {{alt}}",
+      externalImage: "Imagen externa",
       openInPaseo: "Abrir en Pilsner",
       openInDefaultBrowser: "Abrir en el navegador predeterminado",
       openInExternalApp: "Abrir en una aplicación externa",

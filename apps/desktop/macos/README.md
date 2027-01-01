@@ -122,9 +122,10 @@ Apple App Sandbox and outbound connections. Helpers inherit the sandbox.
 The installer runs as root. The Store packaging hooks check that all users
 can read the payload and traverse directories, including after signing
 embeds the distribution profile. The original profile stays private.
-Check the final distribution app with `lipo "$APP/Contents/MacOS/Pilsner"
--verify_arch x86_64 arm64` and `codesign --verify --deep --strict
-"$APP"` before validating the signed installer.
+Run `lipo -archs "$APP/Contents/MacOS/Pilsner"` and check that the output
+lists exactly `x86_64` and `arm64`, in either order. Run
+`codesign --verify --deep --strict --all-architectures "$APP"` before
+validating the signed installer.
 
 Inspect both app and helper signatures with `codesign -d --entitlements :-
 "$APP"` and validate the distribution installer with `pkgutil

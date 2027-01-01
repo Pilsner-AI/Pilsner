@@ -617,6 +617,9 @@ export const zhCN: TranslationResources = {
       copied: "已复制",
     },
     linkActions: {
+      openExternalImage: "打开外部图片",
+      openExternalImageWithAlt: "打开外部图片：{{alt}}",
+      externalImage: "外部图片",
       openInPaseo: "在 Pilsner 中打开",
       openInDefaultBrowser: "在默认浏览器中打开",
       openInExternalApp: "在外部应用中打开",

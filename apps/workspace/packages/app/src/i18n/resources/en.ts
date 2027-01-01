@@ -616,6 +616,9 @@ export const en = {
       copied: "Copied",
     },
     linkActions: {
+      openExternalImage: "Open external image",
+      openExternalImageWithAlt: "Open external image: {{alt}}",
+      externalImage: "External image",
       openInPaseo: "Open in Pilsner",
       openInDefaultBrowser: "Open in default browser",
       openInExternalApp: "Open in external app",

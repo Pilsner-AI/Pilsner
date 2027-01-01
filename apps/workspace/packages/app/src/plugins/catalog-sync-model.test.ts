@@ -14,6 +14,7 @@ import { syncPluginCatalog } from "./catalog-sync-model";
 import { createPluginHosts } from "./hosts";
 import { openPluginNotification } from "./notification-open";
 import { PluginExecutionApprovals } from "./execution-approval/store";
+import { LegacyPluginRegistry } from "@/test/legacy-plugin-registry";
 import { PluginRegistry } from "./registry";
 import { pluginSettingsKey } from "./settings/query";
 import type { InstalledPlugin } from "./types";
@@ -144,7 +145,7 @@ afterEach(() => {
 function harness() {
   let evaluations = 0;
   let disposals = 0;
-  const registry = new PluginRegistry({
+  const registry = new LegacyPluginRegistry({
     localeSource: { getLocale: () => "en", subscribe: () => () => {} },
     version: appPackage.version,
     isExecutionApproved: null,

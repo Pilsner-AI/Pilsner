@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import type { MutableDaemonConfig } from "@getpaseo/protocol/messages";
 import {
   SettingsCard,
@@ -10,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { daemonConfigQueryKey } from "@/data/daemon-config";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { openExternalUrl } from "@/utils/open-external-url";
 import { describeDeliveryHealth } from "./mobile-push-health";
 
 type Push = NonNullable<MutableDaemonConfig["mobilePush"]>;
@@ -19,6 +21,7 @@ const choices = [
   { label: "Local adapter", value: "socket" },
 ] as const;
 const receiptsChoice = { label: "Local adapter with receipts", value: "receipts" } as const;
+const adapterGuide = "https://github.com/Pilsner-AI/Pilsner/blob/main/docs/mobile-push-adapter.md";
 
 function selectedMethod(push?: Push): Method {
   if (push?.mode !== "socket") return "off";
@@ -30,6 +33,15 @@ export function MobilePushSection({ serverId }: { serverId: string }) {
   const connected = useHostRuntimeIsConnected(serverId);
   const { config, patchConfig } = useDaemonConfig(serverId);
   const push = config?.mobilePush;
+  const [guideError, setGuideError] = useState(false);
+  async function openGuide() {
+    setGuideError(false);
+    try {
+      await openExternalUrl(adapterGuide);
+    } catch {
+      setGuideError(true);
+    }
+  }
   const change = useMutation({
     mutationFn: async (method: Method) => {
       if (!push || selectedMethod(push) === method) return;
@@ -69,6 +81,17 @@ export function MobilePushSection({ serverId }: { serverId: string }) {
           error={change.isError ? "Could not change the host delivery method." : undefined}
           testID="host-mobile-push-method"
         /> : null}
+        {push ? (
+          <SettingsRow
+            label="Adapter setup"
+            hint="Run the adapter on the host with a sender authorized for the installed app. Changing the delivery method here does not start or configure the adapter."
+            error={guideError ? "Could not open the setup guide." : undefined}
+          >
+            <Button variant="outline" onPress={() => void openGuide()}>
+              Open setup guide
+            </Button>
+          </SettingsRow>
+        ) : null}
         <SettingsRow
           label="Host delivery: last 24 hours"
           hint={describeDeliveryHealth(push, connected)}

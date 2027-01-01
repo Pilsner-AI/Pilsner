@@ -1,3 +1,4 @@
+import { clientPluginExecutionAvailable } from "../client-execution";
 import {
   loadPluginExecutionApprovals,
   loadPluginExecutionBypass,
@@ -150,6 +151,7 @@ export class PluginExecutionApprovals {
   }
 
   getEffectiveDecision(serverId: string, pluginId: string): PluginExecutionDecision | null {
+    if (!clientPluginExecutionAvailable) return null;
     return this.bypass ? null : this.getDecision(serverId, pluginId);
   }
 
@@ -159,6 +161,7 @@ export class PluginExecutionApprovals {
   }
 
   isApproved(serverId: string, pluginId: string): boolean {
+    if (!clientPluginExecutionAvailable) return false;
     if (!this.hydrated) {
       if (this.preHydrationBypass === true) {
         return true;
@@ -179,6 +182,7 @@ export class PluginExecutionApprovals {
    * Plugins no longer present are pruned; unreviewed plugins are enqueued in arrival order.
    */
   reconcileHostPlugins(serverId: string, pluginIds: readonly string[]): void {
+    if (!clientPluginExecutionAvailable) return;
     if (!this.hydrated) return;
     if (this.bypass) {
       if (this.pruneQueue((item) => item.serverId === serverId)) {
@@ -235,6 +239,7 @@ export class PluginExecutionApprovals {
 
   /** Directly records a user decision (e.g. Allow or Block from Settings -> Plugins). */
   setDecision(serverId: string, pluginId: string, decision: PluginExecutionDecision): void {
+    if (!clientPluginExecutionAvailable) return;
     const previous = this.getDecision(serverId, pluginId);
     const removedPending = this.pruneQueue(
       (item) => item.serverId === serverId && item.pluginId === pluginId,

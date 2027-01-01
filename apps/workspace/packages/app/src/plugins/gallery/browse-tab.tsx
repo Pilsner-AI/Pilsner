@@ -1,3 +1,4 @@
+import { clientPluginExecutionAvailable } from "../client-execution";
 import { router } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -141,9 +142,11 @@ function FeaturedCard({
       highlightStyle={styles.featuredPressed}
       testID={`plugin-featured-${listing.id}`}
     >
-      <View style={styles.media}>
-        {source ? <Image source={source} style={styles.mediaImage} resizeMode="cover" /> : null}
-      </View>
+      {clientPluginExecutionAvailable ? (
+        <View style={styles.media}>
+          {source ? <Image source={source} style={styles.mediaImage} resizeMode="cover" /> : null}
+        </View>
+      ) : null}
       <View style={styles.featuredBody}>
         <View style={styles.featuredTitle}>
           <PluginTile name={name} icon={listing.icon} />

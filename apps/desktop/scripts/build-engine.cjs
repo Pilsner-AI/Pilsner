@@ -1,7 +1,7 @@
 const { execFileSync } = require("node:child_process");
 const { copyFileSync, mkdirSync } = require("node:fs");
 const path = require("node:path");
-const { cargoTarget, releaseDir } = require("./cargo-target.cjs");
+const { cargoTarget, releaseDir, releaseEnvironment } = require("./cargo-target.cjs");
 
 const workspace = path.resolve(__dirname, "../../..");
 const target = cargoTarget(process.argv.slice(2), process.env.CARGO_BUILD_TARGET);
@@ -18,7 +18,7 @@ const file =
     : platform === "darwin"
     ? "libpilsner_client_ffi.dylib"
     : "libpilsner_client_ffi.so";
-const options = { cwd: workspace, encoding: "utf8" };
+const options = { cwd: workspace, encoding: "utf8", env: releaseEnvironment(workspace) };
 execFileSync(
   "cargo",
   ["build", "--locked", "--release", "-p", "pilsner-client-ffi", ...(target ? ["--target", target] : [])],

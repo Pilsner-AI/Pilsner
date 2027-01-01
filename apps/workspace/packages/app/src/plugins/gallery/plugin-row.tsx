@@ -7,6 +7,7 @@ import { createCardRowGeometry } from "@/components/ui/control-geometry";
 import { foregroundIconColorMapping, mutedIconColorMapping } from "@/components/ui/icon-color";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { ICON_SIZE } from "@/styles/theme";
+import { clientPluginExecutionAvailable } from "../client-execution";
 
 const ThemedChevron = withUnistyles(ChevronRight);
 type HoverState = PressableStateCallbackType & { hovered?: boolean };
@@ -22,7 +23,10 @@ export function PluginTile({
   size?: "md" | "lg";
 }) {
   const tileStyle = useMemo(() => [styles.tile, size === "lg" && styles.tileLarge], [size]);
-  const source = useMemo(() => (icon ? { uri: icon } : null), [icon]);
+  const source = useMemo(
+    () => (clientPluginExecutionAvailable && icon ? { uri: icon } : null),
+    [icon],
+  );
   if (source) return <Image source={source} style={tileStyle} accessibilityIgnoresInvertColors />;
   return (
     <View style={tileStyle}>
@@ -35,7 +39,7 @@ export function PluginTile({
 
 /** A listing author's GitHub picture, before their name in a meta line. */
 export function AuthorAvatar({ url }: { url: string }) {
-  const source = useMemo(() => remoteAvatarSource(url), [url]);
+  const source = useMemo(() => clientPluginExecutionAvailable ? remoteAvatarSource(url) : null, [url]);
   return source ? <Image source={source} style={styles.avatar} accessibilityIgnoresInvertColors /> : null;
 }
 

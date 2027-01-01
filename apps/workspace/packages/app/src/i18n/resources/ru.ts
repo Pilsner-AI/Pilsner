@@ -621,6 +621,9 @@ export const ru: TranslationResources = {
       copied: "Скопировано",
     },
     linkActions: {
+      openExternalImage: "Открыть внешнее изображение",
+      openExternalImageWithAlt: "Открыть внешнее изображение: {{alt}}",
+      externalImage: "Внешнее изображение",
       openInPaseo: "Открыть в Pilsner",
       openInDefaultBrowser: "Открыть в браузере по умолчанию",
       openInExternalApp: "Открыть во внешнем приложении",

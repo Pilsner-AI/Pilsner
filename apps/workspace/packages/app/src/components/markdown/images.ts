@@ -1,6 +1,7 @@
 import { Image } from "react-native";
 import { isWeb } from "@/constants/platform";
 import { useMemo, useEffect, useId, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import { useFetchQueries } from "@/data/query";
 import { createAssistantImageFileAcquisition } from "@/assistant-image/file-acquisition";
 import {
@@ -18,6 +19,7 @@ import { resolveMarkdownPreviewImageSource } from "./image-source";
 import { prepareMarkdownSource, type MarkdownDestinations } from "./source";
 import { decodeMarkdownImage, getMarkdownImageStatus } from "./image-decoding";
 import { useMarkdownOccurrenceContext } from "./occurrence-context";
+import { linkRemoteMarkdownImages } from "@/components/markdown/remote-images";
 
 interface AcquiredMarkdownImage {
   uri: string;
@@ -70,6 +72,7 @@ export function useMarkdownSource(
   options?: { ephemeral?: boolean },
 ) {
   const ownOccurrence = useId();
+  const { t } = useTranslation();
   const occurrenceContext = useMarkdownOccurrenceContext();
   const explicitOccurrence = occurrence ?? occurrenceContext.occurrenceKey;
   const isEphemeral =
@@ -90,11 +93,20 @@ export function useMarkdownSource(
     () =>
       prepareMarkdownSource(text, workspaceRoot, {
         supportsSvg: isWeb,
+        linkRemoteImages: linkRemoteMarkdownImages
+          ? {
+              open: (alt) =>
+                alt
+                  ? t("workspace.linkActions.openExternalImageWithAlt", { alt })
+                  : t("workspace.linkActions.openExternalImage"),
+              fallback: t("workspace.linkActions.externalImage"),
+            }
+          : undefined,
         commandNames,
         forgeReferencePattern,
         destinations,
       }),
-    [text, workspaceRoot, commandNames, forgeReferencePattern, destinations],
+    [text, workspaceRoot, commandNames, forgeReferencePattern, destinations, t],
   );
   const sources = [...new Set(prepared.images.map((image) => image.source))];
   const targets = sources.map((source) => {

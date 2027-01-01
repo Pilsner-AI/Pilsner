@@ -39,8 +39,10 @@ vi.mock("../icons", () => ({
 }));
 
 import { pluginExecutionApprovals } from "../execution-approval";
-import { pluginRegistry } from "../registry";
+import { setupLegacyPluginRegistry } from "@/test/legacy-plugin-registry";
 import { PluginTimelineItemView } from "./view";
+
+const pluginRegistry = setupLegacyPluginRegistry();
 
 const audio = { play: async () => 0 };
 
