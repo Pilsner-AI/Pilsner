@@ -4,6 +4,7 @@ const { resolve } = require("node:path");
 const { getNativeReleaseVersion } = require("../../workspace/packages/app/native-release-version.js");
 const { version } = require("../../workspace/package.json");
 const { macTarget } = require("./cargo-target.cjs");
+const { requireDirectNotary } = require("./direct-notary.cjs");
 
 const variants = new Set(["direct", "direct-smoke", "store-smoke", "mas-dev", "mas"]);
 const [variant, ...extra] = process.argv.slice(2);
@@ -19,6 +20,7 @@ const root = resolve(__dirname, "..");
 const workspace = resolve(root, "../workspace");
 const run = (file, args, env = process.env) =>
   execFileSync(file, args, { cwd: root, env, stdio: "inherit" });
+requireDirectNotary(variant, process.env);
 const target = macTarget(process.arch);
 const native = getNativeReleaseVersion(version);
 const build = process.env.PILSNER_MAC_BUILD_NUMBER ?? native.iosBuildNumber;
@@ -59,7 +61,10 @@ if (direct) {
     "--config.mac.entitlements=macos/direct.entitlements.plist",
     "--config.mac.entitlementsInherit=macos/direct.entitlements.plist",
   );
-  if (!smoke) args.push("--config.forceCodeSigning=true", "--config.mac.type=distribution");
+  if (!smoke) args.push(
+    "--config.forceCodeSigning=true", "--config.mac.type=distribution",
+    "--config.mac.hardenedRuntime=true", "--config.mac.notarize=true",
+  );
   run("npm", ["run", "build:renderer"]);
   run("npm", ["run", "build:host", "--", "--target", target]);
   run("npm", ["run", "build:engine", "--", "--target", target]);

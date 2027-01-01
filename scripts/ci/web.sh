@@ -77,7 +77,7 @@ case "$mode" in
         )
         npm --prefix apps/workspace run build:desktop-main
         node --test apps/desktop/scripts/test-stdio-bridge.cjs apps/desktop/scripts/test-renderer.cjs \
-            apps/desktop/scripts/test-browser-passkeys.cjs
+            apps/desktop/scripts/test-browser-passkeys.cjs apps/desktop/scripts/direct-notary.test.cjs
         node apps/desktop/scripts/test-engine.cjs apps/desktop/resources/pilsner-client-engine.node \
             apps/workspace/packages/app/dist/pilsner-engine.wasm
         node apps/workspace/scripts/smoke-web.mjs

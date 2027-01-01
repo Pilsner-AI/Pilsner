@@ -4,6 +4,7 @@ const { accessSync, constants, existsSync, readdirSync, statSync } = require("no
 const { join, resolve } = require("node:path");
 const { directBundleId, keychainGroups, readEntitlements, verifiedGroup } = require("../mac-touch-id.cjs");
 const { extractFile } = require("../../workspace/node_modules/@electron/asar");
+const { verifyDirectTicket } = require("../scripts/direct-notary.cjs");
 
 function* childApps(dir) {
   if (!existsSync(dir)) return;
@@ -65,9 +66,11 @@ function verifyDirectBundle(app, { requireTouchId = false } = {}) {
 }
 
 module.exports = ({ appOutDir, packager }) => {
-  verifyDirectBundle(join(appOutDir, packager.appInfo.productFilename + ".app"), {
+  const app = join(appOutDir, packager.appInfo.productFilename + ".app");
+  verifyDirectBundle(app, {
     requireTouchId: !!packager.platformSpecificBuildOptions.sign,
   });
+  verifyDirectTicket(app, packager.platformSpecificBuildOptions);
 };
 
 if (require.main === module) {
