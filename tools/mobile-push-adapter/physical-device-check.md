@@ -14,8 +14,9 @@ not pass it.
    build compiled with the Firebase Android configuration for the installed
    package, and the matching Firebase project's authorized FCM sender.
    A build without the Firebase configuration cannot qualify FCM.
-   Before installing a Play build, run the Android release tool's opt-in
-   packaging check against the signed AAB:
+   Before installing a Play build, require FCM packaging verification on
+   the signed AAB. The `--no-push` option is only for releases that do
+   not claim push support and cannot be used for this check:
 
    ```sh
    python3 -B scripts/android_release.py --inspect "$ANDROID_AAB" \
@@ -35,7 +36,9 @@ not pass it.
    APK signer's fingerprint (the Play distribution certificate can
    differ from the upload certificate). APK inspection uses SDK Build
    Tools 36.0.0. Run these locally through the workstation launcher.
-   Success confirms only packaging; the device steps below are still
+   Require `fcm_preflight: verified_packaging` and
+   `fcm_packaging_verified: true`. The tool reports
+   `push_delivery_tested: false`; the device steps below are still
    required. Keep the Firebase JSON outside Git.
 2. Start the adapter for only that provider, following the [adapter
    setup](README.md), and select **Local adapter with receipts** in the
@@ -43,16 +46,24 @@ not pass it.
    the only registered device. Record the aggregate registration, accepted
    and failed counts shown by **Host delivery: last 24 hours** after
    refreshing. A fresh host should have zero registrations and outcomes.
-3. Connect the phone directly to the fixture host. In **Settings >
-   Notifications** grant system permission, enable notifications, and opt in
-   to **Terminal finished** for the test. Refresh the host's delivery
+3. On the phone, use **Add host > Direct connection** with the fixture's
+   approved TLS address. An already authenticated connection to this
+   fixture needs no new password. Otherwise the operator can set a
+   temporary password in the local owner's **Devices > Access** and enter
+   it on the phone themselves. Do not share the password or the daemon's
+   local credential. A read-only pairing invitation cannot register for
+   push. Keep the primary host listener on loopback for the owner controls.
+   In **Settings > Notifications**, allow system alerts, enable Pilsner
+   notifications, and turn on **Terminal finished**. Refresh the host's delivery
    status and require exactly one registration. A permission prompt by
    itself does not establish registration.
 4. In the disposable profile, start a terminal in a synthetic workspace
-   from the owner client. Do not watch terminal activity in other clients
-   while testing. Background the phone app; leave any monitored terminal
-   view before triggering the event. From the host, arrange a synthetic
-   terminal completion (for example, a shell with a delayed `exit 0`).
+   from the owner client. Arrange a delayed `exit 0`, then fully quit or
+   disconnect the owner GUI and any other desktop or browser client before
+   the terminal finishes. A connected GUI can subscribe to terminal
+   alerts even on its Settings screen, suppressing the push.
+   Background the phone app and leave any monitored terminal view.
+   Reopen the owner GUI to refresh counters after the handset observation.
    Require one accepted receipt and a phone alert containing only the
    generic Pilsner text. Tap the alert. Require the app to open **Needs
    you** on its current authorized connection. Repeat with a fresh event
@@ -60,13 +71,19 @@ not pass it.
    use the OS Force stop action; it suppresses background delivery until
    the user opens the app again.
 5. With the phone connected, disable its master notification setting.
-   Clear the old alert from the tray and repeat the same terminal finish.
-   Require no new accepted receipt or displayed alert. The muted device
-   can still count as registered. Remove the host connection while the
-   phone is connected to revoke that registration. Refresh the host status
-   and require zero registered devices. Repeat the terminal finish with
-   the adapter still running; wait at least as long as the passing delivery
-   and require no new accepted receipt, queued delivery or displayed alert.
+   Refresh the host status and require zero registrations on a client
+   that supports acknowledged mute revocation. Clear the old alert from
+   the tray and repeat the same terminal finish. Require no new accepted
+   receipt or displayed alert. Enable notifications again, refresh the
+   host status and require one registration. Remove the host connection
+   while the phone is connected to verify that removal independently
+   revokes the registration. Refresh the host status and require zero
+   registered devices. For both negative trials, repeat the terminal
+   finish with the adapter still running and the owner GUI disconnected.
+   Wait at least as long as the passing delivery before reopening the GUI.
+   Require no new accepted receipt or displayed alert and an empty queue
+   on the owner refresh. A final refresh alone cannot rule out work that
+   appeared and cleared between observations.
    Do not treat an alert already handed off before revocation as a new
    send. Stop the disposable services and remove the test profile.
 

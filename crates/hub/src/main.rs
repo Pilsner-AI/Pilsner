@@ -16,7 +16,7 @@ mod signal_bridge;
 #[command(
     name = "pilsner-hub",
     version,
-    about = "Pilsner\u{2122} Hub: self-hosted automation"
+    about = "Pilsner Hub: self-hosted automation"
 )]
 struct Settings {
     /// Forward direct signal-cli receive notifications from stdin to the configured Hub and exit.

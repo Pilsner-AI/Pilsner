@@ -50,6 +50,37 @@ async function resolveAndroidAppThemeItems(): Promise<Record<string, string>> {
   return Object.fromEntries((appTheme?.item ?? []).map((item) => [item.$.name, item._]));
 }
 
+it("isolates the GitHub Android profile from the Play package and Firebase configuration", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { dirname, join } = await import("node:path");
+  const cli = join(dirname(require.resolve("expo/package.json")), "bin/cli");
+  // Each invocation mirrors prebuild in its own process; Expo caches evaluated config modules.
+  const readProfile = (github: boolean) => JSON.parse(execFileSync(process.execPath,
+    [cli, "config", "--type", "public", "--json"], {
+      cwd: __dirname,
+      env: {
+        ...process.env,
+        APP_VARIANT: "production",
+        EXPO_OFFLINE: "1",
+        EXPO_NO_TELEMETRY: "1",
+        PILSNER_ANDROID_GITHUB_BUILD: github ? "1" : "0",
+        PILSNER_GOOGLE_SERVICES_FILE_PROD: "./not-for-github.json",
+      },
+    }).toString());
+  const github = readProfile(true);
+  const play = readProfile(false);
+  expect(github.name).toBe("Pilsner (GitHub)");
+  expect(github.scheme).toBe("pilsner-github");
+  expect(github.android.package).toBe("app.pilsner.mobile.github");
+  expect(github.android.googleServicesFile).toBeUndefined();
+  expect(github.android.allowBackup).toBe(false);
+  expect(github.updates).toEqual({ enabled: false });
+  expect(play.android.package).toBe("app.pilsner.mobile");
+  expect(play.scheme).toBe("pilsner");
+  expect(play.android.googleServicesFile).toBe("./not-for-github.json");
+  expect(play.android.versionCode).toBe(github.android.versionCode);
+});
+
 describe("Android app config", () => {
   afterEach(() => {
     if (originalFdroidFlag === undefined) {
@@ -141,6 +172,30 @@ it("shares one App Store record across iPhone, iPad and the Mac Store client", a
     if (previous === undefined) delete process.env.APP_VARIANT;
     else process.env.APP_VARIANT = previous;
   }
+}, 30_000);
+
+it("declares review content on both Store clients and paired device IDs only on mobile", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { resolve } = await import("node:path");
+  const { exp } = await getPrebuildConfigAsync(__dirname, { platforms: ["ios"] });
+  const desktop = resolve(__dirname, "../../../desktop");
+  const mac = require("../../../desktop/macos/electron-builder.store.json");
+  const resource = mac.extraResources.find((entry: { to: string }) => entry.to === "PrivacyInfo.xcprivacy");
+  const plist = requireFromExpo("@expo/plist").default;
+  const store = plist.parse(readFileSync(resolve(desktop, resource.from), "utf8"));
+  const content = {
+    NSPrivacyCollectedDataType: "NSPrivacyCollectedDataTypeOtherUserContent",
+    NSPrivacyCollectedDataTypeLinked: true,
+    NSPrivacyCollectedDataTypeTracking: false,
+    NSPrivacyCollectedDataTypePurposes: ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
+  };
+  expect(store.NSPrivacyTracking).toBe(false);
+  expect(store.NSPrivacyCollectedDataTypes).toEqual([content]);
+  expect(exp.ios.privacyManifests.NSPrivacyTracking).toBe(false);
+  expect(exp.ios.privacyManifests.NSPrivacyCollectedDataTypes).toEqual([
+    { ...content, NSPrivacyCollectedDataType: "NSPrivacyCollectedDataTypeDeviceID" },
+    content,
+  ]);
 }, 30_000);
 
 it("preserves local host access and all orientations on iPhone and iPad", async () => {

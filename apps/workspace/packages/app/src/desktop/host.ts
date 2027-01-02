@@ -249,6 +249,18 @@ export interface DesktopBrowserBridge {
     context: DesktopAutomationExecutionContext,
   ) => Promise<BrowserAutomationExecuteResponse["payload"]>;
   acknowledgeFocusGuard?: (input: { token: string; composing: boolean }) => void;
+  /** Guide a selected local browser tab without returning page content. */
+  setGuide?: (
+    browserId: string,
+    category: "buttons" | "links" | "fields" | null,
+    generation?: string,
+  ) => Promise<number | null>;
+  guideTarget?: (
+    browserId: string,
+    generation: string,
+    index: number,
+    action: "preview" | "focus",
+  ) => Promise<boolean>;
   /** Capture a PNG screenshot of the guest viewport cropped to `rect`. */
   captureElement?: (
     browserId: string,

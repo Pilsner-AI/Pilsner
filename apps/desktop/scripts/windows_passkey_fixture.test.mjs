@@ -1,12 +1,22 @@
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { request } from "node:http";
 import { test } from "node:test";
 import { Script } from "node:vm";
+import { fileURLToPath } from "node:url";
 import { startPasskeyFixture } from "./windows_passkey_fixture.mjs";
 
 const bytes = x => x.toString("base64url");
 const sha = x => createHash("sha256").update(x).digest();
+
+test("the Mac fixture CLI refuses unattended use before starting a server", () => {
+  const fixture = fileURLToPath(new URL("./windows_passkey_fixture.mjs", import.meta.url));
+  const result = spawnSync(process.execPath, [fixture, "--disposable-mac"], { encoding: "utf8", timeout: 5000 });
+  assert.equal(result.status, 64);
+  assert.match(result.stderr, /approved offline Mac/);
+  assert.equal(result.stdout, "");
+});
 
 test("loopback fixture completes only after a valid, verified assertion for its own challenge", async t => {
   const fixture = await startPasskeyFixture();

@@ -9,6 +9,7 @@ const { join, resolve } = require("node:path");
 const { createInterface } = require("node:readline");
 const { chromium } = require("../../workspace/node_modules/playwright");
 const { verifyStoreResources } = require("./verify-store-bundle.cjs");
+const { startLoopbackTls } = require("./smoke-store-tls.cjs");
 
 async function run(bundle, evidence, cliPath) {
   if (process.platform !== "darwin" || !bundle || !evidence || process.env.CI !== "true") {
@@ -38,6 +39,7 @@ async function run(bundle, evidence, cliPath) {
     },
   }));
   let started = false;
+  let tls;
   try {
     mkdirSync(profile, { mode: 0o700 });
     if (!cliPath) return await launch(contents, evidence, profile);
@@ -55,21 +57,26 @@ async function run(bundle, evidence, cliPath) {
     const { listen, serverId } = JSON.parse(readFileSync(join(home, "runtime/endpoint.json"), "utf8"));
     assert.match(listen, /^127\.0\.0\.1:[1-9]\d*$/);
     assert.ok(serverId);
+    tls = await startLoopbackTls(root, listen);
     for (const name of ["Citrus", "Pomelo"]) {
       const dir = join(root, name);
       mkdirSync(dir);
       const workspace = cli("workspace", "create", dir, "--name", name);
       assert.ok(workspace.id);
       await launch(contents, evidence, profile, {
-        name, id: workspace.id, serverId, listen, password: name === "Citrus" ? password : undefined,
+        name, id: workspace.id, serverId, tls, password: name === "Citrus" ? password : undefined,
       });
     }
-    console.log("PASS: Store client authenticated, relaunched and opened a workspace created while closed");
+    console.log("PASS: Store client authenticated over TLS, relaunched and opened a workspace created while closed");
   } finally {
     try {
       if (started) cli("daemon", "stop");
     } finally {
-      rmSync(root, { recursive: true, force: true });
+      try {
+        if (tls) await tls.close();
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
     }
   }
 }
@@ -77,6 +84,11 @@ async function run(bundle, evidence, cliPath) {
 async function launch(contents, evidence, profile, fixture) {
   const app = spawn(join(contents, "MacOS", "Pilsner"), [
     "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", "--lang=en-US",
+    // Trust only the ephemeral fixture key, and only in this smoke process.
+    ...(fixture ? [
+      "--user-data-dir=" + join(profile, "chromium"),
+      "--ignore-certificate-errors-spki-list=" + fixture.tls.pin,
+    ] : []),
   ], {
     stdio: ["ignore", "inherit", "pipe"],
     env: { HOME: profile, CFFIXED_USER_HOME: profile, TMPDIR: tmpdir(), PATH: "/usr/bin:/bin", LANG: "en_US.UTF-8" },
@@ -103,18 +115,20 @@ async function launch(contents, evidence, profile, fixture) {
     await page.waitForURL(/^pilsner-app:\/\/workspace\//);
     assert(statSync(join(profile, "Library/Application Support/Pilsner Mac")).isDirectory());
     if (!fixture || fixture.password) {
-      const welcome = page.getByText("Welcome to Pilsner\u2122", { exact: true }).first();
+      const welcome = page.getByText("Welcome to Pilsner", { exact: true }).first();
       await welcome.waitFor();
-      assert.equal(await welcome.getAttribute("aria-label"), "Welcome to Pilsner");
       await page.getByText("Direct connection", { exact: true }).first().click();
       await page.getByRole("textbox").first().waitFor();
       await page.screenshot({ path: join(evidence, "connection.png") });
     }
     if (fixture) {
-      const { id, name, serverId, listen, password } = fixture;
+      const { id, name, serverId, tls, password } = fixture;
       if (password) {
         await page.locator('input[type="url"]').fill("127.0.0.1");
-        await page.getByPlaceholder("7878").fill(listen.split(":")[1]);
+        await page.getByPlaceholder("7878").fill(String(tls.port));
+        const secure = page.getByRole("checkbox", { name: "Encrypt with TLS" });
+        if (await secure.getAttribute("aria-checked") !== "true") await secure.click();
+        assert.equal(await secure.getAttribute("aria-checked"), "true");
         await page.locator('input[type="password"]').first().fill(password);
         await page.getByText("Connect", { exact: true }).last().click();
       }

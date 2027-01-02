@@ -5,6 +5,7 @@ const { join, resolve } = require("node:path");
 const { directBundleId, keychainGroups, readEntitlements, verifiedGroup } = require("../mac-touch-id.cjs");
 const { extractFile } = require("../../workspace/node_modules/@electron/asar");
 const { verifyDirectTicket } = require("../scripts/direct-notary.cjs");
+const { verifyInstalledModes } = require("./verify-store-bundle.cjs");
 
 function* childApps(dir) {
   if (!existsSync(dir)) return;
@@ -17,6 +18,7 @@ function* childApps(dir) {
 }
 
 function verifyDirectBundle(app, { requireTouchId = false } = {}) {
+  verifyInstalledModes(app);
   const contents = join(app, "Contents");
   const resources = join(contents, "Resources");
   const readPlist = key => execFileSync("/usr/libexec/PlistBuddy",

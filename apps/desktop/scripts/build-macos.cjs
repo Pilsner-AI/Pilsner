@@ -74,10 +74,10 @@ if (direct) {
     ...process.env, PASEO_WEB_PLATFORM: "", PILSNER_STORE_CLIENT: "1",
   });
 }
-// The installer runs as root; its application must be readable by every user.
+// Bundle resources must be readable even when another user installs the app.
 const originalMask = process.umask();
 try {
-  if (!direct) process.umask(0o022);
+  process.umask(0o022);
   run(builder, args);
 } finally {
   process.umask(originalMask);

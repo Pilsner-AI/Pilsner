@@ -63,6 +63,25 @@ test("verify-only produces no execution claims and never overwrites evidence", a
   assert.equal(await readFile(evidence, "utf8"), original);
 });
 
+test("a failed payload check preserves unexecuted checks in the report and exits nonzero", async t => {
+  const root = await mkdtemp(join(tmpdir(), "windows-desktop-failure-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const installer = join(root, `Pilsner Setup ${version}.exe`);
+  const evidence = join(root, "evidence.json");
+  await writeFile(installer, data);
+  const result = spawnSync(process.execPath, [runner, "--candidate", installer,
+    "--candidate-sha256", hash, "--candidate-version", version, "--candidate-asar", hash,
+    "--candidate-cli", hash, "--evidence", evidence, "--scratch", root, "--verify-only",
+    "--seven-zip", join(root, "missing-7zip")], { encoding: "utf8" });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /ENOENT/);
+  const report = JSON.parse(await readFile(evidence, "utf8"));
+  assert.equal(report.status, "failed");
+  assert.equal(report.candidate.setupSha256, hash);
+  assert.equal(report.candidateInstall, "not-run");
+  assert.equal(report.embeddedPlatformAssertion, "not-run");
+});
+
 test("an upgrade can reuse the desktop shell but needs a different Rust host", async t => {
   const root = await mkdtemp(join(tmpdir(), "windows-pair-"));
   t.after(() => rm(root, { recursive: true, force: true }));

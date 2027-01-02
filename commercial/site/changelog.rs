@@ -60,12 +60,17 @@ impl History {
             previous = Some(group);
             write!(history.articles, r#"<p class="review-type"><time datetime="{date}">{date}</time></p><h2>Pilsner {tag}</h2>"#).unwrap();
             let mut has_items = false;
+            let mut has_heading = false;
             for line in body.lines().filter(|s| !s.trim().is_empty()) {
                 if let Some(title) = line.strip_prefix("### ") {
-                    if !has_items || title.is_empty() {
+                    if (has_heading && !has_items) || title.trim().is_empty() {
                         return Err(invalid());
                     }
-                    write!(history.articles, "</ul><h3>{}</h3>", text(title)).unwrap();
+                    if has_items {
+                        history.articles.push_str("</ul>");
+                    }
+                    write!(history.articles, "<h3>{}</h3>", text(title)).unwrap();
+                    has_heading = true;
                     has_items = false;
                 } else {
                     let item = line

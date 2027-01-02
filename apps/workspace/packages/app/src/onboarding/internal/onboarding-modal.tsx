@@ -6,7 +6,6 @@ import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import Check from "lucide-react-native/icons/check";
 import { AdaptiveModalSheet, SheetFooter } from "@/components/adaptive-modal-sheet";
 import { PaseoLogo } from "@/components/icons/paseo-logo";
-import { PilsnerTrademarkText } from "@/components/pilsner-trademark-text";
 import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { ScrollView } from "@/components/ui/scroll-view";
@@ -124,15 +123,9 @@ export function OnboardingModal({ model, state }: { model: OnboardingModel; stat
             {/* Padding lives on a wrapper: the ScrollView's contentContainerStyle skips Unistyles. */}
             <View style={styles.paneContent}>
               <View style={styles.stepHeader}>
-                {step === "appearance" ? (
-                  <PilsnerTrademarkText style={styles.stepTitle} accessibilityRole="header">
-                    {t("onboarding.setup.steps.appearance.title")}
-                  </PilsnerTrademarkText>
-                ) : (
-                  <Text style={styles.stepTitle} accessibilityRole="header">
-                    {t(`onboarding.setup.steps.${step}.title`)}
-                  </Text>
-                )}
+                <Text style={styles.stepTitle} accessibilityRole="header">
+                  {t(`onboarding.setup.steps.${step}.title`)}
+                </Text>
                 <Text style={styles.stepDescription}>
                   {t(`onboarding.setup.steps.${step}.description`)}
                 </Text>

@@ -46,3 +46,35 @@ app. The terminal rendering tests require a dedicated empty, idle shell
 in the foreground, and a fixture directory shared with its host. Launch
 the rendering, overhang and reattach checks separately. The appearance
 and timeline status checks use the bundled app without a Metro server.
+
+## Build the unsigned GitHub Android package
+
+The GitHub variant is a separate installation called **Pilsner (GitHub)**.
+It uses app ID `app.pilsner.mobile.github` and can coexist with the Play app.
+Pair it with your host separately. This variant does not configure Firebase
+push. The ordinary Play and F-Droid profiles are unchanged.
+
+Use a clean source stage at the release tag, Node and Rust versions pinned
+by the checkout, JDK 17, Android SDK 36 and the pinned NDK. Install the locked
+workspace dependencies and build the app dependencies and all four Android
+engine targets as described above. Make the required SDK and npm/Gradle
+dependencies available locally before building. From the staged root:
+
+```sh
+export APP_VARIANT=production PILSNER_ANDROID_GITHUB_BUILD=1
+export EXPO_OFFLINE=1 EXPO_NO_TELEMETRY=1
+cd apps/workspace/packages/app
+node ../../node_modules/expo/bin/cli prebuild --platform android --no-install \
+  --template ../../node_modules/expo/template.tgz
+cd ../../../..
+python3 -B apps/mobile/scripts/prepare-github-android.py apps/workspace/packages/app/android
+cd apps/workspace/packages/app/android
+./gradlew --offline --no-daemon -Pandroid.builder.sdkDownload=false :app:assembleRelease
+```
+
+Gradle writes `app/build/outputs/apk/release/app-release-unsigned.apk`.
+The preparation step isolates the generated Expo deep-link scheme and
+removes the template's debug signing assignment from release builds.
+Check the APK identity and alignment before separately signing it. Use the
+same GitHub Android release key for future GitHub upgrades. Play keys and
+debug keys are not release keys for this distribution.

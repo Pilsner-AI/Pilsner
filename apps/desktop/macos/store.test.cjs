@@ -26,7 +26,7 @@ test("Store shell exposes only its own sanitized clipboard writes and HTTPS link
 test("Store and direct builds have separate entry points and packaging inputs", () => {
   assert.notEqual(config.extraMetadata.main, direct.main);
   assert.deepEqual(config.files, ["macos/store.cjs", "renderer.cjs"]);
-  assert.deepEqual(config.extraResources.map(entry => entry.to), ["app-dist"]);
+  assert.deepEqual(config.extraResources.map(entry => entry.to), ["app-dist", "PrivacyInfo.xcprivacy"]);
   assert.equal(config.publish, null);
 });
 

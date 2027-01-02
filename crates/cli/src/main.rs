@@ -63,8 +63,7 @@ use std::{
 #[command(
     name = "pilsner",
     version,
-    about = "Pilsner\u{2122}: develop with coding agents across your machines",
-    after_long_help = "Pilsner is a trademark of MCP Capital LLC."
+    about = "Pilsner: develop with coding agents across your machines"
 )]
 struct Cli {
     #[arg(long, global = true, env = "PILSNER_HOME")]
