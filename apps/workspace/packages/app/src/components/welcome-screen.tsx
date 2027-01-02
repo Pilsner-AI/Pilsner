@@ -1,6 +1,5 @@
 // Modified for Pilsner: direct users to Pilsner resources.
 import { useAddHost } from "@/hosts/add-host";
-import { PilsnerTrademarkText } from "@/components/pilsner-trademark-text";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable, Text, View, ScrollView } from "react-native";
@@ -292,7 +291,7 @@ export function WelcomeScreen() {
         <View style={styles.content}>
           <PaseoLogo size={96} />
           <View style={styles.copyBlock}>
-            <PilsnerTrademarkText style={styles.title}>{t("onboarding.title")}</PilsnerTrademarkText>
+            <Text style={styles.title}>{t("onboarding.title")}</Text>
             <Text style={styles.subtitle}>{t("onboarding.subtitle")}</Text>
             {isNative ? (
               <Pressable style={styles.setupLink} onPress={handleOpenPilsnerSite}>

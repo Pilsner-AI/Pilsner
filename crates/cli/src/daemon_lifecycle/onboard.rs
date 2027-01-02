@@ -155,7 +155,7 @@ pub(crate) async fn execute(
         println!("{pid}");
     } else if matches!(format.output, Output::Table) {
         let action = if started {
-            "Pilsner\u{2122} is ready"
+            "Pilsner is ready"
         } else {
             "Pilsner is already running"
         };

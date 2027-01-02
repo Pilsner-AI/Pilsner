@@ -10,7 +10,7 @@ direct daemon defaults, workspace-scoped session discovery in the protocol,
 client and import sheet, launcher/build glue, and removal of upstream update
 and plugin execution paths.
 
-Pilsner is a trademark of MCP Capital LLC. See the [distribution notice](../../NOTICE).
+See the [distribution notice](../../NOTICE).
 
 With the Node.js version in the repository's `.node-version` and its bundled npm, from the repository root:
 

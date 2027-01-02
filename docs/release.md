@@ -50,9 +50,9 @@ Keep management and managed-host artifacts separate. Do not ship commercial
 billing, issuance, signing keys or operational records in any customer artifact.
 Verify license notices and third-party attribution for each installer and image.
 Check the packaged NOTICE for the Pilsner trademark attribution to MCP Capital
-LLC. Use Pilsner&trade; at the first prominent mention in public release copy.
-Keep tag names, filenames, checksums, command examples and update manifests
-free of trademark symbols.
+LLC. Use plain Pilsner in release notes, README files and product copy.
+Leave trademark boilerplate and provider artwork inventories in the packaged
+notices. Keep links to installation, changes and support easy to find.
 
 Before a candidate, run python3 scripts/parity.py --release and close every
 required gap. Require recovery and migration rehearsals, live integrations,

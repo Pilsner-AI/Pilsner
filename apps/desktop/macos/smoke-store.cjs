@@ -115,9 +115,8 @@ async function launch(contents, evidence, profile, fixture) {
     await page.waitForURL(/^pilsner-app:\/\/workspace\//);
     assert(statSync(join(profile, "Library/Application Support/Pilsner Mac")).isDirectory());
     if (!fixture || fixture.password) {
-      const welcome = page.getByText("Welcome to Pilsner\u2122", { exact: true }).first();
+      const welcome = page.getByText("Welcome to Pilsner", { exact: true }).first();
       await welcome.waitFor();
-      assert.equal(await welcome.getAttribute("aria-label"), "Welcome to Pilsner");
       await page.getByText("Direct connection", { exact: true }).first().click();
       await page.getByRole("textbox").first().waitFor();
       await page.screenshot({ path: join(evidence, "connection.png") });
