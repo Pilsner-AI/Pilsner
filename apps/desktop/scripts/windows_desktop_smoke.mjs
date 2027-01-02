@@ -494,44 +494,51 @@ async function main() {
     embeddedPlatformAssertion: "not-run", windowsHelloProviderIdentity: "not-run",
     baselineInstall: "not-run", upgrade: "not-run", rollback: "not-run", baselineUninstall: "not-run",
   };
-  if (sevenZip) {
-    const scratch = await realpath(values.scratch ?? tmpdir());
-    for (const [name, meta] of [["candidate", candidate], ["baseline", baseline]]) {
-      if (!meta) continue;
-      await verifyEmbeddedPayload(resolve(sevenZip), resolve(values[name]), meta, scratch);
-      report[name + "Payload"] = "passed";
-    }
-  }
-  if (!verifyOnly) {
-    const system = join(process.env.SystemRoot, "System32");
-    const powershell = join(system, "WindowsPowerShell", "v1.0", "powershell.exe");
-    const architecture = success(powershell, ["-NoProfile", "-NonInteractive", "-Command",
-      "(Get-CimInstance Win32_Processor -ErrorAction Stop).Architecture"], {}).trim().split(/\s+/);
-    assert.ok(architecture.every(value => value === "9"), "Host processor is not native Windows x64");
-    const scratch = await realpath(values.scratch);
-    setupArguments(scratch);
-    const root = await mkdtemp(join(scratch, "pilsner-desktop-"));
-    report.fixture = root;
-    report.windowsRelease = release();
-    report.node = process.version;
-    const inputs = {};
-    try {
+  let failure;
+  try {
+    if (sevenZip) {
+      const scratch = await realpath(values.scratch ?? tmpdir());
       for (const [name, meta] of [["candidate", candidate], ["baseline", baseline]]) {
         if (!meta) continue;
-        const directory = join(root, name);
-        await mkdir(directory);
-        inputs[name] = join(directory, basename(values[name]));
-        await copyFile(values[name], inputs[name]);
-        assert.equal(await digest(inputs[name]), meta.setupSha256, "Staged Setup hash mismatch");
+        await verifyEmbeddedPayload(resolve(sevenZip), resolve(values[name]), meta, scratch);
+        report[name + "Payload"] = "passed";
       }
-      await nativeJourney({ root, system, candidate, baseline, inputs, report, passkeys: values.passkeys });
-    } catch (error) {
-      error.message += ` (fixture retained at ${root})`;
-      throw error;
     }
+    if (!verifyOnly) {
+      const system = join(process.env.SystemRoot, "System32");
+      const powershell = join(system, "WindowsPowerShell", "v1.0", "powershell.exe");
+      const architecture = success(powershell, ["-NoProfile", "-NonInteractive", "-Command",
+        "(Get-CimInstance Win32_Processor -ErrorAction Stop).Architecture"], {}).trim().split(/\s+/);
+      assert.ok(architecture.every(value => value === "9"), "Host processor is not native Windows x64");
+      const scratch = await realpath(values.scratch);
+      setupArguments(scratch);
+      const root = await mkdtemp(join(scratch, "pilsner-desktop-"));
+      report.fixture = root;
+      report.windowsRelease = release();
+      report.node = process.version;
+      const inputs = {};
+      try {
+        for (const [name, meta] of [["candidate", candidate], ["baseline", baseline]]) {
+          if (!meta) continue;
+          const directory = join(root, name);
+          await mkdir(directory);
+          inputs[name] = join(directory, basename(values[name]));
+          await copyFile(values[name], inputs[name]);
+          assert.equal(await digest(inputs[name]), meta.setupSha256, "Staged Setup hash mismatch");
+        }
+        await nativeJourney({ root, system, candidate, baseline, inputs, report, passkeys: values.passkeys });
+      } catch (error) {
+        error.message += ` (fixture retained at ${root})`;
+        throw error;
+      }
+    }
+  } catch (error) {
+    failure = error;
   }
-  report.status = "passed";
+  // Keep the completed checks when a later step fails, including interactive passkeys.
+  report.status = failure ? "failed" : "passed";
   await writeFile(values.evidence, JSON.stringify(report, null, 2) + "\n", { flag: "wx" });
+  if (failure) throw failure;
   console.log(JSON.stringify(report, null, 2));
 }
 

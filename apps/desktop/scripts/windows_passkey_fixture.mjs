@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { createHash, createPublicKey, randomBytes, verify } from "node:crypto";
 import { createServer } from "node:http";
 import { setTimeout as pause } from "node:timers/promises";
+import { resolve } from "node:path";
+import { createInterface } from "node:readline/promises";
+import { fileURLToPath } from "node:url";
 
 const sha = data => createHash("sha256").update(data).digest();
 const random = () => randomBytes(32).toString("base64url");
@@ -29,9 +32,9 @@ export function verifyFixtureAssertion({ credential, assertion, challenge, origi
 }
 
 const page = `<!doctype html><html lang="en"><meta charset="utf-8">
-<title>Pilsner Windows passkey fixture</title>
-<h1>Pilsner Windows passkey fixture</h1>
-<p>Use the Windows platform authenticator in this disposable account. Do not use a personal credential or a virtual authenticator.</p>
+<title>Pilsner desktop passkey fixture</title>
+<h1>Pilsner desktop passkey fixture</h1>
+<p>Use the platform authenticator in this disposable account. Do not use a personal credential or a virtual authenticator.</p>
 <button id="register">Create fixture passkey</button>
 <button id="signin" disabled>Sign in with fixture passkey</button>
 <p id="status" role="status">Ready</p><script src="/fixture.js"></script></html>`;
@@ -53,7 +56,7 @@ register.onclick = async () => {
   try {
     const { challenge, user } = await request("/create");
     const c = await navigator.credentials.create({publicKey:{
-      challenge: bytes(challenge), rp:{id:"localhost", name:"Pilsner Windows fixture"},
+      challenge: bytes(challenge), rp:{id:"localhost", name:"Pilsner desktop fixture"},
       user:{ id:bytes(user), name:"fixture-" + user.slice(0, 8), displayName:"Disposable test only" },
       pubKeyCredParams:[{type:"public-key",alg:-7}], timeout:90000, attestation:"none",
       authenticatorSelection:{authenticatorAttachment:"platform",residentKey:"required",userVerification:"required"},
@@ -159,4 +162,28 @@ export async function startPasskeyFixture() {
       });
     },
   };
+}
+
+// On Mac the operator opens this URL in the signed app's locally routed Browser.
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (process.platform !== "darwin" || process.argv.length !== 3 ||
+    process.argv[2] !== "--disposable-mac" || !process.stdin.isTTY || !process.stdout.isTTY) {
+    console.error("Run only on the approved offline Mac: node windows_passkey_fixture.mjs --disposable-mac");
+    process.exitCode = 64;
+  } else {
+    const fixture = await startPasskeyFixture();
+    try {
+      console.log(`In the signed direct app's local Browser tab, open ${fixture.origin}/`);
+      await fixture.wait();
+      console.log("PASS: verified fixture assertion; confirm the embedded result and record the native prompt separately.");
+      const terminal = createInterface({ input: process.stdin, output: process.stdout });
+      try {
+        await terminal.question("After checking Verified in the embedded tab, press Enter to close the fixture. ");
+      } finally {
+        terminal.close();
+      }
+    } finally {
+      await fixture.close();
+    }
+  }
 }

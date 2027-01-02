@@ -8,6 +8,31 @@ address and the host's TLS settings before sending a password. Changing
 the host or port, or turning off TLS, clears the previous password.
 Existing saved connections keep their settings.
 
+## Find controls on a page
+
+In the full desktop app, select a local **Browser** tab. Open **Page guide**
+in the toolbar and choose **Show buttons**, **Show links** or **Show form
+fields**. Numbered outlines mark up to 12 visible controls. Choose the
+control yourself. The guide does not click or send page content to a model.
+
+To reach a button or link with your keyboard, use the responsive browser
+view. Select **Preview a choice**, pick its number, and check the blue
+outline. Select **Move keyboard focus** to focus that control once. A site
+can react to focus. You decide whether to activate the control. Fields and
+private or obscured targets are unavailable for focus. If the page changes,
+choose the category again to get fresh numbers.
+
+Scroll to another part of the page and choose a category again to refresh
+the marks. They clear when you interact with the page, switch tabs or wait
+30 seconds. Press Escape inside the page to clear them, or choose **Stop
+guide** to close the panel. The guide skips password and file inputs,
+embedded frames and remote tabs.
+
+To ask an agent about something you noticed, choose **Write a note** and
+then **Open unsent draft**. Review the text in the new draft before you
+send it. The guide adds only your note, without a screenshot or page text.
+Cancel or leave the page to discard a note you haven't moved into a draft.
+
 ## Use a passkey on a website
 
 In the full desktop app's **Browser**, use a local tab and open the site's

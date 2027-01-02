@@ -128,6 +128,19 @@ export default {
     ios: {
       icon: "./assets/images/Pilsner.icon",
       supportsTablet: true,
+      // Publisher-operated review hosts retain paired device IDs and submitted messages.
+      privacyManifests: {
+        NSPrivacyTracking: false,
+        NSPrivacyCollectedDataTypes: [
+          "NSPrivacyCollectedDataTypeDeviceID",
+          "NSPrivacyCollectedDataTypeOtherUserContent",
+        ].map((NSPrivacyCollectedDataType) => ({
+          NSPrivacyCollectedDataType,
+          NSPrivacyCollectedDataTypeLinked: true,
+          NSPrivacyCollectedDataTypeTracking: false,
+          NSPrivacyCollectedDataTypePurposes: ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
+        })),
+      },
       infoPlist: {
         NSLocalNetworkUsageDescription:
           "Connect to the Pilsner host you choose on your local network to view workspaces and control agents.",

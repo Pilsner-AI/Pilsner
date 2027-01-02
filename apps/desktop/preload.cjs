@@ -112,6 +112,9 @@ if (process.isMainFrame && initial) {
       clearProfile: input => ipcRenderer.invoke("pilsner:browser:clear-profile", input),
       setShortcutPolicy: input => ipcRenderer.invoke("paseo:browser:set-shortcut-policy", input),
       focus: id => ipcRenderer.invoke("pilsner:browser:focus", id),
+      setGuide: (id, category, generation) => ipcRenderer.invoke("pilsner:browser:guide", id, category, generation),
+      guideTarget: (id, generation, index, action) =>
+        ipcRenderer.invoke("pilsner:browser:guide-target", id, generation, index, action),
       captureElement: (id, rect) => ipcRenderer.invoke("pilsner:browser:capture-element", id, rect),
       copyElement: input => ipcRenderer.invoke("pilsner:browser:copy-element", input),
       ensureHostProxy: input => ipcRenderer.invoke("paseo:browser-proxy:ensure-host", input),

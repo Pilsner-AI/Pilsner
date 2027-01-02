@@ -12,7 +12,7 @@
   <a href="https://pilsner.app">Website</a> ·
   <a href="https://pilsner.app/docs">Documentation</a> ·
   <a href="https://pilsner.app/compare">Comparisons</a> ·
-  <a href="https://pilsner.app/download">Downloads</a>
+  <a href="https://github.com/Pilsner-AI/Pilsner/releases">Downloads and release notes</a>
 </p>
 
 <p align="center">
@@ -25,17 +25,11 @@ share the same host state.
 
 ### Find your way around
 
-- **Run locally:** build Pilsner and start with `pilsner onboard`.
+- **Run locally:** [get the app](https://github.com/Pilsner-AI/Pilsner/releases) and [open a workspace](https://pilsner.app/docs#local).
 - **Bring your history:** import Paseo snapshots, T3 Code transcripts and native provider sessions.
-- **Operate at team scale:** deploy Hub and optional Enterprise management on infrastructure you control.
+- **Work across machines:** connect to your host from a browser, phone or desktop.
 - **Read the design:** start with the public [documentation](https://pilsner.app/docs), then compare the supported workflows on the [comparison page](https://pilsner.app/compare).
 
-### One product, one release stream
-
-Pilsner is one product. The self-hosted core remains independently usable, and
-Enterprise capabilities unlock through licensing in the same release line. See
-the [security model](https://pilsner.app/security),
-[documentation](https://pilsner.app/docs), and
-[download page](https://pilsner.app/download).
+[Security model](https://pilsner.app/security) · [Using Pilsner at work](https://pilsner.app/enterprise)
 
 Pilsner is a trademark of MCP Capital LLC.

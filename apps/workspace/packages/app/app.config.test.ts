@@ -143,6 +143,30 @@ it("shares one App Store record across iPhone, iPad and the Mac Store client", a
   }
 }, 30_000);
 
+it("declares review content on both Store clients and paired device IDs only on mobile", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { resolve } = await import("node:path");
+  const { exp } = await getPrebuildConfigAsync(__dirname, { platforms: ["ios"] });
+  const desktop = resolve(__dirname, "../../../desktop");
+  const mac = require("../../../desktop/macos/electron-builder.store.json");
+  const resource = mac.extraResources.find((entry: { to: string }) => entry.to === "PrivacyInfo.xcprivacy");
+  const plist = requireFromExpo("@expo/plist").default;
+  const store = plist.parse(readFileSync(resolve(desktop, resource.from), "utf8"));
+  const content = {
+    NSPrivacyCollectedDataType: "NSPrivacyCollectedDataTypeOtherUserContent",
+    NSPrivacyCollectedDataTypeLinked: true,
+    NSPrivacyCollectedDataTypeTracking: false,
+    NSPrivacyCollectedDataTypePurposes: ["NSPrivacyCollectedDataTypePurposeAppFunctionality"],
+  };
+  expect(store.NSPrivacyTracking).toBe(false);
+  expect(store.NSPrivacyCollectedDataTypes).toEqual([content]);
+  expect(exp.ios.privacyManifests.NSPrivacyTracking).toBe(false);
+  expect(exp.ios.privacyManifests.NSPrivacyCollectedDataTypes).toEqual([
+    { ...content, NSPrivacyCollectedDataType: "NSPrivacyCollectedDataTypeDeviceID" },
+    content,
+  ]);
+}, 30_000);
+
 it("preserves local host access and all orientations on iPhone and iPad", async () => {
   const { mkdtemp, rm } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");

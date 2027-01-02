@@ -80,29 +80,37 @@ fn association_filters_validate_the_event_and_git_hub_enum() {
 }
 
 #[tokio::test]
-async fn repository_webhook_ping_and_issue_support_the_default_form_encoding() {
+async fn repository_webhook_form_delivery_correlates_with_one_run_after_restart() {
     let temp = tempfile::tempdir().unwrap();
-    let store = Store::open(&temp.path().join("hub.sqlite"), BOOTSTRAP).unwrap();
+    let database = temp.path().join("hub.sqlite");
+    let store = Store::open(&database, BOOTSTRAP).unwrap();
     store.create_org("demo", "Demo").unwrap();
-    store
+    let trigger = store
         .save_trigger(
             "demo",
             "review",
             &yaml(
                 "github.issue_created",
-                "{from_users: [fixture], repo: fixtures/project}",
+                "{from_users: [fixture], repo: fixtures/project, contains: 'One + two'}",
             ),
             Some(0),
         )
         .unwrap();
-    let app = router(AppState {
-        store: store.clone(),
-        integration: Some(GitHubIngress {
-            org: "demo".into(),
-            connection: "github".into(),
-            secret: SIGNING.into(),
-        }),
-    });
+    let token = store
+        .issue_key("demo", vec!["activity".into()])
+        .unwrap()
+        .token;
+    let make_app = |store| {
+        router(AppState {
+            store,
+            integration: Some(GitHubIngress {
+                org: "demo".into(),
+                connection: "github".into(),
+                secret: SIGNING.into(),
+            }),
+        })
+    };
+    let app = make_app(store.clone());
     let ping = json!({"zen":"Keep+small","hook_id":42,"hook":{"type":"Repository","id":42}});
     assert_eq!(
         signed(&app, "ping", "json-ping", ping).await,
@@ -121,8 +129,12 @@ async fn repository_webhook_ping_and_issue_support_the_default_form_encoding() {
         "One+%2B+two%22%7D%2C%22sender%22%3A%7B%22login%22%3A%22fixture%22%7D%7D"
     );
     let accepted = signed_payload(&app, "issues", "form-issue", form, body).await;
-    assert_eq!(accepted["run_ids"].as_array().unwrap().len(), 1);
-    let db = rusqlite::Connection::open(temp.path().join("hub.sqlite")).unwrap();
+    let [run_id] = accepted["run_ids"].as_array().unwrap().as_slice() else {
+        panic!("expected one run");
+    };
+    assert_eq!(accepted["duplicate"], false);
+    assert_eq!(accepted["disposition"], Value::Null);
+    let db = rusqlite::Connection::open(&database).unwrap();
     let title: String = db
         .query_row(
             "SELECT json_extract(request, '$.body') FROM receipts WHERE id=?1",
@@ -131,9 +143,39 @@ async fn repository_webhook_ping_and_issue_support_the_default_form_encoding() {
         )
         .unwrap();
     assert_eq!(title, "One + two\n");
+    drop(db);
+    drop(app);
+    drop(store);
+
+    let restarted = Store::open(&database, BOOTSTRAP).unwrap();
+    let app = make_app(restarted.clone());
     let replay = signed_payload(&app, "issues", "form-issue", form, body).await;
+    assert_eq!(replay["duplicate"], true);
     assert_eq!(accepted["receipt_id"], replay["receipt_id"]);
-    assert_eq!(store.activity("demo", 20, 0, None).unwrap().runs.len(), 1);
+    assert_eq!(accepted["run_ids"], replay["run_ids"]);
+    let response = app
+        .oneshot(
+            Request::get(format!(
+                "/v1/organizations/demo/activity/runs/{}",
+                run_id.as_str().unwrap()
+            ))
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let run: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 64 * 1024).await.unwrap()).unwrap();
+    assert_eq!(&run["run_id"], run_id);
+    assert_eq!(run["source"], "github.issue_created");
+    assert_eq!(run["trigger"], trigger.name);
+    assert_eq!(run["revision"], trigger.version);
+    assert_eq!(
+        restarted.activity("demo", 20, 0, None).unwrap().runs.len(),
+        1
+    );
 }
 
 #[tokio::test]

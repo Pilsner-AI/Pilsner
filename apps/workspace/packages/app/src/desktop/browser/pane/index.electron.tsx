@@ -28,6 +28,7 @@ import type { LucideIcon } from "lucide-react-native";
 import ArrowLeft from "lucide-react-native/icons/arrow-left";
 import ArrowRight from "lucide-react-native/icons/arrow-right";
 import Camera from "lucide-react-native/icons/camera";
+import ScanSearch from "lucide-react-native/icons/scan-search";
 import ChevronDown from "lucide-react-native/icons/chevron-down";
 import ExternalLink from "lucide-react-native/icons/external-link";
 import Maximize from "lucide-react-native/icons/maximize";
@@ -93,6 +94,7 @@ import {
 } from "../resident-webviews";
 import { useHostBrowserProxy, type BrowserProxyPaneState } from "../proxy";
 import { isAgentInputMovingFocus } from "../automation/focus-guard";
+import { BrowserGuidePanel } from "./browser-guide.electron";
 import {
   createElementSelectorController,
   type BrowserElementSelection,
@@ -864,6 +866,15 @@ export function BrowserPane({
     selectorControllerRef.current = createElementSelectorController();
   }
   const selectorActive = selectorMode !== null;
+  const [guideOpen, setGuideOpen] = useState(false);
+  const guideAvailable = Boolean(
+    getDesktopHost()?.browser?.setGuide && isPresented && isInteractive &&
+    !proxyState.isRemoteHost && proxyState.kind === "ready" && !browser?.isLoading &&
+    !browser?.lastError && browser?.url && /^https?:\/\//i.test(browser.url) && !selectorActive
+  );
+  useEffect(() => {
+    setGuideOpen(false);
+  }, [activePartition, browserId, browser?.url, guideAvailable]);
   const toast = useToast();
   const toastRef = useRef(toast);
   toastRef.current = toast;
@@ -1833,6 +1844,17 @@ export function BrowserPane({
           refresh={refreshProfiles}
         />
         <View style={styles.chromeRight}>
+          {getDesktopHost()?.browser?.setGuide ? (
+            <ToolbarButton
+              label={t("workspace.browser.guide.title")}
+              active={guideOpen}
+              disabled={!guideAvailable}
+              onPress={() => setGuideOpen((open) => !open)}
+              style={baseIconButtonStyle}
+            >
+              <ScanSearch size={16} color={guideOpen ? theme.colors.accent : theme.colors.foregroundMuted} />
+            </ToolbarButton>
+          ) : null}
           <ToolbarButton
             label={t("workspace.browser.controls.openSystemBrowser")}
             disabled={!systemBrowserOrigin}
@@ -1889,6 +1911,29 @@ export function BrowserPane({
           </ToolbarButton>
         </View>
       </View>
+      {guideOpen && guideAvailable ? (
+        <BrowserGuidePanel
+          key={JSON.stringify([browserId, activePartition, browser?.url, browserViewport.mode])}
+          browserId={browserId}
+          focusAvailable={
+            browserViewport.mode === "responsive" && Boolean(getDesktopHost()?.browser?.guideTarget)
+          }
+          captureGuestFocus={() => {
+            const guest = webviewRef.current;
+            if (!guest?.isConnected || !guest.focus) return null;
+            return () => {
+              if (webviewRef.current !== guest || !guest.isConnected || !document.hasFocus() ||
+                  !isPresentedRef.current || !guideAvailable || guest.isLoading?.() ||
+                  guest.getURL?.() !== browser?.url || guest.dataset.registeredPartition !== activePartition) {
+                return false;
+              }
+              guest.focus?.();
+              return true;
+            };
+          }}
+          onStop={() => setGuideOpen(false)}
+        />
+      ) : null}
       {catalog.error || browser?.lastError ? (
         <View style={styles.errorRow}>
           <Text numberOfLines={1} style={errorTextStyle}>

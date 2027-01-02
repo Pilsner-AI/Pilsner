@@ -57,9 +57,14 @@ CI=true node apps/desktop/macos/smoke-store.cjs "$APP" ./mac-evidence /absolute/
 
 The smoke script expects a disposable Mac runner. Supply a matching CLI as
 the last argument to create a private loopback host with providers disabled.
-It opens one workspace, quits, creates another, then checks automatic
-reconnection and the exact second workspace route. Omitting the CLI checks
-only packaging, renderer isolation and the connection form.
+It connects with **Encrypt with TLS**, opens one workspace, quits, creates
+another, then checks automatic reconnection over TLS and the exact second
+workspace route. The fixture pins only the temporary loopback certificate's
+public key in the smoke process; it does not install a certificate or change
+system trust. Omitting the CLI checks only packaging, renderer isolation and
+the connection form. The separate `smoke-store-tls.test.cjs` exercise tests
+the proxy and Chromium pin without a Mac bundle. A store qualification also
+needs the signed Store app and the real review endpoint's certificate.
 
 For manual verification, start on a disposable Mac profile with no existing
 host. Use a synthetic host to qualify a real connection:
@@ -86,8 +91,10 @@ build can verify the Apple App Sandbox.
 For direct distribution use `node apps/desktop/scripts/build-macos.cjs
 direct` with a Developer ID Application identity and notarization
 credentials configured through Electron Builder. The build checks the
-notary configuration before compiling, then verifies the ticket stapled
-to the signed app before packaging the DMG and ZIP. Use `direct-smoke`
+notary configuration before compiling. Before creating the DMG and ZIP,
+it verifies the signed app's stapled ticket and checks that users other
+than the installer can read its resources and run its executables. Keep
+the output directory private even when packaging a shareable app. Use `direct-smoke`
 for a local package and give its startup a disposable `PILSNER_HOME`.
 
 To opt in to the native Touch ID WebAuthn authenticator, set
@@ -110,6 +117,23 @@ Keychain. The system browser remains an alternative for synced passkeys
 and credential managers. Verify registration and assertion in a real
 signed direct app on a disposable Mac profile with Touch ID hardware
 before advertising the feature as qualified.
+
+On that Mac, use an approved disposable local account with Touch ID
+already enrolled. Start the fixture from the source checkout:
+
+```sh
+node apps/desktop/scripts/windows_passkey_fixture.mjs --disposable-mac
+```
+
+In the verified signed direct app, open **Browser**, choose the local
+route, and open the printed localhost URL. Create a fixture passkey and
+then sign in with it. Use the direct app's Touch ID prompt both times;
+do not switch to a synced passkey, password manager, or external browser.
+Record that Touch ID was offered and completed, plus the **Verified**
+result inside the embedded tab and the terminal's assertion check.
+The assertion alone does not identify which platform provider handled it.
+Optionally cancel the first prompt, then retry in the same tab and partition.
+Close the fixture and retire its disposable account after the test.
 
 ## App Sandbox and signing
 

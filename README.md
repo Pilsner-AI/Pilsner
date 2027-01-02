@@ -11,8 +11,7 @@ and pick up the same work from another device.</p>
 <p align="center">
   <a href="https://pilsner.app">Website</a> ·
   <a href="https://pilsner.app/docs">Docs</a> ·
-  <a href="https://pilsner.app/download">Download</a> ·
-  <a href="https://github.com/Pilsner-AI/Pilsner/releases">Releases</a> ·
+  <a href="https://github.com/Pilsner-AI/Pilsner/releases">Downloads and release notes</a> ·
   <a href="https://x.com/pilsner_ai">X / @pilsner_ai</a>
 </p>
 
@@ -22,9 +21,9 @@ and pick up the same work from another device.</p>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-FSL--1.1--ALv2-c9922e" alt="FSL 1.1 ALv2 license" /></a>
 </p>
 
-![Pilsner workspace with agents, changes, and terminal](docs/images/product-home.png)
+![Pilsner's interactive demo showing a coding task and its Git diff](docs/images/product-home.png)
 
-[**Download Pilsner for Linux**](https://pilsner.app/download) · [Try the browser demo](https://pilsner.app/#workspace) · [First workspace guide](https://pilsner.app/docs#local)
+[**Get Pilsner**](https://github.com/Pilsner-AI/Pilsner/releases) · [Try the browser demo](https://pilsner.app/#workspace) · [First workspace guide](https://pilsner.app/docs#local)
 
 ## Open your first workspace
 
@@ -37,18 +36,11 @@ Both Linux archives (x86-64 and ARM64) include the browser app and require glibc
 
 Your host runs the tools and keeps the history. Use **Settings** → **Providers** to check which tools are available. To bring in existing work, start with **Import session** on the new workspace screen. [See supported imports](docs/imports.md), including Paseo and T3 Code.
 
-<table>
-  <tr>
-    <td><img src="docs/images/codex-plan-review.png" alt="Reviewing an agent plan and changes" /></td>
-    <td><img src="docs/images/product-home-mobile.png" alt="Pilsner on a mobile screen" /></td>
-  </tr>
-</table>
-
 <details>
 <summary>Terminal alternative: build the CLI from source</summary>
 
 For the CLI, you need Rust, Git, a C compiler, and OpenSSL development files.
-The [Linux downloads](https://pilsner.app/download) include the compiled host and browser app.
+The [Linux downloads](https://github.com/Pilsner-AI/Pilsner/releases) include the compiled host and browser app.
 
 ```bash
 git clone https://github.com/Pilsner-AI/Pilsner.git
@@ -73,7 +65,7 @@ operation whose acknowledgement was lost.
 
 [Direct a swarm](docs/swarms.md) · [Run an experiment](docs/research.md) · [Parallel worktrees](https://pilsner.app/guides/parallel-worktrees) · [Remote access](https://pilsner.app/guides/remote-development) · [Terminals and scripts](docs/terminal-scripts.md) · [Recovery](docs/recovery.md) · [CLI reference](docs/cli.md) · [Architecture](docs/architecture.md)
 
-Run the public beta locally without an account or license. An Enterprise license unlocks organization controls in the same installation. [Enroll your host and apply a policy](docs/enterprise-setup.md#find-the-console-on-linux).
+You can work locally without an account. [Using Pilsner at work?](docs/enterprise-setup.md#find-the-console-on-linux)
 
 ## License
 

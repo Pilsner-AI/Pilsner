@@ -1,5 +1,5 @@
 const assert = require("node:assert/strict");
-const { existsSync, lstatSync, readdirSync } = require("node:fs");
+const { existsSync, lstatSync, readdirSync, readFileSync } = require("node:fs");
 const { join, resolve } = require("node:path");
 const { listPackage, extractFile } = require("../../workspace/node_modules/@electron/asar");
 
@@ -19,6 +19,10 @@ function verifyInstalledModes(bundle) {
 }
 
 function verifyStoreResources(resources) {
+  const manifest = join(resources, "PrivacyInfo.xcprivacy");
+  assert(lstatSync(manifest).isFile(), "Expected the Store app's own privacy manifest");
+  assert(readFileSync(manifest).equals(readFileSync(join(__dirname, "PrivacyInfo.xcprivacy"))),
+    "Packaged Mac privacy declaration differs from the reviewed source");
   const archive = join(resources, "app.asar");
   assert.deepEqual(listPackage(archive).sort(), [
     "/macos", "/macos/store.cjs", "/package.json", "/renderer.cjs",

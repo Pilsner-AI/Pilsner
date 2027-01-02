@@ -30,7 +30,7 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
     BrowserAutomationExecuteRequestSchema, BrowserKeyboard, BrowserSnapshotEngine,
     PaseoBrowserWebviewRegistry, PendingBrowserWindowOpenRequests,
     buildBrowserPopupWebPreferences, clearPaseoBrowserProfile, createBrowserProfileCatalog,
-    createBrowserCaptureService, decideBrowserWindowOpenRequest, installBrowserWebviewSessionPermissions,
+    guideForWindow, createBrowserCaptureService, decideBrowserWindowOpenRequest, installBrowserWebviewSessionPermissions,
     createScopedBrowserClick, executeAutomationCommand, getPaseoBrowserProfileSessions, guardHostPointerFocus,
     listBrowserPartitionDirectories, parseBrowserPartition,
     pruneOrphanedBrowserProfilePartitions,
@@ -169,11 +169,12 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
     const state = {
       guests: new Set(), popups: new Set(), tabs: new Map(), active: new Map(), menuBrowser: null,
       snapshots: automationEnabled ? new BrowserSnapshotEngine() : null, selectionVersion: 0,
-      clickSnapshot: null, clickInFlight: false,
+      clickSnapshot: null, clickInFlight: false, guide: guideForWindow(),
     };
     windows.set(contents, state);
     const contentsId = contents.id;
     contents.once("destroyed", () => {
+      state.guide.stop();
       keyboard.detachHost(contentsId);
       registry.unregisterHostWebContents(contentsId);
       for (const popup of state.popups) if (!popup.isDestroyed()) popup.destroy();
@@ -211,6 +212,7 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
       guest.on("did-start-navigation", details => {
         invalidateClickSnapshot();
         if (details.isMainFrame) {
+          state.guide.guestClosed(guest);
           guestDocumentVersions.set(guest, (guestDocumentVersions.get(guest) ?? 0) + 1);
         }
       });
@@ -219,6 +221,7 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
       }
       attachWindowPolicy(guest, { sourceId: guestId, owner: contents, state, partitionName: matching[0] });
       guest.once("destroyed", () => {
+        state.guide.guestClosed(guest);
         invalidateClickSnapshot();
         state.guests.delete(guestId);
         guestPartitions.delete(guestId);
@@ -266,6 +269,44 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
     },
     warn(kind) { console.warn("Browser capture:", kind); },
   });
+  ipc.handle("pilsner:browser:guide", (event, id, category, generation) => {
+    const state = stateFor(event);
+    if (!state || !valid(id, browserId)) return null;
+    if (category === null) {
+      state.guide.stop(id);
+      return null;
+    }
+    if (typeof category !== "string" || (generation !== undefined && !valid(generation, browserId))) return null;
+    const guest = captureGuest(state, id);
+    const workspaceId = state.tabs.get(id)?.workspaceId;
+    const version = guest && guestDocumentVersions.get(guest);
+    const selection = state.selectionVersion;
+    const current = () => {
+      const serverId = localServerId();
+      if (!serverId || !workspaceId || stateFor(event) !== state ||
+          state.selectionVersion !== selection || !guest || guest.isDestroyed() ||
+          captureGuest(state, id) !== guest || state.active.get(workspaceId) !== id ||
+          guestOwners.get(guest.id) !== event.sender ||
+          parseBrowserPartition(guestPartitions.get(guest.id))?.route !== "local" ||
+          guestDocumentVersions.get(guest) !== version || guest.isLoadingMainFrame()) return false;
+      try {
+        const url = guest.getURL();
+        return url !== "about:blank" && urlAllowed(url) &&
+          new URL(event.senderFrame.url).pathname.replace(/\/$/, "") ===
+            "/h/" + serverId + "/workspace/" + workspaceId;
+      } catch { return false; }
+    };
+    return state.guide.show(id, guest, category, current, generation);
+  });
+  ipc.handle("pilsner:browser:guide-target", (event, id, generation, index, action) => {
+    const state = stateFor(event);
+    if (!state || !valid(id, browserId) || !valid(generation, browserId)) return false;
+    const foreground = () => {
+      const window = BrowserWindow.fromWebContents(event.sender);
+      return stateFor(event) === state && window && !window.isDestroyed() && window.isFocused();
+    };
+    return state.guide.target(id, generation, index, action, foreground);
+  });
   ipc.handle("pilsner:browser:capture-element", async (event, id, rect) => {
     const guest = captureGuest(stateFor(event), id);
     if (!guest || !rect || ![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite)) return null;
@@ -297,6 +338,7 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
       [...state.tabs].some(([id, tab]) => id !== input.browserId && tab.guestId === input.webContentsId)) {
       throw new Error("Browser workspace cannot change.");
     }
+    if (previous && previous.guestId !== input.webContentsId) state.guide.stop(input.browserId);
     state.tabs.set(input.browserId, { workspaceId: input.workspaceId, guestId: input.webContentsId });
     registry.registerWebContents({
       browserId: input.browserId, hostWebContentsId: event.sender.id, webContentsId: input.webContentsId,
@@ -311,6 +353,7 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
     const state = stateFor(event);
     const tab = state?.tabs.get(id);
     if (tab) {
+      state.guide.stop(id);
       registry.unregisterWebContents(tab.guestId);
       state.tabs.delete(id);
       state.snapshots?.clearBrowser(id);
@@ -375,12 +418,16 @@ async function installBrowser(ipc, ownsRenderer, endpoint, userData) {
     if (!state || input?.serverId !== localServerId() || !valid(input.workspaceId, identifier)) return;
     if (input.browserId === null) {
       state.active.delete(input.workspaceId);
-      if (state.menuBrowser) state.selectionVersion++;
+      if (state.menuBrowser) {
+        state.guide.stop();
+        state.selectionVersion++;
+      }
       state.menuBrowser = null;
     } else if (valid(input.browserId, browserId) &&
         (!state.tabs.has(input.browserId) || state.tabs.get(input.browserId).workspaceId === input.workspaceId)) {
       state.active.set(input.workspaceId, input.browserId);
       if (state.menuBrowser?.workspaceId !== input.workspaceId || state.menuBrowser?.id !== input.browserId) {
+        state.guide.stop();
         state.selectionVersion++;
       }
       state.menuBrowser = { id: input.browserId, workspaceId: input.workspaceId };

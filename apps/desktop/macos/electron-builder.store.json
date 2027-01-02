@@ -19,6 +19,9 @@
     "from": "../workspace/packages/app/dist",
     "to": "app-dist",
     "filter": ["**/*", "!**/*.map", "!**/*.node", "!**/*.dylib", "!**/*.so", "!**/*.exe"]
+  }, {
+    "from": "macos/PrivacyInfo.xcprivacy",
+    "to": "PrivacyInfo.xcprivacy"
   }],
   "mac": {
     "category": "public.app-category.developer-tools",
