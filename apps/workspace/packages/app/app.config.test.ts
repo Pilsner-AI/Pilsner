@@ -50,6 +50,37 @@ async function resolveAndroidAppThemeItems(): Promise<Record<string, string>> {
   return Object.fromEntries((appTheme?.item ?? []).map((item) => [item.$.name, item._]));
 }
 
+it("isolates the GitHub Android profile from the Play package and Firebase configuration", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { dirname, join } = await import("node:path");
+  const cli = join(dirname(require.resolve("expo/package.json")), "bin/cli");
+  // Each invocation mirrors prebuild in its own process; Expo caches evaluated config modules.
+  const readProfile = (github: boolean) => JSON.parse(execFileSync(process.execPath,
+    [cli, "config", "--type", "public", "--json"], {
+      cwd: __dirname,
+      env: {
+        ...process.env,
+        APP_VARIANT: "production",
+        EXPO_OFFLINE: "1",
+        EXPO_NO_TELEMETRY: "1",
+        PILSNER_ANDROID_GITHUB_BUILD: github ? "1" : "0",
+        PILSNER_GOOGLE_SERVICES_FILE_PROD: "./not-for-github.json",
+      },
+    }).toString());
+  const github = readProfile(true);
+  const play = readProfile(false);
+  expect(github.name).toBe("Pilsner (GitHub)");
+  expect(github.scheme).toBe("pilsner-github");
+  expect(github.android.package).toBe("app.pilsner.mobile.github");
+  expect(github.android.googleServicesFile).toBeUndefined();
+  expect(github.android.allowBackup).toBe(false);
+  expect(github.updates).toEqual({ enabled: false });
+  expect(play.android.package).toBe("app.pilsner.mobile");
+  expect(play.scheme).toBe("pilsner");
+  expect(play.android.googleServicesFile).toBe("./not-for-github.json");
+  expect(play.android.versionCode).toBe(github.android.versionCode);
+});
+
 describe("Android app config", () => {
   afterEach(() => {
     if (originalFdroidFlag === undefined) {

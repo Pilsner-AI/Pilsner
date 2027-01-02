@@ -17,9 +17,14 @@ const withAndroidDisplayMetrics = require("./modules/paseo-display-metrics/app.p
 const withAndroidSavedState = require("./modules/paseo-saved-state/app.plugin");
 const { getNativeReleaseVersion } = require("./native-release-version");
 const appVariant = process.env.APP_VARIANT ?? "production";
+const isGithubAndroidBuild = process.env.PILSNER_ANDROID_GITHUB_BUILD === "1";
 const isFdroidBuild = process.env.PASEO_FDROID_BUILD === "1";
 const isWatchdogBuild = process.env.PASEO_WATCHDOG_BUILD === "1";
 const isProfileBuild = process.env.PASEO_PROFILE_BUILD === "1";
+
+if (isGithubAndroidBuild && (appVariant !== "production" || isFdroidBuild || isWatchdogBuild || isProfileBuild)) {
+  throw new Error("The GitHub Android build requires its own production profile");
+}
 
 const buildProfile = isFdroidBuild
   ? {
@@ -116,12 +121,12 @@ const nativeReleaseVersion = getNativeReleaseVersion(
 
 export default {
   expo: {
-    name: variant.name,
+    name: isGithubAndroidBuild ? "Pilsner (GitHub)" : variant.name,
     slug: "pilsner",
     version: nativeReleaseVersion.appVersion,
     orientation: "default",
     icon: "./assets/images/icon.png",
-    scheme: "pilsner",
+    scheme: isGithubAndroidBuild ? "pilsner-github" : "pilsner",
     userInterfaceStyle: "automatic",
     newArchEnabled: true,
     updates: { enabled: false },
@@ -168,9 +173,9 @@ export default {
       // Allow HTTP connections for local network hosts (required for release builds)
       usesCleartextTraffic: true,
       permissions: buildProfile.androidPermissions,
-      package: variant.packageId,
+      package: isGithubAndroidBuild ? "app.pilsner.mobile.github" : variant.packageId,
       versionCode: nativeReleaseVersion.androidVersionCode,
-      ...(variant.googleServicesFile ? { googleServicesFile: variant.googleServicesFile } : {}),
+      ...(!isGithubAndroidBuild && variant.googleServicesFile ? { googleServicesFile: variant.googleServicesFile } : {}),
     },
     web: {
       output: "single",
