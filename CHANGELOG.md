@@ -4,21 +4,19 @@ Beta downloads are prereleases.
 
 ## 0.2.0-beta.7 - 2027-01-02
 
-### What's new
+- Use Page Guide in the desktop browser to highlight a visible control, preview the choice, and move keyboard focus without clicking it
+- Turn a Page Guide note into an unsent draft, then decide when to share it with an agent
 
-- Use Page Guide in the desktop browser to highlight a visible control, preview the choice, and move keyboard focus without clicking it.
-- Turn a Page Guide note into an unsent draft. Review the text and choose when to share it with an agent.
+### Improved
 
-### Working across devices
+- Check which host will receive your audio before recording; switching hosts keeps dictation with its original conversation
+- See whether a Research decision was rejected or is awaiting confirmation, and keep your draft while refreshing a paired host
+- Reopen a newly paired host as workspace access arrives, and close Explorer with one accessible control on small screens
 
-- Check which host will receive your audio before recording. Switching hosts keeps dictation with its original conversation.
-- See the difference between a rejected Research decision and one awaiting confirmation. Keep your draft while refreshing a paired host.
-- Reopen a newly paired host as its workspace access arrives. On small screens, close Explorer with one accessible control.
+### Fixed
 
-### Fixes
-
-- Release the microphone if recording is interrupted during startup and explain when no audio was received.
-- Keep the Mac desktop app readable when another user installs it.
+- Release the microphone if recording is interrupted during startup and explain when no audio was received
+- Keep the Mac desktop app readable when another user installs it
 
 ## 0.2.0-beta.6 - 2026-12-31
 
